@@ -1,15 +1,19 @@
 package se.deversity.asynctest;
 
 import kotlin.coroutines.Continuation;
+import kotlin.coroutines.CoroutineContext;
 import kotlin.coroutines.intrinsics.CoroutineSingletons;
 import kotlin.coroutines.jvm.internal.BaseContinuationImpl;
+import kotlinx.coroutines.Job;
 import kotlinx.coroutines.channels.ReceiveChannel;
 import kotlinx.coroutines.channels.SendChannel;
 import kotlinx.coroutines.flow.FlowCollector;
+import org.jspecify.annotations.Nullable;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+import se.deversity.asynctest.telemetry.ClassInitHooks;
 
 import java.util.concurrent.CancellationException;
 import java.util.concurrent.CompletableFuture;
@@ -53,8 +57,21 @@ class AgentChannelHooksTest {
         private final BiFunction<Object, Continuation, Object> call;
         private boolean resumed;
 
+        private final CoroutineContext context;
+
         Coroutine(BiFunction<Object, Continuation, Object> call) {
+            this(key -> null, call);
+        }
+
+        /** A step of the coroutine {@code context} names. */
+        Coroutine(CoroutineContext context, BiFunction<Object, Continuation, Object> call) {
+            this.context = context;
             this.call = call;
+        }
+
+        @Override
+        public CoroutineContext getContext() {
+            return context;
         }
 
         @Override
@@ -69,6 +86,20 @@ class AgentChannelHooksTest {
         /** Runs the step as the woven resumeWith would, on this thread. */
         Object step(Object result) throws Throwable {
             return AgentCoroutineHooks.coroutineStep(this, result);
+        }
+    }
+
+    /** A launched coroutine's job, with the job it is a child of. */
+    private static final class LaunchedJob implements Job {
+        private final @Nullable Job parent;
+
+        LaunchedJob(@Nullable Job parent) {
+            this.parent = parent;
+        }
+
+        @Override
+        public @Nullable Job getParent() {
+            return parent;
         }
     }
 
@@ -195,6 +226,31 @@ class AgentChannelHooksTest {
                 "the abandoned sender is still suspended: " + report);
         assertEquals(1, report.split("Stuck channel waiter", -1).length - 1,
                 "the cancelled channel's sender is not a finding: " + report);
+    }
+
+    @Test
+    @DisplayName("a coroutine a static initializer started is no run's, on the run's own threads too (#2205 review)")
+    void aClassInitializersCoroutineIsNotTheRuns() throws Throwable {
+        Job singleton = new LaunchedJob(null);
+        Job child = new LaunchedJob(singleton);
+        ClassInitHooks.entered();
+        try {
+            AgentCoroutineHooks.coroutineStarting(singleton);
+            // Unconfined: its first step runs here, inside the initializer.
+            new Coroutine(singleton, (r, c) -> uncheckedSend(new Rendezvous(), c)).step(null);
+        } finally {
+            ClassInitHooks.exited();
+        }
+        // Resumed on a thread of the run, as on a worker the run made the dispatcher start.
+        new Coroutine(singleton, (r, c) -> {
+            AgentCoroutineHooks.coroutineStarting(child);
+            return uncheckedSend(new Rendezvous(), c);
+        }).step(null);
+        new Coroutine(child, (r, c) -> uncheckedSend(new Rendezvous(), c)).step(null);
+        assertFalse(report().contains("Stuck channel waiter"), "it waits for as long as its class lives: " + report());
+
+        new Coroutine(new LaunchedJob(null), (r, c) -> uncheckedSend(new Rendezvous(), c)).step(null);
+        assertTrue(report().contains("1 coroutine(s) still in send"), "a coroutine of the body's is still judged: " + report());
     }
 
     @Test

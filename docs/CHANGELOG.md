@@ -87,9 +87,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   before it dispatches, whatever `includes=` says. `KotlinFlowAndChannelConcurrencyTest` gains a
   `produce` nobody receives from and two overlapping emits upstream of a `flowOn`, each with its
   silent twin, and runs a second time with only its own package in `includes=`. A `LAZY` coroutine
-  belongs to the run that built it. One started by a woven static initializer belongs to no run, so a
-  singleton's consumer, waiting in `receive` for the life of the process, is not reported by the
-  first run that touches the class; that held for a woven `launch` there too (#2202).
+  belongs to the run that built it. One started by a woven static initializer belongs to no run, and
+  neither does what it starts, so a singleton's consumer, waiting in `receive` for the life of the
+  process, is not reported as stuck or leaked by the first run that touches the class.
 - **Flows merged into a slow collector are no longer a concurrent emit.** `merge` hands all its flows
   one collector of its own, whose `emit` is a channel's send, so flows written against `Flow`
   directly overlapped in it and drew `concurrentEmit` from `KOTLIN_FLOW_AND_CHANNEL_CONCURRENCY`.
@@ -180,7 +180,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   not reported, by the previous returner either: that thread may have been handed the object. The
   pool's state is read without taking its locks, since 2.13 holds an object's lock for the whole of a
   return and waiting for it could deadlock. Checked by hand against commons-pool2 2.5.0 and 2.13.1;
-  the tests use stand-ins with the same private tables.
+  the tests use stand-ins with the same private tables. An object the pool destroyed on its return,
+  past `maxIdle` for example, is not reported: no next borrower can get it.
 - **`POOLED_OBJECT_USE_AFTER_RETURN` is proven in the agent's default mode** (#2201). The #2183 feed
   was tested only with `fields=true`, so the docs claimed that mode alone. The default mode weaves a
   commons-pool2 pool's `borrowObject` and `returnObject` (`PoolHandOffWeaver`) and every getter and

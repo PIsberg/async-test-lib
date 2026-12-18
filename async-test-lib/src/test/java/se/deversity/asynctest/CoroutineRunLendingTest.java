@@ -16,6 +16,7 @@ import se.deversity.asynctest.telemetry.ClassInitHooks;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
  * A coroutine step on a thread no run owns, one of kotlinx's shared {@code Dispatchers.Default} or
@@ -249,6 +250,42 @@ class CoroutineRunLendingTest {
 
         assertNull(lentOnAWorker(started), "a singleton's coroutine outlives the run that first touched its class");
         assertNull(lentOnAWorker(launched), "and so does one its launch hook reports");
+    }
+
+    /** A job the leak detector can ask, still running. */
+    public static final class RunningJob implements Job {
+        @Override
+        public @Nullable Job getParent() {
+            return null;
+        }
+
+        /** {@return always {@code true}} */
+        public boolean isActive() {
+            return true;
+        }
+    }
+
+    @Test
+    void aClassInitializersLaunchIsNoLeakOfTheRun() throws Exception {
+        AsyncTestContext run = new AsyncTestContext(AsyncTestConfig.builder()
+                .detectAll(false).detectUnstructuredCoroutineLeak(true).build());
+        Job singleton = new RunningJob();
+        Job leaked = new RunningJob();
+        onAFreshThread(() -> {
+            AsyncTestContext.install(run);
+            try {
+                ClassInitHooks.entered();
+                AgentCoroutineHooks.coroutineLaunched(singleton, "Singleton.<clinit>");
+                ClassInitHooks.exited();
+                AgentCoroutineHooks.coroutineLaunched(leaked, "Body.launch");
+            } finally {
+                AsyncTestContext.uninstall();
+            }
+        });
+
+        String report = run.unstructuredCoroutineLeakDetector.analyze().toString();
+        assertTrue(report.contains("Body.launch"), "the body's own launch leaked: " + report);
+        assertFalse(report.contains("<clinit>"), "the singleton's runs as long as its class: " + report);
     }
 
     @Test

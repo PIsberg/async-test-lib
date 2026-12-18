@@ -1,7 +1,17 @@
 package com.example.fakepool.pool2.impl;
 
 /** One object a fake pool owns and its state, read as commons-pool2's {@code DefaultPooledObject} is (#2207 review). */
-public final class Pooled {
+public class Pooled {
+
+    /** A wrapper of the user's own, with a field that only shares the name of the pool's. */
+    static final class Reporting extends Pooled {
+        @SuppressWarnings("unused") // read by name, which is the point
+        private final String state = "IDLE";
+
+        Reporting(Object object, State state) {
+            super(object, state);
+        }
+    }
 
     /** States the library must tell apart: with the pool, out, with the evictor, and no longer the pool's. */
     public enum State { IDLE, ALLOCATED, EVICTION, INVALID }

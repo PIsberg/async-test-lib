@@ -331,7 +331,7 @@ class PooledObjectUseAfterReturnDetectorTest {
     }
 
     /** A pooled object whose methods each tell the detector of their entry, as woven ones do. */
-    private static final class Session {
+    private static final class Session implements java.util.function.Supplier<String> {
         private final PooledObjectUseAfterReturnDetector d;
 
         Session(PooledObjectUseAfterReturnDetector d) {
@@ -346,6 +346,12 @@ class PooledObjectUseAfterReturnDetectorTest {
         void query(int rows) {
             d.recordMethodUse(this, "Session.query");
             query();
+        }
+
+        @Override
+        public String get() { // a call through Supplier reaches it by a bridge
+            d.recordMethodUse(this, "Session.get");
+            return "";
         }
 
         void execute() {
@@ -380,6 +386,23 @@ class PooledObjectUseAfterReturnDetectorTest {
         assertEquals(List.of("useAfterReturn"), issues(report));
         assertEquals(1, report.structuredViolations.get(0).attributes().get("count"));
         assertEquals("Session.query", report.structuredViolations.get(0).attributes().get("operation"));
+    }
+
+    @Test
+    @DisplayName("a call through a generic interface, which a bridge method makes, is one use")
+    void aCallThroughABridgeIsAUse() throws InterruptedException {
+        var d = new PooledObjectUseAfterReturnDetector();
+        var session = new Session(d);
+        real.put(session, Pooled.State.IDLE);
+        on("t1", () -> {
+            d.recordPoolBorrowed(real, session);
+            d.recordPoolReturned(real, session);
+            java.util.function.Supplier<?> through = session;
+            through.get();
+        });
+        var report = d.analyze();
+        assertEquals(List.of("useAfterReturn"), issues(report), report::toString);
+        assertEquals(1, report.structuredViolations.get(0).attributes().get("count"));
     }
 
     /** Runs {@code step} on one thread kept across calls, as an executor's is. */

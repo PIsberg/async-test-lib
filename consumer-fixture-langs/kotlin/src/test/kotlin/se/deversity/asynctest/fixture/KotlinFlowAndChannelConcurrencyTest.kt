@@ -79,7 +79,7 @@ class KotlinFlowAndChannelConcurrencyTest {
                 val silent = byTest.filterKeys { it !in firing }
                 val quiet = silent.map { (test, found) -> Executable { assertTrue(found.isEmpty(), "$test is correct: $found") } }
                 assertAll(overlapping + left + quiet
-                    + Executable { assertEquals(13, silent.size, "every silent case ran: ${silent.keys}") })
+                    + Executable { assertEquals(14, silent.size, "every silent case ran: ${silent.keys}") })
             } finally {
                 findings.close()
                 fixture.abandoned.forEach { it.cancel() }
@@ -201,6 +201,12 @@ class KotlinFlowAndChannelConcurrencyTest {
         timeoutMs = 60_000, includes = [DetectorType.KOTLIN_FLOW_AND_CHANNEL_CONCURRENCY])
     fun singletonsConsumer() {
         fixture.singletonsConsumer()
+    }
+
+    @AsyncTest(threads = 2, invocations = 3, failOn = FailOn.NONE, licenseMockMode = true,
+        timeoutMs = 60_000, includes = [DetectorType.KOTLIN_FLOW_AND_CHANNEL_CONCURRENCY])
+    fun singletonsUnconfinedConsumer() {
+        fixture.singletonsUnconfinedConsumer()
     }
 
     @AsyncTest(threads = 2, invocations = 3, failOn = FailOn.NONE, licenseMockMode = true,

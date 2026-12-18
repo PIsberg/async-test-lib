@@ -67,19 +67,26 @@ final class PoolLeases {
     private static final ClassValue<Optional<Wrapper>> WRAPPERS = new ClassValue<>() {
         @Override
         protected Optional<Wrapper> computeValue(Class<?> type) {
+            Field state = null;
             for (Class<?> c = type; c != null; c = c.getSuperclass()) {
                 try {
-                    Field state = c.getDeclaredField("state");
-                    state.setAccessible(true);
-                    Method object = type.getMethod("getObject");
-                    object.setAccessible(true);
-                    return Optional.of(new Wrapper(object, state));
+                    state = c.getDeclaredField("state"); // the topmost: a user's subclass may have its own
                 } catch (NoSuchFieldException inASuperclass) { // NOPMD EmptyCatchBlock - looked for one class up
-                } catch (NoSuchMethodException | RuntimeException | LinkageError unreadable) { // NOPMD - a queue, or a closed module
+                } catch (LinkageError unreadable) { // NOPMD - a field type that is missing
                     return Optional.empty();
                 }
             }
-            return Optional.empty();
+            if (state == null) {
+                return Optional.empty(); // a keyed pool's queue
+            }
+            try {
+                state.setAccessible(true);
+                Method object = type.getMethod("getObject");
+                object.setAccessible(true);
+                return Optional.of(new Wrapper(object, state));
+            } catch (NoSuchMethodException | RuntimeException | LinkageError unreadable) { // NOPMD - not a wrapper, or a closed module
+                return Optional.empty();
+            }
         }
     };
 

@@ -105,6 +105,16 @@ public final class AgentCoroutineHooks {
     private static final Map<Object, WeakReference<AsyncTestContext>> ROOT_RUNS =
             Collections.synchronizedMap(new WeakHashMap<>());
 
+    /**
+     * What {@link #ROOT_RUNS} holds for a coroutine a woven static initializer started, and for what such
+     * a coroutine starts: it lives as long as its class, and the run only happened to touch the class
+     * first (#2205 review). Never a run, so nothing is lent for it.
+     */
+    private static final WeakReference<AsyncTestContext> OF_ITS_CLASS = new WeakReference<>(null);
+
+    /** Set once a coroutine was marked {@link #OF_ITS_CLASS}, so other calls pay one volatile read until then. */
+    private static volatile boolean classCoroutinesSeen;
+
     /** Set once a coroutine was remembered, so a step on a thread no run owns pays one volatile read until then. */
     private static volatile boolean rootsSeen;
 
@@ -296,7 +306,8 @@ public final class AgentCoroutineHooks {
     }
 
     /**
-     * {@return the live run {@code root} or its nearest remembered ancestor belongs to, or {@code null}}
+     * {@return the live run {@code root} or its nearest remembered ancestor belongs to}, {@link
+     * #OF_ITS_CLASS} for a class's own, or {@code null} when neither is known.
      * Where kotlinx's start is not woven (#2205), an ancestor covers a child whose first step on a
      * worker beats the launch hook, which runs only after {@code launch} has dispatched it (#2202
      * review); a {@code runBlocking} coroutine is found
@@ -306,7 +317,7 @@ public final class AgentCoroutineHooks {
         Object job = root;
         for (int depth = 0; job != null && depth < MAX_ANCESTORS; depth++) {
             WeakReference<AsyncTestContext> run = ROOT_RUNS.get(job);
-            if (isLive(run)) {
+            if (run == OF_ITS_CLASS || isLive(run)) { // NOPMD CompareObjectsWithEquals - one marker
                 return run;
             }
             Optional<MethodHandle> blocked = BLOCKED_THREAD.get(job.getClass());
@@ -348,6 +359,9 @@ public final class AgentCoroutineHooks {
             return;
         }
         WeakReference<AsyncTestContext> owner = ROOT_RUNS.get(root);
+        if (owner == OF_ITS_CLASS) { // NOPMD CompareObjectsWithEquals - one marker
+            return;
+        }
         AsyncTestContext owning = owner == null ? null : owner.get();
         if (owner == null || owning == null || owning.isAnalysed()) {
             owner = new WeakReference<>(context);
@@ -429,8 +443,7 @@ public final class AgentCoroutineHooks {
     public static @Nullable Object flowEmit(Object collector, @Nullable Object value, Object continuation)
             throws Throwable {
         MethodHandle emit = KotlinChannels.emit(collector);
-        KotlinFlowAndChannelConcurrencyDetector detector =
-                AsyncTestContext.currentKotlinFlowAndChannelConcurrencyDetector();
+        KotlinFlowAndChannelConcurrencyDetector detector = detectorFor(continuation);
         if (detector == null) {
             return emit.invokeExact(collector, value, continuation);
         }
@@ -466,8 +479,7 @@ public final class AgentCoroutineHooks {
     public static @Nullable Object channelSend(Object channel, @Nullable Object element, Object continuation)
             throws Throwable {
         MethodHandle send = KotlinChannels.sending(channel).send();
-        KotlinFlowAndChannelConcurrencyDetector detector =
-                AsyncTestContext.currentKotlinFlowAndChannelConcurrencyDetector();
+        KotlinFlowAndChannelConcurrencyDetector detector = detectorFor(continuation);
         if (detector == null) {
             return send.invokeExact(channel, element, continuation);
         }
@@ -497,8 +509,7 @@ public final class AgentCoroutineHooks {
      */
     public static @Nullable Object channelReceive(Object channel, Object continuation) throws Throwable {
         MethodHandle receive = KotlinChannels.receiving(channel).receive();
-        KotlinFlowAndChannelConcurrencyDetector detector =
-                AsyncTestContext.currentKotlinFlowAndChannelConcurrencyDetector();
+        KotlinFlowAndChannelConcurrencyDetector detector = detectorFor(continuation);
         if (detector == null) {
             return receive.invokeExact(channel, continuation);
         }
@@ -638,16 +649,44 @@ public final class AgentCoroutineHooks {
     }
 
     /**
-     * Remembers {@code coroutine} for the calling thread's run, if it has one. One started by a woven
-     * static initializer belongs to no run: it lives as long as its class, and the run only happened
-     * to touch the class first (#2205 review).
+     * Remembers {@code coroutine} for the calling thread's run, if it has one, or as {@link
+     * #OF_ITS_CLASS}.
+     *
+     * @return whether it may be a run's, {@code false} for a class's own
      */
-    private static void remember(Object coroutine) {
+    private static boolean remember(Object coroutine) {
+        if (ClassInitHooks.inside() || isOfItsClass(RUNNING.get())) {
+            ROOT_RUNS.put(coroutine, OF_ITS_CLASS);
+            classCoroutinesSeen = true;
+            return false;
+        }
         AsyncTestContext context = AsyncTestContext.agentContext();
-        if (context != null && !ClassInitHooks.inside()) {
+        if (context != null) {
             ROOT_RUNS.put(coroutine, new WeakReference<>(context));
             rootsSeen = true;
         }
+        return true;
+    }
+
+    /** {@return whether the coroutine of {@code continuation} is {@link #OF_ITS_CLASS}} */
+    private static boolean isOfItsClass(@Nullable Object continuation) {
+        if (!classCoroutinesSeen || continuation == null) {
+            return false;
+        }
+        Binding binding = BINDINGS.get(continuation.getClass());
+        KotlinMutexes.JobReader jobs = binding == null ? null : binding.jobs();
+        if (jobs == null) {
+            return false;
+        }
+        Object root = jobs.root(continuation);
+        return root != null && runOf(jobs, root) == OF_ITS_CLASS; // NOPMD CompareObjectsWithEquals - one marker
+    }
+
+    /** {@return the flow and channel detector for a call by {@code continuation}'s coroutine}; none for a class's own. */
+    private static @Nullable KotlinFlowAndChannelConcurrencyDetector detectorFor(Object continuation) {
+        KotlinFlowAndChannelConcurrencyDetector detector =
+                AsyncTestContext.currentKotlinFlowAndChannelConcurrencyDetector();
+        return detector == null || isOfItsClass(continuation) ? null : detector;
     }
 
     /**
@@ -664,7 +703,9 @@ public final class AgentCoroutineHooks {
         // The coroutine may run on a shared dispatcher's worker from its first step: remembered here,
         // on the launching thread, a step there is lent the run that launched it (#2202), where
         // kotlinx's own start could not be woven (#2205).
-        remember(job);
+        if (!remember(job)) {
+            return;
+        }
         UnstructuredCoroutineLeakDetector detector = AsyncTestContext.currentUnstructuredCoroutineLeakDetector();
         if (detector != null) {
             detector.recordLaunched(job, site);

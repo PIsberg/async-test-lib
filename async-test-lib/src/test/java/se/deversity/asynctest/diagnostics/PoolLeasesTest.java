@@ -37,6 +37,15 @@ class PoolLeasesTest {
     }
 
     @Test
+    void thePoolsOwnStateIsReadUnderAWrapperOfTheUsers() {
+        var pool = new GenericObjectPool();
+        pool.putReporting(conn, State.ALLOCATED);
+        assertFalse(PoolLeases.isBack(pool, conn), "the subclass's own field says IDLE; the pool's says lent");
+        pool.putReporting(conn, State.IDLE);
+        assertTrue(PoolLeases.isBack(pool, conn), "idle");
+    }
+
+    @Test
     void theWrappersMonitorIsNotTaken() throws InterruptedException {
         var pool = new GenericObjectPool();
         Object wrapper = pool.put(conn, State.IDLE);

@@ -128,6 +128,29 @@ class FlowsAndChannels {
         Thread.sleep(PAUSE_MS)
     }
 
+    /** The same kind of singleton with an Unconfined consumer, whose steps run on the test's own threads. */
+    private object Inline {
+        private val inbox = Channel<Int>(Channel.UNLIMITED)
+
+        init {
+            CoroutineScope(SupervisorJob() + Dispatchers.Unconfined).launch {
+                while (true) {
+                    inbox.receive()
+                }
+            }
+        }
+
+        fun report(value: Int) {
+            inbox.trySend(value)
+        }
+    }
+
+    /** Reports to that singleton, which waits in receive on the thread that reported. */
+    fun singletonsUnconfinedConsumer() {
+        Inline.report(1)
+        Thread.sleep(PAUSE_MS)
+    }
+
     /** Two coroutines emit into a MutableSharedFlow, which allows it. */
     fun sharedFlowProducers(): Int = runBlocking {
         val shared = MutableSharedFlow<Int>(extraBufferCapacity = 4)

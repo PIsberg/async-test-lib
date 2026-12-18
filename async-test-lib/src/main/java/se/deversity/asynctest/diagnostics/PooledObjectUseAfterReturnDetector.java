@@ -6,6 +6,7 @@ import se.deversity.asynctest.report.Violation;
 import se.deversity.vibetags.annotations.AITestDriven;
 import se.deversity.vibetags.annotations.AIThreadSafe;
 
+import java.lang.constant.MethodTypeDesc;
 import java.lang.ref.WeakReference;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
@@ -353,8 +354,13 @@ public final class PooledObjectUseAfterReturnDetector
     private static boolean isBridgeTo(StackWalker.StackFrame entered, StackWalker.StackFrame f) {
         return entered.getMethodName().equals(f.getMethodName())
                 && entered.getClassName().equals(f.getClassName())
-                && entered.getMethodType().parameterCount() == f.getMethodType().parameterCount()
+                && parameters(entered) == parameters(f)
                 && !entered.getDescriptor().equals(f.getDescriptor());
+    }
+
+    /** {@return how many parameters {@code f} takes}, read off its descriptor: resolving the types could load or miss a class */
+    private static int parameters(StackWalker.StackFrame f) {
+        return MethodTypeDesc.ofDescriptor(f.getDescriptor()).parameterCount();
     }
 
     /**

@@ -20,6 +20,14 @@ public final class GenericObjectPool {
         return wrapper;
     }
 
+    /**
+     * @param object an object this pool owns from now on, in a wrapper of the user's own
+     * @param state  where the pool says it is
+     */
+    public void putReporting(Object object, Pooled.State state) {
+        allObjects.put(System.identityHashCode(object), new Pooled.Reporting(object, state));
+    }
+
     /** @param passivate runs inside this pool's frame, as a factory callback does */
     public static void returnObject(Runnable passivate) {
         passivate.run();
