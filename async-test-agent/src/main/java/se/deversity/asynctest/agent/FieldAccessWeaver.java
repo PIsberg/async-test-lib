@@ -631,6 +631,7 @@ final class FieldAccessWeaver {
                     delegate = PoolHandOffWeaver.factoryCallback(delegate, staticMethod, name, descriptor); // (#2208)
                     delegate = PoolHandOffWeaver.borrowOverride(delegate, staticMethod, superClass, name,
                             descriptor, typePool); // (#2209)
+                    delegate = PoolHandOffWeaver.borrowStarts(delegate, access); // (#2209 review)
                     return new FieldAccessMethodVisitor(delegate,
                             weaveFieldInstructions && !typeInitializer, typePool,
                             "<init>".equals(name), monitorLoadsFromThis, staticMethod,
@@ -1311,9 +1312,6 @@ final class FieldAccessWeaver {
                 // is published before the pool can hand the object to anyone else (#1983, #2121).
                 PoolHandOffWeaver.offerReturned(getDelegate(), descriptor, poolConfirm);
             }
-            if (PoolHandOffWeaver.mayBorrow(name)) {
-                PoolHandOffWeaver.borrowStarting(getDelegate()); // (#2209)
-            }
             if (poolBorrow) {
                 // A copy of the pool waits under the call and its wait argument, as for a JCTools
                 // poll (#2058).
@@ -1864,9 +1862,6 @@ final class FieldAccessWeaver {
                                            Object... bootstrapMethodArguments) {
             monitorFieldStep = 0;
             noteConstant(null);
-            if (PoolHandOffWeaver.refersToABorrow(bootstrapMethodArguments)) {
-                PoolHandOffWeaver.borrowStarting(getDelegate()); // (#2209 review)
-            }
             super.visitInvokeDynamicInsn(name, descriptor, bootstrapMethodHandle,
                     bootstrapMethodArguments);
         }

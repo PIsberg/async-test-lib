@@ -101,7 +101,7 @@ final class PoolHandOffWeaver {
                     MethodVisitor entered = factoryCallback(
                             borrowOverride(method, staticMethod, superClass, name, descriptor, typePool),
                             staticMethod, name, descriptor);
-                    return handOffs(entered, typePool);
+                    return handOffs(borrowStarts(entered, access), typePool);
                 }
             };
         }
@@ -111,6 +111,7 @@ final class PoolHandOffWeaver {
     }
 
     /** The {@code borrowObject} forms that lend an object: no wait, a {@code Duration}, milliseconds (#2058). */
+    private static final String BORROW_NAME = "borrowObject";
     private static final String BORROW = "()Ljava/lang/Object;";
     private static final String BORROW_DURATION = "(Ljava/time/Duration;)Ljava/lang/Object;";
     private static final String BORROW_MILLIS = "(J)Ljava/lang/Object;";
@@ -186,7 +187,7 @@ final class PoolHandOffWeaver {
                               boolean returning, @Nullable TypePool typePool) {
         if ((opcode != Opcodes.INVOKEVIRTUAL && opcode != Opcodes.INVOKESPECIAL
                         && opcode != Opcodes.INVOKEINTERFACE)
-                || !(returning ? "returnObject" : "borrowObject").equals(name)) {
+                || !(returning ? "returnObject" : BORROW_NAME).equals(name)) {
             return false;
         }
         Kind kind = poolKind(owner, name, descriptor, typePool);
@@ -327,31 +328,45 @@ final class PoolHandOffWeaver {
     }
 
     /**
-     * Inserts a call of {@code poolBorrowStarting()} before any call or method reference named
-     * {@code borrowObject} (#2209). It takes and leaves nothing. An override entered before it is then no
-     * longer taken for one that lends by itself: the borrow it makes may be the pool's, and only some of
-     * those are woven. One typed by a class between that declares the method is not, nor is a method
-     * reference; after either, the call that reached the override records the take, as it always did.
+     * {@return {@code delegate}, with a call of {@code poolBorrowStarting()} before every call and method
+     * reference named {@code borrowObject}} (#2209) It takes and leaves nothing. An override entered before
+     * it is then no longer taken for one that lends by itself: the borrow it makes may be the pool's, and
+     * only some of those are woven. One typed by a class between that declares the method is not, nor is a
+     * method reference; after either, the call that reached the override records the take, as it always did.
      *
-     * @param next the visitor the instruction goes to
+     * <p>The virtual call in a bridge is left out. It reaches the override the bridge stands for, which is
+     * the same call still, and the bridge is where the mark was made: a pool's {@code borrowObject} returns
+     * {@code Object}, so an override that names its type has one.
+     *
+     * @param delegate the visitor the method's instructions go to
+     * @param access   the method's access flags
      */
-    static void borrowStarting(MethodVisitor next) {
-        next.visitMethodInsn(Opcodes.INVOKESTATIC, REGISTRY, "poolBorrowStarting", "()V", false);
-    }
-
-    /** {@return whether a call or method reference named {@code name} may borrow from a pool} */
-    static boolean mayBorrow(String name) {
-        return "borrowObject".equals(name);
-    }
-
-    /** {@return whether an {@code invokedynamic} with these bootstrap arguments makes a reference to a borrow} */
-    static boolean refersToABorrow(Object... bootstrapArguments) {
-        for (Object argument : bootstrapArguments) {
-            if (argument instanceof Handle handle && mayBorrow(handle.getName())) {
-                return true;
+    static MethodVisitor borrowStarts(MethodVisitor delegate, int access) {
+        boolean bridge = (access & Opcodes.ACC_BRIDGE) != 0;
+        return new MethodVisitor(Opcodes.ASM9, delegate) {
+            @Override
+            public void visitMethodInsn(int opcode, String owner, String name, String desc, boolean isInterface) {
+                if (BORROW_NAME.equals(name) && !(bridge && opcode == Opcodes.INVOKEVIRTUAL)) {
+                    borrowStarting();
+                }
+                super.visitMethodInsn(opcode, owner, name, desc, isInterface);
             }
-        }
-        return false;
+
+            @Override
+            public void visitInvokeDynamicInsn(String name, String desc, Handle bootstrap, Object... arguments) {
+                for (Object argument : arguments) {
+                    if (argument instanceof Handle handle && BORROW_NAME.equals(handle.getName())) {
+                        borrowStarting();
+                        break;
+                    }
+                }
+                super.visitInvokeDynamicInsn(name, desc, bootstrap, arguments);
+            }
+
+            private void borrowStarting() {
+                super.visitMethodInsn(Opcodes.INVOKESTATIC, REGISTRY, "poolBorrowStarting", "()V", false);
+            }
+        };
     }
 
     /**
@@ -382,7 +397,7 @@ final class PoolHandOffWeaver {
      * <p>A call typed by the pool class names the pool's method and may run this one. If this one lends
      * by itself nothing orders the hand-off and the outer call must not either, which the library is told
      * here. If it passes the call on, the mark is dropped ahead of the borrow it makes
-     * ({@link #borrowStarting}) and the outer call records the take. An override above a class that
+     * ({@link #borrowStarts}) and the outer call records the take. An override above a class that
      * declares the same method is left unmarked.
      *
      * @param delegate     the visitor the method's instructions go to
@@ -540,9 +555,6 @@ final class PoolHandOffWeaver {
                     // [pool, (key,) object] -> call of ownershipOffered(object, pool) -> as it was
                     offerReturned(getDelegate(), desc, confirm);
                 }
-                if (mayBorrow(name)) {
-                    borrowStarting(getDelegate());
-                }
                 if (borrowing) {
                     // A copy of the pool waits under the call for the take to name it.
                     copyPoolUnderBorrowArguments(getDelegate(), desc);
@@ -552,14 +564,6 @@ final class PoolHandOffWeaver {
                     // [pool, taken] -> [taken, taken, pool] -> call -> [taken]
                     takeBorrowed(getDelegate(), confirm);
                 }
-            }
-
-            @Override
-            public void visitInvokeDynamicInsn(String name, String desc, Handle bootstrap, Object... arguments) {
-                if (refersToABorrow(arguments)) {
-                    borrowStarting(getDelegate());
-                }
-                super.visitInvokeDynamicInsn(name, desc, bootstrap, arguments);
             }
         };
     }
