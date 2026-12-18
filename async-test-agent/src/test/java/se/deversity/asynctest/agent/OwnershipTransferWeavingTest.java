@@ -299,29 +299,124 @@ class OwnershipTransferWeavingTest {
     @Test
     @DisplayName("a write after a recursive return inside a passivate step is not handed on with the inner chunk (#2141 third review)")
     void aRecursiveReturnInsideAPassivateStepHandsNothingOnWrongly() throws Exception {
-        PooledChunkBean bean = new PooledChunkBean();
-        CyclicBarrier step = new CyclicBarrier(2);
         // Worker 0 gives the outer chunk back through giveBackThrough; the outer pool's passivate
         // step gives the inner chunk back through the same method and instruction, then writes
         // shared state. Worker 1 then borrows only the inner chunk and writes the same state. The
         // write was made after the inner return ended: the inner chunk's hand-off orders nothing
         // of it, and the two frames of giveBackThrough cannot be told apart.
+        PooledChunkBean bean = new PooledChunkBean();
+        assertRecursionHandsNothingOnWrongly(recursionThenAnOrdinaryReturn(bean, bean::returnOuterWithInnerInside));
+    }
+
+    @Test
+    @DisplayName("a field write in the inner call before its return does not let the inner return be marked (#2141 fourth review)")
+    void aFieldWriteBeforeTheInnerReturnKeepsTheRecursionUnmarked() throws Exception {
+        // As above, but the inner call writes a field before its return: taking the moved-on
+        // method frame for the end of the outer return would forget the outer mark there.
+        PooledChunkBean bean = new PooledChunkBean();
+        assertRecursionHandsNothingOnWrongly(
+                recursionThenAnOrdinaryReturn(bean, bean::returnOuterWithInnerInsideCounting));
+    }
+
+    @Test
+    @DisplayName("a recursion whose inner return is 70 frames above the outer one marks nothing (#2141 fourth review)")
+    void aDeepRecursionMarksNothing() throws Exception {
+        // The walks stop at 64 frames, short of the outer frame: the inner return must not be
+        // marked, since nothing rules the recursion out.
+        PooledChunkBean bean = new PooledChunkBean();
+        assertRecursionHandsNothingOnWrongly(
+                recursionThenAnOrdinaryReturn(bean, bean::returnOuterWithInnerInsideDeep));
+    }
+
+    @Test
+    @DisplayName("a return to a pool that lends to all forgets the ended return the same instruction made (#2141 fourth review)")
+    void aReturnToAnUnconfirmedPoolForgetsTheEndedReturnBeforeIt() throws Exception {
+        PooledChunkBean bean = new PooledChunkBean();
+        CyclicBarrier step = new CyclicBarrier(2);
+        // Worker 0 gives a chunk back to a confirmed pool through an interface-typed instruction,
+        // then the one object of a pool that lends it to all through the same instruction; that
+        // pool's passivate step writes shared state. Worker 1 borrows the first chunk and writes
+        // the same state. The first return had ended: its chunk orders nothing of that write.
         AtomicityValidator.AtomicityReport report = drive(() -> {
             boolean first = Thread.currentThread().getName().endsWith("-0");
             if (first) {
-                bean.returnOuterWithInnerInside();
+                bean.returnToAConfirmedPoolThenToALenderOfOne();
+            }
+            await(step);
+            if (!first) {
+                bean.borrowFromTheConfirmedPoolAndTouch();
+            }
+            await(step);
+        });
+
+        String findings = String.valueOf(report.unsafeFieldAccesses) + report.totcouRaces + report.unorderedWrites;
+        assertTrue(findings.contains("PooledChunkBean$Shared.touched"),
+                "released with the first chunk, the second pool's passivate write would be hidden. Findings: "
+                        + findings);
+    }
+
+    @Test
+    @DisplayName("a sixth nested return from the first's instruction marks nothing once the marks overflowed (#2141 fourth review)")
+    void aRecursionAfterTheMarksOverflowedMarksNothing() throws Exception {
+        PooledChunkBean bean = new PooledChunkBean();
+        CyclicBarrier step = new CyclicBarrier(2);
+        // Five returns nest through passivate steps, past the four marks a thread keeps, so every
+        // mark is dropped; the sixth repeats the first's instruction. The first pool's passivate
+        // step then writes shared state, and worker 1 borrows only the sixth chunk and writes it.
+        AtomicityValidator.AtomicityReport report = drive(() -> {
+            boolean first = Thread.currentThread().getName().endsWith("-0");
+            if (first) {
+                bean.nestFiveReturnsThenRepeatTheFirst();
+            }
+            await(step);
+            if (!first) {
+                bean.borrowTheSixthAndTouch();
+            }
+            await(step);
+        });
+
+        String findings = String.valueOf(report.unsafeFieldAccesses) + report.totcouRaces + report.unorderedWrites;
+        assertTrue(findings.contains("PooledChunkBean$Shared.touched"),
+                "released with the sixth chunk, the first passivate step's write would be hidden. Findings: "
+                        + findings);
+    }
+
+    /**
+     * Worker 0 runs {@code recursion}, worker 1 borrows the inner chunk and writes the state the outer
+     * passivate step wrote; then each in turn uses a resetting pool, whose reset must be handed on
+     * again once the recursion is over.
+     */
+    private static AtomicityValidator.AtomicityReport recursionThenAnOrdinaryReturn(
+            PooledChunkBean bean, Runnable recursion) throws Exception {
+        CyclicBarrier step = new CyclicBarrier(2);
+        return drive(() -> {
+            boolean first = Thread.currentThread().getName().endsWith("-0");
+            if (first) {
+                recursion.run();
             }
             await(step);
             if (!first) {
                 bean.borrowInnerAndTouchShared();
             }
             await(step);
+            if (first) {
+                bean.useAfterRecursion();
+            }
+            await(step);
+            if (!first) {
+                bean.useAfterRecursion();
+            }
+            await(step);
         });
+    }
 
+    private static void assertRecursionHandsNothingOnWrongly(AtomicityValidator.AtomicityReport report) {
         String findings = String.valueOf(report.unsafeFieldAccesses) + report.totcouRaces + report.unorderedWrites;
-        assertTrue(findings.contains("PooledChunkBean$Part.written"),
+        assertTrue(findings.contains("PooledChunkBean$Shared.touched"),
                 "released with the inner chunk, the outer passivate step's write would be ordered "
                         + "before worker 1's and hidden. Findings: " + findings);
+        assertFalse(findings.contains("PooledChunkBean$Part.written"),
+                "after the recursion an ordinary return must hand its reset on again. Findings: " + findings);
     }
 
     @Test

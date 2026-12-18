@@ -1,11 +1,14 @@
 package com.example.agentfixture;
 
+import com.example.unwoven.SharingPool;
 import com.example.unwoven.SubclassedPool;
 import com.example.unwoven.commons.pool2.ObjectPool;
 import com.example.unwoven.commons.pool2.TrackedPool;
 import com.example.unwoven.commons.pool2.impl.GenericKeyedObjectPool;
 import com.example.unwoven.commons.pool2.impl.GenericObjectPool;
 import com.example.unwoven.commons.pool2.impl.SoftReferenceObjectPool;
+import java.util.ArrayList;
+import java.util.List;
 
 /**
  * One mutable chunk lent out by a commons-pool2-shaped pool, the way Jedis's {@code JedisPool}
@@ -21,6 +24,11 @@ public final class PooledChunkBean {
     public static final class Chunk {
         int allocated;
         final Part part = new Part();
+    }
+
+    /** State no pool lends, written inside a pool's passivate step and by another thread (#2141). */
+    public static final class Shared {
+        int touched;
     }
 
     /**
@@ -67,7 +75,26 @@ public final class PooledChunkBean {
     private final GenericObjectPool<Chunk> outerPool = new GenericObjectPool<>();
     private final GenericObjectPool<Chunk> innerPool = new GenericObjectPool<>();
     private Chunk innerHeld;
-    private final Part recursionShared = new Part();
+    private final Shared recursionShared = new Shared();
+    private boolean countingRecursion;
+    private boolean deepRecursion;
+    private int returnedCount;
+
+    /** A resetting pool of one chunk, used after a recursion left the thread unable to mark (#2141 fourth review). */
+    private final GenericObjectPool<Chunk> afterRecursionPool = new GenericObjectPool<>();
+
+    /** A confirmed pool and one that lends its one object to all, both reached through the interface. */
+    private final ObjectPool<Chunk> confirmedThroughInterface;
+    private final ObjectPool<Chunk> lendingToAll;
+    private final Shared afterSharingReturn = new Shared();
+
+    /**
+     * Six pools whose passivate steps nest returns five deep; the sixth return repeats the first's
+     * instruction (#2141 fourth review).
+     */
+    private final List<GenericObjectPool<Chunk>> nestPools = new ArrayList<>();
+    private final Chunk[] nestHeld = new Chunk[6];
+    private final Shared nestShared = new Shared();
 
     /**
      * A resetting pool holding four chunks, returned in a loop (#2141 review). Four, not five: a
@@ -93,6 +120,30 @@ public final class PooledChunkBean {
         reachedThroughInterface.onReturn(chunk -> chunk.part.written = 0);
         reachedThroughInterface.addObject(new Chunk());
         resettingInterfacePool = reachedThroughInterface;
+        afterRecursionPool.onReturn(chunk -> chunk.part.written = 0);
+        afterRecursionPool.addObject(new Chunk());
+        GenericObjectPool<Chunk> confirmed = new GenericObjectPool<>();
+        confirmed.onReturn(chunk -> chunk.part.written = 0);
+        confirmed.addObject(new Chunk());
+        confirmedThroughInterface = confirmed;
+        SharingPool<Chunk> sharing = new SharingPool<>();
+        sharing.onReturn(chunk -> afterSharingReturn.touched = 0);
+        sharing.addObject(new Chunk());
+        lendingToAll = sharing;
+        for (int level = 0; level < 6; level++) {
+            GenericObjectPool<Chunk> pool = new GenericObjectPool<>();
+            pool.addObject(new Chunk());
+            int next = level + 1;
+            if (next < 6) {
+                pool.onReturn(chunk -> {
+                    nest(next);
+                    if (next == 1) {
+                        nestShared.touched = 0;
+                    }
+                });
+            }
+            nestPools.add(pool);
+        }
         batchPool.onReturn(chunk -> chunk.part.written = 0);
         batchOfFivePool.onReturn(chunk -> chunk.part.written = 0);
         for (int i = 0; i < 5; i++) {
@@ -104,9 +155,15 @@ public final class PooledChunkBean {
             Chunk inner = innerHeld;
             if (inner != null) {
                 innerHeld = null;
-                giveBackThrough(inner, innerPool);
+                if (deepRecursion) {
+                    descend(70, inner, innerPool, this);
+                } else if (countingRecursion) {
+                    giveBackCounting(inner, innerPool);
+                } else {
+                    giveBackThrough(inner, innerPool);
+                }
             }
-            recursionShared.written = 0;
+            recursionShared.touched = 0;
         });
         for (int i = 0; i < 4; i++) {
             batchPool.addObject(new Chunk());
@@ -345,10 +402,117 @@ public final class PooledChunkBean {
         }
     }
 
+    /**
+     * {@link #giveBackThrough} after a field write, so the inner call touches state before its return.
+     *
+     * @param chunk the chunk to give back
+     * @param to    the pool it came from
+     */
+    public void giveBackCounting(Chunk chunk, GenericObjectPool<Chunk> to) {
+        returnedCount++;
+        to.returnObject(chunk);
+    }
+
+    /** {@link #returnOuterWithInnerInside} through {@link #giveBackCounting}. */
+    public void returnOuterWithInnerInsideCounting() {
+        countingRecursion = true;
+        Chunk outer = outerPool.borrowObject();
+        innerHeld = innerPool.borrowObject();
+        if (outer != null) {
+            giveBackCounting(outer, outerPool);
+        }
+    }
+
+    /** {@link #returnOuterWithInnerInside} with the inner return made 70 frames above the outer one. */
+    public void returnOuterWithInnerInsideDeep() {
+        deepRecursion = true;
+        returnOuterWithInnerInside();
+    }
+
+    private static void descend(int depth, Chunk chunk, GenericObjectPool<Chunk> to, PooledChunkBean bean) {
+        if (depth == 0) {
+            bean.giveBackThrough(chunk, to);
+        } else {
+            descend(depth - 1, chunk, to, bean);
+        }
+    }
+
+    /** Borrows the one chunk of a resetting pool, writes its part, gives it back. */
+    public void useAfterRecursion() {
+        Chunk chunk = afterRecursionPool.borrowObject();
+        usePart(chunk);
+        if (chunk != null) {
+            afterRecursionPool.returnObject(chunk);
+        }
+    }
+
+    /**
+     * Returns a chunk to a confirmed pool, then, from the same instruction and with no access in
+     * between, the one object of a pool that lends it to all, whose passivate step writes shared state.
+     */
+    public void returnToAConfirmedPoolThenToALenderOfOne() {
+        ObjectPool<Chunk> confirmed = confirmedThroughInterface;
+        ObjectPool<Chunk> sharing = lendingToAll;
+        Chunk lent = confirmed.borrowObject();
+        Chunk one = sharing.borrowObject();
+        giveBackVia(confirmed, lent);
+        giveBackVia(sharing, one);
+    }
+
+    /** Borrows from the confirmed pool, writes the state the other pool's passivate step writes. */
+    public void borrowFromTheConfirmedPoolAndTouch() {
+        ObjectPool<Chunk> confirmed = confirmedThroughInterface;
+        Chunk lent = confirmed.borrowObject();
+        afterSharingReturn.touched = afterSharingReturn.touched + 1;
+        giveBackVia(confirmed, lent);
+    }
+
+    private static void giveBackVia(ObjectPool<Chunk> to, Chunk chunk) {
+        if (chunk != null) {
+            to.returnObject(chunk);
+        }
+    }
+
+    /**
+     * Gives back the chunk held at {@code level}. Levels 0 and 5 share one instruction and the
+     * others have one each, so the sixth return repeats the first's instruction five returns deep.
+     *
+     * @param level which pool and chunk, 0 to 5
+     */
+    void nest(int level) {
+        Chunk chunk = nestHeld[level];
+        GenericObjectPool<Chunk> pool = nestPools.get(level);
+        switch (level) {
+            case 0, 5 -> pool.returnObject(chunk);
+            case 1 -> pool.returnObject(chunk);
+            case 2 -> pool.returnObject(chunk);
+            case 3 -> pool.returnObject(chunk);
+            default -> pool.returnObject(chunk);
+        }
+    }
+
+    /** Borrows one chunk from each of the six nesting pools, then gives the first back. */
+    public void nestFiveReturnsThenRepeatTheFirst() {
+        for (int level = 0; level < 6; level++) {
+            nestHeld[level] = nestPools.get(level).borrowObject();
+        }
+        nest(0);
+    }
+
+    /** Borrows the sixth chunk, writes the state the first pool's passivate step writes, gives it back. */
+    public void borrowTheSixthAndTouch() {
+        GenericObjectPool<Chunk> pool = nestPools.get(5);
+        Chunk chunk = pool.borrowObject();
+        nestShared.touched = nestShared.touched + 1;
+        if (chunk != null) {
+            pool.returnObject(chunk);
+        }
+    }
+
     /** Borrows the inner chunk, writes the state the outer passivate step writes, gives the chunk back. */
     public void borrowInnerAndTouchShared() {
         Chunk inner = innerPool.borrowObject();
-        recursionShared.written = recursionShared.written + 1;
+        recursionShared.touched = recursionShared.touched + 1;
         if (inner != null) {
             innerPool.returnObject(inner);
         }

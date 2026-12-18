@@ -25,17 +25,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   reported. Reproduced first in `OwnershipTransferWeavingTest` (red, then green); twins pin each
   guard by going red without it: a second pool's return the agent did not see, a write after the
   chunk is idle again, four returns in a loop from one instruction, five whose last chunk alone
-  changes hands, and a return made again inside its own callback, besides keyed and
+  changes hands, a return made again inside its own callback (directly, after a field write, and
+  70 frames up), a sixth nested return after the marks overflowed, and a return to a pool that
+  lends to all after one to a confirmed pool from the same instruction, besides keyed and
   interface-typed passivate writes that stay silent; the default mode, which follows
   the pooled object only, was already silent (`DefaultModePoolHandOffTest` pins it). Not covered,
   each keeping its finding: a collection or array access in the callback, an `activateObject` on
   the borrower, more than four returns nested inside each other's callbacks, a return made again
-  from the same instruction inside its own callback (a recursion), and an access more than 64
-  frames above the call site (#2208).
+  from the same instruction inside its own callback (a recursion), an access more than 64
+  frames above the call site, and every return on a thread once a walk there was cut at 64
+  frames with a recursion not ruled out (#2208).
   The cost is a stack walk per access on a thread with a return in progress, from the access
-  down to the woven call site only, at most 64 frames; `RunnerAllocationBudgetTest` gains a
-  pool-return body held to 105,000 bytes per execution (66,373 to 89,724 measured on JDK 21, 25
-  and 27; walking the whole stack read 107,960 and up).
+  down to the woven call site, or to the bottom of the stack once that method has moved on, at
+  most 64 frames; `RunnerAllocationBudgetTest` gains a
+  pool-return body held to 120,000 bytes per execution (77,628 to 105,981 measured on JDK 21, 25
+  and 27; walking the whole stack read 134,467 and up on JDK 21 and 25).
 
 - **The coroutine agent feeds hear steps on kotlinx's shared `Dispatchers.Default` and `IO` workers**
   (#2202). `KOTLIN_FLOW_AND_CHANNEL_CONCURRENCY` (#2194) heard an `emit`, `send` or `close` only on a

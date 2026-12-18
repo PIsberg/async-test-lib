@@ -172,6 +172,18 @@ public final class AgentPoolHooks {
     }
 
     /**
+     * Forgets the returns this thread marked that have ended, for an offer to a pool that is not
+     * confirmed: it records nothing, but a mark an earlier return from the same instruction left would
+     * otherwise match that pool's passivate step and release the earlier object (#2141 fourth review).
+     */
+    public static void forgetEndedReturns() {
+        Returns returns = returnsSeen ? RETURNING.get() : null;
+        if (returns != null) {
+            forgetEnded(returns);
+        }
+    }
+
+    /**
      * Called after a woven access was stamped with the thread's clock (#2141). While the thread is
      * inside a factory's {@code passivateObject} or {@code validateObject} that a confirmed pool's
      * {@code returnObject} called for an object this thread gave back, the access is released again
@@ -184,8 +196,9 @@ public final class AgentPoolHooks {
      *
      * <p>Costs one volatile read until a pool took something back. After that, on a thread with a
      * return in progress, one stack walk per access from the access down to the woven call site,
-     * which stops there (at most {@link #MAX_WALK} frames), and a clock release per access in the
-     * callback; each offer on such a thread also walks to forget returns that ended. Limits, each
+     * which stops there, or goes on to the bottom of the stack when that method has moved on (at
+     * most {@link #MAX_WALK} frames), and a clock release per access in the callback; each offer on
+     * such a thread also walks to forget returns that ended. Limits, each
      * of which only keeps a finding: more than {@link Returns#MAX} nested returns, a recursion
      * through a callback from the same instruction, and an access more than {@link #MAX_WALK}
      * frames above the call site.
@@ -196,7 +209,7 @@ public final class AgentPoolHooks {
         }
         Returns returns = RETURNING.get();
         while (returns != null && returns.size > 0) {
-            int verdict = walk(returns, returns.blind);
+            int verdict = walk(returns);
             if (verdict == CUT) {
                 returns.blind = true;
                 verdict = GONE;
@@ -218,8 +231,7 @@ public final class AgentPoolHooks {
     /** Pops every innermost return whose call has ended. */
     private static void forgetEnded(Returns returns) {
         while (returns.size > 0) {
-            // An offer may be a recursion's inner return: the moved-on frame may be the inner one.
-            int verdict = walk(returns, true);
+            int verdict = walk(returns);
             if (verdict == CUT) {
                 returns.blind = true;
             } else if (verdict != GONE) {
@@ -229,8 +241,8 @@ public final class AgentPoolHooks {
         }
     }
 
-    private static int walk(Returns returns, boolean deeper) {
-        return FRAMES.walk(frames -> inside(frames.iterator(), returns, deeper));
+    private static int walk(Returns returns) {
+        return FRAMES.walk(frames -> inside(frames.iterator(), returns));
     }
 
     /**
@@ -265,9 +277,10 @@ public final class AgentPoolHooks {
      * finding.
      *
      * <p>When that method's first frame has moved on, a deeper frame of it may still be at the call,
-     * a recursion through a factory callback; {@code deeper} looks for it, which an offer always
-     * does and an access does only while the thread is {@link Returns#blind}: otherwise every
-     * return in progress is marked and {@link Returns#push} has refused such a recursion.
+     * a recursion through a factory callback, so the walk goes on looking for one. Taking the
+     * moved-on frame for the end of the return would forget the outer return's mark from inside
+     * the inner call, and {@link Returns#push} would then mark the inner return, which the outer
+     * frame matches once the inner one has ended (#2141 fourth review).
      *
      * @return {@link #GONE} when that frame is no longer at the pool call (or is not on the stack),
      *     {@link #CALLBACK} when the frame above it is the trusted pool's {@code returnObject} and the
@@ -275,7 +288,7 @@ public final class AgentPoolHooks {
      *     the first frame of that method is elsewhere but a deeper one is at the pool call, else
      *     {@link #RUNNING}
      */
-    private static int inside(Iterator<StackWalker.StackFrame> frames, Returns returns, boolean deeper) {
+    private static int inside(Iterator<StackWalker.StackFrame> frames, Returns returns) {
         StackWalker.StackFrame above = null;
         StackWalker.StackFrame twoAbove = null;
         int call = returns.calls[returns.size - 1];
@@ -296,14 +309,14 @@ public final class AgentPoolHooks {
         if (read >= MAX_WALK) {
             return CUT; // not found within reach: forgotten, which only keeps findings
         }
-        if (above == null || !returns.madeBy(above) || !deeper) {
-            return GONE; // the method that made the return is not on the stack, or has moved on
+        if (above == null || !returns.madeBy(above)) {
+            return GONE; // the method that made the return is not on the stack
         }
         // That method's first frame has moved on. A deeper frame of it still at the pool call is a
         // recursion through a factory callback: the mark may belong to either.
         for (; read < MAX_WALK && frames.hasNext(); read++) {
             StackWalker.StackFrame frame = frames.next();
-            if (returns.madeBy(frame) && frame.getByteCodeIndex() == call && isPoolReturn(above)) {
+            if (frame.getByteCodeIndex() == call && returns.madeBy(frame) && isPoolReturn(above)) {
                 return AMBIGUOUS;
             }
             above = frame;
@@ -327,7 +340,9 @@ public final class AgentPoolHooks {
      *
      * <p>That scan runs only while the thread is {@link Returns#blind}: with every return in progress
      * marked, {@link Returns#push} already refuses a second one from a live instruction. A scan that
-     * reaches the bottom of the stack with no trusted pool's {@code returnObject} below clears it.
+     * reaches the bottom of the stack with no trusted pool's {@code returnObject} below clears it; one
+     * cut short at {@link #MAX_WALK} frames makes no mark, since a recursion further down is not
+     * ruled out. A thread deeper than that stays blind, which only keeps findings.
      */
     private static StackWalker.@Nullable StackFrame callSite(Returns returns) {
         return FRAMES.walk(frames -> {
@@ -361,7 +376,10 @@ public final class AgentPoolHooks {
                 }
                 above = frame;
             }
-            if (!poolBelow && !it.hasNext()) {
+            if (it.hasNext()) {
+                return null; // cut short: a recursion further down cannot be ruled out, so no mark
+            }
+            if (!poolBelow) {
                 returns.blind = false; // no return in progress anywhere below: every mark is sound again
             }
             return found;

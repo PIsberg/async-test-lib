@@ -181,18 +181,19 @@ class RunnerAllocationBudgetTest {
      * that decide whether an access is inside the pool's call, and the release of the one inside
      * it, which the body checks happened, and what a return cost before them.
      *
-     * <p>Measured 2026-12-17 on Windows 11 from a 1-byte ceiling's failure message, one JVM per
-     * reading: JDK 27 66,373 / 66,668; JDK 25 73,078; JDK 21 89,626 / 89,724. JDK 26, a CI leg, was
-     * not measured locally. The same body with a whole-stack walk added to each decision, what the
-     * first version of #2141 did, read 107,960 on JDK 27 and 145,420 on JDK 21.
+     * <p>Measured 2026-12-18 on Windows 11 from a 1-byte ceiling's failure message, one JVM per
+     * reading: JDK 27 77,628 / 77,743; JDK 25 86,643; JDK 21 105,913 / 105,981. JDK 26, a CI leg, was
+     * not measured locally. About 16,000 of that on JDK 21 is the walk on past a method frame that
+     * moved on, which tells a recursion through a factory callback from a return that ended. The
+     * same body with a whole-stack walk added to each decision read 118,894 on JDK 27, 134,467 on
+     * JDK 25 and 161,525 on JDK 21.
      *
-     * <p>105,000 is 1.17x the highest reading, 15,276 bytes above it, and below the whole-stack
-     * version's lowest reading, so a decision that walks the whole stack again is red on both JDKs.
-     * The walks go down from the access to the woven call site and stop, and never read more than
-     * 64 frames: the frames of the caller's caller, JUnit's and the runner's, are not read. Removing
-     * that cap alone is not seen here, since this body's stack is shallower than 64 frames.
+     * <p>120,000 is 1.13x the highest reading, 14,019 bytes above it. A decision that walks the whole
+     * stack again is red on JDK 21 and 25 (and 26, between them); on JDK 27 it reads 118,894 and
+     * passes, so the older JDKs' legs are the ones that catch it. The walks never read more than 64
+     * frames, which this body's stack does not reach, so removing that cap alone is not seen here.
      */
-    static final long POOL_RETURN_CEILING_BYTES_PER_EXECUTION = 105_000L;
+    static final long POOL_RETURN_CEILING_BYTES_PER_EXECUTION = 120_000L;
 
     /** Returns to a pool per execution of the pool body. */
     static final int POOL_RETURNS = 16;

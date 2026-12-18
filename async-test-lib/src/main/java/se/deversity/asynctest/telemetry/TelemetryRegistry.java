@@ -6118,9 +6118,10 @@ public final class TelemetryRegistry {
      * A rejected offer's happens-before release is not harmless, and the hook withdraws it with
      * {@link #ownershipRefused} (#742).
      *
-     * <p>Non-throwing like every other hook on this path, and allocation-free except on a return
-     * to a confirmed pool, where {@code AgentPoolHooks} walks the top of the stack to find the call
-     * site (#2141).
+     * <p>Non-throwing like every other hook on this path, and allocation-free until a confirmed
+     * pool took something back on this thread: from then on, while a return is marked, every offer
+     * walks the stack to forget returns that ended, and a return to a confirmed pool walks it to
+     * find the call site ({@code AgentPoolHooks}, #2141).
      *
      * @param offered   the element being offered, or {@code null}
      * @param container the queue it is offered to
@@ -6134,7 +6135,8 @@ public final class TelemetryRegistry {
      * {@link #ownershipOffered(Object, Object)} for a {@code returnObject} typed by commons-pool2's
      * {@code ObjectPool} or {@code KeyedObjectPool} interface, or by {@code BaseObjectPool}
      * (#2121). Such a call may reach any implementation, so the offer is recorded only when
-     * {@link HappensBefore#lendsAsAPool} confirms the pool's class; otherwise nothing is.
+     * {@link HappensBefore#lendsAsAPool} confirms the pool's class; otherwise nothing is, and the
+     * thread's marked returns that ended are forgotten.
      *
      * @param offered the object given back, or {@code null}
      * @param pool    the object {@code returnObject} was called on
@@ -6143,6 +6145,8 @@ public final class TelemetryRegistry {
     public static void ownershipOfferedToPool(@Nullable Object offered, @Nullable Object pool) {
         if (HappensBefore.lendsAsAPool(pool)) {
             ownershipOffered(offered, pool);
+        } else {
+            AgentPoolHooks.forgetEndedReturns(); // so its passivate step cannot match an ended return's mark (#2141)
         }
     }
 
