@@ -23,8 +23,10 @@ import java.util.Set;
  * <p>Read by reflection, and only for an access that would otherwise be reported. No lock is taken:
  * 2.13 holds a wrapper's monitor for the whole of a return, factory callbacks included, and
  * {@code getState()} wants that monitor, so a caller inside a method of the object that a callback
- * also locks would deadlock with it. The state is read from its field instead. A pool that cannot be
- * read, in a module that is not open for one, has confirmed nothing, so nothing is reported.
+ * also locks would deadlock with it. The state is read from its field instead. On a module path the
+ * agent opens the pool's package to the library (#2211). A pool that still cannot be read, one whose
+ * release renamed a table for instance, has confirmed nothing, so nothing is reported, and the run
+ * says so once.
  */
 final class PoolLeases {
 
@@ -93,23 +95,34 @@ final class PoolLeases {
     private PoolLeases() {
     }
 
+    /** What a pool said about one object. */
+    enum Answer {
+        /** It has the object back: idle, or on its way there. */
+        BACK,
+        /** The object is on loan, or the pool destroyed or never owned it, so no next borrower can get it. */
+        NOT_BACK,
+        /** It could not be asked: a module closed to the library, or a pool without the tables it knows. */
+        UNREADABLE
+    }
+
     /**
-     * {@return whether {@code pool} says it has {@code pooled} back}: idle, or on its way there. {@code
-     * false} as well for an object it destroyed or never owned, which no next borrower can get, and
-     * when the pool cannot be asked.
+     * {@return what {@code pool} says about {@code pooled}} {@link Answer#NOT_BACK} as well for what is
+     * no pool the library trusts.
      *
      * @param pool   the pool that lent it; {@code null} when that is no longer known
      * @param pooled the object, by identity
      */
-    static boolean isBack(@Nullable Object pool, Object pooled) {
+    static Answer ask(@Nullable Object pool, Object pooled) {
         if (pool == null || !HappensBefore.lendsAsAPool(pool)) {
-            return false;
+            return Answer.NOT_BACK;
         }
         try {
             Object state = stateIn(entries(pool), pooled);
-            return state != null && BACK.contains(state.toString());
-        } catch (ReflectiveOperationException | RuntimeException unreadable) { // NOPMD AvoidCatchingGenericException - a pool that cannot answer confirms nothing
-            return false;
+            return state != null && BACK.contains(state.toString()) ? Answer.BACK : Answer.NOT_BACK;
+        } catch (ReflectiveOperationException unreadable) { // NOPMD - a pool that cannot answer confirms nothing
+            return Answer.UNREADABLE;
+        } catch (RuntimeException changing) { // NOPMD AvoidCatchingGenericException - its list changed under the copy, this once
+            return Answer.NOT_BACK;
         }
     }
 

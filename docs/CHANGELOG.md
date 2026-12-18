@@ -19,6 +19,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   schedule during the run, since the replay may then interleave differently. `runner.config` logs
   `runSeed=` at DEBUG. `runSeed` and `replaySeed` cannot both be set. The existing replay line is
   unchanged.
+- **A run names a pool it could not ask** (#2211). Before `POOLED_OBJECT_USE_AFTER_RETURN` reports a use the
+  agent saw, it asks the pool whether the object is back. When the pool cannot be read the use is not
+  reported, and the run now says so once, with the pool's class, in `runner.telemetry.pool-unreadable` at
+  INFO.
 
 ### Fixed
 
@@ -33,6 +37,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `collections=true` alone, a coroutine launched by a Kotlin `object`'s initializer was left out of
   `UNSTRUCTURED_COROUTINE_LEAK`, but a child it launched afterwards on one of the run's threads was
   reported. The launch hook now asks the child's `Job` for its parents.
+- **A use after return is reported with commons-pool2 on the module path** (#2211). Since 2.12.0 it is a module that
+  opens nothing, so the library could not read the pool's table and reported nothing. The agent now opens
+  the pool's `pool2.impl` package to the library's module alone.
 
 ## [1.16.0] - 2026-12-16
 

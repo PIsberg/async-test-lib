@@ -260,9 +260,12 @@ returned session is reported. `toString`, `equals`, `hashCode`, `compareTo`, `fi
 with no argument are no use: a caller may log, compare or close what it gave back. A field read
 directly needs `fields=true`, and a class outside `includes=`, a driver's connection say, has to be
 named there. In every mode the pool itself is asked before a use is reported, since a borrow through
-`pool::borrowObject` or outside `includes=` is not seen; where commons-pool2 is a module that is not
-open to the library it cannot be asked, and nothing is reported. Nor is a use while another thread
-holds the next lease, which that thread may have handed on.
+`pool::borrowObject` or outside `includes=` is not seen. On a module path the agent opens the pool's
+`pool2.impl` package to the library for that (1.17.0,
+[#2211](https://github.com/PIsberg/async-test-lib/issues/2211)). A pool that still cannot be read, a release
+that keeps its objects another way for instance, reports nothing, and the run names it once in
+`runner.telemetry.pool-unreadable` at INFO. Nor is a use reported while another thread holds the next
+lease, which that thread may have handed on.
 The hook at a method's entry costs one volatile read until a commons-pool2 pool has lent an object in
 the JVM; from then until the JVM ends, 2 to 4 ns a call on a run's thread (Windows, 16 cores, a method
 of 1.3 ns).

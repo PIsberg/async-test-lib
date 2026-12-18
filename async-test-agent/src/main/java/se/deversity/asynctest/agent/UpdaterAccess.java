@@ -56,6 +56,11 @@ import org.jspecify.annotations.Nullable;
  * {@code sun.nio.ch}, so a woven {@code FileChannel.lock} can read the file a channel was opened on,
  * which the public API does not expose (#2188).
  *
+ * <p>In every mode the same module also gets the {@code pool2.impl} package of each named module that
+ * holds a commons-pool2, {@code org.apache.commons.pool2} since 2.12.0 or a repackaged copy, so the
+ * library can ask a pool whether an object is back before it reports a use of it (#2211). The modules
+ * are looked up in the boot layer and in the woven class's own, which needs no pool class loaded.
+ *
  * <p>Failure is silent, like {@link AtomicFieldRegistry}: without the opening an updater bound
  * before the attach stays unresolved and its spinlock undeclared, and a lock's owner is judged by
  * name, both of which report rather than hide, while an exception here would cost a class its
@@ -74,6 +79,9 @@ final class UpdaterAccess {
     private static final String CONCURRENT_PACKAGE = "java.util.concurrent";
 
     private static final String NIO_CHANNEL_IMPL_PACKAGE = "sun.nio.ch";
+
+    /** The tail of the package commons-pool2 and its repackaged copies keep their pools in. */
+    private static final String POOL_IMPL_TAIL = ".pool2.impl";
 
     /**
      * The library class every woven hook call goes through. Named, not referenced as a class
@@ -162,10 +170,31 @@ final class UpdaterAccess {
             if (!opens.isEmpty()) {
                 inst.redefineModule(javaBase, Set.of(), Map.of(), opens, Set.of(), Map.of());
             }
+            openPools(inst, library, ModuleLayer.boot());
+            ModuleLayer layer = woven == null ? null : woven.getLayer();
+            if (layer != null && layer != ModuleLayer.boot()) { // NOPMD CompareObjectsWithEquals - one boot layer
+                openPools(inst, library, layer);
+            }
         } catch (ClassNotFoundException | RuntimeException | LinkageError e) { // NOPMD - see the class javadoc
             // Unresolved updaters report rather than hide; see the class javadoc.
         }
         HANDLED.add(loader);
+    }
+
+    /** Opens the {@code pool2.impl} package of every module in {@code layer} and its parents to {@code library} (#2211). */
+    private static void openPools(Instrumentation inst, Module library, ModuleLayer layer) {
+        for (Module module : layer.modules()) {
+            for (String name : module.getPackages()) {
+                if (name.endsWith(POOL_IMPL_TAIL) && !module.isOpen(name, library)) {
+                    inst.redefineModule(module, Set.of(), Map.of(), Map.of(name, Set.of(library)), Set.of(), Map.of());
+                }
+            }
+        }
+        for (ModuleLayer parent : layer.parents()) {
+            if (parent != ModuleLayer.boot()) { // NOPMD CompareObjectsWithEquals - one boot layer, done by the caller
+                openPools(inst, library, parent);
+            }
+        }
     }
 
     /**

@@ -1100,6 +1100,17 @@ public final class AsyncTestContext {
     }
 
     /**
+     * Internal: {@return the class of a pool that could not say whether an object it lent was back, or
+     * {@code null} (#2211)} For the runner's report; not part of the stable public API.
+     *
+     * @since 1.17.0
+     */
+    @API(status = Status.INTERNAL, since = "1.17.0")
+    public @Nullable String unreadablePool() {
+        return pooledObjectUseAfterReturnDetector == null ? null : pooledObjectUseAfterReturnDetector.unreadablePool();
+    }
+
+    /**
      * Internal: tells this run's deadlock detector, when enabled, which threads are the run's, so
      * a deadlock that forms in another run in progress at the same time is left to that run
      * (#1385). A thread is the run's when it is in {@code workerThreadIds} or was started by one

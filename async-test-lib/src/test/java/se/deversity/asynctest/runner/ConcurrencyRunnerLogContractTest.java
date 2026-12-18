@@ -11,6 +11,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.slf4j.LoggerFactory;
+import se.deversity.asynctest.AgentPoolHooks;
 import se.deversity.asynctest.AsyncTest;
 import se.deversity.asynctest.AsyncTestContext;
 import se.deversity.asynctest.FailOn;
@@ -1001,6 +1002,57 @@ class ConcurrencyRunnerLogContractTest {
 
         assertTrue(events().stream().noneMatch(m -> m.startsWith("runner.telemetry.lockset-overflow")),
             "no drop, no line: " + events());
+    }
+
+    @Test
+    @DisplayName("a pool that cannot say where an object is, is named once per test at INFO (#2211)")
+    void anUnreadablePoolIsAnnouncedPerTest() {
+        EngineTestKit.engine("junit-jupiter")
+            .selectors(selectClass(UnreadablePoolDummy.class))
+            .execute()
+            .testEvents()
+            .assertStatistics(stats -> stats.succeeded(1));
+
+        List<ILoggingEvent> lines = appender.list.stream()
+            .filter(e -> e.getFormattedMessage().startsWith("runner.telemetry.pool-unreadable"))
+            .toList();
+        assertEquals(1, lines.size(), "one event per test, whatever the number of uses: " + events());
+        assertSame(Level.INFO, lines.get(0).getLevel(), "an observation about this body, so INFO");
+        assertTrue(lines.get(0).getFormattedMessage().startsWith(
+                "runner.telemetry.pool-unreadable test=usesWhatItReturned pool="
+                    + UnreadablePoolDummy.Pool.class.getName() + " "),
+            "the event names the test and the pool: " + lines.get(0).getFormattedMessage());
+    }
+
+    @Test
+    @DisplayName("a run that asked no unreadable pool says nothing about pools (#2211)")
+    void aRunWithoutAnUnreadablePoolSaysNothing() {
+        EngineTestKit.engine("junit-jupiter")
+            .selectors(selectClass(NarratedDummy.class))
+            .execute()
+            .testEvents()
+            .assertStatistics(stats -> stats.succeeded(1));
+
+        assertTrue(events().stream().noneMatch(m -> m.startsWith("runner.telemetry.pool-unreadable")),
+            "no unreadable pool, no line: " + events());
+    }
+
+    /** Uses an object after returning it to a pool that keeps no table the library knows. */
+    static class UnreadablePoolDummy {
+        /** Named as commons-pool2 names its pool, through its superclass, with no {@code allObjects}. */
+        static final class Pool
+                extends com.example.pool2fixture.shaded.org.apache.commons.pool2.impl.GenericObjectPool {
+        }
+
+        private static final Pool POOL = new Pool();
+
+        @AsyncTest(threads = 2, invocations = 2, includes = DetectorType.POOLED_OBJECT_USE_AFTER_RETURN)
+        void usesWhatItReturned() {
+            Object conn = new Object();
+            AgentPoolHooks.taken(conn, POOL);
+            AgentPoolHooks.offered(conn, POOL);
+            AgentPoolHooks.accessed(conn, false, "Conn.rows");
+        }
     }
 
     /** Each worker nests 65 distinct locks, one past the per-thread bound, and releases them. */

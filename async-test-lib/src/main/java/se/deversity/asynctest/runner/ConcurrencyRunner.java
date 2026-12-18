@@ -651,6 +651,7 @@ public class ConcurrencyRunner {
             }
             announceUntrackedArrayAccesses(phase2Context.untrackedArrayAccesses(), testMethod.getName());
             announceLocksetOverflows(phase2Context.locksetOverflows(), testMethod.getName());
+            announceUnreadablePool(phase2Context.unreadablePool(), testMethod.getName());
             if (pinningStream != null) {
                 closePinningStream(pinningStream, testMethod.getName());
             }
@@ -2324,6 +2325,23 @@ public class ConcurrencyRunner {
                     + "hint=\"check a reported race among accesses under these locks against the code"
                     + " before trusting it\"",
                 testName, dropped, HeldLocks.MAX_DEPTH, HeldLocks.MAX_DEPTH);
+        }
+    }
+
+    /**
+     * Says that a pool could not be asked whether an object was back when a use of it looked late, so
+     * the use went unreported (#2211). Per test, like {@code runner.telemetry.arrays-untracked},
+     * because it is about this body.
+     */
+    private static void announceUnreadablePool(@Nullable String pool, String testName) {
+        if (pool != null) {
+            log.info("runner.telemetry.pool-unreadable test={} pool={} "
+                    + "reason=\"an object looked used after its return, and the pool could not say whether it"
+                    + " was back, so POOLED_OBJECT_USE_AFTER_RETURN reports nothing from it\" "
+                    + "hint=\"the pool's release keeps its objects in a way the library does not know, or its"
+                    + " module is closed to it: record the lease through"
+                    + " AsyncTestContext.pooledObjectUseAfterReturnDetector()\"",
+                testName, pool);
         }
     }
 
