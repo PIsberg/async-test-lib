@@ -88,6 +88,16 @@ public final class PooledChunkBean {
     private final ObjectPool<Chunk> lendingToAll;
     private final Shared afterSharingReturn = new Shared();
 
+    /** A confirmed pool whose step after the object is idle returns {@link #heldOne} to {@link #lendingToAll}. */
+    private final GenericObjectPool<Chunk> idleReturningPool = new GenericObjectPool<>();
+    private Chunk heldOne;
+
+    /** A pool that lends to all, whose passivate step returns {@link #heldLent} to a confirmed pool. */
+    private final SharingPool<Chunk> lendingAroundAReturn = new SharingPool<>();
+    private final GenericObjectPool<Chunk> confirmedInside = new GenericObjectPool<>();
+    private Chunk heldLent;
+    private final Shared aroundShared = new Shared();
+
     /**
      * Six pools whose passivate steps nest returns five deep; the sixth return repeats the first's
      * instruction (#2141 fourth review).
@@ -130,6 +140,20 @@ public final class PooledChunkBean {
         sharing.onReturn(chunk -> afterSharingReturn.touched = 0);
         sharing.addObject(new Chunk());
         lendingToAll = sharing;
+        idleReturningPool.addObject(new Chunk());
+        idleReturningPool.onIdle(chunk -> {
+            Chunk one = heldOne;
+            heldOne = null;
+            giveBackVia(lendingToAll, one);
+        });
+        confirmedInside.addObject(new Chunk());
+        lendingAroundAReturn.addObject(new Chunk());
+        lendingAroundAReturn.onReturn(chunk -> {
+            Chunk lent = heldLent;
+            heldLent = null;
+            giveBackVia(confirmedInside, lent);
+            aroundShared.touched = 0;
+        });
         for (int level = 0; level < 6; level++) {
             GenericObjectPool<Chunk> pool = new GenericObjectPool<>();
             pool.addObject(new Chunk());
@@ -465,6 +489,40 @@ public final class PooledChunkBean {
         Chunk lent = confirmed.borrowObject();
         afterSharingReturn.touched = afterSharingReturn.touched + 1;
         giveBackVia(confirmed, lent);
+    }
+
+    /**
+     * Returns a chunk to a confirmed pool whose step after the chunk is idle returns the one object of
+     * a pool that lends to all, through the same instruction; that pool's passivate step writes shared
+     * state.
+     */
+    public void returnToALenderOfOneFromAnIdleStep() {
+        Chunk lent = idleReturningPool.borrowObject();
+        heldOne = lendingToAll.borrowObject();
+        giveBackVia(idleReturningPool, lent);
+    }
+
+    /** Borrows from the idle-returning pool, writes the state the other pool's passivate step writes. */
+    public void borrowFromTheIdleReturningPoolAndTouch() {
+        Chunk lent = idleReturningPool.borrowObject();
+        afterSharingReturn.touched = afterSharingReturn.touched + 1;
+        giveBackVia(idleReturningPool, lent);
+    }
+
+    /**
+     * Returns the one object of a pool that lends to all; its passivate step returns a chunk to a
+     * confirmed pool through the same instruction, then writes shared state.
+     */
+    public void returnToALenderOfOneWithAConfirmedReturnInside() {
+        heldLent = confirmedInside.borrowObject();
+        giveBackVia(lendingAroundAReturn, lendingAroundAReturn.borrowObject());
+    }
+
+    /** Borrows the confirmed pool's chunk, writes the state the outer passivate step writes. */
+    public void borrowTheInsideChunkAndTouch() {
+        Chunk lent = confirmedInside.borrowObject();
+        aroundShared.touched = aroundShared.touched + 1;
+        giveBackVia(confirmedInside, lent);
     }
 
     private static void giveBackVia(ObjectPool<Chunk> to, Chunk chunk) {

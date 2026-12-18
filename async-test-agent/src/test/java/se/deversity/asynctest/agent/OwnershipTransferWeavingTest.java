@@ -356,6 +356,57 @@ class OwnershipTransferWeavingTest {
     }
 
     @Test
+    @DisplayName("a return to a pool that lends to all, made from a confirmed pool's idle step, hands nothing on (#2141 fifth review)")
+    void aReturnToAnUnconfirmedPoolInsideAnIdleStepHandsNothingOn() throws Exception {
+        PooledChunkBean bean = new PooledChunkBean();
+        CyclicBarrier step = new CyclicBarrier(2);
+        // Worker 0 gives a chunk back to a confirmed pool; after the chunk is idle, the pool's own
+        // step gives the one object of a pool that lends to all back through the same instruction,
+        // and that pool's passivate step writes shared state. Worker 1 borrows the first chunk and
+        // writes the same state: the chunk was idle before that write.
+        AtomicityValidator.AtomicityReport report = drive(() -> {
+            boolean first = Thread.currentThread().getName().endsWith("-0");
+            if (first) {
+                bean.returnToALenderOfOneFromAnIdleStep();
+            }
+            await(step);
+            if (!first) {
+                bean.borrowFromTheIdleReturningPoolAndTouch();
+            }
+            await(step);
+        });
+
+        String findings = String.valueOf(report.unsafeFieldAccesses) + report.totcouRaces + report.unorderedWrites;
+        assertTrue(findings.contains("PooledChunkBean$Shared.touched"),
+                "released with the idle chunk, the other pool's passivate write would be hidden. Findings: " + findings);
+    }
+
+    @Test
+    @DisplayName("a confirmed return made inside an unconfirmed pool's passivate step hands nothing on (#2141 fifth review)")
+    void aConfirmedReturnInsideAnUnconfirmedOneHandsNothingOn() throws Exception {
+        PooledChunkBean bean = new PooledChunkBean();
+        CyclicBarrier step = new CyclicBarrier(2);
+        // Worker 0 gives back the one object of a pool that lends to all; its passivate step gives a
+        // chunk back to a confirmed pool through the same instruction, then writes shared state.
+        // Worker 1 borrows that chunk and writes the same state: its return had ended.
+        AtomicityValidator.AtomicityReport report = drive(() -> {
+            boolean first = Thread.currentThread().getName().endsWith("-0");
+            if (first) {
+                bean.returnToALenderOfOneWithAConfirmedReturnInside();
+            }
+            await(step);
+            if (!first) {
+                bean.borrowTheInsideChunkAndTouch();
+            }
+            await(step);
+        });
+
+        String findings = String.valueOf(report.unsafeFieldAccesses) + report.totcouRaces + report.unorderedWrites;
+        assertTrue(findings.contains("PooledChunkBean$Shared.touched"),
+                "released with the inner chunk, the outer passivate write would be hidden. Findings: " + findings);
+    }
+
+    @Test
     @DisplayName("a sixth nested return from the first's instruction marks nothing once the marks overflowed (#2141 fourth review)")
     void aRecursionAfterTheMarksOverflowedMarksNothing() throws Exception {
         PooledChunkBean bean = new PooledChunkBean();

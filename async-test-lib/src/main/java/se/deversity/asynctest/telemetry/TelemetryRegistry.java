@@ -6136,7 +6136,7 @@ public final class TelemetryRegistry {
      * {@code ObjectPool} or {@code KeyedObjectPool} interface, or by {@code BaseObjectPool}
      * (#2121). Such a call may reach any implementation, so the offer is recorded only when
      * {@link HappensBefore#lendsAsAPool} confirms the pool's class; otherwise nothing is, and the
-     * thread's marked returns that ended are forgotten.
+     * thread's pool-return marks are forgotten ({@code AgentPoolHooks.offeredToUnconfirmedPool}).
      *
      * @param offered the object given back, or {@code null}
      * @param pool    the object {@code returnObject} was called on
@@ -6146,7 +6146,7 @@ public final class TelemetryRegistry {
         if (HappensBefore.lendsAsAPool(pool)) {
             ownershipOffered(offered, pool);
         } else {
-            AgentPoolHooks.forgetEndedReturns(); // so its passivate step cannot match an ended return's mark (#2141)
+            AgentPoolHooks.offeredToUnconfirmedPool(pool); // so its passivate step cannot match a mark (#2141)
         }
     }
 

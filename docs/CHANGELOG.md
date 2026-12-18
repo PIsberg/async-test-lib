@@ -26,8 +26,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   guard by going red without it: a second pool's return the agent did not see, a write after the
   chunk is idle again, four returns in a loop from one instruction, five whose last chunk alone
   changes hands, a return made again inside its own callback (directly, after a field write, and
-  70 frames up), a sixth nested return after the marks overflowed, and a return to a pool that
-  lends to all after one to a confirmed pool from the same instruction, besides keyed and
+  70 frames up), a sixth nested return after the marks overflowed, and returns to a pool that
+  lends to all after, inside, or around one to a confirmed pool from the same instruction (such a
+  return drops every mark on its thread), besides keyed and
   interface-typed passivate writes that stay silent; the default mode, which follows
   the pooled object only, was already silent (`DefaultModePoolHandOffTest` pins it). Not covered,
   each keeping its finding: a collection or array access in the callback, an `activateObject` on
@@ -1020,7 +1021,10 @@ code (#2117) no longer draw false positives.
   order with a plain acknowledgement executor, 3 of 4 publishes completed; with `HeldAcks`, 2. The
   five tests built on the windowed publishers (`AbandonedDrainWeavingTest`, its subclass, long
   subclass, submit and swap variants) now give each stalled publisher a `HeldAcks`, so the window
-  is full whenever a pass looks; the fixed twins keep plain executors.
+  is full whenever a pass looks; the fixed twins keep plain executors. Holding until the round is
+  queued was not enough (5 of 6 again on the 1.16.0 release PR's JDK 21 agent shard): the pass that
+  fills the window can re-arm one more pass while the last publish returns, so `HeldAcks` now also
+  waits for the window's acknowledgements, which every publisher hands over after that re-arm.
 
 - **Only main saves a CI cache; pull requests restore what main saved.** On 2026-12-12 the
   repository's Actions cache held 10.9 GB against GitHub's 10 GB quota. A cache saved by a pull

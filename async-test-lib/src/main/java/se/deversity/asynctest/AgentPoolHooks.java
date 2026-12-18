@@ -149,7 +149,11 @@ public final class AgentPoolHooks {
             // object, and a later return to a pool that is not confirmed cannot match it.
             forgetEnded(returns);
         }
-        if (offered == null || !HappensBefore.lendsAsAPool(container)) {
+        if (offered == null) {
+            return;
+        }
+        if (!HappensBefore.lendsAsAPool(container)) {
+            offeredToUnconfirmedPool(container);
             return;
         }
         // The pool may still write it, in its passivateObject, before the next borrower can take it.
@@ -172,16 +176,44 @@ public final class AgentPoolHooks {
     }
 
     /**
-     * Forgets the returns this thread marked that have ended, for an offer to a pool that is not
-     * confirmed: it records nothing, but a mark an earlier return from the same instruction left would
-     * otherwise match that pool's passivate step and release the earlier object (#2141 fourth review).
+     * A return to a pool that is not confirmed ({@link HappensBefore#lendsAsAPool}): it records
+     * nothing, but when that pool extends a trusted one it runs the trusted {@code returnObject} and
+     * factory callbacks, whose frames look like a marked return's. Every mark is then dropped and the
+     * thread made {@link Returns#blind} (#2141 fifth review): a mark an earlier return from the same
+     * instruction left, or one an outer return to a confirmed pool still holds (this return made from
+     * its idle step), would match this pool's passivate step, and a confirmed return made inside this
+     * one's passivate step would be matched by its frame. Any other pool only has its ended returns
+     * forgotten.
+     *
+     * @param pool the object {@code returnObject} was called on
      */
-    public static void forgetEndedReturns() {
+    public static void offeredToUnconfirmedPool(@Nullable Object pool) {
+        if (pool != null && EXTENDS_TRUSTED_POOL.get(pool.getClass())) {
+            Returns returns = RETURNING.get();
+            if (returns == null) {
+                returns = new Returns();
+                RETURNING.set(returns);
+            }
+            returns.clear();
+            return;
+        }
         Returns returns = returnsSeen ? RETURNING.get() : null;
         if (returns != null) {
             forgetEnded(returns);
         }
     }
+
+    private static final ClassValue<Boolean> EXTENDS_TRUSTED_POOL = new ClassValue<>() {
+        @Override
+        protected Boolean computeValue(Class<?> type) {
+            for (Class<?> c = type; c != null; c = c.getSuperclass()) {
+                if (HappensBefore.isTrustedPool(c.getName())) {
+                    return Boolean.TRUE;
+                }
+            }
+            return Boolean.FALSE;
+        }
+    };
 
     /**
      * Called after a woven access was stamped with the thread's clock (#2141). While the thread is
