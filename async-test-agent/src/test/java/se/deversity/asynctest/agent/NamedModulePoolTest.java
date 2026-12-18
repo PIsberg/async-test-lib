@@ -7,6 +7,7 @@ import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import se.deversity.asynctest.AgentPoolHooks;
 import se.deversity.asynctest.AsyncTestConfig;
+import se.deversity.asynctest.AsyncTestContext;
 import se.deversity.asynctest.AsyncTestRunner;
 import se.deversity.asynctest.DetectorType;
 import se.deversity.asynctest.report.Violation;
@@ -19,6 +20,7 @@ import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
@@ -37,6 +39,9 @@ class NamedModulePoolTest {
     private static final String IMPL = API + ".impl";
 
     private static Instrumentation inst;
+
+    /** The pool the last run could not ask, or {@code null}. */
+    private static volatile String unreadable;
 
     @BeforeAll
     static void attach() {
@@ -57,12 +62,27 @@ class NamedModulePoolTest {
         UpdaterAccess.openTo(inst, pool.getClassLoader(), pool.getModule(), false, false);
 
         assertEquals(1, useAfterReturn(pool).size(), "the pool says the connection is idle, so the use is stale");
+        assertNull(unreadable, "a pool that answered is not named as one that could not");
+    }
+
+    @Test
+    @DisplayName("a pool in a layer whose loader was handled before is opened too (#2211 review)")
+    void aLayerOfAHandledLoaderIsOpened() throws Exception {
+        Class<?> pool = namedPool();
+        Module library = TelemetryRegistry.class.getModule();
+        UpdaterAccess.openTo(inst, pool.getClassLoader(), null, false, false); // a class of its unnamed module
+        assertFalse(pool.getModule().isOpen(IMPL, library), "no class of the layer was woven yet");
+
+        UpdaterAccess.openTo(inst, pool.getClassLoader(), pool.getModule(), false, false);
+
+        assertTrue(pool.getModule().isOpen(IMPL, library), "the layer is the module's, not the loader's");
     }
 
     @Test
     @DisplayName("without the opening nothing is reported: the twin that shows the opening is what does it")
     void aPoolInAClosedModuleConfirmsNothing() throws Throwable {
         assertTrue(useAfterReturn(namedPool()).isEmpty(), "the read of the pool's table is refused");
+        assertEquals(IMPL + ".GenericObjectPool", unreadable, "and the run says which pool it could not ask");
     }
 
     @Test
@@ -93,6 +113,7 @@ class NamedModulePoolTest {
             AgentPoolHooks.offered(conn, pool);
             type.getMethod("returnObject", Object.class).invoke(pool, conn);
             AgentPoolHooks.accessed(conn, false, "Conn.rows");
+            unreadable = AsyncTestContext.get().unreadablePool();
         }).violationsFrom("PooledObjectUseAfterReturn");
     }
 

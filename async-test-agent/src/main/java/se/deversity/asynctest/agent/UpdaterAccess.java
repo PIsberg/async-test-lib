@@ -171,10 +171,6 @@ final class UpdaterAccess {
                 inst.redefineModule(javaBase, Set.of(), Map.of(), opens, Set.of(), Map.of());
             }
             openPools(inst, library, ModuleLayer.boot());
-            ModuleLayer layer = woven == null ? null : woven.getLayer();
-            if (layer != null && layer != ModuleLayer.boot()) { // NOPMD CompareObjectsWithEquals - one boot layer
-                openPools(inst, library, layer);
-            }
         } catch (ClassNotFoundException | RuntimeException | LinkageError e) { // NOPMD - see the class javadoc
             // Unresolved updaters report rather than hide; see the class javadoc.
         }
@@ -236,7 +232,9 @@ final class UpdaterAccess {
 
     /**
      * Lets {@code woven}, when it is a named module, read the module of the library copy
-     * {@code loader} resolves, which its woven call sites link to; opens nothing.
+     * {@code loader} resolves, which its woven call sites link to, and opens the {@code pool2.impl}
+     * packages of that module's layer to it (#2211). Both are done once for each woven module, not for each
+     * loader: one loader can define modules of several layers.
      *
      * @param inst   the agent's instrumentation
      * @param loader the loader of a class about to be woven; {@code null} (bootstrap) does nothing
@@ -250,6 +248,10 @@ final class UpdaterAccess {
             Module library = Class.forName(LIBRARY_ENTRY, false, loader).getModule();
             if (!woven.canRead(library)) {
                 inst.redefineModule(woven, Set.of(library), Map.of(), Map.of(), Set.of(), Map.of());
+            }
+            ModuleLayer layer = woven.getLayer();
+            if (layer != null && layer != ModuleLayer.boot()) { // NOPMD CompareObjectsWithEquals - openTo does the one boot layer
+                openPools(inst, library, layer);
             }
         } catch (ClassNotFoundException | RuntimeException | LinkageError e) { // NOPMD - see the class javadoc
             // A call site that cannot link fails in the woven class, as it would without the agent

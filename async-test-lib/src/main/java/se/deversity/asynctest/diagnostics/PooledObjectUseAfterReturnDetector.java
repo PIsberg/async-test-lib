@@ -315,10 +315,11 @@ public final class PooledObjectUseAfterReturnDetector
         }
         // Outside the monitor, and the pool first: under a borrow the agent missed every use gets here.
         PoolLeases.Answer answer = PoolLeases.ask(pool, pooled);
-        if (answer == PoolLeases.Answer.UNREADABLE && pool != null && unreadablePool == null) {
-            unreadablePool = pool.getClass().getName();
+        if (answer == PoolLeases.Answer.NOT_BACK || !madeByTheCaller(pooled, call)) {
+            return;
         }
-        if (answer != PoolLeases.Answer.BACK || !madeByTheCaller(pooled, call)) {
+        if (answer == PoolLeases.Answer.UNREADABLE) {
+            unreadablePool = pool == null ? unreadablePool : pool.getClass().getName();
             return;
         }
         String description = whileBack(Thread.currentThread(), operation, returner);
