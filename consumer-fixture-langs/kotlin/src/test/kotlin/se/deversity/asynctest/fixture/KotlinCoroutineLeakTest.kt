@@ -30,6 +30,12 @@ class KotlinCoroutineLeakTest {
         assertTrue(found.isEmpty(), "it runs for as long as its class does: $found")
     }
 
+    @Test
+    fun whatASingletonsCoroutineLaunchesOnARunsThreadIsNotReported() {
+        val found = leaks { launches.wakeRelay() }
+        assertTrue(found.isEmpty(), "a child of the singleton's coroutine, launched later (#2214): $found")
+    }
+
     private fun leaks(body: () -> Unit): List<String> {
         val config = AsyncTestConfig.builder().threads(2).invocations(1)
             .includes(arrayOf(DetectorType.UNSTRUCTURED_COROUTINE_LEAK))

@@ -525,6 +525,19 @@ final class KotlinMutexes {
         }
     }
 
+    /** {@return {@code Job.getParent()} for a class implementing {@code Job}, or {@code null} for another or when unreadable} */
+    static @Nullable MethodHandle jobParent(Class<?> type) {
+        Class<?> job = interfaceNamed(type, JOB);
+        if (job == null) {
+            return null;
+        }
+        try {
+            return parentOf(MethodHandles.publicLookup(), job);
+        } catch (IllegalAccessException | LinkageError e) { // NOPMD - an unreadable parent names no ancestor
+            return null;
+        }
+    }
+
     /** {@return {@code Job.getParent()}, or {@code null} on a kotlinx without it: the caller alone is then checked} */
     private static @Nullable MethodHandle parentOf(MethodHandles.Lookup lookup, Class<?> job)
             throws IllegalAccessException {

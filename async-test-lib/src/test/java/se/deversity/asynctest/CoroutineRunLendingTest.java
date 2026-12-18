@@ -254,9 +254,19 @@ class CoroutineRunLendingTest {
 
     /** A job the leak detector can ask, still running. */
     public static final class RunningJob implements Job {
+        private final @Nullable Job parent;
+
+        RunningJob() {
+            this(null);
+        }
+
+        RunningJob(@Nullable Job parent) {
+            this.parent = parent;
+        }
+
         @Override
         public @Nullable Job getParent() {
-            return null;
+            return parent;
         }
 
         /** {@return always {@code true}} */
@@ -316,6 +326,44 @@ class CoroutineRunLendingTest {
         String report = run.unstructuredCoroutineLeakDetector.analyze().toString();
         assertTrue(report.contains("Body.launch"), "the body's own launch leaked: " + report);
         assertFalse(report.contains("UnwovenSingleton"), "the singleton's runs as long as its class: " + report);
+    }
+
+    /** Its own class, so this test is the one that runs the initializer. */
+    private static final class UnwovenRelay {
+        static final Job CONSUMER = new RunningJob();
+
+        static {
+            AgentCoroutineHooks.coroutineLaunched(CONSUMER, "UnwovenRelay.start");
+        }
+    }
+
+    /** No step is woven with {@code collections=true} alone, so only the job's parents name the launcher (#2214). */
+    @Test
+    void whatAnUnwovenInitializersCoroutineLaunchesLaterIsNoLeak() throws Exception {
+        AsyncTestContext run = new AsyncTestContext(AsyncTestConfig.builder()
+                .detectAll(false).detectUnstructuredCoroutineLeak(true).build());
+        AtomicReference<Job> touched = new AtomicReference<>();
+        onAFreshThread(() -> {
+            AsyncTestContext.install(run);
+            try {
+                touched.set(UnwovenRelay.CONSUMER);
+                Job child = new RunningJob(UnwovenRelay.CONSUMER);
+                AgentCoroutineHooks.coroutineLaunched(child, "UnwovenRelay.child");
+                AgentCoroutineHooks.coroutineLaunched(new RunningJob(new LaunchedJob(child)), "UnwovenRelay.grandchild");
+                Job own = new RunningJob();
+                AgentCoroutineHooks.coroutineLaunched(own, "Body.launch");
+                AgentCoroutineHooks.coroutineLaunched(new RunningJob(own), "Body.child");
+            } finally {
+                AsyncTestContext.uninstall();
+            }
+        });
+
+        assertTrue(touched.get() instanceof RunningJob, "the initializer ran on the run's thread");
+        String report = run.unstructuredCoroutineLeakDetector.analyze().toString();
+        assertTrue(report.contains("Body.launch") && report.contains("Body.child"),
+                "the body's own coroutine and its child leaked: " + report);
+        assertFalse(report.contains("UnwovenRelay"),
+                "a child lives no longer than the singleton's coroutine it belongs to: " + report);
     }
 
     @Test

@@ -29,6 +29,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   call ran one: the `super` call inside an override that passes the borrow on already carries the
   order, so a pool that only counts or times its borrows stays silent. An override outside
   `includes=`, and one above a class outside it that declares the same method, keep the old behaviour.
+- **A child launched later by a singleton's coroutine is no leak of the run that woke it** (#2214). With
+  `collections=true` alone, a coroutine launched by a Kotlin `object`'s initializer was left out of
+  `UNSTRUCTURED_COROUTINE_LEAK`, but a child it launched afterwards on one of the run's threads was
+  reported. The launch hook now asks the child's `Job` for its parents.
 
 ## [1.16.0] - 2026-12-16
 

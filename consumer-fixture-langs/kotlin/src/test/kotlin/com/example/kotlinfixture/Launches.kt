@@ -1,5 +1,6 @@
 package com.example.kotlinfixture
 
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -33,6 +34,26 @@ class Launches {
         }
 
         fun touch() = Unit
+    }
+
+    /**
+     * Its coroutine is started by the object's initializer, and launches a long-lived child on the
+     * thread that completes [gate]: an unconfined coroutine goes on wherever it is resumed (#2214).
+     */
+    private object Relay {
+        val gate = CompletableDeferred<Unit>()
+
+        init {
+            CoroutineScope(SupervisorJob() + Dispatchers.Unconfined).launch {
+                gate.await()
+                launch(Dispatchers.Default) { awaitCancellation() }
+            }
+        }
+    }
+
+    /** Starts the relay's coroutine on first use, then resumes it on the calling thread. */
+    fun wakeRelay() {
+        Relay.gate.complete(Unit)
     }
 
     /** The first use of the singleton, which initializes it on the calling thread. */

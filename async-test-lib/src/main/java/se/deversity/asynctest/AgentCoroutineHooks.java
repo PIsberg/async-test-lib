@@ -144,6 +144,14 @@ public final class AgentCoroutineHooks {
         }
     };
 
+    /** {@code getParent()} of each kotlinx {@code Job} class, for a launch no woven step names the launcher of (#2214). */
+    private static final ClassValue<Optional<MethodHandle>> JOB_PARENT = new ClassValue<>() {
+        @Override
+        protected Optional<MethodHandle> computeValue(Class<?> type) {
+            return Optional.ofNullable(KotlinMutexes.jobParent(type));
+        }
+    };
+
     /** The most parents a step on a worker walks to find a coroutine a run remembered. */
     private static final int MAX_ANCESTORS = 64;
 
@@ -322,7 +330,7 @@ public final class AgentCoroutineHooks {
             }
             Optional<MethodHandle> blocked = BLOCKED_THREAD.get(job.getClass());
             if (blocked.isPresent()) {
-                run = BLOCKED_RUNS.get(blockedThread(blocked.get(), job));
+                run = BLOCKED_RUNS.get(read(blocked.get(), job));
                 if (isLive(run)) {
                     return run;
                 }
@@ -338,8 +346,8 @@ public final class AgentCoroutineHooks {
         return context != null && !context.isAnalysed();
     }
 
-    /** {@return the thread a {@code BlockingCoroutine} blocks, or {@code null} when it cannot be read} */
-    private static @Nullable Object blockedThread(MethodHandle getter, Object job) {
+    /** {@return what {@code getter} reads from {@code job}, or {@code null} when it cannot be read} */
+    private static @Nullable Object read(MethodHandle getter, Object job) {
         try {
             return (Object) getter.invokeExact(job);
         } catch (Throwable unreadable) { // NOPMD AvoidCatchingThrowable - an unreadable field follows nothing
@@ -659,8 +667,7 @@ public final class AgentCoroutineHooks {
      */
     private static boolean remember(Object coroutine) {
         if (ClassInitHooks.inside() || isOfItsClass(RUNNING.get())) {
-            ROOT_RUNS.put(coroutine, OF_ITS_CLASS);
-            classCoroutinesSeen = true;
+            markOfItsClass(coroutine);
             return false;
         }
         AsyncTestContext context = AsyncTestContext.agentContext();
@@ -669,6 +676,11 @@ public final class AgentCoroutineHooks {
             rootsSeen = true;
         }
         return true;
+    }
+
+    private static void markOfItsClass(Object coroutine) {
+        ROOT_RUNS.put(coroutine, OF_ITS_CLASS);
+        classCoroutinesSeen = true;
     }
 
     /**
@@ -722,9 +734,37 @@ public final class AgentCoroutineHooks {
             return;
         }
         UnstructuredCoroutineLeakDetector detector = AsyncTestContext.currentUnstructuredCoroutineLeakDetector();
-        if (detector != null && !inUnwovenInitializer()) {
-            detector.recordLaunched(job, site);
+        if (detector == null) {
+            return;
         }
+        if (isBelowAClassesOwn(job) || inUnwovenInitializer()) {
+            markOfItsClass(job); // so what it launches later is recognised by its parents (#2214)
+            return;
+        }
+        detector.recordLaunched(job, site);
+    }
+
+    /**
+     * {@return whether an ancestor of {@code job} is {@link #OF_ITS_CLASS}} Without {@code fields=true}
+     * no step says which coroutine a launch came from, but a child's {@code Job} names its parent
+     * (#2214). kotlinx ends a child with its parent, so such a job lives no longer than the class's own.
+     */
+    private static boolean isBelowAClassesOwn(Object job) {
+        if (!classCoroutinesSeen) {
+            return false;
+        }
+        Object ancestor = job;
+        for (int depth = 0; depth < MAX_ANCESTORS; depth++) {
+            Optional<MethodHandle> parent = JOB_PARENT.get(ancestor.getClass());
+            ancestor = parent.isEmpty() ? null : read(parent.get(), ancestor);
+            if (ancestor == null) {
+                return false;
+            }
+            if (ROOT_RUNS.get(ancestor) == OF_ITS_CLASS) { // NOPMD CompareObjectsWithEquals - one marker
+                return true;
+            }
+        }
+        return false;
     }
 
     /**
