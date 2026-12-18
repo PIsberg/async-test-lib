@@ -47,7 +47,7 @@ import java.util.Map;
  * return with no borrow before it is a pool filling itself, and an object whose first record is a
  * use is not tracked. One false positive is left by design for what a test records: a holder that
  * hands the object to the very thread that returned the previous lease draws {@code useAfterReturn}
- * for that thread's use. For what the agent observes, the lease's return tells the two apart
+ * for that thread's use. Of what the agent observes, such a use is left out, stale or not
  * ({@link #recordFieldUse}).
  *
  * <p>With the agent attached and {@code fields=true}, a commons-pool2 {@code GenericObjectPool},
@@ -113,13 +113,6 @@ public final class PooledObjectUseAfterReturnDetector
         final String[] operation = new String[ISSUES.length];
         /** The pool of the last borrow the agent saw, which a use is checked with; held weakly. */
         @Nullable WeakReference<Object> pool;
-        /**
-         * Woven uses by the last returner while another thread holds the lease (#2207 review): a use
-         * after return if the holder gives the object back itself, and a hand-off if it does not.
-         */
-        int pending;
-        @Nullable String pendingLast;
-        @Nullable String pendingOperation;
         /** Per finding kind: whether a woven field access, not a record call, drew it (#2183). */
         final boolean[] observed = new boolean[ISSUES.length];
 
@@ -133,12 +126,6 @@ public final class PooledObjectUseAfterReturnDetector
             if (op != null) {
                 operation[issue] = op;
             }
-        }
-
-        void forgetPending() {
-            pending = 0;
-            pendingLast = null;
-            pendingOperation = null;
         }
 
         boolean hasFindings() {
@@ -207,7 +194,6 @@ public final class PooledObjectUseAfterReturnDetector
         Thread self = Thread.currentThread();
         LeaseState s = stateFor(pooled, null);
         synchronized (s) {
-            s.forgetPending();
             if (pool != null && (s.pool == null || s.pool.get() != pool)) { // NOPMD CompareObjectsWithEquals - identity
                 s.pool = new WeakReference<>(pool);
             }
@@ -267,13 +253,7 @@ public final class PooledObjectUseAfterReturnDetector
         }
         if (s.lease == Lease.LENT) {
             s.returnedAfterLease = true;
-            if (s.pending > 0 && s.holder == self.threadId() && s.pendingLast != null) {
-                s.counts[USE_AFTER_RETURN] += s.pending - 1;
-                s.add(USE_AFTER_RETURN, s.pendingLast, s.pendingOperation);
-                s.observed[USE_AFTER_RETURN] = true;
-            }
         }
-        s.forgetPending();
         s.lease = Lease.IDLE;
         s.lastReturner = self.threadId();
         s.lastReturnerName = self.getName();
@@ -289,11 +269,9 @@ public final class PooledObjectUseAfterReturnDetector
      *       (#2141), is the pool's and not the caller's.</li>
      *   <li>While the object looks idle, the pool is asked ({@link PoolLeases#isBack}): a borrow the
      *       agent did not see makes the use its new holder's (#2207 review).</li>
-     *   <li>A use by the last returner while another thread holds the lease waits for that lease's
-     *       return. The holder giving the object back itself confirms it; any other thread doing so
-     *       shows the object was handed over, which is no finding, and neither is one never given
-     *       back. Inside a Kotlin coroutine step nothing is kept, since a coroutine changes threads
-     *       within its lease.</li>
+     *   <li>A use by the last returner while another thread holds the lease is never reported: the
+     *       holder may have handed the object to that thread, and nothing the agent sees rules it
+     *       out (#2207 review).</li>
      * </ul>
      *
      * @param pooled the object whose field was accessed, by identity; one never lent records nothing
@@ -325,58 +303,58 @@ public final class PooledObjectUseAfterReturnDetector
         if (s == null) {
             return;
         }
-        Thread self = Thread.currentThread();
-        String description;
-        boolean lentOn;
         Object pool;
+        String returner;
         synchronized (s) {
-            description = useAfterReturn(s, self, operation);
-            lentOn = s.lease == Lease.LENT;
+            if (s.lease != Lease.IDLE || !s.returnedAfterLease) {
+                return;
+            }
             pool = s.pool == null ? null : s.pool.get();
+            returner = s.lastReturnerName;
         }
-        if (description == null || !madeByTheCaller(pooled, call, lentOn)
-                || (!lentOn && !PoolLeases.isBack(pool, pooled))) {
+        // Outside the monitor, and the pool first: under a borrow the agent missed every use gets here.
+        if (!PoolLeases.isBack(pool, pooled) || !madeByTheCaller(pooled, call)) {
             return;
         }
+        String description = whileBack(Thread.currentThread(), operation, returner);
         synchronized (s) {
-            if (!lentOn) {
-                s.add(USE_AFTER_RETURN, description, operation);
-                s.observed[USE_AFTER_RETURN] = true;
-            } else if (s.lease == Lease.LENT && s.holder != self.threadId()) {
-                s.pending++;
-                s.pendingLast = description;
-                s.pendingOperation = operation;
-            }
+            s.add(USE_AFTER_RETURN, description, operation);
+            s.observed[USE_AFTER_RETURN] = true;
         }
     }
 
     private static final StackWalker FRAMES = StackWalker.getInstance(StackWalker.Option.RETAIN_CLASS_REFERENCE);
-    private static final String COROUTINE_STEP = "kotlin.coroutines.jvm.internal.BaseContinuationImpl";
 
     /**
      * {@return whether the calling thread's stack shows a use by the object's caller}: no frame of a
-     * pool {@link HappensBefore} trusts; for a {@code call}, no other method of the object below the
-     * one entered; and for a lease another thread holds, no coroutine step.
+     * pool {@link HappensBefore} trusts, and for a {@code call} no other method of the object below
+     * the one entered.
      */
-    private static boolean madeByTheCaller(Object pooled, boolean call, boolean lentOn) {
+    private static boolean madeByTheCaller(Object pooled, boolean call) {
         return FRAMES.walk(frames -> {
             StackWalker.StackFrame entered = null;
             for (StackWalker.StackFrame f : (Iterable<StackWalker.StackFrame>) frames::iterator) {
-                if (HappensBefore.isPoolClassName(f.getClassName())
-                        || (lentOn && COROUTINE_STEP.equals(f.getClassName()))) {
+                if (HappensBefore.isPoolClassName(f.getClassName())) {
                     return false;
                 }
                 if (call && f.getDeclaringClass().isInstance(pooled)) {
                     if (entered == null) {
                         entered = f;
-                    } else if (!entered.getMethodName().equals(f.getMethodName())
-                            || !entered.getClassName().equals(f.getClassName())) {
-                        return false; // a bridge to the entered method has its name and class
+                    } else if (!isBridgeTo(entered, f)) {
+                        return false;
                     }
                 }
             }
             return true;
         });
+    }
+
+    /** {@return whether {@code f} has the name, class and parameter count of {@code entered} but another type}, as a bridge to it does */
+    private static boolean isBridgeTo(StackWalker.StackFrame entered, StackWalker.StackFrame f) {
+        return entered.getMethodName().equals(f.getMethodName())
+                && entered.getClassName().equals(f.getClassName())
+                && entered.getMethodType().parameterCount() == f.getMethodType().parameterCount()
+                && !entered.getDescriptor().equals(f.getDescriptor());
     }
 
     /**
@@ -406,9 +384,7 @@ public final class PooledObjectUseAfterReturnDetector
     /** {@return what makes {@code self}'s use of {@code op} a use after return, or null}; under {@code s}'s monitor */
     private static @Nullable String useAfterReturn(LeaseState s, Thread self, String op) {
         if (s.lease == Lease.IDLE && s.returnedAfterLease) {
-            return String.format(
-                    "thread '%s' ran %s on it while it was back in the pool, returned by thread '%s'",
-                    self.getName(), op, s.lastReturnerName);
+            return whileBack(self, op, s.lastReturnerName);
         }
         if (s.lease == Lease.LENT && s.holder != self.threadId()
                 && s.returnedAfterLease && s.lastReturner == self.threadId()) {
@@ -417,6 +393,11 @@ public final class PooledObjectUseAfterReturnDetector
                     self.getName(), op, s.holderName);
         }
         return null;
+    }
+
+    private static String whileBack(Thread self, String op, @Nullable String returner) {
+        return String.format("thread '%s' ran %s on it while it was back in the pool, returned by thread '%s'",
+                self.getName(), op, returner);
     }
 
     private static String poolName(@Nullable Object pool) {

@@ -8,6 +8,7 @@ import java.util.Collection;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 
 /**
  * Asks a commons-pool2 pool whether an object it lent is back (#2207 review).
@@ -19,12 +20,19 @@ import java.util.Optional;
  * private, under names that have not changed from commons-pool2 2.5 to 2.13
  * ({@code allObjects}, a keyed pool's {@code poolMap} of them, {@code allReferences}).
  *
- * <p>Read by reflection, and only for an access that would otherwise be reported. A pool that cannot
- * be read, in a module that is not open for one, has confirmed nothing, so nothing is reported.
+ * <p>Read by reflection, and only for an access that would otherwise be reported. No lock is taken:
+ * 2.13 holds a wrapper's monitor for the whole of a return, factory callbacks included, and
+ * {@code getState()} wants that monitor, so a caller inside a method of the object that a callback
+ * also locks would deadlock with it. The state is read from its field instead. A pool that cannot be
+ * read, in a module that is not open for one, has confirmed nothing, so nothing is reported.
  */
 final class PoolLeases {
 
     private static final String ALL_OBJECTS = "allObjects";
+
+    /** The states of an object the pool has back and can lend next, as {@code PooledObjectState} names them. */
+    private static final Set<String> BACK = Set.of("IDLE", "RETURNING", "EVICTION", "EVICTION_RETURN_TO_HEAD",
+            "VALIDATION", "VALIDATION_RETURN_TO_HEAD");
 
     /** The table each trusted pool class declares, by the tail of the class's name. */
     private static final Map<String, String> TABLES = Map.of(
@@ -52,18 +60,26 @@ final class PoolLeases {
         }
     };
 
-    /** {@code getObject()} and {@code getState()} of one wrapper class. */
-    private record Wrapper(Method object, Method state) {
+    /** {@code getObject()} and the {@code state} field of one wrapper class. */
+    private record Wrapper(Method object, Field state) {
     }
 
     private static final ClassValue<Optional<Wrapper>> WRAPPERS = new ClassValue<>() {
         @Override
         protected Optional<Wrapper> computeValue(Class<?> type) {
-            try {
-                return Optional.of(new Wrapper(type.getMethod("getObject"), type.getMethod("getState")));
-            } catch (NoSuchMethodException | RuntimeException | LinkageError notAWrapper) { // NOPMD - a keyed pool's queue
-                return Optional.empty();
+            for (Class<?> c = type; c != null; c = c.getSuperclass()) {
+                try {
+                    Field state = c.getDeclaredField("state");
+                    state.setAccessible(true);
+                    Method object = type.getMethod("getObject");
+                    object.setAccessible(true);
+                    return Optional.of(new Wrapper(object, state));
+                } catch (NoSuchFieldException inASuperclass) { // NOPMD EmptyCatchBlock - looked for one class up
+                } catch (NoSuchMethodException | RuntimeException | LinkageError unreadable) { // NOPMD - a queue, or a closed module
+                    return Optional.empty();
+                }
             }
+            return Optional.empty();
         }
     };
 
@@ -71,8 +87,9 @@ final class PoolLeases {
     }
 
     /**
-     * {@return whether {@code pool} says nobody has {@code pooled} on loan}: it is idle, or the pool
-     * destroyed it when it came back. {@code false} as well when the pool cannot be asked.
+     * {@return whether {@code pool} says it has {@code pooled} back}: idle, or on its way there. {@code
+     * false} as well for an object it destroyed or never owned, which no next borrower can get, and
+     * when the pool cannot be asked.
      *
      * @param pool   the pool that lent it; {@code null} when that is no longer known
      * @param pooled the object, by identity
@@ -83,7 +100,7 @@ final class PoolLeases {
         }
         try {
             Object state = stateIn(entries(pool), pooled);
-            return state == null || !"ALLOCATED".equals(state.toString());
+            return state != null && BACK.contains(state.toString());
         } catch (ReflectiveOperationException | RuntimeException unreadable) { // NOPMD AvoidCatchingGenericException - a pool that cannot answer confirms nothing
             return false;
         }
@@ -100,7 +117,7 @@ final class PoolLeases {
                     return nested;
                 }
             } else if (wrapper.get().object().invoke(entry) == pooled) { // NOPMD CompareObjectsWithEquals - identity
-                return wrapper.get().state().invoke(entry);
+                return wrapper.get().state().get(entry);
             }
         }
         return null;

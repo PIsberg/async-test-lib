@@ -6,7 +6,11 @@ import com.example.fakepool.pool2.impl.Pooled.State;
 import com.example.fakepool.pool2.impl.SoftReferenceObjectPool;
 import org.junit.jupiter.api.Test;
 
+import java.time.Duration;
+import java.util.concurrent.CountDownLatch;
+
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertTimeoutPreemptively;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
@@ -27,7 +31,36 @@ class PoolLeasesTest {
         assertTrue(PoolLeases.isBack(pool, conn), "idle");
         pool.put(conn, State.EVICTION);
         assertTrue(PoolLeases.isBack(pool, conn), "with the evictor, so with no borrower");
-        assertTrue(PoolLeases.isBack(new GenericObjectPool(), conn), "destroyed: the pool no longer owns it");
+        pool.put(conn, State.INVALID);
+        assertFalse(PoolLeases.isBack(pool, conn), "destroyed: no next borrower can get it");
+        assertFalse(PoolLeases.isBack(new GenericObjectPool(), conn), "the pool no longer owns it");
+    }
+
+    @Test
+    void theWrappersMonitorIsNotTaken() throws InterruptedException {
+        var pool = new GenericObjectPool();
+        Object wrapper = pool.put(conn, State.IDLE);
+        var held = new CountDownLatch(1);
+        var asked = new CountDownLatch(1);
+        Thread returning = new Thread(() -> {
+            synchronized (wrapper) { // commons-pool2 2.13's returnObject, inside its factory's callbacks
+                held.countDown();
+                try {
+                    asked.await();
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                }
+            }
+        });
+        returning.start();
+        try {
+            held.await();
+            assertTrue(assertTimeoutPreemptively(Duration.ofSeconds(10), () -> PoolLeases.isBack(pool, conn)),
+                    "a caller holding a lock the callback wants would deadlock with it");
+        } finally {
+            asked.countDown();
+            returning.join();
+        }
     }
 
     @Test

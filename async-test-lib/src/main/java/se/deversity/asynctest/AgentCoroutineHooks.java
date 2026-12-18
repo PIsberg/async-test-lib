@@ -8,6 +8,7 @@ import se.deversity.asynctest.diagnostics.CoroutineCancellationSwallowingDetecto
 import se.deversity.asynctest.diagnostics.HappensBefore;
 import se.deversity.asynctest.diagnostics.KotlinFlowAndChannelConcurrencyDetector;
 import se.deversity.asynctest.diagnostics.UnstructuredCoroutineLeakDetector;
+import se.deversity.asynctest.telemetry.ClassInitHooks;
 
 import java.lang.invoke.MethodHandle;
 import java.lang.invoke.MethodHandles;
@@ -295,7 +296,7 @@ public final class AgentCoroutineHooks {
     }
 
     /**
-     * {@return the run {@code root} or its nearest remembered ancestor belongs to, or {@code null}}
+     * {@return the live run {@code root} or its nearest remembered ancestor belongs to, or {@code null}}
      * Where kotlinx's start is not woven (#2205), an ancestor covers a child whose first step on a
      * worker beats the launch hook, which runs only after {@code launch} has dispatched it (#2202
      * review); a {@code runBlocking} coroutine is found
@@ -305,19 +306,25 @@ public final class AgentCoroutineHooks {
         Object job = root;
         for (int depth = 0; job != null && depth < MAX_ANCESTORS; depth++) {
             WeakReference<AsyncTestContext> run = ROOT_RUNS.get(job);
-            if (run != null && run.get() != null) {
+            if (isLive(run)) {
                 return run;
             }
             Optional<MethodHandle> blocked = BLOCKED_THREAD.get(job.getClass());
             if (blocked.isPresent()) {
                 run = BLOCKED_RUNS.get(blockedThread(blocked.get(), job));
-                if (run != null && run.get() != null) {
+                if (isLive(run)) {
                     return run;
                 }
             }
             job = jobs.parentOf(job);
         }
         return null;
+    }
+
+    /** {@return whether {@code run} can still be lent}: one already analysed hides no ancestor of another run's. */
+    private static boolean isLive(@Nullable WeakReference<AsyncTestContext> run) {
+        AsyncTestContext context = run == null ? null : run.get();
+        return context != null && !context.isAnalysed();
     }
 
     /** {@return the thread a {@code BlockingCoroutine} blocks, or {@code null} when it cannot be read} */
@@ -616,16 +623,28 @@ public final class AgentCoroutineHooks {
 
     /**
      * Called by the agent at the entry of kotlinx's {@code AbstractCoroutine.start}, on the thread
-     * starting the coroutine and before any dispatcher has it (#2205): the coroutine is remembered for
+     * building the coroutine and before any dispatcher has it (#2205): the coroutine is remembered for
      * that thread's run, so even a first step on a shared worker is lent it. Every kotlinx builder
      * comes through there, also the ones kotlinx calls itself, such as {@code launchIn} or the
-     * producer of a {@code flowOn}. A thread no run owns or lent records nothing.
+     * producer of a {@code flowOn}; a {@code LAZY} coroutine does when it is built, not when it is
+     * first needed. A thread no run owns or lent records nothing.
      *
      * @param coroutine the coroutine about to start, which is its own {@code Job}
      */
     public static void coroutineStarting(@Nullable Object coroutine) {
-        AsyncTestContext context = coroutine == null ? null : AsyncTestContext.agentContext();
-        if (context != null) {
+        if (coroutine != null) {
+            remember(coroutine);
+        }
+    }
+
+    /**
+     * Remembers {@code coroutine} for the calling thread's run, if it has one. One started by a woven
+     * static initializer belongs to no run: it lives as long as its class, and the run only happened
+     * to touch the class first (#2205 review).
+     */
+    private static void remember(Object coroutine) {
+        AsyncTestContext context = AsyncTestContext.agentContext();
+        if (context != null && !ClassInitHooks.inside()) {
             ROOT_RUNS.put(coroutine, new WeakReference<>(context));
             rootsSeen = true;
         }
@@ -645,11 +664,7 @@ public final class AgentCoroutineHooks {
         // The coroutine may run on a shared dispatcher's worker from its first step: remembered here,
         // on the launching thread, a step there is lent the run that launched it (#2202), where
         // kotlinx's own start could not be woven (#2205).
-        AsyncTestContext context = AsyncTestContext.agentContext();
-        if (context != null) {
-            ROOT_RUNS.put(job, new WeakReference<>(context));
-            rootsSeen = true;
-        }
+        remember(job);
         UnstructuredCoroutineLeakDetector detector = AsyncTestContext.currentUnstructuredCoroutineLeakDetector();
         if (detector != null) {
             detector.recordLaunched(job, site);

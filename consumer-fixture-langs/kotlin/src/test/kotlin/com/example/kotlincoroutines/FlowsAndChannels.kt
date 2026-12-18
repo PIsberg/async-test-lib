@@ -9,8 +9,10 @@ import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.channels.produce
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.FlowCollector
 import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.buffer
 import kotlinx.coroutines.flow.collect
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOn
@@ -81,6 +83,49 @@ class FlowsAndChannels {
         val sink = Tally()
         merge(flow { emit(1) }, flow { emit(2) }).collect(sink)
         sink.items.size
+    }
+
+    /** A flow of one value written against the interface, so nothing checks who emits into its collector. */
+    private class One(private val value: Int) : Flow<Int> {
+        override suspend fun collect(collector: FlowCollector<Int>) {
+            collector.emit(value)
+        }
+    }
+
+    /**
+     * Two such flows merged without a buffer: merge hands both the one collector it sends with, whose
+     * emit is a channel's send, so the second emits while the first waits for the slow sink.
+     */
+    fun mergedHandWrittenFlows(): Int = runBlocking {
+        val sink = Tally()
+        merge(One(1), One(2), One(3)).buffer(Channel.RENDEZVOUS).collect(sink)
+        sink.items.size
+    }
+
+    /**
+     * A singleton with a consumer on Default for as long as the process lives, started by its class's
+     * initializer, which the first test to touch it runs.
+     */
+    private object Metrics {
+        private val inbox = Channel<Int>(Channel.UNLIMITED)
+
+        init {
+            CoroutineScope(SupervisorJob() + Dispatchers.Default).launch {
+                while (true) {
+                    inbox.receive()
+                }
+            }
+        }
+
+        fun report(value: Int) {
+            inbox.trySend(value)
+        }
+    }
+
+    /** Reports to the singleton: its consumer waiting for more when the run ends is nobody's bug. */
+    fun singletonsConsumer() {
+        Metrics.report(1)
+        Thread.sleep(PAUSE_MS)
     }
 
     /** Two coroutines emit into a MutableSharedFlow, which allows it. */

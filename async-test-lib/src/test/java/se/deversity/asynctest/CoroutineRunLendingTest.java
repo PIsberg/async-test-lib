@@ -11,6 +11,7 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
 import org.jspecify.annotations.Nullable;
 import org.junit.jupiter.api.Test;
+import se.deversity.asynctest.telemetry.ClassInitHooks;
 
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
@@ -226,6 +227,48 @@ class CoroutineRunLendingTest {
 
         assertSame(run, lentOnAWorker(produced), "its first step, on a worker, is lent the run (#2205)");
         assertNull(lentOnAWorker(unowned), "started on a thread of no run");
+    }
+
+    @Test
+    void aCoroutineAClassInitializerStartsBelongsToNoRun() throws Exception {
+        AsyncTestContext run = newRun();
+        Job started = new LaunchedJob(null);
+        Job launched = new LaunchedJob(null);
+        onAFreshThread(() -> {
+            AsyncTestContext.install(run);
+            ClassInitHooks.entered();
+            try {
+                AgentCoroutineHooks.coroutineStarting(started);
+                AgentCoroutineHooks.coroutineLaunched(launched, "Singleton.<clinit>");
+            } finally {
+                ClassInitHooks.exited();
+                AsyncTestContext.uninstall();
+            }
+        });
+        stepOnARunThread(newRun(), new LaunchedJob(null)); // so the hook is past its first-coroutine check
+
+        assertNull(lentOnAWorker(started), "a singleton's coroutine outlives the run that first touched its class");
+        assertNull(lentOnAWorker(launched), "and so does one its launch hook reports");
+    }
+
+    @Test
+    void anAnalysedOwnerDoesNotHideALiveAncestor() throws Exception {
+        AsyncTestContext first = newRun();
+        AsyncTestContext second = newRun();
+        Job parent = new LaunchedJob(null);
+        Job child = new LaunchedJob(parent);
+        onAFreshThread(() -> {
+            AsyncTestContext.install(first);
+            try {
+                AgentCoroutineHooks.coroutineStarting(child);
+            } finally {
+                AsyncTestContext.uninstall();
+            }
+        });
+        first.analyzeAllNamed();
+        stepOnARunThread(second, parent);
+
+        assertSame(second, lentOnAWorker(child), "its own run is over, its parent's is not");
     }
 
     @Test

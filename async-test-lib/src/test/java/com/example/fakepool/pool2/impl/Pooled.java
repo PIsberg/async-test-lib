@@ -3,8 +3,8 @@ package com.example.fakepool.pool2.impl;
 /** One object a fake pool owns and its state, read as commons-pool2's {@code DefaultPooledObject} is (#2207 review). */
 public final class Pooled {
 
-    /** The states the library tells apart, and one it must read as back. */
-    public enum State { IDLE, ALLOCATED, EVICTION }
+    /** States the library must tell apart: with the pool, out, with the evictor, and no longer the pool's. */
+    public enum State { IDLE, ALLOCATED, EVICTION, INVALID }
 
     private final Object object;
     private final State state;
@@ -19,8 +19,8 @@ public final class Pooled {
         return object;
     }
 
-    /** @return where the object is */
-    public State getState() {
+    /** @return where the object is; under this wrapper's monitor, which commons-pool2 2.13 holds for a whole return */
+    public synchronized State getState() {
         return state;
     }
 }

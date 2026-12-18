@@ -257,7 +257,8 @@ with no argument are no use: a caller may log, compare or close what it gave bac
 directly needs `fields=true`, and a class outside `includes=`, a driver's connection say, has to be
 named there. In every mode the pool itself is asked before a use is reported, since a borrow through
 `pool::borrowObject` or outside `includes=` is not seen; where commons-pool2 is a module that is not
-open to the library it cannot be asked, and nothing is reported.
+open to the library it cannot be asked, and nothing is reported. Nor is a use while another thread
+holds the next lease, which that thread may have handed on.
 The hook at a method's entry costs one volatile read until a commons-pool2 pool has lent an object in
 the JVM; from then until the JVM ends, 2 to 4 ns a call on a run's thread (Windows, 16 cores, a method
 of 1.3 ns).
@@ -280,9 +281,10 @@ state ([#1574](https://github.com/PIsberg/async-test-lib/issues/1574)). The coro
 `includes=` for its field accesses to be recorded, and kotlinx.coroutines too when they run on
 its dispatchers, whose threads are handed to the run through kotlinx's woven `execute`. A step on a
 shared `Dispatchers.Default` or `IO` worker that works for no run is lent the run its coroutine, or
-its nearest remembered ancestor, was started or first stepped in on one of the run's threads, or the
+its nearest remembered ancestor, was built or first stepped in on one of the run's threads, or the
 run whose thread a `runBlocking(Dispatchers.Default)` holds, so the coroutine feeds above hear it too;
-a coroutine keeps the run that started it, and nothing is lent once that run's analysis has started
+a coroutine keeps the run that built it, one a woven static initializer starts belongs to no run, and
+nothing is lent once that run's analysis has started
 ([#2202](https://github.com/PIsberg/async-test-lib/issues/2202)). The start is seen in kotlinx itself,
 in `AbstractCoroutine.start`, again whatever `includes=` says, so a `produce`, a `launchIn` or a
 `flowOn` counts as much as a `launch`

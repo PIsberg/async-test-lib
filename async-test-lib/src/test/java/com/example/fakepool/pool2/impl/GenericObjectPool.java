@@ -12,9 +12,12 @@ public final class GenericObjectPool {
     /**
      * @param object an object this pool owns from now on
      * @param state  where the pool says it is
+     * @return the pool's wrapper of it
      */
-    public void put(Object object, Pooled.State state) {
-        allObjects.put(System.identityHashCode(object), new Pooled(object, state));
+    public Pooled put(Object object, Pooled.State state) {
+        Pooled wrapper = new Pooled(object, state);
+        allObjects.put(System.identityHashCode(object), wrapper);
+        return wrapper;
     }
 
     /** @param passivate runs inside this pool's frame, as a factory callback does */

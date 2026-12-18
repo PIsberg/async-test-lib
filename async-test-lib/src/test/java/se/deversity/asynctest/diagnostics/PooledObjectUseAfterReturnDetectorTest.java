@@ -2,9 +2,8 @@ package se.deversity.asynctest.diagnostics;
 
 import com.example.fakepool.pool2.impl.GenericObjectPool;
 import com.example.fakepool.pool2.impl.Pooled;
-import kotlin.coroutines.CoroutineContext;
-import kotlin.coroutines.jvm.internal.BaseContinuationImpl;
 import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import se.deversity.asynctest.report.Violation;
@@ -26,8 +25,13 @@ class PooledObjectUseAfterReturnDetectorTest {
     private final Object pool = new Object();
     private final Object conn = new Object();
     private final java.util.concurrent.ExecutorService helper = java.util.concurrent.Executors.newSingleThreadExecutor();
-    /** A pool the library trusts; it owns nothing until a test says so, which reads as back. */
+    /** A pool the library trusts, with the object back in it until a test says otherwise. */
     private final GenericObjectPool real = new GenericObjectPool();
+
+    @BeforeEach
+    void theObjectIsIdle() {
+        real.put(conn, Pooled.State.IDLE);
+    }
 
     @AfterEach
     void stopTheHelper() {
@@ -295,8 +299,8 @@ class PooledObjectUseAfterReturnDetectorTest {
     }
 
     @Test
-    @DisplayName("a use by the last returner under another thread's lease fires once the holder returns it")
-    void aStaleUseUnderTheNextLeaseFires() throws InterruptedException {
+    @DisplayName("a use by the last returner under another thread's lease is silent: it may have been handed over (#2207 review)")
+    void aLeaseHandedToThePreviousReturnerAndReturnedByItsBorrowerIsSilent() throws InterruptedException {
         var d = new PooledObjectUseAfterReturnDetector();
         onHelper(() -> {
             d.recordPoolBorrowed(real, conn);
@@ -304,18 +308,12 @@ class PooledObjectUseAfterReturnDetectorTest {
         });
         on("t2", () -> {
             d.recordPoolBorrowed(real, conn);
-            onHelper(() -> {
-                d.recordMethodUse(conn, "Conn.query");
-                d.recordMethodUse(conn, "Conn.query");
-            });
-            assertFalse(d.analyze().hasIssues(), "nothing says yet whether t2 handed it to the helper");
+            onHelper(() -> d.recordMethodUse(conn, "Conn.query")); // t2 waits for it, then returns
             d.recordPoolReturned(real, conn);
         });
-        var report = d.analyze();
-        assertEquals(List.of("useAfterReturn"), issues(report));
-        assertEquals(2, report.structuredViolations.get(0).attributes().get("count"));
-        assertEquals("Conn.query", report.structuredViolations.get(0).attributes().get("operation"));
-        assertEquals(DetectorTrust.Evidence.OBSERVED, report.grades().get(0).evidence());
+        assertFalse(d.analyze().hasIssues(), () -> d.analyze().toString());
+        onHelper(() -> d.recordMethodUse(conn, "Conn.query"));
+        assertEquals(List.of("useAfterReturn"), issues(d.analyze()), "once nobody holds it, it fires");
     }
 
     @Test
@@ -330,39 +328,6 @@ class PooledObjectUseAfterReturnDetectorTest {
             });
         }
         assertFalse(d.analyze().hasIssues(), () -> d.analyze().toString());
-        on("worker", () -> d.recordPoolBorrowed(real, conn));
-        onHelper(() -> d.recordMethodUse(conn, "Conn.query"));
-        on("other", () -> d.recordPoolBorrowed(real, conn)); // the helper's return was not seen
-        on("other", () -> d.recordPoolReturned(real, conn));
-        assertFalse(d.analyze().hasIssues(), "a use kept for one lease is not judged by the next: " + d.analyze());
-    }
-
-    @Test
-    @DisplayName("a coroutine step under another thread's lease is silent: a coroutine changes threads")
-    void aCoroutineStepUnderAnotherThreadsLeaseIsSilent() throws InterruptedException {
-        var d = new PooledObjectUseAfterReturnDetector();
-        onHelper(() -> {
-            d.recordPoolBorrowed(real, conn);
-            d.recordPoolReturned(real, conn);
-        });
-        var step = new BaseContinuationImpl() {
-            @Override
-            public CoroutineContext getContext() {
-                return key -> null;
-            }
-
-            @Override
-            protected Object invokeSuspend(Object result) {
-                d.recordMethodUse(conn, "Conn.query");
-                return result;
-            }
-        };
-        on("t2", () -> {
-            d.recordPoolBorrowed(real, conn);
-            onHelper(() -> step.resumeWith("resumed"));
-            d.recordPoolReturned(real, conn);
-        });
-        assertFalse(d.analyze().hasIssues(), () -> d.analyze().toString());
     }
 
     /** A pooled object whose methods each tell the detector of their entry, as woven ones do. */
@@ -376,6 +341,11 @@ class PooledObjectUseAfterReturnDetectorTest {
         void query() {
             d.recordMethodUse(this, "Session.query");
             execute();
+        }
+
+        void query(int rows) {
+            d.recordMethodUse(this, "Session.query");
+            query();
         }
 
         void execute() {
@@ -393,6 +363,8 @@ class PooledObjectUseAfterReturnDetectorTest {
         var d = new PooledObjectUseAfterReturnDetector();
         var closed = new Session(d);
         var queried = new Session(d);
+        real.put(closed, Pooled.State.IDLE);
+        real.put(queried, Pooled.State.IDLE);
         on("t1", () -> {
             d.recordPoolBorrowed(real, closed);
             d.recordPoolReturned(real, closed);
@@ -402,14 +374,13 @@ class PooledObjectUseAfterReturnDetectorTest {
         on("t1", () -> {
             d.recordPoolBorrowed(real, queried);
             d.recordPoolReturned(real, queried);
-            queried.query();
+            queried.query(10);
         });
         var report = d.analyze();
         assertEquals(List.of("useAfterReturn"), issues(report));
         assertEquals(1, report.structuredViolations.get(0).attributes().get("count"));
         assertEquals("Session.query", report.structuredViolations.get(0).attributes().get("operation"));
     }
-
 
     /** Runs {@code step} on one thread kept across calls, as an executor's is. */
     private void onHelper(Runnable step) {

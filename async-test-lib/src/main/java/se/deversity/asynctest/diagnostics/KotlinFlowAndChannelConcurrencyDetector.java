@@ -27,7 +27,8 @@ import java.util.concurrent.TimeUnit;
  * emit(b) } }} or two producers sharing a hand-written collector do, interleave inside it and lose
  * or corrupt what it accumulates. The {@code flow { }} builder throws on an emit from another
  * coroutine; a custom collector, {@code unsafeFlow} or a collector handed around by hand does not.
- * {@code MutableSharedFlow} and {@code MutableStateFlow} are thread-safe by contract and exempt.
+ * {@code MutableSharedFlow} and {@code MutableStateFlow} are thread-safe by contract and exempt, and
+ * so is the collector {@code merge} hands to each of its flows, whose emit is a channel's send.
  *
  * <p>A coroutine that suspends in {@code send} on a rendezvous or full {@code Channel}, or in
  * {@code receive} on an empty one, waits as a heap continuation, not a blocked thread, so
@@ -77,9 +78,10 @@ public final class KotlinFlowAndChannelConcurrencyDetector
     /** The time, in all, given to the waiters still inside at the end of the run to return. */
     static final long TEARDOWN_GRACE_MILLIS = 200;
 
-    /** kotlinx types whose emit is thread-safe by contract. */
+    /** kotlinx types whose emit is thread-safe: two by contract, and one that only sends to a channel. */
     private static final Set<String> CONCURRENT_EMIT_ALLOWED = Set.of(
-            "kotlinx.coroutines.flow.MutableSharedFlow", "kotlinx.coroutines.flow.MutableStateFlow");
+            "kotlinx.coroutines.flow.MutableSharedFlow", "kotlinx.coroutines.flow.MutableStateFlow",
+            "kotlinx.coroutines.flow.internal.SendingCollector");
 
     private static final ClassValue<Boolean> EXEMPT = new ClassValue<>() {
         @Override
