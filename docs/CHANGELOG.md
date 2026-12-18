@@ -31,8 +31,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   (#2209). A `borrowObject()` on a `GenericObjectPool`-typed field ordered the two borrowers whatever
   the object behind the field did, so an override that hands out one object with no lock was never
   reported. The agent now marks the entry of a woven override, and the call site adds nothing when its
-  call ran one that made no borrow of its own, so a pool that only counts or times its borrows stays
-  silent. An override outside
+  call ran one that made no borrow of its own and the pool does not have the object on loan (#2217), so a
+  pool that only counts or times its borrows stays silent. An override outside
   `includes=`, and one above a class outside it that declares the same method, keep the old behaviour.
 - **A child launched later by a singleton's coroutine is no leak of the run that woke it** (#2214). With
   `collections=true` alone, a coroutine launched by a Kotlin `object`'s initializer was left out of

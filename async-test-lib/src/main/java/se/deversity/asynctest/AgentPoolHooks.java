@@ -156,15 +156,19 @@ public final class AgentPoolHooks {
     }
 
     /**
-     * {@return whether the woven borrow that just returned on this thread ran a woven override of
-     * {@code pool}'s {@code borrowObject} that lent by itself} An override that made a borrow of its own
-     * answers no: that borrow started after the override was entered. Then the take is recorded, which can
-     * only withhold a finding.
+     * {@return whether the woven borrow that just returned {@code taken} on this thread ran a woven
+     * override of {@code pool}'s {@code borrowObject} that lent by itself} An override that made a woven
+     * borrow of its own answers no: that borrow started after the override was entered. So does one whose
+     * pool has {@code taken} on loan, or cannot be asked: a helper the agent does not weave may have made
+     * the borrow (#2217). Then the take is recorded, which can only withhold a finding.
      *
-     * @param pool the pool the borrow was called on
+     * @param taken what the borrow returned
+     * @param pool  the pool the borrow was called on
      */
-    public static boolean borrowRanAnOverride(@Nullable Object pool) {
-        return overrideSeen && pool != null && OVERRIDDEN_BORROW.get()[0] == System.identityHashCode(pool);
+    public static boolean lentByAnOverride(@Nullable Object taken, @Nullable Object pool) {
+        return overrideSeen && taken != null && pool != null
+                && OVERRIDDEN_BORROW.get()[0] == System.identityHashCode(pool)
+                && !HappensBefore.mayHaveOnLoan(pool, taken);
     }
 
     /**

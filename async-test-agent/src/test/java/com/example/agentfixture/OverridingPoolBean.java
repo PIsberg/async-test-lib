@@ -2,6 +2,7 @@ package com.example.agentfixture;
 
 import com.example.agentfixture.PooledAccessorBean.Conn;
 import com.example.unwoven.DelegatingPool;
+import com.example.unwoven.PoolTimer;
 import com.example.unwoven.TimedDelegatingPool;
 import com.example.unwoven.commons.pool2.ObjectPool;
 import com.example.unwoven.commons.pool2.impl.GenericObjectPool;
@@ -65,6 +66,14 @@ public final class OverridingPoolBean {
         }
     }
 
+    /** Passes the call on through a helper the agent does not weave, so no borrow is seen inside it (#2217). */
+    private static final class PassingOnThroughAHelper extends GenericObjectPool<Conn> {
+        @Override
+        public Conn borrowObject() {
+            return PoolTimer.borrow(this);
+        }
+    }
+
     /** Passes the call on to another pool by method reference, which is no call site to weave. */
     private static final class PassingOnByReference extends GenericObjectPool<Conn> {
         private final GenericObjectPool<Conn> other = new GenericObjectPool<>();
@@ -91,6 +100,7 @@ public final class OverridingPoolBean {
 
     private final GenericObjectPool<Conn> passingOnInALambda = with(new PassingOnInALambda());
     private final GenericObjectPool<Conn> passingOnThroughAnotherForm = with(new PassingOnThroughAnotherForm());
+    private final GenericObjectPool<Conn> passingOnThroughAHelper = with(new PassingOnThroughAHelper());
     private final GenericObjectPool<Conn> passingOnByReference = with(new PassingOnByReference());
     private final GenericObjectPool<Conn> lendingByItself = new LendingByItself();
     private final GenericObjectPool<Conn> passingOn = with(new PassingOn());
@@ -138,6 +148,13 @@ public final class OverridingPoolBean {
         Conn conn = passingOnThroughAnotherForm.borrowObject();
         PooledAccessorBean.use(conn);
         passingOnThroughAnotherForm.returnObject(conn);
+    }
+
+    /** Borrows, uses and returns through the override whose borrow is made by an unwoven helper. */
+    public void usePassingOnThroughAHelper() {
+        Conn conn = passingOnThroughAHelper.borrowObject();
+        PooledAccessorBean.use(conn);
+        passingOnThroughAHelper.returnObject(conn);
     }
 
     /** Borrows, uses and returns through the override that borrows from another pool by method reference. */

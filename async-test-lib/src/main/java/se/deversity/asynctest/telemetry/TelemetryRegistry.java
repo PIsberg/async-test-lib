@@ -6171,15 +6171,16 @@ public final class TelemetryRegistry {
      * {@link #ownershipTaken(Object, Object)} for a {@code borrowObject} typed by one of the trusted pool
      * classes, whose receiver may override it (#2209). When this call ran a woven override
      * ({@link #poolBorrowOverridden}) that borrowed from nothing itself, nothing is recorded: it handed
-     * nothing over. One that passed the call on, and one the agent did not weave, leave no mark, and the
-     * take is recorded as it always was.
+     * nothing over. One that passed the call on is told by the borrow it made or, when that was made in code
+     * the agent does not weave, by the pool, which has the object on loan (#2217). The take is then recorded
+     * as it always was, and so it is for an override the agent did not weave.
      *
      * @param taken the object lent, or {@code null}
      * @param pool  the object {@code borrowObject} was called on
      * @since 1.17.0
      */
     public static void ownershipTakenFromPoolClass(@Nullable Object taken, @Nullable Object pool) {
-        if (!AgentPoolHooks.borrowRanAnOverride(pool)) {
+        if (!AgentPoolHooks.lentByAnOverride(taken, pool)) {
             ownershipTaken(taken, pool);
         }
     }

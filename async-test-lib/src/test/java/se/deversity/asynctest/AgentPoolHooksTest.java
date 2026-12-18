@@ -84,15 +84,31 @@ class AgentPoolHooksTest {
     @Test
     void anOverrideCountsForTheBorrowThatRanItAndNoOther() {
         Object pool = newPool();
+        Object conn = new Object();
         AgentPoolHooks.borrowStarting();
-        assertFalse(AgentPoolHooks.borrowRanAnOverride(pool), "the pool's own method ran");
+        assertFalse(AgentPoolHooks.lentByAnOverride(conn, pool), "the pool's own method ran");
         AgentPoolHooks.borrowOverridden(pool);
-        assertTrue(AgentPoolHooks.borrowRanAnOverride(pool));
-        assertFalse(AgentPoolHooks.borrowRanAnOverride(newPool()), "another pool's override");
+        assertTrue(AgentPoolHooks.lentByAnOverride(conn, pool));
+        assertFalse(AgentPoolHooks.lentByAnOverride(conn, newPool()), "another pool's override");
         AgentPoolHooks.borrowStarting();
-        assertFalse(AgentPoolHooks.borrowRanAnOverride(pool),
+        assertFalse(AgentPoolHooks.lentByAnOverride(conn, pool),
                 "entered before this borrow started, by a call the agent did not weave");
-        assertFalse(AgentPoolHooks.borrowRanAnOverride(null));
+        assertFalse(AgentPoolHooks.lentByAnOverride(conn, null));
+    }
+
+    /** An override may have the pool lend through code the agent does not weave, and the pool knows (#2217). */
+    @Test
+    void whatThePoolHasOnLoanIsNotLentByAnOverride() {
+        var pool = new com.example.fakepool.pool2.impl.GenericObjectPool();
+        Object conn = new Object();
+        AgentPoolHooks.borrowOverridden(pool);
+        pool.put(conn, com.example.fakepool.pool2.impl.Pooled.State.ALLOCATED);
+        assertFalse(AgentPoolHooks.lentByAnOverride(conn, pool), "the pool lent it");
+        pool.put(conn, com.example.fakepool.pool2.impl.Pooled.State.IDLE);
+        assertTrue(AgentPoolHooks.lentByAnOverride(conn, pool), "the pool still has it, so the override handed it out");
+        var unreadable = new com.example.pool2fixture.shaded.org.apache.commons.pool2.impl.GenericObjectPool();
+        AgentPoolHooks.borrowOverridden(unreadable);
+        assertFalse(AgentPoolHooks.lentByAnOverride(conn, unreadable), "a pool that cannot say is taken at the call's word");
     }
 
     private static Object newPool() {

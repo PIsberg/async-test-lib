@@ -20,7 +20,8 @@ import java.util.Set;
  * private, under names that have not changed from commons-pool2 2.5 to 2.13
  * ({@code allObjects}, a keyed pool's {@code poolMap} of them, {@code allReferences}).
  *
- * <p>Read by reflection, and only for an access that would otherwise be reported. No lock is taken:
+ * <p>Read by reflection, and only for an access that would otherwise be reported or an object a woven
+ * {@code borrowObject} override returned (#2217). No lock is taken:
  * 2.13 holds a wrapper's monitor for the whole of a return, factory callbacks included, and
  * {@code getState()} wants that monitor, so a caller inside a method of the object that a callback
  * also locks would deadlock with it. The state is read from its field instead. On a module path the
@@ -123,6 +124,22 @@ final class PoolLeases {
             return Answer.UNREADABLE;
         } catch (RuntimeException changing) { // NOPMD AvoidCatchingGenericException - its list changed under the copy, this once
             return Answer.NOT_BACK;
+        }
+    }
+
+    /**
+     * {@return whether {@code pool} has {@code pooled} on loan, as far as it can be asked} {@code false}
+     * only when the pool answered, and owns no such object or has it back (#2217).
+     *
+     * @param pool   the pool it was borrowed from
+     * @param pooled the object, by identity
+     */
+    static boolean mayHaveOnLoan(Object pool, Object pooled) {
+        try {
+            Object state = stateIn(entries(pool), pooled);
+            return state != null && !BACK.contains(state.toString());
+        } catch (ReflectiveOperationException | RuntimeException unreadable) { // NOPMD AvoidCatchingGenericException - no answer
+            return true;
         }
     }
 

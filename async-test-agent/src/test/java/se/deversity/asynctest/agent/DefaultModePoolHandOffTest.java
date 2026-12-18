@@ -367,6 +367,8 @@ class DefaultModePoolHandOffTest {
         assertSilent(takingTurns(bean::usePassingOnThroughAnotherForm),
                 "borrowObject(Duration) is an unwoven class's override, so that call is not taken for the pool's");
         assertSilent(takingTurns(bean::usePassingOnByReference), "a method reference is no call site");
+        assertSilent(takingTurns(bean::usePassingOnThroughAHelper),
+                "the helper is not woven, but the pool's own table says it lent the object (#2217)");
     }
 
     @Test

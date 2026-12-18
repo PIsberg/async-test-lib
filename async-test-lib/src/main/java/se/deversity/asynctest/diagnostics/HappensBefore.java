@@ -1425,6 +1425,19 @@ public final class HappensBefore {
     }
 
     /**
+     * {@return whether {@code pool}'s own table has {@code pooled} on loan} {@code true} as well when the
+     * table cannot be read. {@code AgentPoolHooks} asks it of an object a woven override returned (#2217).
+     *
+     * @param pool   a pool this class trusts
+     * @param pooled the object, by identity
+     * @since 1.17.0
+     */
+    @API(status = Status.INTERNAL)
+    public static boolean mayHaveOnLoan(Object pool, Object pooled) {
+        return PoolLeases.mayHaveOnLoan(pool, pooled);
+    }
+
+    /**
      * {@return whether {@code pool} lends as one of the pools {@link #publishesElements} trusts}
      *
      * <p>For a {@code borrowObject} or {@code returnObject} typed by commons-pool2's
