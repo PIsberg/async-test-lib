@@ -142,7 +142,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   the `boolean`, `byte`, `short`, `char`, `float` and `double` pairs, and anything through
   `getChannel()`. The 4,096-record cap could also invent a race: when it dropped the end of an
   operation whose start it had kept, that operation read as in flight for the rest of the round,
-  and a later, correctly ordered close was reported against it. The cut is now marked per thread.
+  and a later, correctly ordered close was reported against it. Such a thread now counts as inside
+  no operation when the round's first close starts. The close of a `ZipFile` subclass that overrides
+  `close()`, to count references for example, is no longer recorded.
 
 - **`POOLED_OBJECT_USE_AFTER_RETURN` is proven in the agent's default mode** (#2201). The #2183 feed
   was tested only with `fields=true`, so the docs claimed that mode alone. The default mode weaves a

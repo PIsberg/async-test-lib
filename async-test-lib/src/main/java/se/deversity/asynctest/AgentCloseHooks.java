@@ -25,7 +25,7 @@ import se.deversity.asynctest.diagnostics.ConcurrentCloseRaceDetector;
  * <p>A woven call site cannot tell a close that won its resource's gate from one that returned at
  * it, so it cannot feed a resource of the user's own: the gated twin would fire as the plain
  * {@code boolean closed} does. A JDK {@code ZipFile}'s close is idempotent by the {@code Closeable}
- * contract and needs no gate from its caller, so every close call is recorded as idempotent
+ * contract and needs no gate from its caller, so every close call a subclass does not override is recorded as idempotent
  * ({@link ConcurrentCloseRaceDetector#recordIdempotentCloseStart}) and judged against the
  * operations only: an operation that another thread's close overlaps or precedes. The operation is
  * made, and the bracket ended, in a {@code finally}, so one that throws, as one on a closed zip
@@ -202,14 +202,15 @@ public final class AgentCloseHooks {
     }
 
     /**
-     * {@code zip.close()}, recorded as an idempotent close and bracketed.
+     * {@code zip.close()}, recorded as an idempotent close and bracketed, unless a subclass
+     * overrides it.
      *
      * @param zip the receiver
      * @throws IOException as the call does
      */
     public static void zipClose(ZipFile zip) throws IOException {
         ConcurrentCloseRaceDetector detector = AsyncTestContext.currentConcurrentCloseRaceDetector();
-        if (detector == null) {
+        if (detector == null || !inheritsZipClose(zip.getClass())) {
             zip.close();
             return;
         }
@@ -549,8 +550,7 @@ public final class AgentCloseHooks {
      * thread overlaps it and one that starts later follows it. One that starts in the gap before the
      * real close is reported as a use after it: the race is real, the order in the text a guess.
      *
-     * @param resource the receiver; only a class whose close the JDK itself makes idempotent is
-     *                 recorded, and a call typed by such a class goes to its own row instead
+     * @param resource the receiver; only one whose close the JDK itself makes idempotent is recorded
      */
     @SuppressWarnings("ReferenceEquality") // exact classes: a subclass's close may do anything
     static void closing(@Nullable Object resource) {
@@ -558,8 +558,8 @@ public final class AgentCloseHooks {
             return; // the close call itself throws, as it would unwoven
         }
         Class<?> type = resource.getClass();
-        if (type != ZipFile.class && type != JarFile.class && type != RandomAccessFile.class
-                && type != Deflater.class && type != Inflater.class) {
+        if (type != RandomAccessFile.class && type != Deflater.class && type != Inflater.class
+                && !(resource instanceof ZipFile && inheritsZipClose(type))) {
             return;
         }
         ConcurrentCloseRaceDetector detector = AsyncTestContext.currentConcurrentCloseRaceDetector();
@@ -567,6 +567,28 @@ public final class AgentCloseHooks {
             detector.recordIdempotentCloseStart(resource);
             detector.recordCloseEnd(resource);
         }
+    }
+
+    /** Whether a class of {@code ZipFile} closes as the JDK does, asked once per class. */
+    private static final ClassValue<Boolean> INHERITS_ZIP_CLOSE = new ClassValue<>() {
+        @Override
+        protected Boolean computeValue(Class<?> type) {
+            try {
+                Class<?> declaring = type.getMethod("close").getDeclaringClass();
+                return declaring == ZipFile.class || declaring == JarFile.class;
+            } catch (NoSuchMethodException | LinkageError unresolvable) {
+                return false;
+            }
+        }
+    };
+
+    /**
+     * {@return whether {@code close()} on this {@code ZipFile} class is the JDK's own} A subclass
+     * that overrides it may count references or leave the zip to a cache, so its close is no
+     * teardown to hold an operation against.
+     */
+    private static boolean inheritsZipClose(Class<?> type) {
+        return type == ZipFile.class || type == JarFile.class || INHERITS_ZIP_CLOSE.get(type);
     }
 
     /** Starts an operation on {@code file}. {@return the detector to end it with, or {@code null} for none} */

@@ -241,7 +241,7 @@ thread ends it is reported too ([#2200](https://github.com/PIsberg/async-test-li
 `IOException` a store that logs it turns into a lost write
 ([#2206](https://github.com/PIsberg/async-test-lib/issues/2206)). Any of the four closed through a
 `Closeable` or `AutoCloseable`, as a `closeQuietly(Closeable)` helper in `includes=` does, counts as
-closed; other streams, channels, `Scanner` and
+closed. A subclass's close does not count, save that of a `ZipFile` subclass that inherits it; other streams, channels, `Scanner` and
 `Formatter` need their own records.
 
 With `fields=true` a commons-pool2 pool's woven `borrowObject` and `returnObject` and every woven

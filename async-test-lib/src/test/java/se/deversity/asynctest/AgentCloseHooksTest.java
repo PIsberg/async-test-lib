@@ -296,18 +296,52 @@ class AgentCloseHooksTest {
     }
 
     @Test
-    void aZipSubclassIsNotRecordedThroughTheInterface() throws Exception {
-        class CountedZip extends ZipFile {
-            CountedZip() throws IOException {
+    void aZipSubclassThatInheritsCloseIsHeardBothWays() throws Exception {
+        class PlainZip extends ZipFile {
+            PlainZip() throws IOException {
                 super(zip().toFile());
             }
         }
-        try (ZipFile counted = new CountedZip()) {
-            inRun(() -> AgentLockHooks.lockOwnerClosing(counted));
-            inRun(() -> run.concurrentCloseRaceDetector.recordOperationStart(counted, "size"));
+        for (FileClose close : List.<FileClose>of(AgentCloseHooks::zipClose, AgentLockHooks::lockOwnerClosing)) {
+            AsyncTestContext own = new AsyncTestContext(AsyncTestConfig.builder()
+                    .detectAll(false).detectConcurrentCloseRace(true).build());
+            try (ZipFile zip = new PlainZip()) {
+                inRun(own, () -> {
+                    close.on(zip);
+                    zip.close();
+                });
+                inRun(own, () -> assertThrows(IllegalStateException.class, () -> AgentCloseHooks.zipSize(zip)));
+            }
+            assertEquals(List.of("useAfterClose"), issues(own));
         }
-        assertFalse(run.concurrentCloseRaceDetector.analyze().hasIssues(),
-                "its close() may only count down, and its typed call sites reach the ZipFile row");
+    }
+
+    @Test
+    void aZipSubclassWithItsOwnCloseIsNotTakenAtTheJdksWord() throws Exception {
+        class CountedZip extends JarFile {
+            CountedZip() throws IOException {
+                super(zip().toFile());
+            }
+
+            @Override
+            public void close() {
+                // counts down, still open
+            }
+
+            void reallyClose() throws IOException {
+                super.close();
+            }
+        }
+        CountedZip zip = new CountedZip();
+        inRun(() -> AgentCloseHooks.zipClose(zip));
+        inRun(() -> AgentLockHooks.lockOwnerClosing(zip));
+        inRun(() -> assertEquals(1, AgentCloseHooks.zipSize(zip)));
+        zip.reallyClose();
+        assertFalse(run.concurrentCloseRaceDetector.analyze().hasIssues(), "its close() closed nothing");
+    }
+
+    interface FileClose {
+        void on(ZipFile zip) throws IOException;
     }
 
     @Test

@@ -251,6 +251,58 @@ class ConcurrentCloseRaceDetectorTest {
     @DisplayName("an operation whose end fell past the cap is not in flight when a later close starts (#2206 review)")
     void anEndLostAtTheCapLeavesNoOperationOpen() throws Exception {
         var d = new ConcurrentCloseRaceDetector();
+        loseAnEndAtTheCapThenClose(d);
+        assertFalse(d.analyze().hasIssues(), "every operation had ended before the close");
+        assertEquals(4, d.droppedEvents());
+    }
+
+    @Test
+    @DisplayName("an operation left open in a later round is still judged after a round that lost ends (#2206 review)")
+    void aLostEndIsForgottenWithItsRound() throws Exception {
+        var d = new ConcurrentCloseRaceDetector();
+        for (int i = 0; i < ConcurrentCloseRaceDetector.MAX_EVENTS_PER_ROUND; i++) {
+            d.recordOperationStart(resource, "length");
+            d.recordOperationEnd(resource);
+        }
+        d.markInvocationStart();
+        d.recordOperationStart(resource, "read"); // this thread, whose ends were lost last round
+        on("closer", () -> d.recordIdempotentCloseStart(resource));
+        assertEquals(List.of("useDuringClose"), issues(d.analyze()));
+    }
+
+    @Test
+    @DisplayName("an end lost after a close hides no operation that close overlapped (#2206 review)")
+    void anEndLostAfterACloseHidesNothing() throws Exception {
+        var d = new ConcurrentCloseRaceDetector();
+        var open = new java.util.concurrent.CountDownLatch(1);
+        var closed = new java.util.concurrent.CountDownLatch(1);
+        Thread reader = new Thread(() -> {
+            d.recordOperationStart(resource, "read");
+            open.countDown();
+            try {
+                closed.await();
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+            }
+            for (int i = 0; i < ConcurrentCloseRaceDetector.MAX_EVENTS_PER_ROUND; i++) {
+                d.recordOperationStart(resource, "length");
+                d.recordOperationEnd(resource);
+            }
+            d.recordOperationEnd(resource);
+        }, "reader");
+        reader.start();
+        open.await();
+        on("closer", () -> {
+            d.recordIdempotentCloseStart(resource);
+            d.recordCloseEnd(resource);
+        });
+        closed.countDown();
+        reader.join();
+        assertTrue(d.droppedEvents() > 0, "the reader's own end fell past twice the cap");
+        assertEquals(List.of("useDuringClose", "useAfterClose"), issues(d.analyze()));
+    }
+
+    private void loseAnEndAtTheCapThenClose(ConcurrentCloseRaceDetector d) throws InterruptedException {
         var oneOpen = new java.util.concurrent.CountDownLatch(1);
         var capReached = new java.util.concurrent.CountDownLatch(1);
         Thread reader = new Thread(() -> {
@@ -281,8 +333,6 @@ class ConcurrentCloseRaceDetectorTest {
             d.recordIdempotentCloseStart(resource);
             d.recordCloseEnd(resource);
         });
-        assertFalse(d.analyze().hasIssues(), "every operation had ended before the close");
-        assertEquals(4, d.droppedEvents());
     }
 
     @Test

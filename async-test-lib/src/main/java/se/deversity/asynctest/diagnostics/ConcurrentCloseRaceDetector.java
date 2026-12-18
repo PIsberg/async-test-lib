@@ -57,8 +57,9 @@ import java.util.concurrent.atomic.LongAdder;
  * orders rounds (#698). A resource whose contract is to be closed to unblock a reader, such as a
  * {@code Socket} closed under a blocked {@code read()}, overlaps by design: do not record that
  * operation. Past {@value #MAX_EVENTS_PER_ROUND} records per resource in one round, the rest are
- * counted in {@link #droppedEvents()} and judged as never made, and a thread whose operation end is
- * dropped is judged as inside no operation from there on, so the cap only ever misses a finding.
+ * counted in {@link #droppedEvents()} and judged as never made, and a thread whose operation end
+ * was dropped is judged as inside no operation when the round's first close starts, so the cap only
+ * ever misses a finding.
  *
  * <p>With the agent attached and {@code collections=true}, a {@code ZipFile} or {@code JarFile} needs
  * no recording (#2180): every woven call to its operations ({@code getEntry},
@@ -113,8 +114,7 @@ public final class ConcurrentCloseRaceDetector
     private static final int USE_DURING_CLOSE = 2;
     private static final int USE_AFTER_CLOSE = 3;
 
-    /** {@code OP_LOST} marks where a thread's operation ends began to be dropped. */
-    enum Kind { OP_START, OP_END, OP_LOST, CLOSE_START, CLOSE_END }
+    enum Kind { OP_START, OP_END, CLOSE_START, CLOSE_END }
 
     /** One record, numbered from the detector's sequence. */
     record Event(Kind kind, long seq, long threadId, String thread, @Nullable String operation) { }
@@ -159,7 +159,7 @@ public final class ConcurrentCloseRaceDetector
          * twice it, so a long operation loop cannot drop the close and the use after it (#2200 review).
          */
         volatile boolean closedInRound;
-        /** Threads with an operation end dropped in the current round, each marked once in the queue. */
+        /** Threads with an operation end dropped in the current round, before any close was recorded. */
         final Set<Long> lostEnds = ConcurrentHashMap.newKeySet();
         /** The findings of rounds already closed; written on the runner thread between rounds. */
         final Tally[] closed = newTallies();
@@ -272,11 +272,11 @@ public final class ConcurrentCloseRaceDetector
         if (count > MAX_EVENTS_PER_ROUND && (!state.closedInRound || count > 2 * MAX_EVENTS_PER_ROUND)) {
             state.eventCount.decrementAndGet();
             dropped.increment();
-            // The end's start may have been kept: without a mark it would read as in flight for the
-            // rest of the round, and a later, correctly ordered close as racing it (#2206 review).
-            if (kind == Kind.OP_END && SelfGuard.addThreadId(state.lostEnds, self.threadId())) {
-                state.events.add(new Event(Kind.OP_LOST, sequence.incrementAndGet(), self.threadId(),
-                        self.getName(), null));
+            // The end's start may have been kept: it would read as in flight for the rest of the
+            // round, and a later, correctly ordered close as racing it (#2206 review). Past twice
+            // the cap no close is kept either, so an end lost there has nothing left to mislead.
+            if (kind == Kind.OP_END && !state.closedInRound) {
+                SelfGuard.addThreadId(state.lostEnds, self.threadId());
             }
             return;
         }
@@ -295,7 +295,7 @@ public final class ConcurrentCloseRaceDetector
     @Override
     public void markInvocationStart() {
         for (ResourceState s : states()) {
-            Tally[] round = judge(s.events, s.closeIdempotent);
+            Tally[] round = judge(s.events, s.closeIdempotent, s.lostEnds);
             synchronized (s) {
                 for (int i = 0; i < round.length; i++) {
                     s.closed[i].addAll(round[i]);
@@ -312,9 +312,10 @@ public final class ConcurrentCloseRaceDetector
      * Replays one round's records in sequence order and tallies what overlapped across threads.
      * Unbalanced ends are ignored, and a thread's records never pair with its own. With
      * {@code idempotentClose} two closes are never a finding: the resource's own close runs its
-     * teardown once.
+     * teardown once. What the threads in {@code lostEnds} had open when the round's first close
+     * started is unknown, so it is taken as nothing.
      */
-    private static Tally[] judge(Queue<Event> queue, boolean idempotentClose) {
+    private static Tally[] judge(Queue<Event> queue, boolean idempotentClose, Set<Long> lostEnds) {
         Tally[] out = newTallies();
         List<Event> events = new ArrayList<>(queue);
         if (events.isEmpty()) {
@@ -326,6 +327,7 @@ public final class ConcurrentCloseRaceDetector
         Map<Long, Integer> closeDepth = new HashMap<>();
         Map<Long, String> names = new HashMap<>();
         Map<Long, String> finishedClosers = new LinkedHashMap<>();
+        boolean closeSeen = false;
         for (Event e : events) {
             long t = e.threadId();
             names.put(t, e.thread());
@@ -348,8 +350,11 @@ public final class ConcurrentCloseRaceDetector
                     opName.put(t, e.operation());
                 }
                 case OP_END -> decrement(opDepth, t);
-                case OP_LOST -> opDepth.remove(t); // which of its operations are open is unknown
                 case CLOSE_START -> {
+                    if (!closeSeen) {
+                        closeSeen = true;
+                        opDepth.keySet().removeAll(lostEnds);
+                    }
                     Long closing = other(closeDepth, t);
                     Long operating = other(opDepth, t);
                     // An idempotent close is its own gate: a second one tears nothing down.
@@ -431,7 +436,7 @@ public final class ConcurrentCloseRaceDetector
     public Report analyze() {
         Report r = new Report();
         for (ResourceState s : states()) {
-            Tally[] current = judge(s.events, s.closeIdempotent);
+            Tally[] current = judge(s.events, s.closeIdempotent, s.lostEnds);
             Tally[] total = newTallies();
             synchronized (s) {
                 for (int i = 0; i < total.length; i++) {
