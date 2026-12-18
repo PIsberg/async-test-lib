@@ -13,13 +13,24 @@ import java.util.concurrent.TimeUnit;
  * <p>The stall these tests reproduce is a window filled before anything frees it. A first drain pass
  * that ran before the round's later publishes were queued sent fewer than the window, and an
  * acknowledgement could then reach the loop ahead of the re-armed pass, free a slot and let a third
- * publish through: 5 timed out instead of 6 on a loaded CI runner (PR #2161). With the
- * acknowledgements held, the window is full whenever a pass looks, whatever the interleaving.
+ * publish through: 5 timed out instead of 6 on a loaded CI runner (PR #2161).
+ *
+ * <p>Holding them until the round is queued was not enough (5 of 6 again on JDK 21 in PR #2203): the
+ * pass that fills the window can re-arm one more pass while the round's last publish returns, and an
+ * acknowledgement released then still reaches the loop first. So nothing is released until the
+ * window's two acknowledgements have both arrived: every publisher re-arms its pass before it hands
+ * over the acknowledgements of the messages that pass sent, so the re-armed pass is then already
+ * queued on the loop, ahead of any acknowledgement, and finds the window full.
  */
 final class HeldAcks implements Executor {
 
     private final ExecutorService thread = Executors.newSingleThreadExecutor();
     private final CountDownLatch firstRound;
+
+    /** The window every abandoned-drain publisher is built with. */
+    private static final int WINDOW = 2;
+
+    private final CountDownLatch windowSent = new CountDownLatch(WINDOW);
 
     /** @param publishes how many publishes the first round makes, one per worker */
     HeldAcks(int publishes) {
@@ -40,9 +51,10 @@ final class HeldAcks implements Executor {
 
     @Override
     public void execute(Runnable ack) {
+        windowSent.countDown(); // on the loop, after the pass that sent this message re-armed the next
         thread.execute(() -> {
             try {
-                if (!firstRound.await(10, TimeUnit.SECONDS)) {
+                if (!firstRound.await(10, TimeUnit.SECONDS) || !windowSent.await(10, TimeUnit.SECONDS)) {
                     return; // the round never filled: deliver nothing, and the counts fail the test
                 }
             } catch (InterruptedException e) {
