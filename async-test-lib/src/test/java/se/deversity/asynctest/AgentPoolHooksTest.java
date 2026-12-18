@@ -7,6 +7,7 @@ import java.util.concurrent.atomic.AtomicReference;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
  * What the woven pool hand-offs and field accesses tell {@code POOLED_OBJECT_USE_AFTER_RETURN}
@@ -77,6 +78,21 @@ class AgentPoolHooksTest {
         AgentPoolHooks.offered(conn, pool);
         AgentPoolHooks.accessed(conn, false, "Conn.rows");
         assertFalse(run.pooledObjectUseAfterReturnDetector.analyze().hasIssues());
+    }
+
+    /** Whose borrow an override's entry belongs to (#2209). */
+    @Test
+    void anOverrideCountsForTheBorrowThatRanItAndNoOther() {
+        Object pool = newPool();
+        AgentPoolHooks.borrowStarting();
+        assertFalse(AgentPoolHooks.borrowRanAnOverride(pool), "the pool's own method ran");
+        AgentPoolHooks.borrowOverridden(pool);
+        assertTrue(AgentPoolHooks.borrowRanAnOverride(pool));
+        assertFalse(AgentPoolHooks.borrowRanAnOverride(newPool()), "another pool's override");
+        AgentPoolHooks.borrowStarting();
+        assertFalse(AgentPoolHooks.borrowRanAnOverride(pool),
+                "entered before this borrow started, by a call the agent did not weave");
+        assertFalse(AgentPoolHooks.borrowRanAnOverride(null));
     }
 
     private static Object newPool() {

@@ -596,11 +596,13 @@ final class FieldAccessWeaver {
                 /* The class being woven, and whether its version supports {@code ldc} of a class. */
                 private String internalName = instrumentedType.getInternalName();
                 private boolean classConstantsUsable = true;
+                private @Nullable String superClass;
 
                 @Override
                 public void visit(int version, int access, String name, String signature,
                                   String superName, String[] interfaces) {
                     internalName = name;
+                    superClass = superName;
                     // ldc of a class constant needs a 49.0 (Java 5) class file. Older files get
                     // null where a class object would have gone, which loses only the probes that
                     // need one; everything else is unchanged.
@@ -627,6 +629,8 @@ final class FieldAccessWeaver {
                         delegate = new ClassInitBracket(delegate);
                     }
                     delegate = PoolHandOffWeaver.factoryCallback(delegate, staticMethod, name, descriptor); // (#2208)
+                    delegate = PoolHandOffWeaver.borrowOverride(delegate, staticMethod, superClass, name,
+                            descriptor, typePool); // (#2209)
                     return new FieldAccessMethodVisitor(delegate,
                             weaveFieldInstructions && !typeInitializer, typePool,
                             "<init>".equals(name), monitorLoadsFromThis, staticMethod,
@@ -1310,7 +1314,7 @@ final class FieldAccessWeaver {
             if (poolBorrow) {
                 // A copy of the pool waits under the call and its wait argument, as for a JCTools
                 // poll (#2058).
-                PoolHandOffWeaver.copyPoolUnderBorrowArguments(getDelegate(), descriptor);
+                PoolHandOffWeaver.beforeBorrow(getDelegate(), opcode, descriptor, poolConfirm);
             }
             if (hook != null) {
                 // Same arguments, same result, one static call instead of the virtual one.
@@ -1336,7 +1340,7 @@ final class FieldAccessWeaver {
                         "(Ljava/lang/Object;Ljava/lang/Object;)V", false);
             } else if (poolBorrow) {
                 // The same take, to the confirming hook for an interface-typed call (#2121).
-                PoolHandOffWeaver.takeBorrowed(getDelegate(), poolConfirm);
+                PoolHandOffWeaver.takeBorrowed(getDelegate(), opcode, poolConfirm);
             }
             if (boundField != null && "findVarHandle".equals(name)
                     && descriptor.endsWith(")Ljava/lang/invoke/VarHandle;")) {

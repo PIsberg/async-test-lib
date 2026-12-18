@@ -128,6 +128,45 @@ public final class AgentPoolHooks {
     private AgentPoolHooks() {
     }
 
+    /** Set once a woven {@code borrowObject} override ran, so a borrow pays one volatile read until then (#2209). */
+    private static volatile boolean overrideSeen;
+
+    /**
+     * Per thread, the identity hash of the pool whose woven {@code borrowObject} override it entered
+     * since its last woven borrow started, 0 for none (#2209). One small array per thread that ever
+     * entered one. Two pools sharing a hash would only lose one hand-off.
+     */
+    private static final ThreadLocal<int[]> OVERRIDDEN_BORROW = ThreadLocal.withInitial(() -> new int[1]);
+
+    /** A woven borrow typed by a pool class starts: an override entered before it is not this call's. */
+    public static void borrowStarting() {
+        if (overrideSeen) {
+            OVERRIDDEN_BORROW.get()[0] = 0;
+        }
+    }
+
+    /**
+     * A woven override of a trusted pool's {@code borrowObject} was entered.
+     *
+     * @param pool the pool it runs on
+     */
+    public static void borrowOverridden(Object pool) {
+        overrideSeen = true;
+        OVERRIDDEN_BORROW.get()[0] = System.identityHashCode(pool);
+    }
+
+    /**
+     * {@return whether the woven borrow that just returned on this thread ran a woven override of
+     * {@code pool}'s {@code borrowObject}} An override that made a woven borrow of its own, typed by a
+     * pool class, answers no: that borrow started after the override was entered. Then the take is
+     * recorded, which can only withhold a finding.
+     *
+     * @param pool the pool the borrow was called on
+     */
+    public static boolean borrowRanAnOverride(@Nullable Object pool) {
+        return overrideSeen && pool != null && OVERRIDDEN_BORROW.get()[0] == System.identityHashCode(pool);
+    }
+
     /**
      * A woven take of {@code taken} out of {@code container}: a borrow, when a confirmed pool lent it.
      *

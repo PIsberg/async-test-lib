@@ -6168,6 +6168,44 @@ public final class TelemetryRegistry {
     }
 
     /**
+     * {@link #ownershipTaken(Object, Object)} for a virtual {@code borrowObject} typed by one of the
+     * trusted pool classes, whose receiver may override it (#2209). When this call ran a woven override
+     * ({@link #poolBorrowOverridden}), nothing is recorded here: one that lends by itself hands nothing
+     * over, and one that passes the call on recorded the take at its own {@code super} call. An override
+     * the agent did not weave says nothing, and the take is recorded as it always was.
+     *
+     * @param taken the object lent, or {@code null}
+     * @param pool  the object {@code borrowObject} was called on
+     * @since 1.17.0
+     */
+    public static void ownershipTakenFromPoolClass(@Nullable Object taken, @Nullable Object pool) {
+        if (!AgentPoolHooks.borrowRanAnOverride(pool)) {
+            ownershipTaken(taken, pool);
+        }
+    }
+
+    /**
+     * Called before a woven virtual {@code borrowObject} typed by a trusted pool class (#2209): an
+     * override entered from here on was entered by this call. One volatile read until a woven override
+     * has run.
+     *
+     * @since 1.17.0
+     */
+    public static void poolBorrowStarting() {
+        AgentPoolHooks.borrowStarting();
+    }
+
+    /**
+     * Called at the entry of a woven method that overrides a trusted pool's {@code borrowObject} (#2209).
+     *
+     * @param pool the pool the method runs on
+     * @since 1.17.0
+     */
+    public static void poolBorrowOverridden(Object pool) {
+        AgentPoolHooks.borrowOverridden(pool);
+    }
+
+    /**
      * Called at the entry of a pool factory's woven {@code activateObject} or {@code validateObject}
      * (#2208). When the {@code borrowObject} of one of the pools {@link HappensBefore#isTrustedPool}
      * names made the call, this thread acquires what was released with the object, as the pool's idle

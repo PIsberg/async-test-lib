@@ -1148,7 +1148,11 @@ Three limits worth knowing before switching it on:
   `PoolingDataSource` and `PoolableConnection` and Tomcat's copies of them borrow and return
   (#2121). Those calls may reach any implementation, so their hooks record the hand-off only when
   the pool's class at run time is one of the three pools, or a subclass declaring neither
-  `borrowObject` nor `returnObject`. What a pool factory does to the object inside `returnObject` on
+  `borrowObject` nor `returnObject`. A borrow typed by a pool class that runs a woven override of
+  `borrowObject` takes its order from the `super` call inside it: an override that passes the call on
+  hands the object over, one that lends by itself does not, and races through it are reported
+  (1.17.0, #2209). An override outside `includes=` is taken to pass the call on, so a race through
+  one that does not stays hidden. What a pool factory does to the object inside `returnObject` on
   the returning thread, a `passivateObject` resetting it or a `validateObject` reading it, is part
   of the hand-off (#2141): a field or array element access, or a call on a collection, a
   `StringBuilder` or another shared instance the agent follows (#2208), made in that callback, called directly by the

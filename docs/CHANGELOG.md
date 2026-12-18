@@ -20,6 +20,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `runSeed=` at DEBUG. `runSeed` and `replaySeed` cannot both be set. The existing replay line is
   unchanged.
 
+### Fixed
+
+- **A pool subclass that lends by itself no longer hides races behind a call typed by the pool class**
+  (#2209). A `borrowObject()` on a `GenericObjectPool`-typed field ordered the two borrowers whatever
+  the object behind the field did, so an override that hands out one object with no lock was never
+  reported. The agent now marks the entry of a woven override, and the call site adds nothing when its
+  call ran one: the `super` call inside an override that passes the borrow on already carries the
+  order, so a pool that only counts or times its borrows stays silent. An override outside
+  `includes=`, and one above a class outside it that declares the same method, keep the old behaviour.
+
 ## [1.16.0] - 2026-12-16
 
 ### Fixed
