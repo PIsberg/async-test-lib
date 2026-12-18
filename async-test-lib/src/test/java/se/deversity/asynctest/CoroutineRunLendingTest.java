@@ -464,6 +464,39 @@ class CoroutineRunLendingTest {
         assertFalse(report.contains("UnwovenUndispatchedSingleton"), "the singleton's are its class's: " + report);
     }
 
+    /** As a kotlinx copy whose start could not be woven does it: an undispatched first step, then the launch hook. */
+    private static Job steppedThenLaunched() {
+        Job job = new RunningJob();
+        step(job, () -> { });
+        AgentCoroutineHooks.coroutineLaunched(job, "UnwovenStartSingleton.start");
+        return job;
+    }
+
+    private static final class UnwovenStartSingleton {
+        static final Job CONSUMER = steppedThenLaunched();
+    }
+
+    @Test
+    void aFirstStepInAnUnwovenInitializerDoesNotDecideForTheLaunchHook() throws Exception {
+        AsyncTestContext run = new AsyncTestContext(AsyncTestConfig.builder()
+                .detectAll(false).detectUnstructuredCoroutineLeak(true).build());
+        Job started = new RunningJob();
+        AtomicReference<Job> touched = new AtomicReference<>();
+        onAFreshThread(() -> {
+            AsyncTestContext.install(run);
+            try {
+                AgentCoroutineHooks.coroutineStarting(started); // another kotlinx, whose start is woven
+                touched.set(UnwovenStartSingleton.CONSUMER);
+            } finally {
+                AsyncTestContext.uninstall();
+            }
+        });
+
+        assertTrue(touched.get() instanceof RunningJob, "the initializer ran on the run's thread");
+        assertFalse(run.unstructuredCoroutineLeakDetector.analyze().hasIssues(),
+                "the step remembered the run, but the launch is in an initializer");
+    }
+
     @Test
     void anAnalysedOwnerDoesNotHideALiveAncestor() throws Exception {
         AsyncTestContext first = newRun();

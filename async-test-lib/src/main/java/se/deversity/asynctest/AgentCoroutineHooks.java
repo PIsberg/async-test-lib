@@ -118,8 +118,27 @@ public final class AgentCoroutineHooks {
     /** Set once a step ran through the hook: with {@code fields=true}, a launch names its launcher by the step. */
     private static volatile boolean stepsWoven;
 
-    /** Set once kotlinx's own start ran through its hook, before the launch hook of the same coroutine. */
-    private static volatile boolean startsWoven;
+    /**
+     * Per thread, the coroutine whose start was seen last, and whether it may be a run's: the launch hook
+     * of the same coroutine follows on the same thread, and need not walk the stack a second time.
+     */
+    private static final ThreadLocal<Started> LAST_STARTED = ThreadLocal.withInitial(Started::new);
+
+    /** A coroutine whose start a thread saw, held weakly. */
+    private static final class Started {
+        private WeakReference<@Nullable Object> coroutine = new WeakReference<>(null);
+        private boolean aRuns;
+
+        void set(Object started, boolean mayBeARuns) {
+            coroutine = new WeakReference<>(started);
+            aRuns = mayBeARuns;
+        }
+
+        @SuppressWarnings("ReferenceEquality") // the coroutine, by identity
+        boolean was(Object launched) {
+            return coroutine.get() == launched; // NOPMD CompareObjectsWithEquals - identity
+        }
+    }
 
     /** Set once a coroutine was remembered, so a step on a thread no run owns pays one volatile read until then. */
     private static volatile boolean rootsSeen;
@@ -663,16 +682,14 @@ public final class AgentCoroutineHooks {
      * that thread's run, so even a first step on a shared worker is lent it. Every kotlinx builder
      * comes through there, also the ones kotlinx calls itself, such as {@code launchIn} or the
      * producer of a {@code flowOn}; a {@code LAZY} coroutine does when it is built, not when it is
-     * first needed. A thread no run owns or lent records nothing.
+     * first needed. A thread no run owns or lent records nothing,
+     * unless it is in a static initializer: the coroutine is then its class's. Walks the thread's stack.
      *
      * @param coroutine the coroutine about to start, which is its own {@code Job}
      */
     public static void coroutineStarting(@Nullable Object coroutine) {
         if (coroutine != null) {
-            if (!startsWoven) {
-                startsWoven = true;
-            }
-            remember(coroutine);
+            LAST_STARTED.get().set(coroutine, remember(coroutine));
         }
     }
 
@@ -751,12 +768,11 @@ public final class AgentCoroutineHooks {
             return;
         }
         // The start of this coroutine already remembered it, before any worker could step it (#2205).
-        // Where kotlinx's own start could not be woven it is remembered here, on the launching thread,
-        // so that a step on a shared dispatcher's worker is lent the run that launched it (#2202).
-        WeakReference<AsyncTestContext> known = startsWoven ? ROOT_RUNS.get(job) : null;
-        boolean aRuns = known == null ? remember(job)
-                : known != OF_ITS_CLASS; // NOPMD CompareObjectsWithEquals - one marker
-        if (aRuns) {
+        // Where kotlinx's own start could not be woven, or a coroutine started inside this one's first
+        // step came after it, it is remembered here, on the launching thread, so that a step on a
+        // shared dispatcher's worker is lent the run that launched it (#2202).
+        Started last = LAST_STARTED.get();
+        if (last.was(job) ? last.aRuns : remember(job)) {
             UnstructuredCoroutineLeakDetector detector =
                     AsyncTestContext.currentUnstructuredCoroutineLeakDetector();
             if (detector != null) {
