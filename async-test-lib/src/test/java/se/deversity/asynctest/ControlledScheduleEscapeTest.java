@@ -1,5 +1,6 @@
 package se.deversity.asynctest;
 
+import org.jspecify.annotations.Nullable;
 import ch.qos.logback.classic.Level;
 import ch.qos.logback.classic.LoggerContext;
 import ch.qos.logback.classic.spi.ILoggingEvent;
@@ -215,75 +216,84 @@ class ControlledScheduleEscapeTest {
      * A worker interrupted while it waits for its turn runs on uncontrolled, with its interrupt kept
      * for the body, and the round counts it: from there the order is the OS's, not the seed's.
      *
-     * <p>The schedule takes the round from a worker that reaches no point for 500 ms. When the
-     * interrupting worker loses that long before its interrupt is out, on a loaded CI machine, the
-     * other one is handed the turn and its body runs with no interrupt to see, and none was lost
-     * (#1860). Such a round shows nothing about an interrupted wait, so another is run.
+     * <p>Only a round in which the turn never changed hands shows that. The schedule takes the turn
+     * from a worker it sees blocked, or that reaches no point for 500 ms, and hands it to the waiting
+     * one, whose body then runs under the schedule before the interrupt is out (#1860). Such a round
+     * counts a switch; it is inconclusive, and another is run.
      */
     @Test
     void aWorkerInterruptedWhileWaitingForItsTurnEscapes() throws Throwable {
-        int rounds = 10;
-        for (int round = 0; round < rounds; round++) {
+        List<String> inconclusive = new java.util.ArrayList<>();
+        while (inconclusive.size() < 10) {
             appender.list.clear();
-            if (aWaitingWorkerWasInterrupted()) {
+            String why = interruptAWaitingWorker();
+            if (why == null) {
                 return;
             }
+            inconclusive.add(why);
         }
-        fail("in each of " + rounds + " rounds the interrupting worker was stalled past the schedule's "
-                + "500 ms bound before its interrupt was out, so no waiting worker was interrupted");
+        fail("no round interrupted a worker while it waited and kept the turn: " + inconclusive);
     }
 
     /**
-     * Runs one round in which the first worker interrupts the other, and checks what the other saw.
+     * Runs one round in which the first worker interrupts the other while that one waits for its
+     * turn, and checks what the other saw.
      *
-     * @return {@code false} when the other worker's body ran before the interrupt was out
+     * @return {@code null} when the round was checked, else why it shows nothing
      */
-    private boolean aWaitingWorkerWasInterrupted() throws Throwable {
+    private @Nullable String interruptAWaitingWorker() throws Throwable {
         AtomicBoolean first = new AtomicBoolean(true);
-        AtomicBoolean interruptOut = new AtomicBoolean();
-        AtomicBoolean ranBeforeInterrupt = new AtomicBoolean();
+        AtomicInteger interrupted = new AtomicInteger();
         AtomicInteger sawInterrupt = new AtomicInteger();
         AtomicInteger secondRan = new AtomicInteger();
 
         AsyncTestRunner.run(controlled(2), () -> {
             if (first.getAndSet(false)) {
-                // Every worker has joined before the first grant, so the other one is waiting for
-                // its turn now.
-                for (Thread t : Thread.getAllStackTraces().keySet()) {
-                    if (t != Thread.currentThread() && t.getName().startsWith("async-test-worker-")) {
-                        t.interrupt();
+                Thread.getAllStackTraces().forEach((thread, frames) -> {
+                    if (thread.getName().startsWith("async-test-worker-") && waitsForItsTurn(frames)) {
+                        interrupted.incrementAndGet();
+                        thread.interrupt();
                     }
-                }
-                interruptOut.set(true);
+                });
                 // Keep the round, at no point and without parking: handed the turn now, the other
                 // worker would run controlled with its interrupt kept, which is no escape. Spinning
                 // leaves leaving its wait uncontrolled as its only way to reach the body.
                 long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
-                while (secondRan.get() == 0 && System.nanoTime() < deadline) {
+                while (interrupted.get() > 0 && secondRan.get() == 0 && System.nanoTime() < deadline) {
                     Thread.onSpinWait();
                 }
                 AsyncTestContext.schedulePoint();
             } else {
-                // Read before the flag: once it is set the interrupt is out, and must be seen here.
-                boolean out = interruptOut.get();
                 if (Thread.interrupted()) {
                     sawInterrupt.incrementAndGet();
-                } else if (!out) {
-                    ranBeforeInterrupt.set(true);
                 }
                 secondRan.incrementAndGet();
             }
         });
 
-        if (ranBeforeInterrupt.get()) {
-            return false;
-        }
-        assertEquals(1, sawInterrupt.get(), "the interrupt must reach the body it was meant for; the other worker's body ran "
-                + secondRan.get() + " times (0: it never got there in 5 s; 1: the interrupt was out "
-                + "before its body began, and was cleared on the way)");
         String round = theRound();
-        assertTrue(round.contains("escapes=1"), "the interrupted worker ran uncontrolled: " + round);
-        return true;
+        if (interrupted.get() != 1) {
+            return "no worker was waiting for its turn: " + round;
+        }
+        // A switch: the waiting worker was handed the turn. A second escape: the round started
+        // without a worker that came late, or the first one was taken off the turn.
+        if (!round.contains("switches=0 ") || round.contains("escapes=2")) {
+            return round;
+        }
+        assertEquals(1, sawInterrupt.get(), "the waiting worker was interrupted and never handed the "
+                + "turn, so its interrupt must reach its body, which ran " + secondRan.get() + " times: " + round);
+        assertTrue(round.contains("escapes=1 "), "the interrupted worker ran uncontrolled: " + round);
+        return null;
+    }
+
+    private static boolean waitsForItsTurn(StackTraceElement[] frames) {
+        for (StackTraceElement frame : frames) {
+            if (frame.getMethodName().equals("awaitTurn")
+                    && frame.getClassName().equals(ControlledSchedule.class.getName())) {
+                return true;
+            }
+        }
+        return false;
     }
 
     /**

@@ -408,6 +408,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   connection clean under `@AsyncTest`. Catalog entry 150, in the new
   `docs/detector-catalog/13-lifecycle-and-io.md`.
 
+### Maintenance
+
+- **`HeldAcks` also waits for the window's acknowledgements.** Holding a stalled publisher's
+  acknowledgements until its first round was queued (1.15.3) was not enough: the abandoned-drain
+  weaving tests reported 5 of 6 again on the 1.16.0 release PR's JDK 21 agent shard. The pass that
+  fills the window can re-arm one more pass while the last publish returns, so the window's
+  acknowledgements, which every publisher hands over after that re-arm, are now waited for too.
+
+- **`ControlledScheduleEscapeTest` judges only rounds in which the turn never changed hands (#1860).**
+  One worker interrupts another that waits for its turn. When the schedule took the turn from the
+  first before its interrupt was out, seen blocked or past the 500 ms stall bound, the other ran
+  under the schedule with no interrupt to see, and the test failed as if the schedule had lost it. A
+  600 ms stall put there gives that failure, and so does blocking for 50 ms. The one CI failure took
+  5.1 s, too short for the stall, so it was either the blocked case or a lost interrupt; its log does
+  not say which. The test
+  now interrupts only a worker it finds waiting, runs another round when the turn changed hands, and
+  still fails when an interrupt sent to a waiting worker does not reach its body.
+
 ## [1.15.3] - 2026-12-14
 
 ### Upgrading
@@ -1021,17 +1039,7 @@ code (#2117) no longer draw false positives.
   order with a plain acknowledgement executor, 3 of 4 publishes completed; with `HeldAcks`, 2. The
   five tests built on the windowed publishers (`AbandonedDrainWeavingTest`, its subclass, long
   subclass, submit and swap variants) now give each stalled publisher a `HeldAcks`, so the window
-  is full whenever a pass looks; the fixed twins keep plain executors. Holding until the round is
-  queued was not enough (5 of 6 again on the 1.16.0 release PR's JDK 21 agent shard): the pass that
-  fills the window can re-arm one more pass while the last publish returns, so `HeldAcks` now also
-  waits for the window's acknowledgements, which every publisher hands over after that re-arm.
-
-- **`ControlledScheduleEscapeTest` no longer blames the schedule for a stalled worker (#1860).** One
-  worker interrupts another that waits for its turn; when the first was stalled past the schedule's
-  500 ms bound before its interrupt was out, the other was handed the turn, ran uninterrupted, and
-  the test failed as if the schedule had lost the interrupt. A 600 ms stall put there reproduces the
-  CI failure. Such a round now shows nothing and another is run; an interrupt that was out before
-  the body began and is not seen there still fails.
+  is full whenever a pass looks; the fixed twins keep plain executors.
 
 - **Only main saves a CI cache; pull requests restore what main saved.** On 2026-12-12 the
   repository's Actions cache held 10.9 GB against GitHub's 10 GB quota. A cache saved by a pull
