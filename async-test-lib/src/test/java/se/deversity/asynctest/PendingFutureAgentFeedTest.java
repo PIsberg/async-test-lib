@@ -358,6 +358,55 @@ class PendingFutureAgentFeedTest {
         });
     }
 
+    /** A queue and a map of the program's own that leave {@code addAll} and {@code putAll} to the JDK. */
+    private static final class OwnQueue extends ConcurrentLinkedQueue<Object> {
+        private static final long serialVersionUID = 1L;
+    }
+
+    private static final class OwnMap extends ConcurrentHashMap<Object, Object> {
+        private static final long serialVersionUID = 1L;
+    }
+
+    @Test
+    void aReceiverThatInheritsTheJdksAddAllReadsItsSourceOnce() throws Throwable {
+        LazySource source = new LazySource();
+        findingsWhen(future -> AgentCollectionHooks.collectionAddAll(new OwnQueue(), source));
+        assertEquals(6, source.walks.get(), "its class is the program's, but the addAll that runs is the JDK's (#2225)");
+
+        java.util.concurrent.atomic.AtomicInteger built = new java.util.concurrent.atomic.AtomicInteger();
+        Map<Object, Object> into = new OwnMap();
+        AgentCollectionHooks.mapPutAll(into, new java.util.AbstractMap<>() {
+            @Override
+            public java.util.Set<Map.Entry<Object, Object>> entrySet() {
+                return java.util.Set.of(Map.entry("key", "value " + built.incrementAndGet()));
+            }
+        });
+        assertEquals(Map.of("key", "value 1"), into, "and so for a putAll (#2225)");
+    }
+
+    @Test
+    void aJdkViewOfALazySourceIsReadOnce() throws Throwable {
+        for (Collection<Object> into : List.of(new ConcurrentLinkedQueue<>(), new ArrayList<>())) {
+            LazySource source = new LazySource();
+            Collection<Object> view = Collections.unmodifiableCollection(source);
+            findingsWhen(future -> {
+                synchronized (into) {
+                    AgentCollectionHooks.collectionAddAll(into, view);
+                }
+            });
+            assertEquals(6, source.walks.get(), "the view is the JDK's, what it reads is not (#2225), into "
+                    + into.getClass());
+        }
+    }
+
+    @Test
+    void aQueueAddedToItselfIsStillRefused() {
+        Queue<Object> queue = new ConcurrentLinkedQueue<>(List.of("one"));
+        org.junit.jupiter.api.Assertions.assertThrows(IllegalArgumentException.class,
+                () -> AgentCollectionHooks.collectionAddAll(queue, queue), "a copy would hide that it is itself");
+        assertEquals(1, queue.size());
+    }
+
     @Test
     void aPendingFutureFromASourceOutsideTheJdkIsReported() throws Throwable {
         Collection<Object> waiters = Collections.synchronizedList(new ArrayList<>());
