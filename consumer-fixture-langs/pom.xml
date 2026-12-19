@@ -30,6 +30,7 @@
 
     <modules>
         <module>kotlin</module>
+        <module>kotlin-modulepath</module>
         <module>groovy</module>
         <module>scala</module>
         <module>clojure</module>
