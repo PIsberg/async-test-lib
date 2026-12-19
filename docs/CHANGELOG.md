@@ -47,6 +47,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   call did, so a lazy view (a Guava `transform`, say) built its elements twice, ran its function twice,
   and stored objects the hook had never seen. The source is now read once, and what was read is what goes
   in, unless the receiver has an `addAll` or `putAll` of its own (#2225).
+- **A `ThreadPoolExecutor` with a `PriorityBlockingQueue` works under the agent** (#2227). Inside a run
+  the agent queues a wrapper around each task, and a priority queue compares its tasks, so a correct
+  `execute` threw a `ClassCastException`. A task is now wrapped only for a pool whose queue is, or
+  extends, one of the JDK's first-in-first-out queues.
+- **A pool that overrides `execute`, `remove` or `shutdownNow` is observed** (#1238). Tomcat's and Dubbo's
+  pools have this shape. Their tasks used to be left out of the run. The agent now rewrites the super
+  calls of such a pool inside `includes=`, so its overrides still see your own tasks.
 - **An array pool whose helper runs under its caller's lock no longer reads as raced** (#1815). With
   `fields=true`, an element hand-off was only seen in a method or class that showed a lock itself. Every
   reference element store and load is now woven, as every field load is. It costs about 1 ns per access.

@@ -23,7 +23,12 @@ import java.util.function.BinaryOperator;
 import java.util.Optional;
 import java.util.Comparator;
 import java.util.Spliterator;
+import java.util.concurrent.ArrayBlockingQueue;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.LinkedBlockingDeque;
+import java.util.concurrent.LinkedBlockingQueue;
+import java.util.concurrent.LinkedTransferQueue;
+import java.util.concurrent.SynchronousQueue;
 import java.util.stream.DoubleStream;
 import java.util.stream.LongStream;
 import java.util.stream.IntStream;
@@ -8832,7 +8837,11 @@ public final class AgentConcurrencyUtilHooks {
      */
     public static List<Runnable> shutdownNow(ExecutorService receiver) {
         ControlledSchedule.point();
-        List<Runnable> queued = receiver.shutdownNow();
+        return unwrapped(receiver.shutdownNow());
+    }
+
+    /** {@return {@code queued} with each wrapper replaced by the task in it, which will not run now} */
+    private static List<Runnable> unwrapped(List<Runnable> queued) {
         List<Runnable> unwrapped = null;
         for (int i = 0; i < queued.size(); i++) {
             if (queued.get(i) instanceof HandedTask handed && handed.task instanceof Runnable task) {
@@ -8926,16 +8935,112 @@ public final class AgentConcurrencyUtilHooks {
      */
     public static boolean removeFromPool(ThreadPoolExecutor pool, Runnable task) {
         ControlledSchedule.point();
+        int overrides = TASK_OVERRIDES.get(pool.getClass());
+        HandedTask handed = overrides != SEES_WRAPPER && (overrides & OWN_REMOVE) != 0
+                ? null : queuedAround(pool, task); // its own remove is handed the caller's task (#1238)
+        if (handed == null) {
+            return pool.remove(task);
+        }
+        boolean removed = pool.remove(handed);
+        if (removed) {
+            handed.abandoned();
+        }
+        return removed;
+    }
+
+    /** {@return the wrapper around {@code task} in {@code pool}'s queue, or {@code null}} */
+    private static @Nullable HandedTask queuedAround(ThreadPoolExecutor pool, @Nullable Runnable task) {
         for (Runnable queued : pool.getQueue()) {
             if (queued instanceof HandedTask handed && Objects.equals(task, handed.task)) {
-                boolean removed = pool.remove(queued);
-                if (removed) {
-                    handed.abandoned();
-                }
-                return removed;
+                return handed;
             }
         }
-        return pool.remove(task);
+        return null;
+    }
+
+    /**
+     * Performs {@code super.execute(command)} for a {@code ThreadPoolExecutor} subclass the agent wove
+     * (#1238), with {@code command} wrapped as {@link #execute} wraps it for a plain pool. The override
+     * making the call was handed the caller's own task, so the wrapper starts only here, past the code
+     * that could look at it. Not a schedule point: the {@link #execute} that led here was one.
+     *
+     * @param pool     the pool, {@code this} in the override
+     * @param command  what the override passes on
+     * @param original the super method itself, taking the pool and the task
+     * @throws Throwable what the super method throws, unchanged
+     * @since 1.17.0
+     */
+    public static void superExecute(ThreadPoolExecutor pool, Runnable command, MethodHandle original)
+            throws Throwable {
+        if (command == null || command instanceof HandedTask || command instanceof ForkJoinTask
+                || !queuesWrappers(pool)) {
+            original.invoke(pool, command);
+            return;
+        }
+        HandedTask handed = new HandedTask(command).endsIn(pool).drains(carried(command));
+        try {
+            original.invoke(pool, (Runnable) handed);
+        } catch (RuntimeException | Error refused) { // it never ran, or ran inline and threw, as in execute
+            handed.abandoned();
+            throw refused;
+        }
+    }
+
+    /**
+     * Performs {@code super.remove(task)} for a {@code ThreadPoolExecutor} subclass the agent wove
+     * (#1238): the queue holds the wrapper around {@code task}, as in {@link #removeFromPool}.
+     *
+     * @param pool     the pool, {@code this} in the override
+     * @param task     the task to remove
+     * @param original the super method itself, taking the pool and the task
+     * @return whether it was removed
+     * @throws Throwable what the super method throws, unchanged
+     * @since 1.17.0
+     */
+    public static boolean superRemove(ThreadPoolExecutor pool, Runnable task, MethodHandle original)
+            throws Throwable {
+        HandedTask handed = queuedAround(pool, task);
+        if (handed == null) {
+            return (boolean) original.invoke(pool, task);
+        }
+        boolean removed = (boolean) original.invoke(pool, (Runnable) handed);
+        if (removed) {
+            handed.abandoned();
+        }
+        return removed;
+    }
+
+    /**
+     * Performs {@code super.shutdownNow()} for a {@code ThreadPoolExecutor} subclass the agent wove
+     * (#1238), and gives the override the caller's own tasks, as {@link #shutdownNow} gives them to a
+     * call from outside.
+     *
+     * @param pool     the pool, {@code this} in the override
+     * @param original the super method itself, taking the pool
+     * @return the tasks that never started
+     * @throws Throwable what the super method throws, unchanged
+     * @since 1.17.0
+     */
+    @SuppressWarnings("unchecked") // what ThreadPoolExecutor.shutdownNow returns
+    public static List<Runnable> superShutdownNow(ThreadPoolExecutor pool, MethodHandle original)
+            throws Throwable {
+        return unwrapped((List<Runnable>) original.invoke(pool));
+    }
+
+    /**
+     * Records that the agent rewrote every {@code super.execute}, {@code super.remove} and
+     * {@code super.shutdownNow} in the pool class {@code className} to go through
+     * {@link #superExecute}, {@link #superRemove} and {@link #superShutdownNow} (#1238), so overrides
+     * of those methods there see the caller's tasks only. Called while the class is woven, before it
+     * can be used; the tasks of a class with such an override that is never reported stay unwrapped.
+     *
+     * @param className the binary name of the rewritten class
+     * @since 1.17.0
+     */
+    public static void poolSuperCallsWoven(String className) {
+        if (className != null) {
+            SUPER_CALLS_WOVEN.add(className);
+        }
     }
 
     /**
@@ -8952,7 +9057,7 @@ public final class AgentConcurrencyUtilHooks {
     public static BlockingQueue<Runnable> poolQueue(ThreadPoolExecutor pool) {
         ControlledSchedule.point();
         BlockingQueue<Runnable> queue = pool.getQueue();
-        return executesInvisibly(pool) ? new UnwrappingTaskQueue(queue) : queue;
+        return queuesWrappers(pool) || executesInvisibly(pool) ? new UnwrappingTaskQueue(queue) : queue;
     }
 
     /**
@@ -9412,23 +9517,37 @@ public final class AgentConcurrencyUtilHooks {
         }
     }
 
-    /**
-     * The methods of a {@code ThreadPoolExecutor} that are handed a task the pool was given, or a
-     * list of them: an override of any would see the wrapper {@link #execute} queues (#1173).
-     */
-    private static final List<Map.Entry<String, Class<?>[]>> TASK_METHODS = List.of(
-            Map.entry("execute", new Class<?>[] {Runnable.class}),
-            Map.entry("beforeExecute", new Class<?>[] {Thread.class, Runnable.class}),
-            Map.entry("afterExecute", new Class<?>[] {Runnable.class, Throwable.class}),
-            Map.entry("remove", new Class<?>[] {Runnable.class}),
-            Map.entry("shutdownNow", new Class<?>[0]));
+    /** In {@link #TASK_OVERRIDES}: an override of this pool may be handed or hand out the wrapper. */
+    private static final int SEES_WRAPPER = -1;
+    /** In {@link #TASK_OVERRIDES}: the pool has an {@code execute} of its own, whose super call wraps. */
+    private static final int OWN_EXECUTE = 1;
+    /** In {@link #TASK_OVERRIDES}: the pool has a {@code remove} of its own, whose super call finds the wrapper. */
+    private static final int OWN_REMOVE = 2;
 
     /**
-     * The methods of {@link #TASK_METHODS} the agent rewrites to be handed the caller's task
-     * (#1173): an override of one of these in a class {@link #poolTaskOverrideWoven} heard of sees
-     * no wrapper.
+     * A method of a {@code ThreadPoolExecutor} that is handed a task the pool was given, or a list of
+     * them: an override would see the wrapper {@link #execute} queues (#1173).
+     *
+     * @param entered whether the agent unwraps the task at the override's entry, rather than at its
+     *                super call
+     * @param bit     what {@link #TASK_OVERRIDES} notes for an override whose super call the agent wove
      */
-    private static final Set<String> UNWRAPPED_TASK_METHODS = Set.of("beforeExecute", "afterExecute");
+    private record TaskMethod(String name, List<Class<?>> takes, boolean entered, int bit) {
+
+        boolean isDeclaredBy(java.lang.reflect.Method declared) {
+            return declared.getName().equals(name) && List.of(declared.getParameterTypes()).equals(takes);
+        }
+    }
+
+    private static final List<TaskMethod> TASK_METHODS = List.of(
+            new TaskMethod("execute", List.of(Runnable.class), false, OWN_EXECUTE),
+            new TaskMethod("beforeExecute", List.of(Thread.class, Runnable.class), true, 0),
+            new TaskMethod("afterExecute", List.of(Runnable.class, Throwable.class), true, 0),
+            new TaskMethod("remove", List.of(Runnable.class), false, OWN_REMOVE),
+            new TaskMethod("shutdownNow", List.of(), false, 0));
+
+    /** Names of the pools whose super calls the agent rewrote ({@link #poolSuperCallsWoven}, #1238). */
+    private static final Set<String> SUPER_CALLS_WOVEN = ConcurrentHashMap.newKeySet();
 
     /**
      * Names of the classes whose {@code beforeExecute}, {@code afterExecute} or
@@ -9444,30 +9563,34 @@ public final class AgentConcurrencyUtilHooks {
             Collections.synchronizedSet(Collections.newSetFromMap(new WeakHashMap<>()));
 
     /**
-     * Per {@code ThreadPoolExecutor} subclass: whether no class between it and the pool declares
-     * one of {@link #TASK_METHODS} that would be handed the wrapper; a {@code beforeExecute} or
-     * {@code afterExecute} in a class the agent rewrote is handed the caller's task instead
-     * (#1173). A class reflection cannot read counts as overriding.
+     * Per {@code ThreadPoolExecutor} class: {@link #SEES_WRAPPER} when a class between it and the pool
+     * declares one of {@link #TASK_METHODS} that would be handed the wrapper, else which of the
+     * others it overrides. A {@code beforeExecute} or {@code afterExecute} in a class the agent
+     * rewrote is handed the caller's task (#1173), and so is an {@code execute}, {@code remove} or
+     * {@code shutdownNow} whose super calls it rewrote (#1238). A class reflection cannot read counts
+     * as seeing the wrapper, as does a {@code ScheduledThreadPoolExecutor} subclass.
      */
-    private static final ClassValue<Boolean> NO_TASK_OVERRIDES = new ClassValue<>() {
+    private static final ClassValue<Integer> TASK_OVERRIDES = new ClassValue<>() {
         @Override
-        protected Boolean computeValue(Class<?> type) {
+        protected Integer computeValue(Class<?> type) {
+            int overrides = 0;
             try {
                 for (Class<?> c = type; c != ThreadPoolExecutor.class; c = c.getSuperclass()) {
-                    boolean unwraps = TASK_UNWRAPPING_CLASSES.contains(c.getName());
                     for (java.lang.reflect.Method declared : c.getDeclaredMethods()) {
-                        for (Map.Entry<String, Class<?>[]> method : TASK_METHODS) {
-                            if (declared.getName().equals(method.getKey())
-                                    && Arrays.equals(declared.getParameterTypes(), method.getValue())
-                                    && !(unwraps && UNWRAPPED_TASK_METHODS.contains(method.getKey()))) {
-                                return false;
+                        for (TaskMethod method : TASK_METHODS) {
+                            if (!method.isDeclaredBy(declared)) {
+                                continue;
                             }
+                            if (!(method.entered() ? TASK_UNWRAPPING_CLASSES : SUPER_CALLS_WOVEN).contains(c.getName())) {
+                                return SEES_WRAPPER;
+                            }
+                            overrides |= method.bit();
                         }
                     }
                 }
-                return true;
+                return overrides;
             } catch (RuntimeException | LinkageError unreadable) { // NOPMD - unreadable means "may override"
-                return false;
+                return SEES_WRAPPER;
             }
         }
     };
@@ -9509,10 +9632,9 @@ public final class AgentConcurrencyUtilHooks {
      * overrides none of the methods a task reaches (#1173): a {@code beforeExecute},
      * {@code afterExecute}, {@code execute}, {@code remove} or {@code shutdownNow} of its own would
      * be handed the wrapper. A {@code beforeExecute} or {@code afterExecute} the agent rewrote is
-     * handed the caller's task instead ({@link #poolTask}), so it does not count. Either needs a
-     * rejection handler that never sees the wrapper: one of the JDK's policies, or one whose
-     * {@code rejectedExecution} the agent rewrote the same way. {@link #shutdownNow},
-     * {@link #removeFromPool} and {@link #poolQueue} keep the wrapper from showing to woven code;
+     * handed the caller's task instead ({@link #poolTask}), so it does not count. A pool with a
+     * rewritten {@code execute} of its own is handed the caller's task here, and wraps it at its super
+     * call ({@link #superExecute}, #1238). See {@link #queuesWrappers} for what else a pool needs;
      * outside a run nothing is wrapped.
      *
      * <p>An {@code Executors.unconfigurable*} wrapper hands back only what the executor behind it
@@ -9528,11 +9650,8 @@ public final class AgentConcurrencyUtilHooks {
                 || "java.util.concurrent.ThreadPerTaskExecutor".equals(type.getName())) {
             return true;
         }
-        if (type == ThreadPoolExecutor.class
-                || (ThreadPoolExecutor.class.isAssignableFrom(type) && NO_TASK_OVERRIDES.get(type))) {
-            return AsyncTestContext.agentContext() != null
-                    && HANDLER_SEES_NO_WRAPPER.get(
-                            ((ThreadPoolExecutor) executor).getRejectedExecutionHandler().getClass());
+        if (executor instanceof ThreadPoolExecutor pool) {
+            return (TASK_OVERRIDES.get(type) & OWN_EXECUTE) == 0 && queuesWrappers(pool);
         }
         if (!type.getName().startsWith("java.util.concurrent.Executors$")) {
             return false;
@@ -9542,6 +9661,27 @@ public final class AgentConcurrencyUtilHooks {
             behind = delegate(executor);
         }
         return behind != null && executesInvisibly(behind);
+    }
+
+    /**
+     * {@return whether {@code pool}, inside a run, may hold a wrapper in place of a caller's task} No
+     * override of its own may see one, nor its rejection handler: that is one of the JDK's policies, or
+     * one whose {@code rejectedExecution} the agent rewrote. Nor may its queue: a
+     * {@code PriorityBlockingQueue} casts its elements to {@code Comparable} or hands them to the
+     * caller's comparator, so the wrapper made a correct {@code execute} throw (#2227). Only the
+     * JDK's first-in-first-out queues and their subclasses are known not to look.
+     * {@link #shutdownNow}, {@link #removeFromPool} and {@link #poolQueue} keep the wrapper from showing
+     * to woven code.
+     */
+    private static boolean queuesWrappers(ThreadPoolExecutor pool) {
+        if (TASK_OVERRIDES.get(pool.getClass()) == SEES_WRAPPER || AsyncTestContext.agentContext() == null
+                || !HANDLER_SEES_NO_WRAPPER.get(pool.getRejectedExecutionHandler().getClass())) {
+            return false;
+        }
+        BlockingQueue<Runnable> queue = pool.getQueue();
+        return queue instanceof LinkedBlockingQueue || queue instanceof SynchronousQueue
+                || queue instanceof ArrayBlockingQueue || queue instanceof LinkedTransferQueue
+                || queue instanceof LinkedBlockingDeque;
     }
 
     /**

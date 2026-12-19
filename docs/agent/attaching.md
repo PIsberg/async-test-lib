@@ -1051,8 +1051,11 @@ the caller's own task. `PoolTaskWeaver` rewrites a subclass's `beforeExecute` an
 a handler class's `rejectedExecution`, to be handed that task too: it inserts a call at the method's
 entry that stores the task the wrapper holds back into the parameter, and tells the library which
 classes it rewrote (#1173). A handler written as a lambda, or as a reference to a method of the class
-that makes it which nothing can override, is handed that task the same way (#1238). A subclass
-overriding `execute`, `remove` or `shutdownNow`, a handler that refers to another class's method or
+that makes it which nothing can override, is handed that task the same way (#1238). A subclass's own
+`execute`, `remove` and `shutdownNow` are handed and given the caller's tasks, since the wrapping and
+unwrapping happen at their super calls, which the agent rewrites (#1238). A pool is wrapped for only if
+its queue is, or extends, one of the JDK's first-in-first-out queues: a `PriorityBlockingQueue` compares
+its tasks, so it is given the caller's own (#2227). A handler that refers to another class's method or
 to one a subclass can override, an override or handler outside `includes=`, and an executor outside
 the JDK are not wrapped for, and give no edge (#1238). With `fields=true`, a volatile write releases that field
 of its object, and a read of the same field acquires at the read what the write whose value it

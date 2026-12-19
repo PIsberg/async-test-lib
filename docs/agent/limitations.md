@@ -100,8 +100,9 @@ or `lock::lock` compiles to an `invokedynamic`, and the JVM makes the call from 
   call and the caller after them. The map's `search` and `reduce` families, and
   `Arrays.parallelPrefix` and `parallelSort`, are not woven, and run unattributed.
   Accesses on other application threads during the round, a thread started in unwoven code or a task
-  given to `execute` on a `ThreadPoolExecutor` subclass that overrides `execute`, `remove` or
-  `shutdownNow`, or a `beforeExecute` or `afterExecute` outside `includes=`, included, are treated as
+  given to `execute` on a `ThreadPoolExecutor` subclass that overrides `execute`, `remove`,
+  `shutdownNow`, `beforeExecute` or `afterExecute` outside `includes=`, or on a pool with a
+  `PriorityBlockingQueue`, a `DelayQueue` or a queue built from scratch (#2227), included, are treated as
   noise and dropped; so are the tasks of a pool whose `RejectedExecutionHandler` is made outside
   `includes=`, or is a reference to another class's method or to one a subclass can override (#1238). To observe a `ThreadPoolExecutor`'s task, the run's
   `execute` queues a wrapper around it. The woven `shutdownNow`, `remove` and `getQueue()` give back
