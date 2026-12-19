@@ -245,8 +245,8 @@ With `collections=true` every call in `includes=` to a `ZipFile`'s or `JarFile`'
 close is idempotent, so two closes are never a finding on their own. A `Deflater` or `Inflater` is
 bracketed the same way, `end()` (or JDK 25's `close()`) being its idempotent close, so one used after or while another
 thread ends it is reported too ([#2200](https://github.com/PIsberg/async-test-lib/issues/2200)). So is a
-`RandomAccessFile` one thread closes under another's `read`, `readFully`, `write`, `seek`, `length` or
-`int`, `long` and `UTF` calls (the full list is in [weaving.md](weaving.md)), whose
+`RandomAccessFile` one thread closes under another's `seek`, `length` or any
+read or write of its own (not one through `getChannel()`), whose
 `IOException` a store that logs it turns into a lost write
 ([#2206](https://github.com/PIsberg/async-test-lib/issues/2206)). Any of the four closed through a
 `Closeable` or `AutoCloseable`, as a `closeQuietly(Closeable)` helper in `includes=` does, counts as

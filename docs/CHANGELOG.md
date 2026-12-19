@@ -34,6 +34,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   methods declared to return a `CompletableFuture`, `CompletionStage` or `Future`, so a `Supplier<T>` lambda
   or a `<T> T build()`, which compile to a method returning `Object`, was missed. Such a method is now checked
   when it builds a `CompletableFuture` itself; one that builds none carries no extra call.
+- **Every read and write of a `RandomAccessFile` counts for `CONCURRENT_CLOSE_RACE`** (#2206). `readLine`,
+  `skipBytes`, `writeBytes`, `writeChars` and the `boolean`, `byte`, `short`, `char`, `float` and `double`
+  pairs were left unwoven, so a file closed under a thread that used one of them was not reported. What
+  goes through `getChannel()` still is not.
 - **A one-sided swap of a reference orders the side it names** (#1336). `compareAndExchangeRelease` and
   `weakCompareAndSetRelease` on an `AtomicReference`, an `AtomicReferenceArray` element or a `VarHandle`
   were not woven, so an object published through one was reported as racing its reader. A won release
