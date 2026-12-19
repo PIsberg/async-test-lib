@@ -28,6 +28,7 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
  * What a woven {@code ZipFile} or {@code RandomAccessFile} call tells {@code CONCURRENT_CLOSE_RACE} (#2180, #2206). Each step runs on
@@ -153,6 +154,24 @@ class AgentCloseHooksTest {
                 file -> AgentCloseHooks.rafReadInt(file),
                 file -> AgentCloseHooks.rafReadLong(file),
                 file -> AgentCloseHooks.rafReadUTF(file),
+                file -> AgentCloseHooks.rafReadBoolean(file),
+                file -> AgentCloseHooks.rafReadByte(file),
+                file -> AgentCloseHooks.rafReadUnsignedByte(file),
+                file -> AgentCloseHooks.rafReadShort(file),
+                file -> AgentCloseHooks.rafReadUnsignedShort(file),
+                file -> AgentCloseHooks.rafReadChar(file),
+                file -> AgentCloseHooks.rafReadFloat(file),
+                file -> AgentCloseHooks.rafReadDouble(file),
+                file -> AgentCloseHooks.rafReadLine(file),
+                file -> AgentCloseHooks.rafSkipBytes(file, 1),
+                file -> AgentCloseHooks.rafWriteBoolean(file, true),
+                file -> AgentCloseHooks.rafWriteByte(file, 1),
+                file -> AgentCloseHooks.rafWriteShort(file, 1),
+                file -> AgentCloseHooks.rafWriteChar(file, 1),
+                file -> AgentCloseHooks.rafWriteFloat(file, 1f),
+                file -> AgentCloseHooks.rafWriteDouble(file, 1d),
+                file -> AgentCloseHooks.rafWriteBytes(file, "a"),
+                file -> AgentCloseHooks.rafWriteChars(file, "a"),
                 file -> AgentCloseHooks.rafWrite(file, 1),
                 file -> AgentCloseHooks.rafWrite(file, new byte[1]),
                 file -> AgentCloseHooks.rafWrite(file, new byte[1], 0, 1),
@@ -226,6 +245,39 @@ class AgentCloseHooksTest {
                 AgentCloseHooks.rafSeek(file, 21);
                 AgentCloseHooks.rafReadFully(file, two, 0, 1);
                 assertArrayEquals(new byte[] {13, 13}, two);
+            });
+        }
+    }
+
+    @Test
+    void theOtherPrimitiveAndTextHooksDoWhatTheCallDoes() throws Exception {
+        try (RandomAccessFile file = file()) {
+            inRun(() -> {
+                AgentCloseHooks.rafSetLength(file, 0);
+                AgentCloseHooks.rafWriteBoolean(file, true);
+                AgentCloseHooks.rafWriteByte(file, -2);
+                AgentCloseHooks.rafWriteByte(file, -2);
+                AgentCloseHooks.rafWriteShort(file, -3);
+                AgentCloseHooks.rafWriteShort(file, -3);
+                AgentCloseHooks.rafWriteChar(file, 'c');
+                AgentCloseHooks.rafWriteFloat(file, 1.5f);
+                AgentCloseHooks.rafWriteDouble(file, 2.5d);
+                AgentCloseHooks.rafWriteBytes(file, "line\n");
+                AgentCloseHooks.rafWriteChars(file, "xy");
+                assertEquals(30L, file.length());
+                file.seek(0);
+                assertTrue(AgentCloseHooks.rafReadBoolean(file));
+                assertEquals((byte) -2, AgentCloseHooks.rafReadByte(file));
+                assertEquals(254, AgentCloseHooks.rafReadUnsignedByte(file));
+                assertEquals((short) -3, AgentCloseHooks.rafReadShort(file));
+                assertEquals(65533, AgentCloseHooks.rafReadUnsignedShort(file));
+                assertEquals('c', AgentCloseHooks.rafReadChar(file));
+                assertEquals(1.5f, AgentCloseHooks.rafReadFloat(file));
+                assertEquals(2.5d, AgentCloseHooks.rafReadDouble(file));
+                assertEquals("line", AgentCloseHooks.rafReadLine(file));
+                assertEquals(2, AgentCloseHooks.rafSkipBytes(file, 2));
+                assertEquals('y', AgentCloseHooks.rafReadChar(file));
+                assertNull(AgentCloseHooks.rafReadLine(file), "the end of the file");
             });
         }
     }

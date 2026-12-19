@@ -524,6 +524,313 @@ public final class AgentCloseHooks {
     }
 
     /**
+     * {@code file.readBoolean()}, bracketed.
+     *
+     * @param file the receiver
+     * @return what the call returned
+     * @throws IOException as the call does
+     * @since 1.17.0
+     */
+    public static boolean rafReadBoolean(RandomAccessFile file) throws IOException {
+        ConcurrentCloseRaceDetector detector = operationStarted(file, "readBoolean");
+        try {
+            return file.readBoolean();
+        } finally {
+            operationEnded(detector, file);
+        }
+    }
+
+    /**
+     * {@code file.readByte()}, bracketed.
+     *
+     * @param file the receiver
+     * @return what the call returned
+     * @throws IOException as the call does
+     * @since 1.17.0
+     */
+    public static byte rafReadByte(RandomAccessFile file) throws IOException {
+        ConcurrentCloseRaceDetector detector = operationStarted(file, "readByte");
+        try {
+            return file.readByte();
+        } finally {
+            operationEnded(detector, file);
+        }
+    }
+
+    /**
+     * {@code file.readUnsignedByte()}, bracketed.
+     *
+     * @param file the receiver
+     * @return what the call returned
+     * @throws IOException as the call does
+     * @since 1.17.0
+     */
+    public static int rafReadUnsignedByte(RandomAccessFile file) throws IOException {
+        ConcurrentCloseRaceDetector detector = operationStarted(file, "readUnsignedByte");
+        try {
+            return file.readUnsignedByte();
+        } finally {
+            operationEnded(detector, file);
+        }
+    }
+
+    /**
+     * {@code file.readShort()}, bracketed.
+     *
+     * @param file the receiver
+     * @return what the call returned
+     * @throws IOException as the call does
+     * @since 1.17.0
+     */
+    public static short rafReadShort(RandomAccessFile file) throws IOException {
+        ConcurrentCloseRaceDetector detector = operationStarted(file, "readShort");
+        try {
+            return file.readShort();
+        } finally {
+            operationEnded(detector, file);
+        }
+    }
+
+    /**
+     * {@code file.readUnsignedShort()}, bracketed.
+     *
+     * @param file the receiver
+     * @return what the call returned
+     * @throws IOException as the call does
+     * @since 1.17.0
+     */
+    public static int rafReadUnsignedShort(RandomAccessFile file) throws IOException {
+        ConcurrentCloseRaceDetector detector = operationStarted(file, "readUnsignedShort");
+        try {
+            return file.readUnsignedShort();
+        } finally {
+            operationEnded(detector, file);
+        }
+    }
+
+    /**
+     * {@code file.readChar()}, bracketed.
+     *
+     * @param file the receiver
+     * @return what the call returned
+     * @throws IOException as the call does
+     * @since 1.17.0
+     */
+    public static char rafReadChar(RandomAccessFile file) throws IOException {
+        ConcurrentCloseRaceDetector detector = operationStarted(file, "readChar");
+        try {
+            return file.readChar();
+        } finally {
+            operationEnded(detector, file);
+        }
+    }
+
+    /**
+     * {@code file.readFloat()}, bracketed.
+     *
+     * @param file the receiver
+     * @return what the call returned
+     * @throws IOException as the call does
+     * @since 1.17.0
+     */
+    public static float rafReadFloat(RandomAccessFile file) throws IOException {
+        ConcurrentCloseRaceDetector detector = operationStarted(file, "readFloat");
+        try {
+            return file.readFloat();
+        } finally {
+            operationEnded(detector, file);
+        }
+    }
+
+    /**
+     * {@code file.readDouble()}, bracketed.
+     *
+     * @param file the receiver
+     * @return what the call returned
+     * @throws IOException as the call does
+     * @since 1.17.0
+     */
+    public static double rafReadDouble(RandomAccessFile file) throws IOException {
+        ConcurrentCloseRaceDetector detector = operationStarted(file, "readDouble");
+        try {
+            return file.readDouble();
+        } finally {
+            operationEnded(detector, file);
+        }
+    }
+
+    /**
+     * {@code file.readLine()}, bracketed.
+     *
+     * @param file the receiver
+     * @return what the call returned
+     * @throws IOException as the call does
+     * @since 1.17.0
+     */
+    public static @Nullable String rafReadLine(RandomAccessFile file) throws IOException {
+        ConcurrentCloseRaceDetector detector = operationStarted(file, "readLine");
+        try {
+            return file.readLine();
+        } finally {
+            operationEnded(detector, file);
+        }
+    }
+
+    /**
+     * {@code file.skipBytes(n)}, bracketed.
+     *
+     * @param file the receiver
+     * @param n the bytes to skip
+     * @return what the call returned
+     * @throws IOException as the call does
+     * @since 1.17.0
+     */
+    public static int rafSkipBytes(RandomAccessFile file, int n) throws IOException {
+        ConcurrentCloseRaceDetector detector = operationStarted(file, "skipBytes");
+        try {
+            return file.skipBytes(n);
+        } finally {
+            operationEnded(detector, file);
+        }
+    }
+
+    /**
+     * {@code file.writeBoolean(v)}, bracketed.
+     *
+     * @param file the receiver
+     * @param v the value to write
+     * @throws IOException as the call does
+     * @since 1.17.0
+     */
+    public static void rafWriteBoolean(RandomAccessFile file, boolean v) throws IOException {
+        ConcurrentCloseRaceDetector detector = operationStarted(file, "writeBoolean");
+        try {
+            file.writeBoolean(v);
+        } finally {
+            operationEnded(detector, file);
+        }
+    }
+
+    /**
+     * {@code file.writeByte(v)}, bracketed.
+     *
+     * @param file the receiver
+     * @param v the byte to write
+     * @throws IOException as the call does
+     * @since 1.17.0
+     */
+    public static void rafWriteByte(RandomAccessFile file, int v) throws IOException {
+        ConcurrentCloseRaceDetector detector = operationStarted(file, "writeByte");
+        try {
+            file.writeByte(v);
+        } finally {
+            operationEnded(detector, file);
+        }
+    }
+
+    /**
+     * {@code file.writeShort(v)}, bracketed.
+     *
+     * @param file the receiver
+     * @param v the value to write
+     * @throws IOException as the call does
+     * @since 1.17.0
+     */
+    public static void rafWriteShort(RandomAccessFile file, int v) throws IOException {
+        ConcurrentCloseRaceDetector detector = operationStarted(file, "writeShort");
+        try {
+            file.writeShort(v);
+        } finally {
+            operationEnded(detector, file);
+        }
+    }
+
+    /**
+     * {@code file.writeChar(v)}, bracketed.
+     *
+     * @param file the receiver
+     * @param v the character to write
+     * @throws IOException as the call does
+     * @since 1.17.0
+     */
+    public static void rafWriteChar(RandomAccessFile file, int v) throws IOException {
+        ConcurrentCloseRaceDetector detector = operationStarted(file, "writeChar");
+        try {
+            file.writeChar(v);
+        } finally {
+            operationEnded(detector, file);
+        }
+    }
+
+    /**
+     * {@code file.writeFloat(v)}, bracketed.
+     *
+     * @param file the receiver
+     * @param v the value to write
+     * @throws IOException as the call does
+     * @since 1.17.0
+     */
+    public static void rafWriteFloat(RandomAccessFile file, float v) throws IOException {
+        ConcurrentCloseRaceDetector detector = operationStarted(file, "writeFloat");
+        try {
+            file.writeFloat(v);
+        } finally {
+            operationEnded(detector, file);
+        }
+    }
+
+    /**
+     * {@code file.writeDouble(v)}, bracketed.
+     *
+     * @param file the receiver
+     * @param v the value to write
+     * @throws IOException as the call does
+     * @since 1.17.0
+     */
+    public static void rafWriteDouble(RandomAccessFile file, double v) throws IOException {
+        ConcurrentCloseRaceDetector detector = operationStarted(file, "writeDouble");
+        try {
+            file.writeDouble(v);
+        } finally {
+            operationEnded(detector, file);
+        }
+    }
+
+    /**
+     * {@code file.writeBytes(text)}, bracketed.
+     *
+     * @param file the receiver
+     * @param text the text whose low bytes to write
+     * @throws IOException as the call does
+     * @since 1.17.0
+     */
+    public static void rafWriteBytes(RandomAccessFile file, String text) throws IOException {
+        ConcurrentCloseRaceDetector detector = operationStarted(file, "writeBytes");
+        try {
+            file.writeBytes(text);
+        } finally {
+            operationEnded(detector, file);
+        }
+    }
+
+    /**
+     * {@code file.writeChars(text)}, bracketed.
+     *
+     * @param file the receiver
+     * @param text the text to write
+     * @throws IOException as the call does
+     * @since 1.17.0
+     */
+    public static void rafWriteChars(RandomAccessFile file, String text) throws IOException {
+        ConcurrentCloseRaceDetector detector = operationStarted(file, "writeChars");
+        try {
+            file.writeChars(text);
+        } finally {
+            operationEnded(detector, file);
+        }
+    }
+
+    /**
      * {@code file.close()}, recorded as an idempotent close and bracketed.
      *
      * @param file the receiver

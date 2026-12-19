@@ -346,6 +346,7 @@ public final class AgentCollectionHooks {
      * Package-private for the {@code BlockingQueue} hooks in {@link AgentConcurrencyUtilHooks} (#2102).
      */
     static void elementAdding(Collection<Object> receiver, @Nullable Object element) {
+        addingFuture(receiver, element);
         NonAtomicConcurrentMapUpdateDetector detector =
                 AsyncTestContext.currentNonAtomicConcurrentMapUpdateDetector();
         if (detector != null) {
@@ -2156,6 +2157,22 @@ public final class AgentCollectionHooks {
                 AsyncTestContext.currentCompletableFutureCompletionLeakDetector();
         if (leaks != null) {
             leaks.recordObservedFutureStored(future, receiver, key);
+        }
+    }
+
+    /**
+     * Tells the run that a future is going into a JDK collection or queue (#1854), so one still in it,
+     * pending, at the end of the run is reported. Only a JDK one, as {@link #storedFuture} asks of a
+     * map: the run walks it then. Before the store is early enough, since only the end of the run asks.
+     */
+    private static void addingFuture(Collection<Object> receiver, @Nullable Object element) {
+        if (!(element instanceof CompletableFuture<?> future) || receiver.getClass().getClassLoader() != null) {
+            return;
+        }
+        se.deversity.asynctest.diagnostics.CompletableFutureCompletionLeakDetector leaks =
+                AsyncTestContext.currentCompletableFutureCompletionLeakDetector();
+        if (leaks != null) {
+            leaks.recordObservedFutureAdded(future, receiver);
         }
     }
 

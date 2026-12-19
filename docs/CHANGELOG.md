@@ -30,6 +30,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   interrupt. It passed a call that answers one with a partial result and the flag kept, or with an
   exception that does not mention it, since only the test knows what is right there. The body can now ask
   whether it was the worker interrupted, and hold that call to its own rule.
+- **A future returned pending through a generic type is reported** (#1804). The agent checked returns only in
+  methods declared to return a `CompletableFuture`, `CompletionStage` or `Future`, so a `Supplier<T>` lambda
+  or a `<T> T build()`, which compile to a method returning `Object`, was missed. Such a method is now checked
+  when it builds a `CompletableFuture` itself; one that builds none carries no extra call.
+- **Every read and write of a `RandomAccessFile` counts for `CONCURRENT_CLOSE_RACE`** (#2206). `readLine`,
+  `skipBytes`, `writeBytes`, `writeChars` and the `boolean`, `byte`, `short`, `char`, `float` and `double`
+  pairs were left unwoven, so a file closed under a thread that used one of them was not reported. What
+  goes through `getChannel()` still is not.
+- **A one-sided swap of a reference orders the side it names** (#1336). `compareAndExchangeRelease` and
+  `weakCompareAndSetRelease` on an `AtomicReference`, an `AtomicReferenceArray` element or a `VarHandle`
+  were not woven, so an object published through one was reported as racing its reader. A won release
+  swap now publishes what it stored, and `compareAndExchangeAcquire` and `weakCompareAndSetAcquire`
+  acquire what they read. The side a swap does not name still orders nothing and keeps its finding.
+- **A future left pending in a collection or a queue is reported** (#1854). `waiters.add(new CompletableFuture<>())`
+  whose turn never comes was missed unless something waited for it; only a JDK map was checked. A JDK
+  collection or queue that still holds the future, pending, when the run ends now counts too. One of the
+  user's or a library's own is left alone, since looking into it would run its code after the last round.
 - **A run names a pool it could not ask** (#2211). Before `POOLED_OBJECT_USE_AFTER_RETURN` reports a use the
   agent saw, it asks the pool whether the object is back. When the pool cannot be read the use is not
   reported, and the run now says so once, with the pool's class, in `runner.telemetry.pool-unreadable` at
@@ -46,6 +63,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `fields=true` or `arrays=true` and without `collections=true`** (#2218). Those modes wove monitor entries but
   not `Object.wait`, so the schedule kept the waiter's monitor from the thread that was to notify it, and
   correct code timed out while any other worker could run.
+- **A controlled schedule notices a lock let go in a wait the agent does not weave** (#2220). A wait in a class
+  outside `includes=`, a `super.wait()` or the condition of a write lock left the waiter recorded as the
+  holder, so correct code timed out while a third worker kept running.
 - **An injected interrupt that reached a woven wait names the body's line again** (#2218 review). The failure
   and `runner.interrupt site=` named the agent's hook instead.
 - **A thread's own recorded store replaces its read in `ABAProblemDetector`** (#1622). Recorded by hand, a thread

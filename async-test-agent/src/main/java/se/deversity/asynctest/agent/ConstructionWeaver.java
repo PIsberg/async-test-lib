@@ -43,7 +43,9 @@ import net.bytebuddy.pool.TypePool;
  * {@code completableFutureConstructedIn} instead, with an {@code LDC} of the method's name, and each
  * {@code ARETURN} gets a {@code DUP}, the same {@code LDC} and a call to
  * {@code completableFutureReturned}, so the library can tell a future the method built and returned
- * from one a getter hands out (#1741). Both are optional: a library without them gets the plain call.
+ * from one a getter hands out (#1741). A method declared to return {@code Object}, as a generic one
+ * compiles, gets the same from its first {@code new CompletableFuture<>()} on, so a method that builds
+ * no future carries no call at its returns (#1804). Both are optional: a library without them gets the plain call.
  *
  * <p>A constructor's return ends the construction of its object only when it is the constructor of
  * the object's own class and not one another constructor of that class delegated to, and nothing
@@ -116,6 +118,9 @@ final class ConstructionWeaver implements AsmVisitorWrapper {
             ")Ljava/util/concurrent/CompletableFuture;",
             ")Ljava/util/concurrent/CompletionStage;",
             ")Ljava/util/concurrent/Future;");
+
+    /** What a generic return type compiles to: worth naming only in a method that builds a future (#1804). */
+    private static final String OBJECT_RETURN_TYPE = ")Ljava/lang/Object;";
 
     private static final String CONSTRUCTOR = "<init>";
 
@@ -234,10 +239,11 @@ final class ConstructionWeaver implements AsmVisitorWrapper {
                                              String signature, String[] exceptions) {
                 MethodVisitor delegate =
                         super.visitMethod(access, name, descriptor, signature, exceptions);
-                String futureSite = namesFutureSites && returnsAFuture(descriptor)
+                boolean declared = returnsAFuture(descriptor);
+                String futureSite = namesFutureSites && (declared || descriptor.endsWith(OBJECT_RETURN_TYPE))
                         ? internalName + "." + name + descriptor : null;
                 return new MarkingVisitor(delegate, hookOwner, CONSTRUCTOR.equals(name), descriptor,
-                        internalName, binaryName, futureSite);
+                        internalName, binaryName, futureSite, declared);
             }
         };
     }
@@ -289,14 +295,20 @@ final class ConstructionWeaver implements AsmVisitorWrapper {
         private int frameLocals;
 
         /**
-         * The method's name for the future hooks when it is declared to return a future and the
-         * library has those hooks; {@code null} otherwise (#1741).
+         * The method's name for the future hooks when it is declared to return a future or
+         * {@code Object} and the library has those hooks; {@code null} otherwise (#1741).
          */
         private final @org.jspecify.annotations.Nullable String futureSite;
 
+        /**
+         * Whether a return here may hand out a future this method built: from the start when it is
+         * declared to return one, else from its first {@code new CompletableFuture<>()} on (#1804).
+         */
+        private boolean marksReturns;
+
         MarkingVisitor(MethodVisitor delegate, String hookOwner, boolean constructor, String descriptor,
                        String ownInternalName, String ownBinaryName,
-                       @org.jspecify.annotations.Nullable String futureSite) {
+                       @org.jspecify.annotations.Nullable String futureSite, boolean marksReturns) {
             super(Opcodes.ASM9, delegate);
             this.hookOwner = hookOwner;
             this.constructor = constructor;
@@ -305,6 +317,7 @@ final class ConstructionWeaver implements AsmVisitorWrapper {
             this.thisInLocalZero = constructor;
             this.frameLocals = 1 + Type.getArgumentTypes(descriptor).length;
             this.futureSite = futureSite;
+            this.marksReturns = marksReturns;
         }
 
         @Override
@@ -327,7 +340,7 @@ final class ConstructionWeaver implements AsmVisitorWrapper {
                 callWithThis(RETURNED_HOOK);
             }
             String site = futureSite;
-            if (opcode == Opcodes.ARETURN && site != null) {
+            if (opcode == Opcodes.ARETURN && site != null && marksReturns) {
                 // A copy of what is returned and the method's name: stack-neutral.
                 super.visitInsn(Opcodes.DUP);
                 super.visitLdcInsn(site);
@@ -399,6 +412,7 @@ final class ConstructionWeaver implements AsmVisitorWrapper {
                     openFutures--;
                     String site = futureSite;
                     if (NO_ARGUMENTS.equals(descriptor) && site != null) {
+                        marksReturns = true;
                         super.visitInsn(Opcodes.DUP);
                         super.visitLdcInsn(site);
                         super.visitMethodInsn(Opcodes.INVOKESTATIC, hookOwner, FUTURE_CONSTRUCTED_IN_HOOK,

@@ -4,12 +4,19 @@ import org.junit.jupiter.api.Test;
 import se.deversity.asynctest.diagnostics.CompletableFutureCompletionLeakDetector;
 import se.deversity.asynctest.report.Violation;
 
+import java.util.ArrayList;
+import java.util.Collection;
+import java.util.Collections;
 import java.util.List;
 import java.util.Map;
+import java.util.Queue;
+import java.util.concurrent.BlockingQueue;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.ConcurrentLinkedQueue;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.Future;
+import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
 import java.util.function.Consumer;
@@ -165,6 +172,51 @@ class PendingFutureAgentFeedTest {
         assertCounts(6, findingsWhen(future ->
                         AgentCollectionHooks.mapComputeIfAbsent(pending, KEYS.incrementAndGet(), key -> future)),
                 "computeIfAbsent stored the future and nothing completed it (#1803)");
+    }
+
+    @Test
+    void aPendingFutureLeftInACollectionOrAQueueIsReported() throws Throwable {
+        Collection<Object> waiters = Collections.synchronizedList(new ArrayList<>());
+        assertCounts(6, findingsWhen(future -> AgentCollectionHooks.collectionAdd(waiters, future)),
+                "a waiter whose turn never came is still in the list, pending (#1854)");
+        Queue<Object> queue = new ConcurrentLinkedQueue<>();
+        assertCounts(6, findingsWhen(future -> AgentCollectionHooks.queueOffer(queue, future)),
+                "and in a queue (#1854)");
+        BlockingQueue<Object> blocking = new LinkedBlockingQueue<>();
+        assertCounts(6, findingsWhen(future -> AgentConcurrencyUtilHooks.offer(blocking, future)),
+                "and in a blocking queue, whose hooks are another class's (#1854)");
+    }
+
+    @Test
+    void aPendingFutureTakenBackOutOfAQueueIsNotReported() throws Throwable {
+        Queue<Object> queue = new ConcurrentLinkedQueue<>();
+        List<Violation> found = findingsWhen(future -> {
+            AgentCollectionHooks.queueOffer(queue, future);
+            AgentCollectionHooks.collectionRemove(queue, future);
+        });
+        assertTrue(found.isEmpty(), "a waiter that gave up: nobody can reach its future any more (#1854): " + found);
+    }
+
+    @Test
+    void aCompletedFutureLeftInAQueueIsNotReported() throws Throwable {
+        Queue<Object> queue = new ConcurrentLinkedQueue<>();
+        List<Violation> found = findingsWhen(future -> {
+            AgentCollectionHooks.queueOffer(queue, future);
+            future.complete("your turn");
+        });
+        assertTrue(found.isEmpty(), "" + found);
+    }
+
+    /** A queue that is not the JDK's: walking it after the run would run its code. */
+    private static final class OwnQueue extends ConcurrentLinkedQueue<Object> {
+        private static final long serialVersionUID = 1L;
+    }
+
+    @Test
+    void aFutureInACollectionOutsideTheJdkIsLeftAlone() throws Throwable {
+        Queue<Object> queue = new OwnQueue();
+        List<Violation> found = findingsWhen(future -> AgentCollectionHooks.queueOffer(queue, future));
+        assertTrue(found.isEmpty(), "the run must not walk a user's collection after its last round: " + found);
     }
 
     @Test

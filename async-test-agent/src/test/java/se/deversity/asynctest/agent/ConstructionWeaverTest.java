@@ -167,6 +167,22 @@ class ConstructionWeaverTest {
     }
 
     @Test
+    @DisplayName("a method returning Object reports its returns only once it has built a future (#1804)")
+    void aFutureReturnedAsAnObjectIsReportedWithItsMethod() throws Exception {
+        Class<?> sample = woven(ReturnedFutureSample.class);
+        Object instance = sample.getConstructor().newInstance();
+
+        Object built = sample.getMethod("builtAsObject").invoke(instance);
+        assertEquals(1, BUILT_IN.size(), "" + BUILT_IN);
+        assertEquals(1, RETURNED.size(), "" + RETURNED);
+        assertSame(built, RETURNED.get(0).future());
+        assertEquals(BUILT_IN.get(0).site(), RETURNED.get(0).site(), "built and returned in the same method");
+
+        sample.getMethod("heldAsObject").invoke(instance);
+        assertEquals(1, RETURNED.size(), "a method that builds no future carries no call: " + RETURNED);
+    }
+
+    @Test
     @DisplayName("a library without the return hooks gets the plain future hook only (#1741)")
     void theReturnHooksAreOptional() throws Exception {
         Class<?> sample = new ByteBuddy()

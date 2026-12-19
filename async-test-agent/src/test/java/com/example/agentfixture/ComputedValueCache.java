@@ -16,7 +16,8 @@ public final class ComputedValueCache {
 
     /** A value with a list filled while it is built. */
     public static final class Value {
-        private final List<String> parts = new ArrayList<>();
+        /** Sized past every add of a run: a race on a list that grows can throw before it is reported. */
+        private final List<String> parts = new ArrayList<>(1024);
     }
 
     private final ConcurrentMap<Integer, Value> values = new ConcurrentHashMap<>();
