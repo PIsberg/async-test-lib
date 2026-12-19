@@ -89,7 +89,7 @@ public class CompletableFutureCompletionLeakDetector {
         /** Whether the test registered it, or a woven wait met it pending; either way it counts. */
         volatile boolean wanted;
 
-        /** The woven method that built it, when that method returns a future (#1741). */
+        /** The woven method that built it, when that method returns a future or {@code Object} (#1741, #1804). */
         volatile @Nullable String builtIn;
 
         /** Whether the method that built it returned it, and no {@code putIfAbsent} dropped it since. */
@@ -165,7 +165,7 @@ public class CompletableFutureCompletionLeakDetector {
 
     /**
      * Registers a future the agent saw being built in {@code site}, a method that returns a future
-     * (#1741). Counts as a leak when something waits for it, or when that same method returns it.
+     * or {@code Object} (#1741, #1804). Counts as a leak when something waits for it, or when that same method returns it.
      *
      * @param future the future the constructor built
      * @param site   the method that built it
