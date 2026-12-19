@@ -121,6 +121,63 @@ class ABAProblemDetectorTest {
     }
 
     @Test
+    void anOwnStoreRecordedInTheMiddleOfTheToggleItPrecededIsStillAnAba() throws InterruptedException {
+        // This thread stored A over X, another swung A to B and back, and the store's record landed late.
+        ABAProblemDetector detector = new ABAProblemDetector();
+        detector.recordRead("head", "A");
+        onAnotherThread(() -> detector.recordValueChange("head", "A", "B"));
+        detector.recordValueChange("head", "X", "A");     // X, not B: it ran before the change above
+        onAnotherThread(() -> detector.recordValueChange("head", "B", "A"));
+        detector.recordCASAttempt("head", "A", "C", true, "A");
+        assertTrue(detector.analyzeABA().hasIssues(), detector.analyzeABA().toString());
+    }
+
+    @Test
+    void anOwnStoreOfTheSameValueDoesNotSayWhichSideOfTheToggleItRanOn() throws InterruptedException {
+        ABAProblemDetector detector = new ABAProblemDetector();
+        detector.recordRead("head", "A");
+        toggleOnAnotherThread(detector);
+        detector.recordValueChange("head", "A", "A");     // may have run before the toggle and been recorded late
+        detector.recordCASAttempt("head", "A", "C", true, "A");
+        assertTrue(detector.analyzeABA().hasIssues(), detector.analyzeABA().toString());
+    }
+
+    @Test
+    void anOwnStoreOverAValueAnotherCompareAndSetWroteReplacesTheRead() throws InterruptedException {
+        ABAProblemDetector detector = new ABAProblemDetector();
+        detector.recordRead("head", "A");
+        toggleOnAnotherThread(detector);
+        onAnotherThread(() -> {
+            detector.recordRead("head", "A");
+            detector.recordCASAttempt("head", "A", "E", true, "A"); // recorded as an attempt only
+        });
+        detector.recordValueChange("head", "E", "A");
+        detector.recordCASAttempt("head", "A", "C", true, "A");
+        assertFalse(detector.analyzeABA().hasIssues(), detector.analyzeABA().toString());
+    }
+
+    @Test
+    void anOwnStoreOfAnotherValueDoesNotReplaceTheRead() throws InterruptedException {
+        ABAProblemDetector detector = new ABAProblemDetector();
+        detector.recordRead("head", "A");
+        onAnotherThread(() -> detector.recordValueChange("head", "A", "B"));
+        detector.recordValueChange("head", "B", "D");     // its own, but the A that comes back is not
+        onAnotherThread(() -> detector.recordValueChange("head", "D", "A"));
+        detector.recordCASAttempt("head", "A", "C", true, "A");
+        assertTrue(detector.analyzeABA().hasIssues(), detector.analyzeABA().toString());
+    }
+
+    @Test
+    void aLateToggleStillCountsWhenTheSwapsOwnChangeIsRecordedAfterTheAttempt() throws InterruptedException {
+        ABAProblemDetector detector = new ABAProblemDetector();
+        detector.recordRead("head", "A");
+        detector.recordCASAttempt("head", "A", "C", true, "A");
+        detector.recordValueChange("head", "A", "C");
+        toggleOnAnotherThread(detector);                  // recorded late, ran in the window
+        assertTrue(detector.analyzeABA().hasIssues(), detector.analyzeABA().toString());
+    }
+
+    @Test
     void theSwapsOwnChangeRetiresNothingWhicheverSideItIsRecordedOn() throws InterruptedException {
         for (boolean changeFirst : new boolean[] {true, false}) {
             ABAProblemDetector detector = new ABAProblemDetector();
