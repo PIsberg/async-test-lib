@@ -54,6 +54,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **A pool that overrides `execute`, `remove` or `shutdownNow` is observed** (#1238). Tomcat's and Dubbo's
   pools have this shape. Their tasks used to be left out of the run. The agent now rewrites the super
   calls of such a pool inside `includes=`, so its overrides still see your own tasks.
+- **A run that cannot start because virtual threads spin says so** (#1790). A run of more than 256 threads
+  timed out when an earlier test's threads held every carrier; it now fails with that test's name. When the
+  spinning threads were started by a test body, which the library cannot see, the timeout message now says
+  that no virtual thread can start.
 - **An array pool whose helper runs under its caller's lock no longer reads as raced** (#1815). With
   `fields=true`, an element hand-off was only seen in a method or class that showed a lock itself. Every
   reference element store and load is now woven, as every field load is. It costs about 1 ns per access.
