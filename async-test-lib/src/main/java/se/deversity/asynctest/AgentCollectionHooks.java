@@ -3,10 +3,13 @@ package se.deversity.asynctest;
 import java.lang.reflect.Field;
 import java.lang.reflect.Modifier;
 import java.util.AbstractQueue;
+import java.util.Arrays;
 import java.util.Collection;
+import java.util.Collections;
 import java.util.BitSet;
 import java.util.Deque;
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.NavigableMap;
@@ -2064,7 +2067,9 @@ public final class AgentCollectionHooks {
      * each key and value is released before the call, as {@link #mapPut} releases one. When the call
      * throws part way, as a {@code ConcurrentHashMap} does at a null value, the release of every
      * entry the map does not hold afterwards is withdrawn (#1418). Reading the source is the
-     * recording path, so whatever it throws is dropped and the call reports it.
+     * recording path, so whatever it throws is dropped and the call reports it. A source outside the
+     * JDK, which may build its values as they are read, is read here alone, and what was read is what
+     * goes into a JDK map, as {@link #readOnce} does for an {@code addAll}.
      *
      * @param receiver the map copied into
      * @param entries  the mappings copied, each published as a put of one would be
@@ -2077,20 +2082,29 @@ public final class AgentCollectionHooks {
             return;
         }
         List<Object[]> released = new ArrayList<>();
+        @Nullable Map<Object, Object> read = entries.getClass().getClassLoader() != null
+                && receiver.getClass().getClassLoader() == null ? new LinkedHashMap<>() : null;
+        Map<?, ?> source = entries;
         try {
             for (Map.Entry<?, ?> entry : entries.entrySet()) {
                 Object key = entry.getKey();
                 Object value = entry.getValue();
+                if (read != null) {
+                    read.put(key, value);
+                }
                 HappensBefore.@Nullable Withdrawable slot = publishingSlot(receiver, key);
                 publishingKey(receiver, key);
                 released.add(new Object[] {key, value, slot, HappensBefore.releaseWithdrawable(value)});
+            }
+            if (read != null) {
+                source = read;
             }
         } catch (RuntimeException unreadable) { // NOPMD AvoidCatchingGenericException - putAll below reports it
             // nothing published past here
         }
         boolean completed = false;
         try {
-            receiver.putAll(entries);
+            receiver.putAll(source);
             completed = true;
         } finally {
             if (!completed) {
@@ -2180,8 +2194,8 @@ public final class AgentCollectionHooks {
 
     /**
      * Tells the run about every future of an {@code addAll} (#1854), as {@link #addingFuture} does for
-     * one. The source is read once more for it, so only a JDK one is: walking another runs its code, and
-     * a lazy view would build its elements twice.
+     * one. The source is read once more for it, so only a JDK one is: walking another runs its code. A JDK
+     * receiver is always given a JDK one ({@link #readOnce}).
      */
     private static void addingFutures(Collection<Object> receiver, @Nullable Collection<?> elements) {
         if (elements == null || receiver.getClass().getClassLoader() != null
@@ -2829,6 +2843,34 @@ public final class AgentCollectionHooks {
         if (receiver instanceof Queue && Boolean.TRUE.equals(ADDS_ONE_BY_ONE.get(receiver.getClass()))) {
             return addEach(receiver, elements, monitor);
         }
+        return addTogether(receiver, readOnce(receiver, elements), monitor);
+    }
+
+    /**
+     * {@return what to add in place of {@code elements}} The hook reads the source before the call that
+     * stores it, and a source that builds its elements as it is read, a lazy view, would then build them
+     * twice and hand over objects the hook never saw. So a source outside the JDK is copied here, once,
+     * and the copy is what goes into a JDK collection. A receiver outside the JDK gets the caller's own
+     * source, since it may ask what that is, and one that cannot be read is left for {@code addAll} to
+     * fail on.
+     */
+    private static Collection<? extends Object> readOnce(Collection<Object> receiver,
+                                                         Collection<? extends Object> elements) {
+        if (elements == null || elements.getClass().getClassLoader() == null
+                || receiver.getClass().getClassLoader() != null) {
+            return elements;
+        }
+        try {
+            Object[] read = elements.toArray();
+            return read == null ? elements : Arrays.asList(read);
+        } catch (RuntimeException unreadable) { // NOPMD - addAll reads the same source and reports it
+            return elements;
+        }
+    }
+
+    /** {@link #collectionAddAll(Collection, Collection, Object)} for a receiver that takes the batch whole. */
+    private static boolean addTogether(Collection<Object> receiver, Collection<? extends Object> elements,
+                                       @Nullable Object monitor) {
         if (receiver instanceof Queue && elements != null) {
             try {
                 for (Object element : elements) {
@@ -2890,7 +2932,7 @@ public final class AgentCollectionHooks {
                                           HappensBefore.@Nullable Withdrawable[] releases,
                                           boolean completed) {
         try {
-            java.util.Set<Object> held = java.util.Collections.newSetFromMap(new java.util.IdentityHashMap<>());
+            java.util.Set<Object> held = Collections.newSetFromMap(new java.util.IdentityHashMap<>());
             if (!completed) {
                 held.addAll(receiver);
             }
@@ -2916,7 +2958,7 @@ public final class AgentCollectionHooks {
      */
     private static void withdrawWhatDidNotGoIn(Collection<Object> queue, Collection<? extends Object> elements) {
         try {
-            java.util.Set<Object> held = java.util.Collections.newSetFromMap(new java.util.IdentityHashMap<>());
+            java.util.Set<Object> held = Collections.newSetFromMap(new java.util.IdentityHashMap<>());
             held.addAll(queue);
             for (Object element : elements) {
                 if (!held.contains(element)) {
@@ -2947,8 +2989,14 @@ public final class AgentCollectionHooks {
             throw new IllegalArgumentException();
         }
         boolean modified = false;
-        addingFirstOf(receiver, elements); // once, before the first add stores
-        for (Object element : elements) {
+        boolean first = true;
+        for (Object element : elements) { // the only read of the source, as AbstractQueue's is
+            if (first) {
+                addingFirstOf(receiver, Collections.singletonList(element)); // once, before the first add stores
+                first = false;
+            } else {
+                addingFuture(receiver, element);
+            }
             TelemetryRegistry.ownershipOffered(element, receiver, monitor);
         storingGuarded(receiver, element);
             boolean added = false;

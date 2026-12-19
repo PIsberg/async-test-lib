@@ -241,12 +241,74 @@ class PendingFutureAgentFeedTest {
     }
 
     @Test
-    void aSourceOutsideTheJdkIsWalkedOnlyByTheAddAllItself() throws Throwable {
-        LazySource source = new LazySource();
-        // A list of each body's own: one that publishes its elements has them read once more for that.
-        findingsWhen(future -> AgentCollectionHooks.collectionAddAll(new ArrayList<>(), source));
-        assertEquals(6, source.walks.get(), "one walk a body, the one addAll makes: a second could build"
-                + " a second set of elements (#1854)");
+    void aSourceOutsideTheJdkIsReadOnceWhateverItGoesInto() throws Throwable {
+        Map<String, java.util.function.Supplier<Collection<Object>>> receivers = Map.of(
+                "a plain list", ArrayList::new,
+                "a synchronized list", () -> Collections.synchronizedList(new ArrayList<>()),
+                "a list that publishes its elements", java.util.concurrent.CopyOnWriteArrayList::new,
+                "a queue with an addAll of its own", ConcurrentLinkedQueue::new,
+                "a queue filled an element at a time", LinkedBlockingQueue::new);
+        for (Map.Entry<String, java.util.function.Supplier<Collection<Object>>> receiver : receivers.entrySet()) {
+            LazySource source = new LazySource();
+            findingsWhen(future -> {
+                Collection<Object> into = receiver.getValue().get();
+                AgentCollectionHooks.collectionAddAll(into, source);
+                assertEquals(1, into.size(), receiver.getKey());
+            });
+            assertEquals(6, source.walks.get(), "once a body, as without the agent: a second read builds a"
+                    + " second set of elements, into " + receiver.getKey());
+        }
+    }
+
+    @Test
+    void aMapOutsideTheJdkIsReadOnceByPutAll() {
+        java.util.concurrent.atomic.AtomicInteger built = new java.util.concurrent.atomic.AtomicInteger();
+        Map<Object, Object> view = new java.util.AbstractMap<>() {
+            @Override
+            public java.util.Set<Map.Entry<Object, Object>> entrySet() {
+                return java.util.Set.of(Map.entry("key", "value " + built.incrementAndGet()));
+            }
+        };
+        Map<Object, Object> into = new ConcurrentHashMap<>();
+        AgentCollectionHooks.mapPutAll(into, view);
+        assertEquals(Map.of("key", "value 1"), into, "the value stored is the one the hook released");
+    }
+
+    /** A source that cannot be read: the caller gets its exception, as without the agent. */
+    @Test
+    void anUnreadableSourceFailsTheAddAllItself() {
+        Collection<Object> unreadable = new java.util.AbstractCollection<>() {
+            @Override
+            public java.util.Iterator<Object> iterator() {
+                throw new IllegalStateException("closed");
+            }
+
+            @Override
+            public int size() {
+                return 1;
+            }
+        };
+        List<Object> into = Collections.synchronizedList(new ArrayList<>());
+        assertEquals("closed", org.junit.jupiter.api.Assertions.assertThrows(IllegalStateException.class,
+                () -> AgentCollectionHooks.collectionAddAll(into, unreadable)).getMessage());
+        assertTrue(into.isEmpty());
+    }
+
+    @Test
+    void aPendingFutureFromASourceOutsideTheJdkIsReported() throws Throwable {
+        Collection<Object> waiters = Collections.synchronizedList(new ArrayList<>());
+        assertCounts(6, findingsWhen(future -> AgentCollectionHooks.collectionAddAll(waiters,
+                new java.util.AbstractCollection<Object>() {
+                    @Override
+                    public java.util.Iterator<Object> iterator() {
+                        return List.<Object>of(future).iterator();
+                    }
+
+                    @Override
+                    public int size() {
+                        return 1;
+                    }
+                })), "a library's own list hands its futures over like a JDK one");
     }
 
     @Test
