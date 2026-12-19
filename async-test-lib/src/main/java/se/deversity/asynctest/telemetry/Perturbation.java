@@ -36,6 +36,13 @@ import java.util.concurrent.locks.LockSupport;
  * pause is offset by another's. So a worker's own pauses cost at most {@value #PAUSES_PER_BODY} ms
  * per body execution, and the chance of pausing one given window falls as a body has more of them.
  *
+ * <p>Except a shared one (#2074). Only a window two workers reach can be lost to a race, and a body
+ * that first updates sixty objects of its own would pause in the shared one behind them in about one
+ * round in twenty. So the run remembers which windows, an object's field or a map's key, two threads
+ * have both reached, and counts a {@code schedulePoint()} as one, since the test marked it. Once a
+ * worker has met such windows, one of a body's {@value #PAUSES_PER_BODY} pauses is drawn over those
+ * alone, and the others over all of them as before.
+ *
  * <p>A thread a worker starts, and a task a worker hands to an executor, pause too (#2073), when
  * the agent weaves the start or the submit ({@code collections=true}): the round adopts the thread
  * at its first window and the task where it starts to run, each under the next slot after the
@@ -69,6 +76,15 @@ public final class Perturbation {
 
     /** How many of the last adopting round's threads' and tasks' window counts the record keeps. */
     static final int ADOPTED_RECORD = 8;
+
+    /** Windows the run's record can remember as reached, and by whom (#2074); a power of two. */
+    private static final int REACHED = 1024;
+
+    /** The low bits of a {@link #REACHED} entry: who reached it, the slot plus one, or {@link #BY_MANY}. */
+    private static final int WHO = 0xFFF;
+
+    /** More than one thread reached the window. */
+    private static final int BY_MANY = WHO;
 
     /** Fields read and not yet written that one worker tracks at once; older reads drop out. */
     private static final int TRACKED_READS = 8;
@@ -110,8 +126,9 @@ public final class Perturbation {
      * @param seed    the round's replay seed
      * @param windows per worker slot, the windows it met in its last body execution, then how many
      *                threads and tasks the last adopting round adopted and the windows up to
-     *                {@value #ADOPTED_RECORD} of them met; one record for the whole run, from
-     *                {@link #newWindows(int)}, so each round learns from the last
+     *                {@value #ADOPTED_RECORD} of them met, then per worker slot the shared windows
+     *                among those it met, then who reached which window; one record for the whole run,
+     *                from {@link #newWindows(int)}, so each round learns from the last
      */
     public static Perturbation open(long seed, AtomicIntegerArray windows) {
         OPEN.incrementAndGet();
@@ -120,11 +137,11 @@ public final class Perturbation {
 
     /** {@return a per-slot window record for a run of {@code workers} workers} */
     public static AtomicIntegerArray newWindows(int workers) {
-        return new AtomicIntegerArray(workers + 1 + ADOPTED_RECORD);
+        return new AtomicIntegerArray(2 * workers + 1 + ADOPTED_RECORD + REACHED);
     }
 
     /** {@return how many pauses adopted threads and tasks share this round} */
-    private int budget() {
+    int budget() {
         return workers() * PAUSES_PER_BODY;
     }
 
@@ -135,7 +152,44 @@ public final class Perturbation {
 
     /** {@return the round's worker count} */
     private int workers() {
-        return windows.length() - 1 - ADOPTED_RECORD;
+        return (windows.length() - 1 - ADOPTED_RECORD - REACHED) / 2;
+    }
+
+    /** {@return where the record keeps how many shared windows the worker in {@code slot} met} */
+    private int sharedCount(int slot) {
+        return workers() + 1 + ADOPTED_RECORD + slot;
+    }
+
+    /**
+     * Notes that {@code slot} reached the window {@code key} names, and {@return whether another
+     * thread has reached it too, in this round or an earlier one} An entry many threads reached stays;
+     * one a single thread reached gives way to the next window that falls on it, so the fresh objects
+     * of every body do not fill the record. Two threads noting at once may lose one note, which costs
+     * a round of learning.
+     */
+    private boolean reachedByMany(long key, int slot) {
+        long mixed = key * 0x9E3779B97F4A7C15L;
+        int entry = windows.length() - REACHED + (int) (mixed >>> 54);
+        int tag = (int) (mixed >>> 22) & ~WHO;
+        int me = Math.min(slot + 1, BY_MANY - 1);
+        int known = windows.get(entry);
+        if (known != 0 && (known & ~WHO) == tag) {
+            int who = known & WHO;
+            if (who != me && who != BY_MANY) {
+                windows.set(entry, tag | BY_MANY);
+            }
+            return who != me;
+        }
+        if ((known & WHO) != BY_MANY) {
+            windows.set(entry, tag | me);
+        }
+        return false;
+    }
+
+    /** {@return how many pauses the calling worker's draw has chosen so far in this body} For tests. */
+    static int pausesChosen() {
+        Pauser pauser = CURRENT.get();
+        return pauser == null ? 0 : pauser.chosen;
     }
 
     /** Ends the round and wakes a pausing worker; a second call does nothing. */
@@ -177,6 +231,7 @@ public final class Perturbation {
         boolean adopted = record >= 0;
         SplittableRandom random = new SplittableRandom(seed ^ (0x9E3779B97F4A7C15L * (slot + 1)));
         int[] at = new int[PAUSES_PER_BODY];
+        int atShared = -1;
         for (int i = 0; i < at.length; i++) {
             // Each draw spans the windows some worker met last round, not only this slot's: which
             // worker takes the short role often depends on arrival order, and a body with one
@@ -184,12 +239,18 @@ public final class Perturbation {
             // An adopted thread or task draws over what a recent adoptee met, from a random one with
             // a count: the workers that hand the work on may meet none, and the most any adoptee met
             // would let one long-lived thread dilute every short task's draw.
-            int last = adopted ? recentAdoptee(random)
-                    : workers() == 0 ? 0 : windows.get(random.nextInt(workers()));
-            at[i] = random.nextInt(last > 0 ? last : FIRST_ROUND_HORIZON);
+            int met = adopted || workers() == 0 ? 0 : random.nextInt(workers());
+            int last = adopted ? recentAdoptee(random) : workers() == 0 ? 0 : windows.get(met);
+            int shared = i > 0 || adopted || workers() == 0 ? 0 : windows.get(sharedCount(met));
+            if (shared > 0) {
+                atShared = random.nextInt(shared);
+                at[i] = -1; // spent on the shared windows, so no window of the whole body has it
+            } else {
+                at[i] = random.nextInt(last > 0 ? last : FIRST_ROUND_HORIZON);
+            }
         }
         Arrays.sort(at);
-        return new Pauser(this, slot, at, random, record);
+        return new Pauser(this, slot, at, atShared, random, record);
     }
 
     /** {@return the window count of a recent adoptee, from a random start, or 0 when none is known} */
@@ -329,6 +390,7 @@ public final class Perturbation {
             finished.incrementAndGet();
             if (pauser.slot < workers()) {
                 windows.set(pauser.slot, pauser.window);
+                windows.set(sharedCount(pauser.slot), pauser.sharedWindow);
             }
         }
     }
@@ -407,7 +469,7 @@ public final class Perturbation {
         }
         Pauser pauser = current();
         if (pauser != null) {
-            pauser.window();
+            pauser.window(true);
         }
     }
 
@@ -447,6 +509,8 @@ public final class Perturbation {
         final Perturbation owner;
         final int slot;
         final int[] at;
+        /** Which of the shared windows to pause in, or {@code -1} for none (#2074). */
+        final int atShared;
         final SplittableRandom random;
         /** Whether a thread or task the round adopted, rather than a worker. */
         final boolean adopted;
@@ -457,11 +521,16 @@ public final class Perturbation {
         int nextRead;
         int next;
         int window;
+        /** Windows met so far that another thread has reached too, or the test marked. */
+        int sharedWindow;
+        /** Windows the draw chose to pause in so far, whether or not another thread was pausing. */
+        int chosen;
 
-        Pauser(Perturbation owner, int slot, int[] at, SplittableRandom random, int record) {
+        Pauser(Perturbation owner, int slot, int[] at, int atShared, SplittableRandom random, int record) {
             this.owner = owner;
             this.slot = slot;
             this.at = at;
+            this.atShared = atShared;
             this.random = random;
             this.adopted = record >= 0;
             this.record = record;
@@ -477,7 +546,7 @@ public final class Perturbation {
                 if (reads[i] == key) {
                     if (write) {
                         reads[i] = 0L;
-                        window();
+                        window(owner.reachedByMany(key, slot));
                     }
                     return;
                 }
@@ -494,7 +563,7 @@ public final class Perturbation {
             next = at.length - 1;
         }
 
-        void window() {
+        void window(boolean shared) {
             int here = window;
             window++;
             if (adopted) {
@@ -505,9 +574,14 @@ public final class Perturbation {
                 pause |= at[next] == here;
                 next++;
             }
+            if (shared) {
+                pause |= sharedWindow == atShared;
+                sharedWindow++;
+            }
             // Adopted threads and tasks share a budget per round, so handing out a thousand tasks
             // does not add a thousand pauses to one body.
             if (pause) {
+                chosen++;
                 // A worker waits for the other workers; an adopted thread, for all of them.
                 int workers = owner.workers();
                 owner.pause(random.nextLong(MIN_PAUSE_NANOS, MAX_PAUSE_NANOS + 1), adopted ? workers : workers - 1,
