@@ -137,7 +137,9 @@ final class RunReporter {
             missed.add("fields=true (plain field reads and writes outside getters and setters)");
         }
         if (off.contains("collections")) {
-            missed.add("collections=true (collection calls, lock calls and swallowed interrupts)");
+            // With fields=true the lock calls were analysed (#1869).
+            missed.add(off.contains("fields") ? "collections=true (collection calls, lock calls and swallowed interrupts)"
+                    : "collections=true (collection calls and swallowed interrupts)");
         }
         if (missed.isEmpty()) {
             return "";
@@ -270,18 +272,19 @@ final class RunReporter {
      * on the success path: a test that already failed does not need a second, synthetic
      * failure from detector findings on top of its own. The caller quiesces the workers first.
      *
+     * @param depth       the controlled schedule's depth, which the seed's line names when it is not the default
      * @param runSeedHint the line about the run's seed, or {@code null} when the round's is enough
      * @return what listeners threw while the reports were delivered, for the caller to attach to
      *         the failure it throws as suppressed, so the run's own failure stays the failure (#1579)
      */
     static List<AssertionError> reportFailure(Throwable failure, long seed,
-                                      ControlledSchedule.@Nullable Summary schedule,
+                                      ControlledSchedule.@Nullable Summary schedule, int depth,
                                       @Nullable String runSeedHint,
                                       Phase2Analysis phase2Analysis) {
         // Surface the seed of the failing round, and say what pasting it into
         // @AsyncTest(replaySeed=N) replays: on its own only the seed's random choices, under a
         // controlled schedule the interleaving too, unless a worker escaped the schedule.
-        System.err.println(replayHint(seed, schedule));
+        System.err.println(replayHint(seed, schedule, depth));
         if (runSeedHint != null) {
             System.err.println(runSeedHint);
         }
@@ -293,17 +296,17 @@ final class RunReporter {
      * The line a failing run prints about its seed. It used to say the seed reproduced the
      * failure, which only a controlled schedule with no escapes makes true.
      */
-    static String replayHint(long seed, ControlledSchedule.@Nullable Summary schedule) {
+    static String replayHint(long seed, ControlledSchedule.@Nullable Summary schedule, int depth) {
         String head = "[AsyncTest] Failure with replaySeed=" + seed + "L — ";
         if (schedule == null) {
             return head + "paste into @AsyncTest(replaySeed=...) to replay the seed's random choices;"
                     + " add controlledSchedule = true to replay the interleaving too.";
         }
         if (schedule.escapes() == 0) {
-            return head + "paste into @AsyncTest(replaySeed=..., controlledSchedule = true) to replay"
+            return head + "paste into @AsyncTest(replaySeed=..., " + depthArgument(depth) + "controlledSchedule = true) to replay"
                     + " this interleaving.";
         }
-        return head + "under controlledSchedule = true, but " + schedule.escapes() + " time(s) a worker"
+        return head + "under " + depthArgument(depth) + "controlledSchedule = true, but " + schedule.escapes() + " time(s) a worker"
                 + " stopped without reaching a scheduling point (blocked, slept or waited) and left the"
                 + " schedule, so a replay may interleave differently.";
     }
@@ -315,17 +318,19 @@ final class RunReporter {
      * @param threads how many workers each round ran, which a replay needs too and {@code threadCounts}
      *                changes between runs of one test
      */
-    static String failedRunSeedHint(long runSeed, int roundsBefore, int threads, boolean controlled, long escapes) {
+    static String failedRunSeedHint(long runSeed, int roundsBefore, int threads, boolean controlled, int depth,
+                                    long escapes) {
         return "[AsyncTest] " + roundsBefore + " round(s) of " + threads + " thread(s) completed before the failure,"
                 + " on seeds drawn from runSeed=" + runSeed + "L. If the failure needs what they left behind, "
-                + pasteRunSeed(controlled, escapes);
+                + pasteRunSeed(controlled, depth, escapes);
     }
 
     /** The line a run that timed out prints about its run seed, since no round's seed is printed for it. */
-    static String timedOutRunSeedHint(long runSeed, int roundsBefore, int threads, boolean controlled, long escapes) {
+    static String timedOutRunSeedHint(long runSeed, int roundsBefore, int threads, boolean controlled, int depth,
+                                      long escapes) {
         return "[AsyncTest] The run timed out after " + roundsBefore + " completed round(s) of " + threads
                 + " thread(s), on seeds drawn from runSeed=" + runSeed + "L. To try for the same timeout, "
-                + pasteRunSeed(controlled, escapes);
+                + pasteRunSeed(controlled, depth, escapes);
     }
 
     /** The line a failed run prints when the test pins {@code runSeed}: the round's own seed cannot join it. */
@@ -334,9 +339,17 @@ final class RunReporter {
                 + " replaySeed in its place; build() refuses both together.";
     }
 
-    private static String pasteRunSeed(boolean controlled, long escapes) {
+    /**
+     * {@return the depth as an annotation argument, or ""} for the default, which the seed needs no word
+     * about (#2111). Corpus-eval reads these lines, and {@code ReplaySeedTapTest} holds it to both shapes.
+     */
+    private static String depthArgument(int depth) {
+        return depth == ControlledSchedule.DEPTH ? "" : "scheduleDepth = " + depth + ", ";
+    }
+
+    private static String pasteRunSeed(boolean controlled, int depth, long escapes) {
         return "paste into @AsyncTest(runSeed=..."
-                + (controlled ? ", controlledSchedule = true) to replay the run from its first round."
+                + (controlled ? ", " + depthArgument(depth) + "controlledSchedule = true) to replay the run from its first round."
                         : ") to repeat the random choices of every round.")
                 + escapeNote(escapes);
     }
@@ -345,10 +358,10 @@ final class RunReporter {
      * The line a controlled run prints once its rounds have all completed, for a check made after the
      * run to have a seed to paste (#2106).
      */
-    static String completedRunSeedHint(long runSeed, int threads, long escapes) {
+    static String completedRunSeedHint(long runSeed, int threads, int depth, long escapes) {
         return "[AsyncTest] Every round of " + threads + " thread(s) completed under controlledSchedule, on seeds"
-                + " drawn from runSeed=" + runSeed + "L. If a check after the run fails, paste into @AsyncTest(runSeed=...,"
-                + " controlledSchedule = true) to replay the run." + escapeNote(escapes);
+                + " drawn from runSeed=" + runSeed + "L. If a check after the run fails, paste into @AsyncTest(runSeed=..., "
+                + depthArgument(depth) + "controlledSchedule = true) to replay the run." + escapeNote(escapes);
     }
 
     private static String escapeNote(long escapes) {

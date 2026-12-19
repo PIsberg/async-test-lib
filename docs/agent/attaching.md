@@ -151,6 +151,11 @@ produces a run that is clean because nothing was looked at. Likewise, the first 
 in a JVM whose agent has `fields=true` or `collections=true` off prints one stderr line naming what
 was therefore not analysed (#2045).
 
+Lock calls (`ReentrantLock`, `ReadWriteLock`, `StampedLock` and anything else used as a
+`java.util.concurrent.locks.Lock`) are woven with `fields=true`, `arrays=true` or `collections=true` (#1869),
+and so is a close that releases a lock its owner held. A field or an array element guarded by such a lock is
+therefore read as guarded in each of these modes.
+
 **`fields=true`: what it buys and what it costs.** Accessor weaving binds `Advice` to method
 entry, so it can only see a field reached *through* a getter or setter. A bare `count++` inside a
 method compiles to `GETFIELD` / `PUTFIELD` with no method call to bind to, and that is the most
@@ -326,12 +331,16 @@ too
 ([#2112](https://github.com/PIsberg/async-test-lib/issues/2112)). Two or more blocked on one
 monitor at once, or a worker that enters it again before the one it was handed to wakes, count as
 escapes, since the JVM decides who gets it. Read locks, other `Lock`
-implementations and `StampedLock` are plain points, since they may be shared. A woven
+implementations and `StampedLock` are plain points, since they may be shared. With `fields=true` or `arrays=true` and no `collections=true`
+the schedule leaves lock calls out: `Condition.await` is woven only with `collections=true`, so it could
+not tell when a waiter has let its lock go (#1869). `Object.wait` is woven there too, for the
+schedule alone, since monitor entries are ([#2218](https://github.com/PIsberg/async-test-lib/issues/2218)). A woven
 `Object.wait` or `Condition.await` hands the waiter's hold back for the wait, and a worker
 re-confirms its own holds at each point, which catches a monitor left by an exception out of a
 `synchronized` method ([#1048](https://github.com/PIsberg/async-test-lib/issues/1048)). A hold the
-table still gets wrong (a wait in code that is not woven, a write lock's condition) cannot stall
-the round: when no ready worker can proceed, the round is handed out anyway, and
+table still gets wrong (a wait in code that is not woven, a `super.wait()`, a write lock's condition) keeps
+the lock from its peers while any other worker can run, so a round whose third worker polls until a notify
+times out. When no ready worker can proceed, the round is handed out anyway, and
 `runner.schedule.round` counts it as `fallbacks=`. A thread the body starts with a
 woven `Thread.start` (or a `Thread.Builder`) joins the round at its first point, under a slot the
 order of the starts decides, and an untimed `join` on it waits inside the schedule, so a worker

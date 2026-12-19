@@ -90,6 +90,9 @@ class AgentMonitorHooksTest {
                 () -> AgentMonitorHooks.monitorWait(monitor, 1L));
         assertThrows(IllegalMonitorStateException.class,
                 () -> AgentMonitorHooks.monitorWait(monitor, 1L, 0));
+        assertThrows(IllegalMonitorStateException.class, () -> AgentMonitorHooks.scheduledWait(monitor));
+        assertThrows(IllegalMonitorStateException.class, () -> AgentMonitorHooks.scheduledWait(monitor, 1L));
+        assertThrows(IllegalMonitorStateException.class, () -> AgentMonitorHooks.scheduledWait(monitor, 1L, 0));
         assertThrows(IllegalMonitorStateException.class,
                 () -> AgentMonitorHooks.monitorNotify(monitor));
         assertThrows(IllegalMonitorStateException.class,

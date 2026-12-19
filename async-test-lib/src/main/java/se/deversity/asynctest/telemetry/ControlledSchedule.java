@@ -29,10 +29,10 @@ import java.util.concurrent.locks.ReentrantReadWriteLock;
  *
  * <p>The choice is PCT's (Burckhardt, Kothari, Musuvathi, Nagarakatte, ASPLOS 2010). Each worker
  * gets a distinct random priority, and the highest-priority worker that is ready runs. At
- * {@link #DEPTH} - 1 random steps the worker running drops below every initial priority, which is
- * what lets a lower one in between two of its accesses. PCT draws those steps from the total
- * number of steps, which a round only knows once it is over, so the bound is drawn from the seed
- * too, between 4 and 4,096 on a log scale: rounds with a few points and rounds with thousands
+ * depth - 1 random steps (the test's {@code scheduleDepth}, {@link #DEPTH} by default) the worker
+ * running drops below every initial priority, which is what lets a lower one in between two of its
+ * accesses. PCT draws those steps from the total number of steps, which a round only knows once it
+ * is over, so the bound is drawn from the seed too, between 4 and 4,096 on a log scale: rounds with a few points and rounds with thousands
  * both get change points that land.
  *
  * <p>The schedule knows which worker holds which exclusive lock (#1022). Entering a monitor or taking
@@ -81,8 +81,8 @@ import java.util.concurrent.locks.ReentrantReadWriteLock;
 )
 public final class ControlledSchedule {
 
-    /** PCT's bug depth: {@code DEPTH - 1} priority change points per round. */
-    static final int DEPTH = 3;
+    /** PCT's bug depth when the test sets none: {@code DEPTH - 1} priority change points per round. */
+    public static final int DEPTH = 3;
 
     /** How often a waiting worker checks whether the running one has stopped running. */
     private static final long POLL_NANOS = TimeUnit.MILLISECONDS.toNanos(1);
@@ -200,6 +200,7 @@ public final class ControlledSchedule {
     // Declared as IdentityHashMap so no reader takes it for an equals map (Error Prone IdentityHashMapUsage).
     @SuppressWarnings("PMD.LooseCoupling")
     private final IdentityHashMap<Object, int[]> owners = new IdentityHashMap<>();
+    private final int depth;
     private final long[] changePoints;
     private int nextChange;
     private int lowest;
@@ -231,8 +232,9 @@ public final class ControlledSchedule {
      */
     private boolean returning;
 
-    private ControlledSchedule(int workers, long seed) {
+    private ControlledSchedule(int workers, long seed, int depth) {
         this.seed = seed;
+        this.depth = depth;
         this.workers = workers;
         this.count = workers;
         this.slots = new Worker[workers];
@@ -257,11 +259,11 @@ public final class ControlledSchedule {
         }
         this.priority = new int[workers];
         for (int i = 0; i < workers; i++) {
-            priority[i] = DEPTH + order[i];
+            priority[i] = depth + order[i];
         }
         int exponent = 2 + random.nextInt(11);
         long bound = 1L << exponent;
-        this.changePoints = new long[DEPTH - 1];
+        this.changePoints = new long[depth - 1];
         for (int i = 0; i < changePoints.length; i++) {
             changePoints[i] = 1 + random.nextLong(bound);
         }
@@ -277,10 +279,27 @@ public final class ControlledSchedule {
      * @return the round's schedule
      */
     public static ControlledSchedule open(int workers, long seed) {
+        return open(workers, seed, DEPTH);
+    }
+
+    /**
+     * Opens the schedule for one round at a depth of the test's own (#2111).
+     *
+     * @param workers the round's worker count
+     * @param seed    the round's replay seed
+     * @param depth   PCT's bug depth; the round drops a priority {@code depth - 1} times. The order
+     *                depends on the seed and the depth together
+     * @return the round's schedule
+     * @since 1.17.0
+     */
+    public static ControlledSchedule open(int workers, long seed, int depth) {
         if (workers < 1) {
             throw new IllegalArgumentException("workers must be positive, was " + workers);
         }
-        ControlledSchedule schedule = new ControlledSchedule(workers, seed);
+        if (depth < 1) {
+            throw new IllegalArgumentException("depth must be positive, was " + depth);
+        }
+        ControlledSchedule schedule = new ControlledSchedule(workers, seed, depth);
         OPEN.incrementAndGet();
         return schedule;
     }
@@ -741,7 +760,7 @@ public final class ControlledSchedule {
                 steps++;
                 streak++;
                 while (nextChange < changePoints.length && changePoints[nextChange] <= steps) {
-                    priority[slot] = DEPTH - 1 - nextChange;
+                    priority[slot] = depth - 1 - nextChange;
                     nextChange++;
                 }
                 if (streak >= SPIN_LIMIT) {
@@ -891,15 +910,15 @@ public final class ControlledSchedule {
             children[slot] = child;
             // A rank among the slots already in the round, drawn from the seed and the slot, which
             // the order of the starts decides: PCT's random priority, given later. The ranks above
-            // it move up one, so the unlowered priorities stay DEPTH, DEPTH + 1, ... with no tie,
-            // and a lowered priority (below DEPTH) stays below every rank.
+            // it move up one, so the unlowered priorities stay depth, depth + 1, ... with no tie,
+            // and a lowered priority (below depth) stays below every rank.
             int rank = new SplittableRandom(seed ^ (0x9E3779B97F4A7C15L * (slot + 1))).nextInt(slot + 1);
             for (int i = 0; i < slot; i++) {
-                if (priority[i] >= DEPTH + rank) {
+                if (priority[i] >= depth + rank) {
                     priority[i]++;
                 }
             }
-            priority[slot] = DEPTH + rank;
+            priority[slot] = depth + rank;
             // A candidate from the start, so who runs next never depends on how long the OS takes
             // to start the thread: a child granted before it arrives is waited for.
             status[slot] = Status.READY;
@@ -928,11 +947,11 @@ public final class ControlledSchedule {
             children[slot] = null;
             int rank = new SplittableRandom(seed ^ (0x9E3779B97F4A7C15L * (slot + 1))).nextInt(slot + 1);
             for (int i = 0; i < slot; i++) {
-                if (priority[i] >= DEPTH + rank) {
+                if (priority[i] >= depth + rank) {
                     priority[i]++;
                 }
             }
-            priority[slot] = DEPTH + rank;
+            priority[slot] = depth + rank;
             status[slot] = Status.READY;
             return new Adoption(this, slot);
         } finally {

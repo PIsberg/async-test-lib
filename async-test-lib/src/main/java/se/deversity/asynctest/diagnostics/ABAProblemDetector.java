@@ -59,6 +59,12 @@ import java.util.concurrent.atomic.AtomicStampedReference;
  * it, and it is not. The window ends at the next round start ({@link #markInvocationStart()}),
  * because the harness orders its rounds.
  *
+ * <p><strong>A store of the thread's own.</strong> A thread that put A there itself after its read,
+ * and then compares against A, relies on that store: what others did before it is no ABA, and what they
+ * did after it is (#1622). The store's recorded old value places it: a store that followed the change
+ * recorded before it found that change's value there, so one that found another was recorded late and
+ * counts for nothing, as does a store of A over A, which could have run on either side of a toggle.
+ *
  * <p><strong>Limits.</strong> The verdict assumes every change to the variable is recorded. An
  * unrecorded write that takes the variable off the value a compare-and-set wrote hides the one
  * witness that a toggle recorded after it really followed it, so that toggle is reported. The
@@ -269,7 +275,9 @@ public class ABAProblemDetector implements RoundScoped {
      *
      * <p>A successful attempt is an ABA finding when this thread's last recorded read of the
      * variable in this round saw {@code expectedValue}, and after that read other threads recorded
-     * a change away from it and a change back to it (see the class documentation).
+     * a change away from it and a change back to it (see the class documentation). When this
+     * thread recorded a store of {@code expectedValue} after the read, only what others did after
+     * that store counts.
      *
      * @param variableName a label identifying the variable in the report
      * @param expectedValue the value the compare-and-set expected to find
@@ -297,7 +305,7 @@ public class ABAProblemDetector implements RoundScoped {
                 // Sequence taken under the lock, so every change already recorded precedes it.
                 seq = sequence.incrementAndGet();
                 // Detect ABA: the value moved away and came back while this thread held a stale read
-                aba = abaReturn(history.changes, expectedValue, premise.seq(), tid) != 0;
+                aba = abaReturn(history, history.changes, expectedValue, newValue, premise.seq(), tid, seq) != 0;
             }
             attempt = new CASAttempt(expectedValue, newValue, tid, seq, premise.seq(), aba);
         } else {
@@ -350,14 +358,21 @@ public class ABAProblemDetector implements RoundScoped {
      * thread's read at {@code readSeq} another thread recorded a change away from it and a thread
      * other than the attempting one then recorded a change back; 0 when none did.
      *
-     * <p>The attempting thread's own changes do not count: a thread cannot be surprised by a
-     * toggle it made itself, and its own compare-and-set is recorded as a change too.
+     * <p>The attempting thread's own changes are no part of the toggle: a thread cannot be surprised
+     * by a toggle it made itself, and its own compare-and-set is recorded as a change too. A store
+     * that put {@code expected} there replaces the read ({@link #ownStoreReplacingTheRead}).
      *
      * <p>Call it holding the history's changes lock: the list is appended to concurrently.
+     *
+     * @param written the value the compare-and-set wrote
+     * @param casSeq  the attempt's record position
      */
-    private static long abaReturn(List<ValueChange> changes, Object expected, long readSeq, long casThread) {
+    private static long abaReturn(AtomicValueHistory history, List<ValueChange> changes, Object expected,
+                                  Object written, long readSeq, long casThread, long casSeq) {
         boolean movedAway = false;
-        for (int i = firstAfter(changes, readSeq); i < changes.size(); i++) {
+        int first = firstAfter(changes, readSeq);
+        for (int i = ownStoreReplacingTheRead(history, changes, first, expected, written, casThread, casSeq);
+                i < changes.size(); i++) {
             ValueChange change = changes.get(i);
             if (change.threadId == casThread) {
                 continue;
@@ -369,6 +384,51 @@ public class ABAProblemDetector implements RoundScoped {
             }
         }
         return 0;
+    }
+
+    /**
+     * {@return where to start looking for a toggle: after the last store of the attempting thread's
+     * own, when that store put {@code expected} there, else at {@code first}} A thread that stored
+     * the value it then compares against relies on its store and not on its older read, so a toggle
+     * before the store cannot have hurt it (#1622).
+     *
+     * <p>The compare-and-set's own change, {@code expected} to {@code written}, is not such a store,
+     * on whichever side of the attempt it was recorded, and neither is one recorded after it. A store
+     * whose old value is not what was there by the records before it was recorded late: it may have run
+     * before the toggle, so it replaces nothing. Nor does a store of {@code expected} over itself,
+     * which says the same on either side of a toggle.
+     */
+    private static int ownStoreReplacingTheRead(AtomicValueHistory history, List<ValueChange> changes, int first,
+                                                Object expected, Object written, long casThread, long casSeq) {
+        for (int i = changes.size() - 1; i >= first; i--) {
+            ValueChange change = changes.get(i);
+            if (change.threadId != casThread || change.seq > casSeq
+                    || (sameValue(change.oldValue, expected)
+                            && (sameValue(change.newValue, written) || sameValue(change.newValue, expected)))) {
+                continue;
+            }
+            boolean replaces = sameValue(change.newValue, expected)
+                    && (i == first || leftBehind(history, changes.get(i - 1), change));
+            return replaces ? i + 1 : first;
+        }
+        return first;
+    }
+
+    /**
+     * {@return whether the value {@code store} found is the one {@code before} left there, or one a
+     * compare-and-set recorded between the two wrote} A test may record a compare-and-set as an
+     * attempt only, with no change beside it.
+     */
+    private static boolean leftBehind(AtomicValueHistory history, ValueChange before, ValueChange store) {
+        if (sameValue(before.newValue, store.oldValue)) {
+            return true;
+        }
+        for (CASAttempt attempt : history.casAttempts.values()) {
+            if (attempt.seq > before.seq && attempt.seq < store.seq && sameValue(attempt.newValue, store.oldValue)) {
+                return true;
+            }
+        }
+        return false;
     }
 
     /** {@return the index of the first change recorded after {@code seq}; the list is in record order} */
@@ -411,8 +471,8 @@ public class ABAProblemDetector implements RoundScoped {
                     return false; // so did this change, whoever made it
                 }
             }
-            long back = abaReturn(changes.subList(0, end), attempt.expectedValue,
-                    attempt.premiseSeq, attempt.threadId);
+            long back = abaReturn(history, changes.subList(0, end), attempt.expectedValue,
+                    attempt.newValue, attempt.premiseSeq, attempt.threadId, attempt.seq);
             return back > attempt.seq;
         }
     }

@@ -8327,7 +8327,7 @@ public final class TelemetryRegistry {
      * {@code collections=true} named a defect.
      *
      * @param fields      whether field instructions are woven ({@code fields=true})
-     * @param collections whether collection, lock and thread calls are woven ({@code collections=true})
+     * @param collections whether collection and thread calls are woven ({@code collections=true}); lock calls are with either
      * @since 1.15.2
      */
     public static void agentInstalled(boolean fields, boolean collections) {

@@ -102,7 +102,7 @@ A run that timed out prints the same seed, since no round's seed is printed for 
 already sets `runSeed` does not print it again; when it fails, a line says to put `replaySeed` in its place
 to replay the failed round alone.
 
-Keep `threads`, `invocations` and `controlledSchedule` as they were; the line gives the thread count,
+Keep `threads`, `invocations`, `controlledSchedule` and `scheduleDepth` as they were (a line names a depth that is not 3); the line gives the thread count,
 which tells one `threadCounts` entry's run from another's. Either line says so when a worker
 left the schedule at any time in the run, since the replay may then interleave differently. Without
 `controlledSchedule` a run that completed prints nothing; `runner.config` at DEBUG logs `runSeed=` for

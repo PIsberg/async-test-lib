@@ -165,7 +165,7 @@ public final class UsefulnessComparison {
      */
     record SeedLine(long seed, int escapes) {
         private static final Pattern LINE = Pattern.compile("\\[AsyncTest] Failure with replaySeed=(-?\\d+)L \\S+ (.*)");
-        private static final Pattern ESCAPED = Pattern.compile("under controlledSchedule = true, but (\\d+) time\\(s\\) a worker");
+        private static final Pattern ESCAPED = Pattern.compile("under (?:scheduleDepth = \\d+, )?controlledSchedule = true, but (\\d+) time\\(s\\) a worker");
         private static final String EXACT = "controlledSchedule = true) to replay this interleaving";
 
         /**
@@ -191,13 +191,14 @@ public final class UsefulnessComparison {
      */
     record RunSeedLine(long seed, long escapes) {
         private static final Pattern LINE = Pattern.compile("\\[AsyncTest] .* drawn from runSeed=(-?\\d+)L\\. (.*)");
-        private static final String CONTROLLED = "paste into @AsyncTest(runSeed=..., controlledSchedule = true)";
+        private static final Pattern CONTROLLED = Pattern.compile(
+                "paste into @AsyncTest\\(runSeed=\\.\\.\\., (?:scheduleDepth = \\d+, )?controlledSchedule = true\\)");
         private static final Pattern ESCAPED = Pattern.compile("Over the run, (\\d+) time\\(s\\) a worker");
 
         /** {@return the line's run seed and escapes, or {@code null} for any other line and for a run without a controlled schedule} */
         static RunSeedLine parse(String line) {
             Matcher m = LINE.matcher(line.strip());
-            if (!m.matches() || !m.group(2).contains(CONTROLLED)) {
+            if (!m.matches() || !CONTROLLED.matcher(m.group(2)).find()) {
                 return null;
             }
             Matcher escaped = ESCAPED.matcher(m.group(2));

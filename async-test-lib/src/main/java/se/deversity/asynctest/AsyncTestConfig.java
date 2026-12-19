@@ -5,6 +5,7 @@ import org.apiguardian.api.API.Status;
 import org.jspecify.annotations.Nullable;
 
 import se.deversity.asynctest.diagnostics.TrustTier;
+import se.deversity.asynctest.telemetry.ControlledSchedule;
 import se.deversity.vibetags.annotations.AIContext;
 import se.deversity.vibetags.annotations.AICore;
 import se.deversity.vibetags.annotations.AIFeatureFlag;
@@ -68,6 +69,12 @@ public final class AsyncTestConfig {
      * @since 1.13.2
      */
     public final boolean controlledSchedule;
+
+    /**
+     * Resolved value of {@link AsyncTest#scheduleDepth()}: PCT's bug depth under a controlled schedule.
+     * @since 1.17.0
+     */
+    public final int scheduleDepth;
 
     /**
      * Resolved value of {@link AsyncTest#perturb()}: whether each round's workers pause at a few of
@@ -511,6 +518,7 @@ public final class AsyncTestConfig {
         replaySeed                     = b.replaySeed;
         runSeed                        = b.runSeed;
         controlledSchedule             = b.controlledSchedule;
+        scheduleDepth                  = b.scheduleDepth;
         perturb                        = b.perturb;
         injectInterrupts               = b.injectInterrupts;
         failOn                         = b.failOn;
@@ -823,6 +831,7 @@ public final class AsyncTestConfig {
             .replaySeed(ann.replaySeed())
             .runSeed(ann.runSeed())
             .controlledSchedule(ann.controlledSchedule())
+            .scheduleDepth(ann.scheduleDepth())
             .perturb(ann.perturb())
             .injectInterrupts(ann.injectInterrupts())
             .failOn(ann.failOn())
@@ -849,6 +858,9 @@ public final class AsyncTestConfig {
     }
 
     public static final class Builder {
+        /** The deepest schedule a test may ask for; a bound so that a mistyped depth is refused. */
+        static final int MAX_SCHEDULE_DEPTH = 32;
+
         private int threads                        = 10;
         private int invocations                    = 100;
         private boolean useVirtualThreads          = true;
@@ -858,6 +870,7 @@ public final class AsyncTestConfig {
         private long    replaySeed                 = 0L;
         private long    runSeed                    = 0L;
         private boolean controlledSchedule         = false;
+        private int     scheduleDepth              = ControlledSchedule.DEPTH;
         private boolean perturb                    = false;
         private boolean injectInterrupts           = false;
         private FailOn  failOn                     = FailOn.NONE;
@@ -955,6 +968,14 @@ public final class AsyncTestConfig {
          * @since 1.13.2
          */
         public Builder controlledSchedule(boolean v)         { controlledSchedule = v; return this; }
+
+        /**
+         * Sets {@link AsyncTestConfig#scheduleDepth}.
+         * @param v the depth, 1 to 32; anything but 3 needs {@link #controlledSchedule}
+         * @return this builder
+         * @since 1.17.0
+         */
+        public Builder scheduleDepth(int v)                  { scheduleDepth = v; return this; }
 
         /**
          * Sets {@link AsyncTestConfig#perturb}.
@@ -2111,6 +2132,14 @@ public final class AsyncTestConfig {
                 // One draws each round its own seed, the other puts every round on one.
                 throw new IllegalArgumentException("runSeed and replaySeed cannot both be set: runSeed repeats a"
                         + " whole run, replaySeed puts every round on one round's seed");
+            }
+            if (scheduleDepth < 1 || scheduleDepth > MAX_SCHEDULE_DEPTH) {
+                throw new IllegalArgumentException("scheduleDepth must be 1 to " + MAX_SCHEDULE_DEPTH + ", was "
+                        + scheduleDepth);
+            }
+            if (scheduleDepth != ControlledSchedule.DEPTH && !controlledSchedule) {
+                throw new IllegalArgumentException("scheduleDepth = " + scheduleDepth + " changes nothing without"
+                        + " controlledSchedule = true: the operating system schedules the workers");
             }
             if (injectInterrupts && (controlledSchedule || perturb)) {
                 // Both park workers in the runner's own code; an injected interrupt would land there.

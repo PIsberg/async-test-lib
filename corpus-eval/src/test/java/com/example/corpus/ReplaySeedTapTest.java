@@ -131,6 +131,23 @@ class ReplaySeedTapTest {
                 "a run without a controlled schedule has no interleaving to replay");
     }
 
+    /** A depth other than the default is named in every line (#2111), and the lines say the same otherwise. */
+    @Test
+    void theTapReadsTheLinesOfADeeperSchedule() {
+        UsefulnessComparison.SeedLine exact = UsefulnessComparison.SeedLine.parse(
+                "[AsyncTest] Failure with replaySeed=-42L — paste into @AsyncTest(replaySeed=..., scheduleDepth = 4, controlledSchedule = true) to replay this interleaving.");
+        assertNotNull(exact);
+        assertEquals(0, exact.escapes());
+        UsefulnessComparison.SeedLine escaped = UsefulnessComparison.SeedLine.parse(
+                "[AsyncTest] Failure with replaySeed=7L — under scheduleDepth = 4, controlledSchedule = true, but 3 time(s) a worker stopped without reaching a scheduling point (blocked, slept or waited) and left the schedule, so a replay may interleave differently.");
+        assertNotNull(escaped);
+        assertEquals(3, escaped.escapes());
+        UsefulnessComparison.RunSeedLine run = UsefulnessComparison.RunSeedLine.parse(
+                "[AsyncTest] Every round of 4 thread(s) completed under controlledSchedule, on seeds drawn from runSeed=-9L. If a check after the run fails, paste into @AsyncTest(runSeed=..., scheduleDepth = 4, controlledSchedule = true) to replay the run.");
+        assertNotNull(run);
+        assertEquals(-9L, run.seed());
+    }
+
     @Test
     void theTapReadsBothShapesOfTheLineAndNothingElse() {
         UsefulnessComparison.SeedLine exact = UsefulnessComparison.SeedLine.parse(

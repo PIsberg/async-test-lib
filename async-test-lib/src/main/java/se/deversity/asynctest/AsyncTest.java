@@ -209,7 +209,7 @@ public @interface AsyncTest {
      * round after the first fails, and once the rounds have all completed under
      * {@link #controlledSchedule()}. Set here, it draws the same round seeds in the same order: the
      * body's random choices and, under a controlled schedule no worker escaped, the interleaving of
-     * every round. Keep {@code threads} and {@code invocations} as they were. {@code runner.config}
+     * every round. Keep {@code threads}, {@code invocations} and {@link #scheduleDepth()} as they were. {@code runner.config}
      * logs it at DEBUG for every run. Cannot be combined with {@link #replaySeed()}.
      *
      * @since 1.17.0
@@ -256,6 +256,26 @@ public @interface AsyncTest {
      * @return {@code true} to let the replay seed decide the interleaving
      */
     boolean controlledSchedule() default false;
+
+    /**
+     * How many switches of its own a {@link #controlledSchedule() controlled schedule} can make per
+     * round: PCT's bug depth, with {@code scheduleDepth - 1} random points at which the running worker
+     * drops below the others (#2111).
+     *
+     * <p>The default of 3 makes two drops. They never switch one worker out twice while its peer still
+     * has work left, so a window that needs that, in code with no lock the schedule tracks, no started
+     * thread and no rendezvous, is out of its reach; 4 reaches it. A higher depth is not better in
+     * general: the more points a round draws, the less likely all of them fall where a given bug needs
+     * them, so raise it for a defect free-running threads find and the schedule does not.
+     *
+     * <p>A {@link #replaySeed() seed} replays an interleaving only at the depth it was drawn at; the
+     * line a failing run prints names the depth when it is not 3.
+     *
+     * @since 1.17.0
+     *
+     * @return the depth, 1 to 32; anything but 3 needs {@code controlledSchedule = true}
+     */
+    int scheduleDepth() default 3;
 
     /**
      * Pauses a worker inside a race window while the others run on, so a check and its act a few
@@ -308,7 +328,9 @@ public @interface AsyncTest {
      * {@code InterruptedException}, or by returning with the flag still set; the runner clears the
      * flag before the next round. A body that throws after the interrupt ends before any later
      * rendezvous, which then breaks for its peers. A run in which no worker was interrupted fails,
-     * because it checked nothing. At DEBUG, {@code runner.config} says {@code interrupts=injected}
+     * because it checked nothing. What the runner cannot judge, a partial result returned with the flag
+     * kept or an exception that does not mention the interrupt, the body can: it asks
+     * {@link AsyncTestContext#interruptInjected()} (#2078). At DEBUG, {@code runner.config} says {@code interrupts=injected}
      * and each round logs {@code runner.interrupt} with the worker drawn, whether the interrupt was
      * sent and the wait it reached (#2079).
      *

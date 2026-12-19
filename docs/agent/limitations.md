@@ -29,14 +29,13 @@ Part of the [Agent Instrumentation Guide](../AGENT.md).
   `fields=true;collections=true` (async-findings reports 109, 129 and 144). A run that
   finds nothing with the default agent says so on stderr, once per JVM, and names the two options
   it ran without (#2045).
-- **Without `collections=true`, the agent does not see `java.util.concurrent` locks.** The lock
-  calls (`ReentrantLock.lock()` and the like) are woven by the same option as the collection calls.
-  With `fields=true` alone, or with the default options, a field written only while such a lock is
-  held still looks unguarded, so `AtomicityValidator` can report it as "written by N threads with
-  no lock". Since #1866 such a finding ends with a note that says the agent ran without
-  `collections=true` and did not see these locks. `synchronized` methods, and a
-  `synchronized` block on the object that owns the field, are seen in every mode. Attach with
-  `collections=true` to have lock calls checked.
+- **Without `fields=true`, `arrays=true` or `collections=true`, the agent does not see `java.util.concurrent`
+  locks.** The lock calls (`ReentrantLock.lock()` and the like) are woven with any of them; before
+  1.17.0 only with `collections=true` (#1869). With none, a field written through a setter
+  only while such a lock is held still looks unguarded, so `AtomicityValidator` can report it as
+  "written by N threads with no lock". Since #1866 such a finding ends with a note that says the agent
+  did not see these locks. `synchronized` methods, and a `synchronized` block on the object that owns
+  the field, are seen in every mode. Attach with either option to have lock calls checked.
 - **The agent changes timing, and can hide a race your test's own checks would catch.** Every woven
   field access runs a little extra code. That shifts when threads reach the risky lines, so a race
   that a test's own assertions catch without the agent can stop showing up with it. No detector

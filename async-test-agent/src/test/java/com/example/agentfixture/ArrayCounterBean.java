@@ -1,5 +1,7 @@
 package com.example.agentfixture;
 
+import java.util.concurrent.locks.ReentrantLock;
+
 /**
  * Counters and buffers kept in plain arrays, the shapes #1250 found silent: a lost update on an
  * array element drew nothing while the same update on a field was reported.
@@ -34,6 +36,16 @@ public final class ArrayCounterBean {
     public static void bumpUnderLock(int[] counter, Object lock) {
         synchronized (lock) {
             counter[0]++;
+        }
+    }
+
+    /** The shared slot bumped under one {@code ReentrantLock}: correct. */
+    public static void bumpUnderReentrantLock(int[] counter, ReentrantLock lock) {
+        lock.lock();
+        try {
+            counter[0]++;
+        } finally {
+            lock.unlock();
         }
     }
 

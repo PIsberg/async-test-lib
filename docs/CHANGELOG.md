@@ -20,6 +20,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   schedule during the run, since the replay may then interleave differently. `runner.config` logs
   `runSeed=` at DEBUG. `runSeed` and `replaySeed` cannot both be set. The existing replay line is
   unchanged, except that a failing run which pins `runSeed` adds that `replaySeed` goes in its place.
+- **`@AsyncTest(controlledSchedule = true, scheduleDepth = N)`** (#2111). A controlled round made two
+  random switches of its own, which never take the turn from one worker twice while its peer still has
+  work, so a window that needs that (Dropwizard Metrics #1883) was reached only through switches the
+  schedule did not choose, which do not replay. A depth of 4 makes three. The default stays 3, so every
+  seed printed before means what it did; the lines a run prints name any other depth, and
+  `runner.config` logs `scheduleDepth=` at DEBUG.
+- **`AsyncTestContext.interruptInjected()`** (#2078). `injectInterrupts` fails a body that loses the
+  interrupt. It passed a call that answers one with a partial result and the flag kept, or with an
+  exception that does not mention it, since only the test knows what is right there. The body can now ask
+  whether it was the worker interrupted, and hold that call to its own rule.
 - **A run names a pool it could not ask** (#2211). Before `POOLED_OBJECT_USE_AFTER_RETURN` reports a use the
   agent saw, it asks the pool whether the object is back. When the pool cannot be read the use is not
   reported, and the run now says so once, with the pool's class, in `runner.telemetry.pool-unreadable` at
@@ -27,6 +37,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **With `fields=true` alone, a field guarded by a `ReentrantLock` is no longer reported** (#1869). The agent
+  wove `java.util.concurrent` lock calls only with `collections=true`, so `AtomicityValidator` said that
+  correct code wrote the field with no lock, and could only add that it might have missed one. Lock calls are
+  now woven with either option, and with `arrays=true`, where an array element had the same problem. A
+  `LockLeakDetector` or lock-order finding that needed `collections=true` can therefore appear without it too.
+- **A controlled schedule no longer stalls `synchronized` code that waits when the agent runs with
+  `fields=true` or `arrays=true` and without `collections=true`** (#2218). Those modes wove monitor entries but
+  not `Object.wait`, so the schedule kept the waiter's monitor from the thread that was to notify it, and
+  correct code timed out while any other worker could run.
+- **An injected interrupt that reached a woven wait names the body's line again** (#2218 review). The failure
+  and `runner.interrupt site=` named the agent's hook instead.
+- **A thread's own recorded store replaces its read in `ABAProblemDetector`** (#1622). Recorded by hand, a thread
+  that read A, later stored A itself and then compared against it was judged by the old read, and reported when
+  another thread had toggled the value before that store. Only what others did after the store counts now. A
+  store recorded late, whose old value is not what the change before it left, replaces nothing.
 - **A pool subclass that lends by itself no longer hides races behind a call typed by the pool class**
   (#2209). A `borrowObject()` on a `GenericObjectPool`-typed field ordered the two borrowers whatever
   the object behind the field did, so an override that hands out one object with no lock was never

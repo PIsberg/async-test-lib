@@ -47,8 +47,9 @@ findings add up to 93 because #1915 counts under both `INVARIANT` and `SPEC`. Re
   other two are lost interrupts, Solr's commit
   (#1996) and Dubbo's `ActiveLimitFilter` (#2012), that #2081 moved from a hand-built interrupter
   to `injectInterrupts(true)` (#2041). Neo4j's (#1990) stays `INVARIANT`: its `beginTx()` throws
-  with the flag cleared, and `injectInterrupts` counts any exception as the interrupt passed on
-  (#2078).
+  with the flag cleared, and `injectInterrupts` counts any exception as the interrupt passed on.
+  Since 1.17.0 a body can judge such a call itself with `AsyncTestContext.interruptInjected()`
+  (#2078); the pinned test has not been moved.
 - **The author's own assertion catches 63 findings,** and the library throwing catches 4 more. That is
   the product too: the run puts the threads in the window, and the check is a line of the test. It
   is not a detector finding, and the README says so.
