@@ -575,32 +575,9 @@ final class FieldAccessWeaver {
             return overwriting;
         }
 
-        /**
-         * {@return whether {@code type} or a superclass outside the JDK has a field of a
-         * {@code java.util.concurrent.locks} type (#1723)} A superclass that cannot be read ends
-         * the search, which only loses an edge.
-         */
-        private static boolean declaresALock(TypeDescription type) {
-            try {
-                for (TypeDefinition current = type;
-                        current != null && !current.asErasure().getName().startsWith("java.");
-                        current = current.getSuperClass()) {
-                    for (FieldDescription.InDefinedShape field : current.asErasure().getDeclaredFields()) {
-                        if (field.getDescriptor().startsWith("Ljava/util/concurrent/locks/")) {
-                            return true;
-                        }
-                    }
-                }
-            } catch (RuntimeException e) { // NOPMD - an unresolvable type is not a weaving failure
-                return false;
-            }
-            return false;
-        }
-
         private ClassVisitor weaving(TypeDescription instrumentedType, ClassVisitor classVisitor,
                                      TypePool typePool, Map<String, List<Boolean>> storeVerdicts,
                                      Set<String> overwriteThis) {
-            boolean classHasLock = weaveFieldInstructions && declaresALock(instrumentedType);
             return new ClassVisitor(Opcodes.ASM9, classVisitor) {
 
                 /* The class being woven, and whether its version supports {@code ldc} of a class. */
@@ -645,7 +622,7 @@ final class FieldAccessWeaver {
                     return new FieldAccessMethodVisitor(delegate,
                             weaveFieldInstructions && !typeInitializer, typePool,
                             "<init>".equals(name), monitorLoadsFromThis, staticMethod,
-                            internalName, classConstantsUsable, verdicts, classHasLock);
+                            internalName, classConstantsUsable, verdicts);
                 }
             };
         }
@@ -871,32 +848,13 @@ final class FieldAccessWeaver {
         private final String classInternalName;
         private final boolean classConstantsUsable;
 
-        /**
-         * Whether a {@code MONITORENTER} has been visited in this method, so a reference array
-         * element store or load from here on may be made under a monitor and gets the
-         * guarded-element calls (#1596). A plain reference field load gets the guarded-load call
-         * everywhere (#1754).
-         * Instruction order, not control flow: a load a loop branches back to from inside a block
-         * is missed, which loses an edge and never adds one.
-         */
-        private boolean monitorEnteredInThisMethod;
-
-        /**
-         * Whether a lock may be held here that no monitor instruction shows (#1723): the class has
-         * a {@code java.util.concurrent.locks} field, so its helpers may run under it, or this
-         * method has called {@code lock}, {@code lockInterruptibly} or {@code tryLock}. Only says
-         * where to place the guarded calls; they order nothing unless a lock is really held.
-         */
-        private boolean lockMayBeHeld;
-
         FieldAccessMethodVisitor(MethodVisitor delegate, boolean weaveFieldInstructions,
                                  TypePool typePool, boolean constructor,
                                  boolean methodSynchronized, boolean methodStatic,
                                  String classInternalName, boolean classConstantsUsable,
-                                 List<Boolean> storeVerdicts, boolean classHasLock) {
+                                 List<Boolean> storeVerdicts) {
             super(Opcodes.ASM9, delegate);
             this.storeVerdicts = storeVerdicts;
-            this.lockMayBeHeld = classHasLock;
             this.weaveFieldInstructions = weaveFieldInstructions;
             this.typePool = typePool;
             this.thisIsUninitialised = constructor;
@@ -1105,18 +1063,15 @@ final class FieldAccessWeaver {
                 MonitorFieldWeaver.enteringFieldMonitor(mv, monitorOwnerLocal, monitorFieldKey);
             }
             monitorFieldStep = opcode == Opcodes.DUP && monitorFieldStep == 2 ? 3 : 0;
-            if (opcode == Opcodes.MONITORENTER) {
-                monitorEnteredInThisMethod = true;
-            }
             if (opcode == Opcodes.MONITORENTER || opcode == Opcodes.MONITOREXIT) {
                 String hook = opcode == Opcodes.MONITORENTER ? "monitorEntered" : "monitorExited";
                 super.visitInsn(Opcodes.DUP);
                 super.visitMethodInsn(Opcodes.INVOKESTATIC, REGISTRY, hook,
                         "(Ljava/lang/Object;)V", false);
             }
-            boolean guardedElement = weaveFieldInstructions && mayBeGuarded();
-            if (opcode == Opcodes.AASTORE && guardedElement) {
-                // The release half of a hand-off through an array slot under a monitor (#1596):
+            if (opcode == Opcodes.AASTORE && weaveFieldInstructions) {
+                // The release half of a hand-off through an array slot under a lock (#1596), woven
+                // everywhere since a helper may run under its caller's lock (#1815):
                 // array, index, value -> array, index, array, value, which the hook consumes and
                 // gives the value back, so the store finds what it would have.
                 super.visitInsn(Opcodes.DUP_X2);   // a, i, v -> v, a, i, v
@@ -1126,7 +1081,7 @@ final class FieldAccessWeaver {
                 super.visitInsn(Opcodes.SWAP);     //         -> a, i, a, v
                 super.visitMethodInsn(Opcodes.INVOKESTATIC, REGISTRY, "guardedElementStore",
                         "(Ljava/lang/Object;Ljava/lang/Object;)Ljava/lang/Object;", false);
-            } else if (opcode == Opcodes.AALOAD && guardedElement) {
+            } else if (opcode == Opcodes.AALOAD && weaveFieldInstructions) {
                 // The acquire half: array, index -> array, value, with a copy of the array under
                 // the load for the call after it, which leaves the value as the load left it.
                 super.visitInsn(Opcodes.SWAP);     // a, i -> i, a
@@ -1246,11 +1201,6 @@ final class FieldAccessWeaver {
             super.visitLdcInsn(value);
         }
 
-        /** {@return whether a lock may be held here, so an array element may hand an object over} */
-        private boolean mayBeGuarded() {
-            return methodSynchronized || monitorEnteredInThisMethod || lockMayBeHeld;
-        }
-
         @Override
         public void visitMethodInsn(int opcode, String owner, String name, String descriptor,
                                     boolean isInterface) {
@@ -1262,9 +1212,6 @@ final class FieldAccessWeaver {
             }
             monitorFieldStep = 0;
             noteConstant(null);
-            if ("lock".equals(name) || "lockInterruptibly".equals(name) || "tryLock".equals(name)) {
-                lockMayBeHeld = true;
-            }
             String boundField = noteAtomicBinding(name);
             String atomicOwner = weaveFieldInstructions
                     ? atomicIntegerOwner(opcode, owner, name, descriptor) : owner;

@@ -1,5 +1,6 @@
 package se.deversity.asynctest.agent;
 
+import com.example.agentfixture.MonitorGuardedHelperArrayBean;
 import com.example.agentfixture.PooledScratchFinder;
 import net.bytebuddy.agent.ByteBuddyAgent;
 import org.junit.jupiter.api.AfterEach;
@@ -90,6 +91,28 @@ class GuardedArrayHandOffWeavingTest {
         assertTrue(findings.stream().anyMatch(f -> f.contains("Scratch.uses")),
                 "an element load under no lock is the racy read of the slot itself and orders "
                         + "nothing. Findings were: " + findings);
+    }
+
+    @Test
+    @DisplayName("an array read and written in a helper class under its caller's monitor hands over too (#1815)")
+    void aHelperUnderItsCallersMonitorHandsOver() throws InterruptedException {
+        MonitorGuardedHelperArrayBean pool = new MonitorGuardedHelperArrayBean();
+        int[] uses = new int[1];
+        List<String> findings = findings(pool::use, () -> uses[0] = pool.use());
+        assertEquals(2, uses[0], "the second owner got the pooled item, or nothing was measured");
+        assertFalse(findings.stream().anyMatch(f -> f.contains("Item.uses")),
+                "nothing in the helper shows a lock, but its caller holds one. Findings were: " + findings);
+    }
+
+    @Test
+    @DisplayName("the same helper called under no monitor keeps its finding (#1815)")
+    void aHelperUnderNoMonitorOrdersNothing() throws InterruptedException {
+        MonitorGuardedHelperArrayBean pool = new MonitorGuardedHelperArrayBean();
+        int[] uses = new int[1];
+        List<String> findings = findings(pool::use, () -> uses[0] = pool.useWithoutTheMonitor());
+        assertEquals(2, uses[0], "the reader found the pooled item, or nothing was measured");
+        assertTrue(findings.stream().anyMatch(f -> f.contains("Item.uses")),
+                "the load is made under no lock and orders nothing. Findings were: " + findings);
     }
 
     /** Runs the writer to completion, then the reader, on two workers the model does not order. */

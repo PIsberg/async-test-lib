@@ -682,8 +682,7 @@ public final class TelemetryRegistry {
 
     /**
      * The release half of a guarded hand-off through an array element, called by woven code just
-     * before a reference {@code AASTORE} made where a lock may be held, a monitor or a
-     * {@code java.util.concurrent} lock (#1723, #1596): what the calling thread did so
+     * before every reference {@code AASTORE} (#1596, #1815): what the calling thread did so
      * far is published to an element load of the same array, under a lock it holds now, that
      * returns this very object. An object pool kept in an array (EventBus's
      * {@code FIND_STATE_POOL}, Velocity's {@code SimplePool}) hands its objects over this way, the
@@ -701,8 +700,7 @@ public final class TelemetryRegistry {
 
     /**
      * The acquire half of {@link #guardedElementStore}, called by woven code right after a
-     * reference {@code AALOAD} made where a lock may be held, as for the store, with the array and the reference the
-     * load returned (#1596). A load under no lock returns at once and allocates nothing.
+     * reference {@code AALOAD}, with the array and the reference the load returned (#1596). A load under no lock returns at once and allocates nothing.
      *
      * @param array the array loaded from
      * @param value the reference the load returned

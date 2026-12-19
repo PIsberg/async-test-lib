@@ -47,6 +47,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   call did, so a lazy view (a Guava `transform`, say) built its elements twice, ran its function twice,
   and stored objects the hook had never seen. The source is now read once, and what was read is what goes
   in, unless the receiver has an `addAll` or `putAll` of its own (#2225).
+- **An array pool whose helper runs under its caller's lock no longer reads as raced** (#1815). With
+  `fields=true`, an element hand-off was only seen in a method or class that showed a lock itself. Every
+  reference element store and load is now woven, as every field load is. It costs about 1 ns per access.
 - **Opening a `Semaphore` for good at the end of a busy run is not an over-release** (#1776). A closing
   `release(1110)` was reported once the run had taken 12 permits, since it was less than 100 times that.
   10 times is now enough for the run's only release of 500 or more extra permits, when nobody takes a
