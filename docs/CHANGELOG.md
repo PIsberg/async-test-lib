@@ -43,6 +43,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   were not woven, so an object published through one was reported as racing its reader. A won release
   swap now publishes what it stored, and `compareAndExchangeAcquire` and `weakCompareAndSetAcquire`
   acquire what they read. The side a swap does not name still orders nothing and keeps its finding.
+- **A correct object is not reported because its identity hash equals another's** (#2127).
+  `AtomicityValidator` leaves out what a thread does to an object it is still building, and kept that state
+  by identity hash. Two live objects can have the same hash, so one built after the other was shared was
+  never seen as under construction, and its builder's write was reported. Each now has its own state.
 - **With the agent on, an `addAll` or `putAll` reads its source once.** The hook read the source before the
   call did, so a lazy view (a Guava `transform`, say) built its elements twice, ran its function twice,
   and stored objects the hook had never seen. The source is now read once, and what was read is what goes
