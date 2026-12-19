@@ -279,39 +279,47 @@ public class CompletableFutureCompletionLeakDetector {
      * {@return whether a future is pending and something depends on it} The future counts the threads
      * waiting in it and the steps chained to it.
      *
-     * @param held what each collection holds, filled as the futures of one count ask, so a queue of
-     *             thousands of futures is walked once
+     * @param contents what each collection holds, for one count
      */
-    private static boolean isLeak(IdentityKey key, FutureState state, Map<Collection<?>, Set<Object>> held) {
+    private static boolean isLeak(IdentityKey key, FutureState state, Contents contents) {
         CompletableFuture<?> future = (CompletableFuture<?>) key.referent();
         if (state.completed || future.isDone()) {
             return false;
         }
         StoredAt storedAt = state.storedAt;
         return state.wanted || state.returned || future.getNumberOfDependents() > 0
-                || (storedAt != null && storedAt.stillHolds(future)) || stillIn(state.addedTo, future, held);
+                || (storedAt != null && storedAt.stillHolds(future)) || contents.hold(state.addedTo, future);
     }
 
-    /** {@return whether the collection behind {@code addedTo} still holds {@code future} itself} */
-    private static boolean stillIn(@Nullable WeakReference<Collection<?>> addedTo, CompletableFuture<?> future,
-                                   Map<Collection<?>, Set<Object>> held) {
-        Collection<?> collection = addedTo == null ? null : addedTo.get();
-        return collection != null
-                && held.computeIfAbsent(collection, CompletableFutureCompletionLeakDetector::elementsOf)
-                        .contains(future);
-    }
+    /**
+     * What the collections hold at the end of the run, by identity, read as the futures of one count ask,
+     * so a queue of thousands of futures is walked once and not once for each (#1854).
+     */
+    private static final class Contents {
 
-    /** {@return the objects {@code collection} holds, by identity, or none when it cannot be walked} */
-    private static Set<Object> elementsOf(Collection<?> collection) {
-        Set<Object> elements = Collections.newSetFromMap(new IdentityHashMap<>());
-        try {
-            for (Object element : collection) {
-                elements.add(element);
-            }
-        } catch (RuntimeException e) { // NOPMD AvoidCatchingGenericException - a thread the run left behind still changes it
-            return Set.of();
+        // Declared as IdentityHashMap so no reader takes it for an equals map (Error Prone IdentityHashMapUsage).
+        @SuppressWarnings("PMD.LooseCoupling")
+        private final IdentityHashMap<Collection<?>, Set<Object>> read = new IdentityHashMap<>();
+
+        /** {@return whether the collection behind {@code addedTo} still holds {@code element} itself} */
+        boolean hold(@Nullable WeakReference<Collection<?>> addedTo, Object element) {
+            Collection<?> collection = addedTo == null ? null : addedTo.get();
+            return collection != null
+                    && read.computeIfAbsent(collection, Contents::elementsOf).contains(element);
         }
-        return elements;
+
+        /** {@return the objects {@code collection} holds, or none when it cannot be walked} */
+        private static Set<Object> elementsOf(Collection<?> collection) {
+            Set<Object> elements = Collections.newSetFromMap(new IdentityHashMap<>());
+            try {
+                for (Object element : collection) {
+                    elements.add(element);
+                }
+            } catch (RuntimeException e) { // NOPMD AvoidCatchingGenericException - a thread the run left behind still changes it
+                elements.clear();
+            }
+            return elements;
+        }
     }
 
     /**
@@ -358,10 +366,10 @@ public class CompletableFutureCompletionLeakDetector {
         }
 
         List<LeakedFuture> leaked = new ArrayList<>();
-        Map<Collection<?>, Set<Object>> held = new IdentityHashMap<>();
+        Contents contents = new Contents();
         for (Map.Entry<IdentityKey, FutureState> tracked : futures.entrySet()) {
             FutureState state = tracked.getValue();
-            if (isLeak(tracked.getKey(), state, held)) {
+            if (isLeak(tracked.getKey(), state, contents)) {
                 long ageMillis = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - state.createdTimeNanos);
                 leaked.add(new LeakedFuture(
                     state.name,
@@ -393,9 +401,9 @@ public class CompletableFutureCompletionLeakDetector {
      */
     public int getLeakCount() {
         int leaks = 0;
-        Map<Collection<?>, Set<Object>> held = new IdentityHashMap<>();
+        Contents contents = new Contents();
         for (Map.Entry<IdentityKey, FutureState> tracked : futures.entrySet()) {
-            if (isLeak(tracked.getKey(), tracked.getValue(), held)) {
+            if (isLeak(tracked.getKey(), tracked.getValue(), contents)) {
                 leaks++;
             }
         }
