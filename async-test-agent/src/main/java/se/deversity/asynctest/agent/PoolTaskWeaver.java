@@ -140,8 +140,8 @@ final class PoolTaskWeaver implements AsmVisitorWrapper {
      * {@return whether an {@code INVOKEDYNAMIC} makes a rejection handler whose body is a method
      * {@link #handlerBody} rewrites in {@code type} itself, and that no subclass can override}
      */
-    private static boolean makesAHandlerOf(TypeDescription type, String name, String descriptor,
-                                           Handle bootstrap, Object... arguments) {
+    static boolean makesAHandlerOf(TypeDescription type, String name, String descriptor,
+                                   Handle bootstrap, Object... arguments) {
         if (!"rejectedExecution".equals(name)
                 || !"java/lang/invoke/LambdaMetafactory".equals(bootstrap.getOwner())
                 || !HANDLER.equals(Type.getReturnType(descriptor).getInternalName())

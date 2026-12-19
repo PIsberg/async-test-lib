@@ -295,6 +295,70 @@ class PendingFutureAgentFeedTest {
     }
 
     @Test
+    void anUnreadableSourceFailsTheAddAllWhileFuturesAreWatched() throws Throwable {
+        // A JDK view, so the hook reads it for its futures, over a source that cannot be read.
+        Collection<Object> view = Collections.unmodifiableCollection(new java.util.AbstractCollection<>() {
+            @Override
+            public java.util.Iterator<Object> iterator() {
+                throw new IllegalStateException("closed");
+            }
+
+            @Override
+            public int size() {
+                return 1;
+            }
+        });
+        List<Violation> found = findingsWhen(future -> assertEquals("closed",
+                org.junit.jupiter.api.Assertions.assertThrows(IllegalStateException.class,
+                        () -> AgentCollectionHooks.collectionAddAll(new ArrayList<>(), view)).getMessage()));
+        assertTrue(found.isEmpty(), "nothing went in: " + found);
+    }
+
+    /** A list of the program's own, which keeps what it was handed. */
+    private static final class AskingList extends ArrayList<Object> {
+        private static final long serialVersionUID = 1L;
+        private transient Collection<?> given;
+
+        @Override
+        public boolean addAll(Collection<?> elements) {
+            given = elements;
+            return super.addAll(elements);
+        }
+    }
+
+    /** A map of the program's own, which keeps what it was handed. */
+    private static final class AskingMap extends ConcurrentHashMap<Object, Object> {
+        private static final long serialVersionUID = 1L;
+        private transient Map<?, ?> given;
+
+        @Override
+        public void putAll(Map<?, ?> entries) {
+            given = entries;
+            super.putAll(entries);
+        }
+    }
+
+    @Test
+    void aReceiverOutsideTheJdkIsHandedTheCallersOwnSource() throws Throwable {
+        LazySource source = new LazySource();
+        Map<Object, Object> entries = new java.util.AbstractMap<>() {
+            @Override
+            public java.util.Set<Map.Entry<Object, Object>> entrySet() {
+                return java.util.Set.of(Map.entry("key", "value"));
+            }
+        };
+        findingsWhen(future -> {
+            AskingList list = new AskingList();
+            AgentCollectionHooks.collectionAddAll(list, source);
+            org.junit.jupiter.api.Assertions.assertSame(source, list.given, "it may ask what the source is");
+            AskingMap map = new AskingMap();
+            AgentCollectionHooks.mapPutAll(map, entries);
+            org.junit.jupiter.api.Assertions.assertSame(entries, map.given, "and so may a map");
+            assertEquals(Map.of("key", "value"), map);
+        });
+    }
+
+    @Test
     void aPendingFutureFromASourceOutsideTheJdkIsReported() throws Throwable {
         Collection<Object> waiters = Collections.synchronizedList(new ArrayList<>());
         assertCounts(6, findingsWhen(future -> AgentCollectionHooks.collectionAddAll(waiters,
