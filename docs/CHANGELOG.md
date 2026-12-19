@@ -30,6 +30,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   interrupt. It passed a call that answers one with a partial result and the flag kept, or with an
   exception that does not mention it, since only the test knows what is right there. The body can now ask
   whether it was the worker interrupted, and hold that call to its own rule.
+- **A future returned pending through a generic type is reported** (#1804). The agent checked returns only in
+  methods declared to return a `CompletableFuture`, `CompletionStage` or `Future`, so a `Supplier<T>` lambda
+  or a `<T> T build()`, which compile to a method returning `Object`, was missed. Such a method is now checked
+  when it builds a `CompletableFuture` itself; one that builds none carries no extra call.
 - **A run names a pool it could not ask** (#2211). Before `POOLED_OBJECT_USE_AFTER_RETURN` reports a use the
   agent saw, it asks the pool whether the object is back. When the pool cannot be read the use is not
   reported, and the run now says so once, with the pool's class, in `runner.telemetry.pool-unreadable` at

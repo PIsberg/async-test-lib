@@ -31,7 +31,7 @@ ThreadConstructionWeaver inserts a DUP plus a call after the constructor call of
 
 ## ConstructionWeaver
 
-ConstructionWeaver inserts a call that consumes and returns the order argument before a LinkedHashMap(int, float, boolean) constructor call and a DUP or an ALOAD 0 plus a call after it (#807), a DUP plus a call after a new CompletableFuture() constructor call (#1054), with an LDC of the method's name before the call in a method declared to return a CompletableFuture, CompletionStage or Future, and in such a method a DUP, the same LDC and a call before each ARETURN (#1741), and an ALOAD 0, an LDC of the class name and a call before each RETURN of a constructor and after a this(...) delegation (#791); it leaves alone a class in a named module that cannot read the library.
+ConstructionWeaver inserts a call that consumes and returns the order argument before a LinkedHashMap(int, float, boolean) constructor call and a DUP or an ALOAD 0 plus a call after it (#807), a DUP plus a call after a new CompletableFuture() constructor call (#1054), with an LDC of the method's name before the call in a method declared to return a CompletableFuture, CompletionStage or Future, and in such a method a DUP, the same LDC and a call before each ARETURN (#1741); a method declared to return Object gets both from its first new CompletableFuture() on (#1804); and an ALOAD 0, an LDC of the class name and a call before each RETURN of a constructor and after a this(...) delegation (#791); it leaves alone a class in a named module that cannot read the library.
 
 ## InterruptHandlerWeaver
 
