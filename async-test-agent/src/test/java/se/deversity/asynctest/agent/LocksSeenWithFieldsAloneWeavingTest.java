@@ -4,6 +4,7 @@ import com.example.agentfixture.DirectFieldMutationBean;
 import com.example.agentfixture.LockGuardedCounters;
 import com.example.agentfixture.ReadLockWritingBean;
 import com.example.agentfixture.ReadWriteLockBean;
+import com.example.agentfixture.SignalledMonitorWaiterBean;
 import com.example.agentfixture.SignalledWaiterBean;
 import com.example.agentfixture.StampedLockBean;
 import net.bytebuddy.agent.ByteBuddyAgent;
@@ -130,6 +131,26 @@ class LocksSeenWithFieldsAloneWeavingTest {
                     SignalledWaiterBean bean = beans.computeIfAbsent(body / 3, r -> new SignalledWaiterBean());
                     switch (body % 3) {
                         case 0 -> bean.await();
+                        case 1 -> bean.spin();
+                        default -> bean.signal();
+                    }
+                }));
+    }
+
+    /** The monitor twin of the test above: here the woven wait hands the hold back (#2218). */
+    @Test
+    @DisplayName("a controlled schedule hears that Object.wait lets its monitor go")
+    void aWaitersMonitorDoesNotStallAControlledRound() {
+        Map<Integer, SignalledMonitorWaiterBean> beans = new ConcurrentHashMap<>();
+        AtomicInteger bodies = new AtomicInteger();
+        assertDoesNotThrow(() -> AsyncTestRunner.run(
+                AsyncTestConfig.builder().threads(3).invocations(30).controlledSchedule(true).runSeed(1869L)
+                        .preset(Preset.NONE).timeoutMs(20_000).licenseMockMode(true).build(), () -> {
+                    int body = bodies.getAndIncrement();
+                    SignalledMonitorWaiterBean bean =
+                            beans.computeIfAbsent(body / 3, r -> new SignalledMonitorWaiterBean());
+                    switch (body % 3) {
+                        case 0 -> bean.await(body / 3 % 3);
                         case 1 -> bean.spin();
                         default -> bean.signal();
                     }

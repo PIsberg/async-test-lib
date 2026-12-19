@@ -1544,6 +1544,16 @@ final class CollectionAccessWeaver {
             Entry.call(Condition.class, "signalAll", "conditionSignalAll"));
 
     /**
+     * {@code Object.wait} for a controlled schedule alone, woven when {@link #MONITOR_ENTRIES} is not: with
+     * {@code fields=true} or {@code arrays=true} and without {@code collections=true}. Those modes weave
+     * monitor entries, so the schedule must hear that a waiter let its monitor go (#2218).
+     */
+    private static final List<Entry> WAIT_ENTRIES = List.of(
+            Entry.call(Object.class, "wait", "scheduledWait"),
+            Entry.call(Object.class, "wait", "scheduledWait", long.class),
+            Entry.call(Object.class, "wait", "scheduledWait", long.class, int.class));
+
+    /**
      * The static table: calls a detector's input maps onto that are not invoked on a receiver.
      *
      * <p>{@code Thread.sleep} is the reason this path exists. Whether a sleep is a bug depends
@@ -2241,6 +2251,15 @@ final class CollectionAccessWeaver {
      */
     static List<AsmVisitorWrapper> monitorSubstitutions(Class<?> monitorHooks) {
         return List.of(new SubstitutionWrapper(targets(MONITOR_ENTRIES, monitorHooks)));
+    }
+
+    /**
+     * {@return the waits a controlled schedule needs when the monitor table is not woven}
+     *
+     * @param monitorHooks the class holding the hooks, resolved in the weaving class loader
+     */
+    static List<AsmVisitorWrapper> waitSubstitutions(Class<?> monitorHooks) {
+        return List.of(new SubstitutionWrapper(targets(WAIT_ENTRIES, monitorHooks)));
     }
 
     /**

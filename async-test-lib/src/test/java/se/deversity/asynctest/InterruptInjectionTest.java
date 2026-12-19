@@ -196,6 +196,19 @@ class InterruptInjectionTest {
             "the wait it reached, as the lost-interrupt failure names it: " + first);
     }
 
+    /** The agent turns a body's wait into a call of its hook, which is not where the user wrote it (#2218 review). */
+    @Test
+    void aWaitMadeThroughAnAgentHookIsNamedWhereTheBodyCalledIt() throws Throwable {
+        Object monitor = new Object();
+        List<String> events = runnerEvents(() -> AsyncTestRunner.run(config(), () -> {
+            synchronized (monitor) {
+                AgentMonitorHooks.scheduledWait(monitor, 300);
+            }
+        }));
+        String first = events.stream().filter(m -> m.startsWith("runner.interrupt ")).findFirst().orElseThrow();
+        assertTrue(first.contains("site=\"Object.wait called from InterruptInjectionTest."), first);
+    }
+
     /** A round whose interrupt found no wait says so, with no site (#2079 review). */
     @Test
     void aRoundThatDeliveredNothingNarratesNoSite() throws Throwable {

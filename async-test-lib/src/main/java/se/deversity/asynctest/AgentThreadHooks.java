@@ -126,7 +126,7 @@ public final class AgentThreadHooks {
     /** Whether the agent installed the thread substitutions in this JVM. */
     private static volatile boolean threadWeavingInstalled;
 
-    /** Whether the agent installed the lock substitutions without the rest, for {@code fields=true} alone. */
+    /** Whether the agent installed the lock substitutions without the rest, for {@code fields=true} or {@code arrays=true}. */
     private static volatile boolean lockWeavingInstalled;
 
     private AgentThreadHooks() {
@@ -145,7 +145,7 @@ public final class AgentThreadHooks {
 
     /**
      * Called by the agent once a transformer that weaves lock calls but not the thread substitutions
-     * is installed: {@code fields=true} without {@code collections=true} (#1869).
+     * is installed: {@code fields=true} or {@code arrays=true} without {@code collections=true} (#1869).
      *
      * @since 1.17.0
      */
@@ -170,9 +170,10 @@ public final class AgentThreadHooks {
     /**
      * {@return whether the agent is attached but weaves no lock calls in this JVM}
      *
-     * <p>Lock calls, such as {@code ReentrantLock.lock()}, are woven with {@code collections=true} and
-     * with {@code fields=true} (#1869), so this is the agent running without either. A field access it records then never shows a lock of that kind as
-     * held, and a finding that says "no lock" means only that none was seen (#1866).
+     * <p>Lock calls, such as {@code ReentrantLock.lock()}, are woven with {@code collections=true},
+     * {@code fields=true} or {@code arrays=true} (#1869), so this is the agent running without any of
+     * them. A field access it records then never shows a lock of that kind as held, and a finding that
+     * says "no lock" means only that none was seen (#1866).
      *
      * @since 1.15.1
      */

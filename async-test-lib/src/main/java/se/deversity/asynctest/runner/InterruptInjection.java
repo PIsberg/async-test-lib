@@ -226,19 +226,25 @@ final class InterruptInjection {
     /**
      * {@return where a worker waits, as "the JDK call from the body frame"} or {@code null} when
      * the first frame outside the JDK is the runner's own: a rendezvous, a schedule, an async
-     * body's stage.
+     * body's stage. An agent hook that makes the call for the body is passed over.
      */
     static @Nullable String bodyWait(StackTraceElement[] stack) {
+        String call = null;
         for (int i = 0; i < stack.length; i++) {
             String cls = stack[i].getClassName();
             if (cls.startsWith("java.") || cls.startsWith("jdk.") || cls.startsWith("sun.")) {
+                continue;
+            }
+            if (call == null) {
+                call = i > 0 ? simple(stack[i - 1].getClassName()) + "." + stack[i - 1].getMethodName() : "a call";
+            }
+            if (cls.startsWith("se.deversity.asynctest.Agent") && cls.endsWith("Hooks")) {
                 continue;
             }
             if (cls.startsWith("se.deversity.asynctest.runner.") || cls.startsWith("se.deversity.asynctest.telemetry.")
                     || "se.deversity.asynctest.AsyncTestContext".equals(cls)) {
                 return null;
             }
-            String call = i > 0 ? simple(stack[i - 1].getClassName()) + "." + stack[i - 1].getMethodName() : "a call";
             return call + " called from " + simple(cls) + "." + stack[i].getMethodName()
                     + "(" + stack[i].getFileName() + ":" + stack[i].getLineNumber() + ")";
         }

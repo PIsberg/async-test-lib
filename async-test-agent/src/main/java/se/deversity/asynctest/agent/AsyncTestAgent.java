@@ -442,16 +442,19 @@ public final class AsyncTestAgent {
         // from inside somebody's woven test body.
         List<AsmVisitorWrapper> collectionSubstitutions =
                 options.collections() ? collectionSubstitutions() : List.of();
-        // With field weaving alone the lock calls come along: a field written under a ReentrantLock the
-        // agent did not see reads as written with no lock, a false finding on correct code (#1869).
-        // With collections=true they are in the list above.
-        List<AsmVisitorWrapper> lockSubstitutions = weaveFields && !options.collections()
-                ? CollectionAccessWeaver.lockSubstitutions(lockHooks()) : List.of();
+        // With field or array weaving the lock calls come along: a field or an element written under a
+        // ReentrantLock the agent did not see reads as written with no lock, a false finding on correct
+        // code (#1869). So do the waits, for a controlled schedule: it knows the monitors these modes
+        // weave, and kept one from the thread that was to notify its waiter (#2218).
+        // With collections=true both are in the list above.
+        boolean weaveAccesses = weaveFields || options.arrays();
+        List<AsmVisitorWrapper> lockSubstitutions = weaveAccesses && !options.collections()
+                ? lockAndWaitSubstitutions() : List.of();
         // A lock its owner releases in close(), as Chronicle Map's query context does (#1986). Kept
         // out of the list above because it must be the innermost wrapper: a wrapper visited later
         // sees what an earlier one inserted, and the poll and store analyses of the tables and the
         // field weaver read a value handed to a static call as tested (#1278).
-        AsmVisitorWrapper lockOwnerClose = options.collections() || weaveFields
+        AsmVisitorWrapper lockOwnerClose = options.collections() || weaveAccesses
                 ? LockOwnerCloseWeaver.of(lockHooks()) : null;
         // With field weaving, the one call that runs every coroutine step is woven too, so a field
         // access is known to be a coroutine's and not only its thread's (#1007).
@@ -692,14 +695,27 @@ public final class AsyncTestAgent {
         }
     }
 
-    /** {@return the library's lock hooks, resolved by name as {@link #collectionSubstitutions} resolves its own} */
+    /** {@return the two substitution tables {@code fields=true} and {@code arrays=true} need on their own: lock calls and waits} */
+    private static List<AsmVisitorWrapper> lockAndWaitSubstitutions() {
+        List<AsmVisitorWrapper> both =
+                new java.util.ArrayList<>(CollectionAccessWeaver.lockSubstitutions(lockHooks()));
+        both.addAll(CollectionAccessWeaver.waitSubstitutions(
+                libraryHooks(CollectionAccessWeaver.monitorHooksClassName())));
+        return both;
+    }
+
+    /** {@return the library's lock hooks} */
     private static Class<?> lockHooks() {
+        return libraryHooks(CollectionAccessWeaver.lockHooksClassName());
+    }
+
+    /** {@return the library class {@code name}, resolved as {@link #collectionSubstitutions} resolves its own} */
+    private static Class<?> libraryHooks(String name) {
         try {
-            return Class.forName(CollectionAccessWeaver.lockHooksClassName(), false,
-                    AsyncTestAgent.class.getClassLoader());
+            return Class.forName(name, false, AsyncTestAgent.class.getClassLoader());
         } catch (ClassNotFoundException e) {
             throw new IllegalStateException(
-                    "fields=true and collections=true need " + CollectionAccessWeaver.lockHooksClassName()
+                    "fields=true, arrays=true and collections=true need " + name
                             + " on the classpath; add the async-test-lib dependency, or drop the"
                             + " option", e);
         }

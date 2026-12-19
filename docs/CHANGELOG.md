@@ -40,8 +40,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **With `fields=true` alone, a field guarded by a `ReentrantLock` is no longer reported** (#1869). The agent
   wove `java.util.concurrent` lock calls only with `collections=true`, so `AtomicityValidator` said that
   correct code wrote the field with no lock, and could only add that it might have missed one. Lock calls are
-  now woven with either option. A `LockLeakDetector` or lock-order finding that needed `collections=true`
-  can therefore appear with `fields=true` alone too.
+  now woven with either option, and with `arrays=true`, where an array element had the same problem. A
+  `LockLeakDetector` or lock-order finding that needed `collections=true` can therefore appear without it too.
+- **A controlled schedule no longer stalls `synchronized` code that waits when the agent runs with
+  `fields=true` or `arrays=true` and without `collections=true`** (#2218). Those modes wove monitor entries but
+  not `Object.wait`, so the schedule kept the waiter's monitor from the thread that was to notify it, and
+  correct code timed out while any other worker could run.
+- **An injected interrupt that reached a woven wait names the body's line again** (#2218 review). The failure
+  and `runner.interrupt site=` named the agent's hook instead.
 - **A thread's own recorded store replaces its read in `ABAProblemDetector`** (#1622). Recorded by hand, a thread
   that read A, later stored A itself and then compared against it was judged by the old read, and reported when
   another thread had toggled the value before that store. Only what others did after the store counts now. A
