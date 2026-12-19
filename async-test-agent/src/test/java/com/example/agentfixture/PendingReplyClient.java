@@ -1,5 +1,8 @@
 package com.example.agentfixture;
 
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.List;
 import java.util.Map;
 import java.util.Queue;
 import java.util.concurrent.CompletableFuture;
@@ -17,8 +20,12 @@ import java.util.concurrent.atomic.AtomicLong;
  */
 public final class PendingReplyClient {
 
+    private static final int SLOTS = 64;
+
     private final Map<Long, CompletableFuture<String>> pending = new ConcurrentHashMap<>();
     private final Queue<CompletableFuture<String>> waiters = new ConcurrentLinkedQueue<>();
+    private final List<CompletableFuture<String>> slots =
+            Collections.synchronizedList(new ArrayList<>(Collections.nCopies(SLOTS, null)));
     private final AtomicLong ids = new AtomicLong();
 
     /** Sends a request whose reply is lost: nothing ever completes its future. */
@@ -34,6 +41,23 @@ public final class PendingReplyClient {
     /** Queues for a turn that never comes: the future stays in the queue, pending (#1854). */
     public void queueForever() {
         waiters.add(new CompletableFuture<>());
+    }
+
+    /** Queues two at once for turns that never come (#1854). */
+    public void queueTwoForever() {
+        waiters.addAll(List.of(new CompletableFuture<String>(), new CompletableFuture<String>()));
+    }
+
+    /** Takes a slot of its own whose reply never comes (#1854). */
+    public void holdASlotForever() {
+        slots.set((int) (ids.incrementAndGet() % SLOTS), new CompletableFuture<>());
+    }
+
+    /** Takes a slot and gives it back. */
+    public void holdASlotAndFreeIt() {
+        int slot = (int) (ids.incrementAndGet() % SLOTS);
+        slots.set(slot, new CompletableFuture<>());
+        slots.set(slot, null);
     }
 
     /** Queues for a turn and gets it. */

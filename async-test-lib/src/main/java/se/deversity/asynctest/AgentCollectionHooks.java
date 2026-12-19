@@ -370,9 +370,11 @@ public final class AgentCollectionHooks {
     /**
      * Tells the check-then-act detector about an {@code addAll}, right before it stores (#2102). One
      * mark, for the first element: the detector keeps one add per thread, and every element of the
-     * batch goes in together. The detector reads the source only when it follows the receiver.
+     * batch goes in together. The detector reads the source only when it follows the receiver. Each
+     * future of the batch is told on its own ({@link #addingFutures}), since each can be left pending.
      */
     private static void addingFirstOf(Collection<Object> receiver, @Nullable Collection<?> elements) {
+        addingFutures(receiver, elements);
         NonAtomicConcurrentMapUpdateDetector detector =
                 AsyncTestContext.currentNonAtomicConcurrentMapUpdateDetector();
         if (detector != null) {
@@ -2177,6 +2179,26 @@ public final class AgentCollectionHooks {
     }
 
     /**
+     * Tells the run about every future of an {@code addAll} (#1854), as {@link #addingFuture} does for
+     * one. The source is read once more for it, so only a JDK one is: walking another runs its code, and
+     * a lazy view would build its elements twice.
+     */
+    private static void addingFutures(Collection<Object> receiver, @Nullable Collection<?> elements) {
+        if (elements == null || receiver.getClass().getClassLoader() != null
+                || elements.getClass().getClassLoader() != null
+                || AsyncTestContext.currentCompletableFutureCompletionLeakDetector() == null) {
+            return;
+        }
+        try {
+            for (Object element : elements) {
+                addingFuture(receiver, element);
+            }
+        } catch (RuntimeException ignored) { // NOPMD - recording never fails the caller
+            // addAll reads the same source next and reports what is wrong with it.
+        }
+    }
+
+    /**
      * Tells the run that a future lost a {@code putIfAbsent} and was dropped (#1741), unless the map
      * already held that same future.
      */
@@ -3012,6 +3034,7 @@ public final class AgentCollectionHooks {
     public static @Nullable Object listSet(List<Object> receiver, int index, Object element) {
         ControlledSchedule.point();
         record(receiver, "set", true);
+        addingFuture(receiver, element);
         publishing(receiver, element);
         storingGuarded(receiver, element);
         return receiver.set(index, element);

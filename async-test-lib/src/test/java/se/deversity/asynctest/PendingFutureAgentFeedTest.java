@@ -188,6 +188,68 @@ class PendingFutureAgentFeedTest {
     }
 
     @Test
+    void everyPendingFutureOfABatchIsReported() throws Throwable {
+        Collection<Object> waiters = Collections.synchronizedList(new ArrayList<>());
+        assertCounts(6, findingsWhen(future ->
+                        AgentCollectionHooks.collectionAddAll(waiters, List.of("not a future", future))),
+                "addAll put it in the list behind another element, and its turn never came (#1854)");
+        Queue<Object> queue = new ConcurrentLinkedQueue<>();
+        assertCounts(6, findingsWhen(future -> AgentCollectionHooks.collectionAddAll(queue, List.of(future))),
+                "and in a queue with an addAll of its own (#1854)");
+        BlockingQueue<Object> blocking = new LinkedBlockingQueue<>();
+        assertCounts(6, findingsWhen(future -> AgentCollectionHooks.collectionAddAll(blocking, List.of(future))),
+                "and in one filled an element at a time (#1854)");
+        Collection<Object> published = new java.util.concurrent.CopyOnWriteArrayList<>();
+        assertCounts(6, findingsWhen(future -> AgentCollectionHooks.collectionAddAll(published, List.of(future))),
+                "and in a list that publishes its elements (#1854)");
+    }
+
+    @Test
+    void aPendingFutureSetInAListIsReported() throws Throwable {
+        List<Object> slots = Collections.synchronizedList(new ArrayList<>(Collections.nCopies(6, "free")));
+        java.util.concurrent.atomic.AtomicInteger next = new java.util.concurrent.atomic.AtomicInteger();
+        assertCounts(6, findingsWhen(future -> AgentCollectionHooks.listSet(slots, next.getAndIncrement(), future)),
+                "each slot still holds a future nothing completes (#1854)");
+    }
+
+    @Test
+    void aPendingFutureReplacedInItsSlotIsNotReported() throws Throwable {
+        List<Object> slots = Collections.synchronizedList(new ArrayList<>(Collections.nCopies(6, "free")));
+        java.util.concurrent.atomic.AtomicInteger next = new java.util.concurrent.atomic.AtomicInteger();
+        List<Violation> found = findingsWhen(future -> {
+            int slot = next.getAndIncrement();
+            AgentCollectionHooks.listSet(slots, slot, future);
+            AgentCollectionHooks.listSet(slots, slot, "free");
+        });
+        assertTrue(found.isEmpty(), "the slot was given back: nobody can reach its future any more (#1854): " + found);
+    }
+
+    /** A source that is not the JDK's, and builds its elements each time it is walked, as a lazy view does. */
+    private static final class LazySource extends java.util.AbstractCollection<Object> {
+        private final java.util.concurrent.atomic.AtomicInteger walks = new java.util.concurrent.atomic.AtomicInteger();
+
+        @Override
+        public java.util.Iterator<Object> iterator() {
+            walks.incrementAndGet();
+            return List.<Object>of("built on demand").iterator();
+        }
+
+        @Override
+        public int size() {
+            return 1;
+        }
+    }
+
+    @Test
+    void aSourceOutsideTheJdkIsWalkedOnlyByTheAddAllItself() throws Throwable {
+        LazySource source = new LazySource();
+        findingsWhen(future -> AgentCollectionHooks.collectionAddAll(
+                Collections.synchronizedList(new ArrayList<>()), source));
+        assertEquals(6, source.walks.get(), "one walk a body, the one addAll makes: a second could build"
+                + " a second set of elements (#1854)");
+    }
+
+    @Test
     void aPendingFutureTakenBackOutOfAQueueIsNotReported() throws Throwable {
         Queue<Object> queue = new ConcurrentLinkedQueue<>();
         List<Violation> found = findingsWhen(future -> {
