@@ -553,7 +553,7 @@ public class SemaphoreMisuseDetectorTest {
         int[][] takenAndReturned = {
             {3, 4},         // one too many
             {3, 502},       // 499 extra: fewer than five hundred
-            {11, 1110},     // 1099 extra: less than a hundred times what was taken
+            {60, 659},      // 599 extra: less than ten times what was taken
             {1000, 2000},   // returned twice in one call
         };
         for (int[] row : takenAndReturned) {
@@ -565,6 +565,48 @@ public class SemaphoreMisuseDetectorTest {
                     pool.analyze().toString().contains("(" + (row[1] - row[0]) + " extra release"),
                     java.util.Arrays.toString(row) + pool.analyze());
         }
+    }
+
+    // #1776: after many permits were taken, a large release nobody takes a permit after is a gate too.
+    @org.junit.jupiter.api.Test
+    void theLastReleaseOpensTheGateEvenIfManyPermitsWereTaken() {
+        SemaphoreMisuseDetector gate = new SemaphoreMisuseDetector();
+        java.util.concurrent.Semaphore semaphore = new java.util.concurrent.Semaphore(10);
+        gate.recordAcquire(semaphore, "gate", 11);
+        gate.recordRelease(semaphore, "gate", 1110);
+        org.junit.jupiter.api.Assertions.assertFalse(gate.analyze().hasIssues(), gate.analyze().toString());
+    }
+
+    // #1776: a permit taken after it, by anybody, says the semaphore still limits something.
+    @org.junit.jupiter.api.Test
+    void aLargeReleaseFollowedByATakeIsAnOverRelease() {
+        for (int kind = 0; kind < 3; kind++) {
+            SemaphoreMisuseDetector pool = new SemaphoreMisuseDetector();
+            java.util.concurrent.Semaphore semaphore = new java.util.concurrent.Semaphore(10);
+            pool.recordAcquire(semaphore, "pool", 11);
+            pool.recordRelease(semaphore, "pool", 1110);
+            if (kind == 0) {
+                pool.recordAcquire(semaphore, "pool");
+            } else if (kind == 1) {
+                pool.recordDrain(semaphore, "pool", 1);
+            } else {
+                pool.recordHelperAcquire(semaphore, "pool", 1);
+            }
+            org.junit.jupiter.api.Assertions.assertTrue(pool.analyze().toString().contains("extra release"),
+                    kind + ": " + pool.analyze());
+        }
+    }
+
+    // #1776: closing down happens once; the same large release again is a mistake made twice.
+    @org.junit.jupiter.api.Test
+    void twoLargeReleasesAreOverReleases() {
+        SemaphoreMisuseDetector pool = new SemaphoreMisuseDetector();
+        java.util.concurrent.Semaphore semaphore = new java.util.concurrent.Semaphore(10);
+        pool.recordAcquire(semaphore, "pool", 11);
+        pool.recordRelease(semaphore, "pool", 1110);
+        pool.recordRelease(semaphore, "pool", 1099);
+        org.junit.jupiter.api.Assertions.assertTrue(pool.analyze().toString().contains("(2198 extra releases)"),
+                pool.analyze().toString());
     }
 
     // #1763: what the run took counts, drained and helper permits too, not only this thread's own.
@@ -585,6 +627,7 @@ public class SemaphoreMisuseDetectorTest {
             });
             pool.recordAcquire(semaphore, "pool");
             pool.recordRelease(semaphore, "pool", 1001);
+            pool.recordAcquire(semaphore, "pool"); // so it is judged by the ratio alone (#1776)
             org.junit.jupiter.api.Assertions.assertTrue(pool.analyze().toString().contains("extra release"),
                     kind + ": " + pool.analyze());
         }

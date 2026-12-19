@@ -45,8 +45,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   acquire what they read. The side a swap does not name still orders nothing and keeps its finding.
 - **With the agent on, an `addAll` or `putAll` reads its source once.** The hook read the source before the
   call did, so a lazy view (a Guava `transform`, say) built its elements twice, ran its function twice,
-  and stored objects the hook had never seen. A source outside the JDK is now read once and what was read
-  is what goes into a JDK collection or map.
+  and stored objects the hook had never seen. The source is now read once, and what was read is what goes
+  in, unless the receiver has an `addAll` or `putAll` of its own (#2225).
+- **Opening a `Semaphore` for good at the end of a busy run is not an over-release** (#1776). A closing
+  `release(1110)` was reported once the run had taken 12 permits, since it was less than 100 times that.
+  10 times is now enough for the run's only release of 500 or more extra permits, when nobody takes a
+  permit after it. A second one, or a take after it, is reported as before.
 - **A future left pending in a collection or a queue is reported** (#1854). `waiters.add(new CompletableFuture<>())`
   whose turn never comes was missed unless something waited for it; only a JDK map was checked. A JDK
   collection or queue that still holds the future, pending, when the run ends now counts too, whether an
