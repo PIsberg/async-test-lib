@@ -8,8 +8,8 @@ import java.util.concurrent.TimeUnit;
 
 /**
  * A {@code ThreadPoolExecutor} subclass with an {@code execute}, a {@code remove} and a
- * {@code shutdownNow} of its own, each passing on to the pool with a super call (#1238), as Tomcat's
- * and Dubbo's pools do. Woven, so each override must see the caller's tasks only.
+ * {@code shutdownNow} of its own, each passing on to the pool with a super call (#1238), as Dubbo's
+ * eager pool does with {@code execute}. Woven, so each override must see the caller's tasks only.
  */
 public final class PassingOnThreadPoolBean {
 
