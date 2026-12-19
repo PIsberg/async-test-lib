@@ -258,6 +258,26 @@ public @interface AsyncTest {
     boolean controlledSchedule() default false;
 
     /**
+     * How many switches of its own a {@link #controlledSchedule() controlled schedule} can make per
+     * round: PCT's bug depth, with {@code scheduleDepth - 1} random points at which the running worker
+     * drops below the others (#2111).
+     *
+     * <p>The default of 3 makes two drops. They never switch one worker out twice while its peer still
+     * has work left, so a window that needs that, in code with no lock the schedule tracks, no started
+     * thread and no rendezvous, is out of its reach; 4 reaches it. A higher depth is not better in
+     * general: the more points a round draws, the less likely all of them fall where a given bug needs
+     * them, so raise it for a defect free-running threads find and the schedule does not.
+     *
+     * <p>A {@link #replaySeed() seed} replays an interleaving only at the depth it was drawn at; the
+     * line a failing run prints names the depth when it is not 3.
+     *
+     * @since 1.17.0
+     *
+     * @return the depth, 1 to 32; anything but 3 needs {@code controlledSchedule = true}
+     */
+    int scheduleDepth() default 3;
+
+    /**
      * Pauses a worker inside a race window while the others run on, so a check and its act a few
      * instructions apart, too close for the OS scheduler to split, are split in most rounds (#2042).
      *

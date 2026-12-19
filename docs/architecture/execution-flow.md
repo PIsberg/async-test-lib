@@ -139,8 +139,8 @@ try whose finally closes it. Each worker joins it after the start barrier and le
 around the body, so only one worker runs at a time and the round changes hands only at a scheduling
 point: `TelemetryRegistry`'s field-access hooks, every hook that replaces a substituted collection,
 concurrency-utility, shared-instance or atomic call, and `AsyncTestContext.schedulePoint()`. Who runs next
-is PCT's choice (random distinct priorities, two random priority drops per round), so it depends on
-the seed alone. A worker that blocks or stalls without reaching a point is marked escaped by the
+is PCT's choice (random distinct priorities, `scheduleDepth` - 1 random priority drops per round, two
+by default, #2111), so it depends on the seed and the depth alone. A worker that blocks or stalls without reaching a point is marked escaped by the
 workers waiting for a turn, which keeps the round live and is counted in `runner.schedule.round`;
 only a round without an escape replays exactly, and the failure line says which it was. Controlled
 rounds run on platform workers: on JDK 21 a virtual worker parked by the schedule inside

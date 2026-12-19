@@ -525,6 +525,7 @@ Full parameter reference: [docs/USAGE.md](docs/USAGE.md)
     replaySeed   = 0L,                       // 0 = fresh per round; set on failure to replay it
     runSeed      = 0L,                       // 0 = fresh per run; set to repeat every round of a run
     controlledSchedule = false,              // true: the seed decides the interleaving too
+    scheduleDepth = 3,                       // controlledSchedule: random switches per round, plus one
     perturb      = false,                    // true: pause a worker inside check-then-act windows
     injectInterrupts = false                 // true: interrupt a waiting worker, fail if it is lost
 )
@@ -546,6 +547,7 @@ Full parameter reference: [docs/USAGE.md](docs/USAGE.md)
 | `replaySeed` | 0 | Per-round seed. `0` = fresh per round (printed on failure); set explicitly to replay the seed's random choices, and with `controlledSchedule` the interleaving too |
 | `runSeed` | 0 | Seed the rounds' seeds are drawn from. Set it to the one a failing run printed when the failure needs what earlier rounds left behind, or when a check made after the run failed; every round then draws the seed it had. Cannot be combined with `replaySeed` (1.17.0+) |
 | `controlledSchedule` | false | Run each round's workers one at a time, switching only at scheduling points (woven field accesses and substituted collection and atomic calls, `AsyncTestContext.schedulePoint()`) in an order the replay seed decides, so a failing seed replays its interleaving (1.13.2+, experimental) |
+| `scheduleDepth` | 3 | Under `controlledSchedule`, a round makes `scheduleDepth - 1` random switches of its own. 4 reaches a window that needs one worker switched out twice; a higher depth is not better in general. A seed replays only at its own depth (1.17.0+) |
 | `perturb` | false | Pause a worker, or a thread or pool task it starts (agent with `collections=true`), for 20 µs to 1 ms inside a race window (a woven write after the same worker's read of that field, a map key's write after its read with `collections=true`, or `AsyncTestContext.schedulePoint()`) while the others run on; at most 3 pauses per body, and a shared budget of 3 per worker for the threads and tasks the workers start. Not combinable with `controlledSchedule` (1.15.2+) |
 | `injectInterrupts` | false | Interrupt one worker per round while it waits in its body, and fail the round when the body returns normally with the flag cleared (the interrupt was lost). Throwing, or returning with the flag set, passes. A run that interrupted nobody fails. Not combinable with `controlledSchedule` or `perturb` (1.15.2+) |
 
@@ -741,7 +743,7 @@ class LostUpdateTest {
 
 A round's seed cannot bring back a failure that needs what earlier rounds left behind, or one a check
 found after the run. For those the runner prints the seed all the rounds' seeds were drawn from:
-`@AsyncTest(runSeed = N)`, with `threads`, `invocations` and `controlledSchedule` as they were, runs
+`@AsyncTest(runSeed = N)`, with `threads`, `invocations`, `controlledSchedule` and `scheduleDepth` as they were, runs
 the same rounds again in the same order.
 
 Workers run one at a time, so a controlled round explores interleavings, not memory-model

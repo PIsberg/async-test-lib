@@ -142,7 +142,7 @@ class ConcurrencyRunnerLogContractTest {
             .assertStatistics(stats -> stats.succeeded(1));
 
         String config = eventStartingWith("runner.config");
-        assertTrue(config.contains("schedule=controlled"), "the annotation reached the runner: " + config);
+        assertTrue(config.contains("schedule=controlled scheduleDepth=3 "), "the annotation reached the runner: " + config);
         assertTrue(config.contains("virtualThreads=false"),
             "a controlled round runs on platform workers whatever useVirtualThreads says, and the"
                 + " config event reports what was used: " + config);
@@ -155,17 +155,17 @@ class ConcurrencyRunnerLogContractTest {
     @Test
     @DisplayName("the replay line says what the seed replays")
     void theReplayLineSaysWhatTheSeedReplays() {
-        String plain = RunReporter.replayHint(5L, null);
+        String plain = RunReporter.replayHint(5L, null, 3);
         assertTrue(plain.contains("replaySeed=5L") && plain.contains("random choices")
             && plain.contains("controlledSchedule = true"), plain);
         String exact = RunReporter.replayHint(5L,
-            new se.deversity.asynctest.telemetry.ControlledSchedule.Summary(5L, 8, 3, 0));
+            new se.deversity.asynctest.telemetry.ControlledSchedule.Summary(5L, 8, 3, 0), 3);
         // corpus-eval's UsefulnessComparison.SeedLine reads these two phrases to measure whether a
         // printed seed replays (#1943); reworded, it reads no seed and the measurement goes blank.
         assertTrue(exact.startsWith("[AsyncTest] Failure with replaySeed=5L ")
             && exact.contains("controlledSchedule = true) to replay this interleaving"), exact);
         String escaped = RunReporter.replayHint(5L,
-            new se.deversity.asynctest.telemetry.ControlledSchedule.Summary(5L, 8, 3, 2));
+            new se.deversity.asynctest.telemetry.ControlledSchedule.Summary(5L, 8, 3, 2), 3);
         assertTrue(escaped.startsWith("[AsyncTest] Failure with replaySeed=5L ")
             && escaped.contains("under controlledSchedule = true, but 2 time(s) a worker")
             && escaped.contains("may interleave differently"), escaped);
@@ -174,21 +174,25 @@ class ConcurrencyRunnerLogContractTest {
     @Test
     @DisplayName("the run seed lines promise a replay only where nothing left the schedule (#2108, #2106)")
     void theRunSeedLinesSayWhatTheSeedRepeats() {
-        String plain = RunReporter.failedRunSeedHint(5L, 3, 8, false, 0);
+        String plain = RunReporter.failedRunSeedHint(5L, 3, 8, false, 3, 0);
         assertTrue(plain.startsWith("[AsyncTest] 3 round(s) of 8 thread(s) completed before the failure")
             && plain.contains("runSeed=5L.") && plain.contains("@AsyncTest(runSeed=...) to repeat the random choices")
             && !plain.contains("controlledSchedule") && !plain.contains("Over the run"), plain);
-        String exact = RunReporter.failedRunSeedHint(5L, 3, 8, true, 0);
+        String exact = RunReporter.failedRunSeedHint(5L, 3, 8, true, 3, 0);
         assertTrue(exact.contains("controlledSchedule = true) to replay the run from its first round.")
             && !exact.contains("Over the run"), exact);
-        String escaped = RunReporter.failedRunSeedHint(5L, 3, 8, true, 4);
+        String escaped = RunReporter.failedRunSeedHint(5L, 3, 8, true, 3, 4);
         assertTrue(escaped.contains("Over the run, 4 time(s) a worker")
             && escaped.contains("may interleave differently"), escaped);
-        String completed = RunReporter.completedRunSeedHint(5L, 8, 0);
+        String completed = RunReporter.completedRunSeedHint(5L, 8, 3, 0);
         assertTrue(completed.startsWith("[AsyncTest] Every round of 8 thread(s) completed under controlledSchedule")
             && completed.contains("runSeed=5L.") && !completed.contains("Over the run"), completed);
-        assertTrue(RunReporter.completedRunSeedHint(5L, 8, 2).contains("Over the run, 2 time(s)"));
-        String timedOut = RunReporter.timedOutRunSeedHint(5L, 0, 8, true, 0);
+        assertTrue(RunReporter.completedRunSeedHint(5L, 8, 3, 2).contains("Over the run, 2 time(s)"));
+        for (String deep : List.of(RunReporter.failedRunSeedHint(5L, 3, 8, true, 6, 0),
+                RunReporter.completedRunSeedHint(5L, 8, 6, 0), RunReporter.timedOutRunSeedHint(5L, 0, 8, true, 6, 0))) {
+            assertTrue(deep.contains("@AsyncTest(runSeed=..., scheduleDepth = 6, controlledSchedule = true)"), deep);
+        }
+        String timedOut = RunReporter.timedOutRunSeedHint(5L, 0, 8, true, 3, 0);
         assertTrue(timedOut.startsWith("[AsyncTest] The run timed out after 0 completed round(s) of 8 thread(s)")
             && timedOut.contains("runSeed=5L.") && timedOut.contains("from its first round."), timedOut);
     }

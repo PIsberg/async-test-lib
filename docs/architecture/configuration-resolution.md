@@ -14,7 +14,7 @@ public final fields, built once, safe to share across worker threads. It must st
 setters, no mutable state after construction.
 
 Non-detector knobs: `threads`, `invocations`, `timeoutMs`, `useVirtualThreads`,
-`virtualThreadStressMode`, `replaySeed`, `runSeed`, `controlledSchedule`, `perturb`, `injectInterrupts`, `failOn`, `enableBenchmarking`, plus
+`virtualThreadStressMode`, `replaySeed`, `runSeed`, `controlledSchedule`, `scheduleDepth`, `perturb`, `injectInterrupts`, `failOn`, `enableBenchmarking`, plus
 the license fields.
 
 ## Detector selection resolution

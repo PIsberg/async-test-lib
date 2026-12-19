@@ -245,7 +245,7 @@ Two costs come with the schedule, both measured on the async-findings corpus
   stuck. Give such a test a larger `timeoutMs`. A longer budget does not make the schedule find
   this defect: both runs that finished missed it
   ([#2112](https://github.com/PIsberg/async-test-lib/issues/2112)).
-- **The schedule makes few switches of its own.** It is PCT at depth 3: two random priority drops
+- **The schedule makes few switches of its own.** It is PCT at depth 3 by default: two random priority drops
   per round, plus a drop to the lowest priority for a worker chosen 1,000 steps in a row
   (`SPIN_LIMIT`, which keeps a spinning worker from starving the one it waits for). It also
   switches when a lock a passed-over worker needs is released, when a worker starts a thread, and
@@ -257,6 +257,10 @@ Two costs come with the schedule, both measured on the async-findings corpus
   The 6 catches whose escapes were read all came in rounds with 1 to 5 escapes, while free-running
   threads caught it in all 10 runs of the usefulness comparison
   ([async-findings usefulness](analysis/async-findings-usefulness.md)).
+  `@AsyncTest(controlledSchedule = true, scheduleDepth = 4)` makes a third drop, which brings such a
+  window within reach (`ScheduleDepthTest`, 1.17.0). It is not a better default: each extra drop has
+  to fall where the bug needs it too, so a bug that needs only two is found less often. A seed
+  replays only at the depth it was drawn at.
 
 ## Checking that results are linearizable: `OperationHistory` (1.13.0, experimental)
 

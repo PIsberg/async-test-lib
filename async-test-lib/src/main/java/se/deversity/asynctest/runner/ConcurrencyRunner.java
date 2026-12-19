@@ -516,7 +516,7 @@ public class ConcurrencyRunner {
                 // Opened immediately before the try whose finally closes it, so nothing can throw
                 // in between and leave the JVM-wide open count raised for every later hook call.
                 @Nullable ControlledSchedule schedule = config.controlledSchedule && roundFailure == null
-                    ? ControlledSchedule.open(actualThreads, currentSeed)
+                    ? ControlledSchedule.open(actualThreads, currentSeed, config.scheduleDepth)
                     : null;
                 @Nullable Perturbation perturbation = perturbWindows != null && roundFailure == null
                     ? Perturbation.open(currentSeed, perturbWindows)
@@ -620,7 +620,7 @@ public class ConcurrencyRunner {
                         progressAfter(e, progress), timeoutNotes(virtualWorkers, accessesBefore));
             }
             // A listener's error from the reports rides on the run's own failure (#1579).
-            RunReporter.reportFailure(e, currentSeed, lastSchedule,
+            RunReporter.reportFailure(e, currentSeed, lastSchedule, config.scheduleDepth,
                     failedRunSeedHint(config, runSeed, progress.roundsCompleted(), actualThreads, runEscapes),
                     phase2Analysis)
                 .forEach(e::addSuppressed);
@@ -639,7 +639,7 @@ public class ConcurrencyRunner {
             // below must not read detector state that live workers are still writing.
             quiesceWorkers(executor, testMethod, liveWorkers);
             Throwable thrown = unwrap(t);
-            RunReporter.reportFailure(t, currentSeed, lastSchedule,
+            RunReporter.reportFailure(t, currentSeed, lastSchedule, config.scheduleDepth,
                     failedRunSeedHint(config, runSeed, progress.roundsCompleted(), actualThreads, runEscapes),
                     phase2Analysis)
                 .forEach(thrown::addSuppressed);
@@ -669,7 +669,7 @@ public class ConcurrencyRunner {
         // Nothing the runner can see failed, so a check the test makes next would have no seed to
         // name (#2106). Only where the seed decides the interleaving, and only a seed the runner drew.
         if (config.controlledSchedule && drewRunSeed(config)) {
-            System.err.println(RunReporter.completedRunSeedHint(runSeed, actualThreads, runEscapes));
+            System.err.println(RunReporter.completedRunSeedHint(runSeed, actualThreads, config.scheduleDepth, runEscapes));
         }
 
         // Success path only (the catch blocks above rethrow): analyze detectors,
@@ -715,7 +715,8 @@ public class ConcurrencyRunner {
             return RunReporter.pinnedRunSeedHint();
         }
         return roundsBefore > 0 && drewRunSeed(config)
-                ? RunReporter.failedRunSeedHint(runSeed, roundsBefore, threads, config.controlledSchedule, escapes)
+                ? RunReporter.failedRunSeedHint(runSeed, roundsBefore, threads, config.controlledSchedule,
+                        config.scheduleDepth, escapes)
                 : null;
     }
 
@@ -724,7 +725,7 @@ public class ConcurrencyRunner {
                                              long escapes) {
         if (drewRunSeed(config)) {
             System.err.println(RunReporter.timedOutRunSeedHint(runSeed, roundsBefore, threads,
-                    config.controlledSchedule, escapes));
+                    config.controlledSchedule, config.scheduleDepth, escapes));
         }
     }
 
@@ -961,11 +962,12 @@ public class ConcurrencyRunner {
         if (log.isDebugEnabled()) {
             log.debug("runner.config test={} threads={} invocations={} timeoutMs={} "
                     + "multiplier={} effectiveTimeoutMs={} virtualThreads={} stressMode={} "
-                    + "replaySeed={} runSeed={} schedule={} interrupts={} benchmarking={} detectors={} selection={}",
+                    + "replaySeed={} runSeed={} schedule={} scheduleDepth={} interrupts={} benchmarking={} detectors={} selection={}",
                 testName, actualThreads, config.invocations, config.timeoutMs,
                 timeoutMultiplier, effectiveTimeoutMs, virtualWorkers,
                 config.virtualThreadStressMode, config.replaySeed, runSeed,
                 config.controlledSchedule ? "controlled" : config.perturb ? "perturbed" : "os",
+                config.controlledSchedule ? config.scheduleDepth : 0,
                 config.injectInterrupts ? "injected" : "off",
                 config.enableBenchmarking,
                 config.enabledDetectors().size(), selectionLabel(config.enabledDetectors()));
