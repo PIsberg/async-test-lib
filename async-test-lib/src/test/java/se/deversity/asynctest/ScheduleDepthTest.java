@@ -3,6 +3,7 @@ package se.deversity.asynctest;
 import java.io.ByteArrayOutputStream;
 import java.io.PrintStream;
 import java.nio.charset.StandardCharsets;
+import java.util.List;
 import java.util.concurrent.atomic.AtomicReference;
 
 import org.junit.jupiter.api.Test;
@@ -32,15 +33,22 @@ class ScheduleDepthTest {
         assertTrue(roundsOrdered("ababa", 4) > 0, "three drops can");
     }
 
+    /** What seeds 1 to 16 scheduled in the published 1.16.0, before a depth could be chosen. */
+    private static final List<String> ORDERS_OF_1_16_0 = List.of("bbaaa", "aaabb", "baaab", "aaabb", "bbaaa", "aaabb",
+            "bbaaa", "babaa", "abbaa", "bbaaa", "aaabb", "babaa", "aabba", "abbaa", "aaabb", "bbaaa");
+
+    /** A seed a user kept from an earlier release must still mean what it did. */
     @Test
     void theDefaultDepthSchedulesAsItDidBefore() throws Exception {
-        for (long seed = 1; seed <= 200; seed++) {
-            String before = order(ControlledSchedule.open(2, seed));
-            String explicit = order(ControlledSchedule.open(2, seed, 3));
-            if (!"escaped".equals(before) && !"escaped".equals(explicit)) {
-                assertEquals(before, explicit, "seed " + seed);
+        int compared = 0;
+        for (int i = 0; i < ORDERS_OF_1_16_0.size(); i++) {
+            String now = order(ControlledSchedule.open(2, i + 1L));
+            if (!"escaped".equals(now)) {
+                assertEquals(ORDERS_OF_1_16_0.get(i), now, "seed " + (i + 1));
+                compared++;
             }
         }
+        assertTrue(compared >= 8, "only " + compared + " rounds ran without an escape");
     }
 
     @Test

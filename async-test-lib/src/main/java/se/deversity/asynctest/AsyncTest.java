@@ -209,7 +209,7 @@ public @interface AsyncTest {
      * round after the first fails, and once the rounds have all completed under
      * {@link #controlledSchedule()}. Set here, it draws the same round seeds in the same order: the
      * body's random choices and, under a controlled schedule no worker escaped, the interleaving of
-     * every round. Keep {@code threads} and {@code invocations} as they were. {@code runner.config}
+     * every round. Keep {@code threads}, {@code invocations} and {@link #scheduleDepth()} as they were. {@code runner.config}
      * logs it at DEBUG for every run. Cannot be combined with {@link #replaySeed()}.
      *
      * @since 1.17.0

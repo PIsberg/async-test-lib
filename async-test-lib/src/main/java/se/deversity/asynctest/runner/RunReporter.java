@@ -341,7 +341,7 @@ final class RunReporter {
 
     /**
      * {@return the depth as an annotation argument, or ""} for the default, which the seed needs no word
-     * about. Ahead of {@code controlledSchedule}, so the phrases corpus-eval reads stay whole (#2111).
+     * about (#2111). Corpus-eval reads these lines, and {@code ReplaySeedTapTest} holds it to both shapes.
      */
     private static String depthArgument(int depth) {
         return depth == ControlledSchedule.DEPTH ? "" : "scheduleDepth = " + depth + ", ";

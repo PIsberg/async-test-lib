@@ -532,6 +532,7 @@ public final class AsyncTestContext {
     public AsyncTestContext(AsyncTestConfig cfg) {
         this.registry = new DetectorRegistry(cfg);
         this.licenseMockMode = cfg.licenseMockMode;
+        this.scheduleDepth = cfg.scheduleDepth;
         // Mirror registry references so package-private field access still works
         // (e.g. ctx.lockLeakDetector in tests). This is a thin delegation shim —
         // zero allocation overhead compared to the old design.
@@ -1418,7 +1419,9 @@ public final class AsyncTestContext {
      * }</pre>
      *
      * <p>It turns {@code true} right before the interrupt is sent, so a body that saw the interrupt is
-     * always told. It is {@code false} in every other worker, on a thread the body started, in a run
+     * always told. The other way round does not hold: the interrupt goes to a worker seen waiting, whose
+     * wait may have ended by itself meanwhile, so {@code true} does not say that the last call was the one
+     * interrupted. A rule that an uninterrupted call passes too, as above, is safe. It is {@code false} in every other worker, on a thread the body started, in a run
      * without {@code injectInterrupts} and outside an {@code @AsyncTest} round.
      *
      * @since 1.17.0
@@ -1440,6 +1443,8 @@ public final class AsyncTestContext {
      * @param worker the worker, or {@code null} for none yet this round
      * @since 1.17.0
      */
+    @SuppressFBWarnings(value = "EI_EXPOSE_REP2",
+            justification = "the worker thread itself is what is kept, to compare it with the thread that asks")
     public void interruptingWorker(@Nullable Thread worker) {
         requireRunnerThread("interruptingWorker");
         this.interruptedWorker = worker;
@@ -1531,6 +1536,9 @@ public final class AsyncTestContext {
      * the run did rather than being granted one it was not (#1025).
      */
     final boolean licenseMockMode;
+
+    /** The run's controlled-schedule depth, so a re-run of one of its rounds replays the same interleaving (#2111). */
+    final int scheduleDepth;
 
     /** The round in progress, replaced at every round start before its workers exist. */
     private volatile @Nullable Round currentRound;
