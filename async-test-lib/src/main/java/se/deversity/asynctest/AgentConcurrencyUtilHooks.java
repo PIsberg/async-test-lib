@@ -5411,6 +5411,10 @@ public final class AgentConcurrencyUtilHooks {
                 receiver.execute(handed);
                 return;
             }
+            if (receiver instanceof ThreadPoolExecutor pool && wrapsAtItsSuperCall(pool)) {
+                executeThroughOverride(pool, command, gated != null ? gated : carried(command));
+                return;
+            }
             MissedSignalDetector.agentPassUnseen(gated != null ? gated : carried(command));
             receiver.execute(command);
         } catch (RejectedExecutionException e) {
@@ -8962,10 +8966,42 @@ public final class AgentConcurrencyUtilHooks {
     }
 
     /**
+     * The pool with an {@code execute} of its own that a woven {@code execute} is calling, for the super
+     * call it leads to (#1238).
+     *
+     * @param pool the pool
+     * @param gate the drain gate the task was scheduled for, or {@code null}
+     */
+    private record Overridden(ThreadPoolExecutor pool, @Nullable Object gate) { }
+
+    private static final ThreadLocal<@Nullable Overridden> OVERRIDDEN_EXECUTE = new ThreadLocal<>();
+
+    /** {@return whether {@code pool} has an {@code execute} of its own, whose super call may wrap the task} */
+    private static boolean wrapsAtItsSuperCall(ThreadPoolExecutor pool) {
+        int overrides = TASK_OVERRIDES.get(pool.getClass());
+        return overrides != SEES_WRAPPER && (overrides & OWN_EXECUTE) != 0 && queuesWrappers(pool);
+    }
+
+    private static void executeThroughOverride(ThreadPoolExecutor pool, Runnable command, @Nullable Object gate) {
+        Overridden outer = OVERRIDDEN_EXECUTE.get();
+        OVERRIDDEN_EXECUTE.set(new Overridden(pool, gate));
+        try {
+            pool.execute(command);
+        } finally {
+            OVERRIDDEN_EXECUTE.set(outer);
+        }
+    }
+
+    /**
      * Performs {@code super.execute(command)} for a {@code ThreadPoolExecutor} subclass the agent wove
      * (#1238), with {@code command} wrapped as {@link #execute} wraps it for a plain pool. The override
      * making the call was handed the caller's own task, so the wrapper starts only here, past the code
      * that could look at it. Not a schedule point: the {@link #execute} that led here was one.
+     *
+     * <p>Only a woven {@code execute} of this pool on this thread has its task wrapped. A task the JDK
+     * hands over, as {@code submit} and an {@code ExecutorCompletionService} do, is passed on as it is:
+     * wrapped, its accesses would belong to the run with nothing ordering them before the {@code get}
+     * or {@code take} that waits for it, and correct code would be reported.
      *
      * @param pool     the pool, {@code this} in the override
      * @param command  what the override passes on
@@ -8973,14 +9009,16 @@ public final class AgentConcurrencyUtilHooks {
      * @throws Throwable what the super method throws, unchanged
      * @since 1.17.0
      */
+    @SuppressWarnings("ReferenceEquality") // the pool, by identity
     public static void superExecute(ThreadPoolExecutor pool, Runnable command, MethodHandle original)
             throws Throwable {
-        if (command == null || command instanceof HandedTask || command instanceof ForkJoinTask
-                || !queuesWrappers(pool)) {
+        Overridden led = OVERRIDDEN_EXECUTE.get();
+        if (led == null || led.pool() != pool // NOPMD CompareObjectsWithEquals - this very pool
+                || command == null || command instanceof ForkJoinTask) {
             original.invoke(pool, command);
             return;
         }
-        HandedTask handed = new HandedTask(command).endsIn(pool).drains(carried(command));
+        HandedTask handed = new HandedTask(command).endsIn(pool).drains(led.gate());
         try {
             original.invoke(pool, (Runnable) handed);
         } catch (RuntimeException | Error refused) { // it never ran, or ran inline and threw, as in execute

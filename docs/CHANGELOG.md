@@ -52,7 +52,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `execute` threw a `ClassCastException`. A task is now wrapped only for a pool whose queue is, or
   extends, one of the JDK's first-in-first-out queues.
 - **A pool that overrides `execute`, `remove` or `shutdownNow` is observed** (#1238). Tomcat's and Dubbo's
-  pools have this shape. Their tasks used to be left out of the run. The agent now rewrites the super
+  pools have this shape. Tasks given to their `execute` used to be left out of the run. The agent now rewrites the super
   calls of such a pool inside `includes=`, so its overrides still see your own tasks.
 - **A drain that backs off on an executor outside the JDK is not called stalled** (#2156). A pass that
   re-armed itself before taking anything was reported after 2 s on a Netty event loop or a subclass of the

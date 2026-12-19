@@ -15,6 +15,7 @@ import java.util.concurrent.ArrayBlockingQueue;
 import java.util.concurrent.BlockingQueue;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.Future;
 import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.PriorityBlockingQueue;
 import java.util.concurrent.RejectedExecutionException;
@@ -329,6 +330,28 @@ class PoolTaskOverrideHooksTest {
             assertEquals(List.of(second), AgentConcurrencyUtilHooks.shutdownNow(pool));
             assertEquals(Arrays.asList(first, second, refused, null, first, unknown, second), pool.seen,
                     "remove is handed the task itself, and shutdownNow was given it");
+        } finally {
+            release.countDown();
+        }
+    }
+
+    @Test
+    @DisplayName("a task that reaches a woven super call by way of the JDK's submit is not wrapped (#1238)")
+    void aTaskTheJdkHandsOverIsLeftAlone() throws Exception {
+        AgentConcurrencyUtilHooks.poolSuperCallsWoven(PassingOnPool.class.getName());
+        installed();
+        PassingOnPool pool = kept(new PassingOnPool());
+        CountDownLatch release = new CountDownLatch(1);
+        try {
+            occupy(pool, release);
+            // Nothing woven made this submit, so nothing would order the task before a get on its future.
+            Future<?> submitted = pool.submit(() -> { });
+            assertSame(submitted, pool.getQueue().peek(), "the queue holds the JDK's own future");
+            Runnable mine = () -> { };
+            AgentConcurrencyUtilHooks.execute(pool, mine);
+            assertEquals(List.of(submitted, mine), new ArrayList<>(AgentConcurrencyUtilHooks.poolQueue(pool)));
+            release.countDown();
+            submitted.get(10, TimeUnit.SECONDS);
         } finally {
             release.countDown();
         }
