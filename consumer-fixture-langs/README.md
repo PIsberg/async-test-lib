@@ -56,6 +56,17 @@ package sits outside `se.deversity.asynctest` deliberately: the weaver refuses t
 the library's own root, so a wait bean under `se.deversity.asynctest.fixture` is never woven at all
 and both tests would measure nothing. The firing half is what caught that.
 
+## `kotlin-modulepath`: the same coroutines in a named module
+
+The other modules run on the class path, where kotlin stdlib is part of the unnamed module. This one
+has a `module-info.java` that requires `kotlin.stdlib`, `kotlinx.coroutines.core` and
+`se.deversity.asynctest`, so surefire puts them on the module path. There the agent has to give the
+real `kotlin.stdlib` a read edge to the library and open `kotlin.coroutines.jvm.internal` to it
+before a coroutine step can be told from a thread ([#1468], [#1572]). `ModulePathCoroutinesTest`
+asserts the four module names, so a build that fell back to the class path fails, and then that the
+lost update between two coroutines on one thread is reported and its `Mutex`-guarded twin is not.
+Maven only: Gradle would need a module path wired by hand for a module of mixed Kotlin and Java.
+
 ## `RunnerDefaultAttachTest`: the default agent attach from each language
 
 `AsyncTestRunner.run` attaches `async-test-agent` by default when it is on the test classpath and
@@ -110,6 +121,8 @@ plugin removed from the Gradle build the test goes red at initialization.
 [#710]: https://github.com/PIsberg/async-test-lib/issues/710
 [#714]: https://github.com/PIsberg/async-test-lib/issues/714
 [#1068]: https://github.com/PIsberg/async-test-lib/issues/1068
+[#1468]: https://github.com/PIsberg/async-test-lib/issues/1468
+[#1572]: https://github.com/PIsberg/async-test-lib/issues/1572
 
 ## Run it
 
@@ -121,7 +134,7 @@ mvn -f consumer-fixture-langs/pom.xml test       # all four languages, quickstar
 ./gradlew -p consumer-fixture-langs test         # Kotlin, Groovy, Scala, quickstart and quickstart-plugin
 ```
 
-Clojure is Maven-only. Gradle has no first-party Clojure plugin, clojurephant's AOT model
+Clojure and `kotlin-modulepath` are Maven-only. Gradle has no first-party Clojure plugin, clojurephant's AOT model
 differs from `clojure-maven-plugin`'s, and Maven is the canonical build here.
 
 ## Per-language notes

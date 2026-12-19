@@ -166,6 +166,35 @@ class PoolTaskOverrideHooksTest {
     }
 
     @Test
+    @DisplayName("a pool with a lambda handler is wrapped for once the agent has marked the handler (#1238)")
+    void aMarkedLambdaHandlerIsWrappedFor() {
+        installed();
+        List<Runnable> rejected = new CopyOnWriteArrayList<>();
+        RejectedExecutionHandler marked = (task, pool) -> rejected.add(AgentConcurrencyUtilHooks.poolTask(task));
+        AgentConcurrencyUtilHooks.rejectionHandlerMade(marked);
+        RejectedExecutionHandler unmarked = (task, pool) -> rejected.add(task);
+        for (RejectedExecutionHandler handler : List.of(marked, unmarked)) {
+            rejected.clear();
+            ThreadPoolExecutor pool = kept(new ThreadPoolExecutor(1, 1, 0, TimeUnit.SECONDS,
+                    new ArrayBlockingQueue<>(1), handler));
+            CountDownLatch release = new CountDownLatch(1);
+            try {
+                occupy(pool, release);
+                Runnable queued = () -> { };
+                Runnable refused = () -> { };
+                AgentConcurrencyUtilHooks.execute(pool, queued);
+                AgentConcurrencyUtilHooks.execute(pool, refused);
+
+                assertEquals(handler == unmarked, pool.getQueue().peek() == queued,
+                        "only the marked handler's body was rewritten, so only its pool is wrapped for");
+                assertEquals(List.of(refused), rejected, "either way the handler is handed the task itself");
+            } finally {
+                release.countDown();
+            }
+        }
+    }
+
+    @Test
     @DisplayName("getQueue, as woven code reads it, holds the caller's tasks and removes them by those tasks")
     void wovenGetQueueShowsTheCallersTasks() {
         installed();

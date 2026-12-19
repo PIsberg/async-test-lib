@@ -181,18 +181,16 @@ every one of those uses. That holds in every schedule: once the object is out of
 can load it from there to change it
 ([#1814](https://github.com/PIsberg/async-test-lib/issues/1814)). A thread that only reads the
 object and leaves it in the field gets nothing from this, since another add may still follow.
-The same holds for an array: a reference element store (`AASTORE`) and load (`AALOAD`) in a
-`synchronized` method, or after a `synchronized` block has begun in its method, get a call around
-them, so an object put into an array under a lock and taken from the same array under the same
+The same holds for an array: a reference element store (`AASTORE`) and load (`AALOAD`) get a call
+around them, so an object put into an array under a lock and taken from the same array under the same
 lock is ordered after everything its last owner did. That is how an object pool kept in an array
 hands its objects over (greenrobot EventBus's `FIND_STATE_POOL`, Apache Velocity's `SimplePool`),
 and any element of the array counts, since a pool puts an object back in whichever slot is free
-([#1596](https://github.com/PIsberg/async-test-lib/issues/1596)). The same calls are placed after a
-call named `lock`, `lockInterruptibly` or `tryLock`, and in every method of a class that declares or
-inherits a `java.util.concurrent.locks` field, since its helpers may run under that lock
-([#1723](https://github.com/PIsberg/async-test-lib/issues/1723)). Other methods pay nothing for
-the array calls, so an array pool whose take and put-back run in a helper of another class is not
-ordered yet. With `collections=true`, the same goes for a plain list or map, one that orders nothing by
+([#1596](https://github.com/PIsberg/async-test-lib/issues/1596)). The calls go around every one, like
+the field's, since a helper in another class may run under its caller's lock
+([#1815](https://github.com/PIsberg/async-test-lib/issues/1815)). That costs about 1 ns per access:
+sorting 1,000 elements held in local variables went from 48 to 100 microseconds, and a heap kept in a
+field, whose field calls cost far more, did not change. With `collections=true`, the same goes for a plain list or map, one that orders nothing by
 itself, such as an `ArrayList`, `LinkedList` or `HashMap`
 ([#1752](https://github.com/PIsberg/async-test-lib/issues/1752)). An object put in under a lock
 (`add`, `add(int, E)`, `set`, `put`, `putIfAbsent`) and taken out of the same list or map under
@@ -1052,9 +1050,11 @@ wrapped for only inside a run (#1155), where the woven forms of those three call
 the caller's own task. `PoolTaskWeaver` rewrites a subclass's `beforeExecute` and `afterExecute`, and
 a handler class's `rejectedExecution`, to be handed that task too: it inserts a call at the method's
 entry that stores the task the wrapper holds back into the parameter, and tells the library which
-classes it rewrote (#1173). A subclass overriding `execute`, `remove` or `shutdownNow`, a lambda or
-method-reference handler, an override outside `includes=`, and an executor outside the JDK are not
-wrapped for, and give no edge (#1238). With `fields=true`, a volatile write releases that field
+classes it rewrote (#1173). A handler written as a lambda, or as a reference to a method of the class
+that makes it which nothing can override, is handed that task the same way (#1238). A subclass
+overriding `execute`, `remove` or `shutdownNow`, a handler that refers to another class's method or
+to one a subclass can override, an override or handler outside `includes=`, and an executor outside
+the JDK are not wrapped for, and give no edge (#1238). With `fields=true`, a volatile write releases that field
 of its object, and a read of the same field acquires at the read what the write whose value it
 returned published: reading one volatile field receives nothing a write of another published, and
 a read that returned an older value receives nothing the later write published (#742). The acquire

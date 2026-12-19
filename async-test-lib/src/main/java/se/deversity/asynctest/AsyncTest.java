@@ -294,7 +294,9 @@ public @interface AsyncTest {
      * Each body execution pauses in up to 3 windows, for 20 µs to 1 ms each, drawn over the number
      * of windows a worker met in the previous round; one worker pauses at a time, and a pause ends
      * once the other workers have left their bodies. So it costs at most 3 ms per body execution,
-     * and the more windows a body has, the less likely any one of them pauses. With
+     * and the more windows a body has, the less likely any one of them pauses, except those two
+     * workers have both reached, or a {@code schedulePoint()}: one of the 3 pauses is drawn over
+     * these alone, so a shared update behind many private ones is still paused in (#2074, #2224). With
      * {@code collections=true}, a thread a worker starts and a task it hands to an executor pause
      * too, sharing a budget of 3 pauses per worker per round, so their pauses add at most 3 ms per
      * worker. Measured on Windows

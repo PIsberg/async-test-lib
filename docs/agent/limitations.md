@@ -102,8 +102,8 @@ or `lock::lock` compiles to an `invokedynamic`, and the JVM makes the call from 
   Accesses on other application threads during the round, a thread started in unwoven code or a task
   given to `execute` on a `ThreadPoolExecutor` subclass that overrides `execute`, `remove` or
   `shutdownNow`, or a `beforeExecute` or `afterExecute` outside `includes=`, included, are treated as
-  noise and dropped; so are the tasks of a pool whose `RejectedExecutionHandler` is a lambda, a method
-  reference or a class outside `includes=` (#1238). To observe a `ThreadPoolExecutor`'s task, the run's
+  noise and dropped; so are the tasks of a pool whose `RejectedExecutionHandler` is made outside
+  `includes=`, or is a reference to another class's method or to one a subclass can override (#1238). To observe a `ThreadPoolExecutor`'s task, the run's
   `execute` queues a wrapper around it. The woven `shutdownNow`, `remove` and `getQueue()` give back
   and find your own task, and a woven `beforeExecute`, `afterExecute` or `rejectedExecution` is handed
   it (#1173). The

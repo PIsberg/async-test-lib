@@ -115,13 +115,11 @@ import org.jspecify.annotations.Nullable;
  *   <li>Since #1247, with {@code fields=true}: a plain reference stored into a field under an
  *       exclusive lock, and a load of the same field of the same object under the same lock that
  *       returned that very object ({@link #releaseGuarded}, {@link #acquireGuarded}). The load
- *       is observed in a {@code synchronized} method, or after a {@code synchronized} block has
- *       begun in its method. Since #1723 also after a call named {@code lock},
- *       {@code lockInterruptibly} or {@code tryLock} in its method, and in every method of a class
- *       that declares or inherits a {@code java.util.concurrent.locks} field.
+ *       is observed in every method (#1754), since a helper may run under its caller's lock.
  *   <li>Since #1596, with {@code fields=true}: the same for a reference stored into an element of
  *       an array and loaded from any element of the same array, under the same lock, returning
- *       that very object: an object pool kept in an array hands its objects over this way.
+ *       that very object: an object pool kept in an array hands its objects over this way. Every
+ *       reference element access is observed (#1815).
  *   <li>Since #1752, with {@code collections=true}: the same for an object put into a plain list
  *       or map, one that orders nothing itself, and taken out of the same list or map under the
  *       same lock, by {@code get}, {@code remove}, or the iterator's {@code next}.

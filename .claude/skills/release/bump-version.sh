@@ -71,6 +71,7 @@ ALLOWLIST=(
   consumer-fixture/pom.xml
   consumer-fixture-langs/pom.xml
   consumer-fixture-langs/kotlin/pom.xml
+  consumer-fixture-langs/kotlin-modulepath/pom.xml
   consumer-fixture-langs/groovy/pom.xml
   consumer-fixture-langs/scala/pom.xml
   consumer-fixture-langs/clojure/pom.xml

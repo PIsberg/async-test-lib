@@ -43,10 +43,34 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   were not woven, so an object published through one was reported as racing its reader. A won release
   swap now publishes what it stored, and `compareAndExchangeAcquire` and `weakCompareAndSetAcquire`
   acquire what they read. The side a swap does not name still orders nothing and keeps its finding.
+- **With the agent on, an `addAll` or `putAll` reads its source once.** The hook read the source before the
+  call did, so a lazy view (a Guava `transform`, say) built its elements twice, ran its function twice,
+  and stored objects the hook had never seen. The source is now read once, and what was read is what goes
+  in, unless the receiver has an `addAll` or `putAll` of its own (#2225).
+- **An array pool whose helper runs under its caller's lock no longer reads as raced** (#1815). With
+  `fields=true`, an element hand-off was only seen in a method or class that showed a lock itself. Every
+  reference element store and load is now woven, as every field load is. It costs about 1 ns per access.
+- **Opening a `Semaphore` for good at the end of a busy run is not an over-release** (#1776). A closing
+  `release(1110)` was reported once the run had taken 12 permits, since it was less than 100 times that.
+  10 times is now enough for the run's only release of 500 or more extra permits, when nobody takes a
+  permit after it. A second one, or a take after it, is reported as before.
 - **A future left pending in a collection or a queue is reported** (#1854). `waiters.add(new CompletableFuture<>())`
   whose turn never comes was missed unless something waited for it; only a JDK map was checked. A JDK
-  collection or queue that still holds the future, pending, when the run ends now counts too. One of the
+  collection or queue that still holds the future, pending, when the run ends now counts too, whether an
+  `add`, an `addAll` or a `List.set` put it there. One of the
   user's or a library's own is left alone, since looking into it would run its code after the last round.
+- **A pool whose rejection handler is a lambda is observed** (#1238). Inside a run the agent queues a
+  wrapper around a task given to a `ThreadPoolExecutor`, so the task is ordered after its `execute` and
+  belongs to the run. It left a pool alone when its handler was `(task, pool) -> ...`, since the handler
+  would have seen the wrapper, and what the tasks did was dropped. The lambda is now handed the caller's
+  task, and so is a reference to a method of the same class that nothing can override. A reference to
+  another class's method still leaves the pool alone.
+- **`perturb = true` finds the shared window behind many private ones** (#2074). Its 3 pauses per body
+  were drawn evenly over every read-then-write the body makes, so a body that first updates 60 objects of
+  its own paused in the one update it shares in about one round in twenty. The run now remembers which
+  windows two threads have both reached, and draws one of the 3 pauses over those alone. A thread a
+  worker starts and a task it hands to a pool do the same (#2224). The cap on pauses, and so on cost, is
+  unchanged.
 - **A run names a pool it could not ask** (#2211). Before `POOLED_OBJECT_USE_AFTER_RETURN` reports a use the
   agent saw, it asks the pool whether the object is back. When the pool cannot be read the use is not
   reported, and the run now says so once, with the pool's class, in `runner.telemetry.pool-unreadable` at

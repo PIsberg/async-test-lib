@@ -1,10 +1,21 @@
 package se.deversity.asynctest.agent;
 
+import com.example.agentfixture.LambdaRejectionBean;
+import net.bytebuddy.ByteBuddy;
+import net.bytebuddy.description.type.TypeDescription;
+import net.bytebuddy.jar.asm.Handle;
 import net.bytebuddy.jar.asm.Opcodes;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+import se.deversity.asynctest.AgentConcurrencyUtilHooks;
+
+import java.nio.charset.StandardCharsets;
+import java.util.concurrent.LinkedBlockingQueue;
+import java.util.concurrent.ThreadPoolExecutor;
+import java.util.concurrent.TimeUnit;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -46,6 +57,94 @@ class PoolTaskWeaverTest {
         assertNull(PoolTaskWeaver.site(true, false, PROTECTED, "afterExecute", "(Ljava/lang/Runnable;)V"));
         assertNull(PoolTaskWeaver.site(true, true, PROTECTED, "execute", "(Ljava/lang/Runnable;)V"),
                 "an execute override still keeps its pool unwrapped");
+    }
+
+    @Test
+    @DisplayName("a method a lambda handler may be written as is rewritten at its task, after what it captures (#1238)")
+    void lambdaBodiesAreSites() {
+        int lambda = Opcodes.ACC_PRIVATE | Opcodes.ACC_SYNTHETIC;
+        String handled = "Ljava/lang/Runnable;Ljava/util/concurrent/ThreadPoolExecutor;)V";
+        PoolTaskWeaver.Site plain = PoolTaskWeaver.handlerBody(lambda | Opcodes.ACC_STATIC, "lambda$new$0", "(" + handled);
+        assertNotNull(plain);
+        assertEquals(0, plain.slot(), "static, nothing captured");
+        PoolTaskWeaver.Site capturing = PoolTaskWeaver.handlerBody(lambda, "lambda$new$1", "(JLjava/lang/String;" + handled);
+        assertNotNull(capturing);
+        assertEquals(4, capturing.slot(), "this, a two-slot long and a String come first");
+        assertNull(PoolTaskWeaver.handlerBody(Opcodes.ACC_PUBLIC, "<init>", "(" + handled),
+                "a constructor's parameters are its caller's, not a pool's");
+        assertNull(PoolTaskWeaver.handlerBody(Opcodes.ACC_PUBLIC | Opcodes.ACC_ABSTRACT, "refused", "(" + handled));
+        assertNull(PoolTaskWeaver.handlerBody(Opcodes.ACC_PUBLIC | Opcodes.ACC_NATIVE, "refused", "(" + handled));
+        assertNull(PoolTaskWeaver.handlerBody(lambda, "lambda$new$2", "(Ljava/lang/Runnable;)V"));
+    }
+
+    private static final String BEAN = "com/example/agentfixture/LambdaRejectionBean";
+    private static final String HANDLED = "(Ljava/lang/Runnable;Ljava/util/concurrent/ThreadPoolExecutor;)V";
+    private static final String MAKES_HANDLER = "(L" + BEAN + ";)Ljava/util/concurrent/RejectedExecutionHandler;";
+
+    /** What {@code makesAHandlerOf} says of a {@code rejectedExecution} linked to {@code body} in the bean. */
+    private static boolean marked(String factory, String makes, String owner, String name, String descriptor) {
+        return PoolTaskWeaver.makesAHandlerOf(TypeDescription.ForLoadedType.of(LambdaRejectionBean.class),
+                "rejectedExecution", makes,
+                new Handle(Opcodes.H_INVOKESTATIC, factory, "metafactory", "()V", false),
+                "the interface's own type", new Handle(Opcodes.H_INVOKESPECIAL, owner, name, descriptor, false));
+    }
+
+    @Test
+    @DisplayName("only a handler made of this class's own method, which nothing can override, is marked (#1238)")
+    void onlyAHandlerOfThisClassIsMarked() {
+        String lambdas = "java/lang/invoke/LambdaMetafactory";
+        assertTrue(marked(lambdas, MAKES_HANDLER, BEAN, "keep", HANDLED), "a private method of the woven class");
+        assertFalse(marked(lambdas, MAKES_HANDLER, BEAN, "keepOverridable", HANDLED), "a subclass may override it");
+        assertFalse(marked(lambdas, MAKES_HANDLER, "com/example/Other", "keep", HANDLED),
+                "nothing says that class was rewritten");
+        assertFalse(marked(lambdas, MAKES_HANDLER, BEAN, "keep", "()V"), "another method of that name");
+        assertFalse(marked(lambdas, "()Lcom/example/OwnHandler;", BEAN, "keep", HANDLED),
+                "an interface of the program's own, which no pool takes");
+        assertFalse(marked("com/example/OwnFactory", MAKES_HANDLER, BEAN, "keep", HANDLED),
+                "another factory may call anything");
+    }
+
+    /** The hooks of a library from before #1238. */
+    public static final class OlderHooks {
+        private static volatile String woven = "";
+
+        public static Runnable poolTask(Runnable task) {
+            return task;
+        }
+
+        public static void poolTaskOverrideWoven(String className) {
+            woven = className;
+        }
+    }
+
+    /** A pool with an override the older hooks know, and a handler they do not. */
+    static class LoggingPool extends ThreadPoolExecutor {
+        LoggingPool() {
+            super(1, 1, 0, TimeUnit.SECONDS, new LinkedBlockingQueue<>(), (task, pool) -> { });
+        }
+
+        @Override
+        protected void beforeExecute(Thread worker, Runnable task) {
+            super.beforeExecute(worker, task);
+        }
+    }
+
+    private static String woven(Class<?> type, Class<?> hooks) {
+        return new String(new ByteBuddy().redefine(type).visit(PoolTaskWeaver.of(hooks)).make().getBytes(),
+                StandardCharsets.ISO_8859_1);
+    }
+
+    @Test
+    @DisplayName("with a library from before #1238 the overrides are still rewritten and no handler is marked")
+    void anOlderLibraryGetsNoCallItLacks() {
+        assertTrue(woven(LoggingPool.class, AgentConcurrencyUtilHooks.class).contains("rejectionHandlerMade"));
+        assertTrue(woven(LambdaRejectionBean.class, AgentConcurrencyUtilHooks.class).contains("rejectionHandlerMade"));
+
+        String pool = woven(LoggingPool.class, OlderHooks.class);
+        assertTrue(pool.contains("poolTask"), "the override it does know hands over the caller's task");
+        assertEquals(LoggingPool.class.getName(), OlderHooks.woven, "and the library is told so");
+        assertFalse(pool.contains("rejectionHandlerMade"), "the call would fail inside user code");
+        assertFalse(woven(LambdaRejectionBean.class, OlderHooks.class).contains("rejectionHandlerMade"));
     }
 
     @Test
