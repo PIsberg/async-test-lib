@@ -46,6 +46,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `fields=true` or `arrays=true` and without `collections=true`** (#2218). Those modes wove monitor entries but
   not `Object.wait`, so the schedule kept the waiter's monitor from the thread that was to notify it, and
   correct code timed out while any other worker could run.
+- **A controlled schedule notices a lock let go in a wait the agent does not weave** (#2220). A wait in a class
+  outside `includes=`, a `super.wait()` or the condition of a write lock left the waiter recorded as the
+  holder, so correct code timed out while a third worker kept running.
 - **An injected interrupt that reached a woven wait names the body's line again** (#2218 review). The failure
   and `runner.interrupt site=` named the agent's hook instead.
 - **A thread's own recorded store replaces its read in `ABAProblemDetector`** (#1622). Recorded by hand, a thread

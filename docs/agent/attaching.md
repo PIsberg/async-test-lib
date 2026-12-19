@@ -337,10 +337,11 @@ not tell when a waiter has let its lock go (#1869). `Object.wait` is woven there
 schedule alone, since monitor entries are ([#2218](https://github.com/PIsberg/async-test-lib/issues/2218)). A woven
 `Object.wait` or `Condition.await` hands the waiter's hold back for the wait, and a worker
 re-confirms its own holds at each point, which catches a monitor left by an exception out of a
-`synchronized` method ([#1048](https://github.com/PIsberg/async-test-lib/issues/1048)). A hold the
-table still gets wrong (a wait in code that is not woven, a `super.wait()`, a write lock's condition) keeps
-the lock from its peers while any other worker can run, so a round whose third worker polls until a notify
-times out. When no ready worker can proceed, the round is handed out anyway, and
+`synchronized` method ([#1048](https://github.com/PIsberg/async-test-lib/issues/1048)). A
+wait the agent does not weave (a class outside `includes=`, a `super.wait()`, a write lock's condition) is
+noticed once the waiting worker has escaped, and its hold is dropped until it is back
+([#2220](https://github.com/PIsberg/async-test-lib/issues/2220)); the exception is a monitor waited on by a
+virtual thread the body started, which keeps the monitor from its peers while any other worker can run. When no ready worker can proceed, the round is handed out anyway, and
 `runner.schedule.round` counts it as `fallbacks=`. A thread the body starts with a
 woven `Thread.start` (or a `Thread.Builder`) joins the round at its first point, under a slot the
 order of the starts decides, and an untimed `join` on it waits inside the schedule, so a worker
