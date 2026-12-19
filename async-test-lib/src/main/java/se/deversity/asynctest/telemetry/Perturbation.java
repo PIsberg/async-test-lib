@@ -41,7 +41,8 @@ import java.util.concurrent.locks.LockSupport;
  * round in twenty. So the run remembers which windows, an object's field or a map's key, two threads
  * have both reached, and counts a {@code schedulePoint()} as one, since the test marked it. Once a
  * worker has met such windows, one of a body's {@value #PAUSES_PER_BODY} pauses is drawn over those
- * alone, and the others over all of them as before.
+ * alone, and the others over all of them as before. A thread or task the round adopts draws the same
+ * way, over the shared windows recent adoptees met (#2224).
  *
  * <p>A thread a worker starts, and a task a worker hands to an executor, pause too (#2073), when
  * the agent weaves the start or the submit ({@code collections=true}): the round adopts the thread
@@ -127,8 +128,9 @@ public final class Perturbation {
      * @param windows per worker slot, the windows it met in its last body execution, then how many
      *                threads and tasks the last adopting round adopted and the windows up to
      *                {@value #ADOPTED_RECORD} of them met, then per worker slot the shared windows
-     *                among those it met, then who reached which window; one record for the whole run,
-     *                from {@link #newWindows(int)}, so each round learns from the last
+     *                among those it met, the same for each recorded thread or task, then who reached
+     *                which window; one record for the whole run, from {@link #newWindows(int)}, so each
+     *                round learns from the last
      */
     public static Perturbation open(long seed, AtomicIntegerArray windows) {
         OPEN.incrementAndGet();
@@ -137,7 +139,7 @@ public final class Perturbation {
 
     /** {@return a per-slot window record for a run of {@code workers} workers} */
     public static AtomicIntegerArray newWindows(int workers) {
-        return new AtomicIntegerArray(2 * workers + 1 + ADOPTED_RECORD + REACHED);
+        return new AtomicIntegerArray(2 * workers + 1 + 2 * ADOPTED_RECORD + REACHED);
     }
 
     /** {@return how many pauses adopted threads and tasks share this round} */
@@ -152,12 +154,17 @@ public final class Perturbation {
 
     /** {@return the round's worker count} */
     private int workers() {
-        return (windows.length() - 1 - ADOPTED_RECORD - REACHED) / 2;
+        return (windows.length() - 1 - 2 * ADOPTED_RECORD - REACHED) / 2;
     }
 
     /** {@return where the record keeps how many shared windows the worker in {@code slot} met} */
     private int sharedCount(int slot) {
         return workers() + 1 + ADOPTED_RECORD + slot;
+    }
+
+    /** {@return the same for an adopted thread or task whose window count is kept at {@code record}} */
+    private int adoptedSharedCount(int record) {
+        return record + ADOPTED_RECORD + workers();
     }
 
     /**
@@ -206,6 +213,7 @@ public final class Perturbation {
                 windows.set(workers(), adopted);
                 for (int i = adopted; i < ADOPTED_RECORD; i++) {
                     windows.set(workers() + 1 + i, 0);
+                    windows.set(adoptedSharedCount(workers() + 1 + i), 0);
                 }
             }
         }
@@ -239,9 +247,10 @@ public final class Perturbation {
             // An adopted thread or task draws over what a recent adoptee met, from a random one with
             // a count: the workers that hand the work on may meet none, and the most any adoptee met
             // would let one long-lived thread dilute every short task's draw.
-            int met = adopted || workers() == 0 ? 0 : random.nextInt(workers());
-            int last = adopted ? recentAdoptee(random) : workers() == 0 ? 0 : windows.get(met);
-            int shared = i > 0 || adopted || workers() == 0 ? 0 : windows.get(sharedCount(met));
+            int met = adopted ? recentAdoptee(random) : workers() == 0 ? -1 : random.nextInt(workers());
+            int last = met < 0 ? 0 : windows.get(met);
+            int shared = i > 0 || met < 0 ? 0
+                    : windows.get(adopted ? adoptedSharedCount(met) : sharedCount(met));
             if (shared > 0) {
                 atShared = random.nextInt(shared);
                 at[i] = -1; // spent on the shared windows, so no window of the whole body has it
@@ -253,16 +262,16 @@ public final class Perturbation {
         return new Pauser(this, slot, at, atShared, random, record);
     }
 
-    /** {@return the window count of a recent adoptee, from a random start, or 0 when none is known} */
+    /** {@return where the window count of a recent adoptee is, from a random start, or -1 when none is known} */
     private int recentAdoptee(SplittableRandom random) {
         int start = random.nextInt(ADOPTED_RECORD);
         for (int i = 0; i < ADOPTED_RECORD; i++) {
-            int count = windows.get(workers() + 1 + (start + i) % ADOPTED_RECORD);
-            if (count > 0) {
-                return count;
+            int record = workers() + 1 + (start + i) % ADOPTED_RECORD;
+            if (windows.get(record) > 0) {
+                return record;
             }
         }
-        return 0;
+        return -1;
     }
 
     /** {@return the pauses of the next thread or task this round adopts} */
@@ -274,7 +283,7 @@ public final class Perturbation {
         int last = windows.get(workers());
         if (last > budget()) {
             if (pauser.random.nextInt(last) >= budget()) {
-                pauser.next = pauser.at.length; // draws no pause
+                pauser.keepNone();
             } else {
                 pauser.keepOne();
             }
@@ -510,7 +519,7 @@ public final class Perturbation {
         final int slot;
         final int[] at;
         /** Which of the shared windows to pause in, or {@code -1} for none (#2074). */
-        final int atShared;
+        int atShared;
         final SplittableRandom random;
         /** Whether a thread or task the round adopted, rather than a worker. */
         final boolean adopted;
@@ -559,16 +568,25 @@ public final class Perturbation {
 
         /** Keeps one of the drawn pauses, chosen at random, and drops the others. */
         void keepOne() {
-            at[at.length - 1] = at[random.nextInt(at.length)];
-            next = at.length - 1;
+            int kept = at[random.nextInt(at.length)];
+            if (kept < 0) { // the one drawn over the shared windows
+                next = at.length;
+            } else {
+                atShared = -1;
+                at[at.length - 1] = kept;
+                next = at.length - 1;
+            }
+        }
+
+        /** Drops every drawn pause. */
+        void keepNone() {
+            atShared = -1;
+            next = at.length;
         }
 
         void window(boolean shared) {
             int here = window;
             window++;
-            if (adopted) {
-                owner.windows.set(record, window);
-            }
             boolean pause = false;
             while (next < at.length && at[next] <= here) {
                 pause |= at[next] == here;
@@ -577,6 +595,10 @@ public final class Perturbation {
             if (shared) {
                 pause |= sharedWindow == atShared;
                 sharedWindow++;
+            }
+            if (adopted) {
+                owner.windows.set(record, window);
+                owner.windows.set(owner.adoptedSharedCount(record), sharedWindow);
             }
             // Adopted threads and tasks share a budget per round, so handing out a thousand tasks
             // does not add a thousand pauses to one body.

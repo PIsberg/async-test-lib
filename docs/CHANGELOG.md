@@ -61,8 +61,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **`perturb = true` finds the shared window behind many private ones** (#2074). Its 3 pauses per body
   were drawn evenly over every read-then-write the body makes, so a body that first updates 60 objects of
   its own paused in the one update it shares in about one round in twenty. The run now remembers which
-  windows two threads have both reached, and draws one of the 3 pauses over those alone. The cap on
-  pauses, and so on cost, is unchanged.
+  windows two threads have both reached, and draws one of the 3 pauses over those alone. A thread a
+  worker starts and a task it hands to a pool do the same (#2224). The cap on pauses, and so on cost, is
+  unchanged.
 - **A run names a pool it could not ask** (#2211). Before `POOLED_OBJECT_USE_AFTER_RETURN` reports a use the
   agent saw, it asks the pool whether the object is back. When the pool cannot be read the use is not
   reported, and the run now says so once, with the pool's class, in `runner.telemetry.pool-unreadable` at
