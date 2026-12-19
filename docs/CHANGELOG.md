@@ -37,6 +37,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **With `fields=true` alone, a field guarded by a `ReentrantLock` is no longer reported** (#1869). The agent
+  wove `java.util.concurrent` lock calls only with `collections=true`, so `AtomicityValidator` said that
+  correct code wrote the field with no lock, and could only add that it might have missed one. Lock calls are
+  now woven with either option. A `LockLeakDetector` or lock-order finding that needed `collections=true`
+  can therefore appear with `fields=true` alone too.
 - **A pool subclass that lends by itself no longer hides races behind a call typed by the pool class**
   (#2209). A `borrowObject()` on a `GenericObjectPool`-typed field ordered the two borrowers whatever
   the object behind the field did, so an override that hands out one object with no lock was never

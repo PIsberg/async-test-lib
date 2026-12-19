@@ -1748,7 +1748,7 @@ public class AtomicityValidator implements RoundScoped {
 
     /**
      * Whether the agent is attached but did not weave lock calls, so a lock taken around an
-     * access went unseen. Only {@code collections=true} weaves them (#1866).
+     * access went unseen. {@code fields=true} and {@code collections=true} weave them (#1866, #1869).
      */
     private final BooleanSupplier lockCallsUnseen;
 
@@ -1758,9 +1758,9 @@ public class AtomicityValidator implements RoundScoped {
      * lock" means only "no lock seen" (#1866).
      */
     static final String LOCK_CALLS_NOT_WOVEN_NOTE =
-            " (the agent ran without collections=true, so it did not see a ReentrantLock or other"
+            " (the agent ran without fields=true and collections=true, so it did not see a ReentrantLock or other"
                     + " java.util.concurrent lock being taken; if one guards these accesses, this is"
-                    + " not a race. Attach with collections=true to check)";
+                    + " not a race. Attach with either option to check)";
 
     /** Creates a validator that asks the agent whether it saw lock calls. */
     public AtomicityValidator() {

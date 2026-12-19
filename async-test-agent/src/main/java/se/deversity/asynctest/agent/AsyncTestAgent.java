@@ -442,11 +442,17 @@ public final class AsyncTestAgent {
         // from inside somebody's woven test body.
         List<AsmVisitorWrapper> collectionSubstitutions =
                 options.collections() ? collectionSubstitutions() : List.of();
+        // With field weaving alone the lock calls come along: a field written under a ReentrantLock the
+        // agent did not see reads as written with no lock, a false finding on correct code (#1869).
+        // With collections=true they are in the list above.
+        List<AsmVisitorWrapper> lockSubstitutions = weaveFields && !options.collections()
+                ? CollectionAccessWeaver.lockSubstitutions(lockHooks()) : List.of();
         // A lock its owner releases in close(), as Chronicle Map's query context does (#1986). Kept
         // out of the list above because it must be the innermost wrapper: a wrapper visited later
         // sees what an earlier one inserted, and the poll and store analyses of the tables and the
         // field weaver read a value handed to a static call as tested (#1278).
-        AsmVisitorWrapper lockOwnerClose = options.collections() ? lockOwnerCloseWeaving() : null;
+        AsmVisitorWrapper lockOwnerClose = options.collections() || weaveFields
+                ? LockOwnerCloseWeaver.of(lockHooks()) : null;
         // With field weaving, the one call that runs every coroutine step is woven too, so a field
         // access is known to be a coroutine's and not only its thread's (#1007).
         AsmVisitorWrapper coroutineSteps = weaveFields ? coroutineStepWeaving() : null;
@@ -488,7 +494,7 @@ public final class AsyncTestAgent {
                     // Woven code calls the library by name. A class whose loader cannot find the
                     // library (a plugin host's or a code generator's isolated loader) would fail
                     // with NoClassDefFoundError the first time it ran, so it is left as it is (#1833).
-                    if (!libraryVisibleFrom(classLoader, options.collections(), options.debug())) {
+                    if (!libraryVisibleFrom(classLoader, options.collections() || weaveFields, options.debug())) {
                         return b;
                     }
                     DynamicType.Builder<?> started = b;
@@ -567,6 +573,9 @@ public final class AsyncTestAgent {
                         // subclass is woven first, as it always is at load (#1607).
                         woven = woven.visit(CollectionAccessWeaver.forLoader(substitution, classLoader));
                     }
+                    for (AsmVisitorWrapper lockCalls : lockSubstitutions) {
+                        woven = woven.visit(CollectionAccessWeaver.forLoader(lockCalls, classLoader));
+                    }
                     return woven;
                 })
                 .installOn(inst);
@@ -575,7 +584,11 @@ public final class AsyncTestAgent {
         // table is woven (#731), and saying so before the transformer exists would turn every
         // thread that inherited a daemon flag into one.
         if (!collectionSubstitutions.isEmpty()) {
-            announceThreadWeaving();
+            announceWeaving("threadWeavingInstalled", "Thread weaving is installed but the library could not be"
+                    + " told; daemon-hygiene detectors keep reading the inherited daemon flag.");
+        } else if (!lockSubstitutions.isEmpty()) {
+            announceWeaving("lockWeavingInstalled", "Lock weaving is installed but the library could not be told;"
+                    + " findings keep saying that the agent did not see java.util.concurrent locks.");
         }
         TelemetryRegistry.agentInstalled(weaveFields, options.collections());
         if (!includes.isEmpty()) {
@@ -604,8 +617,8 @@ public final class AsyncTestAgent {
 
     /**
      * {@return whether {@code loader} finds the library classes woven code calls} {@code
-     * TelemetryRegistry} is called by every weaver, and with collection weaving the hook classes
-     * in the library's root package are called too.
+     * TelemetryRegistry} is called by every weaver, and with collection or field weaving the hook
+     * classes in the library's root package are called too.
      *
      * <p>A loader that answers no is a plugin host's or a code generator's, isolated from the
      * application class path on purpose (Apache Paimon's {@code ComponentClassLoader}, #1833).
@@ -615,10 +628,10 @@ public final class AsyncTestAgent {
      * debug=true}. Each loader is asked once.
      *
      * @param loader      the loader of a class about to be woven, never the bootstrap loader
-     * @param collections whether collection weaving is on
+     * @param rootHooks   whether woven code calls hook classes of the library's root package
      * @param debug       whether to report every such loader rather than the first
      */
-    static boolean libraryVisibleFrom(ClassLoader loader, boolean collections, boolean debug) {
+    static boolean libraryVisibleFrom(ClassLoader loader, boolean rootHooks, boolean debug) {
         Boolean known = LIBRARY_VISIBLE.get(loader);
         if (known != null) {
             return known;
@@ -626,7 +639,7 @@ public final class AsyncTestAgent {
         String missing = null;
         // ClassInitHooks is called from woven static initializers (#1616): missing, they would fail
         // with ExceptionInInitializerError, so a library without it leaves the classes unwoven.
-        for (String name : collections
+        for (String name : rootHooks
                 ? List.of(TelemetryRegistry.class.getName(), ClassInitHooks.class.getName(),
                         ConstructionWeaver.HOOKS)
                 : List.of(TelemetryRegistry.class.getName(), ClassInitHooks.class.getName())) {
@@ -659,37 +672,36 @@ public final class AsyncTestAgent {
     }
 
     /**
-     * Tells the library that {@code Thread.setDaemon} is woven in this JVM, so that the absence
-     * of a recorded decision means something (#731).
+     * Tells the library what is woven in this JVM, so that the absence of a record means something:
+     * {@code threadWeavingInstalled} for the whole collection set, {@code Thread.setDaemon} (#731) and
+     * the lock calls in it, {@code lockWeavingInstalled} for the lock calls alone (#1869).
      *
-     * <p>A failure is swallowed: the library then keeps reading the daemon flag as it does
-     * without the agent, which misses the inherited case but reports nothing wrong, and the
+     * <p>A failure is swallowed: the library then reads the daemon flag and words its findings as it
+     * does without the agent's word, which reports nothing wrong, and the
      * transformer is already installed, so failing the install here would leave it woven with
      * the at-most-once gate released.
      */
-    private static void announceThreadWeaving() {
+    private static void announceWeaving(String announcement, String ifItFails) {
         try {
             Class.forName(CollectionAccessWeaver.threadHooksClassName(), true,
                             AsyncTestAgent.class.getClassLoader())
-                    .getMethod("threadWeavingInstalled")
+                    .getMethod(announcement)
                     .invoke(null);
         } catch (ReflectiveOperationException e) {
-            System.err.println("[ASYNC-TEST-AGENT] Thread weaving is installed but the library "
-                    + "could not be told; daemon-hygiene detectors keep reading the inherited "
-                    + "daemon flag. Cause: " + e);
+            System.err.println("[ASYNC-TEST-AGENT] " + ifItFails + " Cause: " + e);
         }
     }
 
-    /** {@return the close weaver, its hook resolved by name as {@link #collectionSubstitutions} resolves its own} */
-    private static AsmVisitorWrapper lockOwnerCloseWeaving() {
+    /** {@return the library's lock hooks, resolved by name as {@link #collectionSubstitutions} resolves its own} */
+    private static Class<?> lockHooks() {
         try {
-            return LockOwnerCloseWeaver.of(Class.forName(CollectionAccessWeaver.lockHooksClassName(), false,
-                    AsyncTestAgent.class.getClassLoader()));
+            return Class.forName(CollectionAccessWeaver.lockHooksClassName(), false,
+                    AsyncTestAgent.class.getClassLoader());
         } catch (ClassNotFoundException e) {
             throw new IllegalStateException(
-                    "collections=true needs " + CollectionAccessWeaver.lockHooksClassName()
+                    "fields=true and collections=true need " + CollectionAccessWeaver.lockHooksClassName()
                             + " on the classpath; add the async-test-lib dependency, or drop the"
-                            + " collections= option", e);
+                            + " option", e);
         }
     }
 

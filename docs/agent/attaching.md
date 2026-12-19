@@ -151,6 +151,11 @@ produces a run that is clean because nothing was looked at. Likewise, the first 
 in a JVM whose agent has `fields=true` or `collections=true` off prints one stderr line naming what
 was therefore not analysed (#2045).
 
+Lock calls (`ReentrantLock`, `ReadWriteLock`, `StampedLock` and anything else used as a
+`java.util.concurrent.locks.Lock`) are woven with `fields=true` or `collections=true` (#1869), and so is a
+close that releases a lock its owner held. A field guarded by such a lock is therefore read as guarded in
+both modes.
+
 **`fields=true`: what it buys and what it costs.** Accessor weaving binds `Advice` to method
 entry, so it can only see a field reached *through* a getter or setter. A bare `count++` inside a
 method compiles to `GETFIELD` / `PUTFIELD` with no method call to bind to, and that is the most

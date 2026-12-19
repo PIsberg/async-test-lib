@@ -137,7 +137,9 @@ final class RunReporter {
             missed.add("fields=true (plain field reads and writes outside getters and setters)");
         }
         if (off.contains("collections")) {
-            missed.add("collections=true (collection calls, lock calls and swallowed interrupts)");
+            // With fields=true the lock calls were analysed (#1869).
+            missed.add(off.contains("fields") ? "collections=true (collection calls, lock calls and swallowed interrupts)"
+                    : "collections=true (collection calls and swallowed interrupts)");
         }
         if (missed.isEmpty()) {
             return "";
