@@ -48,7 +48,7 @@ import org.jspecify.annotations.Nullable;
  * code counts as a held lock with no declaration at all. A {@code synchronized} method has no such
  * instruction, so the weaver calls {@link #methodMonitorAcquired(Object)} at its entry and
  * {@link #methodMonitorReleased(Object)} before each return, and its monitor counts in everything
- * the method calls (#822). With {@code collections=true} the woven
+ * the method calls (#822). With {@code fields=true} or {@code collections=true} the woven
  * {@code Lock.lock()}/{@code unlock()} call sites feed the same stack through
  * {@code AgentLockHooks}, read-write views resolved to their owner and read views marked shared,
  * so a {@link java.util.concurrent.locks.ReentrantLock} needs no declaration either. What still

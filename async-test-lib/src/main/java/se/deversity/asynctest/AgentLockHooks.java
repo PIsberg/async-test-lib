@@ -263,17 +263,28 @@ public final class AgentLockHooks {
      * first is paused inside, and hide exactly the overlap a read-side race needs. Any other
      * {@code Lock} implementation may be shared too, so only these two are named to the schedule;
      * the rest get a plain scheduling point.
+     *
+     * <p>None is named while only {@code fields=true} weaves the lock calls (#1869): {@code Condition.await}
+     * is woven with {@code collections=true}, so without it the schedule would keep a lock its waiter has let
+     * go, refuse the peer that is to signal, and stall the round. Such a call is then no scheduling point
+     * either, as before those calls were woven there.
      */
     private static boolean exclusive(Lock lock) {
-        return lock instanceof ReentrantLock
-                || lock instanceof ReentrantReadWriteLock.WriteLock;
+        return !AgentThreadHooks.locksWovenWithoutWaits()
+                && (lock instanceof ReentrantLock || lock instanceof ReentrantReadWriteLock.WriteLock);
+    }
+
+    private static void point() {
+        if (!AgentThreadHooks.locksWovenWithoutWaits()) {
+            ControlledSchedule.point();
+        }
     }
 
     private static void beforeBlockingAcquire(Lock lock) {
         if (exclusive(lock)) {
             ControlledSchedule.acquiring(lock);
         } else {
-            ControlledSchedule.point();
+            point();
         }
     }
 
@@ -518,7 +529,7 @@ public final class AgentLockHooks {
      */
     public static boolean tryLock(Lock receiver) {
         noteWriteAttempt(receiver, true);
-        ControlledSchedule.point();
+        point();
         boolean acquired = receiver.tryLock();
         if (acquired) {
             if (exclusive(receiver)) {
@@ -541,7 +552,7 @@ public final class AgentLockHooks {
      */
     public static boolean tryLock(Lock receiver, long time, TimeUnit unit) throws InterruptedException {
         noteWriteAttempt(receiver, true);
-        ControlledSchedule.point();
+        point();
         boolean acquired = receiver.tryLock(time, unit);
         if (acquired) {
             if (exclusive(receiver)) {

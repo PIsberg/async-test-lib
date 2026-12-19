@@ -153,6 +153,11 @@ public final class AgentThreadHooks {
         lockWeavingInstalled = true;
     }
 
+    /** {@return whether lock calls are woven but the waits that let a lock go, {@code Condition.await}, are not} */
+    static boolean locksWovenWithoutWaits() {
+        return lockWeavingInstalled && !threadWeavingInstalled;
+    }
+
     /**
      * {@return whether woven {@code setDaemon} calls are being recorded in this JVM}
      *

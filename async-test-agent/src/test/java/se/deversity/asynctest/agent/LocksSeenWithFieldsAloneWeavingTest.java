@@ -4,6 +4,7 @@ import com.example.agentfixture.DirectFieldMutationBean;
 import com.example.agentfixture.LockGuardedCounters;
 import com.example.agentfixture.ReadLockWritingBean;
 import com.example.agentfixture.ReadWriteLockBean;
+import com.example.agentfixture.SignalledWaiterBean;
 import com.example.agentfixture.StampedLockBean;
 import net.bytebuddy.agent.ByteBuddyAgent;
 import org.junit.jupiter.api.AfterEach;
@@ -12,15 +13,21 @@ import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import se.deversity.asynctest.AgentThreadHooks;
+import se.deversity.asynctest.AsyncTestConfig;
+import se.deversity.asynctest.AsyncTestRunner;
+import se.deversity.asynctest.Preset;
 import se.deversity.asynctest.diagnostics.AtomicityValidator;
 import se.deversity.asynctest.telemetry.TelemetryBridge;
 import se.deversity.asynctest.telemetry.TelemetryRegistry;
 
+import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
 
+import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assumptions.assumeTrue;
@@ -107,9 +114,32 @@ class LocksSeenWithFieldsAloneWeavingTest {
                 "the locks are seen now, so the finding must not say they were not: " + report.unsafeFieldAccesses);
     }
 
+    /**
+     * A schedule that kept the waiter's lock, since no woven await handed it back, would never grant it to
+     * the signaller while the spinner can run, and the round would time out.
+     */
+    @Test
+    @DisplayName("a controlled schedule does not keep the lock of a worker parked in Condition.await")
+    void aWaitersLockDoesNotStallAControlledRound() {
+        Map<Integer, SignalledWaiterBean> beans = new ConcurrentHashMap<>();
+        AtomicInteger bodies = new AtomicInteger();
+        assertDoesNotThrow(() -> AsyncTestRunner.run(
+                AsyncTestConfig.builder().threads(3).invocations(20).controlledSchedule(true).runSeed(1869L)
+                        .preset(Preset.NONE).timeoutMs(20_000).licenseMockMode(true).build(), () -> {
+                    int body = bodies.getAndIncrement();
+                    SignalledWaiterBean bean = beans.computeIfAbsent(body / 3, r -> new SignalledWaiterBean());
+                    switch (body % 3) {
+                        case 0 -> bean.await();
+                        case 1 -> bean.spin();
+                        default -> bean.signal();
+                    }
+                }));
+    }
+
     @Test
     @DisplayName("the library is told that lock calls are woven, and that thread calls are not")
     void theLibraryKnowsWhatIsWoven() {
+        TelemetryRegistry.start(); // lockCallsUnseen() answers false whatever is woven while it is stopped
         assertFalse(AgentThreadHooks.lockCallsUnseen(), "fields=true weaves lock calls");
         assertFalse(AgentThreadHooks.isThreadWeavingInstalled(),
                 "setDaemon is woven only with collections=true, and the daemon detectors rely on that answer");

@@ -331,12 +331,14 @@ too
 ([#2112](https://github.com/PIsberg/async-test-lib/issues/2112)). Two or more blocked on one
 monitor at once, or a worker that enters it again before the one it was handed to wakes, count as
 escapes, since the JVM decides who gets it. Read locks, other `Lock`
-implementations and `StampedLock` are plain points, since they may be shared. A woven
+implementations and `StampedLock` are plain points, since they may be shared. With `fields=true` alone
+the schedule leaves lock calls out: `Condition.await` is woven only with `collections=true`, so it could
+not tell when a waiter has let its lock go (#1869). A woven
 `Object.wait` or `Condition.await` hands the waiter's hold back for the wait, and a worker
 re-confirms its own holds at each point, which catches a monitor left by an exception out of a
 `synchronized` method ([#1048](https://github.com/PIsberg/async-test-lib/issues/1048)). A hold the
-table still gets wrong (a wait in code that is not woven, a write lock's condition) cannot stall
-the round: when no ready worker can proceed, the round is handed out anyway, and
+table still gets wrong (a wait in code that is not woven, a write lock's condition) does not stall the round
+once every ready worker waits: when none can proceed, the round is handed out anyway, and
 `runner.schedule.round` counts it as `fallbacks=`. A thread the body starts with a
 woven `Thread.start` (or a `Thread.Builder`) joins the round at its first point, under a slot the
 order of the starts decides, and an untimed `join` on it waits inside the schedule, so a worker
