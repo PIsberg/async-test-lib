@@ -96,14 +96,14 @@ class LambdaRejectionHandlerWeavingTest {
     @Test
     @DisplayName("a reference to a method an unwoven subclass overrides keeps the pool unwrapped")
     void anOverridableReferenceIsLeftAlone() {
-        List<Runnable> refused = new CopyOnWriteArrayList<>();
+        List<Runnable> seen = new CopyOnWriteArrayList<>(); // not "refused": the bean has a field of that name
         LambdaRejectionBean bean = new LambdaRejectionBean() {
             @Override
             protected void keepOverridable(Runnable task, ThreadPoolExecutor pool) {
-                refused.add(task);
+                seen.add(task);
             }
         };
-        refuseOne(bean, bean.withOverridableReference(), false, refused,
+        refuseOne(bean, bean.withOverridableReference(), false, seen,
                 "the override would be handed the wrapper");
     }
 

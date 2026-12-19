@@ -243,8 +243,8 @@ class PendingFutureAgentFeedTest {
     @Test
     void aSourceOutsideTheJdkIsWalkedOnlyByTheAddAllItself() throws Throwable {
         LazySource source = new LazySource();
-        findingsWhen(future -> AgentCollectionHooks.collectionAddAll(
-                Collections.synchronizedList(new ArrayList<>()), source));
+        // A list of each body's own: one that publishes its elements has them read once more for that.
+        findingsWhen(future -> AgentCollectionHooks.collectionAddAll(new ArrayList<>(), source));
         assertEquals(6, source.walks.get(), "one walk a body, the one addAll makes: a second could build"
                 + " a second set of elements (#1854)");
     }

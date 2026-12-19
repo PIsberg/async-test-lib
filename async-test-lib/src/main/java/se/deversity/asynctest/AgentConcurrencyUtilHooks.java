@@ -9484,7 +9484,8 @@ public final class AgentConcurrencyUtilHooks {
     /**
      * Per rejection handler class: whether it is one of the JDK's policies, or its
      * {@code rejectedExecution} is declared in a class the agent rewrote to hand over the caller's
-     * task (#1173), or it is a lambda or method reference the agent rewrote the body of (#1238). A class reflection cannot read counts as looking at the task.
+     * task (#1173), or it is a lambda or method reference the agent rewrote the body of (#1238). A
+     * class reflection cannot read counts as looking at the task.
      */
     private static final ClassValue<Boolean> HANDLER_SEES_NO_WRAPPER = new ClassValue<>() {
         @Override
