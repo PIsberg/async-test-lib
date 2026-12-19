@@ -359,22 +359,22 @@ class PendingFutureAgentFeedTest {
     }
 
     /** A queue and a map of the program's own that leave {@code addAll} and {@code putAll} to the JDK. */
-    private static final class OwnQueue extends ConcurrentLinkedQueue<Object> {
+    private static final class InheritingQueue extends ConcurrentLinkedQueue<Object> {
         private static final long serialVersionUID = 1L;
     }
 
-    private static final class OwnMap extends ConcurrentHashMap<Object, Object> {
+    private static final class InheritingMap extends ConcurrentHashMap<Object, Object> {
         private static final long serialVersionUID = 1L;
     }
 
     @Test
     void aReceiverThatInheritsTheJdksAddAllReadsItsSourceOnce() throws Throwable {
         LazySource source = new LazySource();
-        findingsWhen(future -> AgentCollectionHooks.collectionAddAll(new OwnQueue(), source));
+        findingsWhen(future -> AgentCollectionHooks.collectionAddAll(new InheritingQueue(), source));
         assertEquals(6, source.walks.get(), "its class is the program's, but the addAll that runs is the JDK's (#2225)");
 
         java.util.concurrent.atomic.AtomicInteger built = new java.util.concurrent.atomic.AtomicInteger();
-        Map<Object, Object> into = new OwnMap();
+        Map<Object, Object> into = new InheritingMap();
         AgentCollectionHooks.mapPutAll(into, new java.util.AbstractMap<>() {
             @Override
             public java.util.Set<Map.Entry<Object, Object>> entrySet() {

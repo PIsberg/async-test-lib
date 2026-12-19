@@ -156,7 +156,7 @@ public class SemaphoreMisuseDetector extends AbstractInstanceDetector<SemaphoreM
     }
 
     /** One release too large for a slip and too small for {@link #opensForGood}, and what was taken before it. */
-    private record LargeRelease(long extra, long takenBefore) {
+    record LargeRelease(long extra, long takenBefore) {
     }
 
     /**
