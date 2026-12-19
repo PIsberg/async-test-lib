@@ -223,6 +223,15 @@ class SwapPublicationWindowTest {
     }
 
     @Test
+    @DisplayName("and one stored by a release swap, weak or exchange (#1336)")
+    void aReleaseSwapPublishesWhatItStores() throws InterruptedException {
+        assertEquals(0, roundsReported(atomicReferenceSwappedBy((slot, box) ->
+                TelemetryRegistry.weakCompareAndSetReleaseAtomicReference(slot, null, box))), ORDERED);
+        assertEquals(0, roundsReported(atomicReferenceSwappedBy((slot, box) ->
+                TelemetryRegistry.compareAndExchangeReleaseAtomicReference(slot, null, box) == null)), ORDERED);
+    }
+
+    @Test
     @DisplayName("an exchange that lost publishes nothing, and returns what the slot held")
     void aLostExchangePublishesNothing() throws InterruptedException {
         RaceConditionDetector detector = new RaceConditionDetector();

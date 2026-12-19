@@ -797,8 +797,9 @@ stamps `nextRetryTimestamp`, and a caller in between half-opens a breaker that s
 async-findings probe (`EarlyTest`, 8 threads, 200 rounds) three runs reported 9, 7 and 9 such reads,
 with 13, 14 and 13 early half-opens; with the timestamp written before the swap, two runs had no early
 half-open and no finding. The order is exact: the read is numbered after it returned and the write before it stored.
-A publication is a successful `compareAndSet`, `weakCompareAndSetVolatile` or `compareAndExchange`;
-the update and accumulate forms store what a function computed, and they, `set` and `getAndSet` end
+A publication is a successful `compareAndSet`, `weakCompareAndSetVolatile` or `compareAndExchange`, or
+a release flavour of the last two; an acquire flavour publishes nothing, the update and accumulate
+forms store what a function computed, and they, `set` and `getAndSet` end
 the last publication instead, so a reader of their value saw none. A thread's window lasts from its
 swap, or from its read of another thread's swap, to its next operation on the same reference, and never
 past the round. The publisher's first 8 writes in it count, and a store or swap that ends it withdraws

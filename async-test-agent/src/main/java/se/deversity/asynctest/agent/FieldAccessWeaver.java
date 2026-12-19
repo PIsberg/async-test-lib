@@ -324,8 +324,9 @@ final class FieldAccessWeaver {
      * The stores are offers (#664) and releases, and the two acquiring reads are acquires of the
      * store whose value they returned, the model a volatile field has (#741). The update,
      * accumulate, exchange and weak-volatile forms store with a volatile write too, and their
-     * hooks run them as that read and that swap (#1334). {@code weakCompareAndSetPlain} and the
-     * deprecated {@code weakCompareAndSet} have plain memory semantics and are left alone.
+     * hooks run them as that read and that swap (#1334). The acquire and release flavours order
+     * the side they name (#1336). {@code weakCompareAndSetPlain} and the deprecated
+     * {@code weakCompareAndSet} have plain memory semantics and are left alone.
      */
     private static final Map<String, String> ATOMIC_REFERENCE_FORMS = Map.ofEntries(
             Map.entry("set", "(" + OBJECT + ")V"),
@@ -340,7 +341,11 @@ final class FieldAccessWeaver {
             Map.entry("accumulateAndGet", "(" + OBJECT + "Ljava/util/function/BinaryOperator;)" + OBJECT),
             Map.entry("getAndAccumulate", "(" + OBJECT + "Ljava/util/function/BinaryOperator;)" + OBJECT),
             Map.entry("compareAndExchange", "(" + OBJECT + OBJECT + ")" + OBJECT),
-            Map.entry("weakCompareAndSetVolatile", "(" + OBJECT + OBJECT + ")Z"));
+            Map.entry("weakCompareAndSetVolatile", "(" + OBJECT + OBJECT + ")Z"),
+            Map.entry("compareAndExchangeAcquire", "(" + OBJECT + OBJECT + ")" + OBJECT),
+            Map.entry("compareAndExchangeRelease", "(" + OBJECT + OBJECT + ")" + OBJECT),
+            Map.entry("weakCompareAndSetAcquire", "(" + OBJECT + OBJECT + ")Z"),
+            Map.entry("weakCompareAndSetRelease", "(" + OBJECT + OBJECT + ")Z"));
 
     /**
      * The {@code AtomicReferenceFieldUpdater} calls substituted; the hook is the name plus
@@ -363,7 +368,8 @@ final class FieldAccessWeaver {
      * The {@code AtomicReferenceArray} calls substituted; the hook is the name plus
      * {@code ReferenceArray}. {@code get} and {@code getAcquire} acquire the store of that element
      * whose value they returned (#741). The update, accumulate, exchange and weak-volatile forms
-     * run as that get and the woven compareAndSet, as the {@code AtomicReference} ones do (#1336);
+     * run as that get and the woven compareAndSet, as the {@code AtomicReference} ones do, and the
+     * acquire and release flavours order the side they name (#1336);
      * {@code weakCompareAndSetPlain} and the deprecated {@code weakCompareAndSet} are left alone.
      */
     private static final Map<String, String> REFERENCE_ARRAY_FORMS = Map.ofEntries(
@@ -379,7 +385,11 @@ final class FieldAccessWeaver {
             Map.entry("accumulateAndGet", "(I" + OBJECT + "Ljava/util/function/BinaryOperator;)" + OBJECT),
             Map.entry("getAndAccumulate", "(I" + OBJECT + "Ljava/util/function/BinaryOperator;)" + OBJECT),
             Map.entry("compareAndExchange", "(I" + OBJECT + OBJECT + ")" + OBJECT),
-            Map.entry("weakCompareAndSetVolatile", "(I" + OBJECT + OBJECT + ")Z"));
+            Map.entry("weakCompareAndSetVolatile", "(I" + OBJECT + OBJECT + ")Z"),
+            Map.entry("compareAndExchangeAcquire", "(I" + OBJECT + OBJECT + ")" + OBJECT),
+            Map.entry("compareAndExchangeRelease", "(I" + OBJECT + OBJECT + ")" + OBJECT),
+            Map.entry("weakCompareAndSetAcquire", "(I" + OBJECT + OBJECT + ")Z"),
+            Map.entry("weakCompareAndSetRelease", "(I" + OBJECT + OBJECT + ")Z"));
 
     /**
      * The {@code AtomicStampedReference} calls substituted; the hook is the name plus
@@ -1630,9 +1640,11 @@ final class FieldAccessWeaver {
                     case "getAndSet" -> arguments.length == 3 && isReference(result);
                     // The acquiring reads (#741); a plain or opaque get orders nothing.
                     case "getVolatile", "getAcquire" -> arguments.length == 2 && isReference(result);
-                    // The volatile exchange and weak swap (#1336); the one-sided flavours stay unwoven.
-                    case "compareAndExchange" -> arguments.length == 4 && isReference(result);
-                    case "weakCompareAndSet" -> arguments.length == 4 && result.getSort() == Type.BOOLEAN;
+                    // The exchanges and weak swaps, both sides or one (#1336); the plain one orders nothing.
+                    case "compareAndExchange", "compareAndExchangeAcquire", "compareAndExchangeRelease" ->
+                            arguments.length == 4 && isReference(result);
+                    case "weakCompareAndSet", "weakCompareAndSetAcquire", "weakCompareAndSetRelease" ->
+                            arguments.length == 4 && result.getSort() == Type.BOOLEAN;
                     default -> false;
                 };
                 return matches ? name + "ArrayReferenceHandle" : null;
@@ -1649,8 +1661,10 @@ final class FieldAccessWeaver {
                 case "compareAndSet" -> arguments.length == 3 && result.getSort() == Type.BOOLEAN;
                 case "getAndSet" -> arguments.length == 2 && isReference(result);
                 case "getVolatile", "getAcquire" -> arguments.length == 1 && isReference(result);
-                case "compareAndExchange" -> arguments.length == 3 && isReference(result);
-                case "weakCompareAndSet" -> arguments.length == 3 && result.getSort() == Type.BOOLEAN;
+                case "compareAndExchange", "compareAndExchangeAcquire", "compareAndExchangeRelease" ->
+                        arguments.length == 3 && isReference(result);
+                case "weakCompareAndSet", "weakCompareAndSetAcquire", "weakCompareAndSetRelease" ->
+                        arguments.length == 3 && result.getSort() == Type.BOOLEAN;
                 default -> false;
             };
             if (instanceMatches) {
@@ -1662,8 +1676,10 @@ final class FieldAccessWeaver {
                 case "compareAndSet" -> arguments.length == 2 && result.getSort() == Type.BOOLEAN;
                 case "getAndSet" -> arguments.length == 1 && isReference(result);
                 case "getVolatile", "getAcquire" -> arguments.length == 0 && isReference(result);
-                case "compareAndExchange" -> arguments.length == 2 && isReference(result);
-                case "weakCompareAndSet" -> arguments.length == 2 && result.getSort() == Type.BOOLEAN;
+                case "compareAndExchange", "compareAndExchangeAcquire", "compareAndExchangeRelease" ->
+                        arguments.length == 2 && isReference(result);
+                case "weakCompareAndSet", "weakCompareAndSetAcquire", "weakCompareAndSetRelease" ->
+                        arguments.length == 2 && result.getSort() == Type.BOOLEAN;
                 default -> false;
             };
             return staticMatches ? name + "StaticReferenceHandle" : null;

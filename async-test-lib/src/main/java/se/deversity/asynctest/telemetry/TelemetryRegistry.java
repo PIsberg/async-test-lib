@@ -6935,7 +6935,7 @@ public final class TelemetryRegistry {
     /**
      * Weaves a reference {@code VarHandle.weakCompareAndSet} on an instance field, which has
      * volatile semantics on a handle, as the strong swap a weak one may always be (#1336).
-     * {@code weakCompareAndSetPlain} and the acquire and release flavours stay unwoven.
+     * {@code weakCompareAndSetPlain} stays unwoven.
      *
      * @param handle   the handle the call site invoked
      * @param receiver the object whose field is the slot
@@ -7030,6 +7030,566 @@ public final class TelemetryRegistry {
                                                                 @Nullable Object expected,
                                                                 @Nullable Object update) {
         return compareAndSetArrayReferenceHandle(handle, array, index, expected, update);
+    }
+
+    // ---- One-sided swaps of the reference slots (#1336) ------------------------------------------
+    //
+    // A release swap publishes what it stored, as compareAndSet does, and acquires nothing, so the
+    // witness of a lost compareAndExchangeRelease orders nothing. An acquire swap is the other half:
+    // it acquires what the store of the reference it read published, and the one it stores is
+    // published to nobody. Each runs the JDK's own one-sided exchange, never a stronger swap, and a
+    // weak one runs as the strong exchange of the same side, which a weak one may always be.
+
+    /**
+     * Performs {@code swap}, a release swap of the slot {@code field} names inside {@code holder}:
+     * a won one releases {@code update} to a read that returns it, after the store and announced
+     * before it, as {@link #swapAtomicReference} does (#1328).
+     */
+    private static boolean swapReleasing(Object holder, @Nullable Object selector, int index,
+                                         @Nullable String field, ABAProblemDetector.@Nullable AgentSlot aba,
+                                         @Nullable Object expected, @Nullable Object update,
+                                         ABAProblemDetector.AgentSlot.SlotSwap swap) {
+        HappensBefore.swapping(holder, field, update);
+        try {
+            boolean swapped = aba == null ? swap.swap(holder, selector, index, expected, update)
+                    : aba.compareAndSet(holder, selector, index, expected, update, swap);
+            if (swapped) {
+                slotReleased(holder, field, update);
+            }
+            return swapped;
+        } finally {
+            // A swap that throws stored nothing, and its announcement must not outlive it (#1356).
+            HappensBefore.swapEnded();
+        }
+    }
+
+    /**
+     * Performs {@code swap}, an acquire swap of the slot {@code field} names inside {@code holder}:
+     * a won one read {@code expected}, so it acquires what the store of that reference published,
+     * and releases nothing.
+     */
+    private static boolean swapAcquiring(Object holder, @Nullable Object selector, int index,
+                                         @Nullable String field, ABAProblemDetector.@Nullable AgentSlot aba,
+                                         @Nullable Object expected, @Nullable Object update,
+                                         ABAProblemDetector.AgentSlot.SlotSwap swap) {
+        Object released = HappensBefore.releasedSoFar(holder, field);
+        boolean swapped = aba == null ? swap.swap(holder, selector, index, expected, update)
+                : aba.compareAndSet(holder, selector, index, expected, update, swap);
+        if (swapped) {
+            slotAcquired(holder, field, expected, released);
+        }
+        return swapped;
+    }
+
+    @SuppressWarnings("unchecked") // the hook that passed it holds the atomic as this type
+    private static AtomicReference<Object> asReference(Object holder) {
+        return (AtomicReference<Object>) holder;
+    }
+
+    /**
+     * Weaves {@code AtomicReference.weakCompareAndSetRelease}: a won swap publishes
+     * {@code update} to a read that returns it (#1336).
+     *
+     * @param slot     the atomic the call site invoked
+     * @param expected the reference the slot must hold
+     * @param update   the reference to store
+     * @return whether the swap happened
+     * @since 1.17.0
+     */
+    @SuppressWarnings("ReferenceEquality") // the slot compares by identity
+    public static boolean weakCompareAndSetReleaseAtomicReference(
+            AtomicReference<Object> slot,
+            @Nullable Object expected, @Nullable Object update) {
+        AgentConcurrencyUtilHooks.atomicSwapped(slot);
+        ControlledSchedule.point();
+        ownershipOffered(update, slot);
+        boolean swapped = swapReleasing(slot, null, 0, SLOT_VALUE, AgentConcurrencyUtilHooks.abaSlot(slot), expected, update,
+                (h, s, i, e, u) -> asReference(h).compareAndExchangeRelease(e, u) == e); // NOPMD CompareObjectsWithEquals - the slot compares by identity
+        if (swapped) {
+            AgentConcurrencyUtilHooks.atomicPublished(slot, update);
+        } else {
+            ownershipRefused(update, slot);
+        }
+        return swapped;
+    }
+
+    /**
+     * Weaves {@code AtomicReference.weakCompareAndSetAcquire}: a won swap acquires
+     * what the store of {@code expected} published, and publishes nothing itself (#1336).
+     *
+     * @param slot     the atomic the call site invoked
+     * @param expected the reference the slot must hold
+     * @param update   the reference to store
+     * @return whether the swap happened
+     * @since 1.17.0
+     */
+    @SuppressWarnings("ReferenceEquality") // the slot compares by identity
+    public static boolean weakCompareAndSetAcquireAtomicReference(
+            AtomicReference<Object> slot,
+            @Nullable Object expected, @Nullable Object update) {
+        AgentConcurrencyUtilHooks.atomicSwapped(slot);
+        ControlledSchedule.point();
+        ownershipOffered(update, slot);
+        ownershipRefused(update, slot); // the offer stays, its release does not: this swap publishes nothing
+        boolean swapped = swapAcquiring(slot, null, 0, SLOT_VALUE, AgentConcurrencyUtilHooks.abaSlot(slot), expected, update,
+                (h, s, i, e, u) -> asReference(h).compareAndExchangeAcquire(e, u) == e); // NOPMD CompareObjectsWithEquals - the slot compares by identity
+        if (swapped) {
+            AgentConcurrencyUtilHooks.atomicReplaced(slot);
+        }
+        return swapped;
+    }
+
+    /**
+     * Weaves {@code AtomicReference.compareAndExchangeRelease}, as
+     * {@link #weakCompareAndSetReleaseAtomicReference}. The witness of a lost exchange is read
+     * after it and acquires nothing (#1336); one equal to {@code expected} means the slot went back,
+     * and the exchange is tried again.
+     *
+     * @param slot     the atomic the call site invoked
+     * @param expected the reference the slot must hold
+     * @param update   the reference to store
+     * @return {@code expected} when the exchange happened, otherwise what the slot held
+     * @since 1.17.0
+     */
+    @SuppressWarnings("ReferenceEquality") // the slot compares by identity
+    public static @Nullable Object compareAndExchangeReleaseAtomicReference(
+            AtomicReference<Object> slot,
+            @Nullable Object expected, @Nullable Object update) {
+        for (;;) {
+            if (weakCompareAndSetReleaseAtomicReference(slot, expected, update)) {
+                return expected;
+            }
+            AgentConcurrencyUtilHooks.atomicRead(slot);
+            ABAProblemDetector.AgentSlot aba = AgentConcurrencyUtilHooks.abaSlot(slot);
+            Object witness = aba == null ? slot.getOpaque()
+                    : aba.read(slot, null, 0, (h, s, i) -> asReference(h).getOpaque());
+            AgentConcurrencyUtilHooks.atomicObserved(slot, witness);
+            if (witness != expected) { // NOPMD CompareObjectsWithEquals - the slot compares by identity
+                return witness;
+            }
+        }
+    }
+
+    /**
+     * Weaves {@code AtomicReference.compareAndExchangeAcquire}, as
+     * {@link #weakCompareAndSetAcquireAtomicReference}. The witness of a lost exchange is read
+     * with the woven acquiring read, so it acquires what the store of that reference published (#1336).
+     *
+     * @param slot     the atomic the call site invoked
+     * @param expected the reference the slot must hold
+     * @param update   the reference to store
+     * @return {@code expected} when the exchange happened, otherwise what the slot held
+     * @since 1.17.0
+     */
+    @SuppressWarnings("ReferenceEquality") // the slot compares by identity
+    public static @Nullable Object compareAndExchangeAcquireAtomicReference(
+            AtomicReference<Object> slot,
+            @Nullable Object expected, @Nullable Object update) {
+        for (;;) {
+            if (weakCompareAndSetAcquireAtomicReference(slot, expected, update)) {
+                return expected;
+            }
+            Object witness = getAcquireAtomicReference(slot);
+            if (witness != expected) { // NOPMD CompareObjectsWithEquals - the slot compares by identity
+                return witness;
+            }
+        }
+    }
+
+    /**
+     * Weaves {@code AtomicReferenceArray.weakCompareAndSetRelease}: a won swap publishes
+     * {@code update} to a read that returns it (#1336).
+     *
+     * @param slots    the array the call site invoked
+     * @param index    the element
+     * @param expected the reference the element must hold
+     * @param update   the reference to store
+     * @return whether the swap happened
+     * @since 1.17.0
+     */
+    @SuppressWarnings("ReferenceEquality") // the element compares by identity
+    public static boolean weakCompareAndSetReleaseReferenceArray(
+            AtomicReferenceArray<Object> slots, int index,
+            @Nullable Object expected, @Nullable Object update) {
+        ControlledSchedule.point();
+        slotOffered(update, slots, index);
+        return swapReleasing(slots, null, index, ReferenceSlots.element(index), AgentConcurrencyUtilHooks.abaSlot(slots, index), expected, update,
+                (h, s, i, e, u) -> asArray(h).compareAndExchangeRelease(i, e, u) == e); // NOPMD CompareObjectsWithEquals - the element compares by identity
+    }
+
+    /**
+     * Weaves {@code AtomicReferenceArray.weakCompareAndSetAcquire}: a won swap acquires
+     * what the store of {@code expected} published, and publishes nothing itself (#1336).
+     *
+     * @param slots    the array the call site invoked
+     * @param index    the element
+     * @param expected the reference the element must hold
+     * @param update   the reference to store
+     * @return whether the swap happened
+     * @since 1.17.0
+     */
+    @SuppressWarnings("ReferenceEquality") // the element compares by identity
+    public static boolean weakCompareAndSetAcquireReferenceArray(
+            AtomicReferenceArray<Object> slots, int index,
+            @Nullable Object expected, @Nullable Object update) {
+        ControlledSchedule.point();
+        slotOffered(update, slots, index);
+        return swapAcquiring(slots, null, index, ReferenceSlots.element(index), AgentConcurrencyUtilHooks.abaSlot(slots, index), expected, update,
+                (h, s, i, e, u) -> asArray(h).compareAndExchangeAcquire(i, e, u) == e); // NOPMD CompareObjectsWithEquals - the element compares by identity
+    }
+
+    /**
+     * Weaves {@code AtomicReferenceArray.compareAndExchangeRelease}, as
+     * {@link #weakCompareAndSetReleaseReferenceArray}. The witness of a lost exchange is read
+     * after it and acquires nothing (#1336); one equal to {@code expected} means the element went back,
+     * and the exchange is tried again.
+     *
+     * @param slots    the array the call site invoked
+     * @param index    the element
+     * @param expected the reference the element must hold
+     * @param update   the reference to store
+     * @return {@code expected} when the exchange happened, otherwise what the element held
+     * @since 1.17.0
+     */
+    @SuppressWarnings("ReferenceEquality") // the element compares by identity
+    public static @Nullable Object compareAndExchangeReleaseReferenceArray(
+            AtomicReferenceArray<Object> slots, int index,
+            @Nullable Object expected, @Nullable Object update) {
+        for (;;) {
+            if (weakCompareAndSetReleaseReferenceArray(slots, index, expected, update)) {
+                return expected;
+            }
+            ABAProblemDetector.AgentSlot aba = AgentConcurrencyUtilHooks.abaSlot(slots, index);
+            Object witness = aba == null ? slots.getOpaque(index)
+                    : aba.read(slots, null, index, (h, s, i) -> asArray(h).getOpaque(i));
+            if (witness != expected) { // NOPMD CompareObjectsWithEquals - the element compares by identity
+                return witness;
+            }
+        }
+    }
+
+    /**
+     * Weaves {@code AtomicReferenceArray.compareAndExchangeAcquire}, as
+     * {@link #weakCompareAndSetAcquireReferenceArray}. The witness of a lost exchange is read
+     * with the woven acquiring read, so it acquires what the store of that reference published (#1336).
+     *
+     * @param slots    the array the call site invoked
+     * @param index    the element
+     * @param expected the reference the element must hold
+     * @param update   the reference to store
+     * @return {@code expected} when the exchange happened, otherwise what the element held
+     * @since 1.17.0
+     */
+    @SuppressWarnings("ReferenceEquality") // the element compares by identity
+    public static @Nullable Object compareAndExchangeAcquireReferenceArray(
+            AtomicReferenceArray<Object> slots, int index,
+            @Nullable Object expected, @Nullable Object update) {
+        for (;;) {
+            if (weakCompareAndSetAcquireReferenceArray(slots, index, expected, update)) {
+                return expected;
+            }
+            Object witness = getAcquireReferenceArray(slots, index);
+            if (witness != expected) { // NOPMD CompareObjectsWithEquals - the element compares by identity
+                return witness;
+            }
+        }
+    }
+
+    /**
+     * Weaves {@code VarHandle.weakCompareAndSetRelease} on a reference instance field: a won swap publishes
+     * {@code update} to a read that returns it (#1336).
+     *
+     * @param handle   the handle the call site invoked
+     * @param receiver the object whose field is the slot
+     * @param expected the reference the field must hold
+     * @param update   the reference to store
+     * @return whether the swap happened
+     * @since 1.17.0
+     */
+    @SuppressWarnings("ReferenceEquality") // the field compares by identity
+    public static boolean weakCompareAndSetReleaseReferenceHandle(
+            VarHandle handle, Object receiver,
+            @Nullable Object expected, @Nullable Object update) {
+        ControlledSchedule.point();
+        slotOffered(update, receiver, System.identityHashCode(handle));
+        return swapReleasing(receiver, handle, 0, ReferenceSlots.fieldOf(handle), AgentConcurrencyUtilHooks.abaSlot(receiver, handle), expected, update,
+                (h, s, i, e, u) -> (Object) asHandle(s).withInvokeBehavior().compareAndExchangeRelease(h, e, u) == e); // NOPMD CompareObjectsWithEquals - the field compares by identity
+    }
+
+    /**
+     * Weaves {@code VarHandle.weakCompareAndSetAcquire} on a reference instance field: a won swap acquires
+     * what the store of {@code expected} published, and publishes nothing itself (#1336).
+     *
+     * @param handle   the handle the call site invoked
+     * @param receiver the object whose field is the slot
+     * @param expected the reference the field must hold
+     * @param update   the reference to store
+     * @return whether the swap happened
+     * @since 1.17.0
+     */
+    @SuppressWarnings("ReferenceEquality") // the field compares by identity
+    public static boolean weakCompareAndSetAcquireReferenceHandle(
+            VarHandle handle, Object receiver,
+            @Nullable Object expected, @Nullable Object update) {
+        ControlledSchedule.point();
+        slotOffered(update, receiver, System.identityHashCode(handle));
+        return swapAcquiring(receiver, handle, 0, ReferenceSlots.fieldOf(handle), AgentConcurrencyUtilHooks.abaSlot(receiver, handle), expected, update,
+                (h, s, i, e, u) -> (Object) asHandle(s).withInvokeBehavior().compareAndExchangeAcquire(h, e, u) == e); // NOPMD CompareObjectsWithEquals - the field compares by identity
+    }
+
+    /**
+     * Weaves {@code VarHandle.compareAndExchangeRelease} on a reference instance field, as
+     * {@link #weakCompareAndSetReleaseReferenceHandle}. The witness of a lost exchange is read
+     * after it and acquires nothing (#1336); one equal to {@code expected} means the field went back,
+     * and the exchange is tried again.
+     *
+     * @param handle   the handle the call site invoked
+     * @param receiver the object whose field is the slot
+     * @param expected the reference the field must hold
+     * @param update   the reference to store
+     * @return {@code expected} when the exchange happened, otherwise what the field held
+     * @since 1.17.0
+     */
+    @SuppressWarnings("ReferenceEquality") // the field compares by identity
+    public static @Nullable Object compareAndExchangeReleaseReferenceHandle(
+            VarHandle handle, Object receiver,
+            @Nullable Object expected, @Nullable Object update) {
+        for (;;) {
+            if (weakCompareAndSetReleaseReferenceHandle(handle, receiver, expected, update)) {
+                return expected;
+            }
+            ABAProblemDetector.AgentSlot aba = AgentConcurrencyUtilHooks.abaSlot(receiver, handle);
+            Object witness = aba == null ? handle.withInvokeBehavior().getOpaque(receiver)
+                    : aba.read(receiver, handle, 0, (h, s, i) -> asHandle(s).withInvokeBehavior().getOpaque(h));
+            if (witness != expected) { // NOPMD CompareObjectsWithEquals - the field compares by identity
+                return witness;
+            }
+        }
+    }
+
+    /**
+     * Weaves {@code VarHandle.compareAndExchangeAcquire} on a reference instance field, as
+     * {@link #weakCompareAndSetAcquireReferenceHandle}. The witness of a lost exchange is read
+     * with the woven acquiring read, so it acquires what the store of that reference published (#1336).
+     *
+     * @param handle   the handle the call site invoked
+     * @param receiver the object whose field is the slot
+     * @param expected the reference the field must hold
+     * @param update   the reference to store
+     * @return {@code expected} when the exchange happened, otherwise what the field held
+     * @since 1.17.0
+     */
+    @SuppressWarnings("ReferenceEquality") // the field compares by identity
+    public static @Nullable Object compareAndExchangeAcquireReferenceHandle(
+            VarHandle handle, Object receiver,
+            @Nullable Object expected, @Nullable Object update) {
+        for (;;) {
+            if (weakCompareAndSetAcquireReferenceHandle(handle, receiver, expected, update)) {
+                return expected;
+            }
+            Object witness = getAcquireReferenceHandle(handle, receiver);
+            if (witness != expected) { // NOPMD CompareObjectsWithEquals - the field compares by identity
+                return witness;
+            }
+        }
+    }
+
+    /**
+     * Weaves {@code VarHandle.weakCompareAndSetRelease} on a reference static field: a won swap publishes
+     * {@code update} to a read that returns it (#1336).
+     *
+     * @param handle   the handle the call site invoked
+     * @param expected the reference the field must hold
+     * @param update   the reference to store
+     * @return whether the swap happened
+     * @since 1.17.0
+     */
+    @SuppressWarnings("ReferenceEquality") // the field compares by identity
+    public static boolean weakCompareAndSetReleaseStaticReferenceHandle(
+            VarHandle handle,
+            @Nullable Object expected, @Nullable Object update) {
+        ControlledSchedule.point();
+        slotOffered(update, handle, 0);
+        return swapReleasing(handle, null, 0, SLOT_VALUE, AgentConcurrencyUtilHooks.abaSlot(handle), expected, update,
+                (h, s, i, e, u) -> (Object) asHandle(h).withInvokeBehavior().compareAndExchangeRelease(e, u) == e); // NOPMD CompareObjectsWithEquals - the field compares by identity
+    }
+
+    /**
+     * Weaves {@code VarHandle.weakCompareAndSetAcquire} on a reference static field: a won swap acquires
+     * what the store of {@code expected} published, and publishes nothing itself (#1336).
+     *
+     * @param handle   the handle the call site invoked
+     * @param expected the reference the field must hold
+     * @param update   the reference to store
+     * @return whether the swap happened
+     * @since 1.17.0
+     */
+    @SuppressWarnings("ReferenceEquality") // the field compares by identity
+    public static boolean weakCompareAndSetAcquireStaticReferenceHandle(
+            VarHandle handle,
+            @Nullable Object expected, @Nullable Object update) {
+        ControlledSchedule.point();
+        slotOffered(update, handle, 0);
+        return swapAcquiring(handle, null, 0, SLOT_VALUE, AgentConcurrencyUtilHooks.abaSlot(handle), expected, update,
+                (h, s, i, e, u) -> (Object) asHandle(h).withInvokeBehavior().compareAndExchangeAcquire(e, u) == e); // NOPMD CompareObjectsWithEquals - the field compares by identity
+    }
+
+    /**
+     * Weaves {@code VarHandle.compareAndExchangeRelease} on a reference static field, as
+     * {@link #weakCompareAndSetReleaseStaticReferenceHandle}. The witness of a lost exchange is read
+     * after it and acquires nothing (#1336); one equal to {@code expected} means the field went back,
+     * and the exchange is tried again.
+     *
+     * @param handle   the handle the call site invoked
+     * @param expected the reference the field must hold
+     * @param update   the reference to store
+     * @return {@code expected} when the exchange happened, otherwise what the field held
+     * @since 1.17.0
+     */
+    @SuppressWarnings("ReferenceEquality") // the field compares by identity
+    public static @Nullable Object compareAndExchangeReleaseStaticReferenceHandle(
+            VarHandle handle,
+            @Nullable Object expected, @Nullable Object update) {
+        for (;;) {
+            if (weakCompareAndSetReleaseStaticReferenceHandle(handle, expected, update)) {
+                return expected;
+            }
+            ABAProblemDetector.AgentSlot aba = AgentConcurrencyUtilHooks.abaSlot(handle);
+            Object witness = aba == null ? handle.withInvokeBehavior().getOpaque()
+                    : aba.read(handle, null, 0, (h, s, i) -> asHandle(h).withInvokeBehavior().getOpaque());
+            if (witness != expected) { // NOPMD CompareObjectsWithEquals - the field compares by identity
+                return witness;
+            }
+        }
+    }
+
+    /**
+     * Weaves {@code VarHandle.compareAndExchangeAcquire} on a reference static field, as
+     * {@link #weakCompareAndSetAcquireStaticReferenceHandle}. The witness of a lost exchange is read
+     * with the woven acquiring read, so it acquires what the store of that reference published (#1336).
+     *
+     * @param handle   the handle the call site invoked
+     * @param expected the reference the field must hold
+     * @param update   the reference to store
+     * @return {@code expected} when the exchange happened, otherwise what the field held
+     * @since 1.17.0
+     */
+    @SuppressWarnings("ReferenceEquality") // the field compares by identity
+    public static @Nullable Object compareAndExchangeAcquireStaticReferenceHandle(
+            VarHandle handle,
+            @Nullable Object expected, @Nullable Object update) {
+        for (;;) {
+            if (weakCompareAndSetAcquireStaticReferenceHandle(handle, expected, update)) {
+                return expected;
+            }
+            Object witness = getAcquireStaticReferenceHandle(handle);
+            if (witness != expected) { // NOPMD CompareObjectsWithEquals - the field compares by identity
+                return witness;
+            }
+        }
+    }
+
+    /**
+     * Weaves {@code VarHandle.weakCompareAndSetRelease} on a reference array element: a won swap publishes
+     * {@code update} to a read that returns it (#1336).
+     *
+     * @param handle   the handle the call site invoked
+     * @param array    the array whose element at {@code index} is the slot
+     * @param index    the element
+     * @param expected the reference the element must hold
+     * @param update   the reference to store
+     * @return whether the swap happened
+     * @since 1.17.0
+     */
+    @SuppressWarnings("ReferenceEquality") // the element compares by identity
+    public static boolean weakCompareAndSetReleaseArrayReferenceHandle(
+            VarHandle handle, Object array, int index,
+            @Nullable Object expected, @Nullable Object update) {
+        ControlledSchedule.point();
+        slotOffered(update, array, index);
+        return swapReleasing(array, handle, index, ReferenceSlots.element(index), AgentConcurrencyUtilHooks.abaSlot(array, index), expected, update,
+                (h, s, i, e, u) -> (Object) asHandle(s).withInvokeBehavior().compareAndExchangeRelease(h, i, e, u) == e); // NOPMD CompareObjectsWithEquals - the element compares by identity
+    }
+
+    /**
+     * Weaves {@code VarHandle.weakCompareAndSetAcquire} on a reference array element: a won swap acquires
+     * what the store of {@code expected} published, and publishes nothing itself (#1336).
+     *
+     * @param handle   the handle the call site invoked
+     * @param array    the array whose element at {@code index} is the slot
+     * @param index    the element
+     * @param expected the reference the element must hold
+     * @param update   the reference to store
+     * @return whether the swap happened
+     * @since 1.17.0
+     */
+    @SuppressWarnings("ReferenceEquality") // the element compares by identity
+    public static boolean weakCompareAndSetAcquireArrayReferenceHandle(
+            VarHandle handle, Object array, int index,
+            @Nullable Object expected, @Nullable Object update) {
+        ControlledSchedule.point();
+        slotOffered(update, array, index);
+        return swapAcquiring(array, handle, index, ReferenceSlots.element(index), AgentConcurrencyUtilHooks.abaSlot(array, index), expected, update,
+                (h, s, i, e, u) -> (Object) asHandle(s).withInvokeBehavior().compareAndExchangeAcquire(h, i, e, u) == e); // NOPMD CompareObjectsWithEquals - the element compares by identity
+    }
+
+    /**
+     * Weaves {@code VarHandle.compareAndExchangeRelease} on a reference array element, as
+     * {@link #weakCompareAndSetReleaseArrayReferenceHandle}. The witness of a lost exchange is read
+     * after it and acquires nothing (#1336); one equal to {@code expected} means the element went back,
+     * and the exchange is tried again.
+     *
+     * @param handle   the handle the call site invoked
+     * @param array    the array whose element at {@code index} is the slot
+     * @param index    the element
+     * @param expected the reference the element must hold
+     * @param update   the reference to store
+     * @return {@code expected} when the exchange happened, otherwise what the element held
+     * @since 1.17.0
+     */
+    @SuppressWarnings("ReferenceEquality") // the element compares by identity
+    public static @Nullable Object compareAndExchangeReleaseArrayReferenceHandle(
+            VarHandle handle, Object array, int index,
+            @Nullable Object expected, @Nullable Object update) {
+        for (;;) {
+            if (weakCompareAndSetReleaseArrayReferenceHandle(handle, array, index, expected, update)) {
+                return expected;
+            }
+            ABAProblemDetector.AgentSlot aba = AgentConcurrencyUtilHooks.abaSlot(array, index);
+            Object witness = aba == null ? handle.withInvokeBehavior().getOpaque(array, index)
+                    : aba.read(array, handle, index, (h, s, i) -> asHandle(s).withInvokeBehavior().getOpaque(h, i));
+            if (witness != expected) { // NOPMD CompareObjectsWithEquals - the element compares by identity
+                return witness;
+            }
+        }
+    }
+
+    /**
+     * Weaves {@code VarHandle.compareAndExchangeAcquire} on a reference array element, as
+     * {@link #weakCompareAndSetAcquireArrayReferenceHandle}. The witness of a lost exchange is read
+     * with the woven acquiring read, so it acquires what the store of that reference published (#1336).
+     *
+     * @param handle   the handle the call site invoked
+     * @param array    the array whose element at {@code index} is the slot
+     * @param index    the element
+     * @param expected the reference the element must hold
+     * @param update   the reference to store
+     * @return {@code expected} when the exchange happened, otherwise what the element held
+     * @since 1.17.0
+     */
+    @SuppressWarnings("ReferenceEquality") // the element compares by identity
+    public static @Nullable Object compareAndExchangeAcquireArrayReferenceHandle(
+            VarHandle handle, Object array, int index,
+            @Nullable Object expected, @Nullable Object update) {
+        for (;;) {
+            if (weakCompareAndSetAcquireArrayReferenceHandle(handle, array, index, expected, update)) {
+                return expected;
+            }
+            Object witness = getAcquireArrayReferenceHandle(handle, array, index);
+            if (witness != expected) { // NOPMD CompareObjectsWithEquals - the element compares by identity
+                return witness;
+            }
+        }
     }
 
     /**
