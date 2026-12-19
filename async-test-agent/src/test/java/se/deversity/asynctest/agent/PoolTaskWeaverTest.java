@@ -49,6 +49,24 @@ class PoolTaskWeaverTest {
     }
 
     @Test
+    @DisplayName("a method a lambda handler may be written as is rewritten at its task, after what it captures (#1238)")
+    void lambdaBodiesAreSites() {
+        int lambda = Opcodes.ACC_PRIVATE | Opcodes.ACC_SYNTHETIC;
+        String handled = "Ljava/lang/Runnable;Ljava/util/concurrent/ThreadPoolExecutor;)V";
+        PoolTaskWeaver.Site plain = PoolTaskWeaver.handlerBody(lambda | Opcodes.ACC_STATIC, "lambda$new$0", "(" + handled);
+        assertNotNull(plain);
+        assertEquals(0, plain.slot(), "static, nothing captured");
+        PoolTaskWeaver.Site capturing = PoolTaskWeaver.handlerBody(lambda, "lambda$new$1", "(JLjava/lang/String;" + handled);
+        assertNotNull(capturing);
+        assertEquals(4, capturing.slot(), "this, a two-slot long and a String come first");
+        assertNull(PoolTaskWeaver.handlerBody(Opcodes.ACC_PUBLIC, "<init>", "(" + handled),
+                "a constructor's parameters are its caller's, not a pool's");
+        assertNull(PoolTaskWeaver.handlerBody(Opcodes.ACC_PUBLIC | Opcodes.ACC_ABSTRACT, "refused", "(" + handled));
+        assertNull(PoolTaskWeaver.handlerBody(Opcodes.ACC_PUBLIC | Opcodes.ACC_NATIVE, "refused", "(" + handled));
+        assertNull(PoolTaskWeaver.handlerBody(lambda, "lambda$new$2", "(Ljava/lang/Runnable;)V"));
+    }
+
+    @Test
     @DisplayName("a hooks class missing a hook is refused as a version skew")
     void missingHooksAreRefused() {
         IllegalStateException e = assertThrows(IllegalStateException.class, () -> PoolTaskWeaver.of(Object.class));

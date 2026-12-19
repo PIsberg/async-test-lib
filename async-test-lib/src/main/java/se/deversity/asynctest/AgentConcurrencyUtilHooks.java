@@ -8987,6 +8987,22 @@ public final class AgentConcurrencyUtilHooks {
     }
 
     /**
+     * Records that {@code handler} is a lambda or method reference whose body the agent rewrote with
+     * {@link #poolTask} (#1238), so {@link #execute} may wrap a task for a pool that uses it. The
+     * agent inserts this right after the instruction that makes the handler, before anything can use
+     * it. Its class is the runtime's own, one for each such instruction, so the class is what is kept.
+     * Inserted, not substituted, and not a schedule point; runs inside user code, so it must not throw.
+     *
+     * @param handler the rejection handler just made
+     * @since 1.17.0
+     */
+    public static void rejectionHandlerMade(Object handler) {
+        if (handler != null && !TASK_UNWRAPPING_HANDLERS.contains(handler.getClass())) {
+            TASK_UNWRAPPING_HANDLERS.add(handler.getClass());
+        }
+    }
+
+    /**
      * Records a rejected submission with the run's {@code ThreadPoolMonitor} and hands the same
      * exception back to be rethrown unchanged (#1055). A rejection that propagates fails the test
      * anyway; one the calling code catches and drops loses the task silently, and this record is
@@ -9421,6 +9437,13 @@ public final class AgentConcurrencyUtilHooks {
     private static final Set<String> TASK_UNWRAPPING_CLASSES = ConcurrentHashMap.newKeySet();
 
     /**
+     * Classes of the lambda and method reference handlers whose body the agent rewrote the same way
+     * (#1238). By class, not name: the runtime may reuse a hidden class's name once it is unloaded.
+     */
+    private static final Set<Class<?>> TASK_UNWRAPPING_HANDLERS =
+            Collections.synchronizedSet(Collections.newSetFromMap(new WeakHashMap<>()));
+
+    /**
      * Per {@code ThreadPoolExecutor} subclass: whether no class between it and the pool declares
      * one of {@link #TASK_METHODS} that would be handed the wrapper; a {@code beforeExecute} or
      * {@code afterExecute} in a class the agent rewrote is handed the caller's task instead
@@ -9461,12 +9484,12 @@ public final class AgentConcurrencyUtilHooks {
     /**
      * Per rejection handler class: whether it is one of the JDK's policies, or its
      * {@code rejectedExecution} is declared in a class the agent rewrote to hand over the caller's
-     * task (#1173). A class reflection cannot read counts as looking at the task.
+     * task (#1173), or it is a lambda or method reference the agent rewrote the body of (#1238). A class reflection cannot read counts as looking at the task.
      */
     private static final ClassValue<Boolean> HANDLER_SEES_NO_WRAPPER = new ClassValue<>() {
         @Override
         protected Boolean computeValue(Class<?> type) {
-            if (JDK_REJECTION_POLICIES.contains(type)) {
+            if (JDK_REJECTION_POLICIES.contains(type) || TASK_UNWRAPPING_HANDLERS.contains(type)) {
                 return true;
             }
             try {

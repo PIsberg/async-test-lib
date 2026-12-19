@@ -45,8 +45,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   acquire what they read. The side a swap does not name still orders nothing and keeps its finding.
 - **A future left pending in a collection or a queue is reported** (#1854). `waiters.add(new CompletableFuture<>())`
   whose turn never comes was missed unless something waited for it; only a JDK map was checked. A JDK
-  collection or queue that still holds the future, pending, when the run ends now counts too. One of the
+  collection or queue that still holds the future, pending, when the run ends now counts too, whether an
+  `add`, an `addAll` or a `List.set` put it there. One of the
   user's or a library's own is left alone, since looking into it would run its code after the last round.
+- **A pool whose rejection handler is a lambda is observed** (#1238). Inside a run the agent queues a
+  wrapper around a task given to a `ThreadPoolExecutor`, so the task is ordered after its `execute` and
+  belongs to the run. It left a pool alone when its handler was `(task, pool) -> ...`, since the handler
+  would have seen the wrapper, and what the tasks did was dropped. The lambda is now handed the caller's
+  task, and so is a reference to a method of the same class that nothing can override. A reference to
+  another class's method still leaves the pool alone.
 - **A run names a pool it could not ask** (#2211). Before `POOLED_OBJECT_USE_AFTER_RETURN` reports a use the
   agent saw, it asks the pool whether the object is back. When the pool cannot be read the use is not
   reported, and the run now says so once, with the pool's class, in `runner.telemetry.pool-unreadable` at

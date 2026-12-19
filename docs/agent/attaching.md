@@ -1052,9 +1052,11 @@ wrapped for only inside a run (#1155), where the woven forms of those three call
 the caller's own task. `PoolTaskWeaver` rewrites a subclass's `beforeExecute` and `afterExecute`, and
 a handler class's `rejectedExecution`, to be handed that task too: it inserts a call at the method's
 entry that stores the task the wrapper holds back into the parameter, and tells the library which
-classes it rewrote (#1173). A subclass overriding `execute`, `remove` or `shutdownNow`, a lambda or
-method-reference handler, an override outside `includes=`, and an executor outside the JDK are not
-wrapped for, and give no edge (#1238). With `fields=true`, a volatile write releases that field
+classes it rewrote (#1173). A handler written as a lambda, or as a reference to a method of the class
+that makes it which nothing can override, is handed that task the same way (#1238). A subclass
+overriding `execute`, `remove` or `shutdownNow`, a handler that refers to another class's method or
+to one a subclass can override, an override or handler outside `includes=`, and an executor outside
+the JDK are not wrapped for, and give no edge (#1238). With `fields=true`, a volatile write releases that field
 of its object, and a read of the same field acquires at the read what the write whose value it
 returned published: reading one volatile field receives nothing a write of another published, and
 a read that returned an older value receives nothing the later write published (#742). The acquire

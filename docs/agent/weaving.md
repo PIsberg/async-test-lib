@@ -109,7 +109,7 @@ CoroutineCatchWeaver, with fields=true, inserts at the start of each exception h
 
 ## PoolTaskWeaver
 
-PoolTaskWeaver inserts, at the entry of a beforeExecute(Thread, Runnable) or afterExecute(Runnable, Throwable) in a ThreadPoolExecutor subclass, and of a rejectedExecution(Runnable, ThreadPoolExecutor) in a RejectedExecutionHandler, an ALOAD of the task parameter, a call returning a Runnable and an ASTORE back into it, and reports the class to the library by reflection, silently (#1173).
+PoolTaskWeaver inserts, at the entry of a beforeExecute(Thread, Runnable) or afterExecute(Runnable, Throwable) in a ThreadPoolExecutor subclass, and of a rejectedExecution(Runnable, ThreadPoolExecutor) in a RejectedExecutionHandler, an ALOAD of the task parameter, a call returning a Runnable and an ASTORE back into it, and reports the class to the library by reflection, silently (#1173). Any other method of a woven class whose last two parameters are a Runnable and a ThreadPoolExecutor and which returns nothing gets the same three instructions, at the local that follows what a lambda captures, and after each INVOKEDYNAMIC that makes a RejectedExecutionHandler out of such a method of the same class, when nothing can override it, a DUP and a call taking the handler (#1238).
 
 ## TimerTaskWeaver
 

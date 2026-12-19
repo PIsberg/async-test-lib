@@ -3,11 +3,13 @@ package se.deversity.asynctest.agent;
 import net.bytebuddy.asm.AsmVisitorWrapper;
 import net.bytebuddy.description.field.FieldDescription;
 import net.bytebuddy.description.field.FieldList;
+import net.bytebuddy.description.method.MethodDescription;
 import net.bytebuddy.description.method.MethodList;
 import net.bytebuddy.description.type.TypeDescription;
 import net.bytebuddy.implementation.Implementation;
 import net.bytebuddy.jar.asm.ClassVisitor;
 import net.bytebuddy.jar.asm.ClassWriter;
+import net.bytebuddy.jar.asm.Handle;
 import net.bytebuddy.jar.asm.MethodVisitor;
 import net.bytebuddy.jar.asm.Opcodes;
 import net.bytebuddy.jar.asm.Type;
@@ -36,6 +38,14 @@ import java.util.concurrent.ThreadPoolExecutor;
  * which only then counts these overrides as seeing no wrapper. A class outside {@code includes=},
  * or one whose report fails, is never reported, and its pool stays unwrapped: the direction that
  * cannot report correct code.
+ *
+ * <p>A handler written as a lambda or a method reference has a hidden class no agent sees (#1238), so
+ * it is followed from the class that makes it. Every method there whose last two parameters are the
+ * task and the pool gets the same entry, after whatever the lambda captures. Where an
+ * {@code INVOKEDYNAMIC} makes a {@code RejectedExecutionHandler} out of such a method, a {@code DUP}
+ * and a call of {@code rejectionHandlerMade(Object)} tell the library about that handler. Only a
+ * method of the same class that nothing can override counts, since only then is the body that runs
+ * the one rewritten here; a reference to another class's method is left alone.
  */
 final class PoolTaskWeaver implements AsmVisitorWrapper {
 
@@ -45,6 +55,15 @@ final class PoolTaskWeaver implements AsmVisitorWrapper {
 
     /** The library method told of each rewritten class. */
     static final String REPORT = "poolTaskOverrideWoven";
+
+    /** The hook told of each handler made from a rewritten method of the class making it (#1238). */
+    static final String HANDLER_HOOK = "rejectionHandlerMade";
+    private static final String HANDLER_HOOK_DESCRIPTOR = "(Ljava/lang/Object;)V";
+
+    private static final String HANDLER = "java/util/concurrent/RejectedExecutionHandler";
+
+    /** How the descriptor of a method that can stand for {@code rejectedExecution} ends. */
+    private static final String HANDLED = "Ljava/lang/Runnable;Ljava/util/concurrent/ThreadPoolExecutor;)V";
 
     /** One rewritten method: its name, descriptor and the local holding the task. */
     record Site(String name, String descriptor, int slot) {
@@ -62,9 +81,13 @@ final class PoolTaskWeaver implements AsmVisitorWrapper {
     private final String hookOwner;
     private final Method report;
 
-    private PoolTaskWeaver(String hookOwner, Method report) {
+    /** Whether the hooks have {@link #HANDLER_HOOK}; a library from before #1238 does not. */
+    private final boolean marksHandlers;
+
+    private PoolTaskWeaver(String hookOwner, Method report, boolean marksHandlers) {
         this.hookOwner = hookOwner;
         this.report = report;
+        this.marksHandlers = marksHandlers;
     }
 
     /**
@@ -72,15 +95,71 @@ final class PoolTaskWeaver implements AsmVisitorWrapper {
      *
      * @param hooks the class holding the hooks, resolved in the weaving class loader; one missing
      *              either is a version skew between agent and library, refused here rather than
-     *              woven into a call that would fail inside user code
+     *              woven into a call that would fail inside user code; one without
+     *              {@code rejectionHandlerMade(Object)} is an older library, whose lambda handlers stay
+     *              as they were
      */
     static PoolTaskWeaver of(Class<?> hooks) {
         try {
             hooks.getMethod(HOOK, Runnable.class);
-            return new PoolTaskWeaver(Type.getInternalName(hooks), hooks.getMethod(REPORT, String.class));
+            return new PoolTaskWeaver(Type.getInternalName(hooks), hooks.getMethod(REPORT, String.class),
+                    marksHandlers(hooks));
         } catch (NoSuchMethodException e) {
             throw new IllegalStateException("no pool task hooks on " + hooks.getName()
                     + "; agent and library versions disagree", e);
+        }
+    }
+
+    private static boolean marksHandlers(Class<?> hooks) {
+        try {
+            hooks.getMethod(HANDLER_HOOK, Object.class);
+            return true;
+        } catch (NoSuchMethodException olderLibrary) {
+            return false;
+        }
+    }
+
+    /**
+     * {@return the site a method is when a lambda or a method reference may make a rejection handler of
+     * it, or {@code null}} The task is the last parameter but one, after what the lambda captures.
+     */
+    static @Nullable Site handlerBody(int access, String name, String descriptor) {
+        if (!descriptor.endsWith(HANDLED) || name.startsWith("<")
+                || (access & (Opcodes.ACC_ABSTRACT | Opcodes.ACC_NATIVE)) != 0) {
+            return null;
+        }
+        Type[] parameters = Type.getArgumentTypes(descriptor);
+        int slot = (access & Opcodes.ACC_STATIC) != 0 ? 0 : 1;
+        for (int i = 0; i < parameters.length - 2; i++) {
+            slot += parameters[i].getSize();
+        }
+        return new Site(name, descriptor, slot);
+    }
+
+    /**
+     * {@return whether an {@code INVOKEDYNAMIC} makes a rejection handler whose body is a method
+     * {@link #handlerBody} rewrites in {@code type} itself, and that no subclass can override}
+     */
+    private static boolean makesAHandlerOf(TypeDescription type, String name, String descriptor,
+                                           Handle bootstrap, Object... arguments) {
+        if (!"rejectedExecution".equals(name)
+                || !"java/lang/invoke/LambdaMetafactory".equals(bootstrap.getOwner())
+                || !HANDLER.equals(Type.getReturnType(descriptor).getInternalName())
+                || arguments.length < 2 || !(arguments[1] instanceof Handle body)
+                || !body.getOwner().equals(type.getInternalName())) {
+            return false;
+        }
+        try {
+            for (MethodDescription.InDefinedShape method : type.getDeclaredMethods()) {
+                if (method.getInternalName().equals(body.getName())
+                        && method.getDescriptor().equals(body.getDesc())) {
+                    return handlerBody(method.getModifiers(), body.getName(), body.getDesc()) != null
+                            && (method.isPrivate() || method.isStatic() || method.isFinal() || type.isFinal());
+                }
+            }
+            return false;
+        } catch (RuntimeException | LinkageError unresolvable) { // NOPMD - an unresolvable type is left alone
+            return false;
         }
     }
 
@@ -137,7 +216,7 @@ final class PoolTaskWeaver implements AsmVisitorWrapper {
                              int readerFlags) {
         boolean pool = isA(instrumentedType, ThreadPoolExecutor.class);
         boolean handler = isA(instrumentedType, RejectedExecutionHandler.class);
-        if (!pool && !handler) {
+        if (!pool && !handler && !marksHandlers) {
             return classVisitor;
         }
         String className = instrumentedType.getName();
@@ -148,18 +227,30 @@ final class PoolTaskWeaver implements AsmVisitorWrapper {
             public MethodVisitor visitMethod(int access, String name, String descriptor,
                                              String signature, String[] exceptions) {
                 MethodVisitor delegate = super.visitMethod(access, name, descriptor, signature, exceptions);
-                Site site = site(pool, handler, access, name, descriptor);
-                if (site == null) {
-                    return delegate;
-                }
+                Site override = site(pool, handler, access, name, descriptor);
+                Site site = override != null || !marksHandlers ? override : handlerBody(access, name, descriptor);
                 return new MethodVisitor(Opcodes.ASM9, delegate) {
+                    @Override
+                    public void visitInvokeDynamicInsn(String linked, String type, Handle bootstrap,
+                                                       Object... arguments) {
+                        super.visitInvokeDynamicInsn(linked, type, bootstrap, arguments);
+                        if (marksHandlers && makesAHandlerOf(instrumentedType, linked, type, bootstrap, arguments)) {
+                            super.visitInsn(Opcodes.DUP);
+                            super.visitMethodInsn(Opcodes.INVOKESTATIC, hookOwner, HANDLER_HOOK,
+                                    HANDLER_HOOK_DESCRIPTOR, false);
+                        }
+                    }
+
                     @Override
                     public void visitCode() {
                         super.visitCode();
+                        if (site == null) {
+                            return;
+                        }
                         super.visitVarInsn(Opcodes.ALOAD, site.slot());
                         super.visitMethodInsn(Opcodes.INVOKESTATIC, hookOwner, HOOK, HOOK_DESCRIPTOR, false);
                         super.visitVarInsn(Opcodes.ASTORE, site.slot());
-                        if (!reported) {
+                        if (override != null && !reported) {
                             reported = true;
                             report(className);
                         }
