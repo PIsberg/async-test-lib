@@ -457,10 +457,10 @@ public final class AgentCollectionHooks {
      * @return its iterator
      * @since 1.13.2
      */
-    public static java.util.Iterator<Object> iterableIterator(Iterable<Object> receiver) {
+    public static Iterator<Object> iterableIterator(Iterable<Object> receiver) {
         ControlledSchedule.point();
         iterated(receiver);
-        java.util.Iterator<Object> elements = receiver.iterator();
+        Iterator<Object> elements = receiver.iterator();
         // Each element is received as the loop reaches it (#1294). A container that orders
         // nothing keeps its own iterator.
         if (elements == null) {
@@ -497,7 +497,7 @@ public final class AgentCollectionHooks {
      * @return its key set
      * @since 1.13.2
      */
-    public static java.util.Set<Object> mapKeySet(Map<Object, Object> receiver) {
+    public static Set<Object> mapKeySet(Map<Object, Object> receiver) {
         ControlledSchedule.point();
         return viewOf(receiver.keySet(), receiver);
     }
@@ -521,7 +521,7 @@ public final class AgentCollectionHooks {
      * @return its entry set
      * @since 1.13.2
      */
-    public static java.util.Set<Map.Entry<Object, Object>> mapEntrySet(Map<Object, Object> receiver) {
+    public static Set<Map.Entry<Object, Object>> mapEntrySet(Map<Object, Object> receiver) {
         ControlledSchedule.point();
         return viewOf(receiver.entrySet(), receiver);
     }
@@ -1027,10 +1027,10 @@ public final class AgentCollectionHooks {
      * @param receiver the deque
      * @return its descending iterator
      */
-    public static java.util.Iterator<Object> dequeDescendingIterator(Deque<Object> receiver) {
+    public static Iterator<Object> dequeDescendingIterator(Deque<Object> receiver) {
         ControlledSchedule.point();
         iterated(receiver);
-        java.util.Iterator<Object> elements = receiver.descendingIterator();
+        Iterator<Object> elements = receiver.descendingIterator();
         return elements != null && HappensBefore.publishesElements(receiver)
                 ? new ReceivingIterator(elements) : elements;
     }
@@ -2355,10 +2355,10 @@ public final class AgentCollectionHooks {
      * An iterator over a container that orders its elements, acquiring each as it hands it out
      * (#1294): a for-each is a read of every element it visits.
      */
-    private static final class ReceivingIterator implements java.util.Iterator<Object> {
-        private final java.util.Iterator<Object> delegate;
+    private static final class ReceivingIterator implements Iterator<Object> {
+        private final Iterator<Object> delegate;
 
-        ReceivingIterator(java.util.Iterator<Object> delegate) {
+        ReceivingIterator(Iterator<Object> delegate) {
             this.delegate = delegate;
         }
 
@@ -2394,11 +2394,11 @@ public final class AgentCollectionHooks {
      * taken as a {@code get} would take it, under the locks held when {@code next} is called. It
      * delegates every call, so it behaves as the original does, but it is not the original's class.
      */
-    private static final class GuardedIterator implements java.util.Iterator<Object> {
+    private static final class GuardedIterator implements Iterator<Object> {
         private final Object container;
-        private final java.util.Iterator<Object> delegate;
+        private final Iterator<Object> delegate;
 
-        GuardedIterator(Object container, java.util.Iterator<Object> delegate) {
+        GuardedIterator(Object container, Iterator<Object> delegate) {
             this.container = container;
             this.delegate = delegate;
         }
@@ -2999,7 +2999,7 @@ public final class AgentCollectionHooks {
                                           HappensBefore.@Nullable Withdrawable[] releases,
                                           boolean completed) {
         try {
-            java.util.Set<Object> held = Collections.newSetFromMap(new java.util.IdentityHashMap<>());
+            Set<Object> held = Collections.newSetFromMap(new java.util.IdentityHashMap<>());
             if (!completed) {
                 held.addAll(receiver);
             }
@@ -3025,7 +3025,7 @@ public final class AgentCollectionHooks {
      */
     private static void withdrawWhatDidNotGoIn(Collection<Object> queue, Collection<? extends Object> elements) {
         try {
-            java.util.Set<Object> held = Collections.newSetFromMap(new java.util.IdentityHashMap<>());
+            Set<Object> held = Collections.newSetFromMap(new java.util.IdentityHashMap<>());
             held.addAll(queue);
             for (Object element : elements) {
                 if (!held.contains(element)) {
