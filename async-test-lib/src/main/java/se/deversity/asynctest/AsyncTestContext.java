@@ -1399,6 +1399,52 @@ public final class AsyncTestContext {
         return ctx == null ? 0L : ctx.currentRoundSeed;
     }
 
+    /** The worker {@code injectInterrupts} interrupted this round, or {@code null}; written by its injector thread. */
+    private volatile @Nullable Thread interruptedWorker;
+
+    /**
+     * {@return whether {@link AsyncTest#injectInterrupts() injectInterrupts} interrupted the calling
+     * worker in its current body} Ask right after the call under test.
+     *
+     * <p>The runner fails a body that loses the interrupt. It cannot judge a call that keeps the flag
+     * and returns a partial result, or one that throws with the flag cleared and no
+     * {@link InterruptedException} as a cause, because only the test knows what is right there. This
+     * says which body to hold to which rule:
+     * <pre>{@code
+     * List<Row> rows = engine.query(ALL);
+     * if (AsyncTestContext.interruptInjected()) {
+     *     assertEquals(ALL_ROWS, rows.size(), "an interrupted query must fail or be whole");
+     * }
+     * }</pre>
+     *
+     * <p>It turns {@code true} right before the interrupt is sent, so a body that saw the interrupt is
+     * always told. It is {@code false} in every other worker, on a thread the body started, in a run
+     * without {@code injectInterrupts} and outside an {@code @AsyncTest} round.
+     *
+     * @since 1.17.0
+     */
+    @API(status = Status.EXPERIMENTAL, since = "1.17.0")
+    public static boolean interruptInjected() {
+        AsyncTestContext ctx = CURRENT.get();
+        return ctx != null && ctx.interruptedWorker == Thread.currentThread(); // NOPMD CompareObjectsWithEquals - this very thread
+    }
+
+    /**
+     * Called by {@code ConcurrencyRunner}'s interrupt injection with the worker it is about to
+     * interrupt, and with {@code null} as each round opens.
+     *
+     * <p>Runner-only: public because the runner is in another package, not part of the test-author
+     * API. It runs on the runner's or the injector's thread, which never has a run's context
+     * installed; called from a test body it throws {@link IllegalStateException} (#947).
+     *
+     * @param worker the worker, or {@code null} for none yet this round
+     * @since 1.17.0
+     */
+    public void interruptingWorker(@Nullable Thread worker) {
+        requireRunnerThread("interruptingWorker");
+        this.interruptedWorker = worker;
+    }
+
     /**
      * Called by {@code ConcurrencyRunner} at the start of each invocation round, after the
      * previous round's workers have all finished, so the detectors that count per round can close

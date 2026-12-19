@@ -17,7 +17,7 @@ class InterruptInjectionFlagTest {
 
     @Test
     void aRestoredFlagIsClearedWhenTheBodyLeaves() {
-        InterruptInjection injection = new InterruptInjection(1);
+        InterruptInjection injection = new InterruptInjection(1, worker -> { });
         InterruptInjection.RoundInjection round = injection.open(42L, 1); // no body timed yet: no delay
         try {
             long start = System.nanoTime();

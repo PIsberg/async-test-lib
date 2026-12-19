@@ -26,6 +26,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   schedule did not choose, which do not replay. A depth of 4 makes three. The default stays 3, so every
   seed printed before means what it did; the lines a run prints name any other depth, and
   `runner.config` logs `scheduleDepth=` at DEBUG.
+- **`AsyncTestContext.interruptInjected()`** (#2078). `injectInterrupts` fails a body that loses the
+  interrupt. It passed a call that answers one with a partial result and the flag kept, or with an
+  exception that does not mention it, since only the test knows what is right there. The body can now ask
+  whether it was the worker interrupted, and hold that call to its own rule.
 - **A run names a pool it could not ask** (#2211). Before `POOLED_OBJECT_USE_AFTER_RETURN` reports a use the
   agent saw, it asks the pool whether the object is back. When the pool cannot be read the use is not
   reported, and the run now says so once, with the pool's class, in `runner.telemetry.pool-unreadable` at

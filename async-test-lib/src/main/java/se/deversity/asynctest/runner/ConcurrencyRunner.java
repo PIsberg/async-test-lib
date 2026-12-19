@@ -410,7 +410,9 @@ public class ConcurrencyRunner {
         java.util.concurrent.atomic.@Nullable AtomicIntegerArray perturbWindows =
             config.perturb ? Perturbation.newWindows(actualThreads) : null;
         // Which worker each round interrupts, and when, learns from the last round's bodies (#2041).
-        @Nullable InterruptInjection injection = config.injectInterrupts ? new InterruptInjection(actualThreads) : null;
+        @Nullable InterruptInjection injection = config.injectInterrupts
+            ? new InterruptInjection(actualThreads, phase2Context::interruptingWorker)
+            : null;
         boolean unpointedLogged = false;
 
         RoundRunner rounds = new RoundRunner(invocationContext, testMethod, actualThreads, executor,

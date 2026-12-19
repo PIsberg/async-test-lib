@@ -8,6 +8,7 @@ import java.util.SplittableRandom;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLongArray;
 import java.util.concurrent.locks.LockSupport;
+import java.util.function.Consumer;
 
 /**
  * {@code @AsyncTest(injectInterrupts = true)} (#2041): in each round, interrupts one worker while it
@@ -45,9 +46,16 @@ final class InterruptInjection {
     /** Per worker slot, how long its last body took, so the next draw spans the body. */
     private final AtomicLongArray bodyNanos;
     private final AtomicInteger delivered = new AtomicInteger();
+    /** Told the worker a round interrupts, right before the interrupt, and {@code null} as each round opens. */
+    private final Consumer<@Nullable Thread> interrupting;
 
-    InterruptInjection(int workers) {
+    /**
+     * @param workers      the run's worker count
+     * @param interrupting told which worker is interrupted, for {@code AsyncTestContext.interruptInjected()} (#2078)
+     */
+    InterruptInjection(int workers, Consumer<@Nullable Thread> interrupting) {
         this.bodyNanos = new AtomicLongArray(workers);
+        this.interrupting = interrupting;
     }
 
     /** {@return how many interrupts the run delivered} */
@@ -64,6 +72,7 @@ final class InterruptInjection {
 
     /** {@return the injection for one round} Close it in a {@code finally}. */
     RoundInjection open(long seed, int round) {
+        interrupting.accept(null); // a pool thread told in one round runs another worker's body in the next
         SplittableRandom random = new SplittableRandom(seed);
         int target = random.nextInt(bodyNanos.length());
         long last = bodyNanos.get(target);
@@ -125,6 +134,7 @@ final class InterruptInjection {
                         if (where != null && state.compareAndSet(ARMED, FIRING)) {
                             site = where;
                             landed = true; // before the interrupt, so a narrative read after it never misses one
+                            interrupting.accept(worker); // likewise, so a body that saw the interrupt is told
                             worker.interrupt();
                             delivered.incrementAndGet();
                             state.set(DELIVERED);

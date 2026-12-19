@@ -66,6 +66,7 @@ class RunnerOnlyLifecycleTest {
         for (Consumer<AsyncTestContext> call : List.<Consumer<AsyncTestContext>>of(
                 c -> c.setReplaySeedForRound(42L),
                 AsyncTestContext::markInvocationStart,
+                ctx -> ctx.interruptingWorker(null),
                 c -> c.openRendezvousForRound(2, 1_000L),
                 AsyncTestContext::markRoundTimedOut,
                 AsyncTestContext::takeEndedSpawnedThreads)) {

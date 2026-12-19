@@ -328,7 +328,9 @@ public @interface AsyncTest {
      * {@code InterruptedException}, or by returning with the flag still set; the runner clears the
      * flag before the next round. A body that throws after the interrupt ends before any later
      * rendezvous, which then breaks for its peers. A run in which no worker was interrupted fails,
-     * because it checked nothing. At DEBUG, {@code runner.config} says {@code interrupts=injected}
+     * because it checked nothing. What the runner cannot judge, a partial result returned with the flag
+     * kept or an exception that does not mention the interrupt, the body can: it asks
+     * {@link AsyncTestContext#interruptInjected()} (#2078). At DEBUG, {@code runner.config} says {@code interrupts=injected}
      * and each round logs {@code runner.interrupt} with the worker drawn, whether the interrupt was
      * sent and the wait it reached (#2079).
      *
