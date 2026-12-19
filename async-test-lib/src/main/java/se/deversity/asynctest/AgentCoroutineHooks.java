@@ -714,6 +714,8 @@ public final class AgentCoroutineHooks {
 
     private static void markOfItsClass(Object coroutine) {
         ROOT_RUNS.put(coroutine, OF_ITS_CLASS);
+        // A first step inside the launch may have noted the run on this thread already.
+        LAST_ROOT.get().set(coroutine, OF_ITS_CLASS);
         classCoroutinesSeen = true;
     }
 

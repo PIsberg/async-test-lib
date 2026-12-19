@@ -464,6 +464,25 @@ class CoroutineRunLendingTest {
         assertFalse(report.contains("UnwovenUndispatchedSingleton"), "the singleton's are its class's: " + report);
     }
 
+    @Test
+    void aCoroutineWhoseStartWasSeenIsReportedByItsLaunchHook() throws Exception {
+        AsyncTestContext run = new AsyncTestContext(AsyncTestConfig.builder()
+                .detectAll(false).detectUnstructuredCoroutineLeak(true).build());
+        Job own = new RunningJob();
+        onAFreshThread(() -> {
+            AsyncTestContext.install(run);
+            try {
+                AgentCoroutineHooks.coroutineStarting(own);
+                AgentCoroutineHooks.coroutineLaunched(own, "Body.launch");
+            } finally {
+                AsyncTestContext.uninstall();
+            }
+        });
+
+        String report = run.unstructuredCoroutineLeakDetector.analyze().toString();
+        assertTrue(report.contains("Body.launch"), report);
+    }
+
     /** As a kotlinx copy whose start could not be woven does it: an undispatched first step, then the launch hook. */
     private static Job steppedThenLaunched() {
         Job job = new RunningJob();
@@ -481,20 +500,24 @@ class CoroutineRunLendingTest {
         AsyncTestContext run = new AsyncTestContext(AsyncTestConfig.builder()
                 .detectAll(false).detectUnstructuredCoroutineLeak(true).build());
         Job started = new RunningJob();
+        Job child = new RunningJob();
         AtomicReference<Job> touched = new AtomicReference<>();
         onAFreshThread(() -> {
             AsyncTestContext.install(run);
             try {
                 AgentCoroutineHooks.coroutineStarting(started); // another kotlinx, whose start is woven
                 touched.set(UnwovenStartSingleton.CONSUMER);
+                // Resumed on the thread that stepped it first, as Unconfined does.
+                step(touched.get(), () -> AgentCoroutineHooks.coroutineLaunched(child, "Singleton.child"));
             } finally {
                 AsyncTestContext.uninstall();
             }
         });
 
         assertTrue(touched.get() instanceof RunningJob, "the initializer ran on the run's thread");
-        assertFalse(run.unstructuredCoroutineLeakDetector.analyze().hasIssues(),
-                "the step remembered the run, but the launch is in an initializer");
+        var report = run.unstructuredCoroutineLeakDetector.analyze();
+        assertTrue(((RunningJob) child).isActive(), "kept reachable until here");
+        assertFalse(report.hasIssues(), "the step remembered the run, but the launch is in an initializer: " + report);
     }
 
     @Test

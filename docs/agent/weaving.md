@@ -99,7 +99,7 @@ NativeCallWeaver, with collections=true, rewrites two kinds of call in every wov
 
 ## CoroutineLaunchWeaver
 
-CoroutineLaunchWeaver, with collections=true, inserts right after each INVOKESTATIC of kotlinx.coroutines.BuildersKt launch, launch$default, async or async$default returning a Job or Deferred, matched by owner, name and descriptor in every woven class outside kotlin and kotlinx, a DUP of the returned job, an LDC of the call site (class, method and line), and one INVOKESTATIC of AgentCoroutineHooks.coroutineLaunched(Object, String)V (#2193). The hook takes exactly what was pushed and leaves nothing, and no branch is added.
+CoroutineLaunchWeaver, with collections=true, inserts right after each INVOKESTATIC of kotlinx.coroutines.BuildersKt launch, launch$default, async or async$default returning a Job or Deferred, matched by owner, name and descriptor in every woven class outside kotlin and kotlinx, a DUP of the returned job, an LDC of the call site (class, method and line), and one INVOKESTATIC of AgentCoroutineHooks.coroutineLaunched(Object, String)V (#2193). The hook takes exactly what was pushed and leaves nothing, and no branch is added. It walks the launching thread's stack, as the start hook above does, only when that hook did not see this coroutine start last on the thread: at every launch with `collections=true` alone, and where kotlinx's start is not woven.
 
 ## CoroutineCatchWeaver
 
