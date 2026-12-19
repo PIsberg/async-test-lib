@@ -906,6 +906,79 @@ class MissedSignalDrainTest {
     }
 
     /**
+     * The same on schedulers that may not be handed a wrapper, so no pass knows its gate (#2156): a
+     * drain given to one by execute, by submit or by an immediate schedule, and one whose first pass
+     * is known but whose re-arm goes to one.
+     */
+    @Test
+    void aPassThatBacksOffOnASchedulerThatMayNotBeWrappedForDefersItsGate() throws InterruptedException {
+        Decorating scheduler = new Decorating();
+        ScheduledThreadPoolExecutor jdks = new ScheduledThreadPoolExecutor(1);
+        List<java.util.function.Consumer<Runnable>> handOffs = List.of(
+                drain -> AgentConcurrencyUtilHooks.execute(scheduler, drain),
+                drain -> AgentConcurrencyUtilHooks.submit(scheduler, drain),
+                drain -> AgentConcurrencyUtilHooks.submit(scheduler, drain, "result"),
+                drain -> AgentConcurrencyUtilHooks.schedule(scheduler, drain, 0, TimeUnit.MILLISECONDS),
+                drain -> AgentConcurrencyUtilHooks.execute(jdks, drain));
+        try {
+            for (int i = 0; i < handOffs.size(); i++) {
+                MissedSignalDetector run = run();
+                AtomicInteger counter = new AtomicInteger();
+                CountDownLatch backedOff = new CountDownLatch(1);
+                Runnable drain = backingOffDrain(scheduler, counter, new AtomicInteger(), backedOff, new AtomicReference<>());
+                add(counter, 1, run);
+                handOffs.get(i).accept(drain);
+                run.agentWatch(counter);
+                add(counter, 1, run);
+                add(counter, 1, run);
+                assertTrue(backedOff.await(10, TimeUnit.SECONDS), "pass 2 never ran, form " + i);
+                Thread.sleep(100);                       // past pass 1's 50 ms deferral
+                settled(scheduler);
+                assertEquals(List.of(), findings(run), "pass 2 re-armed the drain for an hour, form " + i);
+            }
+        } finally {
+            scheduler.shutdownNow();
+            jdks.shutdownNow();
+        }
+    }
+
+    /**
+     * There too a drain that never comes back is reported: when nothing re-arms it, when only another
+     * class schedules a timeout, and, past the limit, when a timeout of its own class keeps being
+     * scheduled (#2156).
+     */
+    @Test
+    void anAbandonedDrainOnASchedulerThatMayNotBeWrappedForIsReported() throws InterruptedException {
+        Decorating scheduler = new Decorating();
+        ScheduledThreadPoolExecutor queuesNothing = queuesNothing();
+        try {
+            MissedSignalDetector run = new MissedSignalDetector(Duration.ZERO, Duration.ofMillis(200));
+            AtomicInteger counter = new AtomicInteger();
+            CountDownLatch took = new CountDownLatch(1);
+            Runnable drain = () -> {
+                add(counter, -1, null);                  // takes 1 of 3 and never comes back
+                took.countDown();
+            };
+            add(counter, 1, run);
+            AgentConcurrencyUtilHooks.execute(scheduler, drain);
+            run.agentWatch(counter);
+            add(counter, 2, run);
+            assertTrue(took.await(10, TimeUnit.SECONDS), "the drain never ran");
+            settled(scheduler);
+            AgentConcurrencyUtilHooks.schedule(queuesNothing, Timeouts.timeout(), 1, TimeUnit.HOURS);
+            assertEquals(1, findings(run).size(), "a timeout of another class re-arms nothing");
+
+            AgentConcurrencyUtilHooks.schedule(queuesNothing, () -> { }, 1, TimeUnit.HOURS);
+            assertEquals(List.of(), findings(run), "a task of the drain's class may be its re-arm");
+            Thread.sleep(250);                           // past the 200 ms limit
+            assertEquals(1, findings(run).size(), "but only up to the limit");
+        } finally {
+            scheduler.shutdownNow();
+            queuesNothing.shutdownNow();
+        }
+    }
+
+    /**
      * The same, beside a sibling of the same lambda expression that was abandoned: the sibling is
      * still reported, so the deferral follows the pass's own drain, not its class (#2148).
      */

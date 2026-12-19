@@ -992,6 +992,8 @@ public class MissedSignalDetector implements RoundScoped {
          * judgement by the run's pass deferral limit past the last take or add from 0.
          */
         volatile long passDeferredUntilNanos;
+        /** Whether an executor that may not be handed a wrapper was given the drain: see {@link #agentPassUnseen}. */
+        volatile boolean passUnseen;
         private static final AtomicLongFieldUpdater<DrainGate> PASS_DEFERRED_UNTIL =
                 AtomicLongFieldUpdater.newUpdater(DrainGate.class, "passDeferredUntilNanos");
 
@@ -1802,7 +1804,27 @@ public class MissedSignalDetector implements RoundScoped {
             DrainGate gate = gates.get(i);
             if (gate != takenFrom && gate.isOwn(task)) { // NOPMD CompareObjectsWithEquals - already deferred
                 gate.deferred(delayNanos);
+            } else if (pass == null && gate.passUnseen && gate.declares(task)) {
+                gate.passDeferred(delayNanos); // this may be its pass, which could not say so (#2156)
             }
+        }
+    }
+
+    /**
+     * A drain was handed, as it is, to an executor that may not be handed a wrapper in its place, such
+     * as a Netty event loop or a subclass of the JDK's scheduler (#2156): a pass that runs there cannot
+     * say which gate it runs for. A delayed schedule of a task declared in the drain's class, made
+     * outside any pass that can, is then taken for this drain's re-arm, up to the same limit past the
+     * gate's last take or add from 0. A sibling drain of the class on such an executor is deferred with
+     * it, since nothing tells the two apart.
+     *
+     * @param gate the token of the drain's gate, or {@code null} when the hand-off was no drain's
+     * @since 1.17.0
+     */
+    public static void agentPassUnseen(@Nullable Object gate) {
+        DrainGate unseen = drainsFollowed && gate != null ? drainGateOf(drainGates, gate) : null;
+        if (unseen != null) {
+            unseen.passUnseen = true;
         }
     }
 

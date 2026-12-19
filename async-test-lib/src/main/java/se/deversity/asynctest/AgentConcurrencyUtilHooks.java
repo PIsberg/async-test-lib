@@ -4818,6 +4818,7 @@ public final class AgentConcurrencyUtilHooks {
         HandedTask handed = null;
         try {
             if (!wrapsInvisibly(receiver, task)) {
+                MissedSignalDetector.agentPassUnseen(gated != null ? gated : carried(task));
                 return receiver.submit(task);
             }
             handed = new HandedTask(task).onExecutor(receiver).drains(gated != null ? gated : carried(task));
@@ -4858,6 +4859,7 @@ public final class AgentConcurrencyUtilHooks {
         HandedTask handed = null;
         try {
             if (!wrapsInvisibly(receiver, task)) {
+                MissedSignalDetector.agentPassUnseen(gated != null ? gated : carried(task));
                 return receiver.submit(task, result);
             }
             handed = new HandedTask(task).onExecutor(receiver).drains(gated != null ? gated : carried(task));
@@ -4935,14 +4937,14 @@ public final class AgentConcurrencyUtilHooks {
             // so a pass that backs off before taking anything still defers its own gate (#2148).
             pass = task == null || !MissedSignalDetector.agentHasGates() ? null : runningPassGate();
             Object carried = task == null ? null : MissedSignalDetector.agentReArmedGate(pass, task);
-            if (carried != null && reArmsInvisibly(receiver)) {
-                scheduled = new ReArm(task, carried);
+            if (carried != null) {
+                scheduled = reArming(receiver, task, carried);
             }
         } else {
             // The pass an immediate schedule starts knows its gate, as an execute's handed task does.
             Object carried = gated != null ? gated : carried(task);
-            if (carried != null && reArmsInvisibly(receiver)) {
-                scheduled = new ReArm(task, carried);
+            if (carried != null) {
+                scheduled = reArming(receiver, task, carried);
             }
         }
         ScheduledFuture<?> future;
@@ -5409,6 +5411,7 @@ public final class AgentConcurrencyUtilHooks {
                 receiver.execute(handed);
                 return;
             }
+            MissedSignalDetector.agentPassUnseen(gated != null ? gated : carried(command));
             receiver.execute(command);
         } catch (RejectedExecutionException e) {
             if (handed != null) {
@@ -9212,6 +9215,18 @@ public final class AgentConcurrencyUtilHooks {
             behind = unwrapped != null ? unwrapped : delegate(behind);
         }
         return behind != null && behind.getClass() == ScheduledThreadPoolExecutor.class;
+    }
+
+    /**
+     * {@return {@code task} inside a {@link ReArm} carrying {@code gate}, or {@code task} itself when
+     * {@code scheduler} may not be handed one, which the gate is told (#2156)}
+     */
+    private static Runnable reArming(Executor scheduler, Runnable task, Object gate) {
+        if (reArmsInvisibly(scheduler)) {
+            return new ReArm(task, gate);
+        }
+        MissedSignalDetector.agentPassUnseen(gate);
+        return task;
     }
 
     /** {@return the gate of the {@link ReArm} the calling thread runs, or {@code null}} */

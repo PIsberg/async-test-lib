@@ -54,6 +54,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **A pool that overrides `execute`, `remove` or `shutdownNow` is observed** (#1238). Tomcat's and Dubbo's
   pools have this shape. Their tasks used to be left out of the run. The agent now rewrites the super
   calls of such a pool inside `includes=`, so its overrides still see your own tasks.
+- **A drain that backs off on an executor outside the JDK is not called stalled** (#2156). A pass that
+  re-armed itself before taking anything was reported after 2 s on a Netty event loop or a subclass of the
+  JDK's scheduler, though not on the JDK's own. The bound is the same: 2 s past the drain's last progress.
 - **A run that cannot start because virtual threads spin says so** (#1790). A run of more than 256 threads
   timed out when an earlier test's threads held every carrier; it now fails with that test's name. When the
   spinning threads were started by a test body, which the library cannot see, the timeout message now says
