@@ -6,6 +6,7 @@ import se.deversity.asynctest.AsyncTestContext;
 import se.deversity.asynctest.AsyncTestRunner;
 import se.deversity.asynctest.FailOn;
 
+import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -43,7 +44,9 @@ class ReplaySeedTapTest {
             cell.set(read + 1);
             AsyncTestContext.rendezvous();
             if (cell.get() != 2) {
-                throw new IllegalStateException("lost update: the round's cell reads " + cell.get());
+                throw new IllegalStateException("lost update: the round's cell reads " + cell.get()
+                        + ", round " + List.copyOf(cells.entrySet()).stream().filter(e -> e.getValue() == cell)
+                                .map(Map.Entry::getKey).findFirst().orElseThrow() + ";");
             }
         });
     }
@@ -83,6 +86,49 @@ class ReplaySeedTapTest {
             assertNotNull(again, "the replay printed no seed line");
             assertEquals(failing.seed(), again.seed());
         }
+    }
+
+    /** A failing run's printed run seed, and the round it failed in. */
+    private record FailedRun(UsefulnessComparison.RunSeedLine line, String round) {
+    }
+
+    private static FailedRun failedRun(AsyncTestConfig config) {
+        UsefulnessComparison.SeedTap tap = UsefulnessComparison.SeedTap.install();
+        try {
+            Throwable failure = assertThrows(Throwable.class, () -> lostUpdateRun(config));
+            String said = LibraryDefectRuns.causeChain(failure);
+            int at = said.indexOf(", round ");
+            assertTrue(at > 0, () -> String.valueOf(failure));
+            return new FailedRun(tap.runSeed(), said.substring(at, said.indexOf(';', at)));
+        } finally {
+            tap.uninstall();
+        }
+    }
+
+    @Test
+    void thePrintedRunSeedFailsTheSameRoundAgain() {
+        FailedRun failed = failedRun(controlled().invocations(ROUNDS).build());
+        for (int retry = 0; retry < 5 && (failed.line() == null || failed.line().escapes() > 0); retry++) {
+            failed = failedRun(controlled().invocations(ROUNDS).build()); // round 0 prints none; an escaped one need not replay
+        }
+        assertNotNull(failed.line(), "no run seed line was read from a run that failed after its first round");
+        assertEquals(0, failed.line().escapes(), "six failing runs in a row escaped the schedule");
+        for (int i = 0; i < 3; i++) {
+            AsyncTestConfig again = controlled().invocations(ROUNDS).runSeed(failed.line().seed()).build();
+            assertEquals(failed.round(), failedRun(again).round(), "the run seed draws every round's seed again");
+        }
+    }
+
+    @Test
+    void theTapReadsTheRunSeedOfAControlledRunOnly() {
+        UsefulnessComparison.RunSeedLine completed = UsefulnessComparison.RunSeedLine.parse(
+                "[AsyncTest] Every round of 4 thread(s) completed under controlledSchedule, on seeds drawn from runSeed=-9L. If a check after the run fails, paste into @AsyncTest(runSeed=..., controlledSchedule = true) to replay the run. Over the run, 12 time(s) a worker stopped without reaching a scheduling point and left the schedule, so a replay may interleave differently.");
+        assertNotNull(completed);
+        assertEquals(-9L, completed.seed());
+        assertEquals(12, completed.escapes());
+        assertNull(UsefulnessComparison.RunSeedLine.parse(
+                "[AsyncTest] 3 round(s) of 4 thread(s) completed before the failure, on seeds drawn from runSeed=9L. If the failure needs what they left behind, paste into @AsyncTest(runSeed=...) to repeat the random choices of every round."),
+                "a run without a controlled schedule has no interleaving to replay");
     }
 
     @Test

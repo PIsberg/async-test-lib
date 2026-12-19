@@ -106,14 +106,39 @@ public final class AgentCoroutineHooks {
             Collections.synchronizedMap(new WeakHashMap<>());
 
     /**
-     * What {@link #ROOT_RUNS} holds for a coroutine a woven static initializer started, and for what such
-     * a coroutine starts: it lives as long as its class, and the run only happened to touch the class
+     * What {@link #ROOT_RUNS} holds for a coroutine a static initializer started, and for what such a
+     * coroutine starts: it lives as long as its class, and the run only happened to touch the class
      * first (#2205 review). Never a run, so nothing is lent for it.
      */
     private static final WeakReference<AsyncTestContext> OF_ITS_CLASS = new WeakReference<>(null);
 
     /** Set once a coroutine was marked {@link #OF_ITS_CLASS}, so other calls pay one volatile read until then. */
     private static volatile boolean classCoroutinesSeen;
+
+    /** Set once a step ran through the hook: with {@code fields=true}, a launch names its launcher by the step. */
+    private static volatile boolean stepsWoven;
+
+    /**
+     * Per thread, the coroutine whose start was seen last, and whether it may be a run's: the launch hook
+     * of the same coroutine follows on the same thread, and need not walk the stack a second time.
+     */
+    private static final ThreadLocal<Started> LAST_STARTED = ThreadLocal.withInitial(Started::new);
+
+    /** A coroutine whose start a thread saw, held weakly. */
+    private static final class Started {
+        private WeakReference<@Nullable Object> coroutine = new WeakReference<>(null);
+        private boolean aRuns;
+
+        void set(Object started, boolean mayBeARuns) {
+            coroutine = new WeakReference<>(started);
+            aRuns = mayBeARuns;
+        }
+
+        @SuppressWarnings("ReferenceEquality") // the coroutine, by identity
+        boolean was(Object launched) {
+            return coroutine.get() == launched; // NOPMD CompareObjectsWithEquals - identity
+        }
+    }
 
     /** Set once a coroutine was remembered, so a step on a thread no run owns pays one volatile read until then. */
     private static volatile boolean rootsSeen;
@@ -144,7 +169,15 @@ public final class AgentCoroutineHooks {
         }
     };
 
-    /** The most parents a step on a worker walks to find a coroutine a run remembered. */
+    /** {@code getParent()} of each kotlinx {@code Job} class, for a launch no woven step names the launcher of (#2214). */
+    private static final ClassValue<Optional<MethodHandle>> JOB_PARENT = new ClassValue<>() {
+        @Override
+        protected Optional<MethodHandle> computeValue(Class<?> type) {
+            return Optional.ofNullable(KotlinMutexes.jobParent(type));
+        }
+    };
+
+    /** The most parents walked to find a coroutine a run, or a class, was remembered for. */
     private static final int MAX_ANCESTORS = 64;
 
     /**
@@ -322,7 +355,7 @@ public final class AgentCoroutineHooks {
             }
             Optional<MethodHandle> blocked = BLOCKED_THREAD.get(job.getClass());
             if (blocked.isPresent()) {
-                run = BLOCKED_RUNS.get(blockedThread(blocked.get(), job));
+                run = BLOCKED_RUNS.get(read(blocked.get(), job));
                 if (isLive(run)) {
                     return run;
                 }
@@ -338,8 +371,8 @@ public final class AgentCoroutineHooks {
         return context != null && !context.isAnalysed();
     }
 
-    /** {@return the thread a {@code BlockingCoroutine} blocks, or {@code null} when it cannot be read} */
-    private static @Nullable Object blockedThread(MethodHandle getter, Object job) {
+    /** {@return what {@code getter} reads from {@code job}, or {@code null} when it cannot be read} */
+    private static @Nullable Object read(MethodHandle getter, Object job) {
         try {
             return (Object) getter.invokeExact(job);
         } catch (Throwable unreadable) { // NOPMD AvoidCatchingThrowable - an unreadable field follows nothing
@@ -386,9 +419,17 @@ public final class AgentCoroutineHooks {
         rootsSeen = true;
     }
 
+    /** For a test that needs the launch hook as it is without {@code fields=true}, whatever ran before it. */
+    static void stepsWoven(boolean woven) {
+        stepsWoven = woven;
+    }
+
     /** Runs one step: ends a suspended call it resumes, marks the continuation, settles a caught cancellation. */
     private static @Nullable Object step(Binding binding, Object continuation, @Nullable Object result)
             throws Throwable {
+        if (!stepsWoven) {
+            stepsWoven = true;
+        }
         if (waitsSeen) {
             Wait wait = WAITS.remove(continuation);
             if (wait != null) {
@@ -641,26 +682,26 @@ public final class AgentCoroutineHooks {
      * that thread's run, so even a first step on a shared worker is lent it. Every kotlinx builder
      * comes through there, also the ones kotlinx calls itself, such as {@code launchIn} or the
      * producer of a {@code flowOn}; a {@code LAZY} coroutine does when it is built, not when it is
-     * first needed. A thread no run owns or lent records nothing.
+     * first needed. A thread no run owns or lent records nothing,
+     * unless it is in a static initializer: the coroutine is then its class's. Walks the thread's stack.
      *
      * @param coroutine the coroutine about to start, which is its own {@code Job}
      */
     public static void coroutineStarting(@Nullable Object coroutine) {
         if (coroutine != null) {
-            remember(coroutine);
+            LAST_STARTED.get().set(coroutine, remember(coroutine));
         }
     }
 
     /**
      * Remembers {@code coroutine} for the calling thread's run, if it has one, or as {@link
-     * #OF_ITS_CLASS}.
+     * #OF_ITS_CLASS}, whichever run this is or none. Walks the calling thread's stack.
      *
      * @return whether it may be a run's, {@code false} for a class's own
      */
     private static boolean remember(Object coroutine) {
-        if (ClassInitHooks.inside() || isOfItsClass(RUNNING.get())) {
-            ROOT_RUNS.put(coroutine, OF_ITS_CLASS);
-            classCoroutinesSeen = true;
+        if (ClassInitHooks.inside() || isOfItsClass(RUNNING.get()) || inUnwovenInitializer()) {
+            markOfItsClass(coroutine);
             return false;
         }
         AsyncTestContext context = AsyncTestContext.agentContext();
@@ -671,13 +712,20 @@ public final class AgentCoroutineHooks {
         return true;
     }
 
+    private static void markOfItsClass(Object coroutine) {
+        ROOT_RUNS.put(coroutine, OF_ITS_CLASS);
+        // A first step inside the launch may have noted the run on this thread already.
+        LAST_ROOT.get().set(coroutine, OF_ITS_CLASS);
+        classCoroutinesSeen = true;
+    }
+
     /**
-     * {@return whether the calling thread is in a static initializer, read off its stack} Without
-     * {@code fields=true} no initializer is woven and {@link ClassInitHooks} knows of none. No step is
-     * woven then either, so inside a step there is nothing to look for.
+     * {@return whether the calling thread is in a static initializer, read off its stack} {@link
+     * ClassInitHooks} knows only of woven ones: none without {@code fields=true}, and none outside
+     * {@code includes=} with it.
      */
     private static boolean inUnwovenInitializer() {
-        return RUNNING.get() == null && StackWalker.getInstance().walk(frames ->
+        return StackWalker.getInstance().walk(frames ->
                 frames.anyMatch(frame -> "<clinit>".equals(frame.getMethodName())));
     }
 
@@ -715,16 +763,47 @@ public final class AgentCoroutineHooks {
         if (job == null) {
             return;
         }
-        // The coroutine may run on a shared dispatcher's worker from its first step: remembered here,
-        // on the launching thread, a step there is lent the run that launched it (#2202), where
-        // kotlinx's own start could not be woven (#2205).
-        if (!remember(job)) {
+        // What a class's own coroutine launches later, in another test's run, is recognised by its
+        // parents (#2214), or by the step it is launched in where steps are woven.
+        if (!stepsWoven && isBelowAClassesOwn(job)) {
+            markOfItsClass(job);
             return;
         }
-        UnstructuredCoroutineLeakDetector detector = AsyncTestContext.currentUnstructuredCoroutineLeakDetector();
-        if (detector != null && !inUnwovenInitializer()) {
-            detector.recordLaunched(job, site);
+        // The start of this coroutine already remembered it, before any worker could step it (#2205).
+        // Where kotlinx's own start could not be woven, or a coroutine started inside this one's first
+        // step came after it, it is remembered here, on the launching thread, so that a step on a
+        // shared dispatcher's worker is lent the run that launched it (#2202).
+        Started last = LAST_STARTED.get();
+        if (last.was(job) ? last.aRuns : remember(job)) {
+            UnstructuredCoroutineLeakDetector detector =
+                    AsyncTestContext.currentUnstructuredCoroutineLeakDetector();
+            if (detector != null) {
+                detector.recordLaunched(job, site);
+            }
         }
+    }
+
+    /**
+     * {@return whether an ancestor of {@code job} is {@link #OF_ITS_CLASS}} Without {@code fields=true}
+     * no step says which coroutine a launch came from, but a child's {@code Job} names its parent
+     * (#2214). kotlinx ends a child with its parent, so such a job lives no longer than the class's own.
+     */
+    private static boolean isBelowAClassesOwn(Object job) {
+        if (!classCoroutinesSeen) {
+            return false;
+        }
+        Object ancestor = job;
+        for (int depth = 0; depth < MAX_ANCESTORS; depth++) {
+            Optional<MethodHandle> parent = JOB_PARENT.get(ancestor.getClass());
+            ancestor = parent.isEmpty() ? null : read(parent.get(), ancestor);
+            if (ancestor == null) {
+                return false;
+            }
+            if (ROOT_RUNS.get(ancestor) == OF_ITS_CLASS) { // NOPMD CompareObjectsWithEquals - one marker
+                return true;
+            }
+        }
+        return false;
     }
 
     /**

@@ -268,7 +268,7 @@ public final class PooledObjectUseAfterReturnDetector
      *   <li>An access made inside the pool's own call, a factory's {@code passivateObject} or
      *       {@code activateObject} that commons-pool2 runs on the returning or borrowing thread
      *       (#2141), is the pool's and not the caller's.</li>
-     *   <li>While the object looks idle, the pool is asked ({@link PoolLeases#isBack}): a borrow the
+     *   <li>While the object looks idle, the pool is asked ({@link PoolLeases#ask}): a borrow the
      *       agent did not see makes the use its new holder's (#2207 review).</li>
      *   <li>A use by the last returner while another thread holds the lease is never reported: the
      *       holder may have handed the object to that thread, and nothing the agent sees rules it
@@ -314,7 +314,14 @@ public final class PooledObjectUseAfterReturnDetector
             returner = s.lastReturnerName;
         }
         // Outside the monitor, and the pool first: under a borrow the agent missed every use gets here.
-        if (!PoolLeases.isBack(pool, pooled) || !madeByTheCaller(pooled, call)) {
+        PoolLeases.Answer answer = PoolLeases.ask(pool, pooled);
+        if (answer == PoolLeases.Answer.NOT_BACK || !madeByTheCaller(pooled, call)) {
+            return;
+        }
+        if (answer == PoolLeases.Answer.UNREADABLE) {
+            if (pool != null && unreadablePool == null) {
+                unreadablePool = pool.getClass().getName();
+            }
             return;
         }
         String description = whileBack(Thread.currentThread(), operation, returner);
@@ -322,6 +329,19 @@ public final class PooledObjectUseAfterReturnDetector
             s.add(USE_AFTER_RETURN, description, operation);
             s.observed[USE_AFTER_RETURN] = true;
         }
+    }
+
+    /** The class of a pool that could not be asked about a use that looked late; any one of them will do. */
+    private volatile @Nullable String unreadablePool;
+
+    /**
+     * {@return the class name of a pool that could not say whether an object was back when a use of it
+     * looked late, or {@code null} when every pool asked could} Such a use is not reported (#2211).
+     *
+     * @since 1.17.0
+     */
+    public @Nullable String unreadablePool() {
+        return unreadablePool;
     }
 
     private static final StackWalker FRAMES = StackWalker.getInstance(StackWalker.Option.RETAIN_CLASS_REFERENCE);

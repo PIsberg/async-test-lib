@@ -254,9 +254,19 @@ class CoroutineRunLendingTest {
 
     /** A job the leak detector can ask, still running. */
     public static final class RunningJob implements Job {
+        private final @Nullable Job parent;
+
+        RunningJob() {
+            this(null);
+        }
+
+        RunningJob(@Nullable Job parent) {
+            this.parent = parent;
+        }
+
         @Override
         public @Nullable Job getParent() {
-            return null;
+            return parent;
         }
 
         /** {@return always {@code true}} */
@@ -316,6 +326,198 @@ class CoroutineRunLendingTest {
         String report = run.unstructuredCoroutineLeakDetector.analyze().toString();
         assertTrue(report.contains("Body.launch"), "the body's own launch leaked: " + report);
         assertFalse(report.contains("UnwovenSingleton"), "the singleton's runs as long as its class: " + report);
+    }
+
+    /** Its own class, so this test is the one that runs the initializer. */
+    private static final class UnwovenSteppedSingleton {
+        static final Job CONSUMER = launched();
+
+        private static Job launched() {
+            Job job = new RunningJob(null);
+            AgentCoroutineHooks.coroutineLaunched(job, "UnwovenSteppedSingleton.start");
+            return job;
+        }
+    }
+
+    @Test
+    void aCoroutineAnUnwovenInitializerLaunchesIsLentNoRunByItsSteps() throws Exception {
+        AsyncTestContext run = newRun();
+        stepOnARunThread(run, new LaunchedJob(null)); // steps are woven, as with fields=true
+        AtomicReference<Job> consumer = new AtomicReference<>();
+        onAFreshThread(() -> {
+            AsyncTestContext.install(run);
+            try {
+                consumer.set(UnwovenSteppedSingleton.CONSUMER);
+            } finally {
+                AsyncTestContext.uninstall();
+            }
+        });
+
+        assertNull(lentOnAWorker(consumer.get()), "it is its class's: the run only touched the class first (#2214 review)");
+    }
+
+    /** What the first step was lent, taken on a worker before the launch hook ran; set by the initializer below. */
+    private static final AtomicReference<@Nullable AsyncTestContext> LENT_AT_FIRST = new AtomicReference<>();
+
+    /** As kotlinx orders it: the start, then the dispatcher's worker, and the launch hook last. */
+    private static Job startedSteppedThenLaunched() {
+        Job job = new RunningJob();
+        AgentCoroutineHooks.coroutineStarting(job);
+        try {
+            LENT_AT_FIRST.set(lentOnAWorker(job));
+        } catch (Exception failed) {
+            throw new AssertionError(failed);
+        }
+        AgentCoroutineHooks.coroutineLaunched(job, "UnwovenDispatchingSingleton.start");
+        return job;
+    }
+
+    /** Its initializer launches on a dispatcher whose worker is quicker than the launch hook. */
+    private static final class UnwovenDispatchingSingleton {
+        static final Job CONSUMER = startedSteppedThenLaunched();
+    }
+
+    @Test
+    void anUnwovenInitializersCoroutineIsItsClassesBeforeAWorkerStepsIt() throws Exception {
+        AsyncTestContext run = newRun();
+        stepOnARunThread(run, new LaunchedJob(null)); // steps are woven, as with fields=true
+        AtomicReference<Job> consumer = new AtomicReference<>();
+        onAFreshThread(() -> {
+            AsyncTestContext.install(run);
+            try {
+                consumer.set(UnwovenDispatchingSingleton.CONSUMER);
+            } finally {
+                AsyncTestContext.uninstall();
+            }
+        });
+
+        assertNull(LENT_AT_FIRST.get(), "the first step, before the launch hook");
+        assertNull(lentOnAWorker(consumer.get()), "and the later ones (#2214 review)");
+    }
+
+    /** A step that runs {@code body}, as a coroutine's own code. */
+    private static final class RunningStep extends BaseContinuationImpl {
+        private final CoroutineContext context;
+        private final Runnable body;
+
+        RunningStep(CoroutineContext context, Runnable body) {
+            this.context = context;
+            this.body = body;
+        }
+
+        @Override
+        public CoroutineContext getContext() {
+            return context;
+        }
+
+        @Override
+        protected Object invokeSuspend(Object result) {
+            body.run();
+            return result;
+        }
+    }
+
+    private static void step(Job job, Runnable body) {
+        try {
+            AgentCoroutineHooks.coroutineStep(new RunningStep(job, body), "resumed");
+        } catch (Throwable failed) { // NOPMD AvoidCatchingThrowable - handed to the test
+            throw new AssertionError(failed);
+        }
+    }
+
+    /** Started {@code UNDISPATCHED}: its first step runs inside the initializer, and launches a child there. */
+    private static Job startedUndispatched(Job child) {
+        Job job = new RunningJob();
+        AgentCoroutineHooks.coroutineStarting(job);
+        step(job, () -> AgentCoroutineHooks.coroutineLaunched(child, "UnwovenUndispatchedSingleton.child"));
+        AgentCoroutineHooks.coroutineLaunched(job, "UnwovenUndispatchedSingleton.start");
+        return job;
+    }
+
+    /** Touched from inside a step of one of the run's own coroutines. */
+    private static final class UnwovenUndispatchedSingleton {
+        static final Job CHILD = new RunningJob();
+        static final Job CONSUMER = startedUndispatched(CHILD);
+    }
+
+    @Test
+    void whatAnUnwovenInitializerLaunchesInsideAStepIsNoLeak() throws Exception {
+        AsyncTestContext run = new AsyncTestContext(AsyncTestConfig.builder()
+                .detectAll(false).detectUnstructuredCoroutineLeak(true).build());
+        AtomicReference<Job> touched = new AtomicReference<>();
+        Job own = new RunningJob();
+        onAFreshThread(() -> {
+            AsyncTestContext.install(run);
+            try {
+                step(new LaunchedJob(null), () -> {
+                    touched.set(UnwovenUndispatchedSingleton.CONSUMER);
+                    AgentCoroutineHooks.coroutineLaunched(own, "Body.launch");
+                });
+            } finally {
+                AsyncTestContext.uninstall();
+            }
+        });
+
+        assertTrue(touched.get() instanceof RunningJob, "the initializer ran inside the step");
+        String report = run.unstructuredCoroutineLeakDetector.analyze().toString();
+        assertTrue(report.contains("Body.launch"), "the step's own launch leaked: " + report);
+        assertFalse(report.contains("UnwovenUndispatchedSingleton"), "the singleton's are its class's: " + report);
+    }
+
+    @Test
+    void aCoroutineWhoseStartWasSeenIsReportedByItsLaunchHook() throws Exception {
+        AsyncTestContext run = new AsyncTestContext(AsyncTestConfig.builder()
+                .detectAll(false).detectUnstructuredCoroutineLeak(true).build());
+        Job own = new RunningJob();
+        onAFreshThread(() -> {
+            AsyncTestContext.install(run);
+            try {
+                AgentCoroutineHooks.coroutineStarting(own);
+                AgentCoroutineHooks.coroutineLaunched(own, "Body.launch");
+            } finally {
+                AsyncTestContext.uninstall();
+            }
+        });
+
+        String report = run.unstructuredCoroutineLeakDetector.analyze().toString();
+        assertTrue(report.contains("Body.launch"), report);
+    }
+
+    /** As a kotlinx copy whose start could not be woven does it: an undispatched first step, then the launch hook. */
+    private static Job steppedThenLaunched() {
+        Job job = new RunningJob();
+        step(job, () -> { });
+        AgentCoroutineHooks.coroutineLaunched(job, "UnwovenStartSingleton.start");
+        return job;
+    }
+
+    private static final class UnwovenStartSingleton {
+        static final Job CONSUMER = steppedThenLaunched();
+    }
+
+    @Test
+    void aFirstStepInAnUnwovenInitializerDoesNotDecideForTheLaunchHook() throws Exception {
+        AsyncTestContext run = new AsyncTestContext(AsyncTestConfig.builder()
+                .detectAll(false).detectUnstructuredCoroutineLeak(true).build());
+        Job started = new RunningJob();
+        Job child = new RunningJob();
+        AtomicReference<Job> touched = new AtomicReference<>();
+        onAFreshThread(() -> {
+            AsyncTestContext.install(run);
+            try {
+                AgentCoroutineHooks.coroutineStarting(started); // another kotlinx, whose start is woven
+                touched.set(UnwovenStartSingleton.CONSUMER);
+                // Resumed on the thread that stepped it first, as Unconfined does.
+                step(touched.get(), () -> AgentCoroutineHooks.coroutineLaunched(child, "Singleton.child"));
+            } finally {
+                AsyncTestContext.uninstall();
+            }
+        });
+
+        assertTrue(touched.get() instanceof RunningJob, "the initializer ran on the run's thread");
+        var report = run.unstructuredCoroutineLeakDetector.analyze();
+        assertTrue(((RunningJob) child).isActive(), "kept reachable until here");
+        assertFalse(report.hasIssues(), "the step remembered the run, but the launch is in an initializer: " + report);
     }
 
     @Test

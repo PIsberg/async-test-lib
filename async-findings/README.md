@@ -39,6 +39,8 @@ Maven repository. It ends with `replay-compare.sh [REPLAYS]`, which runs each de
 `controlledSchedule = true` and, when a round failed, REPLAYS more times with every round on the seed the
 runner printed and REPLAYS times on other seeds, then renders the page with its replay section (#1943). Run
 it alone to remeasure the replays from the rows the last comparison left in `corpus-eval/target/usefulness`.
+`RUN_SEED=1 FINDINGS="1896 1876" async-findings/replay-compare.sh [REPLAYS]` replays whole runs from the run
+seed they printed instead, and prints how many failed in the same round again (#2216); it needs no such rows.
 
 The regression builds are measured on CI, since several start a database, a broker or a node and need
 hours for every run: dispatch `findings-regressions.yml` with `usefulness-runs` (for example

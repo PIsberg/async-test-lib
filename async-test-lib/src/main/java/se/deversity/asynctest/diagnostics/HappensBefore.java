@@ -1425,6 +1425,32 @@ public final class HappensBefore {
     }
 
     /**
+     * {@return how many loans {@code pool} says it has made, or -1 when it does not say} (#2217)
+     *
+     * @param pool a pool this class trusts
+     * @since 1.17.0
+     */
+    @API(status = Status.INTERNAL)
+    public static long loansMade(Object pool) {
+        return PoolLeases.loansMade(pool);
+    }
+
+    /**
+     * {@return whether {@code pool} may have lent {@code pooled} since it had made {@code loansBefore}
+     * loans} {@code true} as well when it cannot be asked. {@code AgentPoolHooks} asks it of an object a
+     * woven override returned (#2217).
+     *
+     * @param pool        a pool this class trusts
+     * @param pooled      the object, by identity
+     * @param loansBefore what {@link #loansMade} said when the override was entered
+     * @since 1.17.0
+     */
+    @API(status = Status.INTERNAL)
+    public static boolean mayHaveLent(Object pool, Object pooled, long loansBefore) {
+        return PoolLeases.mayHaveLent(pool, pooled, loansBefore);
+    }
+
+    /**
      * {@return whether {@code pool} lends as one of the pools {@link #publishesElements} trusts}
      *
      * <p>For a {@code borrowObject} or {@code returnObject} typed by commons-pool2's

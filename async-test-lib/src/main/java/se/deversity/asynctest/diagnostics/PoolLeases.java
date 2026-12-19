@@ -2,6 +2,9 @@ package se.deversity.asynctest.diagnostics;
 
 import org.jspecify.annotations.Nullable;
 
+import java.lang.invoke.MethodHandle;
+import java.lang.invoke.MethodHandles;
+import java.lang.invoke.MethodType;
 import java.lang.reflect.Field;
 import java.lang.reflect.Method;
 import java.util.Collection;
@@ -20,11 +23,14 @@ import java.util.Set;
  * private, under names that have not changed from commons-pool2 2.5 to 2.13
  * ({@code allObjects}, a keyed pool's {@code poolMap} of them, {@code allReferences}).
  *
- * <p>Read by reflection, and only for an access that would otherwise be reported. No lock is taken:
+ * <p>Read by reflection, and only for an access that would otherwise be reported or an object a woven
+ * {@code borrowObject} override returned (#2217). No lock is taken:
  * 2.13 holds a wrapper's monitor for the whole of a return, factory callbacks included, and
  * {@code getState()} wants that monitor, so a caller inside a method of the object that a callback
- * also locks would deadlock with it. The state is read from its field instead. A pool that cannot be
- * read, in a module that is not open for one, has confirmed nothing, so nothing is reported.
+ * also locks would deadlock with it. The state is read from its field instead. On a module path the
+ * agent opens the pool's package to the library (#2211). A pool that still cannot be read, one whose
+ * release renamed a table for instance, has confirmed nothing, so nothing is reported, and for a use
+ * after a return the run says so once.
  */
 final class PoolLeases {
 
@@ -93,23 +99,83 @@ final class PoolLeases {
     private PoolLeases() {
     }
 
+    /** What a pool said about one object. */
+    enum Answer {
+        /** It has the object back: idle, or on its way there. */
+        BACK,
+        /** The object is on loan, or the pool destroyed or never owned it, so no next borrower can get it. */
+        NOT_BACK,
+        /** It could not be asked: a module closed to the library, or a pool without the tables it knows. */
+        UNREADABLE
+    }
+
     /**
-     * {@return whether {@code pool} says it has {@code pooled} back}: idle, or on its way there. {@code
-     * false} as well for an object it destroyed or never owned, which no next borrower can get, and
-     * when the pool cannot be asked.
+     * {@return what {@code pool} says about {@code pooled}} {@link Answer#NOT_BACK} as well for what is
+     * no pool the library trusts.
      *
      * @param pool   the pool that lent it; {@code null} when that is no longer known
      * @param pooled the object, by identity
      */
-    static boolean isBack(@Nullable Object pool, Object pooled) {
+    static Answer ask(@Nullable Object pool, Object pooled) {
         if (pool == null || !HappensBefore.lendsAsAPool(pool)) {
+            return Answer.NOT_BACK;
+        }
+        try {
+            Object state = stateIn(entries(pool), pooled);
+            return state != null && BACK.contains(state.toString()) ? Answer.BACK : Answer.NOT_BACK;
+        } catch (ReflectiveOperationException unreadable) { // NOPMD - a pool that cannot answer confirms nothing
+            return Answer.UNREADABLE;
+        } catch (RuntimeException changing) { // NOPMD AvoidCatchingGenericException - its list changed under the copy, this once
+            return Answer.NOT_BACK;
+        }
+    }
+
+    /** {@code getBorrowedCount()} of each pool class that has one: the soft reference pool has none. */
+    private static final ClassValue<Optional<MethodHandle>> LOANS = new ClassValue<>() {
+        @Override
+        protected Optional<MethodHandle> computeValue(Class<?> type) {
+            try {
+                return Optional.of(MethodHandles.publicLookup().unreflect(type.getMethod("getBorrowedCount"))
+                        .asType(MethodType.methodType(long.class, Object.class)));
+            } catch (ReflectiveOperationException | RuntimeException | LinkageError none) { // NOPMD - a pool that does not count
+                return Optional.empty();
+            }
+        }
+    };
+
+    /** {@return how many loans {@code pool} says it has made, or -1 when it does not say} (#2217 review) */
+    static long loansMade(Object pool) {
+        Optional<MethodHandle> count = LOANS.get(pool.getClass());
+        try {
+            return count.isPresent() ? (long) count.get().invokeExact(pool) : -1;
+        } catch (Throwable unreadable) { // NOPMD AvoidCatchingThrowable - no answer
+            return -1;
+        }
+    }
+
+    /**
+     * {@return whether {@code pool} may have lent {@code pooled} since it had made {@code loansBefore} loans}
+     * {@code false} when it has made none since, or owns no such object or has it back (#2217). {@code true}
+     * when it cannot be asked, and when it lent something meanwhile and has the object on loan from before:
+     * both can only withhold a finding. A soft reference pool does not count its loans, and its list is copied
+     * without the pool's lock, so it is asked once more before its "no" is taken.
+     *
+     * @param pool        the pool it was borrowed from
+     * @param pooled      the object, by identity
+     * @param loansBefore what {@link #loansMade} said before the borrow
+     */
+    static boolean mayHaveLent(Object pool, Object pooled, long loansBefore) {
+        if (loansBefore >= 0 && loansMade(pool) == loansBefore) {
             return false;
         }
         try {
             Object state = stateIn(entries(pool), pooled);
-            return state != null && BACK.contains(state.toString());
-        } catch (ReflectiveOperationException | RuntimeException unreadable) { // NOPMD AvoidCatchingGenericException - a pool that cannot answer confirms nothing
-            return false;
+            if (state == null && loansBefore < 0) {
+                state = stateIn(entries(pool), pooled);
+            }
+            return state != null && !BACK.contains(state.toString());
+        } catch (ReflectiveOperationException | RuntimeException unreadable) { // NOPMD AvoidCatchingGenericException - no answer
+            return true;
         }
     }
 

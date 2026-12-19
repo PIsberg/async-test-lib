@@ -1,5 +1,6 @@
 package se.deversity.asynctest.agent;
 
+import com.example.agentfixture.OverridingPoolBean;
 import com.example.agentfixture.PooledAccessorBean;
 import net.bytebuddy.agent.ByteBuddyAgent;
 import org.junit.jupiter.api.AfterEach;
@@ -317,6 +318,78 @@ class DefaultModePoolHandOffTest {
         assertTrue(writeAfterGivingBack(bean::borrowShared, bean::giveBackShared).hasIssues(),
                 "SharingPool's own borrowObject() hands out one object with no lock; taking its call "
                         + "for the pool's would order two threads nothing orders");
+    }
+
+    /**
+     * The two workers take turns, each finishing its whole borrow, use and return before the other
+     * starts: correct code through a real pool, whose lock orders the turns, and a race through one
+     * that lends with no lock. The barrier that keeps the turns is in this unwoven class, so only the
+     * pool calls can order them.
+     */
+    private static AtomicityValidator.AtomicityReport takingTurns(Runnable borrowUseAndReturn) throws Exception {
+        CyclicBarrier step = new CyclicBarrier(2);
+        return drive(() -> {
+            boolean first = Thread.currentThread().getName().endsWith("-0");
+            if (first) {
+                borrowUseAndReturn.run();
+            }
+            await(step);
+            if (!first) {
+                borrowUseAndReturn.run();
+            }
+            await(step);
+        });
+    }
+
+    @Test
+    @DisplayName("a call typed by the pool class that reaches a woven override lending by itself is no hand-off (#2209)")
+    void aWovenOverrideThatLendsByItselfIsNoHandOff() throws Exception {
+        assertTrue(takingTurns(new OverridingPoolBean()::useLendingByItself).hasIssues(),
+                "the override never calls the pool's borrowObject(), so no lock orders the two workers; "
+                        + "the call site is typed GenericObjectPool and must not order them either");
+    }
+
+    @Test
+    @DisplayName("a woven override that hands one loan to every caller is no hand-off, though the pool has the object on loan (#2217 review)")
+    void aWovenOverrideThatSharesOneLoanIsNoHandOff() throws Exception {
+        assertTrue(takingTurns(new OverridingPoolBean()::useSharingOneLoan).hasIssues(),
+                "the pool lent the object once, to the first worker; nothing orders the second");
+    }
+
+    @Test
+    @DisplayName("a woven override that passes the borrow on is still a hand-off, however it does (#2209)")
+    void aWovenOverrideThatPassesTheBorrowOnIsAHandOff() throws Exception {
+        OverridingPoolBean bean = new OverridingPoolBean();
+        for (Runnable use : java.util.List.<Runnable>of(bean::usePassingOn, bean::usePassingOnToItself,
+                bean::usePassingOnThroughInterface)) {
+            assertSilent(takingTurns(use), "the pool's own borrowObject() ran inside the override");
+        }
+    }
+
+    @Test
+    @DisplayName("an override that passes the borrow on where no call site is woven is still a hand-off (#2209 review)")
+    void aWovenOverrideThatPassesTheBorrowOnUnseenIsAHandOff() throws Exception {
+        OverridingPoolBean bean = new OverridingPoolBean();
+        assertSilent(takingTurns(bean::usePassingOnInALambda), "the super call is in a lambda's synthetic method");
+        assertSilent(takingTurns(bean::usePassingOnThroughAnotherForm),
+                "borrowObject(Duration) is an unwoven class's override, so that call is not taken for the pool's");
+        assertSilent(takingTurns(bean::usePassingOnByReference), "a method reference is no call site");
+        assertSilent(takingTurns(bean::usePassingOnThroughAHelper),
+                "the helper is not woven, but the pool's own table says it lent the object (#2217)");
+    }
+
+    @Test
+    @DisplayName("an override the agent did not weave keeps the hand-off of the call that reached it (#2209)")
+    void anUnwovenOverrideKeepsTheHandOff() throws Exception {
+        OverridingPoolBean bean = new OverridingPoolBean();
+        assertSilent(takingTurns(bean::useUnwovenOverride), "nothing says whether an unwoven override passed the call on");
+        assertSilent(takingTurns(bean::useAboveAnUnwovenOverride),
+                "the woven override's super call reaches an unwoven one, which the weaver does not follow");
+    }
+
+    private static void assertSilent(AtomicityValidator.AtomicityReport report, String why) {
+        assertFalse(report.hasIssues(), why + ". Findings: "
+                + report.unsafeFieldAccesses + report.totcouRaces + report.unorderedWrites);
     }
 
     @Test

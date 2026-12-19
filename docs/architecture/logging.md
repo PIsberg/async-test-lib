@@ -50,7 +50,9 @@ logs the same count once at INFO, as `runner.selection.partial` ([the once-per-J
 it records a position in the code, which the stack trace already had.
 
 The replay seed belongs in the narrative on every round. It is the reproduction handle for a failure
-that only happens sometimes, and it is worthless if it is only printed on the failing round. Under
+that only happens sometimes, and it is worthless if it is only printed on the failing round.
+`runner.config` carries `runSeed=`, the seed the rounds' seeds are drawn from (0 when `replaySeed` pins
+them), which is what a check that fails after the run has to repeat it with (#2106). Under
 `controlledSchedule = true` each round also logs `runner.schedule.round` with its seed, the points
 reached, `escapes=` and `fallbacks=` (grants made while every ready worker waited on a held lock),
 because whether the seed replays the round's interleaving depends on that

@@ -45,9 +45,18 @@ public class GenericObjectPool<T> implements com.example.unwoven.commons.pool2.T
         }
     }
 
+    /** Loans made, as the real pool counts them (#2217 review). */
+    private final java.util.concurrent.atomic.AtomicLong borrowed = new java.util.concurrent.atomic.AtomicLong();
+
+    /** @return how many objects this pool has lent since it was made */
+    public final long getBorrowedCount() {
+        return borrowed.get();
+    }
+
     private T lend() {
         T object = idle.pollFirst();
         if (object != null) {
+            borrowed.incrementAndGet();
             allObjects.computeIfAbsent(object, Pooled::new).state = "ALLOCATED";
         }
         return object;

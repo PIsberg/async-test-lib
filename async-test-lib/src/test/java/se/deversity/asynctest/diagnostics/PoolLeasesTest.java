@@ -1,15 +1,19 @@
 package se.deversity.asynctest.diagnostics;
 
+import com.example.fakepool.pool2.impl.CountingPool;
 import com.example.fakepool.pool2.impl.GenericKeyedObjectPool;
 import com.example.fakepool.pool2.impl.GenericObjectPool;
 import com.example.fakepool.pool2.impl.Pooled.State;
 import com.example.fakepool.pool2.impl.SoftReferenceObjectPool;
 import org.junit.jupiter.api.Test;
+import se.deversity.asynctest.diagnostics.PoolLeases.Answer;
 
 import java.time.Duration;
 import java.util.concurrent.CountDownLatch;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertTimeoutPreemptively;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -26,23 +30,23 @@ class PoolLeasesTest {
         var pool = new GenericObjectPool();
         pool.put(new Object(), State.IDLE);
         pool.put(conn, State.ALLOCATED);
-        assertFalse(PoolLeases.isBack(pool, conn), "on loan");
+        assertSame(Answer.NOT_BACK, PoolLeases.ask(pool, conn), "on loan");
         pool.put(conn, State.IDLE);
-        assertTrue(PoolLeases.isBack(pool, conn), "idle");
+        assertSame(Answer.BACK, PoolLeases.ask(pool, conn), "idle");
         pool.put(conn, State.EVICTION);
-        assertTrue(PoolLeases.isBack(pool, conn), "with the evictor, so with no borrower");
+        assertSame(Answer.BACK, PoolLeases.ask(pool, conn), "with the evictor, so with no borrower");
         pool.put(conn, State.INVALID);
-        assertFalse(PoolLeases.isBack(pool, conn), "destroyed: no next borrower can get it");
-        assertFalse(PoolLeases.isBack(new GenericObjectPool(), conn), "the pool no longer owns it");
+        assertSame(Answer.NOT_BACK, PoolLeases.ask(pool, conn), "destroyed: no next borrower can get it");
+        assertSame(Answer.NOT_BACK, PoolLeases.ask(new GenericObjectPool(), conn), "the pool no longer owns it");
     }
 
     @Test
     void thePoolsOwnStateIsReadUnderAWrapperOfTheUsers() {
         var pool = new GenericObjectPool();
         pool.putReporting(conn, State.ALLOCATED);
-        assertFalse(PoolLeases.isBack(pool, conn), "the subclass's own field says IDLE; the pool's says lent");
+        assertSame(Answer.NOT_BACK, PoolLeases.ask(pool, conn), "the subclass's own field says IDLE; the pool's says lent");
         pool.putReporting(conn, State.IDLE);
-        assertTrue(PoolLeases.isBack(pool, conn), "idle");
+        assertSame(Answer.BACK, PoolLeases.ask(pool, conn), "idle");
     }
 
     @Test
@@ -64,7 +68,7 @@ class PoolLeasesTest {
         returning.start();
         try {
             held.await();
-            assertTrue(assertTimeoutPreemptively(Duration.ofSeconds(10), () -> PoolLeases.isBack(pool, conn)),
+            assertSame(Answer.BACK, assertTimeoutPreemptively(Duration.ofSeconds(10), () -> PoolLeases.ask(pool, conn)),
                     "a caller holding a lock the callback wants would deadlock with it");
         } finally {
             asked.countDown();
@@ -77,25 +81,52 @@ class PoolLeasesTest {
         var pool = new GenericKeyedObjectPool();
         pool.put("a", new Object(), State.IDLE);
         pool.put("b", conn, State.ALLOCATED);
-        assertFalse(PoolLeases.isBack(pool, conn), "on loan under the second key");
+        assertSame(Answer.NOT_BACK, PoolLeases.ask(pool, conn), "on loan under the second key");
         pool.put("b", conn, State.IDLE);
-        assertTrue(PoolLeases.isBack(pool, conn), "idle");
+        assertSame(Answer.BACK, PoolLeases.ask(pool, conn), "idle");
     }
 
     @Test
     void aSoftReferencePoolIsReadFromItsList() {
         var pool = new SoftReferenceObjectPool();
         pool.put(conn, State.ALLOCATED);
-        assertFalse(PoolLeases.isBack(pool, conn), "on loan");
+        assertSame(Answer.NOT_BACK, PoolLeases.ask(pool, conn), "on loan");
         pool.put(conn, State.IDLE);
-        assertTrue(PoolLeases.isBack(pool, conn), "idle");
+        assertSame(Answer.BACK, PoolLeases.ask(pool, conn), "idle");
+    }
+
+    /** The fakes here count no loans, as the soft reference pool does not, so the table decides (#2217). */
+    @Test
+    void aPoolThatDoesNotCountItsLoansIsReadFromItsTable() {
+        var keyed = new GenericKeyedObjectPool();
+        keyed.put("k", conn, State.ALLOCATED);
+        assertEquals(-1, PoolLeases.loansMade(keyed), "it does not say");
+        assertTrue(PoolLeases.mayHaveLent(keyed, conn, -1), "on loan");
+        keyed.put("k", conn, State.IDLE);
+        assertFalse(PoolLeases.mayHaveLent(keyed, conn, -1), "back");
+        var soft = new SoftReferenceObjectPool();
+        assertFalse(PoolLeases.mayHaveLent(soft, conn, -1), "never owned");
+        soft.put(conn, State.ALLOCATED);
+        assertTrue(PoolLeases.mayHaveLent(soft, conn, -1), "on loan");
+    }
+
+    /** On loan is not enough: an override may hand one loan to every caller (#2217 review). */
+    @Test
+    void aPoolThatMadeNoLoanMeanwhileLentNothing() {
+        var pool = new CountingPool();
+        pool.lend(conn);
+        assertEquals(1, PoolLeases.loansMade(pool));
+        assertFalse(PoolLeases.mayHaveLent(pool, conn, 1), "on loan since before the call");
+        pool.lend(conn);
+        assertTrue(PoolLeases.mayHaveLent(pool, conn, 1), "a loan was made, and the object is on loan");
+        assertFalse(PoolLeases.mayHaveLent(pool, new Object(), 1), "made, but not of this object");
     }
 
     @Test
     void aPoolThatCannotBeAskedConfirmsNothing() {
-        assertFalse(PoolLeases.isBack(null, conn), "collected");
-        assertFalse(PoolLeases.isBack(new Object(), conn), "no pool");
-        assertFalse(PoolLeases.isBack(
+        assertSame(Answer.NOT_BACK, PoolLeases.ask(null, conn), "collected");
+        assertSame(Answer.NOT_BACK, PoolLeases.ask(new Object(), conn), "no pool");
+        assertSame(Answer.UNREADABLE, PoolLeases.ask(
                 new com.example.pool2fixture.shaded.org.apache.commons.pool2.impl.GenericObjectPool(), conn),
                 "a pool without the table");
     }

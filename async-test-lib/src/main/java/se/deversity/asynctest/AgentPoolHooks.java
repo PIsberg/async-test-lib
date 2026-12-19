@@ -128,6 +128,57 @@ public final class AgentPoolHooks {
     private AgentPoolHooks() {
     }
 
+    /** Set once a woven {@code borrowObject} override ran, so a borrow pays one volatile read until then (#2209). */
+    private static volatile boolean overrideSeen;
+
+    /**
+     * Per thread, the identity hash of the pool whose woven {@code borrowObject} override it entered
+     * since its last woven borrow started, 0 for none, and the loans that pool had made by then (#2209,
+     * #2217). One small array per thread that ever entered one. Two pools sharing a hash would only lose
+     * one hand-off.
+     */
+    private static final ThreadLocal<long[]> OVERRIDDEN_BORROW = ThreadLocal.withInitial(() -> new long[2]);
+
+    /** A woven borrow starts: an override entered before it is not this call's, or passes its own call on. */
+    public static void borrowStarting() {
+        if (overrideSeen) {
+            OVERRIDDEN_BORROW.get()[0] = 0;
+        }
+    }
+
+    /**
+     * A woven override of a trusted pool's {@code borrowObject} was entered. Costs a read of the pool's count
+     * of loans through a method handle.
+     *
+     * @param pool the pool it runs on
+     */
+    public static void borrowOverridden(Object pool) {
+        overrideSeen = true;
+        long[] entered = OVERRIDDEN_BORROW.get();
+        entered[0] = System.identityHashCode(pool);
+        entered[1] = HappensBefore.loansMade(pool);
+    }
+
+    /**
+     * {@return whether the woven borrow that just returned {@code taken} on this thread ran a woven
+     * override of {@code pool}'s {@code borrowObject} that lent by itself} An override that made a woven
+     * borrow of its own answers no: that borrow started after the override was entered. So does one whose
+     * pool made a loan meanwhile and has {@code taken} on loan, or cannot be asked: a helper the agent does
+     * not weave may have made the borrow (#2217). Then the take is recorded, which can only withhold a
+     * finding. Costs one volatile read until an override has run; after one that made no woven borrow, a
+     * read of the pool's count of loans and, when that moved, a walk of the pool's table.
+     *
+     * @param taken what the borrow returned
+     * @param pool  the pool the borrow was called on
+     */
+    public static boolean lentByAnOverride(@Nullable Object taken, @Nullable Object pool) {
+        if (!overrideSeen || taken == null || pool == null) {
+            return false;
+        }
+        long[] entered = OVERRIDDEN_BORROW.get();
+        return entered[0] == System.identityHashCode(pool) && !HappensBefore.mayHaveLent(pool, taken, entered[1]);
+    }
+
     /**
      * A woven take of {@code taken} out of {@code container}: a borrow, when a confirmed pool lent it.
      *

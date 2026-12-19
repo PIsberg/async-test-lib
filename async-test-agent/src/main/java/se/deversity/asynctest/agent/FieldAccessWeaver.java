@@ -596,11 +596,13 @@ final class FieldAccessWeaver {
                 /* The class being woven, and whether its version supports {@code ldc} of a class. */
                 private String internalName = instrumentedType.getInternalName();
                 private boolean classConstantsUsable = true;
+                private @Nullable String superClass;
 
                 @Override
                 public void visit(int version, int access, String name, String signature,
                                   String superName, String[] interfaces) {
                     internalName = name;
+                    superClass = superName;
                     // ldc of a class constant needs a 49.0 (Java 5) class file. Older files get
                     // null where a class object would have gone, which loses only the probes that
                     // need one; everything else is unchanged.
@@ -627,6 +629,9 @@ final class FieldAccessWeaver {
                         delegate = new ClassInitBracket(delegate);
                     }
                     delegate = PoolHandOffWeaver.factoryCallback(delegate, staticMethod, name, descriptor); // (#2208)
+                    delegate = PoolHandOffWeaver.borrowOverride(delegate, staticMethod, superClass, name,
+                            descriptor, typePool); // (#2209)
+                    delegate = PoolHandOffWeaver.borrowStarts(delegate, access); // (#2209 review)
                     return new FieldAccessMethodVisitor(delegate,
                             weaveFieldInstructions && !typeInitializer, typePool,
                             "<init>".equals(name), monitorLoadsFromThis, staticMethod,

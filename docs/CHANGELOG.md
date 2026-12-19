@@ -7,6 +7,43 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- **`@AsyncTest(runSeed = N)` repeats a whole run, not only one round** (#2108, #2106). The seed a
+  failing run prints is the failing round's, and `replaySeed` puts every round on it, so a failure
+  that needs what earlier rounds left behind could not be brought back, and a check made after the run
+  (a ready-made check's verdict, an assertion on what the bodies left) had no seed to paste at all.
+  The rounds' seeds are now drawn from one run seed. It is printed beside the round's seed when a run
+  fails with completed rounds behind it, when a run times out, and once every round of a
+  `controlledSchedule` run has completed; pasted into `runSeed`, it draws the same seed for every round
+  again. The lines name the thread count, and say how often a worker left the
+  schedule during the run, since the replay may then interleave differently. `runner.config` logs
+  `runSeed=` at DEBUG. `runSeed` and `replaySeed` cannot both be set. The existing replay line is
+  unchanged, except that a failing run which pins `runSeed` adds that `replaySeed` goes in its place.
+- **A run names a pool it could not ask** (#2211). Before `POOLED_OBJECT_USE_AFTER_RETURN` reports a use the
+  agent saw, it asks the pool whether the object is back. When the pool cannot be read the use is not
+  reported, and the run now says so once, with the pool's class, in `runner.telemetry.pool-unreadable` at
+  INFO.
+
+### Fixed
+
+- **A pool subclass that lends by itself no longer hides races behind a call typed by the pool class**
+  (#2209). A `borrowObject()` on a `GenericObjectPool`-typed field ordered the two borrowers whatever
+  the object behind the field did, so an override that hands out one object with no lock was never
+  reported. The agent now marks the entry of a woven override, and the call site adds nothing when its
+  call ran one that made no borrow of its own and the pool made no loan of the object meanwhile (#2217), so a
+  pool that only counts or times its borrows stays silent. An override outside
+  `includes=`, and one above a class outside it that declares the same method, keep the old behaviour.
+- **A child launched later by a singleton's coroutine is no leak of the run that woke it** (#2214). With
+  `collections=true` alone, a coroutine launched by a Kotlin `object`'s initializer was left out of
+  `UNSTRUCTURED_COROUTINE_LEAK`, but a child it launched afterwards on one of the run's threads was
+  reported. The launch hook now asks the child's `Job` for its parents, also when the class was first
+  touched by another test or before any run. With `fields=true` the same holds for a singleton outside
+  `includes=`: its coroutine belongs to its class from the start, before a dispatcher's worker steps it.
+- **A use after return is reported with commons-pool2 on the module path** (#2211). Since 2.12.0 it is a module that
+  opens nothing, so the library could not read the pool's table and reported nothing. The agent now opens
+  the pool's `pool2.impl` package to the library's module alone.
+
 ## [1.16.0] - 2026-12-16
 
 ### Fixed

@@ -17,7 +17,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 
 /**
  * Both weavers send a pool call to the same hooks (#2121 review): the class-typed call to
- * {@code ownershipTaken} and {@code ownershipOffered}, and a call that may reach any implementation,
+ * {@code ownershipTakenFromPoolClass} (#2209) and {@code ownershipOffered}, and a call that may reach any implementation,
  * typed by {@code ObjectPool}, {@code KeyedObjectPool} or a {@code BaseObjectPool} subclass, to the
  * hooks that confirm the pool's class first. {@code FieldAccessWeaver} once chose the hook without
  * its type pool, so a {@code BaseObjectPool} subclass got the unconfirmed hooks under
@@ -33,7 +33,9 @@ class PoolHookChoiceTest {
             "viaInterface", CONFIRMED,
             "viaKeyedInterface", CONFIRMED,
             "viaBaseSubclass", CONFIRMED,
-            "viaClass", List.of("ownershipTaken", "ownershipOffered"));
+            "viaClass", List.of("ownershipTakenFromPoolClass", "ownershipOffered"),
+            // The pool's own borrowObject() calls borrowObject(Duration), which the receiver may override.
+            "viaSuper", List.of("ownershipTakenFromPoolClass", "ownershipOffered"));
 
     @Test
     void theDefaultModeWeaverPicksTheConfirmingHooksForEveryOpenType() {
@@ -43,6 +45,16 @@ class PoolHookChoiceTest {
     @Test
     void theFieldWeaverPicksTheSameHooks() {
         assertHooks(AsyncTestAgent.fieldWeaving(), "FieldAccessWeaver");
+    }
+
+    /** A return made in a static initializer is the hand-off the first borrow after it needs (#2209 review). */
+    @Test
+    void bothWeaversWeaveTheCallsOfATypeInitializer() {
+        for (AsmVisitorWrapper weaving : List.of(PoolHandOffWeaver.INSTANCE, AsyncTestAgent.fieldWeaving())) {
+            byte[] woven = new ByteBuddy().redefine(PoolCallShapes.WarmedInAnInitializer.class).visit(weaving).make()
+                    .getBytes();
+            assertEquals(EXPECTED.get("viaClass"), ownershipHooksIn(woven, "<clinit>"));
+        }
     }
 
     /** Both modes tell the library when a factory's activateObject starts, bridge and all (#2208). */
@@ -59,6 +71,20 @@ class PoolHookChoiceTest {
         }
     }
 
+    /** An override of a borrow form marks its entry, and no other method of the class does (#2209). */
+    @Test
+    void bothWeaversMarkTheEntryOfABorrowOverride() throws Exception {
+        for (AsmVisitorWrapper weaving : List.of(PoolHandOffWeaver.INSTANCE, AsyncTestAgent.fieldWeaving())) {
+            for (Map.Entry<String, Integer> expected : Map.of("LendingByItself", 1, "PassingOn", 1,
+                    "AboveAnUnwovenOverride", 0).entrySet()) {
+                Class<?> type = Class.forName("com.example.agentfixture.OverridingPoolBean$" + expected.getKey());
+                byte[] woven = new ByteBuddy().redefine(type).visit(weaving).make().getBytes();
+                assertEquals(expected.getValue(), hooksIn(woven, "borrowObject", "poolBorrowOverridden").size(),
+                        "entries marked in " + expected.getKey() + "'s bridge, the form a pool-typed call reaches");
+            }
+        }
+    }
+
     private static List<String> callbackEntries(String factory, String method, AsmVisitorWrapper weaving)
             throws ClassNotFoundException {
         Class<?> type = Class.forName("com.example.agentfixture.ActivatingPoolBean$" + factory);
@@ -68,8 +94,9 @@ class PoolHookChoiceTest {
 
     private static void assertHooks(AsmVisitorWrapper weaving, String weaver) {
         byte[] woven = new ByteBuddy().redefine(PoolCallShapes.class).visit(weaving).make().getBytes();
-        EXPECTED.forEach((method, hooks) -> assertEquals(hooks, ownershipHooksIn(woven, method),
-                weaver + " in " + method));
+        byte[] subclass = new ByteBuddy().redefine(PoolCallShapes.SuperCalls.class).visit(weaving).make().getBytes();
+        EXPECTED.forEach((method, hooks) -> assertEquals(hooks,
+                ownershipHooksIn("viaSuper".equals(method) ? subclass : woven, method), weaver + " in " + method));
     }
 
     /** {@return the ownership hooks {@code method} calls, in order} */

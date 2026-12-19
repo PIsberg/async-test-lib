@@ -199,6 +199,26 @@ public @interface AsyncTest {
     long replaySeed() default 0L;
 
     /**
+     * The seed every round's {@link #replaySeed() replay seed} is drawn from, so a whole run can be
+     * repeated and not only one of its rounds.
+     *
+     * <p>{@link #replaySeed()} puts every round on one seed. That cannot bring back a failure that
+     * needs what earlier rounds left behind, because those rounds ran on other seeds (#2108), and a
+     * check the test makes after the run has no failing round to name (#2106). With the default,
+     * {@code 0}, the runner draws a fresh run seed and prints it, beside the round's own seed, when a
+     * round after the first fails, and once the rounds have all completed under
+     * {@link #controlledSchedule()}. Set here, it draws the same round seeds in the same order: the
+     * body's random choices and, under a controlled schedule no worker escaped, the interleaving of
+     * every round. Keep {@code threads} and {@code invocations} as they were. {@code runner.config}
+     * logs it at DEBUG for every run. Cannot be combined with {@link #replaySeed()}.
+     *
+     * @since 1.17.0
+     *
+     * @return the run seed to repeat a previous run, or {@code 0} to draw a fresh one
+     */
+    long runSeed() default 0L;
+
+    /**
      * Runs each round's workers one at a time, switching between them only at scheduling points,
      * in an order the round's {@link #replaySeed() replay seed} decides.
      *

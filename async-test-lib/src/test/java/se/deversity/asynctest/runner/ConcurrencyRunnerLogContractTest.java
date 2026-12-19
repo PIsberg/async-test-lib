@@ -11,6 +11,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.slf4j.LoggerFactory;
+import se.deversity.asynctest.AgentPoolHooks;
 import se.deversity.asynctest.AsyncTest;
 import se.deversity.asynctest.AsyncTestContext;
 import se.deversity.asynctest.FailOn;
@@ -101,6 +102,8 @@ class ConcurrencyRunnerLogContractTest {
             "the multiplier that explains a CI-only difference: " + config);
         assertTrue(config.contains("detectors=" + se.deversity.asynctest.DetectorType.values().length
                 + " selection=all"), "how many detectors ran, and which selection: " + config);
+        assertTrue(config.contains("replaySeed=0 ") && config.matches(".* runSeed=-?[1-9]\\d* .*"),
+            "the seed the rounds' seeds were drawn from, for a check that fails after the run: " + config);
         assertTrue(config.contains("schedule=os"), "who decides the interleaving: " + config);
         assertTrue(config.contains("interrupts=off"), "no interrupt is injected unless asked: " + config);
         assertTrue(events().stream().noneMatch(m -> m.startsWith("runner.interrupt ")),
@@ -166,6 +169,28 @@ class ConcurrencyRunnerLogContractTest {
         assertTrue(escaped.startsWith("[AsyncTest] Failure with replaySeed=5L ")
             && escaped.contains("under controlledSchedule = true, but 2 time(s) a worker")
             && escaped.contains("may interleave differently"), escaped);
+    }
+
+    @Test
+    @DisplayName("the run seed lines promise a replay only where nothing left the schedule (#2108, #2106)")
+    void theRunSeedLinesSayWhatTheSeedRepeats() {
+        String plain = RunReporter.failedRunSeedHint(5L, 3, 8, false, 0);
+        assertTrue(plain.startsWith("[AsyncTest] 3 round(s) of 8 thread(s) completed before the failure")
+            && plain.contains("runSeed=5L.") && plain.contains("@AsyncTest(runSeed=...) to repeat the random choices")
+            && !plain.contains("controlledSchedule") && !plain.contains("Over the run"), plain);
+        String exact = RunReporter.failedRunSeedHint(5L, 3, 8, true, 0);
+        assertTrue(exact.contains("controlledSchedule = true) to replay the run from its first round.")
+            && !exact.contains("Over the run"), exact);
+        String escaped = RunReporter.failedRunSeedHint(5L, 3, 8, true, 4);
+        assertTrue(escaped.contains("Over the run, 4 time(s) a worker")
+            && escaped.contains("may interleave differently"), escaped);
+        String completed = RunReporter.completedRunSeedHint(5L, 8, 0);
+        assertTrue(completed.startsWith("[AsyncTest] Every round of 8 thread(s) completed under controlledSchedule")
+            && completed.contains("runSeed=5L.") && !completed.contains("Over the run"), completed);
+        assertTrue(RunReporter.completedRunSeedHint(5L, 8, 2).contains("Over the run, 2 time(s)"));
+        String timedOut = RunReporter.timedOutRunSeedHint(5L, 0, 8, true, 0);
+        assertTrue(timedOut.startsWith("[AsyncTest] The run timed out after 0 completed round(s) of 8 thread(s)")
+            && timedOut.contains("runSeed=5L.") && timedOut.contains("from its first round."), timedOut);
     }
 
     @Test
@@ -999,6 +1024,57 @@ class ConcurrencyRunnerLogContractTest {
 
         assertTrue(events().stream().noneMatch(m -> m.startsWith("runner.telemetry.lockset-overflow")),
             "no drop, no line: " + events());
+    }
+
+    @Test
+    @DisplayName("a pool that cannot say where an object is, is named once per test at INFO (#2211)")
+    void anUnreadablePoolIsAnnouncedPerTest() {
+        EngineTestKit.engine("junit-jupiter")
+            .selectors(selectClass(UnreadablePoolDummy.class))
+            .execute()
+            .testEvents()
+            .assertStatistics(stats -> stats.succeeded(1));
+
+        List<ILoggingEvent> lines = appender.list.stream()
+            .filter(e -> e.getFormattedMessage().startsWith("runner.telemetry.pool-unreadable"))
+            .toList();
+        assertEquals(1, lines.size(), "one event per test, whatever the number of uses: " + events());
+        assertSame(Level.INFO, lines.get(0).getLevel(), "an observation about this body, so INFO");
+        assertTrue(lines.get(0).getFormattedMessage().startsWith(
+                "runner.telemetry.pool-unreadable test=usesWhatItReturned pool="
+                    + UnreadablePoolDummy.Pool.class.getName() + " "),
+            "the event names the test and the pool: " + lines.get(0).getFormattedMessage());
+    }
+
+    @Test
+    @DisplayName("a run that asked no unreadable pool says nothing about pools (#2211)")
+    void aRunWithoutAnUnreadablePoolSaysNothing() {
+        EngineTestKit.engine("junit-jupiter")
+            .selectors(selectClass(NarratedDummy.class))
+            .execute()
+            .testEvents()
+            .assertStatistics(stats -> stats.succeeded(1));
+
+        assertTrue(events().stream().noneMatch(m -> m.startsWith("runner.telemetry.pool-unreadable")),
+            "no unreadable pool, no line: " + events());
+    }
+
+    /** Uses an object after returning it to a pool that keeps no table the library knows. */
+    static class UnreadablePoolDummy {
+        /** Named as commons-pool2 names its pool, through its superclass, with no {@code allObjects}. */
+        static final class Pool
+                extends com.example.pool2fixture.shaded.org.apache.commons.pool2.impl.GenericObjectPool {
+        }
+
+        private static final Pool POOL = new Pool();
+
+        @AsyncTest(threads = 2, invocations = 2, includes = DetectorType.POOLED_OBJECT_USE_AFTER_RETURN)
+        void usesWhatItReturned() {
+            Object conn = new Object();
+            AgentPoolHooks.taken(conn, POOL);
+            AgentPoolHooks.offered(conn, POOL);
+            AgentPoolHooks.accessed(conn, false, "Conn.rows");
+        }
     }
 
     /** Each worker nests 65 distinct locks, one past the per-thread bound, and releases them. */

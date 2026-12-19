@@ -270,16 +270,21 @@ final class RunReporter {
      * on the success path: a test that already failed does not need a second, synthetic
      * failure from detector findings on top of its own. The caller quiesces the workers first.
      *
+     * @param runSeedHint the line about the run's seed, or {@code null} when the round's is enough
      * @return what listeners threw while the reports were delivered, for the caller to attach to
      *         the failure it throws as suppressed, so the run's own failure stays the failure (#1579)
      */
     static List<AssertionError> reportFailure(Throwable failure, long seed,
                                       ControlledSchedule.@Nullable Summary schedule,
+                                      @Nullable String runSeedHint,
                                       Phase2Analysis phase2Analysis) {
         // Surface the seed of the failing round, and say what pasting it into
         // @AsyncTest(replaySeed=N) replays: on its own only the seed's random choices, under a
         // controlled schedule the interleaving too, unless a worker escaped the schedule.
         System.err.println(replayHint(seed, schedule));
+        if (runSeedHint != null) {
+            System.err.println(runSeedHint);
+        }
         AsyncTestListenerRegistry.fireTestFailed(failure);
         return printPhase2Reports(phase2Analysis);
     }
@@ -301,6 +306,54 @@ final class RunReporter {
         return head + "under controlledSchedule = true, but " + schedule.escapes() + " time(s) a worker"
                 + " stopped without reaching a scheduling point (blocked, slept or waited) and left the"
                 + " schedule, so a replay may interleave differently.";
+    }
+
+    /**
+     * The line a run that failed after its first round prints about its run seed: the failing round's
+     * own seed does not bring back what the rounds before it left behind (#2108).
+     *
+     * @param threads how many workers each round ran, which a replay needs too and {@code threadCounts}
+     *                changes between runs of one test
+     */
+    static String failedRunSeedHint(long runSeed, int roundsBefore, int threads, boolean controlled, long escapes) {
+        return "[AsyncTest] " + roundsBefore + " round(s) of " + threads + " thread(s) completed before the failure,"
+                + " on seeds drawn from runSeed=" + runSeed + "L. If the failure needs what they left behind, "
+                + pasteRunSeed(controlled, escapes);
+    }
+
+    /** The line a run that timed out prints about its run seed, since no round's seed is printed for it. */
+    static String timedOutRunSeedHint(long runSeed, int roundsBefore, int threads, boolean controlled, long escapes) {
+        return "[AsyncTest] The run timed out after " + roundsBefore + " completed round(s) of " + threads
+                + " thread(s), on seeds drawn from runSeed=" + runSeed + "L. To try for the same timeout, "
+                + pasteRunSeed(controlled, escapes);
+    }
+
+    /** The line a failed run prints when the test pins {@code runSeed}: the round's own seed cannot join it. */
+    static String pinnedRunSeedHint() {
+        return "[AsyncTest] This run repeats the runSeed the test sets. To replay the failed round alone, put"
+                + " replaySeed in its place; build() refuses both together.";
+    }
+
+    private static String pasteRunSeed(boolean controlled, long escapes) {
+        return "paste into @AsyncTest(runSeed=..."
+                + (controlled ? ", controlledSchedule = true) to replay the run from its first round."
+                        : ") to repeat the random choices of every round.")
+                + escapeNote(escapes);
+    }
+
+    /**
+     * The line a controlled run prints once its rounds have all completed, for a check made after the
+     * run to have a seed to paste (#2106).
+     */
+    static String completedRunSeedHint(long runSeed, int threads, long escapes) {
+        return "[AsyncTest] Every round of " + threads + " thread(s) completed under controlledSchedule, on seeds"
+                + " drawn from runSeed=" + runSeed + "L. If a check after the run fails, paste into @AsyncTest(runSeed=...,"
+                + " controlledSchedule = true) to replay the run." + escapeNote(escapes);
+    }
+
+    private static String escapeNote(long escapes) {
+        return escapes == 0 ? "" : " Over the run, " + escapes + " time(s) a worker stopped without reaching a"
+                + " scheduling point and left the schedule, so a replay may interleave differently.";
     }
 
     /**

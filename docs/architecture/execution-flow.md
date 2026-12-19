@@ -31,7 +31,7 @@ invariants the runner must not break.
 4. **`ConcurrencyRunner`** — the orchestrator. A `CyclicBarrier` forces all threads to collide on
    the test body simultaneously, repeated for `invocations` rounds. It calls
    `LicenseGuard.check(config)` (cached per JVM since 1.6.0), sets up Phase 1 and Phase 2 detectors,
-   draws or pins a `replaySeed` per round, collects failures from every thread, and calls
+   draws each round's `replaySeed` from the run's `runSeed`, or pins it, collects failures from every thread, and calls
    `DetectorRegistry.analyzeAll()` afterwards. Per-worker `latch.countDown()` is guaranteed under
    every cleanup-failure path — see [runtime-guarantees.md](runtime-guarantees.md).
 
@@ -123,6 +123,15 @@ is the supported answer (#1378).
 **Replay seeds.** Failures print a `replaySeed` that reproduces the failing round's randomness when
 pasted into `@AsyncTest(replaySeed = N)`. The default `0` draws a fresh seed per round; a non-zero
 seed fixes every round to that value. On its own the seed does not fix the thread schedule.
+
+**Run seed.** The rounds' seeds are drawn in order from one run seed, `@AsyncTest(runSeed = N)` or, by
+default, a fresh one. It repeats what a round seed cannot: a failure that needs state earlier rounds
+left (#2108), and a check made after the run, where no round failed (#2106). The runner prints it
+beside the round's seed when a run fails with completed rounds behind it, before the reports of a run
+that timed out, and before the `failOn` gate when every round of a controlled run completed, each time
+with the thread count and the run's total of escapes. It prints none of them when
+the user pinned `runSeed` or `replaySeed`; `build()` refuses both together, so a failing run with a pinned
+`runSeed` says to put `replaySeed` in its place.
 
 **Controlled schedule.** With `controlledSchedule = true` the runner opens a
 `telemetry.ControlledSchedule` per round, seeded with the round's replay seed, immediately before the

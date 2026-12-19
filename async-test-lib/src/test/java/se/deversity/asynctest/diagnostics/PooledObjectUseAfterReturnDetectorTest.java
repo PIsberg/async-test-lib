@@ -282,6 +282,23 @@ class PooledObjectUseAfterReturnDetectorTest {
     }
 
     @Test
+    @DisplayName("a pool that cannot be asked is named only for a use that would be reported (#2211 review)")
+    void anUnreadablePoolIsNamedForACallersUseOnly() throws InterruptedException {
+        var d = new PooledObjectUseAfterReturnDetector();
+        var unreadable = new com.example.pool2fixture.shaded.org.apache.commons.pool2.impl.GenericObjectPool();
+        on("t1", () -> {
+            d.recordPoolBorrowed(unreadable, conn);
+            d.recordPoolReturned(unreadable, conn);
+            com.example.fakepool.pool2.impl.GenericObjectPool.returnObject(
+                    () -> d.recordFieldUse(conn, "Conn.rows"));
+        });
+        assertEquals(null, d.unreadablePool(), "a factory's passivateObject is the pool's own use");
+        on("t1", () -> d.recordFieldUse(conn, "Conn.rows"));
+        assertEquals(unreadable.getClass().getName(), d.unreadablePool(), "the caller's use could not be judged");
+        assertFalse(d.analyze().hasIssues(), () -> d.analyze().toString());
+    }
+
+    @Test
     @DisplayName("a use under a borrow the agent did not see is the new holder's (#2207 review)")
     void aUseUnderAnUnseenBorrowIsSilent() throws InterruptedException {
         var d = new PooledObjectUseAfterReturnDetector();

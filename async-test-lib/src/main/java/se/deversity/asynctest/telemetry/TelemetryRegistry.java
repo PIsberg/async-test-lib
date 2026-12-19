@@ -6168,6 +6168,45 @@ public final class TelemetryRegistry {
     }
 
     /**
+     * {@link #ownershipTaken(Object, Object)} for a {@code borrowObject} typed by one of the trusted pool
+     * classes, whose receiver may override it (#2209). When this call ran a woven override
+     * ({@link #poolBorrowOverridden}) that borrowed from nothing itself, nothing is recorded: it handed
+     * nothing over. One that passed the call on is told by the borrow it made or, when that was made in code
+     * the agent does not weave, by the pool, which counts one loan more and has the object on loan (#2217). The take is then recorded
+     * as it always was, and so it is for an override the agent did not weave.
+     *
+     * @param taken the object lent, or {@code null}
+     * @param pool  the object {@code borrowObject} was called on
+     * @since 1.17.0
+     */
+    public static void ownershipTakenFromPoolClass(@Nullable Object taken, @Nullable Object pool) {
+        if (!AgentPoolHooks.lentByAnOverride(taken, pool)) {
+            ownershipTaken(taken, pool);
+        }
+    }
+
+    /**
+     * Called before every woven call and method reference named {@code borrowObject} (#2209): an override
+     * entered earlier is not this call's, and one that is running borrows rather than lending by itself.
+     * One volatile read until a woven override has run.
+     *
+     * @since 1.17.0
+     */
+    public static void poolBorrowStarting() {
+        AgentPoolHooks.borrowStarting();
+    }
+
+    /**
+     * Called at the entry of a woven method that overrides a trusted pool's {@code borrowObject} (#2209).
+     *
+     * @param pool the pool the method runs on
+     * @since 1.17.0
+     */
+    public static void poolBorrowOverridden(Object pool) {
+        AgentPoolHooks.borrowOverridden(pool);
+    }
+
+    /**
      * Called at the entry of a pool factory's woven {@code activateObject} or {@code validateObject}
      * (#2208). When the {@code borrowObject} of one of the pools {@link HappensBefore#isTrustedPool}
      * names made the call, this thread acquires what was released with the object, as the pool's idle
