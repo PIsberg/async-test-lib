@@ -8969,7 +8969,7 @@ public final class AgentConcurrencyUtilHooks {
      * The pool with an {@code execute} of its own that a woven {@code execute} is calling, for the super
      * call it leads to (#1238).
      *
-     * @param pool the pool
+     * @param pool the receiver of the woven call; only a super call on this very pool wraps its task
      * @param gate the drain gate the task was scheduled for, or {@code null}
      */
     private record Overridden(ThreadPoolExecutor pool, @Nullable Object gate) { }
