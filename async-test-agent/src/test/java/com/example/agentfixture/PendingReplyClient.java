@@ -1,8 +1,10 @@
 package com.example.agentfixture;
 
 import java.util.Map;
+import java.util.Queue;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.ConcurrentLinkedQueue;
 import java.util.concurrent.atomic.AtomicLong;
 
 /**
@@ -16,6 +18,7 @@ import java.util.concurrent.atomic.AtomicLong;
 public final class PendingReplyClient {
 
     private final Map<Long, CompletableFuture<String>> pending = new ConcurrentHashMap<>();
+    private final Queue<CompletableFuture<String>> waiters = new ConcurrentLinkedQueue<>();
     private final AtomicLong ids = new AtomicLong();
 
     /** Sends a request whose reply is lost: nothing ever completes its future. */
@@ -26,6 +29,20 @@ public final class PendingReplyClient {
     /** Sends a request built by {@code computeIfAbsent} whose reply is lost, too. */
     public void sendLostThroughCompute() {
         pending.computeIfAbsent(ids.incrementAndGet(), id -> new CompletableFuture<>());
+    }
+
+    /** Queues for a turn that never comes: the future stays in the queue, pending (#1854). */
+    public void queueForever() {
+        waiters.add(new CompletableFuture<>());
+    }
+
+    /** Queues for a turn and gets it. */
+    public void queueAndGetATurn() {
+        CompletableFuture<String> turn = new CompletableFuture<>();
+        waiters.add(turn);
+        if (waiters.remove(turn)) {
+            turn.complete("yours");
+        }
     }
 
     /** Sends a request and receives its reply. */

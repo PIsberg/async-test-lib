@@ -34,6 +34,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   methods declared to return a `CompletableFuture`, `CompletionStage` or `Future`, so a `Supplier<T>` lambda
   or a `<T> T build()`, which compile to a method returning `Object`, was missed. Such a method is now checked
   when it builds a `CompletableFuture` itself; one that builds none carries no extra call.
+- **A future left pending in a collection or a queue is reported** (#1854). `waiters.add(new CompletableFuture<>())`
+  whose turn never comes was missed unless something waited for it; only a JDK map was checked. A JDK
+  collection or queue that still holds the future, pending, when the run ends now counts too. One of the
+  user's or a library's own is left alone, since looking into it would run its code after the last round.
 - **A run names a pool it could not ask** (#2211). Before `POOLED_OBJECT_USE_AFTER_RETURN` reports a use the
   agent saw, it asks the pool whether the object is back. When the pool cannot be read the use is not
   reported, and the run now says so once, with the pool's class, in `runner.telemetry.pool-unreadable` at

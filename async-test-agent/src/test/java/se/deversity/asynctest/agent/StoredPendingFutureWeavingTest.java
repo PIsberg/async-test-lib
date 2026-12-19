@@ -45,6 +45,7 @@ class StoredPendingFutureWeavingTest {
     void theReplyNeverComes() {
         client.sendLost();
         client.sendLostThroughCompute();
+        client.queueForever();
     }
 
     @AfterAll
@@ -52,9 +53,9 @@ class StoredPendingFutureWeavingTest {
         try {
             assertTrue(findings.violations().stream()
                             .filter(v -> v.detector().contains("CompletableFutureCompletionLeak"))
-                            .anyMatch(v -> v.message().contains("12 uncompleted CompletableFuture(s)")),
-                    "six put and six computeIfAbsent futures are still in the map, and nothing completes "
-                            + "them. Findings were: " + findings.violations());
+                            .anyMatch(v -> v.message().contains("18 uncompleted CompletableFuture(s)")),
+                    "six put and six computeIfAbsent futures are still in the map and six in the queue, and "
+                            + "nothing completes them. Findings were: " + findings.violations());
         } finally {
             findings.close();
         }
