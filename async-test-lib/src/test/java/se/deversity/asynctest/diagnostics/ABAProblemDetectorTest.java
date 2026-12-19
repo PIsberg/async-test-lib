@@ -88,6 +88,68 @@ class ABAProblemDetectorTest {
         assertTrue(report.toString().contains("HIGH"), report.toString());
     }
 
+    /** Another thread swings the head A to B and back, recording both changes. */
+    private static void toggleOnAnotherThread(ABAProblemDetector detector) throws InterruptedException {
+        onAnotherThread(() -> {
+            detector.recordValueChange("head", "A", "B");
+            detector.recordValueChange("head", "B", "A");
+        });
+    }
+
+    /** By hand as under the agent (#1600): a thread that stored to the variable knows what it holds (#1622). */
+    @Test
+    void aThreadsOwnRecordedStoreRetiresItsRead() throws InterruptedException {
+        ABAProblemDetector detector = new ABAProblemDetector();
+        detector.recordRead("head", "A");
+        toggleOnAnotherThread(detector);
+        detector.recordValueChange("head", "A", "D");     // this thread's own stores, after the toggle
+        detector.recordValueChange("head", "D", "A");
+        detector.recordCASAttempt("head", "A", "C", true, "A");
+        assertFalse(detector.analyzeABA().hasIssues(),
+            "the compare-and-set expects the A this thread stored itself: " + detector.analyzeABA());
+    }
+
+    @Test
+    void aToggleAfterTheThreadsOwnStoreIsStillAnAba() throws InterruptedException {
+        ABAProblemDetector detector = new ABAProblemDetector();
+        detector.recordRead("head", "D");
+        detector.recordRead("head", "A");
+        detector.recordValueChange("head", "D", "A");     // its own store: A is what it left there
+        toggleOnAnotherThread(detector);
+        detector.recordCASAttempt("head", "A", "C", true, "A");
+        assertTrue(detector.analyzeABA().hasIssues(), detector.analyzeABA().toString());
+    }
+
+    @Test
+    void theSwapsOwnChangeRetiresNothingWhicheverSideItIsRecordedOn() throws InterruptedException {
+        for (boolean changeFirst : new boolean[] {true, false}) {
+            ABAProblemDetector detector = new ABAProblemDetector();
+            detector.recordRead("head", "A");
+            toggleOnAnotherThread(detector);
+            if (changeFirst) {
+                detector.recordValueChange("head", "A", "C");
+            }
+            detector.recordCASAttempt("head", "A", "C", true, "A");
+            if (!changeFirst) {
+                detector.recordValueChange("head", "A", "C");
+            }
+            assertTrue(detector.analyzeABA().hasIssues(),
+                "a stack's head callback records the swap too, change first " + changeFirst + ": "
+                    + detector.analyzeABA());
+        }
+    }
+
+    @Test
+    void whatTheThreadStoresAfterItsCasDoesNotRetireTheReadBeforeIt() throws InterruptedException {
+        ABAProblemDetector detector = new ABAProblemDetector();
+        detector.recordRead("head", "A");
+        detector.recordCASAttempt("head", "A", "C", true, "A");
+        onAnotherThread(() -> detector.recordValueChange("head", "A", "B")); // recorded late, ran in the window
+        detector.recordValueChange("head", "X", "Y");     // this thread again, after its compare-and-set
+        onAnotherThread(() -> detector.recordValueChange("head", "B", "A"));
+        assertTrue(detector.analyzeABA().hasIssues(), detector.analyzeABA().toString());
+    }
+
     @Test
     void anAbaWhoseChangesAreRecordedAfterTheCasIsStillAnAba() throws InterruptedException {
         // Recording is not atomic with the operation: the other thread really swings A -> B -> A

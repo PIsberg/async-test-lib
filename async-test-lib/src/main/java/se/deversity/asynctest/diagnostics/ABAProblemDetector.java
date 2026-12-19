@@ -269,7 +269,9 @@ public class ABAProblemDetector implements RoundScoped {
      *
      * <p>A successful attempt is an ABA finding when this thread's last recorded read of the
      * variable in this round saw {@code expectedValue}, and after that read other threads recorded
-     * a change away from it and a change back to it (see the class documentation).
+     * a change away from it and a change back to it (see the class documentation). A change this
+     * thread recorded after the read, other than this attempt's own from {@code expectedValue} to
+     * {@code newValue}, replaces the read: only what others did after it counts.
      *
      * @param variableName a label identifying the variable in the report
      * @param expectedValue the value the compare-and-set expected to find
@@ -297,7 +299,7 @@ public class ABAProblemDetector implements RoundScoped {
                 // Sequence taken under the lock, so every change already recorded precedes it.
                 seq = sequence.incrementAndGet();
                 // Detect ABA: the value moved away and came back while this thread held a stale read
-                aba = abaReturn(history.changes, expectedValue, premise.seq(), tid) != 0;
+                aba = abaReturn(history.changes, expectedValue, newValue, premise.seq(), tid, seq) != 0;
             }
             attempt = new CASAttempt(expectedValue, newValue, tid, seq, premise.seq(), aba);
         } else {
@@ -350,16 +352,27 @@ public class ABAProblemDetector implements RoundScoped {
      * thread's read at {@code readSeq} another thread recorded a change away from it and a thread
      * other than the attempting one then recorded a change back; 0 when none did.
      *
-     * <p>The attempting thread's own changes do not count: a thread cannot be surprised by a
-     * toggle it made itself, and its own compare-and-set is recorded as a change too.
+     * <p>The attempting thread's own changes are no part of the toggle: a thread cannot be surprised
+     * by a toggle it made itself. A store it recorded between the read and the attempt does more: it
+     * retires the read, so only what others did after it counts (#1622), as on the agent's path
+     * (#1600). The compare-and-set's own change, {@code expected} to {@code written}, is recorded as a
+     * change too, before the attempt or after it, and retires nothing.
      *
      * <p>Call it holding the history's changes lock: the list is appended to concurrently.
+     *
+     * @param written the value the compare-and-set wrote
+     * @param casSeq  the attempt's record position; what the thread records after it retires nothing
      */
-    private static long abaReturn(List<ValueChange> changes, Object expected, long readSeq, long casThread) {
+    private static long abaReturn(List<ValueChange> changes, Object expected, Object written, long readSeq,
+                                  long casThread, long casSeq) {
         boolean movedAway = false;
         for (int i = firstAfter(changes, readSeq); i < changes.size(); i++) {
             ValueChange change = changes.get(i);
             if (change.threadId == casThread) {
+                boolean theSwapItself = sameValue(change.oldValue, expected) && sameValue(change.newValue, written);
+                if (!theSwapItself && change.seq < casSeq) {
+                    movedAway = false;
+                }
                 continue;
             }
             if (!movedAway) {
@@ -412,7 +425,7 @@ public class ABAProblemDetector implements RoundScoped {
                 }
             }
             long back = abaReturn(changes.subList(0, end), attempt.expectedValue,
-                    attempt.premiseSeq, attempt.threadId);
+                    attempt.newValue, attempt.premiseSeq, attempt.threadId, attempt.seq);
             return back > attempt.seq;
         }
     }

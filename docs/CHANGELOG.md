@@ -42,6 +42,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   correct code wrote the field with no lock, and could only add that it might have missed one. Lock calls are
   now woven with either option. A `LockLeakDetector` or lock-order finding that needed `collections=true`
   can therefore appear with `fields=true` alone too.
+- **A thread's own recorded store replaces its read in `ABAProblemDetector`** (#1622). Recorded by hand, a thread
+  that read A, stored to the variable itself and then compared against the A it had stored was judged against
+  the old read, and reported when another thread had toggled the value in between. The agent's feed already
+  left that out (#1600). The compare-and-set's own change, recorded on either side of it, still changes nothing.
 - **A pool subclass that lends by itself no longer hides races behind a call typed by the pool class**
   (#2209). A `borrowObject()` on a `GenericObjectPool`-typed field ordered the two borrowers whatever
   the object behind the field did, so an override that hands out one object with no lock was never
