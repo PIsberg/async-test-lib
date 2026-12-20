@@ -377,6 +377,20 @@ class DiscardedTaskFutureDetectorTest {
 
     /** #2244: the worker and the queue slot are other callers', so neither stands for one of the call's tasks. */
     @Test
+    void workersStartedBeforeTheCallAreNotTakenForTasksBegun() throws InterruptedException {
+        ThreadPoolExecutor pool = new ThreadPoolExecutor(4, 4, 1, TimeUnit.SECONDS,
+                new ArrayBlockingQueue<>(4), new ThreadPoolExecutor.DiscardPolicy());
+        pools.add(pool);
+        // Each counts as active until its thread first unlocks it, though it has begun nothing (#2244 review).
+        pool.prestartAllCoreThreads();
+        Thread caller = inInvokeAll(pool, 4); // all four run: nothing is dropped
+        detector.markRoundTimedOut();
+        interruptAndJoin(caller);
+
+        assertTrue(findings().isEmpty(), () -> findings().toString());
+    }
+
+    @Test
     void tasksDroppedWhileOthersKeepThePoolBusyAreCounted() throws InterruptedException {
         ThreadPoolExecutor pool = pool(1, new ThreadPoolExecutor.DiscardPolicy());
         othersHold(pool);
