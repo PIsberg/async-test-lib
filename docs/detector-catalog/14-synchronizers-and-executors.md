@@ -52,3 +52,24 @@ buggy shape fires, the correct twin stays silent.
   d.recordSubmitted(pool, row, "loader");
   d.recordWait(row);
   ```
+
+### 166. Shared Service Loader
+* **Severity**: `HIGH`
+* **Trust tier**: **fact**: the threads and the locks they held are observed, so the evidence class is `OBSERVED`.
+* **Description**: Detects one `ServiceLoader` used by several threads with no lock in common (#2235). A loader finds and instantiates providers while it is iterated and keeps them in plain fields, and its javadoc says instances are not safe for use by multiple concurrent threads. A loader cached in a static field answers two threads at once with a `ConcurrentModificationException`, a provider instantiated twice, or a provider missing.
+* **Not reported**: a loader per thread or per call, a list of providers loaded once, and a loader whose every use holds its own monitor or a lock the agent saw or the test declared with `holdingLock`.
+* **With the agent**: nothing needs recording. `iterator()`, which a for-each compiles to, `stream()`, `findFirst()` and `reload()` are woven. A use through an `Iterable` variable is not.
+* **Buggy Code**:
+  ```java
+  static final ServiceLoader<Codec> CODECS = ServiceLoader.load(Codec.class);
+  Codec find(String name) { for (Codec c : CODECS) if (c.name().equals(name)) return c; return null; }
+  ```
+* **Fixed Code**:
+  ```java
+  static final List<Codec> CODECS = List.copyOf(
+          ServiceLoader.load(Codec.class).stream().map(ServiceLoader.Provider::get).toList());
+  ```
+* **Detect** (without the agent):
+  ```java
+  AsyncTestContext.sharedServiceLoaderDetector().recordAccess(CODECS, "codecs", "iterator");
+  ```

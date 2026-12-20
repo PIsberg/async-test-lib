@@ -1958,6 +1958,20 @@ final class Corpus {
                     "the same pool, submissions and wait, with CallerRunsPolicy. The pair separates on the "
                             + "rejection handler"),
 
+            new RecordingSubject("agent_serviceLoader_sharedByEveryThread", JDK,
+                    "java.util.ServiceLoader",
+                    DetectorType.SHARED_SERVICE_LOADER, Contract.NOT_THREAD_SAFE,
+                    RecordingSubject.Expectation.MUST_FIRE,
+                    "every thread asks one ServiceLoader for its first provider. Nothing is recorded: the "
+                            + "woven findFirst is the feed (#2235)",
+                    IssueSeverity.HIGH),
+
+            new RecordingSubject("agent_serviceLoader_onePerThread", JDK,
+                    "java.util.ServiceLoader",
+                    DetectorType.SHARED_SERVICE_LOADER, Contract.NOT_THREAD_SAFE,
+                    RecordingSubject.Expectation.MUST_STAY_SILENT,
+                    "the same call on a loader each body makes"),
+
             new RecordingSubject("agent_zipFile_readAfterAnotherWorkerClosedIt", JDK, "java.util.zip.ZipFile",
                     DetectorType.CONCURRENT_CLOSE_RACE, Contract.THREAD_SAFE,
                     RecordingSubject.Expectation.MUST_FIRE,
@@ -3745,6 +3759,22 @@ final class Corpus {
                     RecordingSubject.Expectation.MUST_STAY_SILENT,
                     "the same pool, submissions, records and wait, with CallerRunsPolicy: the submitting "
                             + "thread runs the third task. The pair separates on the rejection handler"),
+
+            new RecordingSubject("recorded_serviceLoader_sharedByEveryThread", JDK,
+                    "java.util.ServiceLoader",
+                    DetectorType.SHARED_SERVICE_LOADER, Contract.NOT_THREAD_SAFE,
+                    RecordingSubject.Expectation.MUST_FIRE,
+                    "every thread asks one ServiceLoader for its first provider. The loader finds and "
+                            + "keeps providers in plain fields while it is asked, and its javadoc says "
+                            + "instances are not safe for use by multiple threads",
+                    IssueSeverity.HIGH),
+
+            new RecordingSubject("recorded_serviceLoader_onePerThread", JDK,
+                    "java.util.ServiceLoader",
+                    DetectorType.SHARED_SERVICE_LOADER, Contract.NOT_THREAD_SAFE,
+                    RecordingSubject.Expectation.MUST_STAY_SILENT,
+                    "the same call and the same record, on a loader each body makes. The pair separates "
+                            + "on whose loader it is"),
 
             // --- AtomicNonAtomicUpdate: each operation is atomic and the pair is not, which is
             //     the same shape as the ConcurrentMap check-then-act row one type down.

@@ -162,6 +162,9 @@
 ### se.deversity.asynctest.diagnostics.SharedSecureRandomDetector
 - **Test Location**: src/test/java/se/deversity/asynctest/diagnostics/SharedSecureRandomDetectorTest.java
 
+### se.deversity.asynctest.diagnostics.SharedServiceLoaderDetector
+- **Test Location**: src/test/java/se/deversity/asynctest/diagnostics/SharedServiceLoaderDetectorTest.java
+
 ### se.deversity.asynctest.diagnostics.SharedSplittableRandomDetector
 - **Test Location**: src/test/java/se/deversity/asynctest/diagnostics/SharedSplittableRandomDetectorTest.java
 
@@ -408,6 +411,10 @@
 ### se.deversity.asynctest.diagnostics.SharedSecureRandomDetector
 - **Strategy**: OTHER
 - **Note**: Per-instance state in ConcurrentHashMap with double-check (get-then-computeIfAbsent) hot path; thread-id/name sets are ConcurrentHashMap.newKeySet().
+
+### se.deversity.asynctest.diagnostics.SharedServiceLoaderDetector
+- **Strategy**: OTHER
+- **Note**: Per-loader state in the weakly keyed ConcurrentHashMap of AbstractInstanceDetector; the lock probe, the round verdict and the thread names are SelfGuard's, and the operations are a concurrent set that only grows.
 
 ### se.deversity.asynctest.diagnostics.SharedSplittableRandomDetector
 - **Strategy**: OTHER

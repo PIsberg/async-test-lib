@@ -410,5 +410,7 @@ public enum DetectorType {
     /** synchronized, wait or notify on a JDK Lock, Condition or other synchronizer instead of its own API (#2231). */
     INTRINSIC_MONITOR_ON_SYNCHRONIZER,
     /** a future whose task a full ThreadPoolExecutor dropped in silence, so nothing ever completes it (#2232). */
-    DISCARDED_TASK_FUTURE
+    DISCARDED_TASK_FUTURE,
+    /** one ServiceLoader iterated or reloaded by several threads (#2235). */
+    SHARED_SERVICE_LOADER
 }

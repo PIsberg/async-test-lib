@@ -52,6 +52,8 @@ public final class DetectorFeeds {
     private static final Set<DetectorType> AGENT_FED = EnumSet.of(
             DetectorType.ATOMICITY_VIOLATIONS,
             DetectorType.SHARED_COLLECTIONS,
+            // iterator, stream, findFirst and reload on one ServiceLoader (#2235).
+            DetectorType.SHARED_SERVICE_LOADER,
             // submit, supplyAsync and runAsync on a ThreadPoolExecutor, and the get or join that waits
             // (#2232): the pool, its queue and the future are asked whether the task can still run.
             DetectorType.DISCARDED_TASK_FUTURE,

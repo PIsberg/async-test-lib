@@ -2835,6 +2835,33 @@ class CorpusRecordingLaneTest {
         submitToAFullPool(new java.util.concurrent.ThreadPoolExecutor.CallerRunsPolicy());
     }
 
+    // --- SharedServiceLoader (#2235) ------------------------------------------------------------
+
+    private static final java.util.ServiceLoader<java.nio.file.spi.FileSystemProvider> SHARED_LOADER =
+            java.util.ServiceLoader.load(java.nio.file.spi.FileSystemProvider.class);
+
+    private static void firstProvider(java.util.ServiceLoader<java.nio.file.spi.FileSystemProvider> loader) {
+        CorpusRecorder.countBodyExecution();
+        AsyncTestContext.sharedServiceLoaderDetector().recordAccess(loader, "corpus-loader", "findFirst");
+        try {
+            loader.findFirst();
+        } catch (RuntimeException | java.util.ServiceConfigurationError raced) {
+            // what the race costs a real caller
+        }
+    }
+
+    /** One loader, asked by every thread. */
+    @AsyncTest(threads = THREADS, invocations = INVOCATIONS, timeoutMs = 20_000, detectAll = true)
+    void recorded_serviceLoader_sharedByEveryThread() {
+        firstProvider(SHARED_LOADER);
+    }
+
+    /** A loader of the body's own. */
+    @AsyncTest(threads = THREADS, invocations = INVOCATIONS, timeoutMs = 20_000, detectAll = true)
+    void recorded_serviceLoader_onePerThread() {
+        firstProvider(java.util.ServiceLoader.load(java.nio.file.spi.FileSystemProvider.class));
+    }
+
     // --- AtomicNonAtomicUpdate ----------------------------------------------------------------
 
     /**

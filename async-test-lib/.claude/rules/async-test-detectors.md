@@ -4,7 +4,7 @@ paths: ["**/diagnostics/**"]
 
 ## Conventions for every detector in this package
 
-These hold for all 165 detectors and are therefore stated once here rather than restated as a
+These hold for all 166 detectors and are therefore stated once here rather than restated as a
 per-class `@AITestDriven` annotation — one annotation per detector cost one `<element>` line each
 in the always-loaded `<scoped_rules>` index of `CLAUDE.md`.
 
@@ -185,6 +185,9 @@ a performance budget) are annotated individually and appear below.
 
 ### se.deversity.asynctest.diagnostics.SharedSecureRandomDetector
 - **Test Location**: src/test/java/se/deversity/asynctest/diagnostics/SharedSecureRandomDetectorTest.java
+
+### se.deversity.asynctest.diagnostics.SharedServiceLoaderDetector
+- **Test Location**: src/test/java/se/deversity/asynctest/diagnostics/SharedServiceLoaderDetectorTest.java
 
 ### se.deversity.asynctest.diagnostics.SharedSplittableRandomDetector
 - **Test Location**: src/test/java/se/deversity/asynctest/diagnostics/SharedSplittableRandomDetectorTest.java
@@ -432,6 +435,10 @@ a performance budget) are annotated individually and appear below.
 ### se.deversity.asynctest.diagnostics.SharedSecureRandomDetector
 - **Strategy**: OTHER
 - **Note**: Per-instance state in ConcurrentHashMap with double-check (get-then-computeIfAbsent) hot path; thread-id/name sets are ConcurrentHashMap.newKeySet().
+
+### se.deversity.asynctest.diagnostics.SharedServiceLoaderDetector
+- **Strategy**: OTHER
+- **Note**: Per-loader state in the weakly keyed ConcurrentHashMap of AbstractInstanceDetector; the lock probe, the round verdict and the thread names are SelfGuard's, and the operations are a concurrent set that only grows.
 
 ### se.deversity.asynctest.diagnostics.SharedSplittableRandomDetector
 - **Strategy**: OTHER

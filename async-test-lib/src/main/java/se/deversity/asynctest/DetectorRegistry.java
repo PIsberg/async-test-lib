@@ -166,6 +166,7 @@ import se.deversity.asynctest.diagnostics.KotlinFlowAndChannelConcurrencyDetecto
 import se.deversity.asynctest.diagnostics.VirtualThreadNativeCarrierHoldDetector;
 import se.deversity.asynctest.diagnostics.IntrinsicMonitorOnSynchronizerDetector;
 import se.deversity.asynctest.diagnostics.DiscardedTaskFutureDetector;
+import se.deversity.asynctest.diagnostics.SharedServiceLoaderDetector;
 import se.deversity.vibetags.annotations.AIContext;
 import se.deversity.vibetags.annotations.AIThreadSafe;
 
@@ -406,6 +407,7 @@ final class DetectorRegistry {
     final @Nullable VirtualThreadNativeCarrierHoldDetector virtualThreadNativeCarrierHoldDetector;
     final @Nullable IntrinsicMonitorOnSynchronizerDetector intrinsicMonitorOnSynchronizerDetector;
     final @Nullable DiscardedTaskFutureDetector discardedTaskFutureDetector;
+    final @Nullable SharedServiceLoaderDetector sharedServiceLoaderDetector;
 
     /** The run's selection, read by {@link #create} while the constructor runs. */
     private final Set<DetectorType> enabled;
@@ -659,6 +661,7 @@ final class DetectorRegistry {
         virtualThreadNativeCarrierHoldDetector = create(DetectorType.VIRTUAL_THREAD_NATIVE_CARRIER_HOLD, VirtualThreadNativeCarrierHoldDetector::new);
         intrinsicMonitorOnSynchronizerDetector = create(DetectorType.INTRINSIC_MONITOR_ON_SYNCHRONIZER, IntrinsicMonitorOnSynchronizerDetector::new);
         discardedTaskFutureDetector = create(DetectorType.DISCARDED_TASK_FUTURE, DiscardedTaskFutureDetector::new);
+        sharedServiceLoaderDetector = create(DetectorType.SHARED_SERVICE_LOADER, SharedServiceLoaderDetector::new);
     }
 
     /**
@@ -1284,6 +1287,9 @@ final class DetectorRegistry {
         ifIssue(discardedTaskFutureDetector,
                 DiscardedTaskFutureDetector::analyze,
                 DiscardedTaskFutureDetector.Report::hasIssues, out);
+        ifIssue(sharedServiceLoaderDetector,
+                SharedServiceLoaderDetector::analyze,
+                SharedServiceLoaderDetector.Report::hasIssues, out);
 
         lastGrades = out.grades();
         lastSeverities = out.severities();

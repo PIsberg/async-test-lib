@@ -5387,4 +5387,44 @@ class DetectorAccuracyEvalTest {
                 "premise: the submitting thread ran the task");
         assertFalse(detector.analyze().hasIssues(), "no task was dropped: " + detector.analyze());
     }
+
+    /** Two threads at once each walk the loader {@code source} gives them and record it. */
+    private static SharedServiceLoaderDetector.Report loadersWalked(
+            java.util.function.Supplier<java.util.ServiceLoader<java.nio.file.spi.FileSystemProvider>> source)
+            throws InterruptedException {
+        SharedServiceLoaderDetector detector = new SharedServiceLoaderDetector();
+        var start = new java.util.concurrent.CyclicBarrier(2);
+        Runnable walk = () -> {
+            var loader = source.get();
+            try {
+                start.await();
+                detector.recordAccess(loader, "providers", "iterator");
+                loader.iterator().forEachRemaining(provider -> { });
+            } catch (Exception raced) { // NOPMD - the race throwing is the bug; the record already happened
+                return;
+            }
+        };
+        Thread first = new Thread(walk);
+        Thread second = new Thread(walk);
+        first.start();
+        second.start();
+        first.join();
+        second.join();
+        return detector.analyze();
+    }
+
+    @Test
+    @DisplayName("shared service loader: two threads walk one loader (true positive)")
+    void sharedServiceLoaderFiresOnOneLoader() throws InterruptedException {
+        var shared = java.util.ServiceLoader.load(java.nio.file.spi.FileSystemProvider.class);
+        var report = loadersWalked(() -> shared);
+        assertTrue(report.hasIssues(), "both threads found providers in one loader's plain fields: " + report);
+    }
+
+    @Test
+    @DisplayName("shared service loader: a loader per thread stays silent (true negative)")
+    void sharedServiceLoaderStaysSilentPerThread() throws InterruptedException {
+        var report = loadersWalked(() -> java.util.ServiceLoader.load(java.nio.file.spi.FileSystemProvider.class));
+        assertFalse(report.hasIssues(), "no loader was shared: " + report);
+    }
 }

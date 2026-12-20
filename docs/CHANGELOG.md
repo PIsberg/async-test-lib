@@ -23,6 +23,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   kept. What `shutdownNow()` handed back and, with the agent, a future the caller never kept are
   silent. The woven `submit`, `supplyAsync`, `runAsync`, `get` and `join` feed it. FACT on
   `OBSERVED`. Catalog entry 165.
+- **`SHARED_SERVICE_LOADER`: one `ServiceLoader` used by several threads** (#2235). A loader finds and
+  keeps providers in plain fields while it is iterated, and its contract forbids use by several
+  threads. `SharedServiceLoaderDetector` reports such a loader at HIGH unless one lock guarded every
+  use. The agent now weaves `iterator`, `stream`, `findFirst` and `reload`. FACT on `OBSERVED`.
+  Catalog entry 166.
 - **`@AsyncTest(runSeed = N)` repeats a whole run, not only one round** (#2108, #2106). The seed a
   failing run prints is the failing round's, and `replaySeed` puts every round on it, so a failure
   that needs what earlier rounds left behind could not be brought back, and a check made after the run

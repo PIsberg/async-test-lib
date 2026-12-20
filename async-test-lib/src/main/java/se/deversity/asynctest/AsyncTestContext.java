@@ -174,6 +174,7 @@ import se.deversity.asynctest.diagnostics.KotlinFlowAndChannelConcurrencyDetecto
 import se.deversity.asynctest.diagnostics.VirtualThreadNativeCarrierHoldDetector;
 import se.deversity.asynctest.diagnostics.IntrinsicMonitorOnSynchronizerDetector;
 import se.deversity.asynctest.diagnostics.DiscardedTaskFutureDetector;
+import se.deversity.asynctest.diagnostics.SharedServiceLoaderDetector;
 import se.deversity.vibetags.annotations.AIAudit;
 import se.deversity.vibetags.annotations.AICallersOnly;
 import se.deversity.vibetags.annotations.AICore;
@@ -523,6 +524,7 @@ public final class AsyncTestContext {
     final @Nullable VirtualThreadNativeCarrierHoldDetector virtualThreadNativeCarrierHoldDetector;
     final @Nullable IntrinsicMonitorOnSynchronizerDetector intrinsicMonitorOnSynchronizerDetector;
     final @Nullable DiscardedTaskFutureDetector discardedTaskFutureDetector;
+    final @Nullable SharedServiceLoaderDetector sharedServiceLoaderDetector;
 
     // ---- Agent-telemetry bridge target (1.7.0+) ----
     // Exposed via atomicityValidator() so se.deversity.asynctest.telemetry.TelemetryBridge
@@ -704,6 +706,7 @@ public final class AsyncTestContext {
         virtualThreadNativeCarrierHoldDetector = registry.virtualThreadNativeCarrierHoldDetector;
         intrinsicMonitorOnSynchronizerDetector = registry.intrinsicMonitorOnSynchronizerDetector;
         discardedTaskFutureDetector = registry.discardedTaskFutureDetector;
+        sharedServiceLoaderDetector = registry.sharedServiceLoaderDetector;
         // Agent-telemetry bridge target
         atomicityValidator                     = registry.atomicityValidator;
 
@@ -4470,6 +4473,30 @@ public final class AsyncTestContext {
     static @Nullable DiscardedTaskFutureDetector currentDiscardedTaskFutureDetector() {
         AsyncTestContext context = agentContext();
         return context == null ? null : context.discardedTaskFutureDetector;
+    }
+
+    /**
+     * Returns the {@link SharedServiceLoaderDetector} for the current test.
+     *
+     * @throws IllegalStateException if not inside {@code @AsyncTest} or {@link DetectorType#SHARED_SERVICE_LOADER} is not enabled
+     * @since 1.17.0
+     *
+     * @return the {@link SharedServiceLoaderDetector} for the active {@code @AsyncTest} context
+     */
+    public static SharedServiceLoaderDetector sharedServiceLoaderDetector() {
+        return require(DetectorType.SHARED_SERVICE_LOADER, c -> c.sharedServiceLoaderDetector);
+    }
+
+    /**
+     * {@return the {@link SharedServiceLoaderDetector} of the run the calling thread works for, or {@code null}}
+     *
+     * <p>Same null-returning contract as {@link #currentSharedCollectionDetector()}, for woven calls
+     * that do not know a test is in progress; it follows a handed task and a started thread
+     * ({@link #agentContext}) (#2235).
+     */
+    static @Nullable SharedServiceLoaderDetector currentSharedServiceLoaderDetector() {
+        AsyncTestContext context = agentContext();
+        return context == null ? null : context.sharedServiceLoaderDetector;
     }
 
     // ---- Phase 1 / Phase 3 detector accessors ----

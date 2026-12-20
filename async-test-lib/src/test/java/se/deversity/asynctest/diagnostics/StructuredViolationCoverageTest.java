@@ -407,6 +407,19 @@ class StructuredViolationCoverageTest {
                     pool.shutdownNow();
                 }
             }),
+            new Path("SharedServiceLoaderDetector", "one loader, two threads", () -> {
+                var d = new SharedServiceLoaderDetector();
+                var loader = java.util.ServiceLoader.load(java.nio.file.spi.FileSystemProvider.class);
+                d.recordAccess(loader, "providers", "iterator");
+                Thread other = new Thread(() -> d.recordAccess(loader, "providers", "iterator"));
+                other.start();
+                try {
+                    other.join();
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                }
+                return d.analyze();
+            }),
             new Path("VirtualThreadNativeCarrierHoldDetector", "a virtual thread held in a native call 12 ms", () -> {
                 var d = new VirtualThreadNativeCarrierHoldDetector();
                 Thread vt = Thread.ofVirtual().start(() -> {

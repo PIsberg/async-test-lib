@@ -744,6 +744,12 @@ final class CollectionAccessWeaver {
             Entry.call(java.util.Iterator.class, "hasNext", "iteratorHasNext"),
             Entry.call(java.util.Iterator.class, "next", "iteratorNext"),
             Entry.call(java.util.Iterator.class, "remove", "iteratorRemove"),
+            // A ServiceLoader finds and keeps its providers in plain fields while it is used, and is
+            // final, so no subclass a call site could be holding is thread-safe (#2235).
+            Entry.call(java.util.ServiceLoader.class, "iterator", "serviceLoaderIterator"),
+            Entry.call(java.util.ServiceLoader.class, "stream", "serviceLoaderStream"),
+            Entry.call(java.util.ServiceLoader.class, "findFirst", "serviceLoaderFindFirst"),
+            Entry.call(java.util.ServiceLoader.class, "reload", "serviceLoaderReload"),
             Entry.call(java.util.StringTokenizer.class, "hasMoreTokens", "tokenizerHasMoreTokens"),
             Entry.call(java.util.StringTokenizer.class, "nextToken", "tokenizerNextToken"),
             Entry.call(java.util.StringTokenizer.class, "nextToken", "tokenizerNextToken", String.class),

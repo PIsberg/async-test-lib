@@ -139,6 +139,10 @@ final class LibraryReach {
                 "agent-fed since #2232 through the woven submit, supplyAsync and runAsync; a firing "
                         + "library row needs a library that submits to a full pool with a silent "
                         + "rejection policy and waits for the future, and no corpus library does");
+        unreached(DetectorType.SHARED_SERVICE_LOADER,
+                "agent-fed since #2235 through the woven ServiceLoader calls; a firing library row "
+                        + "needs a library that iterates one loader from several threads, and the "
+                        + "corpus libraries that cache one load their providers once, under a lock");
         unreached(DetectorType.CONCURRENT_CLOSE_RACE,
                 "agent-fed since #2180 through the woven ZipFile operations and close(), and since #2200 "
                         + "a Deflater's or Inflater's; a firing "
