@@ -1055,7 +1055,9 @@ entry that stores the task the wrapper holds back into the parameter, and tells 
 classes it rewrote (#1173). A handler written as a lambda, or as a reference to a method of the class
 that makes it which nothing can override, is handed that task the same way (#1238). A subclass's own
 `execute`, `remove` and `shutdownNow` are handed and given the caller's tasks, since the wrapping and
-unwrapping happen at their super calls, which the agent rewrites (#1238). A pool is wrapped for only if
+unwrapping happen at their super calls, which the agent rewrites (#1238). A task such an `execute` puts
+into the pool's queue itself once the pool refused it, as Dubbo's eager pool does, is wrapped there (#2229).
+A pool is wrapped for only if
 its queue is, or extends, one of the JDK's first-in-first-out queues: a `PriorityBlockingQueue` compares
 its tasks, so it is given the caller's own (#2227). A handler that refers to another class's method or
 to one a subclass can override, an override or handler outside `includes=`, and an executor outside

@@ -1104,12 +1104,16 @@ public final class AgentConcurrencyUtilHooks {
         // Before the offer, so the take that removes the element drains after it (#630).
         TelemetryRegistry.ownershipOffered(element, receiver);
         AgentCollectionHooks.elementAdding(receiver, element); // a queue held as a map's value (#2102)
+        HandedTask again = requeued(receiver, element); // by a pool's own execute (#2229)
         boolean added = false;
         try {
-            added = receiver.offer(element);
+            added = receiver.offer(again == null ? element : again);
         } finally {
             if (!added) { // refused, or the call threw: nothing was handed over (#742, #1418)
                 TelemetryRegistry.ownershipRefused(element, receiver);
+                if (again != null) {
+                    again.abandoned();
+                }
             }
         }
         if (detector != null) {
@@ -1142,12 +1146,16 @@ public final class AgentConcurrencyUtilHooks {
         }
         TelemetryRegistry.ownershipOffered(element, receiver);
         AgentCollectionHooks.elementAdding(receiver, element); // a queue held as a map's value (#2102)
+        HandedTask again = requeued(receiver, element); // by a pool's own execute (#2229)
         boolean added = false;
         try {
-            added = receiver.offer(element, timeout, unit);
+            added = receiver.offer(again == null ? element : again, timeout, unit);
         } finally {
             if (!added) { // refused, or the call threw: nothing was handed over (#742)
                 TelemetryRegistry.ownershipRefused(element, receiver);
+                if (again != null) {
+                    again.abandoned();
+                }
             }
         }
         if (detector != null) {
@@ -1524,13 +1532,17 @@ public final class AgentConcurrencyUtilHooks {
         }
         TelemetryRegistry.ownershipOffered(element, receiver);
         AgentCollectionHooks.elementAdding(receiver, element); // a queue held as a map's value (#2102)
+        HandedTask again = requeued(receiver, element); // by a pool's own execute (#2229)
         boolean accepted = false;
         try {
-            receiver.put(element);
+            receiver.put(again == null ? element : again);
             accepted = true;
         } finally {
             if (!accepted) { // the call threw: nothing was handed over (#742)
                 TelemetryRegistry.ownershipRefused(element, receiver);
+                if (again != null) {
+                    again.abandoned();
+                }
             }
         }
         if (detector != null) {
@@ -9087,12 +9099,27 @@ public final class AgentConcurrencyUtilHooks {
 
     /**
      * The pool with an {@code execute} of its own that a woven {@code execute} is calling, for the super
-     * call it leads to (#1238).
-     *
-     * @param pool the receiver of the woven call; only a super call on this very pool wraps its task
-     * @param gate the drain gate the task was scheduled for, or {@code null}
+     * call it leads to (#1238), and for the same task put into the pool's queue by that override itself,
+     * as one does whose super call was refused (#2229). One thread's, for the length of that call.
      */
-    private record Overridden(ThreadPoolExecutor pool, @Nullable Object gate) { }
+    private static final class Overridden {
+        /** The receiver of the woven call; only a super call on this very pool wraps its task. */
+        final ThreadPoolExecutor pool;
+        /** The drain gate the task was scheduled for, or {@code null}. */
+        final @Nullable Object gate;
+        /** The task the woven call was given, or the one the last super call was. */
+        Runnable task;
+
+        Overridden(ThreadPoolExecutor pool, @Nullable Object gate, Runnable task) {
+            this.pool = pool;
+            this.gate = gate;
+            this.task = task;
+        }
+
+        HandedTask wrapped() {
+            return new HandedTask(task).endsIn(pool).drains(gate);
+        }
+    }
 
     private static final ThreadLocal<@Nullable Overridden> OVERRIDDEN_EXECUTE = new ThreadLocal<>();
 
@@ -9104,7 +9131,7 @@ public final class AgentConcurrencyUtilHooks {
 
     private static void executeThroughOverride(ThreadPoolExecutor pool, Runnable command, @Nullable Object gate) {
         Overridden outer = OVERRIDDEN_EXECUTE.get();
-        OVERRIDDEN_EXECUTE.set(new Overridden(pool, gate));
+        OVERRIDDEN_EXECUTE.set(new Overridden(pool, gate, command));
         try {
             pool.execute(command);
         } finally {
@@ -9133,18 +9160,135 @@ public final class AgentConcurrencyUtilHooks {
     public static void superExecute(ThreadPoolExecutor pool, Runnable command, MethodHandle original)
             throws Throwable {
         Overridden led = OVERRIDDEN_EXECUTE.get();
-        if (led == null || led.pool() != pool // NOPMD CompareObjectsWithEquals - this very pool
+        if (led == null || led.pool != pool // NOPMD CompareObjectsWithEquals - this very pool
                 || command == null || command instanceof ForkJoinTask) {
             original.invoke(pool, command);
             return;
         }
-        HandedTask handed = new HandedTask(command).endsIn(pool).drains(led.gate());
+        led.task = command;
+        HandedTask handed = led.wrapped();
         try {
             original.invoke(pool, (Runnable) handed);
         } catch (RuntimeException | Error refused) { // it never ran, or ran inline and threw, as in execute
             handed.abandoned();
             throw refused;
         }
+    }
+
+    /**
+     * {@return a wrapper for {@code element}, where the calling thread is in a pool's own {@code execute}
+     * and puts the task it was given into that pool's queue itself; {@code null} for any other element}
+     * An eager pool does so when its super call was refused, and without this the task ran as a thread
+     * of no run (#2229). The caller queues the wrapper in the element's place, and abandons it when the
+     * queue does not take it.
+     */
+    @SuppressWarnings("ReferenceEquality") // the task and the queue, by identity
+    static @Nullable HandedTask requeued(BlockingQueue<?> queue, @Nullable Object element) {
+        Overridden led = OVERRIDDEN_EXECUTE.get();
+        return led != null && element == led.task // NOPMD CompareObjectsWithEquals - this very task
+                && led.pool.getQueue() == queue // NOPMD CompareObjectsWithEquals - and this very queue
+                && !(element instanceof ForkJoinTask) ? led.wrapped() : null;
+    }
+
+    /**
+     * Performs {@code super.offer(element)} for a subclass of one of the JDK's queues the agent wove
+     * (#2229): the task of a refused {@code execute} goes in wrapped, as it would have at the super call.
+     * Every other element, and every other queue, is untouched. Not a schedule point.
+     *
+     * @param queue    the queue, {@code this} in the override
+     * @param element  the element to add
+     * @param original the super method itself, taking the queue and the element
+     * @return whether the element was added
+     * @throws Throwable what the super method throws, unchanged
+     * @since 1.17.0
+     */
+    public static boolean superQueueOffer(BlockingQueue<?> queue, Object element, MethodHandle original)
+            throws Throwable {
+        HandedTask again = requeued(queue, element);
+        if (again == null) {
+            return (boolean) original.invoke(queue, element);
+        }
+        boolean added = false;
+        try {
+            added = (boolean) original.invoke(queue, (Object) again);
+        } finally {
+            if (!added) {
+                again.abandoned();
+            }
+        }
+        return added;
+    }
+
+    /**
+     * Performs {@code super.offer(element, timeout, unit)}, as {@link #superQueueOffer(BlockingQueue,
+     * Object, MethodHandle)} performs the untimed form. Dubbo's eager pool re-queues this way.
+     *
+     * @param queue    the queue, {@code this} in the override
+     * @param element  the element to add
+     * @param timeout  how long to wait for space
+     * @param unit     the unit of {@code timeout}
+     * @param original the super method itself, taking the queue and the arguments
+     * @return whether the element was added
+     * @throws Throwable what the super method throws, unchanged
+     * @since 1.17.0
+     */
+    public static boolean superQueueOffer(BlockingQueue<?> queue, Object element, long timeout, TimeUnit unit,
+                                          MethodHandle original) throws Throwable {
+        HandedTask again = requeued(queue, element);
+        if (again == null) {
+            return (boolean) original.invoke(queue, element, timeout, unit);
+        }
+        boolean added = false;
+        try {
+            added = (boolean) original.invoke(queue, (Object) again, timeout, unit);
+        } finally {
+            if (!added) {
+                again.abandoned();
+            }
+        }
+        return added;
+    }
+
+    /**
+     * Performs {@code super.put(element)}, as {@link #superQueueOffer(BlockingQueue, Object, MethodHandle)}
+     * performs an offer.
+     *
+     * @param queue    the queue, {@code this} in the override
+     * @param element  the element to add
+     * @param original the super method itself, taking the queue and the element
+     * @throws Throwable what the super method throws, unchanged
+     * @since 1.17.0
+     */
+    public static void superQueuePut(BlockingQueue<?> queue, Object element, MethodHandle original)
+            throws Throwable {
+        HandedTask again = requeued(queue, element);
+        if (again == null) {
+            original.invoke(queue, element);
+            return;
+        }
+        boolean added = false;
+        try {
+            original.invoke(queue, (Object) again);
+            added = true;
+        } finally {
+            if (!added) {
+                again.abandoned();
+            }
+        }
+    }
+
+    /**
+     * {@return the pool's own queue where {@code read} is the view {@link #poolQueue} gave in its place,
+     * or {@code read} itself} The agent inserts this before a cast or an {@code instanceof} to a queue
+     * class in a method that reads a pool's queue: the view is of no such class, so without it a
+     * correct {@code ((TaskQueue) pool.getQueue())} threw a {@code ClassCastException} inside a run.
+     * Not a schedule point.
+     *
+     * @param read the object about to be cast or tested
+     * @since 1.17.0
+     */
+    public static @Nullable Object queueBehindView(@Nullable Object read) {
+        return read instanceof UnwrappingTaskQueue view ? view.queue() : read;
     }
 
     /**

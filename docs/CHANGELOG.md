@@ -38,9 +38,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **`BLOCKING_CLEANER_ACTION`: a `Cleaner` action that blocks its Cleaner's thread** (#2233). A
   `Cleaner` runs all its actions on one thread, so one that sleeps, waits, calls a database or asks
   for a lock someone else holds keeps every other cleanup waiting. `BlockingCleanerActionDetector`
-  reports it at MEDIUM with the call and its place, and so a wait to enter a `synchronized` block
-  (#2237); the same action run by `clean()` on its caller is silent, and so are a free lock and file I/O. The agent now weaves `Cleaner.register`. PROMPT on
-  `OBSERVED`. Catalog entry 168.
+  reports it at MEDIUM with the call and its place, a wait to enter a `synchronized` block included
+  (#2237). The same action run by `clean()` on its caller is silent, and so are a free lock and file
+  I/O. The agent now weaves `Cleaner.register`. PROMPT on `OBSERVED`. Catalog entry 168.
 - **`FILE_CHECK_THEN_ACT`: a file written on a check or a read another thread had made stale** (#2034,
   #1975). `FileCheckThenActDetector` reports, at MEDIUM, a thread that found no file and wrote it in
   place after another thread had, and one that read a file and wrote it back over another thread's
@@ -95,6 +95,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   the agent queues a wrapper around each task, and a priority queue compares its tasks, so a correct
   `execute` threw a `ClassCastException`. A task is now wrapped only for a pool whose queue is, or
   extends, one of the JDK's first-in-first-out queues.
+- **Casting a pool's queue to its own class no longer throws inside a run** (found with #2229). Woven
+  code reads `pool.getQueue()` through a view that shows your own tasks, so
+  `((TaskQueue) pool.getQueue()).force(task)` threw a `ClassCastException`, and an `instanceof` was
+  false. A cast or `instanceof` in the method that reads the queue now reaches the queue itself.
+- **A task an eager pool queues itself is observed** (#2229). Dubbo's `EagerThreadPoolExecutor` puts a
+  task into its queue when `super.execute` refused it, and that task ran as a thread of no run. It is
+  now wrapped there as it would have been at the super call, when the pool and its queue class are
+  inside `includes=`.
 - **A pool that overrides `execute`, `remove` or `shutdownNow` is observed** (#1238). Dubbo's eager
   pool has this shape. Tasks given to their `execute` used to be left out of the run. The agent now rewrites the super
   calls of such a pool inside `includes=`, so its overrides still see your own tasks.

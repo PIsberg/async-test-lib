@@ -1,5 +1,8 @@
 package se.deversity.asynctest.agent;
 
+import com.example.agentfixture.EagerPoolBean;
+import com.example.agentfixture.EagerPoolBean.AddingItsOwnPool;
+import com.example.agentfixture.EagerPoolBean.EagerPool;
 import com.example.agentfixture.HookedPoolBean;
 import com.example.agentfixture.HookedPoolBean.HookedPool;
 import com.example.agentfixture.HookedPoolBean.KeepingHandler;
@@ -21,6 +24,7 @@ import java.util.concurrent.TimeUnit;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotSame;
+import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assumptions.assumeTrue;
@@ -90,6 +94,67 @@ class PoolTaskOverrideWeavingTest {
         assertTrue(pool.awaitTermination(10, TimeUnit.SECONDS));
         assertEquals(List.of(blocker, queued), pool.before, "beforeExecute is handed each task itself");
         assertEquals(List.of(blocker, queued), pool.after, "afterExecute is handed each task itself");
+    }
+
+    /** Runs {@code whileBusy} with the pool's one thread busy, so the pool refuses every other task. */
+    private static void whileBusy(EagerPool pool, Runnable whileBusy) throws InterruptedException {
+        CountDownLatch started = new CountDownLatch(1);
+        CountDownLatch release = new CountDownLatch(1);
+        AsyncTestContext.install(new AsyncTestContext(AsyncTestConfig.builder().detectAll(true).build()));
+        try {
+            new EagerPoolBean().execute(pool, () -> {
+                started.countDown();
+                try {
+                    release.await();
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                }
+            });
+            assertTrue(started.await(10, TimeUnit.SECONDS));
+            whileBusy.run();
+        } finally {
+            release.countDown();
+            AsyncTestContext.uninstall();
+            pool.shutdown();
+        }
+        assertTrue(pool.awaitTermination(10, TimeUnit.SECONDS));
+    }
+
+    @Test
+    @DisplayName("a task a pool queues itself once refused is wrapped for, and stays the caller's to read (#2229)")
+    void aTaskThePoolQueuesItselfIsWrapped() throws InterruptedException {
+        EagerPoolBean bean = new EagerPoolBean();
+        for (EagerPool pool : EagerPoolBean.pools()) {
+            String shape = pool.getClass().getSimpleName();
+            CountDownLatch ran = new CountDownLatch(1);
+            Runnable queued = ran::countDown;
+            Runnable removed = () -> { };
+            whileBusy(pool, () -> {
+                bean.execute(pool, queued);
+                bean.execute(pool, removed);
+
+                assertEquals(2, pool.getQueue().size(), shape + ": premise, the pool queued both itself");
+                assertNotSame(queued, pool.getQueue().peek(),
+                        shape + ": unwrapped, the task runs as a thread of no run");
+                assertEquals(List.of(queued, removed), bean.queued(pool), shape);
+                assertTrue(bean.remove(pool, removed), shape + ": the caller names its own task");
+            });
+            assertTrue(ran.await(10, TimeUnit.SECONDS), shape + ": the queued task never ran");
+        }
+    }
+
+    @Test
+    @DisplayName("another task the pool's execute queues beside the caller's goes in as it is (#2229)")
+    void aTaskOfThePoolsOwnIsLeftAlone() throws InterruptedException {
+        AddingItsOwnPool pool = new AddingItsOwnPool();
+        Runnable queued = () -> { };
+        whileBusy(pool, () -> {
+            new EagerPoolBean().execute(pool, queued);
+
+            Runnable[] inQueue = pool.getQueue().toArray(new Runnable[0]);
+            assertSame(pool.own, inQueue[0]);
+            assertNotSame(queued, inQueue[1]);
+        });
     }
 
     @Test

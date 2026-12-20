@@ -19,7 +19,13 @@ import org.jspecify.annotations.Nullable;
 
 import java.lang.reflect.Method;
 import java.util.List;
+import java.util.Set;
+import java.util.concurrent.ArrayBlockingQueue;
+import java.util.concurrent.LinkedBlockingDeque;
+import java.util.concurrent.LinkedBlockingQueue;
+import java.util.concurrent.LinkedTransferQueue;
 import java.util.concurrent.RejectedExecutionHandler;
+import java.util.concurrent.SynchronousQueue;
 import java.util.concurrent.ThreadPoolExecutor;
 
 /**
@@ -56,6 +62,12 @@ import java.util.concurrent.ThreadPoolExecutor;
  * reported first ({@code poolSuperCallsWoven}). A super call that reaches another class's override is
  * left as it is, since that class makes the call that reaches the pool. A class file older than Java 7
  * cannot hold a method handle and is left alone.
+ *
+ * <p>An eager pool puts a refused task into its queue itself, through a queue class of its own (#2229).
+ * A super call of {@code offer} or {@code put} in a subclass of one of the JDK's first-in-first-out
+ * queues is rewritten the same way, so that task goes in wrapped. In a method that reads a pool's
+ * queue, each later cast or {@code instanceof} to a class the library's view of that queue is not gets
+ * a call of {@code queueBehindView(Object)} before it, which puts the queue itself in the view's place.
  */
 final class PoolTaskWeaver implements AsmVisitorWrapper {
 
@@ -76,22 +88,47 @@ final class PoolTaskWeaver implements AsmVisitorWrapper {
     private static final String HANDLER = "java/util/concurrent/RejectedExecutionHandler";
 
     private static final String POOL = "Ljava/util/concurrent/ThreadPoolExecutor;";
+    private static final String QUEUE = "Ljava/util/concurrent/BlockingQueue;";
     private static final String HANDLE = "Ljava/lang/invoke/MethodHandle;";
 
-    /** A pool method whose super call is performed by a hook, which also takes the method as a handle. */
-    record SuperCall(String name, String descriptor, String hook) {
+    /** The queues a pool's wrappers may go into (#2227); the library keeps the same list. */
+    private static final List<Class<?>> QUEUES = List.of(LinkedBlockingQueue.class, ArrayBlockingQueue.class,
+            SynchronousQueue.class, LinkedTransferQueue.class, LinkedBlockingDeque.class);
+
+    /** What reads a pool's queue, before and after the substitution that gives a view of it. */
+    private static final Set<String> QUEUE_READS = Set.of("getQueue", "poolQueue");
+
+    /** The hook that gives the queue behind that view, before a cast the view would fail. */
+    static final String VIEW_HOOK = "queueBehindView";
+    private static final String VIEW_HOOK_DESCRIPTOR = "(Ljava/lang/Object;)Ljava/lang/Object;";
+
+    /** The types the library's view of a queue is itself: a cast to one keeps the view. */
+    private static final Set<String> VIEW_TYPES = Set.of("java/util/concurrent/BlockingQueue", "java/util/Queue",
+            "java/util/AbstractQueue", "java/util/AbstractCollection", "java/util/Collection",
+            "java/lang/Iterable", "java/lang/Object");
+
+    /**
+     * A pool or queue method whose super call is performed by a hook, which also takes the method as a
+     * handle.
+     *
+     * @param receiver the descriptor of the type the hook takes the receiver as
+     */
+    record SuperCall(String receiver, String name, String descriptor, String hook) {
 
         String hookDescriptor() {
-            return "(" + POOL + descriptor.substring(1, descriptor.indexOf(')')) + HANDLE
+            return "(" + receiver + descriptor.substring(1, descriptor.indexOf(')')) + HANDLE
                     + descriptor.substring(descriptor.indexOf(')'));
         }
     }
 
-    /** The pool methods that take a queued task or return queued tasks. */
+    /** The pool methods that take a queued task or return queued tasks, and the queue methods that take one. */
     static final List<SuperCall> SUPER_CALLS = List.of(
-            new SuperCall("execute", "(Ljava/lang/Runnable;)V", "superExecute"),
-            new SuperCall("remove", "(Ljava/lang/Runnable;)Z", "superRemove"),
-            new SuperCall("shutdownNow", "()Ljava/util/List;", "superShutdownNow"));
+            new SuperCall(POOL, "execute", "(Ljava/lang/Runnable;)V", "superExecute"),
+            new SuperCall(POOL, "remove", "(Ljava/lang/Runnable;)Z", "superRemove"),
+            new SuperCall(POOL, "shutdownNow", "()Ljava/util/List;", "superShutdownNow"),
+            new SuperCall(QUEUE, "offer", "(Ljava/lang/Object;)Z", "superQueueOffer"),
+            new SuperCall(QUEUE, "offer", "(Ljava/lang/Object;JLjava/util/concurrent/TimeUnit;)Z", "superQueueOffer"),
+            new SuperCall(QUEUE, "put", "(Ljava/lang/Object;)V", "superQueuePut"));
 
     /** How the descriptor of a method that can stand for {@code rejectedExecution} ends. */
     private static final String HANDLED = "Ljava/lang/Runnable;Ljava/util/concurrent/ThreadPoolExecutor;)V";
@@ -172,16 +209,18 @@ final class PoolTaskWeaver implements AsmVisitorWrapper {
         }
         for (SuperCall call : SUPER_CALLS) {
             if (call.name().equals(name) && call.descriptor().equals(descriptor)) {
-                return reachesThePool(type, call) ? call : null;
+                return reachesTheJdk(type, call) ? call : null;
             }
         }
         return null;
     }
 
-    private static boolean reachesThePool(TypeDescription type, SuperCall call) {
+    /** {@return whether the call reaches the pool's or the queue's own method, with no override between} */
+    private static boolean reachesTheJdk(TypeDescription type, SuperCall call) {
         try {
             TypeDefinition above = type.getSuperClass();
-            while (above != null && !above.represents(ThreadPoolExecutor.class)) {
+            while (above != null && !(POOL.equals(call.receiver())
+                    ? above.represents(ThreadPoolExecutor.class) : isOneOfTheQueues(above))) {
                 for (MethodDescription.InDefinedShape method : above.asErasure().getDeclaredMethods()) {
                     if (method.getInternalName().equals(call.name())
                             && method.getDescriptor().equals(call.descriptor())) {
@@ -194,6 +233,10 @@ final class PoolTaskWeaver implements AsmVisitorWrapper {
         } catch (RuntimeException | LinkageError unresolvable) { // NOPMD - an unresolvable type is left alone
             return false;
         }
+    }
+
+    private static boolean isOneOfTheQueues(TypeDefinition type) {
+        return QUEUES.stream().anyMatch(type::represents);
     }
 
     /**
@@ -293,6 +336,7 @@ final class PoolTaskWeaver implements AsmVisitorWrapper {
                              int readerFlags) {
         boolean pool = isA(instrumentedType, ThreadPoolExecutor.class);
         boolean handler = isA(instrumentedType, RejectedExecutionHandler.class);
+        boolean queue = superReport != null && QUEUES.stream().anyMatch(of -> isA(instrumentedType, of));
         if (!pool && !handler && !marksHandlers) {
             return classVisitor;
         }
@@ -305,9 +349,11 @@ final class PoolTaskWeaver implements AsmVisitorWrapper {
             public void visit(int version, int access, String name, String signature,
                               String superName, String[] interfaces) {
                 Method told = superReport;
-                if (pool && told != null && (version & 0xFFFF) >= Opcodes.V1_7) {
+                if ((pool || queue) && told != null && (version & 0xFFFF) >= Opcodes.V1_7) {
                     superCalls = true;
-                    report(told, className);
+                    if (pool) {
+                        report(told, className);
+                    }
                 }
                 super.visit(version, access, name, signature, superName, interfaces);
             }
@@ -319,9 +365,25 @@ final class PoolTaskWeaver implements AsmVisitorWrapper {
                 Site override = site(pool, handler, access, name, descriptor);
                 Site site = override != null || !marksHandlers ? override : handlerBody(access, name, descriptor);
                 return new MethodVisitor(Opcodes.ASM9, delegate) {
+                    /** Whether a pool's queue was read above, in the order of the code. */
+                    private boolean queueRead;
+
+                    @Override
+                    public void visitTypeInsn(int opcode, String type) {
+                        if (queueRead && (opcode == Opcodes.CHECKCAST || opcode == Opcodes.INSTANCEOF)
+                                && !VIEW_TYPES.contains(type)) {
+                            super.visitMethodInsn(Opcodes.INVOKESTATIC, hookOwner, VIEW_HOOK,
+                                    VIEW_HOOK_DESCRIPTOR, false);
+                        }
+                        super.visitTypeInsn(opcode, type);
+                    }
+
                     @Override
                     public void visitMethodInsn(int opcode, String owner, String method, String type,
                                                 boolean isInterface) {
+                        if (superReport != null && QUEUE_READS.contains(method) && type.endsWith(")" + QUEUE)) {
+                            queueRead = true;
+                        }
                         SuperCall call = superCalls && opcode == Opcodes.INVOKESPECIAL
                                 ? superCall(instrumentedType, owner, method, type) : null;
                         if (call == null) {
