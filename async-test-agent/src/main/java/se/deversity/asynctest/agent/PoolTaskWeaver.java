@@ -68,6 +68,7 @@ import java.util.concurrent.ThreadPoolExecutor;
  * queues is rewritten the same way, so that task goes in wrapped. In a method that reads a pool's
  * queue, each later cast or {@code instanceof} to a class the library's view of that queue is not gets
  * a call of {@code queueBehindView(Object)} before it, which puts the queue itself in the view's place.
+ * So does one in any other method to a class with {@code Queue} or {@code Deque} in its name.
  */
 final class PoolTaskWeaver implements AsmVisitorWrapper {
 
@@ -235,6 +236,11 @@ final class PoolTaskWeaver implements AsmVisitorWrapper {
         }
     }
 
+    /** {@return whether a cast to {@code type} may be of a pool's queue that another method read}, by its name */
+    private static boolean namedAQueue(String type) {
+        return type.contains("Queue") || type.contains("Deque");
+    }
+
     private static boolean isOneOfTheQueues(TypeDefinition type) {
         TypeDescription erased = type.asErasure(); // extends LinkedBlockingQueue<Runnable>, not the raw type
         return QUEUES.stream().anyMatch(erased::represents);
@@ -371,7 +377,8 @@ final class PoolTaskWeaver implements AsmVisitorWrapper {
 
                     @Override
                     public void visitTypeInsn(int opcode, String type) {
-                        if (queueRead && (opcode == Opcodes.CHECKCAST || opcode == Opcodes.INSTANCEOF)
+                        if ((opcode == Opcodes.CHECKCAST || opcode == Opcodes.INSTANCEOF)
+                                && (queueRead || (superReport != null && namedAQueue(type)))
                                 && !VIEW_TYPES.contains(type)) {
                             super.visitMethodInsn(Opcodes.INVOKESTATIC, hookOwner, VIEW_HOOK,
                                     VIEW_HOOK_DESCRIPTOR, false);

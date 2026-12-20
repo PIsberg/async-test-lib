@@ -13,10 +13,12 @@ import java.util.List;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ThreadPoolExecutor;
+import java.util.concurrent.TimeUnit;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotSame;
 import static org.junit.jupiter.api.Assertions.assertSame;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
 /**
@@ -83,6 +85,40 @@ class LambdaRejectionHandlerWeavingTest {
         LambdaRejectionBean bean = new LambdaRejectionBean();
         refuseOne(bean, bean.withLambda(7L), true, bean.refused,
                 "the lambda's body is a method of the woven class, so it can be handed the task itself");
+    }
+
+    @Test
+    @DisplayName("a task the handler puts into the queue itself is wrapped again, and stays the caller's to read")
+    void aTaskTheHandlerQueuesIsWrapped() throws InterruptedException {
+        LambdaRejectionBean bean = new LambdaRejectionBean();
+        ThreadPoolExecutor pool = bean.withRequeueing();
+        CountDownLatch started = new CountDownLatch(1);
+        CountDownLatch release = new CountDownLatch(1);
+        CountDownLatch ran = new CountDownLatch(1);
+        Runnable refused = ran::countDown;
+        AsyncTestContext.install(new AsyncTestContext(AsyncTestConfig.builder().detectAll(true).build()));
+        try {
+            bean.execute(pool, () -> {
+                started.countDown();
+                try {
+                    release.await();
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                }
+            });
+            assertTrue(started.await(10, TimeUnit.SECONDS));
+            bean.execute(pool, () -> { });
+            bean.execute(pool, refused);
+
+            assertEquals(List.of(refused), bean.refused, "premise: the handler was handed the caller's task");
+            assertEquals(List.of(refused), bean.queued(pool), "premise: and queued it");
+            assertNotSame(refused, pool.getQueue().peek(), "unwrapped, the task runs as a thread of no run");
+        } finally {
+            release.countDown();
+            AsyncTestContext.uninstall();
+        }
+        assertTrue(ran.await(10, TimeUnit.SECONDS));
+        pool.shutdown();
     }
 
     @Test

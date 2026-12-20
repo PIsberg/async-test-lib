@@ -98,11 +98,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **Casting a pool's queue to its own class no longer throws inside a run** (found with #2229). Woven
   code reads `pool.getQueue()` through a view that shows your own tasks, so
   `((TaskQueue) pool.getQueue()).force(task)` threw a `ClassCastException`, and an `instanceof` was
-  false. A cast or `instanceof` in the method that reads the queue now reaches the queue itself.
-- **A task an eager pool queues itself is observed** (#2229). Dubbo's `EagerThreadPoolExecutor` puts a
-  task into its queue when `super.execute` refused it, and that task ran as a thread of no run. It is
-  now wrapped there as it would have been at the super call, when the pool and its queue class are
-  inside `includes=`.
+  false. Such a cast or `instanceof` now reaches the queue itself.
+- **A refused task that is queued by hand is observed** (#2229). Dubbo's `EagerThreadPoolExecutor` puts a
+  task into its queue when `super.execute` refused it, and a rejection handler that waits for room does
+  the same. That task ran as a thread of no run. It is now wrapped as it goes into the queue, when the
+  pool, its queue class and the handler are inside `includes=`.
 - **A pool that overrides `execute`, `remove` or `shutdownNow` is observed** (#1238). Dubbo's eager
   pool has this shape. Tasks given to their `execute` used to be left out of the run. The agent now rewrites the super
   calls of such a pool inside `includes=`, so its overrides still see your own tasks.

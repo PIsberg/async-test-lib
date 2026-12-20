@@ -5537,7 +5537,11 @@ public final class AgentConcurrencyUtilHooks {
         try {
             if (!(command instanceof ForkJoinTask) && executesInvisibly(receiver)) {
                 handed = new HandedTask(command).endsIn(receiver).drains(gated != null ? gated : carried(command));
-                receiver.execute(handed);
+                if (receiver instanceof ThreadPoolExecutor pool && refusesToItsOwnHandler(pool)) {
+                    executeWhereAHandlerMayQueue(pool, command, handed);
+                } else {
+                    receiver.execute(handed);
+                }
                 taskTaken(receiver);
                 return;
             }
@@ -9098,19 +9102,22 @@ public final class AgentConcurrencyUtilHooks {
     }
 
     /**
-     * The pool with an {@code execute} of its own that a woven {@code execute} is calling, for the super
-     * call it leads to (#1238), and for the same task put into the pool's queue by that override itself,
-     * as one does whose super call was refused (#2229). One thread's, for the length of that call.
+     * The pool a woven {@code execute} is calling, where code on the way may be handed the caller's own
+     * task: an {@code execute} of the pool's own, for the super call it leads to (#1238), or a rejection
+     * handler of the user's. Either may put that task into the pool's queue itself (#2229). One thread's,
+     * for the length of that call.
      */
-    private static final class Overridden {
+    private static final class PoolExecute {
         /** The receiver of the woven call; only a super call on this very pool wraps its task. */
         final ThreadPoolExecutor pool;
         /** The drain gate the task was scheduled for, or {@code null}. */
         final @Nullable Object gate;
         /** The task the woven call was given, or the one the last super call was. */
         Runnable task;
+        /** The wrapper the pool is being handed now, which it refused if the task is queued meanwhile. */
+        @Nullable HandedTask handed;
 
-        Overridden(ThreadPoolExecutor pool, @Nullable Object gate, Runnable task) {
+        PoolExecute(ThreadPoolExecutor pool, @Nullable Object gate, Runnable task) {
             this.pool = pool;
             this.gate = gate;
             this.task = task;
@@ -9119,9 +9126,19 @@ public final class AgentConcurrencyUtilHooks {
         HandedTask wrapped() {
             return new HandedTask(task).endsIn(pool).drains(gate);
         }
+
+        /** {@return a wrapper in the place of the one the pool refused}, which will never run */
+        HandedTask wrappedAgain() {
+            HandedTask again = wrapped();
+            if (handed != null) {
+                handed.abandoned();
+                handed = null;
+            }
+            return again;
+        }
     }
 
-    private static final ThreadLocal<@Nullable Overridden> OVERRIDDEN_EXECUTE = new ThreadLocal<>();
+    private static final ThreadLocal<@Nullable PoolExecute> POOL_EXECUTE = new ThreadLocal<>();
 
     /** {@return whether {@code pool} has an {@code execute} of its own, whose super call may wrap the task} */
     private static boolean wrapsAtItsSuperCall(ThreadPoolExecutor pool) {
@@ -9129,13 +9146,30 @@ public final class AgentConcurrencyUtilHooks {
         return overrides != SEES_WRAPPER && (overrides & OWN_EXECUTE) != 0 && queuesWrappers(pool);
     }
 
+    /** {@return whether {@code pool} hands a refused task to a handler of the user's, not one of the JDK's} */
+    private static boolean refusesToItsOwnHandler(ThreadPoolExecutor pool) {
+        return !pool.getRejectedExecutionHandler().getClass().getName().startsWith("java.util.concurrent.");
+    }
+
+    private static void executeWhereAHandlerMayQueue(ThreadPoolExecutor pool, Runnable command, HandedTask handed) {
+        PoolExecute outer = POOL_EXECUTE.get();
+        PoolExecute now = new PoolExecute(pool, handed.drainGate, command);
+        now.handed = handed;
+        POOL_EXECUTE.set(now);
+        try {
+            pool.execute(handed);
+        } finally {
+            POOL_EXECUTE.set(outer);
+        }
+    }
+
     private static void executeThroughOverride(ThreadPoolExecutor pool, Runnable command, @Nullable Object gate) {
-        Overridden outer = OVERRIDDEN_EXECUTE.get();
-        OVERRIDDEN_EXECUTE.set(new Overridden(pool, gate, command));
+        PoolExecute outer = POOL_EXECUTE.get();
+        POOL_EXECUTE.set(new PoolExecute(pool, gate, command));
         try {
             pool.execute(command);
         } finally {
-            OVERRIDDEN_EXECUTE.set(outer);
+            POOL_EXECUTE.set(outer);
         }
     }
 
@@ -9159,7 +9193,7 @@ public final class AgentConcurrencyUtilHooks {
     @SuppressWarnings("ReferenceEquality") // the pool, by identity
     public static void superExecute(ThreadPoolExecutor pool, Runnable command, MethodHandle original)
             throws Throwable {
-        Overridden led = OVERRIDDEN_EXECUTE.get();
+        PoolExecute led = POOL_EXECUTE.get();
         if (led == null || led.pool != pool // NOPMD CompareObjectsWithEquals - this very pool
                 || command == null || command instanceof ForkJoinTask) {
             original.invoke(pool, command);
@@ -9167,8 +9201,10 @@ public final class AgentConcurrencyUtilHooks {
         }
         led.task = command;
         HandedTask handed = led.wrapped();
+        led.handed = handed;
         try {
             original.invoke(pool, (Runnable) handed);
+            led.handed = null;
         } catch (RuntimeException | Error refused) { // it never ran, or ran inline and threw, as in execute
             handed.abandoned();
             throw refused;
@@ -9177,17 +9213,17 @@ public final class AgentConcurrencyUtilHooks {
 
     /**
      * {@return a wrapper for {@code element}, where the calling thread is in a pool's own {@code execute}
-     * and puts the task it was given into that pool's queue itself; {@code null} for any other element}
-     * An eager pool does so when its super call was refused, and without this the task ran as a thread
-     * of no run (#2229). The caller queues the wrapper in the element's place, and abandons it when the
+     * or its rejection handler and puts the task it was given into that pool's queue itself; {@code null}
+     * for any other element} An eager pool does so when its super call was refused, and a handler that
+     * waits for room does, and without this the task ran as a thread of no run (#2229). The caller queues the wrapper in the element's place, and abandons it when the
      * queue does not take it.
      */
     @SuppressWarnings("ReferenceEquality") // the task and the queue, by identity
     static @Nullable HandedTask requeued(BlockingQueue<?> queue, @Nullable Object element) {
-        Overridden led = OVERRIDDEN_EXECUTE.get();
+        PoolExecute led = POOL_EXECUTE.get();
         return led != null && element == led.task // NOPMD CompareObjectsWithEquals - this very task
                 && led.pool.getQueue() == queue // NOPMD CompareObjectsWithEquals - and this very queue
-                && !(element instanceof ForkJoinTask) ? led.wrapped() : null;
+                && !(element instanceof ForkJoinTask) ? led.wrappedAgain() : null;
     }
 
     /**

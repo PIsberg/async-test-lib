@@ -2,6 +2,7 @@ package com.example.agentfixture;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.concurrent.BlockingQueue;
 import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.ThreadPoolExecutor;
@@ -74,6 +75,18 @@ public final class EagerPoolBean {
         }
     }
 
+    /** The same cast, in another method than the one that read the queue. */
+    public static final class PassingItsQueuePool extends EagerPool {
+        @Override
+        void requeue(Runnable task) {
+            force(getQueue(), task);
+        }
+
+        private static void force(BlockingQueue<Runnable> queue, Runnable task) {
+            ((TaskQueue) queue).force(task);
+        }
+    }
+
     /** The same cast, after an {@code instanceof}, and a queue method that waits for room. */
     public static final class InsistingPool extends EagerPool {
         @Override
@@ -105,7 +118,8 @@ public final class EagerPoolBean {
 
     /** {@return one pool of each shape that queues the caller's task alone} */
     public static List<EagerPool> pools() {
-        return List.of(new RetryingPool(), new ForcingPool(), new InsistingPool(), new PuttingPool());
+        return List.of(new RetryingPool(), new ForcingPool(), new InsistingPool(), new PuttingPool(),
+                new PassingItsQueuePool());
     }
 
     /** Gives {@code task} to {@code pool} through a woven {@code execute}. */
