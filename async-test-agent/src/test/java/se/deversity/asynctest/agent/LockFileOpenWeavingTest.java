@@ -65,12 +65,22 @@ class LockFileOpenWeavingTest {
         AsyncTestContext run = new AsyncTestContext(AsyncTestConfig.builder()
                 .includes(new DetectorType[] {DetectorType.FILE_CHECK_THEN_ACT}).build());
         AsyncTestContext.install(run);
-        on(first, () -> AsyncTestContext.lend(run));
-        on(second, () -> AsyncTestContext.lend(run));
+        for (ExecutorService thread : List.of(first, second)) {
+            on(thread, () -> {
+                AsyncTestContext.install(run);
+                return null;
+            });
+        }
     }
 
     @AfterEach
-    void uninstall() {
+    void uninstall() throws Exception {
+        for (ExecutorService thread : List.of(first, second)) {
+            on(thread, () -> {
+                AsyncTestContext.uninstall();
+                return null;
+            });
+        }
         AsyncTestContext.uninstall();
         first.shutdownNow();
         second.shutdownNow();
@@ -98,6 +108,23 @@ class LockFileOpenWeavingTest {
     @Test
     void aFileOpenedOnlyToLockItIsNoWrite() throws Exception {
         List<Violation> found = afterAStaleAbsence(() -> LockFileBean.openAndLock(file));
+        assertTrue(found.isEmpty(), found::toString);
+    }
+
+    /** Both threads open before either created the file, the order the barrier makes likely. */
+    @Test
+    void twoThreadsThatOpenTheLockFileBeforeItExistsWriteNothing() throws Exception {
+        on(first, () -> {
+            assertFalse(LockFileBean.exists(file));
+            return null;
+        });
+        on(second, () -> {
+            assertFalse(LockFileBean.exists(file));
+            return null;
+        });
+        on(first, () -> LockFileBean.openAndLock(file));
+        on(second, () -> LockFileBean.openAndLock(file));
+        List<Violation> found = AsyncTestContext.fileCheckThenActDetector().analyze().structuredViolations;
         assertTrue(found.isEmpty(), found::toString);
     }
 

@@ -30,7 +30,8 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * <p>The name moved to the agent module when the reactor was split, and these references were left
  * behind. Three mentions of the old flag survive on purpose and are excluded below:
  * {@code docs/analysis/modularization.md}, {@code docs/DISTRIBUTION.md} and
- * {@code docs/CHANGELOG.md}, which describe what changed and have to quote the old form to do it.
+ * {@code docs/CHANGELOG-ARCHIVE.md}, which describe what changed and have to quote the old form to do it.
+ * The current {@code docs/CHANGELOG.md} has no such mention, so a new entry giving the old flag is caught.
  */
 class AgentAttachInstructionTest {
 
@@ -43,14 +44,13 @@ class AgentAttachInstructionTest {
 
     /**
      * Files whose {@code -javaagent:async-test-lib} mentions are deliberate history rather than
-     * instructions. Two describe the module split itself and the changelog records the flag being
+     * instructions. Two describe the module split itself and the changelog archive records the flag being
      * corrected; all three have to quote the old form to say what changed. Nobody copies an attach
      * command out of a changelog entry, so excluding it costs nothing the rest of this test covers.
      */
     private static final List<String> HISTORICAL_MENTIONS = List.of(
             "docs/analysis/modularization.md",
             "docs/DISTRIBUTION.md",
-            "docs/CHANGELOG.md",
             "docs/CHANGELOG-ARCHIVE.md");
 
     @Test

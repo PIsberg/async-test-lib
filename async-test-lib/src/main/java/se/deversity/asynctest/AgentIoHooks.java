@@ -41,10 +41,12 @@ import java.nio.charset.Charset;
 import java.nio.file.CopyOption;
 import java.nio.file.Files;
 import java.nio.file.LinkOption;
+import java.nio.file.NoSuchFileException;
 import java.nio.file.OpenOption;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
 import java.nio.file.StandardOpenOption;
+import java.nio.file.attribute.BasicFileAttributes;
 import java.nio.file.attribute.FileAttribute;
 import java.sql.Connection;
 import java.sql.PreparedStatement;
@@ -320,7 +322,11 @@ public final class AgentIoHooks {
      * that file next, the open was the lock-file idiom, which loses nothing (#2242 review). Replaced by
      * the next constructor, and taken by the next {@code FileChannel} lock.
      */
-    private static final ThreadLocal<Opening> EMPTIED = new ThreadLocal<>();
+    private static final ThreadLocal<Emptied> EMPTIED = new ThreadLocal<>();
+
+    /** A recorded open that lost nothing, and the detector of the run that recorded it. */
+    private record Emptied(FileCheckThenActDetector detector, Path path, long start) {
+    }
 
     /**
      * The constructor the calling thread is about to run. Set immediately before it and taken
@@ -346,20 +352,26 @@ public final class AgentIoHooks {
         if (start > 0) {
             boolean append = APPENDING.equals(OPENING.get());
             Path path = pathOf(fileOrName);
-            OPENING.set(new Opening(path, start, true, append, !append && isEmptyFile(path)));
+            OPENING.set(new Opening(path, start, true, append, !append && losesNothing(path)));
         }
     }
 
     /**
-     * {@return whether {@code path} names a file that is there and holds nothing} Opening such a file to
-     * write it loses nobody's data, and code that only opens one to lock it writes nothing (#2242 review).
+     * {@return whether opening {@code path} to write it would lose nothing}: it is not there, or is a
+     * file that holds nothing. Code that only opens such a file to lock it writes nothing (#2242 review).
      * A file still being written by the thread that created it is empty too, so this alone decides
      * nothing: {@link #lockingAfterAnOpen} does, when the same thread locks the file next.
      */
-    private static boolean isEmptyFile(@Nullable Path path) {
+    private static boolean losesNothing(@Nullable Path path) {
+        if (path == null) {
+            return false;
+        }
         try {
-            return path != null && Files.isRegularFile(path) && Files.size(path) == 0;
-        } catch (IOException | RuntimeException e) { // NOPMD - not known to be empty, so the open counts
+            BasicFileAttributes found = Files.readAttributes(path, BasicFileAttributes.class);
+            return found.isRegularFile() && found.size() == 0;
+        } catch (NoSuchFileException absent) {
+            return true;
+        } catch (IOException | RuntimeException e) { // NOPMD - not known to lose nothing, so the open counts
             return false;
         }
     }
@@ -382,8 +394,9 @@ public final class AgentIoHooks {
         EMPTIED.remove();
         if (opening.writes()) {
             detector.recordObservedWrite(opening.path(), opening.start(), true, !opening.append(), true);
-            if (opening.wasEmpty()) {
-                EMPTIED.set(opening);
+            Path opened = opening.path();
+            if (opening.wasEmpty() && opened != null) {
+                EMPTIED.set(new Emptied(detector, opened, opening.start()));
             }
         } else {
             detector.recordRead(opening.path());
@@ -1500,15 +1513,18 @@ public final class AgentIoHooks {
      * otherwise.
      */
     private static void lockingAfterAnOpen(FileChannel channel) {
-        Opening opened = EMPTIED.get();
+        Emptied opened = EMPTIED.get();
         if (opened == null) {
             return;
         }
         EMPTIED.remove();
-        FileCheckThenActDetector detector = AsyncTestContext.currentFileCheckThenActDetector();
-        Path file = detector == null || opened.path() == null ? null : FileChannelPaths.of(channel);
+        // Only the run that recorded the open: a pooled thread may carry one over from an earlier run.
+        if (opened.detector() != AsyncTestContext.currentFileCheckThenActDetector()) { // NOPMD CompareObjectsWithEquals - this very run
+            return;
+        }
+        Path file = FileChannelPaths.of(channel);
         if (file != null && file.toAbsolutePath().normalize().equals(opened.path().toAbsolutePath().normalize())) {
-            detector.withdrawWrite(opened.path(), opened.start());
+            opened.detector().withdrawWrite(opened.path(), opened.start());
         }
     }
 

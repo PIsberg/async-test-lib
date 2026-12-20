@@ -4,6 +4,7 @@ All notable changes to this project will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
+Releases 1.13.2 and older are in [CHANGELOG-ARCHIVE.md](CHANGELOG-ARCHIVE.md).
 
 ## [Unreleased]
 
@@ -154,10 +155,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Fixed
 
 - **Four gaps the review of #2238 and #2229 found** (#2242 review).
-  - **A lock file is no longer a write.** A `FileOutputStream` opened on an empty file only to lock it
-    was recorded as a write, so a lock-file idiom was reported as `staleAbsence`. Such an open is now
-    withdrawn when the same thread locks that file's channel next. An empty file opened and written
-    is still a write.
+  - **A lock file is no longer a write.** A `FileOutputStream` opened on an empty or absent file only to
+    lock it was recorded as a write, so a lock-file idiom was reported as `staleAbsence`. Such an open is
+    now withdrawn when the same thread locks that file's channel before its next `java.io` open. Without
+    the lock it stays a write. Writes to the stream itself are not followed, so content written under
+    that lock is missed.
   - **The `java.io` hooks do not throw** for a `File` subclass whose `toPath()` throws. The same holds for `File.exists`.
   - **An unchecked `poll()` in a pool that reads its own queue is judged again.** The call the agent puts
     before a cast was taken for a null test.

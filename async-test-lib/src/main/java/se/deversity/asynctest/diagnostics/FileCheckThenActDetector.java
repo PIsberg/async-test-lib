@@ -160,7 +160,8 @@ public final class FileCheckThenActDetector implements RoundScoped {
         }
         Path normalized = file.toAbsolutePath().normalize();
         Thread self = Thread.currentThread();
-        if (round.removeIf(e -> e.kind() == Kind.WRITE && e.thread() == self && e.start() == start
+        if (round.removeIf(e -> e.kind() == Kind.WRITE && e.thread() == self // NOPMD CompareObjectsWithEquals - this very thread
+                && e.start() == start
                 && e.file().equals(normalized))) {
             roundSize.decrementAndGet();
         }

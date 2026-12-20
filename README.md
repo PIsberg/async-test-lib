@@ -782,7 +782,7 @@ void capture_findings_for_one_test() {
 
 More examples with runnable code: [examples/](examples/)
 
-Release notes: [docs/CHANGELOG.md](docs/CHANGELOG.md)
+Release notes: [docs/CHANGELOG.md](docs/CHANGELOG.md), and [docs/CHANGELOG-ARCHIVE.md](docs/CHANGELOG-ARCHIVE.md) for 1.13.2 and older
 
 ---
 
@@ -893,7 +893,8 @@ rest is documentation and tooling around them.
 | [docs/USAGE.md](docs/USAGE.md) | Full `@AsyncTest` parameter reference, all detectors, examples |
 | [docs/CI_INTEGRATION.md](docs/CI_INTEGRATION.md) | GitHub Actions, Jenkins, GitLab CI setup |
 | [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) | Execution flow, detector phases, extension points |
-| [docs/CHANGELOG.md](docs/CHANGELOG.md) | Version history |
+| [docs/CHANGELOG.md](docs/CHANGELOG.md) | Version history, 1.14.0 and newer |
+| [docs/CHANGELOG-ARCHIVE.md](docs/CHANGELOG-ARCHIVE.md) | Version history, 1.13.2 and older |
 | [examples/](examples/) | 30+ runnable example projects |
 | [intellij-plugin/README.md](intellij-plugin/README.md) | IntelliJ plugin setup |
 | [docs/INDEX.md](docs/INDEX.md) | Documentation index — every document mapped to what it is for |

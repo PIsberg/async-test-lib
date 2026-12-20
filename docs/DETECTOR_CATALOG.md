@@ -47,7 +47,7 @@ Seven entries below were changed from `HIGH` to `MEDIUM` when the declarations w
 because the catalog had drifted from that definition and from itself: it ranked one resource leak
 `HIGH` and another `MEDIUM`. Leaks are `MEDIUM` by the definition above, so the leak detectors,
 thread-pool health and ForkJoinTask blocking now say so. This is a real change to what a
-`failOn = HIGH` gate fails on; the changelog carries the upgrade note.
+`failOn = HIGH` gate fails on; the changelog carries the upgrade note ([CHANGELOG-ARCHIVE.md](CHANGELOG-ARCHIVE.md) for 1.13.2 and older).
 
 `DetectorSeverityMarkerTest` enforces that every detector states a severity somewhere, that the
 declaration table never shadows a detector that states its own, and that an `ADVISORY` tier
