@@ -10,6 +10,7 @@ import se.deversity.asynctest.AsyncTest;
 import se.deversity.asynctest.DetectorType;
 
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
 /**
@@ -48,12 +49,24 @@ class SharedServiceLoaderWeavingTest {
         }
     }
 
+    @AsyncTest(threads = 4, invocations = 5, includes = DetectorType.SHARED_SERVICE_LOADER)
+    void everyThreadWalksTheCachedLoaderAsAnIterable() {
+        try {
+            LOOKUP.countInTheCachedLoader();
+        } catch (RuntimeException raced) { // NOPMD - what the race may cost; the detector is under test
+            return;
+        }
+    }
+
     @AfterAll
     static void verdict() {
         try {
             assertFalse(findings.violationsFrom("SharedServiceLoader").isEmpty(),
                     "four threads iterated one ServiceLoader. Nothing was reported, so the woven iterator() did not "
                             + "reach the detector: " + findings.violations());
+            assertTrue(findings.violationsFrom("SharedServiceLoader").toString().contains("forEach/iterator"),
+                    "four threads walked one ServiceLoader through an Iterable variable, with a for-each and with "
+                            + "forEach: " + findings.violations());
         } finally {
             findings.close();
         }

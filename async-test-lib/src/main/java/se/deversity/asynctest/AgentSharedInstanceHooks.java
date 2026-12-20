@@ -1202,6 +1202,20 @@ public final class AgentSharedInstanceHooks {
         receiver.reload();
     }
 
+    /**
+     * Records the walk of an {@code Iterable} that is a {@code ServiceLoader}: the static type at the
+     * call site was the interface, or the call was {@code forEach}, so {@link AgentCollectionHooks}
+     * has it (#2239). For anything else this is one type check against a final class.
+     *
+     * @param iterable  what is walked
+     * @param operation the call made
+     */
+    static void loaderWalked(@Nullable Object iterable, String operation) {
+        if (iterable instanceof ServiceLoader<?> loader) {
+            recordLoader(loader, operation);
+        }
+    }
+
     private static void recordLoader(ServiceLoader<?> receiver, String operation) {
         SharedServiceLoaderDetector detector = AsyncTestContext.currentSharedServiceLoaderDetector();
         if (detector != null) {

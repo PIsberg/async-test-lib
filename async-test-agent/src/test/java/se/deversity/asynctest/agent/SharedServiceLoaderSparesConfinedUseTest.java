@@ -42,6 +42,7 @@ class SharedServiceLoaderSparesConfinedUseTest {
     void aFreshLoaderOrALoadedList() {
         assertTrue(LOOKUP.findInAFreshLoader("jar"));
         assertTrue(LOOKUP.findInTheList("jar"));
+        assertTrue(LOOKUP.countInAFreshLoader() > 0);
     }
 
     @AsyncTest(threads = 4, invocations = 5, includes = DetectorType.SHARED_SERVICE_LOADER)

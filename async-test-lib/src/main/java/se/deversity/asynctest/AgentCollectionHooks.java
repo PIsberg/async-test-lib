@@ -460,6 +460,7 @@ public final class AgentCollectionHooks {
     public static Iterator<Object> iterableIterator(Iterable<Object> receiver) {
         ControlledSchedule.point();
         iterated(receiver);
+        AgentSharedInstanceHooks.loaderWalked(receiver, "iterator");
         Iterator<Object> elements = receiver.iterator();
         // Each element is received as the loop reaches it (#1294). A container that orders
         // nothing keeps its own iterator.
@@ -538,6 +539,7 @@ public final class AgentCollectionHooks {
                                        java.util.function.Consumer<Object> action) {
         ControlledSchedule.point();
         iterated(receiver);
+        AgentSharedInstanceHooks.loaderWalked(receiver, "forEach");
         if (action == null || !HappensBefore.publishesElements(receiver)) {
             receiver.forEach(action);
             return;

@@ -27,8 +27,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **`SHARED_SERVICE_LOADER`: one `ServiceLoader` used by several threads** (#2235). A loader finds and
   keeps providers in plain fields while it is iterated, and its contract forbids use by several
   threads. `SharedServiceLoaderDetector` reports such a loader at HIGH unless one lock guarded every
-  use. The agent now weaves `iterator`, `stream`, `findFirst` and `reload`. FACT on `OBSERVED`.
-  Catalog entry 166.
+  use. The agent now weaves `iterator`, `stream`, `findFirst` and `reload`, and sees a loader
+  walked through an `Iterable` or with `forEach` (#2239). FACT on `OBSERVED`. Catalog entry 166.
 - **`UNREACHABLE_MAX_POOL_SIZE`: a pool its unbounded queue keeps at its core size** (#2234). A
   `ThreadPoolExecutor` grows beyond its core size only when its queue refuses a task, which an
   unbounded one never does. `UnreachableMaxPoolSizeDetector` reports, at MEDIUM, a pool seen with
