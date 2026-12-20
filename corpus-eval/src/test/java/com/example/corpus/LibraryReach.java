@@ -131,6 +131,10 @@ final class LibraryReach {
                         + "and the woven field stream; a firing library row needs a corpus library "
                         + "whose own code touches a pooled object after returning it, and none ships "
                         + "that defect");
+        unreached(DetectorType.INTRINSIC_MONITOR_ON_SYNCHRONIZER,
+                "agent-fed since #2231 through the woven monitor entry, Object.wait and notify, and the "
+                        + "lock calls; a firing library row needs a library method that synchronizes on "
+                        + "a JDK Lock or Condition, and no corpus library ships that defect");
         unreached(DetectorType.CONCURRENT_CLOSE_RACE,
                 "agent-fed since #2180 through the woven ZipFile operations and close(), and since #2200 "
                         + "a Deflater's or Inflater's; a firing "

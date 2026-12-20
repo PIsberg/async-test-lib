@@ -183,6 +183,7 @@ class DetectorEffectivenessAndCorrectnessTest {
                         DetectorType.UNSTRUCTURED_COROUTINE_LEAK,
                         DetectorType.KOTLIN_FLOW_AND_CHANNEL_CONCURRENCY,
                         DetectorType.VIRTUAL_THREAD_NATIVE_CARRIER_HOLD,
+                        DetectorType.INTRINSIC_MONITOR_ON_SYNCHRONIZER,
                         DetectorType.CONCURRENT_CLOSE_RACE,
                         DetectorType.POOLED_OBJECT_USE_AFTER_RETURN),
                 LibraryReach.unreached().keySet());

@@ -52,6 +52,9 @@ public final class DetectorFeeds {
     private static final Set<DetectorType> AGENT_FED = EnumSet.of(
             DetectorType.ATOMICITY_VIOLATIONS,
             DetectorType.SHARED_COLLECTIONS,
+            // synchronized (lock), condition.wait() and the lock and condition calls (#2231): the monitor
+            // and the API of one synchronizer are both seen, so using both is seen too.
+            DetectorType.INTRINSIC_MONITOR_ON_SYNCHRONIZER,
             // The lock substitutions were reaching HeldLocks only, which answers "was this
             // access guarded". These three ask different questions of the same event stream and
             // were reachable by hand-written record calls alone, so attaching the agent and

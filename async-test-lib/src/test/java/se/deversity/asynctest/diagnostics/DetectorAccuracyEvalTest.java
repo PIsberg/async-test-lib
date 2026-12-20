@@ -5278,4 +5278,64 @@ class DetectorAccuracyEvalTest {
                         .noneMatch(v -> "nativeCarrierExhaustion".equals(v.attributes().get("issue"))),
                 "one call at a time held a carrier: " + detector.analyze());
     }
+
+    /**
+     * One thread holds the stock lock the way {@code outer} takes it while another tries
+     * {@code lock.tryLock()}. Returns whether the second got in, which is whether the two ways exclude
+     * each other.
+     */
+    private static boolean secondThreadGetsIn(IntrinsicMonitorOnSynchronizerDetector detector,
+            java.util.concurrent.locks.ReentrantLock lock, boolean throughTheMonitor) throws InterruptedException {
+        java.util.concurrent.atomic.AtomicBoolean gotIn = new java.util.concurrent.atomic.AtomicBoolean();
+        Thread other = new Thread(() -> {
+            if (lock.tryLock()) {
+                try {
+                    detector.recordApiUse(lock, "stock");
+                    gotIn.set(true);
+                } finally {
+                    lock.unlock();
+                }
+            }
+        });
+        if (throughTheMonitor) {
+            synchronized (lock) {
+                detector.recordMonitorEnter(lock, "stock");
+                other.start();
+                other.join();
+            }
+        } else {
+            lock.lock();
+            try {
+                detector.recordApiUse(lock, "stock");
+                other.start();
+                other.join();
+            } finally {
+                lock.unlock();
+            }
+        }
+        return gotIn.get();
+    }
+
+    @Test
+    @DisplayName("intrinsic monitor on a synchronizer: synchronized (lock) beside lock.tryLock() (true positive)")
+    void intrinsicMonitorFiresWhenALockIsAlsoAMonitor() throws InterruptedException {
+        IntrinsicMonitorOnSynchronizerDetector detector = new IntrinsicMonitorOnSynchronizerDetector();
+
+        assertTrue(secondThreadGetsIn(detector, new java.util.concurrent.locks.ReentrantLock(), true),
+                "premise: a thread took the lock while another was inside synchronized (lock)");
+        var report = detector.analyze();
+        assertTrue(report.structuredViolations.stream()
+                        .anyMatch(v -> "bypassedLock".equals(v.attributes().get("issue"))),
+                "both were inside at once: " + report);
+    }
+
+    @Test
+    @DisplayName("intrinsic monitor on a synchronizer: both sides through the lock stay silent (true negative)")
+    void intrinsicMonitorStaysSilentWhenBothSidesLock() throws InterruptedException {
+        IntrinsicMonitorOnSynchronizerDetector detector = new IntrinsicMonitorOnSynchronizerDetector();
+
+        assertFalse(secondThreadGetsIn(detector, new java.util.concurrent.locks.ReentrantLock(), false),
+                "premise: the lock excluded the second thread");
+        assertFalse(detector.analyze().hasIssues(), "the lock was used as a lock: " + detector.analyze());
+    }
 }

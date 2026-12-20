@@ -1926,6 +1926,22 @@ final class Corpus {
                             + "inside returnObject, which is the pool's write. The pair separates on "
                             + "which side of the return the read sits"),
 
+            new RecordingSubject("agent_monitor_onALockAlsoLocked", JDK,
+                    "java.util.concurrent.locks.ReentrantLock",
+                    DetectorType.INTRINSIC_MONITOR_ON_SYNCHRONIZER, Contract.THREAD_SAFE,
+                    RecordingSubject.Expectation.MUST_FIRE,
+                    "every worker counts once under synchronized (lock) and once under lock.lock() on one "
+                            + "shared ReentrantLock. Nothing is recorded: the woven monitor entry and "
+                            + "lock call name the same object (#2231)",
+                    IssueSeverity.HIGH),
+
+            new RecordingSubject("agent_monitor_onAnObjectBesideTheLock", JDK,
+                    "java.util.concurrent.locks.ReentrantLock",
+                    DetectorType.INTRINSIC_MONITOR_ON_SYNCHRONIZER, Contract.THREAD_SAFE,
+                    RecordingSubject.Expectation.MUST_STAY_SILENT,
+                    "the same two regions, the monitor a plain Object guarding its own counter. The pair "
+                            + "separates on what the monitor belongs to"),
+
             new RecordingSubject("agent_zipFile_readAfterAnotherWorkerClosedIt", JDK, "java.util.zip.ZipFile",
                     DetectorType.CONCURRENT_CLOSE_RACE, Contract.THREAD_SAFE,
                     RecordingSubject.Expectation.MUST_FIRE,
@@ -3681,6 +3697,22 @@ final class Corpus {
                     "the same acquisition recorded on a private Object with no cache behind it. "
                             + "Identical evidence apart from the identity of the lock, which is "
                             + "the whole of this detector's model"),
+
+            new RecordingSubject("recorded_monitor_onAReentrantLockAlsoLocked", JDK,
+                    "java.util.concurrent.locks.ReentrantLock",
+                    DetectorType.INTRINSIC_MONITOR_ON_SYNCHRONIZER, Contract.THREAD_SAFE,
+                    RecordingSubject.Expectation.MUST_FIRE,
+                    "every worker enters synchronized (lock) and then lock.lock() on one shared "
+                            + "ReentrantLock, so a thread inside one excludes no thread inside the other. "
+                            + "The lock is thread-safe; what is wrong is using it as a monitor",
+                    IssueSeverity.HIGH),
+
+            new RecordingSubject("recorded_monitor_onAnObjectBesideTheLock", JDK,
+                    "java.util.concurrent.locks.ReentrantLock",
+                    DetectorType.INTRINSIC_MONITOR_ON_SYNCHRONIZER, Contract.THREAD_SAFE,
+                    RecordingSubject.Expectation.MUST_STAY_SILENT,
+                    "the same two regions and the same two records, with a plain Object as the monitor. "
+                            + "The pair separates on what the monitor belongs to"),
 
             // --- AtomicNonAtomicUpdate: each operation is atomic and the pair is not, which is
             //     the same shape as the ConcurrentMap check-then-act row one type down.

@@ -4,7 +4,7 @@ paths: ["**/diagnostics/**"]
 
 ## Conventions for every detector in this package
 
-These hold for all 163 detectors and are therefore stated once here rather than restated as a
+These hold for all 164 detectors and are therefore stated once here rather than restated as a
 per-class `@AITestDriven` annotation — one annotation per detector cost one `<element>` line each
 in the always-loaded `<scoped_rules>` index of `CLAUDE.md`.
 
@@ -89,6 +89,9 @@ a performance budget) are annotated individually and appear below.
 
 ### se.deversity.asynctest.diagnostics.HighContentionAtomicDetector
 - **Test Location**: src/test/java/se/deversity/asynctest/diagnostics/HighContentionAtomicDetectorTest.java
+
+### se.deversity.asynctest.diagnostics.IntrinsicMonitorOnSynchronizerDetector
+- **Test Location**: src/test/java/se/deversity/asynctest/diagnostics/IntrinsicMonitorOnSynchronizerDetectorTest.java
 
 ### se.deversity.asynctest.diagnostics.JdbcConnectionSharedDetector
 - **Test Location**: src/test/java/se/deversity/asynctest/diagnostics/JdbcConnectionSharedDetectorTest.java
@@ -298,6 +301,10 @@ a performance budget) are annotated individually and appear below.
 ### se.deversity.asynctest.diagnostics.HighContentionAtomicDetector
 - **Strategy**: OTHER
 - **Note**: Per-instance state in ConcurrentHashMap with get-then-computeIfAbsent hot path; counters are LongAdder; thread-id/name sets are ConcurrentHashMap.newKeySet().
+
+### se.deversity.asynctest.diagnostics.IntrinsicMonitorOnSynchronizerDetector
+- **Strategy**: OTHER
+- **Note**: Per-synchronizer state in the weakly keyed ConcurrentHashMap of AbstractInstanceDetector; thread names and operations are concurrent sets that only grow, and the API flag is volatile and only ever set, so every read is of a fact that stays true.
 
 ### se.deversity.asynctest.diagnostics.JdbcConnectionSharedDetector
 - **Strategy**: OTHER

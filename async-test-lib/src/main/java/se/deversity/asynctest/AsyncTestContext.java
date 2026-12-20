@@ -172,6 +172,7 @@ import se.deversity.asynctest.diagnostics.CoroutineCancellationSwallowingDetecto
 import se.deversity.asynctest.diagnostics.UnstructuredCoroutineLeakDetector;
 import se.deversity.asynctest.diagnostics.KotlinFlowAndChannelConcurrencyDetector;
 import se.deversity.asynctest.diagnostics.VirtualThreadNativeCarrierHoldDetector;
+import se.deversity.asynctest.diagnostics.IntrinsicMonitorOnSynchronizerDetector;
 import se.deversity.vibetags.annotations.AIAudit;
 import se.deversity.vibetags.annotations.AICallersOnly;
 import se.deversity.vibetags.annotations.AICore;
@@ -519,6 +520,7 @@ public final class AsyncTestContext {
     final @Nullable UnstructuredCoroutineLeakDetector unstructuredCoroutineLeakDetector;
     final @Nullable KotlinFlowAndChannelConcurrencyDetector kotlinFlowAndChannelConcurrencyDetector;
     final @Nullable VirtualThreadNativeCarrierHoldDetector virtualThreadNativeCarrierHoldDetector;
+    final @Nullable IntrinsicMonitorOnSynchronizerDetector intrinsicMonitorOnSynchronizerDetector;
 
     // ---- Agent-telemetry bridge target (1.7.0+) ----
     // Exposed via atomicityValidator() so se.deversity.asynctest.telemetry.TelemetryBridge
@@ -698,6 +700,7 @@ public final class AsyncTestContext {
         unstructuredCoroutineLeakDetector = registry.unstructuredCoroutineLeakDetector;
         kotlinFlowAndChannelConcurrencyDetector = registry.kotlinFlowAndChannelConcurrencyDetector;
         virtualThreadNativeCarrierHoldDetector = registry.virtualThreadNativeCarrierHoldDetector;
+        intrinsicMonitorOnSynchronizerDetector = registry.intrinsicMonitorOnSynchronizerDetector;
         // Agent-telemetry bridge target
         atomicityValidator                     = registry.atomicityValidator;
 
@@ -4416,6 +4419,30 @@ public final class AsyncTestContext {
      */
     public static VirtualThreadNativeCarrierHoldDetector virtualThreadNativeCarrierHoldDetector() {
         return require(DetectorType.VIRTUAL_THREAD_NATIVE_CARRIER_HOLD, c -> c.virtualThreadNativeCarrierHoldDetector);
+    }
+
+    /**
+     * Returns the {@link IntrinsicMonitorOnSynchronizerDetector} for the current test.
+     *
+     * @throws IllegalStateException if not inside {@code @AsyncTest} or {@link DetectorType#INTRINSIC_MONITOR_ON_SYNCHRONIZER} is not enabled
+     * @since 1.17.0
+     *
+     * @return the {@link IntrinsicMonitorOnSynchronizerDetector} for the active {@code @AsyncTest} context
+     */
+    public static IntrinsicMonitorOnSynchronizerDetector intrinsicMonitorOnSynchronizerDetector() {
+        return require(DetectorType.INTRINSIC_MONITOR_ON_SYNCHRONIZER, c -> c.intrinsicMonitorOnSynchronizerDetector);
+    }
+
+    /**
+     * {@return the {@link IntrinsicMonitorOnSynchronizerDetector} of the run the calling thread works for, or {@code null}}
+     *
+     * <p>Same null-returning contract as {@link #currentSharedCollectionDetector()}, for woven calls
+     * that do not know a test is in progress; it follows a handed task and a started thread
+     * ({@link #agentContext}) (#2231).
+     */
+    static @Nullable IntrinsicMonitorOnSynchronizerDetector currentIntrinsicMonitorOnSynchronizerDetector() {
+        AsyncTestContext context = agentContext();
+        return context == null ? null : context.intrinsicMonitorOnSynchronizerDetector;
     }
 
     // ---- Phase 1 / Phase 3 detector accessors ----

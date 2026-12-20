@@ -2750,6 +2750,40 @@ class CorpusRecordingLaneTest {
         }
     }
 
+    // --- IntrinsicMonitorOnSynchronizer (#2231) -------------------------------------------------
+
+    private static final java.util.concurrent.locks.ReentrantLock MONITORED_LOCK =
+            new java.util.concurrent.locks.ReentrantLock();
+    private static final java.util.concurrent.locks.ReentrantLock LOCK_BESIDE_A_MONITOR =
+            new java.util.concurrent.locks.ReentrantLock();
+    private static final Object MONITOR_BESIDE_A_LOCK = new Object();
+
+    private static void monitorThenLock(Object monitor, java.util.concurrent.locks.ReentrantLock lock) {
+        CorpusRecorder.countBodyExecution();
+        var detector = AsyncTestContext.intrinsicMonitorOnSynchronizerDetector();
+        synchronized (monitor) {
+            detector.recordMonitorEnter(monitor, "corpus-monitor");
+        }
+        lock.lock();
+        try {
+            detector.recordApiUse(lock, "corpus-lock");
+        } finally {
+            lock.unlock();
+        }
+    }
+
+    /** One ReentrantLock, entered through its monitor and through its own API. */
+    @AsyncTest(threads = THREADS, invocations = INVOCATIONS, timeoutMs = 20_000, detectAll = true)
+    void recorded_monitor_onAReentrantLockAlsoLocked() {
+        monitorThenLock(MONITORED_LOCK, MONITORED_LOCK);
+    }
+
+    /** The same two regions with a plain object as the monitor. */
+    @AsyncTest(threads = THREADS, invocations = INVOCATIONS, timeoutMs = 20_000, detectAll = true)
+    void recorded_monitor_onAnObjectBesideTheLock() {
+        monitorThenLock(MONITOR_BESIDE_A_LOCK, LOCK_BESIDE_A_MONITOR);
+    }
+
     // --- AtomicNonAtomicUpdate ----------------------------------------------------------------
 
     /**

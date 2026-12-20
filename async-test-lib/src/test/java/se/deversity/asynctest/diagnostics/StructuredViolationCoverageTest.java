@@ -381,6 +381,11 @@ class StructuredViolationCoverageTest {
                 d.recordRead(task, "tenantId", null);
                 return d.analyze();
             }),
+            new Path("IntrinsicMonitorOnSynchronizerDetector", "synchronized on a ReentrantLock", () -> {
+                var d = new IntrinsicMonitorOnSynchronizerDetector();
+                d.recordObservedMonitorEnter(new java.util.concurrent.locks.ReentrantLock());
+                return d.analyze();
+            }),
             new Path("VirtualThreadNativeCarrierHoldDetector", "a virtual thread held in a native call 12 ms", () -> {
                 var d = new VirtualThreadNativeCarrierHoldDetector();
                 Thread vt = Thread.ofVirtual().start(() -> {

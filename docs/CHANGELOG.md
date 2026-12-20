@@ -9,6 +9,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **`INTRINSIC_MONITOR_ON_SYNCHRONIZER`: a lock or condition used through its monitor** (#2231).
+  `synchronized (lock)` on a `ReentrantLock` excludes nobody who called `lock.lock()`, and
+  `condition.notifyAll()` without its monitor throws. `IntrinsicMonitorOnSynchronizerDetector` reports
+  `bypassedLock` (HIGH) for one lock or condition used both ways in a run, `unheldMonitorCall` (HIGH)
+  for a `wait` or `notify` made without the monitor, and `monitorOnSynchronizer` (MEDIUM) for the
+  monitor alone. Your own lock classes and the atomics are left out, since a monitor on either is
+  often correct. With the agent nothing needs recording. FACT on `OBSERVED`. Catalog entry 164.
 - **`@AsyncTest(runSeed = N)` repeats a whole run, not only one round** (#2108, #2106). The seed a
   failing run prints is the failing round's, and `replaySeed` puts every round on it, so a failure
   that needs what earlier rounds left behind could not be brought back, and a check made after the run

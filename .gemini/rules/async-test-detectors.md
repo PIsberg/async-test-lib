@@ -66,6 +66,9 @@
 ### se.deversity.asynctest.diagnostics.HighContentionAtomicDetector
 - **Test Location**: src/test/java/se/deversity/asynctest/diagnostics/HighContentionAtomicDetectorTest.java
 
+### se.deversity.asynctest.diagnostics.IntrinsicMonitorOnSynchronizerDetector
+- **Test Location**: src/test/java/se/deversity/asynctest/diagnostics/IntrinsicMonitorOnSynchronizerDetectorTest.java
+
 ### se.deversity.asynctest.diagnostics.JdbcConnectionSharedDetector
 - **Test Location**: src/test/java/se/deversity/asynctest/diagnostics/JdbcConnectionSharedDetectorTest.java
 
@@ -274,6 +277,10 @@
 ### se.deversity.asynctest.diagnostics.HighContentionAtomicDetector
 - **Strategy**: OTHER
 - **Note**: Per-instance state in ConcurrentHashMap with get-then-computeIfAbsent hot path; counters are LongAdder; thread-id/name sets are ConcurrentHashMap.newKeySet().
+
+### se.deversity.asynctest.diagnostics.IntrinsicMonitorOnSynchronizerDetector
+- **Strategy**: OTHER
+- **Note**: Per-synchronizer state in the weakly keyed ConcurrentHashMap of AbstractInstanceDetector; thread names and operations are concurrent sets that only grow, and the API flag is volatile and only ever set, so every read is of a fact that stays true.
 
 ### se.deversity.asynctest.diagnostics.JdbcConnectionSharedDetector
 - **Strategy**: OTHER

@@ -2574,6 +2574,41 @@ class CorpusAgentPairLaneTest {
         zip.close();
     }
 
+    // --- A lock used through its monitor (#2231) ------------------------------------------------
+
+    private static final ReentrantLock MONITORED_LOCK = new ReentrantLock();
+    private static final ReentrantLock LOCK_BESIDE_A_MONITOR = new ReentrantLock();
+    private static final Object MONITOR_BESIDE_A_LOCK = new Object();
+    private static final AtomicInteger MONITOR_PAIR_COUNT = new AtomicInteger();
+
+    /** synchronized (lock) and lock.lock() on one ReentrantLock: the two exclude nobody. */
+    @AsyncTest(threads = THREADS, invocations = INVOCATIONS, timeoutMs = 20_000, detectAll = true)
+    void agent_monitor_onALockAlsoLocked() {
+        synchronized (MONITORED_LOCK) {
+            MONITOR_PAIR_COUNT.incrementAndGet();
+        }
+        MONITORED_LOCK.lock();
+        try {
+            MONITOR_PAIR_COUNT.incrementAndGet();
+        } finally {
+            MONITORED_LOCK.unlock();
+        }
+    }
+
+    /** The same two regions, with a plain object as the monitor. */
+    @AsyncTest(threads = THREADS, invocations = INVOCATIONS, timeoutMs = 20_000, detectAll = true)
+    void agent_monitor_onAnObjectBesideTheLock() {
+        synchronized (MONITOR_BESIDE_A_LOCK) {
+            MONITOR_PAIR_COUNT.incrementAndGet();
+        }
+        LOCK_BESIDE_A_MONITOR.lock();
+        try {
+            MONITOR_PAIR_COUNT.incrementAndGet();
+        } finally {
+            LOCK_BESIDE_A_MONITOR.unlock();
+        }
+    }
+
     // --- commons-pool2 use after return (#2183) -------------------------------------------------
 
     /** A pooled connection whose state is a plain field, read and written by woven field instructions. */

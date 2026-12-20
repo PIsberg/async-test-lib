@@ -406,5 +406,7 @@ public enum DetectorType {
     /** Overlapping emit on one kotlinx FlowCollector, or coroutines left in send or receive on an open Channel (#2172). */
     KOTLIN_FLOW_AND_CHANNEL_CONCURRENCY,
     /** Virtual threads holding their carrier inside blocking native calls (#2168). */
-    VIRTUAL_THREAD_NATIVE_CARRIER_HOLD
+    VIRTUAL_THREAD_NATIVE_CARRIER_HOLD,
+    /** synchronized, wait or notify on a JDK Lock, Condition or other synchronizer instead of its own API (#2231). */
+    INTRINSIC_MONITOR_ON_SYNCHRONIZER
 }
