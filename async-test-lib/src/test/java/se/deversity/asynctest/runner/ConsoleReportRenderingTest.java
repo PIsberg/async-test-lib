@@ -11,6 +11,7 @@ import se.deversity.asynctest.AsyncTestListener;
 import se.deversity.asynctest.AsyncTestListenerRegistry;
 import se.deversity.asynctest.DetectorType;
 import se.deversity.asynctest.E2E;
+import se.deversity.asynctest.telemetry.TelemetryRegistry;
 
 import java.io.ByteArrayOutputStream;
 import java.io.PrintStream;
@@ -101,6 +102,25 @@ class ConsoleReportRenderingTest {
     }
 
     @Test
+    @DisplayName("#2047: the first report printed in full is followed by the agent's arguments, once")
+    void theAgentArgumentsFollowTheFirstFullReport() {
+        RunReporter.AGENT_ARGUMENTS_ANNOUNCED.set(false);
+        TelemetryRegistry.agentAttachedWith("fields=true,includes=com.acme");
+
+        String folded = run(PromptOnlyDummy.class, new ConcurrentHashMap<>());
+        String passing = run(VerdictDummy.class, new ConcurrentHashMap<>());
+        String again = run(VerdictDummy.class, new ConcurrentHashMap<>());
+        RunReporter.AGENT_ARGUMENTS_ANNOUNCED.set(false);
+        RepeatedThenFailingDummy.BODIES.set(0);
+        String failing = run(RepeatedThenFailingDummy.class, new ConcurrentHashMap<>(), 1);
+
+        assertFalse(folded.contains("=fields=true,includes=com.acme"), "a folded line is no report: " + folded);
+        assertTrue(passing.contains("=fields=true,includes=com.acme"), passing);
+        assertFalse(again.contains("=fields=true,includes=com.acme"), "once per JVM: " + again);
+        assertTrue(failing.contains("=fields=true,includes=com.acme"), "a failing run reports too: " + failing);
+    }
+
+    @Test
     @DisplayName("-Dasync-test.report.full=true prints prompt-grade blocks in full again")
     void propertyRestoresFullPrinting() {
         System.setProperty(RunReporter.FULL_REPORT_PROPERTY, "true");
@@ -119,6 +139,7 @@ class ConsoleReportRenderingTest {
     @Test
     @DisplayName("#1722: so does a run that fails")
     void aFailingRunShowsRepeatedLinesOnce() {
+        RepeatedThenFailingDummy.BODIES.set(0);
         Map<String, String> heard = new ConcurrentHashMap<>();
         assertRepeatedLinesAreShownOnce(run(RepeatedThenFailingDummy.class, heard, 1), heard);
     }

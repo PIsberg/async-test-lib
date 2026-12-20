@@ -594,6 +594,7 @@ public final class AsyncTestAgent {
                     + " findings keep saying that the agent did not see java.util.concurrent locks.");
         }
         TelemetryRegistry.agentInstalled(weaveFields, options.collections());
+        TelemetryRegistry.agentAttachedWith(agentArgs);
         if (!includes.isEmpty()) {
             TelemetryRegistry.includesWoven(includes, prefix -> includeCounts.get(includes.indexOf(prefix)));
         }

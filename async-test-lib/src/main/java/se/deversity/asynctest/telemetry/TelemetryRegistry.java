@@ -8911,6 +8911,31 @@ public final class TelemetryRegistry {
         return off == null ? Set.of() : off;
     }
 
+    /** The arguments the agent was attached with, or {@code null} when none said so (#2047). */
+    private static volatile @Nullable String agentArguments;
+
+    /**
+     * Called by the agent once, after it installed its transformer, with the arguments it was attached
+     * with (#2047), so that a report can say what to pass to see it again.
+     *
+     * @param arguments what followed the {@code =} of {@code -javaagent:}, or what a runtime attach
+     *                  passed; {@code null} when there was nothing
+     * @since 1.17.0
+     */
+    public static void agentAttachedWith(@Nullable String arguments) {
+        agentArguments = arguments == null ? "" : arguments;
+    }
+
+    /**
+     * {@return the arguments the agent was attached with}, the empty string when it was given none, and
+     * {@code null} when no agent is attached
+     *
+     * @since 1.17.0
+     */
+    public static @Nullable String agentArguments() {
+        return agentArguments;
+    }
+
     /** The agent's {@code includes=} prefixes, empty when it was given none (#2044). */
     private static volatile List<String> includePrefixes = List.of();
 

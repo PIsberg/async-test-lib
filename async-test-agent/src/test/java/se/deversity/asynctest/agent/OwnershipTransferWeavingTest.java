@@ -19,6 +19,7 @@ import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.CyclicBarrier;
 import java.util.concurrent.TimeUnit;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assumptions.assumeTrue;
@@ -107,6 +108,12 @@ class OwnershipTransferWeavingTest {
         assertTrue(TelemetryRegistry.agentOptionsNotSet().isEmpty(),
                 "fields=true and collections=true analyse everything a clean-run hint would name: "
                         + TelemetryRegistry.agentOptionsNotSet());
+    }
+
+    @Test
+    @DisplayName("the library knows the arguments the agent was attached with (#2047)")
+    void theArgumentsReachTheLibrary() {
+        assertEquals("includes=com.example.agentfixture,fields=true,collections=true", TelemetryRegistry.agentArguments());
     }
 
     @Test

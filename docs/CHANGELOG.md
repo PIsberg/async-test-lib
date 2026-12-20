@@ -9,6 +9,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **A report says which agent options it was made with** (#2047). The options decide what can be reported,
+  and a report in a CI log did not name them. The first reports printed in full are now followed by one
+  line, once per JVM, with the `-javaagent` arguments to rerun with.
 - **`INTRINSIC_MONITOR_ON_SYNCHRONIZER`: a lock or condition used through its monitor** (#2231).
   `synchronized (lock)` on a `ReentrantLock` excludes nobody who called `lock.lock()`, and
   `condition.notifyAll()` without its monitor throws. `IntrinsicMonitorOnSynchronizerDetector` reports
