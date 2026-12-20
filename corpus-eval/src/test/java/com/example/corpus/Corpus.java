@@ -1926,6 +1926,95 @@ final class Corpus {
                             + "inside returnObject, which is the pool's write. The pair separates on "
                             + "which side of the return the read sits"),
 
+            new RecordingSubject("agent_monitor_onALockAlsoLocked", JDK,
+                    "java.util.concurrent.locks.ReentrantLock",
+                    DetectorType.INTRINSIC_MONITOR_ON_SYNCHRONIZER, Contract.THREAD_SAFE,
+                    RecordingSubject.Expectation.MUST_FIRE,
+                    "every worker counts once under synchronized (lock) and once under lock.lock() on one "
+                            + "shared ReentrantLock. Nothing is recorded: the woven monitor entry and "
+                            + "lock call name the same object (#2231)",
+                    IssueSeverity.HIGH),
+
+            new RecordingSubject("agent_monitor_onAnObjectBesideTheLock", JDK,
+                    "java.util.concurrent.locks.ReentrantLock",
+                    DetectorType.INTRINSIC_MONITOR_ON_SYNCHRONIZER, Contract.THREAD_SAFE,
+                    RecordingSubject.Expectation.MUST_STAY_SILENT,
+                    "the same two regions, the monitor a plain Object guarding its own counter. The pair "
+                            + "separates on what the monitor belongs to"),
+
+            new RecordingSubject("agent_submit_aFullPoolDiscards", JDK,
+                    "java.util.concurrent.ThreadPoolExecutor",
+                    DetectorType.DISCARDED_TASK_FUTURE, Contract.THREAD_SAFE,
+                    RecordingSubject.Expectation.MUST_FIRE,
+                    "each worker fills a pool of one thread and one queue slot, submits a third task and "
+                            + "waits for its future, which DiscardPolicy left incomplete for good. Nothing is "
+                            + "recorded: the woven submit and get are the feed (#2232)",
+                    IssueSeverity.HIGH),
+
+            new RecordingSubject("agent_submit_aPoolWithRoomQueues", JDK,
+                    "java.util.concurrent.ThreadPoolExecutor",
+                    DetectorType.DISCARDED_TASK_FUTURE, Contract.THREAD_SAFE,
+                    RecordingSubject.Expectation.MUST_STAY_SILENT,
+                    "the same policy, submissions and timed-out wait, with a second queue slot: the third "
+                            + "task runs once the first is done. The pair separates on the drop alone"),
+
+            new RecordingSubject("agent_serviceLoader_sharedByEveryThread", JDK,
+                    "java.util.ServiceLoader",
+                    DetectorType.SHARED_SERVICE_LOADER, Contract.NOT_THREAD_SAFE,
+                    RecordingSubject.Expectation.MUST_FIRE,
+                    "every thread asks one ServiceLoader for its first provider. Nothing is recorded: the "
+                            + "woven findFirst is the feed (#2235)",
+                    IssueSeverity.HIGH),
+
+            new RecordingSubject("agent_serviceLoader_onePerThread", JDK,
+                    "java.util.ServiceLoader",
+                    DetectorType.SHARED_SERVICE_LOADER, Contract.NOT_THREAD_SAFE,
+                    RecordingSubject.Expectation.MUST_STAY_SILENT,
+                    "the same call on a loader each body makes"),
+
+            new RecordingSubject("agent_pool_unboundedQueueKeepsItAtCoreSize", JDK,
+                    "java.util.concurrent.ThreadPoolExecutor",
+                    DetectorType.UNREACHABLE_MAX_POOL_SIZE, Contract.THREAD_SAFE,
+                    RecordingSubject.Expectation.MUST_FIRE,
+                    "each worker gives a pool of 1 to 4 threads three tasks that hold their threads, and "
+                            + "the pool's unbounded queue keeps it at one. Nothing is recorded: the woven "
+                            + "execute is the feed (#2234)",
+                    IssueSeverity.MEDIUM),
+
+            new RecordingSubject("agent_pool_boundedQueueLetsItGrow", JDK,
+                    "java.util.concurrent.ThreadPoolExecutor",
+                    DetectorType.UNREACHABLE_MAX_POOL_SIZE, Contract.THREAD_SAFE,
+                    RecordingSubject.Expectation.MUST_STAY_SILENT,
+                    "the same pool and tasks on a queue with room for one task"),
+
+            new RecordingSubject("agent_cleaner_actionSleepsOnItsThread", JDK,
+                    "java.lang.ref.Cleaner",
+                    DetectorType.BLOCKING_CLEANER_ACTION, Contract.THREAD_SAFE,
+                    RecordingSubject.Expectation.MUST_FIRE,
+                    "an action that sleeps, run by the Cleaner after its object was collected. Nothing "
+                            + "is recorded: the woven register and sleep are the feed (#2233)",
+                    IssueSeverity.MEDIUM),
+
+            new RecordingSubject("agent_cleaner_actionSleepsOnTheCaller", JDK,
+                    "java.lang.ref.Cleaner",
+                    DetectorType.BLOCKING_CLEANER_ACTION, Contract.THREAD_SAFE,
+                    RecordingSubject.Expectation.MUST_STAY_SILENT,
+                    "the same action, run by the caller through clean()"),
+
+            new RecordingSubject("agent_files_bothThreadsWriteTheMissingFile", JDK,
+                    "java.nio.file.Files",
+                    DetectorType.FILE_CHECK_THEN_ACT, Contract.THREAD_SAFE,
+                    RecordingSubject.Expectation.MUST_FIRE,
+                    "two threads find no file, wait for each other, and both write it in place. Nothing "
+                            + "is recorded: the woven Files.exists and Files.write are the feed (#2034)",
+                    IssueSeverity.MEDIUM),
+
+            new RecordingSubject("agent_files_oneLockOverCheckAndWrite", JDK,
+                    "java.nio.file.Files",
+                    DetectorType.FILE_CHECK_THEN_ACT, Contract.THREAD_SAFE,
+                    RecordingSubject.Expectation.MUST_STAY_SILENT,
+                    "the same check and write under one lock: the second thread finds the file"),
+
             new RecordingSubject("agent_zipFile_readAfterAnotherWorkerClosedIt", JDK, "java.util.zip.ZipFile",
                     DetectorType.CONCURRENT_CLOSE_RACE, Contract.THREAD_SAFE,
                     RecordingSubject.Expectation.MUST_FIRE,
@@ -3681,6 +3770,100 @@ final class Corpus {
                     "the same acquisition recorded on a private Object with no cache behind it. "
                             + "Identical evidence apart from the identity of the lock, which is "
                             + "the whole of this detector's model"),
+
+            new RecordingSubject("recorded_monitor_onAReentrantLockAlsoLocked", JDK,
+                    "java.util.concurrent.locks.ReentrantLock",
+                    DetectorType.INTRINSIC_MONITOR_ON_SYNCHRONIZER, Contract.THREAD_SAFE,
+                    RecordingSubject.Expectation.MUST_FIRE,
+                    "every worker enters synchronized (lock) and then lock.lock() on one shared "
+                            + "ReentrantLock, so a thread inside one excludes no thread inside the other. "
+                            + "The lock is thread-safe; what is wrong is using it as a monitor",
+                    IssueSeverity.HIGH),
+
+            new RecordingSubject("recorded_monitor_onAnObjectBesideTheLock", JDK,
+                    "java.util.concurrent.locks.ReentrantLock",
+                    DetectorType.INTRINSIC_MONITOR_ON_SYNCHRONIZER, Contract.THREAD_SAFE,
+                    RecordingSubject.Expectation.MUST_STAY_SILENT,
+                    "the same two regions and the same two records, with a plain Object as the monitor. "
+                            + "The pair separates on what the monitor belongs to"),
+
+            new RecordingSubject("recorded_submit_aFullPoolDiscards", JDK,
+                    "java.util.concurrent.ThreadPoolExecutor",
+                    DetectorType.DISCARDED_TASK_FUTURE, Contract.THREAD_SAFE,
+                    RecordingSubject.Expectation.MUST_FIRE,
+                    "each worker fills a pool of one thread and one queue slot, submits a third task and "
+                            + "waits for it. DiscardPolicy returns as if nothing had happened, so the future "
+                            + "is incomplete after the pool has terminated",
+                    IssueSeverity.HIGH),
+
+            new RecordingSubject("recorded_submit_aFullPoolRunsOnTheCaller", JDK,
+                    "java.util.concurrent.ThreadPoolExecutor",
+                    DetectorType.DISCARDED_TASK_FUTURE, Contract.THREAD_SAFE,
+                    RecordingSubject.Expectation.MUST_STAY_SILENT,
+                    "the same pool, submissions, records and wait, with CallerRunsPolicy: the submitting "
+                            + "thread runs the third task. The pair separates on the rejection handler"),
+
+            new RecordingSubject("recorded_serviceLoader_sharedByEveryThread", JDK,
+                    "java.util.ServiceLoader",
+                    DetectorType.SHARED_SERVICE_LOADER, Contract.NOT_THREAD_SAFE,
+                    RecordingSubject.Expectation.MUST_FIRE,
+                    "every thread asks one ServiceLoader for its first provider. The loader finds and "
+                            + "keeps providers in plain fields while it is asked, and its javadoc says "
+                            + "instances are not safe for use by multiple threads",
+                    IssueSeverity.HIGH),
+
+            new RecordingSubject("recorded_serviceLoader_onePerThread", JDK,
+                    "java.util.ServiceLoader",
+                    DetectorType.SHARED_SERVICE_LOADER, Contract.NOT_THREAD_SAFE,
+                    RecordingSubject.Expectation.MUST_STAY_SILENT,
+                    "the same call and the same record, on a loader each body makes. The pair separates "
+                            + "on whose loader it is"),
+
+            new RecordingSubject("recorded_pool_unboundedQueueKeepsItAtCoreSize", JDK,
+                    "java.util.concurrent.ThreadPoolExecutor",
+                    DetectorType.UNREACHABLE_MAX_POOL_SIZE, Contract.THREAD_SAFE,
+                    RecordingSubject.Expectation.MUST_FIRE,
+                    "each worker gives a pool of 1 to 4 threads three tasks that hold their threads. Its "
+                            + "LinkedBlockingQueue has no bound and refuses nothing, so two tasks wait and "
+                            + "the pool stays at one thread",
+                    IssueSeverity.MEDIUM),
+
+            new RecordingSubject("recorded_pool_boundedQueueLetsItGrow", JDK,
+                    "java.util.concurrent.ThreadPoolExecutor",
+                    DetectorType.UNREACHABLE_MAX_POOL_SIZE, Contract.THREAD_SAFE,
+                    RecordingSubject.Expectation.MUST_STAY_SILENT,
+                    "the same pool, tasks and records on a queue with room for one task. The pair "
+                            + "separates on the queue's bound"),
+
+            new RecordingSubject("recorded_cleaner_actionSleepsOnItsThread", JDK,
+                    "java.lang.ref.Cleaner",
+                    DetectorType.BLOCKING_CLEANER_ACTION, Contract.THREAD_SAFE,
+                    RecordingSubject.Expectation.MUST_FIRE,
+                    "an action that sleeps, run by the Cleaner after its object was collected. Every "
+                            + "other action of that Cleaner waits for the sleep",
+                    IssueSeverity.MEDIUM),
+
+            new RecordingSubject("recorded_cleaner_actionSleepsOnTheCaller", JDK,
+                    "java.lang.ref.Cleaner",
+                    DetectorType.BLOCKING_CLEANER_ACTION, Contract.THREAD_SAFE,
+                    RecordingSubject.Expectation.MUST_STAY_SILENT,
+                    "the same action and the same record, run by the caller through clean(). The pair "
+                            + "separates on whose thread runs the action"),
+
+            new RecordingSubject("recorded_files_bothThreadsWriteTheMissingFile", JDK,
+                    "java.nio.file.Files",
+                    DetectorType.FILE_CHECK_THEN_ACT, Contract.THREAD_SAFE,
+                    RecordingSubject.Expectation.MUST_FIRE,
+                    "two threads find no file, wait for each other, and both write it in place. The "
+                            + "second write rests on a check the first made stale",
+                    IssueSeverity.MEDIUM),
+
+            new RecordingSubject("recorded_files_oneLockOverCheckAndWrite", JDK,
+                    "java.nio.file.Files",
+                    DetectorType.FILE_CHECK_THEN_ACT, Contract.THREAD_SAFE,
+                    RecordingSubject.Expectation.MUST_STAY_SILENT,
+                    "the same check, write and records under one lock. The second thread finds the file, "
+                            + "so the pair separates on whether the check still held"),
 
             // --- AtomicNonAtomicUpdate: each operation is atomic and the pair is not, which is
             //     the same shape as the ConcurrentMap check-then-act row one type down.

@@ -744,6 +744,12 @@ final class CollectionAccessWeaver {
             Entry.call(java.util.Iterator.class, "hasNext", "iteratorHasNext"),
             Entry.call(java.util.Iterator.class, "next", "iteratorNext"),
             Entry.call(java.util.Iterator.class, "remove", "iteratorRemove"),
+            // A ServiceLoader finds and keeps its providers in plain fields while it is used, and is
+            // final, so no subclass a call site could be holding is thread-safe (#2235).
+            Entry.call(java.util.ServiceLoader.class, "iterator", "serviceLoaderIterator"),
+            Entry.call(java.util.ServiceLoader.class, "stream", "serviceLoaderStream"),
+            Entry.call(java.util.ServiceLoader.class, "findFirst", "serviceLoaderFindFirst"),
+            Entry.call(java.util.ServiceLoader.class, "reload", "serviceLoaderReload"),
             Entry.call(java.util.StringTokenizer.class, "hasMoreTokens", "tokenizerHasMoreTokens"),
             Entry.call(java.util.StringTokenizer.class, "nextToken", "tokenizerNextToken"),
             Entry.call(java.util.StringTokenizer.class, "nextToken", "tokenizerNextToken", String.class),
@@ -1183,6 +1189,8 @@ final class CollectionAccessWeaver {
                     .whenResultDiscarded("asyncResultDiscarded"),
             Entry.staticCall(CompletableFuture.class, "runAsync", "runAsync", Runnable.class,
                     Executor.class).whenResultDiscarded("asyncResultDiscarded"),
+            // The action of a Cleaner, marked while it runs (#2233).
+            Entry.call(java.lang.ref.Cleaner.class, "register", "cleanerRegister", Object.class, Runnable.class),
             // execute wraps its task only on the JDK executors that never hand it back; the
             // hook decides by the executor's exact class (#741, #834).
             Entry.call(Executor.class, "execute", "execute", Runnable.class),
@@ -1692,6 +1700,26 @@ final class CollectionAccessWeaver {
                     java.nio.file.Path.class, CharSequence.class, java.nio.file.OpenOption[].class),
             Entry.staticCall(java.nio.file.Files.class, "writeString", "filesWriteString",
                     java.nio.file.Path.class, CharSequence.class, Charset.class, java.nio.file.OpenOption[].class),
+            // With the reads and writes above, the check, copy and move that make a check-then-act on a path (#2034).
+            Entry.staticCall(java.nio.file.Files.class, "exists", "filesExists",
+                    java.nio.file.Path.class, java.nio.file.LinkOption[].class),
+            Entry.staticCall(java.nio.file.Files.class, "notExists", "filesNotExists",
+                    java.nio.file.Path.class, java.nio.file.LinkOption[].class),
+            Entry.call(java.io.File.class, "exists", "fileExists"),
+            Entry.staticCall(java.nio.file.Files.class, "copy", "filesCopy",
+                    java.io.InputStream.class, java.nio.file.Path.class, java.nio.file.CopyOption[].class),
+            Entry.staticCall(java.nio.file.Files.class, "copy", "filesCopy",
+                    java.nio.file.Path.class, java.nio.file.Path.class, java.nio.file.CopyOption[].class),
+            Entry.staticCall(java.nio.file.Files.class, "copy", "filesCopy",
+                    java.nio.file.Path.class, java.io.OutputStream.class),
+            Entry.staticCall(java.nio.file.Files.class, "move", "filesMove",
+                    java.nio.file.Path.class, java.nio.file.Path.class, java.nio.file.CopyOption[].class),
+            Entry.staticCall(java.nio.file.Files.class, "newOutputStream", "filesNewOutputStream",
+                    java.nio.file.Path.class, java.nio.file.OpenOption[].class),
+            Entry.staticCall(java.nio.file.Files.class, "newBufferedWriter", "filesNewBufferedWriter",
+                    java.nio.file.Path.class, java.nio.file.OpenOption[].class),
+            Entry.staticCall(java.nio.file.Files.class, "newBufferedWriter", "filesNewBufferedWriter",
+                    java.nio.file.Path.class, Charset.class, java.nio.file.OpenOption[].class),
             Entry.staticCall(java.net.InetAddress.class, "getByName", "inetGetByName", String.class),
             Entry.staticCall(java.net.InetAddress.class, "getAllByName", "inetGetAllByName", String.class),
             Entry.staticCall(java.net.InetAddress.class, "getLocalHost", "inetGetLocalHost"),

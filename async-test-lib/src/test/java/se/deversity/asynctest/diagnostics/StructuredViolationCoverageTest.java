@@ -381,6 +381,103 @@ class StructuredViolationCoverageTest {
                 d.recordRead(task, "tenantId", null);
                 return d.analyze();
             }),
+            new Path("IntrinsicMonitorOnSynchronizerDetector", "synchronized on a ReentrantLock", () -> {
+                var d = new IntrinsicMonitorOnSynchronizerDetector();
+                d.recordObservedMonitorEnter(new java.util.concurrent.locks.ReentrantLock());
+                return d.analyze();
+            }),
+            new Path("DiscardedTaskFutureDetector", "a full pool with DiscardPolicy", () -> {
+                var d = new DiscardedTaskFutureDetector();
+                var gate = new java.util.concurrent.CountDownLatch(1);
+                var pool = new java.util.concurrent.ThreadPoolExecutor(1, 1, 1,
+                        java.util.concurrent.TimeUnit.SECONDS, new java.util.concurrent.SynchronousQueue<>(),
+                        new java.util.concurrent.ThreadPoolExecutor.DiscardPolicy());
+                try {
+                    pool.execute(() -> {
+                        try {
+                            gate.await();
+                        } catch (InterruptedException e) {
+                            Thread.currentThread().interrupt();
+                        }
+                    });
+                    d.recordSubmitted(pool, pool.submit(() -> "dropped"), "loader");
+                    gate.countDown();
+                    return d.analyze();
+                } finally {
+                    pool.shutdownNow();
+                }
+            }),
+            new Path("SharedServiceLoaderDetector", "one loader, two threads", () -> {
+                var d = new SharedServiceLoaderDetector();
+                var loader = java.util.ServiceLoader.load(java.nio.file.spi.FileSystemProvider.class);
+                d.recordAccess(loader, "providers", "iterator");
+                Thread other = new Thread(() -> d.recordAccess(loader, "providers", "iterator"));
+                other.start();
+                try {
+                    other.join();
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                }
+                return d.analyze();
+            }),
+            new Path("BlockingCleanerActionDetector", "an action that blocks its Cleaner's thread", () -> {
+                var d = new BlockingCleanerActionDetector();
+                var ran = new java.util.concurrent.CountDownLatch(1);
+                java.lang.ref.Cleaner.create().register(new Object(), () -> {
+                    d.recordBlockingCall("Thread.sleep");
+                    ran.countDown();
+                });
+                try {
+                    for (int i = 0; i < 500 && ran.getCount() > 0; i++) {
+                        System.gc();
+                        ran.await(20, java.util.concurrent.TimeUnit.MILLISECONDS);
+                    }
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                }
+                return d.analyze();
+            }),
+            new Path("FileCheckThenActDetector", "a write after another thread's", () -> {
+                var d = new FileCheckThenActDetector();
+                var model = java.nio.file.Path.of("model.bin");
+                d.recordCheckedAbsent(model);
+                Thread other = new Thread(() -> d.recordWrite(model));
+                other.start();
+                try {
+                    other.join();
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                }
+                d.recordWrite(model);
+                return d.analyze();
+            }),
+            new Path("UnreachableMaxPoolSizeDetector", "a backlog on an unbounded queue", () -> {
+                var d = new UnreachableMaxPoolSizeDetector();
+                var gate = new java.util.concurrent.CountDownLatch(1);
+                var running = new java.util.concurrent.CountDownLatch(1);
+                var pool = new java.util.concurrent.ThreadPoolExecutor(1, 4, 1,
+                        java.util.concurrent.TimeUnit.SECONDS, new java.util.concurrent.LinkedBlockingQueue<>());
+                try {
+                    pool.execute(() -> {
+                        running.countDown();
+                        try {
+                            gate.await();
+                        } catch (InterruptedException e) {
+                            Thread.currentThread().interrupt();
+                        }
+                    });
+                    running.await();
+                    pool.execute(() -> { });
+                    d.recordTaskSubmitted(pool, "orders");
+                    return d.analyze();
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                    return d.analyze();
+                } finally {
+                    gate.countDown();
+                    pool.shutdownNow();
+                }
+            }),
             new Path("VirtualThreadNativeCarrierHoldDetector", "a virtual thread held in a native call 12 ms", () -> {
                 var d = new VirtualThreadNativeCarrierHoldDetector();
                 Thread vt = Thread.ofVirtual().start(() -> {

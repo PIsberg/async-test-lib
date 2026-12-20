@@ -788,6 +788,7 @@ public final class TelemetryRegistry {
         ControlledSchedule.acquiring(monitor);
         HeldLocks.acquired(monitor);
         AgentMonitorHooks.lockOrderMonitorEntered(monitor); // a nesting edge, for #1243
+        AgentMonitorHooks.synchronizerMonitorEntered(monitor); // a lock used as a monitor, for #2231
     }
 
     /**

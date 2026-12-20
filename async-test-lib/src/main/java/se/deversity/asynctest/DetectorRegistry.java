@@ -164,6 +164,12 @@ import se.deversity.asynctest.diagnostics.CoroutineCancellationSwallowingDetecto
 import se.deversity.asynctest.diagnostics.UnstructuredCoroutineLeakDetector;
 import se.deversity.asynctest.diagnostics.KotlinFlowAndChannelConcurrencyDetector;
 import se.deversity.asynctest.diagnostics.VirtualThreadNativeCarrierHoldDetector;
+import se.deversity.asynctest.diagnostics.IntrinsicMonitorOnSynchronizerDetector;
+import se.deversity.asynctest.diagnostics.DiscardedTaskFutureDetector;
+import se.deversity.asynctest.diagnostics.SharedServiceLoaderDetector;
+import se.deversity.asynctest.diagnostics.UnreachableMaxPoolSizeDetector;
+import se.deversity.asynctest.diagnostics.BlockingCleanerActionDetector;
+import se.deversity.asynctest.diagnostics.FileCheckThenActDetector;
 import se.deversity.vibetags.annotations.AIContext;
 import se.deversity.vibetags.annotations.AIThreadSafe;
 
@@ -402,6 +408,12 @@ final class DetectorRegistry {
     final @Nullable UnstructuredCoroutineLeakDetector unstructuredCoroutineLeakDetector;
     final @Nullable KotlinFlowAndChannelConcurrencyDetector kotlinFlowAndChannelConcurrencyDetector;
     final @Nullable VirtualThreadNativeCarrierHoldDetector virtualThreadNativeCarrierHoldDetector;
+    final @Nullable IntrinsicMonitorOnSynchronizerDetector intrinsicMonitorOnSynchronizerDetector;
+    final @Nullable DiscardedTaskFutureDetector discardedTaskFutureDetector;
+    final @Nullable SharedServiceLoaderDetector sharedServiceLoaderDetector;
+    final @Nullable UnreachableMaxPoolSizeDetector unreachableMaxPoolSizeDetector;
+    final @Nullable BlockingCleanerActionDetector blockingCleanerActionDetector;
+    final @Nullable FileCheckThenActDetector fileCheckThenActDetector;
 
     /** The run's selection, read by {@link #create} while the constructor runs. */
     private final Set<DetectorType> enabled;
@@ -653,6 +665,12 @@ final class DetectorRegistry {
         unstructuredCoroutineLeakDetector = create(DetectorType.UNSTRUCTURED_COROUTINE_LEAK, UnstructuredCoroutineLeakDetector::new);
         kotlinFlowAndChannelConcurrencyDetector = create(DetectorType.KOTLIN_FLOW_AND_CHANNEL_CONCURRENCY, KotlinFlowAndChannelConcurrencyDetector::new);
         virtualThreadNativeCarrierHoldDetector = create(DetectorType.VIRTUAL_THREAD_NATIVE_CARRIER_HOLD, VirtualThreadNativeCarrierHoldDetector::new);
+        intrinsicMonitorOnSynchronizerDetector = create(DetectorType.INTRINSIC_MONITOR_ON_SYNCHRONIZER, IntrinsicMonitorOnSynchronizerDetector::new);
+        discardedTaskFutureDetector = create(DetectorType.DISCARDED_TASK_FUTURE, DiscardedTaskFutureDetector::new);
+        sharedServiceLoaderDetector = create(DetectorType.SHARED_SERVICE_LOADER, SharedServiceLoaderDetector::new);
+        unreachableMaxPoolSizeDetector = create(DetectorType.UNREACHABLE_MAX_POOL_SIZE, UnreachableMaxPoolSizeDetector::new);
+        blockingCleanerActionDetector = create(DetectorType.BLOCKING_CLEANER_ACTION, BlockingCleanerActionDetector::new);
+        fileCheckThenActDetector = create(DetectorType.FILE_CHECK_THEN_ACT, FileCheckThenActDetector::new);
     }
 
     /**
@@ -1272,6 +1290,24 @@ final class DetectorRegistry {
         ifIssue(virtualThreadNativeCarrierHoldDetector,
                 VirtualThreadNativeCarrierHoldDetector::analyze,
                 VirtualThreadNativeCarrierHoldDetector.Report::hasIssues, out);
+        ifIssue(intrinsicMonitorOnSynchronizerDetector,
+                IntrinsicMonitorOnSynchronizerDetector::analyze,
+                IntrinsicMonitorOnSynchronizerDetector.Report::hasIssues, out);
+        ifIssue(discardedTaskFutureDetector,
+                DiscardedTaskFutureDetector::analyze,
+                DiscardedTaskFutureDetector.Report::hasIssues, out);
+        ifIssue(sharedServiceLoaderDetector,
+                SharedServiceLoaderDetector::analyze,
+                SharedServiceLoaderDetector.Report::hasIssues, out);
+        ifIssue(unreachableMaxPoolSizeDetector,
+                UnreachableMaxPoolSizeDetector::analyze,
+                UnreachableMaxPoolSizeDetector.Report::hasIssues, out);
+        ifIssue(blockingCleanerActionDetector,
+                BlockingCleanerActionDetector::analyze,
+                BlockingCleanerActionDetector.Report::hasIssues, out);
+        ifIssue(fileCheckThenActDetector,
+                FileCheckThenActDetector::analyze,
+                FileCheckThenActDetector.Report::hasIssues, out);
 
         lastGrades = out.grades();
         lastSeverities = out.severities();

@@ -16,6 +16,7 @@ import java.util.concurrent.locks.StampedLock;
 import org.apiguardian.api.API;
 import org.apiguardian.api.API.Status;
 
+import se.deversity.asynctest.diagnostics.BlockingCleanerActionDetector;
 import se.deversity.asynctest.diagnostics.HeldLocks;
 import se.deversity.asynctest.diagnostics.LockLeakDetector;
 import se.deversity.asynctest.diagnostics.LockUpgradeDeadlockDetector;
@@ -288,6 +289,19 @@ public final class AgentLockHooks {
         }
     }
 
+    /** {@return whether a thread other than this one holds {@code lock} in a way that keeps this one out} */
+    private static boolean heldByAnother(Lock lock) {
+        if (lock instanceof ReentrantLock plain) {
+            return plain.isLocked() && !plain.isHeldByCurrentThread();
+        }
+        View view = viewOf(lock);
+        if (view == null || !(view.owner() instanceof ReentrantReadWriteLock owner)) {
+            return false;
+        }
+        return (owner.isWriteLocked() && !owner.isWriteLockedByCurrentThread())
+                || (!view.shared() && owner.getReadLockCount() > owner.getReadHoldCount());
+    }
+
     private static void noteAcquired(Lock lock) {
         noteAcquired(lock, true);
     }
@@ -376,6 +390,10 @@ public final class AgentLockHooks {
      *                 nothing between two readers (#1496)
      */
     private static void deliverAcquired(Object identity, Lock lock, boolean blocking, boolean shared) {
+        AgentMonitorHooks.synchronizerApiUse(lock);
+        if (!(identity instanceof Lock)) { // a view's owner, which is a ReadWriteLock or StampedLock
+            AgentMonitorHooks.synchronizerApiUse(identity);
+        }
         LockOrderValidator order = AsyncTestContext.currentLockOrderValidator();
         if (order != null) {
             order.recordLockAcquisition(identity, blocking, shared);
@@ -478,6 +496,9 @@ public final class AgentLockHooks {
     public static void lock(Lock receiver) {
         noteWriteAttempt(receiver, false);
         beforeBlockingAcquire(receiver);
+        if (BlockingCleanerActionDetector.anyActionRuns() && heldByAnother(receiver)) {
+            BlockingCleanerActionDetector.wovenBlocking("Lock.lock (held by another thread)");
+        }
         if (LockOrderValidator.anyWaitHoldsALock()) {
             LockOrderValidator.blockingOn(orderIdentity(receiver));
         }
@@ -505,6 +526,9 @@ public final class AgentLockHooks {
     public static void lockInterruptibly(Lock receiver) throws InterruptedException {
         noteWriteAttempt(receiver, false);
         beforeBlockingAcquire(receiver);
+        if (BlockingCleanerActionDetector.anyActionRuns() && heldByAnother(receiver)) {
+            BlockingCleanerActionDetector.wovenBlocking("Lock.lock (held by another thread)");
+        }
         if (LockOrderValidator.anyWaitHoldsALock()) {
             LockOrderValidator.blockingOn(orderIdentity(receiver));
         }
@@ -681,6 +705,12 @@ public final class AgentLockHooks {
     // one being released or converted.
     // ------------------------------------------------------------------------------------------
 
+    /** A stamp was issued: the lockset holds the lock, and its own API was used on it (#2231). */
+    private static void stampedAcquired(StampedLock lock, boolean shared) {
+        HeldLocks.acquired(lock, shared);
+        AgentMonitorHooks.synchronizerApiUse(lock);
+    }
+
     /**
      * Weaves {@code StampedLock.writeLock()}.
      *
@@ -689,7 +719,7 @@ public final class AgentLockHooks {
      */
     public static long writeLock(StampedLock receiver) {
         long stamp = receiver.writeLock();
-        HeldLocks.acquired(receiver, false);
+        stampedAcquired(receiver, false);
         return stamp;
     }
 
@@ -701,7 +731,7 @@ public final class AgentLockHooks {
      */
     public static long readLock(StampedLock receiver) {
         long stamp = receiver.readLock();
-        HeldLocks.acquired(receiver, true);
+        stampedAcquired(receiver, true);
         return stamp;
     }
 
@@ -714,7 +744,7 @@ public final class AgentLockHooks {
      */
     public static long writeLockInterruptibly(StampedLock receiver) throws InterruptedException {
         long stamp = receiver.writeLockInterruptibly();
-        HeldLocks.acquired(receiver, false);
+        stampedAcquired(receiver, false);
         return stamp;
     }
 
@@ -727,7 +757,7 @@ public final class AgentLockHooks {
      */
     public static long readLockInterruptibly(StampedLock receiver) throws InterruptedException {
         long stamp = receiver.readLockInterruptibly();
-        HeldLocks.acquired(receiver, true);
+        stampedAcquired(receiver, true);
         return stamp;
     }
 
@@ -740,7 +770,7 @@ public final class AgentLockHooks {
     public static long tryWriteLock(StampedLock receiver) {
         long stamp = receiver.tryWriteLock();
         if (stamp != 0L) {
-            HeldLocks.acquired(receiver, false);
+            stampedAcquired(receiver, false);
         }
         return stamp;
     }
@@ -754,7 +784,7 @@ public final class AgentLockHooks {
     public static long tryReadLock(StampedLock receiver) {
         long stamp = receiver.tryReadLock();
         if (stamp != 0L) {
-            HeldLocks.acquired(receiver, true);
+            stampedAcquired(receiver, true);
         }
         return stamp;
     }
@@ -772,7 +802,7 @@ public final class AgentLockHooks {
             throws InterruptedException {
         long stamp = receiver.tryWriteLock(time, unit);
         if (stamp != 0L) {
-            HeldLocks.acquired(receiver, false);
+            stampedAcquired(receiver, false);
         }
         return stamp;
     }
@@ -790,7 +820,7 @@ public final class AgentLockHooks {
             throws InterruptedException {
         long stamp = receiver.tryReadLock(time, unit);
         if (stamp != 0L) {
-            HeldLocks.acquired(receiver, true);
+            stampedAcquired(receiver, true);
         }
         return stamp;
     }
@@ -855,7 +885,7 @@ public final class AgentLockHooks {
         }
         if (converted != 0L) {
             HeldLocks.released(receiver, false);
-            HeldLocks.acquired(receiver, false);
+            stampedAcquired(receiver, false);
         }
         return converted;
     }
@@ -876,7 +906,7 @@ public final class AgentLockHooks {
         }
         if (converted != 0L) {
             HeldLocks.released(receiver, false);
-            HeldLocks.acquired(receiver, true);
+            stampedAcquired(receiver, true);
         }
         return converted;
     }

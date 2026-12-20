@@ -7,7 +7,9 @@ import java.util.concurrent.locks.Condition;
 import org.jspecify.annotations.Nullable;
 
 import se.deversity.asynctest.diagnostics.AlienCallUnderLockDetector;
+import se.deversity.asynctest.diagnostics.BlockingCleanerActionDetector;
 import se.deversity.asynctest.diagnostics.ConditionVariableDetector;
+import se.deversity.asynctest.diagnostics.IntrinsicMonitorOnSynchronizerDetector;
 import se.deversity.asynctest.diagnostics.LockOrderValidator;
 import se.deversity.asynctest.diagnostics.MissedSignalDetector;
 import se.deversity.asynctest.diagnostics.SpuriousWakeupDetector;
@@ -57,6 +59,7 @@ public final class AgentMonitorHooks {
      * @throws InterruptedException if interrupted while waiting
      */
     public static void monitorWait(Object receiver) throws InterruptedException {
+        synchronizerMonitorCall(receiver, "wait");
         AgentConcurrencyUtilHooks.blocking("Object.wait", false);
         MissedSignalDetector detector = observing(receiver);
         int holds = ControlledSchedule.releasingForWait(receiver);
@@ -91,6 +94,7 @@ public final class AgentMonitorHooks {
      * @throws InterruptedException if interrupted while waiting
      */
     public static void monitorWait(Object receiver, long timeoutMillis) throws InterruptedException {
+        synchronizerMonitorCall(receiver, "wait");
         AgentConcurrencyUtilHooks.blocking("Object.wait", false);
         MissedSignalDetector detector = observing(receiver);
         int holds = ControlledSchedule.releasingForWait(receiver);
@@ -127,6 +131,7 @@ public final class AgentMonitorHooks {
      */
     public static void monitorWait(Object receiver, long timeoutMillis, int nanos)
             throws InterruptedException {
+        synchronizerMonitorCall(receiver, "wait");
         AgentConcurrencyUtilHooks.blocking("Object.wait", false);
         MissedSignalDetector detector = observing(receiver);
         int holds = ControlledSchedule.releasingForWait(receiver);
@@ -213,6 +218,7 @@ public final class AgentMonitorHooks {
      * @param receiver the monitor
      */
     public static void monitorNotify(Object receiver) {
+        synchronizerMonitorCall(receiver, "notify");
         MissedSignalDetector detector = observing(receiver);
         if (detector != null) {
             detector.recordObservedNotify(receiver);
@@ -226,6 +232,7 @@ public final class AgentMonitorHooks {
      * @param receiver the monitor
      */
     public static void monitorNotifyAll(Object receiver) {
+        synchronizerMonitorCall(receiver, "notifyAll");
         MissedSignalDetector detector = observing(receiver);
         if (detector != null) {
             detector.recordObservedNotify(receiver);
@@ -250,6 +257,7 @@ public final class AgentMonitorHooks {
      */
     public static void conditionAwait(Condition receiver) throws InterruptedException {
         AlienCallUnderLockDetector.wovenBlocking("Condition.await");
+        BlockingCleanerActionDetector.wovenBlocking("Condition.await");
         ConditionVariableDetector conditions = observingAwait(receiver);
         Object owner = ControlledSchedule.lockOf(receiver);
         int holds = owner == null ? 0 : ControlledSchedule.releasingForWait(owner);
@@ -285,6 +293,7 @@ public final class AgentMonitorHooks {
      */
     public static boolean conditionAwait(Condition receiver, long time, TimeUnit unit) throws InterruptedException {
         AlienCallUnderLockDetector.wovenBlocking("Condition.await");
+        BlockingCleanerActionDetector.wovenBlocking("Condition.await");
         ConditionVariableDetector conditions = observingAwait(receiver);
         Object owner = ControlledSchedule.lockOf(receiver);
         int holds = owner == null ? 0 : ControlledSchedule.releasingForWait(owner);
@@ -321,6 +330,7 @@ public final class AgentMonitorHooks {
      */
     public static long conditionAwaitNanos(Condition receiver, long nanosTimeout) throws InterruptedException {
         AlienCallUnderLockDetector.wovenBlocking("Condition.await");
+        BlockingCleanerActionDetector.wovenBlocking("Condition.await");
         ConditionVariableDetector conditions = observingAwait(receiver);
         Object owner = ControlledSchedule.lockOf(receiver);
         int holds = owner == null ? 0 : ControlledSchedule.releasingForWait(owner);
@@ -352,6 +362,7 @@ public final class AgentMonitorHooks {
      */
     public static void conditionAwaitUninterruptibly(Condition receiver) {
         AlienCallUnderLockDetector.wovenBlocking("Condition.await");
+        BlockingCleanerActionDetector.wovenBlocking("Condition.await");
         ConditionVariableDetector conditions = observingAwait(receiver);
         Object owner = ControlledSchedule.lockOf(receiver);
         int holds = owner == null ? 0 : ControlledSchedule.releasingForWait(owner);
@@ -384,6 +395,7 @@ public final class AgentMonitorHooks {
      */
     public static boolean conditionAwaitUntil(Condition receiver, Date deadline) throws InterruptedException {
         AlienCallUnderLockDetector.wovenBlocking("Condition.await");
+        BlockingCleanerActionDetector.wovenBlocking("Condition.await");
         ConditionVariableDetector conditions = observingAwait(receiver);
         Object owner = ControlledSchedule.lockOf(receiver);
         int holds = owner == null ? 0 : ControlledSchedule.releasingForWait(owner);
@@ -416,6 +428,7 @@ public final class AgentMonitorHooks {
      * @param receiver the condition
      */
     public static void conditionSignal(Condition receiver) {
+        synchronizerApiUse(receiver);
         ConditionVariableDetector conditions = AsyncTestContext.currentConditionVariableDetector();
         if (conditions != null) {
             conditions.recordObservedSignal(receiver);
@@ -429,6 +442,7 @@ public final class AgentMonitorHooks {
      * @param receiver the condition
      */
     public static void conditionSignalAll(Condition receiver) {
+        synchronizerApiUse(receiver);
         ConditionVariableDetector conditions = AsyncTestContext.currentConditionVariableDetector();
         if (conditions != null) {
             conditions.recordObservedSignal(receiver);
@@ -543,6 +557,7 @@ public final class AgentMonitorHooks {
      * await made without it throws before it waits, and the body fails on that exception (#1255).
      */
     private static @Nullable ConditionVariableDetector observingAwait(Condition receiver) {
+        synchronizerApiUse(receiver);
         ConditionVariableDetector conditions = AsyncTestContext.currentConditionVariableDetector();
         return conditions != null && conditions.recordObservedAwait(receiver, AsyncTestContext.notAWorker())
                 ? conditions : null;
@@ -576,9 +591,46 @@ public final class AgentMonitorHooks {
         if (monitor == null) {
             return;
         }
+        synchronizerMonitorEntered(monitor);
         SynchronizedNonFinalDetector detector = AsyncTestContext.currentSynchronizedNonFinalDetector();
         if (detector != null) {
             detector.recordMonitorField(monitor, field, owner);
+        }
+    }
+
+    /**
+     * Tells {@link IntrinsicMonitorOnSynchronizerDetector} a {@code synchronized} block is about to
+     * be entered (#2231), from every {@code MONITORENTER} with {@code fields=true} and from one whose
+     * monitor is an instance field's without it. Both can report one entry; the detector keeps what
+     * was done, not how often.
+     *
+     * @param monitor the monitor about to be entered, {@code null} when the
+     *                {@code MONITORENTER} is about to throw
+     * @since 1.17.0
+     */
+    public static void synchronizerMonitorEntered(@Nullable Object monitor) {
+        IntrinsicMonitorOnSynchronizerDetector detector =
+                AsyncTestContext.currentIntrinsicMonitorOnSynchronizerDetector();
+        if (detector != null) {
+            detector.recordObservedMonitorEnter(monitor);
+        }
+    }
+
+    /** A wait or notify, before the call: one made without the monitor is about to throw (#2231). */
+    private static void synchronizerMonitorCall(Object receiver, String operation) {
+        IntrinsicMonitorOnSynchronizerDetector detector =
+                AsyncTestContext.currentIntrinsicMonitorOnSynchronizerDetector();
+        if (detector != null) {
+            detector.recordMonitorCall(receiver, null, operation);
+        }
+    }
+
+    /** A lock or condition used through its own API, the other half of a bypassed lock (#2231). */
+    static void synchronizerApiUse(Object synchronizer) {
+        IntrinsicMonitorOnSynchronizerDetector detector =
+                AsyncTestContext.currentIntrinsicMonitorOnSynchronizerDetector();
+        if (detector != null) {
+            detector.recordApiUse(synchronizer, null);
         }
     }
 

@@ -29,6 +29,7 @@ import java.util.Date;
 import java.util.Formatter;
 import java.util.GregorianCalendar;
 import java.util.Locale;
+import java.util.ServiceLoader;
 import java.util.SplittableRandom;
 import java.util.random.RandomGenerator;
 import java.util.regex.Matcher;
@@ -55,6 +56,7 @@ import se.deversity.asynctest.diagnostics.SharedDeflaterDetector;
 import se.deversity.asynctest.diagnostics.SharedFormatterDetector;
 import se.deversity.asynctest.diagnostics.SharedMatcherDetector;
 import se.deversity.asynctest.diagnostics.SharedMessageDigestDetector;
+import se.deversity.asynctest.diagnostics.SharedServiceLoaderDetector;
 import se.deversity.asynctest.diagnostics.SharedSplittableRandomDetector;
 import se.deversity.asynctest.diagnostics.SharedStatefulCryptoDetector;
 import se.deversity.asynctest.diagnostics.SimpleDateFormatDetector;
@@ -1146,6 +1148,65 @@ public final class AgentSharedInstanceHooks {
         ControlledSchedule.point();
         recordCursor(receiver, "remove");
         receiver.remove();
+    }
+
+    /**
+     * Weaves {@code ServiceLoader.iterator()}, the call a for-each over a loader compiles to: the
+     * iterator it returns finds providers in the loader's own unguarded state (#2235).
+     *
+     * @param receiver the loader
+     * @return its iterator
+     * @since 1.17.0
+     */
+    public static java.util.Iterator<?> serviceLoaderIterator(ServiceLoader<?> receiver) {
+        ControlledSchedule.point();
+        recordLoader(receiver, "iterator");
+        return receiver.iterator();
+    }
+
+    /**
+     * Weaves {@code ServiceLoader.stream()}, as {@link #serviceLoaderIterator}.
+     *
+     * @param receiver the loader
+     * @return its stream
+     * @since 1.17.0
+     */
+    public static java.util.stream.Stream<?> serviceLoaderStream(ServiceLoader<?> receiver) {
+        ControlledSchedule.point();
+        recordLoader(receiver, "stream");
+        return receiver.stream();
+    }
+
+    /**
+     * Weaves {@code ServiceLoader.findFirst()}, as {@link #serviceLoaderIterator}.
+     *
+     * @param receiver the loader
+     * @return its first provider
+     * @since 1.17.0
+     */
+    public static java.util.Optional<?> serviceLoaderFindFirst(ServiceLoader<?> receiver) {
+        ControlledSchedule.point();
+        recordLoader(receiver, "findFirst");
+        return receiver.findFirst();
+    }
+
+    /**
+     * Weaves {@code ServiceLoader.reload()}, which clears the state the other calls read (#2235).
+     *
+     * @param receiver the loader
+     * @since 1.17.0
+     */
+    public static void serviceLoaderReload(ServiceLoader<?> receiver) {
+        ControlledSchedule.point();
+        recordLoader(receiver, "reload");
+        receiver.reload();
+    }
+
+    private static void recordLoader(ServiceLoader<?> receiver, String operation) {
+        SharedServiceLoaderDetector detector = AsyncTestContext.currentSharedServiceLoaderDetector();
+        if (detector != null) {
+            detector.recordAccess(receiver, null, operation);
+        }
     }
 
     private static void recordCursor(Object receiver, String operation) {

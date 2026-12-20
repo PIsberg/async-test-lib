@@ -2574,6 +2574,246 @@ class CorpusAgentPairLaneTest {
         zip.close();
     }
 
+    // --- A lock used through its monitor (#2231) ------------------------------------------------
+
+    private static final ReentrantLock MONITORED_LOCK = new ReentrantLock();
+    private static final ReentrantLock LOCK_BESIDE_A_MONITOR = new ReentrantLock();
+    private static final Object MONITOR_BESIDE_A_LOCK = new Object();
+    private static final AtomicInteger MONITOR_PAIR_COUNT = new AtomicInteger();
+
+    /** synchronized (lock) and lock.lock() on one ReentrantLock: the two exclude nobody. */
+    @AsyncTest(threads = THREADS, invocations = INVOCATIONS, timeoutMs = 20_000, detectAll = true)
+    void agent_monitor_onALockAlsoLocked() {
+        synchronized (MONITORED_LOCK) {
+            MONITOR_PAIR_COUNT.incrementAndGet();
+        }
+        MONITORED_LOCK.lock();
+        try {
+            MONITOR_PAIR_COUNT.incrementAndGet();
+        } finally {
+            MONITORED_LOCK.unlock();
+        }
+    }
+
+    /** The same two regions, with a plain object as the monitor. */
+    @AsyncTest(threads = THREADS, invocations = INVOCATIONS, timeoutMs = 20_000, detectAll = true)
+    void agent_monitor_onAnObjectBesideTheLock() {
+        synchronized (MONITOR_BESIDE_A_LOCK) {
+            MONITOR_PAIR_COUNT.incrementAndGet();
+        }
+        LOCK_BESIDE_A_MONITOR.lock();
+        try {
+            MONITOR_PAIR_COUNT.incrementAndGet();
+        } finally {
+            LOCK_BESIDE_A_MONITOR.unlock();
+        }
+    }
+
+    // --- DiscardedTaskFuture (#2232) ------------------------------------------------------------
+
+    /**
+     * Gives a discarding pool of one thread and {@code slots} queue slots three tasks, waits briefly
+     * for the third, then lets the pool finish.
+     */
+    private static void submitAThirdTask(int slots) throws Exception {
+        java.util.concurrent.CountDownLatch running = new java.util.concurrent.CountDownLatch(1);
+        java.util.concurrent.CountDownLatch gate = new java.util.concurrent.CountDownLatch(1);
+        java.util.concurrent.ThreadPoolExecutor pool = new java.util.concurrent.ThreadPoolExecutor(1, 1, 1, java.util.concurrent.TimeUnit.SECONDS,
+                new java.util.concurrent.ArrayBlockingQueue<>(slots),
+                new java.util.concurrent.ThreadPoolExecutor.DiscardPolicy());
+        try {
+            pool.execute(() -> {
+                running.countDown();
+                try {
+                    gate.await();
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                }
+            });
+            running.await();
+            pool.execute(() -> { });
+            java.util.concurrent.Future<String> third = pool.submit(() -> "third");
+            try {
+                third.get(10, java.util.concurrent.TimeUnit.MILLISECONDS);
+            } catch (java.util.concurrent.TimeoutException e) {
+                // what a caller with no timeout would wait for, for ever
+            }
+        } finally {
+            gate.countDown();
+            pool.shutdown();
+            pool.awaitTermination(10, java.util.concurrent.TimeUnit.SECONDS);
+        }
+    }
+
+    /** The pool drops the third task and its future never completes. */
+    @AsyncTest(threads = THREADS, invocations = INVOCATIONS, timeoutMs = 20_000, detectAll = true)
+    void agent_submit_aFullPoolDiscards() throws Exception {
+        submitAThirdTask(1);
+    }
+
+    /** The third task has a slot, so it runs after the caller gave up waiting. */
+    @AsyncTest(threads = THREADS, invocations = INVOCATIONS, timeoutMs = 20_000, detectAll = true)
+    void agent_submit_aPoolWithRoomQueues() throws Exception {
+        submitAThirdTask(2);
+    }
+
+    // --- SharedServiceLoader (#2235) ------------------------------------------------------------
+
+    private static final java.util.ServiceLoader<java.nio.file.spi.FileSystemProvider> SHARED_LOADER =
+            java.util.ServiceLoader.load(java.nio.file.spi.FileSystemProvider.class);
+
+    private static void firstProvider(java.util.ServiceLoader<java.nio.file.spi.FileSystemProvider> loader) {
+        try {
+            loader.findFirst();
+        } catch (RuntimeException | java.util.ServiceConfigurationError raced) {
+            // what the race costs a real caller
+        }
+    }
+
+    /** One loader, asked by every thread. */
+    @AsyncTest(threads = THREADS, invocations = INVOCATIONS, timeoutMs = 20_000, detectAll = true)
+    void agent_serviceLoader_sharedByEveryThread() {
+        firstProvider(SHARED_LOADER);
+    }
+
+    /** A loader of the body's own. */
+    @AsyncTest(threads = THREADS, invocations = INVOCATIONS, timeoutMs = 20_000, detectAll = true)
+    void agent_serviceLoader_onePerThread() {
+        firstProvider(java.util.ServiceLoader.load(java.nio.file.spi.FileSystemProvider.class));
+    }
+
+    // --- UnreachableMaxPoolSize (#2234) ---------------------------------------------------------
+
+    /** Gives a pool of 1 to 4 threads three tasks that hold their threads, then lets it finish. */
+    private static void loadAGrowingPool(java.util.concurrent.BlockingQueue<Runnable> queue) throws Exception {
+        java.util.concurrent.CountDownLatch running = new java.util.concurrent.CountDownLatch(1);
+        java.util.concurrent.CountDownLatch gate = new java.util.concurrent.CountDownLatch(1);
+        java.util.concurrent.ThreadPoolExecutor pool = new java.util.concurrent.ThreadPoolExecutor(1, 4, 1,
+                java.util.concurrent.TimeUnit.SECONDS, queue);
+        Runnable task = () -> {
+            running.countDown();
+            try {
+                gate.await();
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+            }
+        };
+        try {
+            pool.execute(task);
+            running.await();
+            for (int i = 0; i < 2; i++) {
+                pool.execute(task);
+            }
+        } finally {
+            gate.countDown();
+            pool.shutdown();
+            pool.awaitTermination(10, java.util.concurrent.TimeUnit.SECONDS);
+        }
+    }
+
+    /** Two tasks wait, and the pool stays at one thread. */
+    @AsyncTest(threads = THREADS, invocations = INVOCATIONS, timeoutMs = 20_000, detectAll = true)
+    void agent_pool_unboundedQueueKeepsItAtCoreSize() throws Exception {
+        loadAGrowingPool(new java.util.concurrent.LinkedBlockingQueue<>());
+    }
+
+    /** One task waits, and the third starts a thread. */
+    @AsyncTest(threads = THREADS, invocations = INVOCATIONS, timeoutMs = 20_000, detectAll = true)
+    void agent_pool_boundedQueueLetsItGrow() throws Exception {
+        loadAGrowingPool(new java.util.concurrent.ArrayBlockingQueue<>(1));
+    }
+
+    // --- BlockingCleanerAction (#2233) ----------------------------------------------------------
+
+    /** Set by the one body that waits for a collection; one finding needs one, and each costs a full GC. */
+    private static final java.util.concurrent.atomic.AtomicBoolean COLLECTED =
+            new java.util.concurrent.atomic.AtomicBoolean();
+
+    private static java.lang.ref.Cleaner.Cleanable registerASleepyAction(java.util.concurrent.CountDownLatch ran) {
+        return java.lang.ref.Cleaner.create().register(new Object(), () -> {
+            try {
+                Thread.sleep(1);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+            }
+            ran.countDown();
+        });
+    }
+
+    private static void dropAndCollect() throws InterruptedException {
+        java.util.concurrent.CountDownLatch ran = new java.util.concurrent.CountDownLatch(1);
+        registerASleepyAction(ran);
+        if (COLLECTED.compareAndSet(false, true)) {
+            for (int i = 0; i < 500 && ran.getCount() > 0; i++) {
+                System.gc();
+                ran.await(20, java.util.concurrent.TimeUnit.MILLISECONDS);
+            }
+        }
+    }
+
+    /** The object is dropped, and the Cleaner runs its action. */
+    @AsyncTest(threads = THREADS, invocations = INVOCATIONS, timeoutMs = 20_000, detectAll = true)
+    void agent_cleaner_actionSleepsOnItsThread() throws Exception {
+        dropAndCollect();
+    }
+
+    /** The caller runs the same action itself. */
+    @AsyncTest(threads = THREADS, invocations = INVOCATIONS, timeoutMs = 20_000, detectAll = true)
+    void agent_cleaner_actionSleepsOnTheCaller() throws Exception {
+        registerASleepyAction(new java.util.concurrent.CountDownLatch(1)).clean();
+    }
+
+    // --- FileCheckThenAct (#2034) ---------------------------------------------------------------
+
+    /** Two threads each write one file if they find it missing: in step, or one after the other. */
+    private static void writeIfMissing(boolean underOneLock) throws Exception {
+        java.nio.file.Path dir = java.nio.file.Files.createTempDirectory("corpus");
+        java.nio.file.Path file = dir.resolve("model.bin");
+        java.util.concurrent.CyclicBarrier bothChecked = new java.util.concurrent.CyclicBarrier(2);
+        java.util.concurrent.locks.ReentrantLock lock = new java.util.concurrent.locks.ReentrantLock();
+        Runnable body = () -> {
+            if (underOneLock) {
+                lock.lock();
+            }
+            try {
+                if (!java.nio.file.Files.exists(file)) {
+                    if (!underOneLock) {
+                        bothChecked.await();
+                    }
+                    java.nio.file.Files.write(file, new byte[8]);
+                }
+            } catch (java.io.IOException | java.util.concurrent.BrokenBarrierException e) {
+                throw new IllegalStateException(e);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+            } finally {
+                if (underOneLock) {
+                    lock.unlock();
+                }
+            }
+        };
+        Thread one = new Thread(body);
+        Thread two = new Thread(body);
+        one.start();
+        two.start();
+        one.join();
+        two.join();
+        java.nio.file.Files.delete(file);
+        java.nio.file.Files.delete(dir);
+    }
+
+    /** Both find no file, and both write it. */
+    @AsyncTest(threads = THREADS, invocations = INVOCATIONS, timeoutMs = 20_000, detectAll = true)
+    void agent_files_bothThreadsWriteTheMissingFile() throws Exception {
+        writeIfMissing(false);
+    }
+
+    /** One writes it, and the other finds it. */
+    @AsyncTest(threads = THREADS, invocations = INVOCATIONS, timeoutMs = 20_000, detectAll = true)
+    void agent_files_oneLockOverCheckAndWrite() throws Exception {
+        writeIfMissing(true);
+    }
+
     // --- commons-pool2 use after return (#2183) -------------------------------------------------
 
     /** A pooled connection whose state is a plain field, read and written by woven field instructions. */

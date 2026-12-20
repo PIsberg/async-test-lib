@@ -328,6 +328,34 @@ class AgentSharedInstanceHooksTest {
     }
 
     @Test
+    @DisplayName("a ServiceLoader two threads use through the hooks is reported; one each is not (#2235)")
+    void serviceLoaders() {
+        AsyncTestContext shared = newContext();
+        java.util.ServiceLoader<java.nio.file.spi.FileSystemProvider> one = fileSystems();
+        onTwoThreads(shared, true, () -> quietly(() -> loadEverything(one)));
+        assertTrue(with(shared, () -> AsyncTestContext.sharedServiceLoaderDetector().analyze().hasIssues()),
+                "one loader two threads iterate finds its providers in plain fields they both write");
+
+        AsyncTestContext confined = newContext();
+        onTwoThreads(confined, false, () -> assertTrue(loadEverything(fileSystems()), "every hook delegated"));
+        assertFalse(with(confined, () -> AsyncTestContext.sharedServiceLoaderDetector().analyze().hasIssues()),
+                "one loader per thread, through the same hooks, is correct code");
+    }
+
+    private static java.util.ServiceLoader<java.nio.file.spi.FileSystemProvider> fileSystems() {
+        return java.util.ServiceLoader.load(java.nio.file.spi.FileSystemProvider.class);
+    }
+
+    /** Every ServiceLoader hook once, on {@code loader}; returns whether each found a provider. */
+    private static boolean loadEverything(java.util.ServiceLoader<java.nio.file.spi.FileSystemProvider> loader) {
+        boolean found = AgentSharedInstanceHooks.serviceLoaderFindFirst(loader).isPresent()
+                && AgentSharedInstanceHooks.serviceLoaderIterator(loader).hasNext()
+                && AgentSharedInstanceHooks.serviceLoaderStream(loader).findAny().isPresent();
+        AgentSharedInstanceHooks.serviceLoaderReload(loader);
+        return found;
+    }
+
+    @Test
     @DisplayName("a StringTokenizer or BreakIterator two threads drive through the hooks is reported; one each is not (#1322)")
     void tokenizersAndBreakIterators() {
         AsyncTestContext shared = newContext();
@@ -674,7 +702,7 @@ class AgentSharedInstanceHooksTest {
                 .filter(m -> Modifier.isStatic(m.getModifiers()))
                 .filter(m -> m.getDeclaringClass() == AgentSharedInstanceHooks.class)
                 .count();
-        assertEquals(190, hooks,
+        assertEquals(194, hooks,
                 "the shared-instance hooks and the calls in this class are one list, written by "
                         + "hand because each family needs its own receiver and arguments. If this "
                         + "count moved, the new hook belongs in the family test above, or it is "

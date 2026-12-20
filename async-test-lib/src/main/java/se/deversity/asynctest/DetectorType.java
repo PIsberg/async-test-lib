@@ -406,5 +406,17 @@ public enum DetectorType {
     /** Overlapping emit on one kotlinx FlowCollector, or coroutines left in send or receive on an open Channel (#2172). */
     KOTLIN_FLOW_AND_CHANNEL_CONCURRENCY,
     /** Virtual threads holding their carrier inside blocking native calls (#2168). */
-    VIRTUAL_THREAD_NATIVE_CARRIER_HOLD
+    VIRTUAL_THREAD_NATIVE_CARRIER_HOLD,
+    /** synchronized, wait or notify on a JDK Lock, Condition or other synchronizer instead of its own API (#2231). */
+    INTRINSIC_MONITOR_ON_SYNCHRONIZER,
+    /** a future whose task a full ThreadPoolExecutor dropped in silence, so nothing ever completes it (#2232). */
+    DISCARDED_TASK_FUTURE,
+    /** one ServiceLoader iterated or reloaded by several threads (#2235). */
+    SHARED_SERVICE_LOADER,
+    /** a ThreadPoolExecutor whose unbounded queue keeps it at its core size while tasks wait (#2234). */
+    UNREACHABLE_MAX_POOL_SIZE,
+    /** a Cleaner action that blocks the one thread its Cleaner runs every action on (#2233). */
+    BLOCKING_CLEANER_ACTION,
+    /** a file written on the strength of a check or a read another thread had made stale by writing it (#2034). */
+    FILE_CHECK_THEN_ACT
 }

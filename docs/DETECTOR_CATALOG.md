@@ -1,6 +1,6 @@
 # Detector Catalog
 
-`async-test-lib` includes **163 detectors** organized across different phases. The phase files linked below hold a categorized catalog detailing the most critical concurrency bugs detected by the library, accompanied by "Buggy Code" vs. "Fixed Code" examples.
+`async-test-lib` includes **169 detectors** organized across different phases. The phase files linked below hold a categorized catalog detailing the most critical concurrency bugs detected by the library, accompanied by "Buggy Code" vs. "Fixed Code" examples.
 
 ## Detectors by phase
 
@@ -21,6 +21,7 @@ The numbered detector entries live in [`detector-catalog/`](detector-catalog/), 
 | [11-flow-and-ffm.md](detector-catalog/11-flow-and-ffm.md) | Entries 127 to 135. Phases 19 and 20: Flow publishers, confined arenas, memory segments, VarHandle, records, static-init deadlock, virtual-thread pooling, thread-per-task, SplittableRandom |
 | [12-futures-scale-structured.md](detector-catalog/12-futures-scale-structured.md) | Entries 136 to 149. Phases 22 to 24: CompletableFuture publication, lambda capture, virtual-thread scale, JDK 26 scopes and lazy constants |
 | [13-lifecycle-and-io.md](detector-catalog/13-lifecycle-and-io.md) | Entries 150 to 163. Phase 27: resource lifecycle, I/O and context hand-off: a close racing its operations, a pooled object used after return, returned twice or lent twice, an alien callback run under its caller's lock, blocking I/O made under a lock, a timed-out attempt that still writes, context lost across an async hand-off, FileLocks taken by two threads of one JVM, selector key sets used off the loop, asynchronous channel overlaps and buffers in flight, mapped buffers used after unmap or past truncation, coroutines that catch their own cancellation and go on, coroutines still running after the run ends, overlapping emit on a FlowCollector and coroutines stuck on an open Channel, virtual threads holding their carrier inside blocking native calls |
+| [14-synchronizers-and-executors.md](detector-catalog/14-synchronizers-and-executors.md) | Entries 164 to 169. Phase 28: misused synchronizers, executors and JDK services: a lock or condition used through its intrinsic monitor, a future whose task a full pool dropped in silence, one `ServiceLoader` used by several threads, a pool its unbounded queue keeps at its core size, a Cleaner action that blocks the Cleaner's thread, a file written after another thread had written it since the check |
 
 ## Severity
 
@@ -67,7 +68,7 @@ check something".
 | **PROMPT** | The detector saw a pattern it cannot fully model, most often a shared object whose lock it has no way to see. Correct code that shares an object produces the same signal as a race. | Open a ticket, not fail a build |
 | **ADVISORY** | A performance or hygiene note, not a correctness claim. | Read it, gate on nothing |
 
-**The tier is in the code, not in this document.** `DetectorTrust` classifies all 163, the runner
+**The tier is in the code, not in this document.** `DetectorTrust` classifies all 169, the runner
 prints the tier above every finding, every `Violation` carries it as a `trustTier` attribute (and,
 for a report that grades its findings, each finding's tier in report order as `findingTiers`), and
 `@AsyncTest(minTrust = TrustTier.VERDICT)` restricts the `failOn` gate to the tiers you name.
@@ -340,7 +341,7 @@ not brings back the accesses since the latest earlier hand-off it is ordered aft
 access when there is none.
 
 **Classified, and now mostly measured.** Every detector carries a tier, because a finding with no
-tier is one a reader has to rank alone. The split is 33 VERDICT, 81 PROMPT, 41 FACT and 8
+tier is one a reader has to rank alone. The split is 33 VERDICT, 83 PROMPT, 45 FACT and 8
 ADVISORY. PROMPT is the honest default: it says nobody has measured that detector's
 silent-on-correct-code direction, or that what it decides from is a thread count or a threshold,
 not that the detector is wrong. FACT and ADVISORY are statements about the kind of claim a finding
@@ -364,7 +365,7 @@ wondering about the silence, know which kind each detector is. The classificatio
 the two drift or when the agent-fed set stops matching the classes the woven streams are wired
 into.
 
-### Agent-fed (68)
+### Agent-fed (74)
 
 Read the agent's woven streams (field accesses, collection call sites, lock acquisitions) and fire
 on unmodified code, third-party code included, whenever the agent is attached:
@@ -847,7 +848,7 @@ VERDICT, so a `minTrust = VERDICT` gate keeps failing on it.
 `ThreadLocalMonitor`, `MdcContextLeakDetector`, `BlockingOnNonBlockingThreadDetector`,
 `ThreadLeakDetector`, `ThreadPoolMonitor`, `CompletableFutureCompletionLeakDetector`,
 `AtomicNonAtomicUpdateDetector`, `ExecutorDeadlockDetector`, `KotlinMutexReentrancyDetector`,
-`BlockingIoUnderLockDetector`, `NioFileLockConcurrencyDetector`, `NioSelectorConcurrencyDetector`, `NioAsyncChannelConcurrencyDetector`, `MappedByteBufferLifecycleRaceDetector`, `AlienCallUnderLockDetector`, `DeadlineOutlivedMutationDetector`, `AsyncContextPropagationLossDetector`, `CoroutineCancellationSwallowingDetector`, `UnstructuredCoroutineLeakDetector`, `KotlinFlowAndChannelConcurrencyDetector`, `VirtualThreadNativeCarrierHoldDetector`, `ConcurrentCloseRaceDetector`, `PooledObjectUseAfterReturnDetector`
+`BlockingIoUnderLockDetector`, `NioFileLockConcurrencyDetector`, `NioSelectorConcurrencyDetector`, `NioAsyncChannelConcurrencyDetector`, `MappedByteBufferLifecycleRaceDetector`, `AlienCallUnderLockDetector`, `DeadlineOutlivedMutationDetector`, `AsyncContextPropagationLossDetector`, `CoroutineCancellationSwallowingDetector`, `UnstructuredCoroutineLeakDetector`, `KotlinFlowAndChannelConcurrencyDetector`, `VirtualThreadNativeCarrierHoldDetector`, `ConcurrentCloseRaceDetector`, `PooledObjectUseAfterReturnDetector`, `IntrinsicMonitorOnSynchronizerDetector`, `DiscardedTaskFutureDetector`, `SharedServiceLoaderDetector`, `UnreachableMaxPoolSizeDetector`, `BlockingCleanerActionDetector`, `FileCheckThenActDetector`
 
 ### Zero-config (5)
 

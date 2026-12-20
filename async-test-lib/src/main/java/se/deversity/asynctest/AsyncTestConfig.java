@@ -481,6 +481,18 @@ public final class AsyncTestConfig {
     public final boolean detectKotlinFlowAndChannelConcurrency;
     /** Whether {@link DetectorType#VIRTUAL_THREAD_NATIVE_CARRIER_HOLD} is enabled for this run. */
     public final boolean detectVirtualThreadNativeCarrierHold;
+    /** Whether {@link DetectorType#INTRINSIC_MONITOR_ON_SYNCHRONIZER} is enabled for this run. */
+    public final boolean detectIntrinsicMonitorOnSynchronizer;
+    /** Whether {@link DetectorType#DISCARDED_TASK_FUTURE} is enabled for this run. */
+    public final boolean detectDiscardedTaskFuture;
+    /** Whether {@link DetectorType#SHARED_SERVICE_LOADER} is enabled for this run. */
+    public final boolean detectSharedServiceLoader;
+    /** Whether {@link DetectorType#UNREACHABLE_MAX_POOL_SIZE} is enabled for this run. */
+    public final boolean detectUnreachableMaxPoolSize;
+    /** Whether {@link DetectorType#BLOCKING_CLEANER_ACTION} is enabled for this run. */
+    public final boolean detectBlockingCleanerAction;
+    /** Whether {@link DetectorType#FILE_CHECK_THEN_ACT} is enabled for this run. */
+    public final boolean detectFileCheckThenAct;
 
     // ---- Benchmarking ----
     /** Resolved value of {@link AsyncTest#enableBenchmarking()} for this run. */
@@ -692,6 +704,12 @@ public final class AsyncTestConfig {
         detectUnstructuredCoroutineLeak = enabled.contains(DetectorType.UNSTRUCTURED_COROUTINE_LEAK);
         detectKotlinFlowAndChannelConcurrency = enabled.contains(DetectorType.KOTLIN_FLOW_AND_CHANNEL_CONCURRENCY);
         detectVirtualThreadNativeCarrierHold = enabled.contains(DetectorType.VIRTUAL_THREAD_NATIVE_CARRIER_HOLD);
+        detectIntrinsicMonitorOnSynchronizer = enabled.contains(DetectorType.INTRINSIC_MONITOR_ON_SYNCHRONIZER);
+        detectDiscardedTaskFuture = enabled.contains(DetectorType.DISCARDED_TASK_FUTURE);
+        detectSharedServiceLoader = enabled.contains(DetectorType.SHARED_SERVICE_LOADER);
+        detectUnreachableMaxPoolSize = enabled.contains(DetectorType.UNREACHABLE_MAX_POOL_SIZE);
+        detectBlockingCleanerAction = enabled.contains(DetectorType.BLOCKING_CLEANER_ACTION);
+        detectFileCheckThenAct = enabled.contains(DetectorType.FILE_CHECK_THEN_ACT);
         enableBenchmarking             = b.enableBenchmarking;
         benchmarkRegressionThreshold   = b.benchmarkRegressionThreshold;
         failOnBenchmarkRegression      = b.failOnBenchmarkRegression;
@@ -1996,6 +2014,48 @@ public final class AsyncTestConfig {
          * @since 1.16.0
          */
         public Builder detectVirtualThreadNativeCarrierHold(boolean v) { return flag(DetectorType.VIRTUAL_THREAD_NATIVE_CARRIER_HOLD, v); }
+        /**
+         * Sets {@link AsyncTestConfig#detectIntrinsicMonitorOnSynchronizer}.
+         * @param v the value to use
+         * @return this builder
+         * @since 1.17.0
+         */
+        public Builder detectIntrinsicMonitorOnSynchronizer(boolean v) { return flag(DetectorType.INTRINSIC_MONITOR_ON_SYNCHRONIZER, v); }
+        /**
+         * Sets {@link AsyncTestConfig#detectDiscardedTaskFuture}.
+         * @param v the value to use
+         * @return this builder
+         * @since 1.17.0
+         */
+        public Builder detectDiscardedTaskFuture(boolean v) { return flag(DetectorType.DISCARDED_TASK_FUTURE, v); }
+        /**
+         * Sets {@link AsyncTestConfig#detectSharedServiceLoader}.
+         * @param v the value to use
+         * @return this builder
+         * @since 1.17.0
+         */
+        public Builder detectSharedServiceLoader(boolean v) { return flag(DetectorType.SHARED_SERVICE_LOADER, v); }
+        /**
+         * Sets {@link AsyncTestConfig#detectUnreachableMaxPoolSize}.
+         * @param v the value to use
+         * @return this builder
+         * @since 1.17.0
+         */
+        public Builder detectUnreachableMaxPoolSize(boolean v) { return flag(DetectorType.UNREACHABLE_MAX_POOL_SIZE, v); }
+        /**
+         * Sets {@link AsyncTestConfig#detectBlockingCleanerAction}.
+         * @param v the value to use
+         * @return this builder
+         * @since 1.17.0
+         */
+        public Builder detectBlockingCleanerAction(boolean v) { return flag(DetectorType.BLOCKING_CLEANER_ACTION, v); }
+        /**
+         * Sets {@link AsyncTestConfig#detectFileCheckThenAct}.
+         * @param v the value to use
+         * @return this builder
+         * @since 1.17.0
+         */
+        public Builder detectFileCheckThenAct(boolean v) { return flag(DetectorType.FILE_CHECK_THEN_ACT, v); }
         /**
          * Sets {@link AsyncTestConfig#enableBenchmarking}.
          * @param v the value to use

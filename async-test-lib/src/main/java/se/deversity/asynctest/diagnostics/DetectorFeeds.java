@@ -52,6 +52,23 @@ public final class DetectorFeeds {
     private static final Set<DetectorType> AGENT_FED = EnumSet.of(
             DetectorType.ATOMICITY_VIOLATIONS,
             DetectorType.SHARED_COLLECTIONS,
+            // Files.exists, notExists and File.exists, the Files reads, and the Files writes, copies and
+            // moves (#2034, #1975): each with its path, in the order they happened.
+            DetectorType.FILE_CHECK_THEN_ACT,
+            // Cleaner.register (#2233): the action runs marked, and a woven sleep, wait, join, database or
+            // network call, or a contended lock, reports it when it runs on the Cleaner's own thread.
+            DetectorType.BLOCKING_CLEANER_ACTION,
+            // submit, execute, supplyAsync and runAsync on a ThreadPoolExecutor (#2234): the pool is asked
+            // for its sizes and its queue right after the call.
+            DetectorType.UNREACHABLE_MAX_POOL_SIZE,
+            // iterator, stream, findFirst and reload on one ServiceLoader (#2235).
+            DetectorType.SHARED_SERVICE_LOADER,
+            // submit, supplyAsync and runAsync on a ThreadPoolExecutor, and the get or join that waits
+            // (#2232): the pool, its queue and the future are asked whether the task can still run.
+            DetectorType.DISCARDED_TASK_FUTURE,
+            // synchronized (lock), condition.wait() and the lock and condition calls (#2231): the monitor
+            // and the API of one synchronizer are both seen, so using both is seen too.
+            DetectorType.INTRINSIC_MONITOR_ON_SYNCHRONIZER,
             // The lock substitutions were reaching HeldLocks only, which answers "was this
             // access guarded". These three ask different questions of the same event stream and
             // were reachable by hand-written record calls alone, so attaching the agent and

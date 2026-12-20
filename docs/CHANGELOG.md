@@ -9,6 +9,43 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **`INTRINSIC_MONITOR_ON_SYNCHRONIZER`: a lock or condition used through its monitor** (#2231).
+  `synchronized (lock)` on a `ReentrantLock` excludes nobody who called `lock.lock()`, and
+  `condition.notifyAll()` without its monitor throws. `IntrinsicMonitorOnSynchronizerDetector` reports
+  `bypassedLock` (HIGH) for one lock or condition used both ways in a run, `unheldMonitorCall` (HIGH)
+  for a `wait` or `notify` made without the monitor, and `monitorOnSynchronizer` (MEDIUM) for the
+  monitor alone. Your own lock classes and the atomics are left out, since a monitor on either is
+  often correct. With the agent nothing needs recording. FACT on `OBSERVED`. Catalog entry 164.
+- **`DISCARDED_TASK_FUTURE`: a future whose task a full pool dropped in silence** (#2232). With
+  `DiscardPolicy` or `DiscardOldestPolicy` a full `ThreadPoolExecutor` drops a task and neither
+  completes nor cancels its future, so `get()` never returns. `DiscardedTaskFutureDetector` reports
+  `waitOnDiscardedTask` (HIGH) when a thread waited and `discardedTask` (MEDIUM) when the future was
+  kept. What `shutdownNow()` handed back and, with the agent, a future the caller never kept are
+  silent. The woven `submit`, `supplyAsync`, `runAsync`, `get` and `join` feed it. FACT on
+  `OBSERVED`. Catalog entry 165.
+- **`SHARED_SERVICE_LOADER`: one `ServiceLoader` used by several threads** (#2235). A loader finds and
+  keeps providers in plain fields while it is iterated, and its contract forbids use by several
+  threads. `SharedServiceLoaderDetector` reports such a loader at HIGH unless one lock guarded every
+  use. The agent now weaves `iterator`, `stream`, `findFirst` and `reload`. FACT on `OBSERVED`.
+  Catalog entry 166.
+- **`UNREACHABLE_MAX_POOL_SIZE`: a pool its unbounded queue keeps at its core size** (#2234). A
+  `ThreadPoolExecutor` grows beyond its core size only when its queue refuses a task, which an
+  unbounded one never does. `UnreachableMaxPoolSizeDetector` reports, at MEDIUM, a pool seen with
+  tasks waiting and every thread busy while its larger maximum was out of reach; the configuration
+  alone draws nothing. The woven `execute`, `submit`, `supplyAsync` and `runAsync` feed it. FACT on
+  `OBSERVED`. Catalog entry 167.
+- **`BLOCKING_CLEANER_ACTION`: a `Cleaner` action that blocks its Cleaner's thread** (#2233). A
+  `Cleaner` runs all its actions on one thread, so one that sleeps, waits, calls a database or asks
+  for a lock someone else holds keeps every other cleanup waiting. `BlockingCleanerActionDetector`
+  reports it at MEDIUM with the call and its place; the same action run by `clean()` on its caller is
+  silent, and so are a free lock and file I/O. The agent now weaves `Cleaner.register`. PROMPT on
+  `OBSERVED`. Catalog entry 168.
+- **`FILE_CHECK_THEN_ACT`: a file written on a check or a read another thread had made stale** (#2034,
+  #1975). `FileCheckThenActDetector` reports, at MEDIUM, a thread that found no file and wrote it in
+  place after another thread had, and one that read a file and wrote it back over another thread's
+  change. It judges the order of the calls per path and round, so it needs to know no lock. The agent
+  now weaves `Files.exists`, `notExists`, `copy`, `move`, `newOutputStream`, `newBufferedWriter` and
+  `File.exists`. PROMPT on `OBSERVED`. Catalog entry 169.
 - **`@AsyncTest(runSeed = N)` repeats a whole run, not only one round** (#2108, #2106). The seed a
   failing run prints is the failing round's, and `replaySeed` puts every round on it, so a failure
   that needs what earlier rounds left behind could not be brought back, and a check made after the run

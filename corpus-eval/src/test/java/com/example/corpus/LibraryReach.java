@@ -131,6 +131,30 @@ final class LibraryReach {
                         + "and the woven field stream; a firing library row needs a corpus library "
                         + "whose own code touches a pooled object after returning it, and none ships "
                         + "that defect");
+        unreached(DetectorType.INTRINSIC_MONITOR_ON_SYNCHRONIZER,
+                "agent-fed since #2231 through the woven monitor entry, Object.wait and notify, and the "
+                        + "lock calls; a firing library row needs a library method that synchronizes on "
+                        + "a JDK Lock or Condition, and no corpus library ships that defect");
+        unreached(DetectorType.DISCARDED_TASK_FUTURE,
+                "agent-fed since #2232 through the woven submit, supplyAsync and runAsync; a firing "
+                        + "library row needs a library that submits to a full pool with a silent "
+                        + "rejection policy and waits for the future, and no corpus library does");
+        unreached(DetectorType.SHARED_SERVICE_LOADER,
+                "agent-fed since #2235 through the woven ServiceLoader calls; a firing library row "
+                        + "needs a library that iterates one loader from several threads, and the "
+                        + "corpus libraries that cache one load their providers once, under a lock");
+        unreached(DetectorType.UNREACHABLE_MAX_POOL_SIZE,
+                "agent-fed since #2234 through the woven submit and execute; a firing library row "
+                        + "needs a library whose pool has a maximum above its core size and an "
+                        + "unbounded queue, and no corpus library builds one");
+        unreached(DetectorType.BLOCKING_CLEANER_ACTION,
+                "agent-fed since #2233 through the woven Cleaner.register; a firing library row "
+                        + "needs a library whose Cleaner action sleeps or waits, and no corpus library "
+                        + "has one");
+        unreached(DetectorType.FILE_CHECK_THEN_ACT,
+                "agent-fed since #2034 through the woven Files calls; a firing library row needs "
+                        + "two threads of a library to race on one file path, and the two it was asked "
+                        + "for (OpenNLP, Maven Resolver) are not in the corpus");
         unreached(DetectorType.CONCURRENT_CLOSE_RACE,
                 "agent-fed since #2180 through the woven ZipFile operations and close(), and since #2200 "
                         + "a Deflater's or Inflater's; a firing "

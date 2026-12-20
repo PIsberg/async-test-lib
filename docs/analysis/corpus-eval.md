@@ -1883,11 +1883,11 @@ silence, so a refusal cannot outlive a pair in that lane either.
 
 | | Detectors |
 |---|---|
-| Paired in the recording lane | 141 |
-| Paired in the agent-pair lane | 69 |
-| ...less those paired in both | -48 |
+| Paired in the recording lane | 147 |
+| Paired in the agent-pair lane | 75 |
+| ...less those paired in both | -54 |
 | Paired by neither of those lanes | +1 |
-| **Total paired** | **163** |
+| **Total paired** | **169** |
 
 `CorpusClaimsInDocsTest` derives every paired row from the corpus and fails when one stops being
 true. The one detector neither pair lane names is `SHARED_COLLECTIONS`, which lane one and the idiom
@@ -2436,7 +2436,7 @@ the agent, and were as stated on their first run.
 
 **Where it stops.** With these pairs, the two #542 added, the commons-lang3 one and the two #545
 added below, the Guava service pair (#736) and the Guava HMAC hasher pair (#1321),
-21 of the 68 agent-fed detectors are measured in both directions on call sites inside a library.
+21 of the 74 agent-fed detectors are measured in both directions on call sites inside a library.
 `LibraryReach` records why the other 33 are not,
 and `EveryAgentFedDetectorIsReachedThroughALibraryTest` holds that list to both directions:
 

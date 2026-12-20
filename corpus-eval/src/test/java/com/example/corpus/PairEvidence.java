@@ -178,6 +178,17 @@ final class PairEvidence {
                 + "build for doing what it is for. Worth asking again only if the call were "
                 + "excused inside a reference-processing test");
 
+        // Read 2026-12-20, when #2233 and #2034 added the detectors with these pairs.
+        HELD_ON_MODEL.put(DetectorType.BLOCKING_CLEANER_ACTION, "the blocking call on the Cleaner's "
+                + "thread is observed, but it harms only the other objects that Cleaner serves, and "
+                + "the detector does not know whether there are any: a Cleaner of one object's own "
+                + "may wait in its action and delays nobody. Worth asking again only if the finding "
+                + "required an action queued behind the one that waited");
+        HELD_ON_MODEL.put(DetectorType.FILE_CHECK_THEN_ACT, "the order of the calls is observed, but "
+                + "not what they wrote nor who read it: two threads that fill a cache file with the "
+                + "same bytes before anyone opens it draw the same finding and lose only the work. "
+                + "Worth asking again only if the detector compared the contents or saw a reader");
+
         HELD_ON_MODEL.put(DetectorType.COMPLETABLE_FUTURE_OBTRUDE_ABUSE, "the woven call is "
                 + "observed, but the javadoc of obtrudeValue reserves it for error recovery, and a "
                 + "recovery path uses it correctly and draws the same finding. Worth asking again "
