@@ -1,5 +1,7 @@
 package com.example.agentfixture;
 
+import java.lang.management.ManagementFactory;
+import java.lang.management.ThreadInfo;
 import java.lang.ref.Cleaner;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
@@ -66,7 +68,7 @@ public final class NativePages {
                     freed.countDown();
                 }
             });
-            for (int i = 0; i < 500 && !isBlocked(cleaner.get()); i++) {
+            for (int i = 0; i < 500 && !isBlockedOn(table, cleaner.get()); i++) {
                 System.gc();
                 TimeUnit.MILLISECONDS.sleep(10);
             }
@@ -74,8 +76,11 @@ public final class NativePages {
         collectUntil(freed);
     }
 
-    private static boolean isBlocked(Thread thread) {
-        return thread != null && thread.getState() == Thread.State.BLOCKED;
+    /** A thread also blocks on monitors of the JDK's, while a class loads, so this names the one. */
+    private static boolean isBlockedOn(Object monitor, Thread thread) {
+        ThreadInfo info = thread == null ? null : ManagementFactory.getThreadMXBean().getThreadInfo(thread.threadId());
+        return info != null && info.getThreadState() == Thread.State.BLOCKED && info.getLockInfo() != null
+                && info.getLockInfo().getIdentityHashCode() == System.identityHashCode(monitor);
     }
 
     /** Correct: the action frees, under a lock nobody else wants. */

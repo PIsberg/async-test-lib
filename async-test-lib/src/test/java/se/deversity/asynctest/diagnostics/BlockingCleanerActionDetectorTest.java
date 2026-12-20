@@ -3,6 +3,8 @@ package se.deversity.asynctest.diagnostics;
 import org.junit.jupiter.api.Test;
 import se.deversity.asynctest.report.Violation;
 
+import java.lang.management.ManagementFactory;
+import java.lang.management.ThreadInfo;
 import java.lang.ref.Cleaner;
 import java.util.ArrayList;
 import java.util.List;
@@ -127,18 +129,21 @@ class BlockingCleanerActionDetectorTest {
                 BlockingCleanerActionDetector.wovenMonitorEnter(monitor);
                 entered.countDown();
             }));
-            for (int i = 0; i < 1_000 && !isBlocked(cleaner.get()); i++) {
+            for (int i = 0; i < 1_000 && !isBlockedOn(monitor, cleaner.get()); i++) {
                 System.gc();
                 TimeUnit.MILLISECONDS.sleep(10);
             }
-            assertTrue(isBlocked(cleaner.get()), "premise: the Cleaner's thread waits for the monitor held here");
+            assertTrue(isBlockedOn(monitor, cleaner.get()), "premise: the Cleaner's thread waits for the monitor held here");
             whileWaiting.run();
         }
         assertTrue(entered.await(10, TimeUnit.SECONDS));
     }
 
-    private static boolean isBlocked(Thread thread) {
-        return thread != null && thread.getState() == Thread.State.BLOCKED;
+    /** A thread also blocks on monitors of the JDK's, while a class loads, so this names the one. */
+    private static boolean isBlockedOn(Object monitor, Thread thread) {
+        ThreadInfo info = thread == null ? null : ManagementFactory.getThreadMXBean().getThreadInfo(thread.threadId());
+        return info != null && info.getThreadState() == Thread.State.BLOCKED && info.getLockInfo() != null
+                && info.getLockInfo().getIdentityHashCode() == System.identityHashCode(monitor);
     }
 
     /** #2237: the hook runs before the block is entered, and nothing names a monitor's owner. */

@@ -8,6 +8,7 @@ import se.deversity.asynctest.report.Violation;
 import se.deversity.vibetags.annotations.AITestDriven;
 import se.deversity.vibetags.annotations.AIThreadSafe;
 
+import java.lang.management.LockInfo;
 import java.lang.management.ManagementFactory;
 import java.lang.management.ThreadInfo;
 import java.lang.management.ThreadMXBean;
@@ -71,8 +72,19 @@ public final class BlockingCleanerActionDetector {
     /** The {@code synchronized} blocks that actions are entering now. */
     private final Set<Entering> entering = ConcurrentHashMap.newKeySet();
 
-    /** A {@code synchronized} block a Cleaner's thread is entering: a finding if it has to wait. */
-    private record Entering(Thread thread, Finding finding) {
+    /**
+     * A {@code synchronized} block a Cleaner's thread is entering: a finding if it has to wait.
+     *
+     * @param monitor the identity hash of the monitor, which is how the JVM names the one a thread waits for
+     */
+    private record Entering(Thread thread, int monitor, Finding finding) {
+
+        /** {@return whether the thread waits for this very monitor}, and not for one a class load takes */
+        boolean waits() {
+            ThreadInfo info = Threads.BEAN.getThreadInfo(thread.threadId());
+            LockInfo wanted = info == null || info.getThreadState() != Thread.State.BLOCKED ? null : info.getLockInfo();
+            return wanted != null && wanted.getIdentityHashCode() == monitor;
+        }
     }
 
     /** Asked only inside a watched action, so a run without one never loads the management classes. */
@@ -167,17 +179,21 @@ public final class BlockingCleanerActionDetector {
     /**
      * Enters and leaves {@code monitor}, which the calling thread is about to enter anyway, to learn
      * whether it had to wait. No call names a monitor's owner, but the JVM counts how often a thread
-     * blocked on entering one, and between the two looks this is the only one it enters.
+     * blocked on entering one, and between the two looks this is the only one it enters. A look before
+     * them loads the classes a look needs: two threads loading them at once block each other, and that
+     * wait was counted for a monitor that was free.
      */
     private void enter(Object monitor) {
         Thread thread = Thread.currentThread();
         if (thread.isVirtual() || !onACleanersThread()) { // the JVM counts no virtual thread's blocks
             return;
         }
-        Entering now = new Entering(thread, finding("synchronized (held by another thread)"));
+        Entering now = new Entering(thread, System.identityHashCode(monitor),
+                finding("synchronized (held by another thread)"));
         boolean waited;
         entering.add(now);
         try {
+            timesBlocked(thread);
             long before = timesBlocked(thread);
             synchronized (monitor) {
                 waited = timesBlocked(thread) > before;
@@ -241,7 +257,7 @@ public final class BlockingCleanerActionDetector {
         Map<Finding, Long> counted = new HashMap<>();
         findings.forEach((finding, calls) -> counted.put(finding, calls.sum()));
         for (Entering now : entering) { // one that never gets in is never counted above
-            if (now.thread().getState() == Thread.State.BLOCKED) {
+            if (now.waits()) {
                 counted.merge(now.finding(), 1L, Long::sum);
             }
         }
