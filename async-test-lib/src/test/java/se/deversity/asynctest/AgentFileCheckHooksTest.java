@@ -345,6 +345,58 @@ class AgentFileCheckHooksTest {
         });
     }
 
+    // Every way of reading the wrapped stream records the read, and reads what the file holds (#2247).
+    @Test
+    void aStreamReadByReadCounts() throws Exception {
+        everyReadOfTheStreamCounts("read");
+    }
+
+    @Test
+    void aStreamReadByReadRangeCounts() throws Exception {
+        everyReadOfTheStreamCounts("readRange");
+    }
+
+    @Test
+    void aStreamReadByReadNBytesCounts() throws Exception {
+        everyReadOfTheStreamCounts("readNBytes");
+    }
+
+    @Test
+    void aStreamReadByReadNBytesIntoCounts() throws Exception {
+        everyReadOfTheStreamCounts("readNBytesInto");
+    }
+
+    @Test
+    void aStreamReadByTransferToCounts() throws Exception {
+        everyReadOfTheStreamCounts("transferTo");
+    }
+
+    private void everyReadOfTheStreamCounts(String how) throws Exception {
+        assertReportedAfterARead(() -> {
+            try (InputStream in = AgentIoHooks.filesNewInputStream(file)) {
+                String got = readBy(how, in);
+                assertTrue(!got.isEmpty() && "old".startsWith(got), got);
+            }
+            return null;
+        });
+    }
+
+    private static String readBy(String how, InputStream in) throws IOException {
+        byte[] b = new byte[3];
+        return switch (how) {
+            case "read" -> String.valueOf((char) in.read());
+            case "readRange" -> new String(b, 0, in.read(b, 0, 3), StandardCharsets.UTF_8);
+            case "readNBytes" -> new String(in.readNBytes(3), StandardCharsets.UTF_8);
+            case "readNBytesInto" -> new String(b, 0, in.readNBytes(b, 0, 3), StandardCharsets.UTF_8);
+            case "transferTo" -> {
+                ByteArrayOutputStream out = new ByteArrayOutputStream();
+                in.transferTo(out);
+                yield out.toString(StandardCharsets.UTF_8);
+            }
+            default -> throw new IllegalArgumentException(how);
+        };
+    }
+
     @Test
     void aReaderInACharset() throws Exception {
         assertReportedAfterARead(() -> {
