@@ -143,6 +143,10 @@ final class LibraryReach {
                 "agent-fed since #2235 through the woven ServiceLoader calls; a firing library row "
                         + "needs a library that iterates one loader from several threads, and the "
                         + "corpus libraries that cache one load their providers once, under a lock");
+        unreached(DetectorType.UNREACHABLE_MAX_POOL_SIZE,
+                "agent-fed since #2234 through the woven submit and execute; a firing library row "
+                        + "needs a library whose pool has a maximum above its core size and an "
+                        + "unbounded queue, and no corpus library builds one");
         unreached(DetectorType.CONCURRENT_CLOSE_RACE,
                 "agent-fed since #2180 through the woven ZipFile operations and close(), and since #2200 "
                         + "a Deflater's or Inflater's; a firing "

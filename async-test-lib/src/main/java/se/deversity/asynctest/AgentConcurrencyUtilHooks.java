@@ -136,6 +136,7 @@ import se.deversity.asynctest.diagnostics.MdcContextLeakDetector;
 import se.deversity.asynctest.diagnostics.ProcessStreamStarvationDetector;
 import se.deversity.asynctest.diagnostics.ThreadLocalMonitor;
 import se.deversity.asynctest.diagnostics.SemaphoreMisuseDetector;
+import se.deversity.asynctest.diagnostics.UnreachableMaxPoolSizeDetector;
 import se.deversity.asynctest.telemetry.TelemetryRegistry;
 import se.deversity.asynctest.telemetry.ControlledSchedule;
 import se.deversity.vibetags.annotations.AIContract;
@@ -4405,12 +4406,21 @@ public final class AgentConcurrencyUtilHooks {
         return pool instanceof ThreadPoolExecutor threads ? threads : null;
     }
 
+    /** Lets the run's {@link UnreachableMaxPoolSizeDetector} look at a pool that has just taken a task (#2234). */
+    private static void taskTaken(Executor receiver) {
+        UnreachableMaxPoolSizeDetector detector = AsyncTestContext.currentUnreachableMaxPoolSizeDetector();
+        if (detector != null) {
+            detector.recordTaskSubmitted(threadPool(receiver), null);
+        }
+    }
+
     /** Hands a future {@code submit} just returned to the run's {@link DiscardedTaskFutureDetector}, and returns it. */
     private static <F extends Future<?>> F followed(ExecutorService receiver, F future) {
         DiscardedTaskFutureDetector detector = AsyncTestContext.currentDiscardedTaskFutureDetector();
         if (detector != null) {
             detector.recordSubmitted(threadPool(receiver), future, null);
         }
+        taskTaken(receiver);
         return future;
     }
 
@@ -4420,12 +4430,12 @@ public final class AgentConcurrencyUtilHooks {
      * The future does not keep its executor, so nothing else sees this one.
      */
     private static final class PoolHandOff implements Executor {
-        private final DiscardedTaskFutureDetector detector;
+        private final @Nullable DiscardedTaskFutureDetector detector;
         private final ThreadPoolExecutor pool;
         private final Executor executor;
         private @Nullable Runnable queued;
 
-        private PoolHandOff(DiscardedTaskFutureDetector detector, ThreadPoolExecutor pool, Executor executor) {
+        private PoolHandOff(@Nullable DiscardedTaskFutureDetector detector, ThreadPoolExecutor pool, Executor executor) {
             this.detector = detector;
             this.pool = pool;
             this.executor = executor;
@@ -4434,9 +4444,12 @@ public final class AgentConcurrencyUtilHooks {
         /** {@return a stand-in for {@code executor}, or {@code null} when no run listens or it is no thread pool} */
         static @Nullable PoolHandOff watching(@Nullable Executor executor) {
             DiscardedTaskFutureDetector detector = AsyncTestContext.currentDiscardedTaskFutureDetector();
-            ThreadPoolExecutor pool = detector == null || executor == null ? null : threadPool(executor);
-            return detector == null || executor == null || pool == null ? null
-                    : new PoolHandOff(detector, pool, executor);
+            if (executor == null
+                    || (detector == null && AsyncTestContext.currentUnreachableMaxPoolSizeDetector() == null)) {
+                return null;
+            }
+            ThreadPoolExecutor pool = threadPool(executor);
+            return pool == null ? null : new PoolHandOff(detector, pool, executor);
         }
 
         @Override
@@ -4446,7 +4459,10 @@ public final class AgentConcurrencyUtilHooks {
         }
 
         <F extends Future<?>> F gave(F future) {
-            detector.recordObservedSubmitted(pool, queued, future);
+            if (detector != null) {
+                detector.recordObservedSubmitted(pool, queued, future);
+            }
+            taskTaken(pool);
             return future;
         }
     }
@@ -5490,14 +5506,17 @@ public final class AgentConcurrencyUtilHooks {
             if (!(command instanceof ForkJoinTask) && executesInvisibly(receiver)) {
                 handed = new HandedTask(command).endsIn(receiver).drains(gated != null ? gated : carried(command));
                 receiver.execute(handed);
+                taskTaken(receiver);
                 return;
             }
             if (receiver instanceof ThreadPoolExecutor pool && wrapsAtItsSuperCall(pool)) {
                 executeThroughOverride(pool, command, gated != null ? gated : carried(command));
+                taskTaken(receiver);
                 return;
             }
             MissedSignalDetector.agentPassUnseen(gated != null ? gated : carried(command));
             receiver.execute(command);
+            taskTaken(receiver);
         } catch (RejectedExecutionException e) {
             if (handed != null) {
                 handed.abandoned();

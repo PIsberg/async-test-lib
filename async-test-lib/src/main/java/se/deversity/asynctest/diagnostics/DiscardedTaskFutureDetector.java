@@ -10,7 +10,6 @@ import se.deversity.vibetags.annotations.AIThreadSafe;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
-import java.util.concurrent.BlockingQueue;
 import java.util.concurrent.Future;
 import java.util.concurrent.RejectedExecutionHandler;
 import java.util.concurrent.ThreadPoolExecutor;
@@ -60,18 +59,6 @@ public final class DiscardedTaskFutureDetector {
     private static final String REMEDY = "let the pool say no: the default AbortPolicy throws, and CallerRunsPolicy "
             + "runs the task on the submitting thread. To shed load on purpose, use a handler that cancels the "
             + "dropped future, or execute() with no future to wait for.";
-
-    /** Whether a pool class runs a command through the JDK's own {@code execute}. */
-    private static final ClassValue<Boolean> JDK_EXECUTE = new ClassValue<>() {
-        @Override
-        protected Boolean computeValue(Class<?> type) {
-            try {
-                return type.getMethod("execute", Runnable.class).getDeclaringClass() == ThreadPoolExecutor.class;
-            } catch (NoSuchMethodException e) {
-                return false;
-            }
-        }
-    };
 
     /** One task handed to a pool that may drop it, and the future its caller was given. */
     private static final class Submission {
@@ -139,7 +126,7 @@ public final class DiscardedTaskFutureDetector {
             return;
         }
         String policy = silentPolicy(pool.getRejectedExecutionHandler());
-        if (policy == null || !JDK_EXECUTE.get(pool.getClass()) || !canFill(pool.getQueue())) {
+        if (policy == null || !ThreadPools.worksAsTheJdkDocuments(pool) || ThreadPools.isUnbounded(pool.getQueue())) {
             return;
         }
         Submission submission = new Submission(pool, queued, future, name == null ? "ThreadPoolExecutor" : name, policy);
@@ -154,12 +141,6 @@ public final class DiscardedTaskFutureDetector {
                 following = true;
             }
         }
-    }
-
-    /** {@return whether {@code queue} is the JDK's, so asking it runs no user code, and has a bound to reach} */
-    private static boolean canFill(BlockingQueue<Runnable> queue) {
-        return queue.getClass().getName().startsWith("java.util.concurrent.")
-                && queue.remainingCapacity() <= Integer.MAX_VALUE / 2;
     }
 
     /** {@return whether both are one object}; a pool and a future are known by identity */

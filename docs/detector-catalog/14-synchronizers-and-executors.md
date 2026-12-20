@@ -73,3 +73,24 @@ buggy shape fires, the correct twin stays silent.
   ```java
   AsyncTestContext.sharedServiceLoaderDetector().recordAccess(CODECS, "codecs", "iterator");
   ```
+
+### 167. Unreachable Max Pool Size
+* **Severity**: `MEDIUM`
+* **Trust tier**: **fact**: the pool is asked for its sizes and its queue, so the evidence class is `OBSERVED`.
+* **Description**: Detects a `ThreadPoolExecutor` that keeps tasks waiting at its core size although it was given a larger maximum (#2234). The pool starts a thread beyond its core size only when its queue refuses a task, and an unbounded queue refuses none, so in `new ThreadPoolExecutor(2, 50, 60, SECONDS, new LinkedBlockingQueue<>())` the 50 is never used. With a core size of 0 the pool runs one task at a time. The configuration alone draws nothing: the finding is a task seen waiting while every thread was busy, in a pool at its core size that had never been larger. The report gives the longest backlog.
+* **Not reported**: a fixed pool, a bounded queue, a pool whose threads were not all busy, a `ScheduledThreadPoolExecutor`, whose maximum is documented to have no effect, another pool class that overrides `execute`, and a queue class of your own, which may refuse a task to make the pool grow.
+* **With the agent**: nothing needs recording. `execute`, `submit`, `supplyAsync` and `runAsync` on a `ThreadPoolExecutor`, also behind an `Executors` wrapper, are woven, and the pool is asked right after the call.
+* **Buggy Code**:
+  ```java
+  var pool = new ThreadPoolExecutor(2, 50, 60, SECONDS, new LinkedBlockingQueue<>());  // two threads, always
+  ```
+* **Fixed Code**:
+  ```java
+  var pool = new ThreadPoolExecutor(2, 50, 60, SECONDS, new ArrayBlockingQueue<>(100),
+          new ThreadPoolExecutor.CallerRunsPolicy());
+  ```
+* **Detect** (without the agent):
+  ```java
+  pool.submit(order);
+  AsyncTestContext.unreachableMaxPoolSizeDetector().recordTaskSubmitted(pool, "orders");
+  ```

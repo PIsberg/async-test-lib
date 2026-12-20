@@ -5427,4 +5427,52 @@ class DetectorAccuracyEvalTest {
         var report = loadersWalked(() -> java.util.ServiceLoader.load(java.nio.file.spi.FileSystemProvider.class));
         assertFalse(report.hasIssues(), "no loader was shared: " + report);
     }
+
+    /** Gives a pool of 1 to 4 threads three tasks that hold their threads; returns how many it has then. */
+    private static int threadsForThreeTasks(UnreachableMaxPoolSizeDetector detector,
+            java.util.concurrent.BlockingQueue<Runnable> queue) throws InterruptedException {
+        var gate = new java.util.concurrent.CountDownLatch(1);
+        var running = new java.util.concurrent.CountDownLatch(1);
+        var pool = new java.util.concurrent.ThreadPoolExecutor(1, 4, 1, java.util.concurrent.TimeUnit.SECONDS, queue);
+        Runnable task = () -> {
+            running.countDown();
+            try {
+                gate.await();
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+            }
+        };
+        try {
+            pool.execute(task);
+            running.await();
+            for (int i = 0; i < 2; i++) {
+                pool.execute(task);
+                detector.recordTaskSubmitted(pool, "orders");
+            }
+            return pool.getPoolSize();
+        } finally {
+            gate.countDown();
+            pool.shutdownNow();
+        }
+    }
+
+    @Test
+    @DisplayName("unreachable max pool size: tasks wait on an unbounded queue (true positive)")
+    void unreachableMaxPoolSizeFiresOnAnUnboundedQueue() throws InterruptedException {
+        UnreachableMaxPoolSizeDetector detector = new UnreachableMaxPoolSizeDetector();
+
+        assertEquals(1, threadsForThreeTasks(detector, new java.util.concurrent.LinkedBlockingQueue<>()),
+                "premise: two tasks wait and the pool did not grow");
+        assertTrue(detector.analyze().hasIssues(), "the maximum of four is out of reach: " + detector.analyze());
+    }
+
+    @Test
+    @DisplayName("unreachable max pool size: a bounded queue lets the pool grow (true negative)")
+    void unreachableMaxPoolSizeStaysSilentOnABoundedQueue() throws InterruptedException {
+        UnreachableMaxPoolSizeDetector detector = new UnreachableMaxPoolSizeDetector();
+
+        assertEquals(2, threadsForThreeTasks(detector, new java.util.concurrent.ArrayBlockingQueue<>(1)),
+                "premise: the full queue made the pool grow");
+        assertFalse(detector.analyze().hasIssues(), "the pool grew: " + detector.analyze());
+    }
 }

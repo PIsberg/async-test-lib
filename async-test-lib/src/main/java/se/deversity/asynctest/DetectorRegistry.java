@@ -167,6 +167,7 @@ import se.deversity.asynctest.diagnostics.VirtualThreadNativeCarrierHoldDetector
 import se.deversity.asynctest.diagnostics.IntrinsicMonitorOnSynchronizerDetector;
 import se.deversity.asynctest.diagnostics.DiscardedTaskFutureDetector;
 import se.deversity.asynctest.diagnostics.SharedServiceLoaderDetector;
+import se.deversity.asynctest.diagnostics.UnreachableMaxPoolSizeDetector;
 import se.deversity.vibetags.annotations.AIContext;
 import se.deversity.vibetags.annotations.AIThreadSafe;
 
@@ -408,6 +409,7 @@ final class DetectorRegistry {
     final @Nullable IntrinsicMonitorOnSynchronizerDetector intrinsicMonitorOnSynchronizerDetector;
     final @Nullable DiscardedTaskFutureDetector discardedTaskFutureDetector;
     final @Nullable SharedServiceLoaderDetector sharedServiceLoaderDetector;
+    final @Nullable UnreachableMaxPoolSizeDetector unreachableMaxPoolSizeDetector;
 
     /** The run's selection, read by {@link #create} while the constructor runs. */
     private final Set<DetectorType> enabled;
@@ -662,6 +664,7 @@ final class DetectorRegistry {
         intrinsicMonitorOnSynchronizerDetector = create(DetectorType.INTRINSIC_MONITOR_ON_SYNCHRONIZER, IntrinsicMonitorOnSynchronizerDetector::new);
         discardedTaskFutureDetector = create(DetectorType.DISCARDED_TASK_FUTURE, DiscardedTaskFutureDetector::new);
         sharedServiceLoaderDetector = create(DetectorType.SHARED_SERVICE_LOADER, SharedServiceLoaderDetector::new);
+        unreachableMaxPoolSizeDetector = create(DetectorType.UNREACHABLE_MAX_POOL_SIZE, UnreachableMaxPoolSizeDetector::new);
     }
 
     /**
@@ -1290,6 +1293,9 @@ final class DetectorRegistry {
         ifIssue(sharedServiceLoaderDetector,
                 SharedServiceLoaderDetector::analyze,
                 SharedServiceLoaderDetector.Report::hasIssues, out);
+        ifIssue(unreachableMaxPoolSizeDetector,
+                UnreachableMaxPoolSizeDetector::analyze,
+                UnreachableMaxPoolSizeDetector.Report::hasIssues, out);
 
         lastGrades = out.grades();
         lastSeverities = out.severities();

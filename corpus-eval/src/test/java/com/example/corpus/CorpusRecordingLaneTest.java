@@ -2862,6 +2862,49 @@ class CorpusRecordingLaneTest {
         firstProvider(java.util.ServiceLoader.load(java.nio.file.spi.FileSystemProvider.class));
     }
 
+    // --- UnreachableMaxPoolSize (#2234) ---------------------------------------------------------
+
+    /** Gives a pool of 1 to 4 threads three tasks that hold their threads, then lets it finish. */
+    private static void loadAGrowingPool(java.util.concurrent.BlockingQueue<Runnable> queue) throws Exception {
+        CorpusRecorder.countBodyExecution();
+        java.util.concurrent.CountDownLatch running = new java.util.concurrent.CountDownLatch(1);
+        java.util.concurrent.CountDownLatch gate = new java.util.concurrent.CountDownLatch(1);
+        java.util.concurrent.ThreadPoolExecutor pool = new java.util.concurrent.ThreadPoolExecutor(1, 4, 1,
+                java.util.concurrent.TimeUnit.SECONDS, queue);
+        Runnable task = () -> {
+            running.countDown();
+            try {
+                gate.await();
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+            }
+        };
+        try {
+            pool.execute(task);
+            running.await();
+            for (int i = 0; i < 2; i++) {
+                pool.execute(task);
+                AsyncTestContext.unreachableMaxPoolSizeDetector().recordTaskSubmitted(pool, "corpus-pool");
+            }
+        } finally {
+            gate.countDown();
+            pool.shutdown();
+            pool.awaitTermination(10, java.util.concurrent.TimeUnit.SECONDS);
+        }
+    }
+
+    /** Two tasks wait, and the pool stays at one thread. */
+    @AsyncTest(threads = THREADS, invocations = INVOCATIONS, timeoutMs = 20_000, detectAll = true)
+    void recorded_pool_unboundedQueueKeepsItAtCoreSize() throws Exception {
+        loadAGrowingPool(new java.util.concurrent.LinkedBlockingQueue<>());
+    }
+
+    /** One task waits, and the third starts a thread. */
+    @AsyncTest(threads = THREADS, invocations = INVOCATIONS, timeoutMs = 20_000, detectAll = true)
+    void recorded_pool_boundedQueueLetsItGrow() throws Exception {
+        loadAGrowingPool(new java.util.concurrent.ArrayBlockingQueue<>(1));
+    }
+
     // --- AtomicNonAtomicUpdate ----------------------------------------------------------------
 
     /**

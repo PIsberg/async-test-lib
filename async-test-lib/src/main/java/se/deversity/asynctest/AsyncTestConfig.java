@@ -487,6 +487,8 @@ public final class AsyncTestConfig {
     public final boolean detectDiscardedTaskFuture;
     /** Whether {@link DetectorType#SHARED_SERVICE_LOADER} is enabled for this run. */
     public final boolean detectSharedServiceLoader;
+    /** Whether {@link DetectorType#UNREACHABLE_MAX_POOL_SIZE} is enabled for this run. */
+    public final boolean detectUnreachableMaxPoolSize;
 
     // ---- Benchmarking ----
     /** Resolved value of {@link AsyncTest#enableBenchmarking()} for this run. */
@@ -701,6 +703,7 @@ public final class AsyncTestConfig {
         detectIntrinsicMonitorOnSynchronizer = enabled.contains(DetectorType.INTRINSIC_MONITOR_ON_SYNCHRONIZER);
         detectDiscardedTaskFuture = enabled.contains(DetectorType.DISCARDED_TASK_FUTURE);
         detectSharedServiceLoader = enabled.contains(DetectorType.SHARED_SERVICE_LOADER);
+        detectUnreachableMaxPoolSize = enabled.contains(DetectorType.UNREACHABLE_MAX_POOL_SIZE);
         enableBenchmarking             = b.enableBenchmarking;
         benchmarkRegressionThreshold   = b.benchmarkRegressionThreshold;
         failOnBenchmarkRegression      = b.failOnBenchmarkRegression;
@@ -2026,6 +2029,13 @@ public final class AsyncTestConfig {
          * @since 1.17.0
          */
         public Builder detectSharedServiceLoader(boolean v) { return flag(DetectorType.SHARED_SERVICE_LOADER, v); }
+        /**
+         * Sets {@link AsyncTestConfig#detectUnreachableMaxPoolSize}.
+         * @param v the value to use
+         * @return this builder
+         * @since 1.17.0
+         */
+        public Builder detectUnreachableMaxPoolSize(boolean v) { return flag(DetectorType.UNREACHABLE_MAX_POOL_SIZE, v); }
         /**
          * Sets {@link AsyncTestConfig#enableBenchmarking}.
          * @param v the value to use

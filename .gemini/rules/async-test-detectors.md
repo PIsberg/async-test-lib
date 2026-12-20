@@ -189,6 +189,9 @@
 ### se.deversity.asynctest.diagnostics.TryLockMisuseDetector
 - **Test Location**: src/test/java/se/deversity/asynctest/diagnostics/TryLockMisuseDetectorTest.java
 
+### se.deversity.asynctest.diagnostics.UnreachableMaxPoolSizeDetector
+- **Test Location**: src/test/java/se/deversity/asynctest/diagnostics/UnreachableMaxPoolSizeDetectorTest.java
+
 ### se.deversity.asynctest.diagnostics.UnstructuredCoroutineLeakDetector
 - **Test Location**: src/test/java/se/deversity/asynctest/diagnostics/UnstructuredCoroutineLeakDetectorTest.java
 
@@ -447,6 +450,10 @@
 ### se.deversity.asynctest.diagnostics.TryLockMisuseDetector
 - **Strategy**: OTHER
 - **Note**: ConcurrentHashMap tracks tryLock attempts, results, and unlock violations.
+
+### se.deversity.asynctest.diagnostics.UnreachableMaxPoolSizeDetector
+- **Strategy**: OTHER
+- **Note**: Per-pool state in the weakly keyed ConcurrentHashMap of AbstractInstanceDetector, created only for a pool with a finding; its sizes are final and the longest backlog is an atomic raised with accumulateAndGet.
 
 ### se.deversity.asynctest.diagnostics.UnstructuredCoroutineLeakDetector
 - **Strategy**: OTHER

@@ -412,5 +412,7 @@ public enum DetectorType {
     /** a future whose task a full ThreadPoolExecutor dropped in silence, so nothing ever completes it (#2232). */
     DISCARDED_TASK_FUTURE,
     /** one ServiceLoader iterated or reloaded by several threads (#2235). */
-    SHARED_SERVICE_LOADER
+    SHARED_SERVICE_LOADER,
+    /** a ThreadPoolExecutor whose unbounded queue keeps it at its core size while tasks wait (#2234). */
+    UNREACHABLE_MAX_POOL_SIZE
 }

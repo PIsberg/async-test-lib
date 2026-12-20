@@ -420,6 +420,33 @@ class StructuredViolationCoverageTest {
                 }
                 return d.analyze();
             }),
+            new Path("UnreachableMaxPoolSizeDetector", "a backlog on an unbounded queue", () -> {
+                var d = new UnreachableMaxPoolSizeDetector();
+                var gate = new java.util.concurrent.CountDownLatch(1);
+                var running = new java.util.concurrent.CountDownLatch(1);
+                var pool = new java.util.concurrent.ThreadPoolExecutor(1, 4, 1,
+                        java.util.concurrent.TimeUnit.SECONDS, new java.util.concurrent.LinkedBlockingQueue<>());
+                try {
+                    pool.execute(() -> {
+                        running.countDown();
+                        try {
+                            gate.await();
+                        } catch (InterruptedException e) {
+                            Thread.currentThread().interrupt();
+                        }
+                    });
+                    running.await();
+                    pool.execute(() -> { });
+                    d.recordTaskSubmitted(pool, "orders");
+                    return d.analyze();
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                    return d.analyze();
+                } finally {
+                    gate.countDown();
+                    pool.shutdownNow();
+                }
+            }),
             new Path("VirtualThreadNativeCarrierHoldDetector", "a virtual thread held in a native call 12 ms", () -> {
                 var d = new VirtualThreadNativeCarrierHoldDetector();
                 Thread vt = Thread.ofVirtual().start(() -> {

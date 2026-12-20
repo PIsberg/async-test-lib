@@ -1972,6 +1972,21 @@ final class Corpus {
                     RecordingSubject.Expectation.MUST_STAY_SILENT,
                     "the same call on a loader each body makes"),
 
+            new RecordingSubject("agent_pool_unboundedQueueKeepsItAtCoreSize", JDK,
+                    "java.util.concurrent.ThreadPoolExecutor",
+                    DetectorType.UNREACHABLE_MAX_POOL_SIZE, Contract.THREAD_SAFE,
+                    RecordingSubject.Expectation.MUST_FIRE,
+                    "each worker gives a pool of 1 to 4 threads three tasks that hold their threads, and "
+                            + "the pool's unbounded queue keeps it at one. Nothing is recorded: the woven "
+                            + "execute is the feed (#2234)",
+                    IssueSeverity.MEDIUM),
+
+            new RecordingSubject("agent_pool_boundedQueueLetsItGrow", JDK,
+                    "java.util.concurrent.ThreadPoolExecutor",
+                    DetectorType.UNREACHABLE_MAX_POOL_SIZE, Contract.THREAD_SAFE,
+                    RecordingSubject.Expectation.MUST_STAY_SILENT,
+                    "the same pool and tasks on a queue with room for one task"),
+
             new RecordingSubject("agent_zipFile_readAfterAnotherWorkerClosedIt", JDK, "java.util.zip.ZipFile",
                     DetectorType.CONCURRENT_CLOSE_RACE, Contract.THREAD_SAFE,
                     RecordingSubject.Expectation.MUST_FIRE,
@@ -3775,6 +3790,22 @@ final class Corpus {
                     RecordingSubject.Expectation.MUST_STAY_SILENT,
                     "the same call and the same record, on a loader each body makes. The pair separates "
                             + "on whose loader it is"),
+
+            new RecordingSubject("recorded_pool_unboundedQueueKeepsItAtCoreSize", JDK,
+                    "java.util.concurrent.ThreadPoolExecutor",
+                    DetectorType.UNREACHABLE_MAX_POOL_SIZE, Contract.THREAD_SAFE,
+                    RecordingSubject.Expectation.MUST_FIRE,
+                    "each worker gives a pool of 1 to 4 threads three tasks that hold their threads. Its "
+                            + "LinkedBlockingQueue has no bound and refuses nothing, so two tasks wait and "
+                            + "the pool stays at one thread",
+                    IssueSeverity.MEDIUM),
+
+            new RecordingSubject("recorded_pool_boundedQueueLetsItGrow", JDK,
+                    "java.util.concurrent.ThreadPoolExecutor",
+                    DetectorType.UNREACHABLE_MAX_POOL_SIZE, Contract.THREAD_SAFE,
+                    RecordingSubject.Expectation.MUST_STAY_SILENT,
+                    "the same pool, tasks and records on a queue with room for one task. The pair "
+                            + "separates on the queue's bound"),
 
             // --- AtomicNonAtomicUpdate: each operation is atomic and the pair is not, which is
             //     the same shape as the ConcurrentMap check-then-act row one type down.

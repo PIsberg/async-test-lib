@@ -52,6 +52,9 @@ public final class DetectorFeeds {
     private static final Set<DetectorType> AGENT_FED = EnumSet.of(
             DetectorType.ATOMICITY_VIOLATIONS,
             DetectorType.SHARED_COLLECTIONS,
+            // submit, execute, supplyAsync and runAsync on a ThreadPoolExecutor (#2234): the pool is asked
+            // for its sizes and its queue right after the call.
+            DetectorType.UNREACHABLE_MAX_POOL_SIZE,
             // iterator, stream, findFirst and reload on one ServiceLoader (#2235).
             DetectorType.SHARED_SERVICE_LOADER,
             // submit, supplyAsync and runAsync on a ThreadPoolExecutor, and the get or join that waits

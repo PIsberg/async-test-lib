@@ -28,6 +28,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   threads. `SharedServiceLoaderDetector` reports such a loader at HIGH unless one lock guarded every
   use. The agent now weaves `iterator`, `stream`, `findFirst` and `reload`. FACT on `OBSERVED`.
   Catalog entry 166.
+- **`UNREACHABLE_MAX_POOL_SIZE`: a pool its unbounded queue keeps at its core size** (#2234). A
+  `ThreadPoolExecutor` grows beyond its core size only when its queue refuses a task, which an
+  unbounded one never does. `UnreachableMaxPoolSizeDetector` reports, at MEDIUM, a pool seen with
+  tasks waiting and every thread busy while its larger maximum was out of reach; the configuration
+  alone draws nothing. The woven `execute`, `submit`, `supplyAsync` and `runAsync` feed it. FACT on
+  `OBSERVED`. Catalog entry 167.
 - **`@AsyncTest(runSeed = N)` repeats a whole run, not only one round** (#2108, #2106). The seed a
   failing run prints is the failing round's, and `replaySeed` puts every round on it, so a failure
   that needs what earlier rounds left behind could not be brought back, and a check made after the run

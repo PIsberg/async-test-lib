@@ -175,6 +175,7 @@ import se.deversity.asynctest.diagnostics.VirtualThreadNativeCarrierHoldDetector
 import se.deversity.asynctest.diagnostics.IntrinsicMonitorOnSynchronizerDetector;
 import se.deversity.asynctest.diagnostics.DiscardedTaskFutureDetector;
 import se.deversity.asynctest.diagnostics.SharedServiceLoaderDetector;
+import se.deversity.asynctest.diagnostics.UnreachableMaxPoolSizeDetector;
 import se.deversity.vibetags.annotations.AIAudit;
 import se.deversity.vibetags.annotations.AICallersOnly;
 import se.deversity.vibetags.annotations.AICore;
@@ -525,6 +526,7 @@ public final class AsyncTestContext {
     final @Nullable IntrinsicMonitorOnSynchronizerDetector intrinsicMonitorOnSynchronizerDetector;
     final @Nullable DiscardedTaskFutureDetector discardedTaskFutureDetector;
     final @Nullable SharedServiceLoaderDetector sharedServiceLoaderDetector;
+    final @Nullable UnreachableMaxPoolSizeDetector unreachableMaxPoolSizeDetector;
 
     // ---- Agent-telemetry bridge target (1.7.0+) ----
     // Exposed via atomicityValidator() so se.deversity.asynctest.telemetry.TelemetryBridge
@@ -707,6 +709,7 @@ public final class AsyncTestContext {
         intrinsicMonitorOnSynchronizerDetector = registry.intrinsicMonitorOnSynchronizerDetector;
         discardedTaskFutureDetector = registry.discardedTaskFutureDetector;
         sharedServiceLoaderDetector = registry.sharedServiceLoaderDetector;
+        unreachableMaxPoolSizeDetector = registry.unreachableMaxPoolSizeDetector;
         // Agent-telemetry bridge target
         atomicityValidator                     = registry.atomicityValidator;
 
@@ -4497,6 +4500,30 @@ public final class AsyncTestContext {
     static @Nullable SharedServiceLoaderDetector currentSharedServiceLoaderDetector() {
         AsyncTestContext context = agentContext();
         return context == null ? null : context.sharedServiceLoaderDetector;
+    }
+
+    /**
+     * Returns the {@link UnreachableMaxPoolSizeDetector} for the current test.
+     *
+     * @throws IllegalStateException if not inside {@code @AsyncTest} or {@link DetectorType#UNREACHABLE_MAX_POOL_SIZE} is not enabled
+     * @since 1.17.0
+     *
+     * @return the {@link UnreachableMaxPoolSizeDetector} for the active {@code @AsyncTest} context
+     */
+    public static UnreachableMaxPoolSizeDetector unreachableMaxPoolSizeDetector() {
+        return require(DetectorType.UNREACHABLE_MAX_POOL_SIZE, c -> c.unreachableMaxPoolSizeDetector);
+    }
+
+    /**
+     * {@return the {@link UnreachableMaxPoolSizeDetector} of the run the calling thread works for, or {@code null}}
+     *
+     * <p>Same null-returning contract as {@link #currentSharedCollectionDetector()}, for woven calls
+     * that do not know a test is in progress; it follows a handed task and a started thread
+     * ({@link #agentContext}) (#2234).
+     */
+    static @Nullable UnreachableMaxPoolSizeDetector currentUnreachableMaxPoolSizeDetector() {
+        AsyncTestContext context = agentContext();
+        return context == null ? null : context.unreachableMaxPoolSizeDetector;
     }
 
     // ---- Phase 1 / Phase 3 detector accessors ----
