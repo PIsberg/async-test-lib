@@ -45,6 +45,10 @@ class DiscardedOfferWeavingTest {
      * because the weaver resolves the whole table against this class and throws for a missing one.
      */
     public static class StubConcurrencyHooks {
+        public static java.lang.ref.Cleaner.Cleanable cleanerRegister(java.lang.ref.Cleaner c, Object o, Runnable r) {
+            return c.register(o, r);
+        }
+
         public static java.util.concurrent.CompletableFuture<Object> orTimeout(
                 java.util.concurrent.CompletableFuture<Object> f, long timeout, java.util.concurrent.TimeUnit unit) {
             return f.orTimeout(timeout, unit);

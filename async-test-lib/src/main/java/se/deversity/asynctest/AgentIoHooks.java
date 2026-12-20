@@ -219,6 +219,11 @@ public final class AgentIoHooks {
                 () -> Files.copy(source, target, options));
     }
 
+    /** Weaves {@code Files.copy(Path, OutputStream)}, which reads the file. */
+    public static long filesCopy(Path source, OutputStream out) throws IOException {
+        return read(source, Files.copy(source, out));
+    }
+
     /** Weaves {@code Files.move(Path, Path, CopyOption[])}. */
     public static Path filesMove(Path source, Path target, CopyOption... options) throws IOException {
         List<CopyOption> chosen = List.of(options);

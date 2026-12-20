@@ -1710,6 +1710,8 @@ final class CollectionAccessWeaver {
                     java.io.InputStream.class, java.nio.file.Path.class, java.nio.file.CopyOption[].class),
             Entry.staticCall(java.nio.file.Files.class, "copy", "filesCopy",
                     java.nio.file.Path.class, java.nio.file.Path.class, java.nio.file.CopyOption[].class),
+            Entry.staticCall(java.nio.file.Files.class, "copy", "filesCopy",
+                    java.nio.file.Path.class, java.io.OutputStream.class),
             Entry.staticCall(java.nio.file.Files.class, "move", "filesMove",
                     java.nio.file.Path.class, java.nio.file.Path.class, java.nio.file.CopyOption[].class),
             Entry.staticCall(java.nio.file.Files.class, "newOutputStream", "filesNewOutputStream",

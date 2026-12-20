@@ -4420,6 +4420,7 @@ public final class AgentConcurrencyUtilHooks {
      * @since 1.17.0
      */
     public static Cleaner.Cleanable cleanerRegister(Cleaner receiver, Object object, Runnable action) {
+        ControlledSchedule.point();
         BlockingCleanerActionDetector detector = AsyncTestContext.currentBlockingCleanerActionDetector();
         return receiver.register(object, detector == null || action == null ? action : detector.watch(action));
     }

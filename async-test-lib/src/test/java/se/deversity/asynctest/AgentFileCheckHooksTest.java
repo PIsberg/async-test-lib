@@ -7,6 +7,7 @@ import org.junit.jupiter.api.io.TempDir;
 import se.deversity.asynctest.report.Violation;
 
 import java.io.ByteArrayInputStream;
+import java.io.ByteArrayOutputStream;
 import java.io.File;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.FileAlreadyExistsException;
@@ -219,6 +220,16 @@ class AgentFileCheckHooksTest {
     @Test
     void readAllLinesInACharset() throws Exception {
         assertReportedAfterARead(() -> AgentIoHooks.filesReadAllLines(file, StandardCharsets.UTF_8));
+    }
+
+    @Test
+    void copyToAStreamReadsTheFile() throws Exception {
+        assertReportedAfterARead(() -> {
+            var content = new ByteArrayOutputStream();
+            assertEquals(3, AgentIoHooks.filesCopy(file, content));
+            assertEquals("old", content.toString(StandardCharsets.UTF_8));
+            return content;
+        });
     }
 
     @Test
