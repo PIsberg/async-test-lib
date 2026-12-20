@@ -131,7 +131,8 @@ class AgentDiscardedTaskHooksTest {
         Thread caller = new Thread(() -> {
             AsyncTestContext.install(context);
             try {
-                AgentConcurrencyUtilHooks.invokeAll(pool, List.of(() -> "never", () -> "never either"));
+                // Three: the busy worker and the queued task may each stand for one the pool still runs.
+                AgentConcurrencyUtilHooks.invokeAll(pool, List.of(() -> "never", () -> "nor", () -> "this"));
             } catch (InterruptedException e) {
                 Thread.currentThread().interrupt();
             } finally {
@@ -156,9 +157,10 @@ class AgentDiscardedTaskHooksTest {
         while (pool.getActiveCount() > 0 || !pool.getQueue().isEmpty()) {
             Thread.onSpinWait();
         }
-        List<Future<Object>> results = AgentConcurrencyUtilHooks.invokeAll(pool, List.of(() -> "one", () -> "two"));
+        // One task: a second could find the queue slot still taken by the first, and be dropped.
+        List<Future<Object>> results = AgentConcurrencyUtilHooks.invokeAll(pool, List.of(() -> "one"));
 
-        assertEquals(List.of("one", "two"), List.of(results.get(0).get(), results.get(1).get()));
+        assertEquals("one", results.get(0).get());
         assertTrue(findingsOnceThePoolEnded().isEmpty());
     }
 

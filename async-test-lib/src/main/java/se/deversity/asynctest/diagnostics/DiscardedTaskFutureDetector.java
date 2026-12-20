@@ -12,8 +12,8 @@ import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Iterator;
 import java.util.List;
+import java.util.ListIterator;
 import java.util.Map;
-import java.util.NoSuchElementException;
 import java.util.concurrent.Callable;
 import java.util.concurrent.Future;
 import java.util.concurrent.RejectedExecutionHandler;
@@ -265,20 +265,17 @@ public final class DiscardedTaskFutureDetector {
                 @Override
                 public Iterator<Callable<T>> iterator() {
                     return new Iterator<>() {
-                        private int next;
+                        private final ListIterator<Callable<T>> rest = counted.listIterator();
 
                         @Override
                         public boolean hasNext() {
-                            handedOver = next;
-                            return next < counted.size();
+                            handedOver = rest.nextIndex();
+                            return rest.hasNext();
                         }
 
                         @Override
                         public Callable<T> next() {
-                            if (next >= counted.size()) {
-                                throw new NoSuchElementException();
-                            }
-                            return counted.get(next++);
+                            return rest.next();
                         }
                     };
                 }

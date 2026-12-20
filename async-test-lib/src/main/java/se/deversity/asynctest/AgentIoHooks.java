@@ -297,7 +297,7 @@ public final class AgentIoHooks {
             throws IOException {
         boolean claims = options.contains(StandardOpenOption.CREATE_NEW);
         if (!options.contains(StandardOpenOption.WRITE)
-                || !claims && !options.contains(StandardOpenOption.TRUNCATE_EXISTING)) {
+                || (!claims && !options.contains(StandardOpenOption.TRUNCATE_EXISTING))) {
             return call.make();
         }
         return write(path, true, !claims, call);

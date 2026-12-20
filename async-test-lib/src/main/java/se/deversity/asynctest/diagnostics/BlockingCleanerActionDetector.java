@@ -78,9 +78,6 @@ public final class BlockingCleanerActionDetector {
     /** Asked only inside a watched action, so a run without one never loads the management classes. */
     private static final class Threads {
         static final ThreadMXBean BEAN = ManagementFactory.getThreadMXBean();
-
-        private Threads() {
-        }
     }
 
     /** One blocking call, at one place in the code, on one Cleaner's thread. */

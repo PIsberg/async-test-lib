@@ -74,6 +74,9 @@ class SubstitutionHooksArePointsTest {
             // The super call inside a pool's own execute, remove or shutdownNow: the call that led to
             // the override was the point (#1238). And the agent's report of such a pool.
             "superExecute", "superRemove", "superShutdownNow", "poolSuperCallsWoven",
+            // The super call inside a pool's queue, reached from that same override or from the pool
+            // itself, and the call before a cast that gives the queue a point already read (#2229).
+            "superQueueOffer", "superQueuePut", "queueBehindView",
             // Inserted at the entry and before each return of a TimerTask's run(), which the timer
             // thread calls, not the code under test (#1351).
             "timerTaskStarting", "timerTaskEnded");

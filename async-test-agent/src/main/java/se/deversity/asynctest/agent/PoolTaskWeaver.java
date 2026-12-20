@@ -236,7 +236,8 @@ final class PoolTaskWeaver implements AsmVisitorWrapper {
     }
 
     private static boolean isOneOfTheQueues(TypeDefinition type) {
-        return QUEUES.stream().anyMatch(type::represents);
+        TypeDescription erased = type.asErasure(); // extends LinkedBlockingQueue<Runnable>, not the raw type
+        return QUEUES.stream().anyMatch(erased::represents);
     }
 
     /**
@@ -365,7 +366,7 @@ final class PoolTaskWeaver implements AsmVisitorWrapper {
                 Site override = site(pool, handler, access, name, descriptor);
                 Site site = override != null || !marksHandlers ? override : handlerBody(access, name, descriptor);
                 return new MethodVisitor(Opcodes.ASM9, delegate) {
-                    /** Whether a pool's queue was read above, in the order of the code. */
+                    // Whether a pool's queue was read above, in the order of the code.
                     private boolean queueRead;
 
                     @Override

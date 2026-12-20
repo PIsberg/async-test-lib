@@ -1733,7 +1733,7 @@ final class CollectionAccessWeaver {
             Entry.staticCall(java.nio.channels.FileChannel.class, "open", "fileChannelOpen",
                     java.nio.file.Path.class, java.nio.file.OpenOption[].class),
             Entry.staticCall(java.nio.channels.FileChannel.class, "open", "fileChannelOpen",
-                    java.nio.file.Path.class, java.util.Set.class, java.nio.file.attribute.FileAttribute[].class),
+                    java.nio.file.Path.class, Set.class, java.nio.file.attribute.FileAttribute[].class),
             Entry.staticCall(java.net.InetAddress.class, "getByName", "inetGetByName", String.class),
             Entry.staticCall(java.net.InetAddress.class, "getAllByName", "inetGetAllByName", String.class),
             Entry.staticCall(java.net.InetAddress.class, "getLocalHost", "inetGetLocalHost"),

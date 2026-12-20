@@ -9288,7 +9288,7 @@ public final class AgentConcurrencyUtilHooks {
      * @since 1.17.0
      */
     public static @Nullable Object queueBehindView(@Nullable Object read) {
-        return read instanceof UnwrappingTaskQueue view ? view.queue() : read;
+        return read instanceof UnwrappingTaskQueue view ? view.queue() : read; // NOPMD LooseCoupling - this very view
     }
 
     /**
