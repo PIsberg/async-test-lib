@@ -1951,12 +1951,12 @@ final class Corpus {
                             + "recorded: the woven submit and get are the feed (#2232)",
                     IssueSeverity.HIGH),
 
-            new RecordingSubject("agent_submit_aFullPoolRunsOnTheCaller", JDK,
+            new RecordingSubject("agent_submit_aPoolWithRoomQueues", JDK,
                     "java.util.concurrent.ThreadPoolExecutor",
                     DetectorType.DISCARDED_TASK_FUTURE, Contract.THREAD_SAFE,
                     RecordingSubject.Expectation.MUST_STAY_SILENT,
-                    "the same pool, submissions and wait, with CallerRunsPolicy. The pair separates on the "
-                            + "rejection handler"),
+                    "the same policy, submissions and timed-out wait, with a second queue slot: the third "
+                            + "task runs once the first is done. The pair separates on the drop alone"),
 
             new RecordingSubject("agent_serviceLoader_sharedByEveryThread", JDK,
                     "java.util.ServiceLoader",

@@ -2612,14 +2612,15 @@ class CorpusAgentPairLaneTest {
     // --- DiscardedTaskFuture (#2232) ------------------------------------------------------------
 
     /**
-     * Fills a pool of one thread and one queue slot, submits a third task and waits briefly for it,
-     * then lets the pool finish.
+     * Gives a discarding pool of one thread and {@code slots} queue slots three tasks, waits briefly
+     * for the third, then lets the pool finish.
      */
-    private static void submitToAFullPool(java.util.concurrent.RejectedExecutionHandler handler) throws Exception {
+    private static void submitAThirdTask(int slots) throws Exception {
         java.util.concurrent.CountDownLatch running = new java.util.concurrent.CountDownLatch(1);
         java.util.concurrent.CountDownLatch gate = new java.util.concurrent.CountDownLatch(1);
         java.util.concurrent.ThreadPoolExecutor pool = new java.util.concurrent.ThreadPoolExecutor(1, 1, 1, java.util.concurrent.TimeUnit.SECONDS,
-                new java.util.concurrent.ArrayBlockingQueue<>(1), handler);
+                new java.util.concurrent.ArrayBlockingQueue<>(slots),
+                new java.util.concurrent.ThreadPoolExecutor.DiscardPolicy());
         try {
             pool.execute(() -> {
                 running.countDown();
@@ -2647,13 +2648,13 @@ class CorpusAgentPairLaneTest {
     /** The pool drops the third task and its future never completes. */
     @AsyncTest(threads = THREADS, invocations = INVOCATIONS, timeoutMs = 20_000, detectAll = true)
     void agent_submit_aFullPoolDiscards() throws Exception {
-        submitToAFullPool(new java.util.concurrent.ThreadPoolExecutor.DiscardPolicy());
+        submitAThirdTask(1);
     }
 
-    /** The submitting thread runs the third task. */
+    /** The third task has a slot, so it runs after the caller gave up waiting. */
     @AsyncTest(threads = THREADS, invocations = INVOCATIONS, timeoutMs = 20_000, detectAll = true)
-    void agent_submit_aFullPoolRunsOnTheCaller() throws Exception {
-        submitToAFullPool(new java.util.concurrent.ThreadPoolExecutor.CallerRunsPolicy());
+    void agent_submit_aPoolWithRoomQueues() throws Exception {
+        submitAThirdTask(2);
     }
 
     // --- SharedServiceLoader (#2235) ------------------------------------------------------------
