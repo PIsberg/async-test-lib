@@ -6,11 +6,13 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import se.deversity.asynctest.report.Violation;
 
+import java.io.BufferedReader;
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
 import java.io.File;
 import java.io.FileWriter;
 import java.io.IOException;
+import java.io.InputStream;
 import java.nio.channels.FileChannel;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.FileAlreadyExistsException;
@@ -236,8 +238,73 @@ class AgentFileCheckHooksTest {
         });
     }
 
+    /** Opened before another thread's write and read after it: the read is what counts, not the open (#2247). */
     @Test
-    void aStreamReadCountsWhereItOpens() throws Exception {
+    void aStreamOpenedBeforeAWriteButReadAfterItIsSilent() throws Exception {
+        assertSilentWhenReadAfterTheirWrite(() -> AgentIoHooks.filesNewInputStream(file), in -> {
+            try (InputStream stream = (InputStream) in) {
+                return new String(stream.readAllBytes(), StandardCharsets.UTF_8);
+            }
+        });
+    }
+
+    @Test
+    void aReaderOpenedBeforeAWriteButReadAfterItIsSilent() throws Exception {
+        assertSilentWhenReadAfterTheirWrite(() -> AgentIoHooks.filesNewBufferedReader(file), in -> {
+            try (BufferedReader reader = (BufferedReader) in) {
+                return reader.readLine();
+            }
+        });
+        assertSilentWhenReadAfterTheirWrite(() -> AgentIoHooks.filesNewBufferedReader(file, StandardCharsets.UTF_8), in -> {
+            try (BufferedReader reader = (BufferedReader) in) {
+                return reader.readLine();
+            }
+        });
+    }
+
+    /** The stream handed back is still a file's to the blocking-I/O-under-lock hooks. */
+    @Test
+    void theStreamHandedBackIsStillRealIo() throws Exception {
+        Files.writeString(file, "old");
+        try (InputStream in = AgentIoHooks.filesNewInputStream(file)) {
+            assertTrue(AgentIoHooks.realIo(in), in.getClass().getName());
+        }
+    }
+
+    @Test
+    void aStreamOpenedButNeverReadReadsNothing() throws Exception {
+        Files.writeString(file, "old");
+        on(first, () -> {
+            AgentIoHooks.filesNewInputStream(file).close();
+            return null;
+        });
+        on(second, () -> AgentIoHooks.filesWriteString(file, "theirs"));
+        on(first, () -> AgentIoHooks.filesWriteString(file, "mine"));
+        assertFalse(AsyncTestContext.fileCheckThenActDetector().analyze().hasIssues());
+    }
+
+    /** What a test hands the opened stream or reader to, to read it. */
+    private interface ReadIt {
+        String read(Object opened) throws IOException;
+    }
+
+    /** The first thread opens, the second writes, then the first reads what the second wrote and writes. */
+    private void assertSilentWhenReadAfterTheirWrite(Callable<?> open, ReadIt read) throws Exception {
+        Files.writeString(file, "old");
+        Object[] opened = new Object[1];
+        on(first, () -> opened[0] = open.call());
+        on(second, () -> AgentIoHooks.filesWriteString(file, "theirs"));
+        on(first, () -> {
+            assertEquals("theirs", read.read(opened[0]), "premise: the read saw the other thread's write");
+            return AgentIoHooks.filesWriteString(file, "mine");
+        });
+        List<Violation> found = AsyncTestContext.fileCheckThenActDetector().analyze().structuredViolations;
+        assertTrue(found.isEmpty(), found::toString);
+        AsyncTestContext.fileCheckThenActDetector().markInvocationStart(); // a fresh round for the next call
+    }
+
+    @Test
+    void aStreamReadCountsWhereItIsRead() throws Exception {
         assertReportedAfterARead(() -> {
             try (var in = AgentIoHooks.filesNewInputStream(file)) {
                 assertEquals("old", new String(in.readAllBytes(), StandardCharsets.UTF_8));

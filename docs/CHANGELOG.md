@@ -154,6 +154,11 @@ Releases 1.13.2 and older are in [CHANGELOG-ARCHIVE.md](CHANGELOG-ARCHIVE.md).
 
 ### Fixed
 
+- **A file read through `Files.newInputStream` or `newBufferedReader` counts where it is read** (#2247).
+  `FILE_CHECK_THEN_ACT` took the open for the read, so code that opened the file, then took the lock that
+  guards it, then read and wrote it inside, was reported as a `lostUpdate`. The stream or reader is now
+  wrapped and the read recorded at its first read; one never read records nothing. `Files.lines` and the
+  `java.io` constructors still count at the open, since what they return cannot be wrapped as itself.
 - **Four gaps the review of #2238 and #2229 found** (#2242 review).
   - **A lock file is no longer a write.** A `FileOutputStream` opened on an empty or absent file only to
     lock it was recorded as a write, so a lock-file idiom was reported as `staleAbsence`. Such an open is
