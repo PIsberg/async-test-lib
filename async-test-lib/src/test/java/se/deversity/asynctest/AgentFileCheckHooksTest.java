@@ -16,11 +16,14 @@ import java.io.InputStream;
 import java.nio.channels.FileChannel;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.FileAlreadyExistsException;
+import java.nio.file.FileSystem;
+import java.nio.file.FileSystems;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
 import java.nio.file.StandardOpenOption;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.Callable;
 import java.util.concurrent.ExecutionException;
@@ -269,6 +272,35 @@ class AgentFileCheckHooksTest {
         try (InputStream in = AgentIoHooks.filesNewInputStream(file)) {
             assertTrue(AgentIoHooks.realIo(in), in.getClass().getName());
         }
+    }
+
+    /** Another file system's stream is handed back as it is, and stays out of the blocking-I/O hooks. */
+    @Test
+    void aZipFileSystemStreamIsNotWrapped() throws Exception {
+        Path zip = file.resolveSibling("fs.zip");
+        try (FileSystem fs = FileSystems.newFileSystem(zip, Map.of("create", "true"))) {
+            Path inside = fs.getPath("/entry.txt");
+            Files.writeString(inside, "zipped");
+            try (InputStream in = AgentIoHooks.filesNewInputStream(inside)) {
+                assertFalse(AgentIoHooks.realIo(in), in.getClass().getName());
+                assertEquals("zipped", new String(in.readAllBytes(), StandardCharsets.UTF_8));
+            }
+        }
+    }
+
+    /** A read that threw read nothing: the read is recorded once it returned. */
+    @Test
+    void aReadThatThrowsReadsNothing() throws Exception {
+        Files.writeString(file, "old");
+        on(first, () -> {
+            InputStream in = AgentIoHooks.filesNewInputStream(file);
+            in.close();
+            assertThrows(IOException.class, in::read, "premise: a read after close throws");
+            return null;
+        });
+        on(second, () -> AgentIoHooks.filesWriteString(file, "theirs"));
+        on(first, () -> AgentIoHooks.filesWriteString(file, "mine"));
+        assertFalse(AsyncTestContext.fileCheckThenActDetector().analyze().hasIssues());
     }
 
     @Test
