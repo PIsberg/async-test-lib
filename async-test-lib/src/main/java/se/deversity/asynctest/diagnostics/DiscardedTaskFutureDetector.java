@@ -415,19 +415,22 @@ public final class DiscardedTaskFutureDetector {
     }
 
     /**
-     * {@return how many tasks {@code pool} took, at most, since {@code first} started} It counts every
+     * {@return how many tasks {@code pool} took, at most, since {@code call} started} It counts every
      * caller's, so the rest of what was handed over is a drop even while other tasks keep the pool busy
      * (#2244). A task that waited in the queue before the call is left out only while it is still there:
-     * one that is gone ran, was evicted or was removed, and the pool does not say which.
+     * one that is gone ran, was evicted or was removed, and the pool does not say which. Asked of each
+     * call in progress, with the calls after it.
+     *
+     * @param begunByOthers what the pool has begun, less what {@code call} and the calls after it started
      */
-    private static int takenSince(ThreadPoolExecutor pool, InvokeAllCall<?> first, long begunByOthers) {
+    private static int takenSince(ThreadPoolExecutor pool, InvokeAllCall<?> call, long begunByOthers) {
         // A worker the pool started without a task is active until its thread first unlocks it, so the
         // baseline can count tasks never begun (after prestartAllCoreThreads, say). Every task of these
-        // calls that started began after first did, so what was begun less those is a bound too.
-        long before = Math.min(first.begunBefore, begunByOthers);
+        // calls that started began after this one did, so what was begun less those is a bound too.
+        long before = Math.min(call.begunBefore, begunByOthers);
         long taken = pool.getTaskCount() - before; // before the queue is read, or a task leaving it is missed
         for (Runnable queued : pool.getQueue()) {
-            if (first.queuedBefore.contains(queued)) {
+            if (call.queuedBefore.contains(queued)) {
                 taken--;
             }
         }

@@ -375,21 +375,66 @@ class DiscardedTaskFutureDetectorTest {
         return queued;
     }
 
-    /** #2244: the worker and the queue slot are other callers', so neither stands for one of the call's tasks. */
+    /**
+     * A worker the pool started without a task counts as active until its thread first unlocks it
+     * (#2244 review). The threads here wait to run until the call has handed its tasks over, so the
+     * baseline is read while every worker is in that state.
+     */
     @Test
     void workersStartedBeforeTheCallAreNotTakenForTasksBegun() throws InterruptedException {
-        ThreadPoolExecutor pool = new ThreadPoolExecutor(4, 4, 1, TimeUnit.SECONDS,
-                new ArrayBlockingQueue<>(4), new ThreadPoolExecutor.DiscardPolicy());
+        CountDownLatch go = new CountDownLatch(1);
+        ThreadPoolExecutor pool = new ThreadPoolExecutor(4, 4, 1, TimeUnit.SECONDS, new ArrayBlockingQueue<>(4),
+                task -> new Thread(() -> {
+                    try {
+                        go.await();
+                    } catch (InterruptedException e) {
+                        Thread.currentThread().interrupt();
+                        return;
+                    }
+                    task.run();
+                }), new ThreadPoolExecutor.DiscardPolicy());
         pools.add(pool);
-        // Each counts as active until its thread first unlocks it, though it has begun nothing (#2244 review).
         pool.prestartAllCoreThreads();
         Thread caller = inInvokeAll(pool, 4); // all four run: nothing is dropped
+        go.countDown();
+        while (!pool.getQueue().isEmpty()) {
+            Thread.onSpinWait();
+        }
         detector.markRoundTimedOut();
         interruptAndJoin(caller);
 
         assertTrue(findings().isEmpty(), () -> findings().toString());
     }
 
+    /** A later call's drop counts from its own start, not the oldest call's, on a pool busy meanwhile (#2244 review). */
+    @Test
+    void aLaterCallsDropIsCountedFromItsOwnStart() throws Exception {
+        ThreadPoolExecutor pool = new ThreadPoolExecutor(2, 2, 1, TimeUnit.SECONDS, new ArrayBlockingQueue<>(1),
+                new ThreadPoolExecutor.DiscardPolicy());
+        pools.add(pool);
+        Thread older = inInvokeAll(pool, 1); // runs, holding one worker
+        for (int i = 0; i < 10; i++) {
+            pool.submit(() -> { }).get(); // others' traffic on the other worker
+        }
+        CountDownLatch running = new CountDownLatch(1);
+        pool.execute(() -> {
+            running.countDown();
+            try {
+                gate.await();
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+            }
+        });
+        running.await();
+        Thread later = inInvokeAll(pool, 3); // one queues, two are dropped
+        detector.markRoundTimedOut();
+        interruptAndJoin(later);
+        interruptAndJoin(older);
+
+        assertEquals("2", onlyFinding("waitOnDiscardedTask", IssueSeverity.HIGH).attributes().get("discarded"));
+    }
+
+    /** #2244: the worker and the queue slot are other callers', so neither stands for one of the call's tasks. */
     @Test
     void tasksDroppedWhileOthersKeepThePoolBusyAreCounted() throws InterruptedException {
         ThreadPoolExecutor pool = pool(1, new ThreadPoolExecutor.DiscardPolicy());
