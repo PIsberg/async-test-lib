@@ -1,6 +1,8 @@
 package com.example.agentfixture;
 
+import java.util.List;
 import java.util.concurrent.ArrayBlockingQueue;
+import java.util.concurrent.Callable;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutionException;
@@ -13,7 +15,7 @@ import java.util.concurrent.TimeoutException;
 /**
  * Loads a value on a pool whose one worker and one queue slot are taken (#2232). What becomes of the
  * load is up to the rejection handler it is built with. It records nothing: the woven submit,
- * supplyAsync, get and join are the only feed.
+ * supplyAsync, invokeAll, get and join are the only feed.
  */
 public final class DroppingLoader implements AutoCloseable {
 
@@ -44,6 +46,14 @@ public final class DroppingLoader implements AutoCloseable {
     /** {@return the value, or {@code null} when it did not come in time} */
     public String supplyAndWait() throws InterruptedException, ExecutionException {
         return within(CompletableFuture.supplyAsync(() -> "value", pool));
+    }
+
+    /**
+     * {@return the values, if the pool ran every task}; a pool that dropped one keeps the caller here
+     * (#2240). There are three, since the busy worker and the queued task may each stand for one of them.
+     */
+    public List<Future<String>> loadAll() throws InterruptedException {
+        return pool.invokeAll(List.<Callable<String>>of(() -> "one", () -> "two", () -> "three"));
     }
 
     /** Warms a cache and keeps no future, which is what a discarding policy is for. */

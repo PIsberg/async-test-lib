@@ -48,6 +48,16 @@ class FileCheckThenActWeavingTest {
         ModelFiles.countedOnce();
     }
 
+    @AsyncTest(threads = 2, invocations = 5, includes = DetectorType.FILE_CHECK_THEN_ACT)
+    void bothCallersOpenAStreamOnTheModel() throws Exception {
+        ModelFiles.streamedTwice();
+    }
+
+    @AsyncTest(threads = 2, invocations = 5, includes = DetectorType.FILE_CHECK_THEN_ACT)
+    void oneIncrementWrittenThroughAWriterIsLost() throws Exception {
+        ModelFiles.streamCountedOnce();
+    }
+
     @AfterAll
     static void verdict() {
         try {
@@ -56,6 +66,10 @@ class FileCheckThenActWeavingTest {
                     "two threads found no model and both wrote it: " + found);
             assertTrue(found.contains("counter.txt: the write at ModelFiles"),
                     "two threads read one count and both wrote it back: " + found);
+            assertTrue(found.contains("streamed.bin: the write at ModelFiles"),
+                    "two threads found no model and both opened a FileOutputStream on it: " + found);
+            assertTrue(found.contains("tally.txt: the write at ModelFiles"),
+                    "two threads read one count with a FileReader and both wrote it with a FileWriter: " + found);
         } finally {
             findings.close();
         }

@@ -5,8 +5,10 @@ import org.junit.jupiter.api.Test;
 import se.deversity.asynctest.report.Violation;
 
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.List;
 import java.util.concurrent.ArrayBlockingQueue;
+import java.util.concurrent.Callable;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.Future;
@@ -19,6 +21,8 @@ import java.util.concurrent.atomic.AtomicReference;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -267,6 +271,109 @@ class DiscardedTaskFutureDetectorTest {
         DiscardedTaskFutureDetector.Report report = detector.analyze();
         assertFalse(report.hasIssues(), report::toString);
         assertFalse(report.toString().isBlank());
+    }
+
+    /** Calls {@code invokeAll} with {@code count} tasks on a thread of its own, which ends when interrupted. */
+    private Thread inInvokeAll(ThreadPoolExecutor pool, int count) throws InterruptedException {
+        List<Callable<String>> tasks = new ArrayList<>();
+        for (int i = 0; i < count; i++) {
+            tasks.add(() -> {
+                gate.await();
+                return "done";
+            });
+        }
+        DiscardedTaskFutureDetector.InvokeAllCall<String> call = detector.invokeAllStarts(pool, tasks);
+        assertNotNull(call, "premise: the pool's handler drops in silence");
+        Thread caller = new Thread(() -> {
+            try {
+                pool.invokeAll(call.tasks());
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+            } finally {
+                detector.invokeAllEnded(call);
+            }
+        });
+        caller.start();
+        while (caller.getState() != Thread.State.WAITING) {
+            Thread.onSpinWait();
+        }
+        return caller;
+    }
+
+    private static void interruptAndJoin(Thread caller) throws InterruptedException {
+        caller.interrupt();
+        caller.join();
+    }
+
+    /** #2240: the caller never gets the futures, so the call is judged by its tasks. */
+    @Test
+    void tasksDroppedInsideInvokeAllAreReportedOnce() throws InterruptedException {
+        ThreadPoolExecutor pool = pool(1, new ThreadPoolExecutor.DiscardPolicy());
+        Thread caller = inInvokeAll(pool, 4); // one runs, one queues, two are dropped
+        detector.markRoundTimedOut();
+        interruptAndJoin(caller);
+
+        Violation v = onlyFinding("waitOnDiscardedTask", IssueSeverity.HIGH);
+        assertEquals("2", v.attributes().get("discarded"));
+        assertTrue(v.toString().contains("invokeAll"), v::toString);
+    }
+
+    @Test
+    void anInvokeAllStillWaitingAtTheEndIsReported() throws InterruptedException {
+        ThreadPoolExecutor pool = pool(1, new ThreadPoolExecutor.DiscardOldestPolicy());
+        Thread caller = inInvokeAll(pool, 3);
+
+        assertEquals("1", onlyFinding("waitOnDiscardedTask", IssueSeverity.HIGH).attributes().get("discarded"));
+        interruptAndJoin(caller);
+    }
+
+    @Test
+    void aSlowInvokeAllWhoseTasksAllRunOrQueueIsSilent() throws InterruptedException {
+        ThreadPoolExecutor pool = pool(4, new ThreadPoolExecutor.DiscardPolicy());
+        Thread caller = inInvokeAll(pool, 5);
+        detector.markRoundTimedOut();
+        interruptAndJoin(caller); // which cancels the queued tasks: the worker then takes them unrun
+        finish(pool);
+
+        assertTrue(findings().isEmpty(), () -> findings().toString());
+    }
+
+    @Test
+    void anInvokeAllThatReturnedIsSilent() throws InterruptedException {
+        ThreadPoolExecutor pool = pool(4, new ThreadPoolExecutor.DiscardPolicy());
+        Thread caller = inInvokeAll(pool, 5);
+        gate.countDown();
+        caller.join();
+
+        assertTrue(findings().isEmpty(), () -> findings().toString());
+    }
+
+    @Test
+    void anInvokeAllWhoseTasksShutdownNowHandedBackIsSilent() throws InterruptedException {
+        ThreadPoolExecutor pool = pool(4, new ThreadPoolExecutor.DiscardPolicy());
+        Thread caller = inInvokeAll(pool, 5);
+        pool.shutdownNow();
+
+        assertTrue(findings().isEmpty(), () -> findings().toString());
+        interruptAndJoin(caller);
+    }
+
+    @Test
+    void anInvokeAllOnAPoolThatTellsItsCallersIsNotFollowed() {
+        List<Callable<String>> tasks = List.of(() -> "done");
+        assertNull(detector.invokeAllStarts(null, tasks));
+        assertNull(detector.invokeAllStarts(pool(1, new ThreadPoolExecutor.DiscardPolicy()), null));
+        assertNull(detector.invokeAllStarts(pool(1, new ThreadPoolExecutor.DiscardPolicy()),
+                Collections.<Callable<String>>singletonList(null)), "the pool refuses a missing task itself");
+        assertNull(detector.invokeAllStarts(pool(1, new ThreadPoolExecutor.CallerRunsPolicy()), tasks));
+        ThreadPoolExecutor neverFull = new ThreadPoolExecutor(1, 1, 1, TimeUnit.SECONDS, new LinkedBlockingQueue<>(),
+                new ThreadPoolExecutor.DiscardPolicy());
+        pools.add(neverFull);
+        assertNull(detector.invokeAllStarts(neverFull, tasks), "an unbounded queue refuses nothing");
+        ThreadPoolExecutor ownFutures = new ThreadPoolExecutor(1, 1, 1, TimeUnit.SECONDS, new ArrayBlockingQueue<>(1),
+                new ThreadPoolExecutor.DiscardPolicy()) { };
+        pools.add(ownFutures);
+        assertNull(detector.invokeAllStarts(ownFutures, tasks), "a subclass may make its own futures");
     }
 
     @Test

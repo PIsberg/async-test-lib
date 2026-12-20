@@ -1,6 +1,8 @@
 package se.deversity.asynctest.agent;
 
 import com.example.agentfixture.LambdaRejectionBean;
+import com.example.agentfixture.EagerPoolBean;
+import com.example.agentfixture.EagerPoolBean.TaskQueue;
 import com.example.agentfixture.PassingOnThreadPoolBean.DeeperPool;
 import com.example.agentfixture.PassingOnThreadPoolBean.PassingOnPool;
 import net.bytebuddy.ByteBuddy;
@@ -15,6 +17,7 @@ import se.deversity.asynctest.AgentConcurrencyUtilHooks;
 import java.nio.charset.StandardCharsets;
 import java.util.Arrays;
 import java.util.concurrent.LinkedBlockingQueue;
+import java.util.concurrent.PriorityBlockingQueue;
 import java.util.concurrent.ScheduledThreadPoolExecutor;
 import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
@@ -175,6 +178,40 @@ class PoolTaskWeaverTest {
         assertNull(superCall(LeakyTimer.class, "java/util/concurrent/ScheduledThreadPoolExecutor", "execute", run),
                 "a scheduled pool has an execute of its own, which queues no wrapper");
         assertNull(superCall(LambdaRejectionBean.class, "java/lang/Object", "execute", run), "no pool");
+    }
+
+    @Test
+    @DisplayName("a queue subclass's super offer and put go through a hook, and so does nothing else of it (#2229)")
+    void superCallsOfAPoolsQueueAreRewritten() {
+        String queue = "java/util/concurrent/LinkedBlockingQueue";
+        PoolTaskWeaver.SuperCall offer = superCall(TaskQueue.class, queue, "offer", "(Ljava/lang/Object;)Z");
+        assertNotNull(offer);
+        assertEquals("(Ljava/util/concurrent/BlockingQueue;Ljava/lang/Object;Ljava/lang/invoke/MethodHandle;)Z",
+                offer.hookDescriptor());
+        assertNotNull(superCall(TaskQueue.class, queue, "put", "(Ljava/lang/Object;)V"));
+        assertNull(superCall(TaskQueue.class, queue, "poll", "()Ljava/lang/Object;"));
+        assertNull(superCall(SortedTasks.class, "java/util/concurrent/PriorityBlockingQueue", "offer",
+                "(Ljava/lang/Object;)Z"), "a pool with such a queue is given no wrapper (#2227)");
+        assertTrue(woven(TaskQueue.class, AgentConcurrencyUtilHooks.class).contains("superQueueOffer"));
+        assertFalse(woven(TaskQueue.class, OlderHooks.class).contains("superQueueOffer"));
+    }
+
+    /** A queue that compares its tasks. */
+    static class SortedTasks extends PriorityBlockingQueue<Runnable> {
+        private static final long serialVersionUID = 1L;
+
+        @Override
+        public boolean offer(Runnable task) {
+            return super.offer(task);
+        }
+    }
+
+    @Test
+    @DisplayName("a cast after a getQueue reaches the queue itself, and one elsewhere is untouched")
+    void aCastOfAPoolsQueueIsRewritten() {
+        assertTrue(woven(EagerPoolBean.ForcingPool.class, AgentConcurrencyUtilHooks.class).contains("queueBehindView"));
+        assertFalse(woven(EagerPoolBean.ForcingPool.class, OlderHooks.class).contains("queueBehindView"));
+        assertFalse(woven(EagerPoolBean.PuttingPool.class, AgentConcurrencyUtilHooks.class).contains("queueBehindView"));
     }
 
     /** A scheduled pool that overrides {@code execute}. */

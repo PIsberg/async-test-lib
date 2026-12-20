@@ -37,7 +37,8 @@ class BlockingCleanerActionSparesAnActionThatOnlyFreesTest {
         findings = AsyncFindings.collect();
     }
 
-    @AsyncTest(threads = 2, invocations = 1, timeoutMs = 30_000, includes = DetectorType.BLOCKING_CLEANER_ACTION)
+    /** Four threads: the first actions of a JVM load classes together, and block each other doing so (#2237). */
+    @AsyncTest(threads = 4, invocations = 1, timeoutMs = 30_000, includes = DetectorType.BLOCKING_CLEANER_ACTION)
     void anActionThatOnlyFrees() throws InterruptedException {
         NativePages.freedAtOnce();
     }

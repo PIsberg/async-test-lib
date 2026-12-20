@@ -107,7 +107,8 @@ or `lock::lock` compiles to an `invokedynamic`, and the JVM makes the call from 
   `includes=`, or is a reference to another class's method or to one a subclass can override (#1238). To observe a `ThreadPoolExecutor`'s task, the run's
   `execute` queues a wrapper around it. The woven `shutdownNow`, `remove` and `getQueue()` give back
   and find your own task, and a woven `beforeExecute`, `afterExecute` or `rejectedExecution` is handed
-  it (#1173). The
+  it (#1173). A queue you cast to its own class, or read with `super.getQueue()`, is the pool's own and
+  holds the wrappers. The
   shared-instance hooks (a `MessageDigest`, a `Calendar`, a `SimpleDateFormat` and the rest) reach
   the same threads: a thread started through a woven start works for the run of the thread that
   started it until that run is analysed, and a pool thread for the run that handed it a task or

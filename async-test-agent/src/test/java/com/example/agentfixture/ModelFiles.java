@@ -1,7 +1,13 @@
 package com.example.agentfixture;
 
+import java.io.BufferedReader;
 import java.io.ByteArrayInputStream;
+import java.io.File;
+import java.io.FileOutputStream;
+import java.io.FileReader;
+import java.io.FileWriter;
 import java.io.IOException;
+import java.io.OutputStream;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -12,7 +18,7 @@ import java.util.concurrent.CyclicBarrier;
 /**
  * A model cache and a counter kept in files, used by two threads (#2034, #1975). A barrier between
  * the check and the write makes the bad order happen every time. It records nothing: the woven
- * {@code Files} calls are the only feed.
+ * {@code Files} and {@code java.io} calls are the only feed.
  */
 public final class ModelFiles {
 
@@ -81,6 +87,69 @@ public final class ModelFiles {
             throw new IllegalStateException("the lock keeps both increments");
         }
         delete(counter, dir);
+    }
+
+    /** The same bug in {@code java.io} (#2238): both threads find no model and both open a stream on it. */
+    public static void streamedTwice() throws IOException, InterruptedException {
+        Path dir = Files.createTempDirectory("models");
+        File model = new File(dir.toFile(), "streamed.bin");
+        CyclicBarrier bothChecked = new CyclicBarrier(2);
+        onTwoThreads(() -> {
+            if (!model.exists()) {
+                bothChecked.await();
+                try (OutputStream out = new FileOutputStream(model)) {
+                    out.write(new byte[8]);
+                }
+            }
+        });
+        delete(model.toPath(), dir);
+    }
+
+    /** The same lost increment read and written through {@code java.io} (#2238). */
+    public static void streamCountedOnce() throws IOException, InterruptedException {
+        Path dir = Files.createTempDirectory("counter");
+        Path counter = Files.writeString(dir.resolve("tally.txt"), "0");
+        CyclicBarrier bothRead = new CyclicBarrier(2);
+        onTwoThreads(() -> {
+            int count = countIn(counter);
+            bothRead.await();
+            store(counter, count + 1);
+        });
+        delete(counter, dir);
+    }
+
+    /** Correct: {@link #streamedTwice} and {@link #streamCountedOnce} with one lock over each pair. */
+    public static void streamedUnderOneLock() throws IOException, InterruptedException {
+        Path dir = Files.createTempDirectory("counter");
+        Path counter = Files.writeString(dir.resolve("tally.txt"), "0");
+        File model = new File(dir.toFile(), "streamed.bin");
+        onTwoThreads(() -> {
+            synchronized (LOCK) {
+                if (!model.exists()) {
+                    try (OutputStream out = new FileOutputStream(model)) {
+                        out.write(new byte[8]);
+                    }
+                }
+                store(counter, countIn(counter) + 1);
+            }
+        });
+        if (countIn(counter) != 2) {
+            throw new IllegalStateException("the lock keeps both increments");
+        }
+        Files.deleteIfExists(model.toPath());
+        delete(counter, dir);
+    }
+
+    private static int countIn(Path counter) throws IOException {
+        try (BufferedReader in = new BufferedReader(new FileReader(counter.toString(), StandardCharsets.UTF_8))) {
+            return Integer.parseInt(in.readLine());
+        }
+    }
+
+    private static void store(Path counter, int count) throws IOException {
+        try (FileWriter out = new FileWriter(counter.toFile(), StandardCharsets.UTF_8, false)) {
+            out.write(Integer.toString(count));
+        }
     }
 
     private static void onTwoThreads(Step step) throws InterruptedException {

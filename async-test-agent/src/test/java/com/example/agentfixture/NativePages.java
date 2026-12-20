@@ -1,8 +1,11 @@
 package com.example.agentfixture;
 
+import java.lang.management.ManagementFactory;
+import java.lang.management.ThreadInfo;
 import java.lang.ref.Cleaner;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.concurrent.locks.ReentrantLock;
 
 /**
@@ -53,6 +56,33 @@ public final class NativePages {
         collectUntil(freed);
     }
 
+    /** The bug: the action enters a {@code synchronized} block the dropping thread is inside (#2237). */
+    public static void freedInsideAMonitorInUse() throws InterruptedException {
+        Object table = new Object();
+        AtomicReference<Thread> cleaner = new AtomicReference<>();
+        CountDownLatch freed = new CountDownLatch(1);
+        synchronized (table) {
+            drop(() -> {
+                cleaner.set(Thread.currentThread());
+                synchronized (table) {
+                    freed.countDown();
+                }
+            });
+            for (int i = 0; i < 500 && !isBlockedOn(table, cleaner.get()); i++) {
+                System.gc();
+                TimeUnit.MILLISECONDS.sleep(10);
+            }
+        }
+        collectUntil(freed);
+    }
+
+    /** A thread also blocks on monitors of the JDK's, while a class loads, so this names the one. */
+    private static boolean isBlockedOn(Object monitor, Thread thread) {
+        ThreadInfo info = thread == null ? null : ManagementFactory.getThreadMXBean().getThreadInfo(thread.threadId());
+        return info != null && info.getThreadState() == Thread.State.BLOCKED && info.getLockInfo() != null
+                && info.getLockInfo().getIdentityHashCode() == System.identityHashCode(monitor);
+    }
+
     /** Correct: the action frees, under a lock nobody else wants. */
     public static void freedAtOnce() throws InterruptedException {
         ReentrantLock table = new ReentrantLock();
@@ -60,7 +90,9 @@ public final class NativePages {
         drop(() -> {
             table.lock();
             try {
-                freed.countDown();
+                synchronized (table) {
+                    freed.countDown();
+                }
             } finally {
                 table.unlock();
             }

@@ -25,6 +25,25 @@ public final class ProviderLookup {
         return false;
     }
 
+    /** The same bug, with the loader handed on as an {@code Iterable} (#2239). */
+    public int countInTheCachedLoader() {
+        return count(cached);
+    }
+
+    /** Correct: {@link #countInTheCachedLoader} on a loader of the caller's own. */
+    public int countInAFreshLoader() {
+        return count(ServiceLoader.load(FileSystemProvider.class));
+    }
+
+    private static int count(Iterable<?> things) {
+        int[] walked = new int[1];
+        for (Object ignored : things) {
+            walked[0]++;
+        }
+        things.forEach(thing -> walked[0]++);
+        return walked[0];
+    }
+
     /** Correct: a loader of the caller's own. */
     public boolean findInAFreshLoader(String scheme) {
         for (FileSystemProvider provider : ServiceLoader.load(FileSystemProvider.class)) {

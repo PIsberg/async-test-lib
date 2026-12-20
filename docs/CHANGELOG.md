@@ -21,13 +21,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   completes nor cancels its future, so `get()` never returns. `DiscardedTaskFutureDetector` reports
   `waitOnDiscardedTask` (HIGH) when a thread waited and `discardedTask` (MEDIUM) when the future was
   kept. What `shutdownNow()` handed back and, with the agent, a future the caller never kept are
-  silent. The woven `submit`, `supplyAsync`, `runAsync`, `get` and `join` feed it. FACT on
+  silent. The woven `submit`, `supplyAsync`, `runAsync`, `get` and `join` feed it, and so does an
+  untimed `invokeAll` that never returns because one of its tasks was dropped (#2240). FACT on
   `OBSERVED`. Catalog entry 165.
 - **`SHARED_SERVICE_LOADER`: one `ServiceLoader` used by several threads** (#2235). A loader finds and
   keeps providers in plain fields while it is iterated, and its contract forbids use by several
   threads. `SharedServiceLoaderDetector` reports such a loader at HIGH unless one lock guarded every
-  use. The agent now weaves `iterator`, `stream`, `findFirst` and `reload`. FACT on `OBSERVED`.
-  Catalog entry 166.
+  use. The agent now weaves `iterator`, `stream`, `findFirst` and `reload`, and sees a loader
+  walked through an `Iterable` or with `forEach` (#2239). FACT on `OBSERVED`. Catalog entry 166.
 - **`UNREACHABLE_MAX_POOL_SIZE`: a pool its unbounded queue keeps at its core size** (#2234). A
   `ThreadPoolExecutor` grows beyond its core size only when its queue refuses a task, which an
   unbounded one never does. `UnreachableMaxPoolSizeDetector` reports, at MEDIUM, a pool seen with
@@ -37,15 +38,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **`BLOCKING_CLEANER_ACTION`: a `Cleaner` action that blocks its Cleaner's thread** (#2233). A
   `Cleaner` runs all its actions on one thread, so one that sleeps, waits, calls a database or asks
   for a lock someone else holds keeps every other cleanup waiting. `BlockingCleanerActionDetector`
-  reports it at MEDIUM with the call and its place; the same action run by `clean()` on its caller is
-  silent, and so are a free lock and file I/O. The agent now weaves `Cleaner.register`. PROMPT on
-  `OBSERVED`. Catalog entry 168.
+  reports it at MEDIUM with the call and its place, a wait to enter a `synchronized` block included
+  (#2237). The same action run by `clean()` on its caller is silent, and so are a free lock and file
+  I/O. The agent now weaves `Cleaner.register`. PROMPT on `OBSERVED`. Catalog entry 168.
 - **`FILE_CHECK_THEN_ACT`: a file written on a check or a read another thread had made stale** (#2034,
   #1975). `FileCheckThenActDetector` reports, at MEDIUM, a thread that found no file and wrote it in
   place after another thread had, and one that read a file and wrote it back over another thread's
   change. It judges the order of the calls per path and round, so it needs to know no lock. The agent
   now weaves `Files.exists`, `notExists`, `copy`, `move`, `newOutputStream`, `newBufferedWriter` and
-  `File.exists`. PROMPT on `OBSERVED`. Catalog entry 169.
+  `File.exists`, and (#2238) `newInputStream`, `newBufferedReader`, `lines`, `FileChannel.open` and the
+  `java.io` stream, reader and writer constructors that open a file by name. PROMPT on `OBSERVED`.
+  Catalog entry 169.
 - **`@AsyncTest(runSeed = N)` repeats a whole run, not only one round** (#2108, #2106). The seed a
   failing run prints is the failing round's, and `replaySeed` puts every round on it, so a failure
   that needs what earlier rounds left behind could not be brought back, and a check made after the run
@@ -92,6 +95,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   the agent queues a wrapper around each task, and a priority queue compares its tasks, so a correct
   `execute` threw a `ClassCastException`. A task is now wrapped only for a pool whose queue is, or
   extends, one of the JDK's first-in-first-out queues.
+- **Casting a pool's queue to its own class no longer throws inside a run** (found with #2229). Woven
+  code reads `pool.getQueue()` through a view that shows your own tasks, so
+  `((TaskQueue) pool.getQueue()).force(task)` threw a `ClassCastException`, and an `instanceof` was
+  false. Such a cast or `instanceof` now reaches the queue itself.
+- **A refused task that is queued by hand is observed** (#2229). Dubbo's `EagerThreadPoolExecutor` puts a
+  task into its queue when `super.execute` refused it, and a rejection handler that waits for room does
+  the same. That task ran as a thread of no run. It is now wrapped as it goes into the queue, when the
+  pool, its queue class and the handler are inside `includes=`.
 - **A pool that overrides `execute`, `remove` or `shutdownNow` is observed** (#1238). Dubbo's eager
   pool has this shape. Tasks given to their `execute` used to be left out of the run. The agent now rewrites the super
   calls of such a pool inside `includes=`, so its overrides still see your own tasks.

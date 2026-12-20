@@ -8,8 +8,13 @@ import se.deversity.asynctest.report.Violation;
 import se.deversity.vibetags.annotations.AITestDriven;
 import se.deversity.vibetags.annotations.AIThreadSafe;
 
+import java.lang.management.LockInfo;
+import java.lang.management.ManagementFactory;
+import java.lang.management.ThreadInfo;
+import java.lang.management.ThreadMXBean;
 import java.lang.ref.WeakReference;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
@@ -26,7 +31,7 @@ import java.util.concurrent.atomic.LongAdder;
  *
  * <p>Only the Cleaner's thread counts. {@code Cleanable.clean()} runs the action on its caller, which
  * may block as it likes; the two are told apart by the Cleaner's own frame on the calling thread's
- * stack. A lock that was free, and reading or writing a file, draw nothing.
+ * stack. A lock or monitor that was free, and reading or writing a file, draw nothing.
  *
  * <p>Usage, from inside the action:
  * <pre>{@code
@@ -42,7 +47,7 @@ import java.util.concurrent.atomic.LongAdder;
  *
  * @since 1.17.0
  */
-@AIThreadSafe(strategy = AIThreadSafe.Strategy.OTHER, note = "Findings are a ConcurrentHashMap from call and place to a LongAdder, bounded by MAX_FINDINGS. The watched action a thread is running lives in a ThreadLocal, touched only by that thread, behind an AtomicInteger that lets every other woven call return after one read.")
+@AIThreadSafe(strategy = AIThreadSafe.Strategy.OTHER, note = "Findings are a ConcurrentHashMap from call and place to a LongAdder, bounded by MAX_FINDINGS. The watched action a thread is running lives in a ThreadLocal, touched only by that thread, behind an AtomicInteger that lets every other woven call return after one read. The synchronized blocks being entered are a ConcurrentHashMap by thread; analyze() asks the JVM what each thread waits for.")
 @AITestDriven(testLocation = "src/test/java/se/deversity/asynctest/diagnostics/BlockingCleanerActionDetectorTest.java", framework = {AITestDriven.Framework.JUNIT_5}, coverageGoal = 80)
 public final class BlockingCleanerActionDetector {
 
@@ -62,6 +67,29 @@ public final class BlockingCleanerActionDetector {
     private static final ThreadLocal<BlockingCleanerActionDetector> WATCHING = new ThreadLocal<>();
 
     private final Map<Finding, LongAdder> findings = new ConcurrentHashMap<>();
+
+    /** The {@code synchronized} block each Cleaner's thread is entering now; a thread enters one at a time. */
+    private final Map<Thread, Entering> entering = new ConcurrentHashMap<>();
+
+    /**
+     * A {@code synchronized} block a Cleaner's thread is entering: a finding if it has to wait.
+     *
+     * @param monitor the identity hash of the monitor, which is how the JVM names the one a thread waits for
+     */
+    private record Entering(int monitor, Finding finding) {
+
+        /** {@return whether {@code thread} waits for this very monitor}, and not for one a class load takes */
+        boolean keepsWaiting(Thread thread) {
+            ThreadInfo info = Threads.BEAN.getThreadInfo(thread.threadId());
+            LockInfo wanted = info == null || info.getThreadState() != Thread.State.BLOCKED ? null : info.getLockInfo();
+            return wanted != null && wanted.getIdentityHashCode() == monitor;
+        }
+    }
+
+    /** Asked only inside a watched action, so a run without one never loads the management classes. */
+    private static final class Threads {
+        static final ThreadMXBean BEAN = ManagementFactory.getThreadMXBean();
+    }
 
     /** One blocking call, at one place in the code, on one Cleaner's thread. */
     private record Finding(String operation, String place, String thread) {
@@ -132,6 +160,57 @@ public final class BlockingCleanerActionDetector {
     }
 
     /**
+     * Takes a {@code synchronized} block the calling thread is about to enter (#2237). Outside a
+     * watched action it returns at once.
+     *
+     * @param monitor the object whose monitor it enters
+     */
+    @API(status = Status.INTERNAL)
+    public static void wovenMonitorEnter(@Nullable Object monitor) {
+        if (anyActionRuns() && monitor != null) {
+            BlockingCleanerActionDetector detector = WATCHING.get();
+            if (detector != null && !Thread.holdsLock(monitor)) {
+                detector.enter(monitor);
+            }
+        }
+    }
+
+    /**
+     * Enters and leaves {@code monitor}, which the calling thread is about to enter anyway, to learn
+     * whether it had to wait. No call names a monitor's owner, but the JVM counts how often a thread
+     * blocked on entering one, and between the two looks this is the only one it enters. A look before
+     * them loads the classes a look needs: two threads loading them at once block each other, and that
+     * wait was counted for a monitor that was free.
+     */
+    private void enter(Object monitor) {
+        Thread thread = Thread.currentThread();
+        if (thread.isVirtual() || !onACleanersThread()) { // the JVM counts no virtual thread's blocks
+            return;
+        }
+        Entering now = new Entering(System.identityHashCode(monitor),
+                finding("synchronized (held by another thread)"));
+        boolean waited;
+        entering.put(thread, now);
+        try {
+            timesBlocked(thread);
+            long before = timesBlocked(thread);
+            synchronized (monitor) {
+                waited = timesBlocked(thread) > before;
+            }
+        } finally {
+            entering.remove(thread);
+        }
+        if (waited) {
+            count(now.finding());
+        }
+    }
+
+    private static long timesBlocked(Thread thread) {
+        ThreadInfo info = Threads.BEAN.getThreadInfo(thread.threadId());
+        return info == null ? 0 : info.getBlockedCount();
+    }
+
+    /**
      * Records that the calling thread is about to block; ignored unless it is a Cleaner's thread.
      *
      * @param operation the call, for the report, such as {@code "CountDownLatch.await"};
@@ -141,8 +220,16 @@ public final class BlockingCleanerActionDetector {
         if (operation == null || !onACleanersThread()) {
             return;
         }
+        count(finding(operation));
+    }
+
+    /** {@return {@code operation} at the place the calling thread is, on that thread} */
+    private static Finding finding(String operation) {
         String place = SiteCapture.capture().map(SiteCapture.Site::render).orElse("an unknown place");
-        Finding finding = new Finding(operation, place, Thread.currentThread().getName());
+        return new Finding(operation, place, Thread.currentThread().getName());
+    }
+
+    private void count(Finding finding) {
         LongAdder calls = findings.get(finding);
         if (calls == null) {
             if (findings.size() >= MAX_FINDINGS) {
@@ -166,11 +253,18 @@ public final class BlockingCleanerActionDetector {
      */
     public Report analyze() {
         Report r = new Report();
-        findings.entrySet().stream()
+        Map<Finding, Long> counted = new HashMap<>();
+        findings.forEach((finding, calls) -> counted.put(finding, calls.sum()));
+        entering.forEach((thread, now) -> { // one that never gets in is never counted above
+            if (now.keepsWaiting(thread)) {
+                counted.merge(now.finding(), 1L, Long::sum);
+            }
+        });
+        counted.entrySet().stream()
                 .sorted(Map.Entry.comparingByKey(java.util.Comparator.comparing(Finding::toString)))
                 .forEach(entry -> {
                     Finding f = entry.getKey();
-                    long calls = entry.getValue().sum();
+                    long calls = entry.getValue();
                     ReportSections.addFinding(r.violations, r.structuredViolations, "BlockingCleanerAction",
                             IssueSeverity.MEDIUM,
                             String.format("%s at %s blocked '%s', the one thread its Cleaner runs every action on "

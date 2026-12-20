@@ -231,7 +231,7 @@
 
 ### se.deversity.asynctest.diagnostics.BlockingCleanerActionDetector
 - **Strategy**: OTHER
-- **Note**: Findings are a ConcurrentHashMap from call and place to a LongAdder, bounded by MAX_FINDINGS. The watched action a thread is running lives in a ThreadLocal, touched only by that thread, behind an AtomicInteger that lets every other woven call return after one read.
+- **Note**: Findings are a ConcurrentHashMap from call and place to a LongAdder, bounded by MAX_FINDINGS. The watched action a thread is running lives in a ThreadLocal, touched only by that thread, behind an AtomicInteger that lets every other woven call return after one read. The synchronized blocks being entered are a ConcurrentHashMap by thread; analyze() asks the JVM what each thread waits for.
 
 ### se.deversity.asynctest.diagnostics.BlockingIoUnderLockDetector
 - **Strategy**: OTHER
@@ -283,7 +283,7 @@
 
 ### se.deversity.asynctest.diagnostics.DiscardedTaskFutureDetector
 - **Strategy**: SYNCHRONIZED
-- **Note**: The followed submissions are one list guarded by one monitor, so a submission is compared with exactly the ones recorded before it; whether any is followed is a volatile flag read without it, and each submission's flags are volatile and only ever set.
+- **Note**: The followed submissions are one list guarded by one monitor, so a submission is compared with exactly the ones recorded before it; whether any is followed is a volatile flag read without it, and each submission's flags are volatile and only ever set. The invokeAll calls in progress are a second list under the same monitor; each counts its tasks in atomics that only grow.
 
 ### se.deversity.asynctest.diagnostics.FileChannelPositionRaceDetector
 - **Strategy**: OTHER

@@ -25,6 +25,22 @@ public class LambdaRejectionBean {
         });
     }
 
+    /** A handler that makes room and queues the task it was handed itself, as many "wait for room" ones do. */
+    public ThreadPoolExecutor withRequeueing() {
+        return pool((task, pool) -> {
+            refused.add(task);
+            pool.getQueue().poll();
+            if (!pool.getQueue().offer(task)) {
+                throw new IllegalStateException("there was room");
+            }
+        });
+    }
+
+    /** {@return the tasks in the pool's queue}, through a woven {@code getQueue} */
+    public List<Runnable> queued(ThreadPoolExecutor pool) {
+        return List.copyOf(pool.getQueue());
+    }
+
     /** A handler written as a reference to a private method of this class. */
     public ThreadPoolExecutor withPrivateReference() {
         return pool(this::keep);

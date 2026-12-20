@@ -7,12 +7,18 @@ import se.deversity.asynctest.report.Violation;
 import se.deversity.vibetags.annotations.AITestDriven;
 import se.deversity.vibetags.annotations.AIThreadSafe;
 
+import java.util.AbstractList;
 import java.util.ArrayList;
+import java.util.Collection;
+import java.util.Iterator;
 import java.util.List;
+import java.util.ListIterator;
 import java.util.Map;
+import java.util.concurrent.Callable;
 import java.util.concurrent.Future;
 import java.util.concurrent.RejectedExecutionHandler;
 import java.util.concurrent.ThreadPoolExecutor;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.locks.LockSupport;
 
 /**
@@ -33,6 +39,10 @@ import java.util.concurrent.locks.LockSupport;
  * {@code execute} or brings its own queue, a handler other than the two above, which may have parked the task elsewhere, and
  * a submit to a pool already shut down.
  *
+ * <p>An untimed {@code invokeAll} hands its futures out only when it returns, which it never does once
+ * the pool dropped one of its tasks. With the agent such a call is judged by its tasks instead: those
+ * handed over that neither started nor are in the queue (#2240). A timed one cancels them and returns.
+ *
  * <pre>{@code
  * @AsyncTest(threads = 8, includes = DetectorType.DISCARDED_TASK_FUTURE)
  * void rowsLoad() throws Exception {
@@ -46,7 +56,7 @@ import java.util.concurrent.locks.LockSupport;
  *
  * @since 1.17.0
  */
-@AIThreadSafe(strategy = AIThreadSafe.Strategy.SYNCHRONIZED, note = "The followed submissions are one list guarded by one monitor, so a submission is compared with exactly the ones recorded before it; whether any is followed is a volatile flag read without it, and each submission's flags are volatile and only ever set.")
+@AIThreadSafe(strategy = AIThreadSafe.Strategy.SYNCHRONIZED, note = "The followed submissions are one list guarded by one monitor, so a submission is compared with exactly the ones recorded before it; whether any is followed is a volatile flag read without it, and each submission's flags are volatile and only ever set. The invokeAll calls in progress are a second list under the same monitor; each counts its tasks in atomics that only grow.")
 @AITestDriven(testLocation = "src/test/java/se/deversity/asynctest/diagnostics/DiscardedTaskFutureDetectorTest.java", framework = {AITestDriven.Framework.JUNIT_5}, coverageGoal = 80)
 public final class DiscardedTaskFutureDetector {
 
@@ -91,6 +101,14 @@ public final class DiscardedTaskFutureDetector {
     private final Object lock = new Object();
     private final List<Submission> followed = new ArrayList<>();
     private volatile boolean following;
+    /** The {@code invokeAll} calls that have not returned, under {@link #lock}. */
+    private final List<InvokeAllCall<?>> inInvokeAll = new ArrayList<>();
+    /** What a timed-out round's calls came to, kept because its interrupt ends them, under {@link #lock}. */
+    private final List<LostInInvokeAll> lostInInvokeAll = new ArrayList<>();
+
+    /** Tasks of one pool's {@code invokeAll} calls that it dropped. */
+    private record LostInInvokeAll(String policy, int discarded) {
+    }
 
     /**
      * Records that {@code future} is what {@code pool.submit} returned. Call it right after the submit.
@@ -199,12 +217,194 @@ public final class DiscardedTaskFutureDetector {
     }
 
     /**
+     * An untimed {@code invokeAll} on a pool that may drop its tasks in silence (#2240). It counts the
+     * tasks the pool was handed, and those that started and finished.
+     *
+     * @param <T> what the tasks return
+     */
+    @API(status = API.Status.INTERNAL)
+    public static final class InvokeAllCall<T> {
+        private final ThreadPoolExecutor pool;
+        private final String policy;
+        private final List<Callable<T>> counted = new ArrayList<>();
+        private final AtomicInteger started = new AtomicInteger();
+        private final AtomicInteger finished = new AtomicInteger();
+        private volatile int handedOver;
+
+        private InvokeAllCall(ThreadPoolExecutor pool, String policy, List<Callable<T>> tasks) {
+            this.pool = pool;
+            this.policy = policy;
+            for (Callable<T> task : tasks) {
+                counted.add(() -> {
+                    started.incrementAndGet();
+                    try {
+                        return task.call();
+                    } finally {
+                        finished.incrementAndGet();
+                    }
+                });
+            }
+        }
+
+        /**
+         * {@return the tasks to call {@code invokeAll} with} The pool executes one before it asks the
+         * iterator whether there is another, which is when it counts as handed over.
+         */
+        public List<Callable<T>> tasks() {
+            return new AbstractList<>() {
+                @Override
+                public Callable<T> get(int index) {
+                    return counted.get(index);
+                }
+
+                @Override
+                public int size() {
+                    return counted.size();
+                }
+
+                @Override
+                public Iterator<Callable<T>> iterator() {
+                    return new Iterator<>() {
+                        private final ListIterator<Callable<T>> rest = counted.listIterator();
+
+                        @Override
+                        public boolean hasNext() {
+                            handedOver = rest.nextIndex();
+                            return rest.hasNext();
+                        }
+
+                        @Override
+                        public Callable<T> next() {
+                            return rest.next();
+                        }
+                    };
+                }
+            };
+        }
+    }
+
+    /**
+     * Follows an untimed {@code invokeAll} the calling thread is about to make. Only a plain
+     * {@code ThreadPoolExecutor} is followed: a subclass may make its own futures of the tasks.
+     *
+     * @param pool  the pool, or {@code null} for an executor that is none
+     * @param tasks the tasks it is called with
+     * @param <T>   what they return
+     * @return the call, whose {@link InvokeAllCall#tasks()} go to the pool, or {@code null} when the
+     *         pool tells its callers what it refuses
+     */
+    @API(status = API.Status.INTERNAL)
+    public <T> @Nullable InvokeAllCall<T> invokeAllStarts(@Nullable ThreadPoolExecutor pool,
+            @Nullable Collection<? extends Callable<T>> tasks) {
+        if (pool == null || tasks == null || pool.getClass() != ThreadPoolExecutor.class) {
+            return null;
+        }
+        String policy = silentPolicy(pool.getRejectedExecutionHandler());
+        if (policy == null || !ThreadPools.worksAsTheJdkDocuments(pool) || ThreadPools.isUnbounded(pool.getQueue())) {
+            return null;
+        }
+        List<Callable<T>> given = new ArrayList<>(tasks);
+        if (given.contains(null)) { // the pool's to refuse, with its own exception
+            return null;
+        }
+        InvokeAllCall<T> call = new InvokeAllCall<>(pool, policy, given);
+        synchronized (lock) {
+            inInvokeAll.add(call);
+        }
+        return call;
+    }
+
+    /**
+     * The call returned or threw, so nobody waits in it any more.
+     *
+     * @param call what {@link #invokeAllStarts} returned
+     */
+    @API(status = API.Status.INTERNAL)
+    public void invokeAllEnded(InvokeAllCall<?> call) {
+        synchronized (lock) {
+            inInvokeAll.remove(call);
+        }
+    }
+
+    /**
+     * Judges the {@code invokeAll} calls still in progress when a round timed out, before the runner
+     * interrupts their threads: the interrupt cancels their tasks, which then leave the queue unrun.
+     */
+    @API(status = API.Status.INTERNAL)
+    public void markRoundTimedOut() {
+        List<LostInInvokeAll> lost = judgeInvokeAll();
+        synchronized (lock) {
+            lostInInvokeAll.addAll(lost);
+        }
+    }
+
+    /** {@return what each pool dropped of the calls in progress}, which are then not looked at again */
+    private List<LostInInvokeAll> judgeInvokeAll() {
+        List<InvokeAllCall<?>> calls;
+        synchronized (lock) {
+            calls = new ArrayList<>(inInvokeAll);
+        }
+        List<LostInInvokeAll> lost = new ArrayList<>();
+        long deadline = System.nanoTime() + SETTLE_NANOS;
+        while (!calls.isEmpty()) {
+            ThreadPoolExecutor pool = calls.get(0).pool;
+            List<InvokeAllCall<?>> ofThisPool = new ArrayList<>(calls);
+            ofThisPool.removeIf(call -> !same(call.pool, pool));
+            calls.removeAll(ofThisPool);
+            int discarded = discarded(pool, ofThisPool);
+            while (discarded > 0 && System.nanoTime() - deadline < 0) {
+                LockSupport.parkNanos(5_000_000L);
+                discarded = discarded(pool, ofThisPool);
+            }
+            synchronized (lock) {
+                if (discarded > 0 && inInvokeAll.containsAll(ofThisPool)) { // else one ended meanwhile
+                    inInvokeAll.removeAll(ofThisPool);
+                    lost.add(new LostInInvokeAll(ofThisPool.get(0).policy, discarded));
+                }
+            }
+        }
+        return lost;
+    }
+
+    /**
+     * {@return how many tasks of {@code calls} the pool has neither started, nor queued, nor may be
+     * about to start}
+     *
+     * <p>The reads are in this order so that a task on its way from the queue to its worker is always
+     * seen somewhere: it has left the queue, then its worker is active, then it has started.
+     */
+    private static int discarded(ThreadPoolExecutor pool, List<InvokeAllCall<?>> calls) {
+        int queued = pool.getQueue().size();
+        int active = pool.getActiveCount();
+        int finished = 0;
+        for (InvokeAllCall<?> call : calls) {
+            finished += call.finished.get();
+        }
+        int started = 0;
+        int handedOver = 0;
+        for (InvokeAllCall<?> call : calls) {
+            handedOver += call.handedOver;
+            started += call.started.get();
+        }
+        if (pool.isShutdown()) {
+            return 0; // shutdownNow may have handed the tasks back
+        }
+        int aboutToStart = Math.max(0, active - (started - finished));
+        return handedOver - started - queued - aboutToStart;
+    }
+
+    /**
      * Judges the submissions followed during the run.
      *
      * @return the futures no pool will ever complete
      */
     public Report analyze() {
         Report r = new Report();
+        List<LostInInvokeAll> lost = judgeInvokeAll();
+        synchronized (lock) {
+            lostInInvokeAll.addAll(lost);
+            lostInInvokeAll.forEach(l -> addInvokeAll(r, l));
+        }
         long deadline = System.nanoTime() + SETTLE_NANOS;
         for (List<Submission> submissions : byPool()) {
             judge(r, submissions, deadline);
@@ -261,6 +461,17 @@ public final class DiscardedTaskFutureDetector {
                 someoneWaits ? IssueSeverity.HIGH : IssueSeverity.MEDIUM, message,
                 Map.of("issue", someoneWaits ? "waitOnDiscardedTask" : "discardedTask", "pool", first.name,
                         "policy", first.policy, "discarded", String.valueOf(discarded)));
+    }
+
+    private static void addInvokeAll(Report r, LostInInvokeAll lost) {
+        int discarded = lost.discarded();
+        ReportSections.addFinding(r.violations, r.structuredViolations, "DiscardedTaskFuture", IssueSeverity.HIGH,
+                String.format("ThreadPoolExecutor: %d task%s handed over by invokeAll never ran and never will. The "
+                                + "pool was full and its %s dropped %s in silence; invokeAll waits for every task, so "
+                                + "it never returned.",
+                        discarded, discarded == 1 ? "" : "s", lost.policy(), discarded == 1 ? "it" : "them"),
+                Map.of("issue", "waitOnDiscardedTask", "pool", "ThreadPoolExecutor", "policy", lost.policy(),
+                        "discarded", String.valueOf(discarded)));
     }
 
     private static List<Submission> undone(List<Submission> submissions) {
