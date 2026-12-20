@@ -135,7 +135,7 @@ Gradle build lists `mavenCentral()` before `mavenLocal()`.
 
 Deliberately **not** rewritten by the bump script:
 
-- `docs/CHANGELOG.md` version headings — that is history.
+- `docs/CHANGELOG.md` and `docs/CHANGELOG-ARCHIVE.md` version headings — that is history.
 - Prose stating a *minimum* version ("requires async-test-lib 1.7.0+") — semantically a floor,
   not a pin.
 

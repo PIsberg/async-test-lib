@@ -72,7 +72,7 @@ version, and if a Gradle build lists `mavenCentral()` before `mavenLocal()`.
 
 Two things the script leaves alone, and you must not work around:
 
-- **`docs/CHANGELOG.md` version headings** — they are history.
+- **`docs/CHANGELOG.md` and `docs/CHANGELOG-ARCHIVE.md` version headings** — they are history.
 - **Minimum-version prose** ("requires async-test-lib 1.7.0+") — a floor, not a pin.
 - **The japicmp `<oldVersion>` baseline** in `async-test-lib/pom.xml` — see below.
 

@@ -18,7 +18,7 @@
 #                           any satellite pins a version again or if versions/pom.xml disagrees
 #                           with the reactor version.
 #
-# docs/CHANGELOG.md is never touched — its version headings are history. Prose stating a
+# docs/CHANGELOG.md and docs/CHANGELOG-ARCHIVE.md are never touched — their version headings are history. Prose stating a
 # minimum version ("requires 1.7.0+") is a floor, not a pin, and is also left alone.
 
 set -euo pipefail
@@ -178,6 +178,7 @@ echo
 echo "Other tracked files still mentioning $CURRENT (review manually — NOT auto-bumped):"
 others="$(git grep -l -F "$CURRENT" -- . \
   ':(exclude)docs/CHANGELOG.md' \
+  ':(exclude)docs/CHANGELOG-ARCHIVE.md' \
   "${ALLOWLIST[@]/#/:(exclude)}" 2>/dev/null || true)"
 if [[ -z "$others" ]]; then
   echo "  (none)"
@@ -186,5 +187,5 @@ else
 fi
 
 echo
-echo "Excluded by design: docs/CHANGELOG.md (history) and minimum-version prose ('requires X+')."
+echo "Excluded by design: docs/CHANGELOG.md and docs/CHANGELOG-ARCHIVE.md (history) and minimum-version prose ('requires X+')."
 echo "Next: update docs/CHANGELOG.md, then run the verify gates."

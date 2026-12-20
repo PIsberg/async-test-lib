@@ -50,7 +50,8 @@ class AgentAttachInstructionTest {
     private static final List<String> HISTORICAL_MENTIONS = List.of(
             "docs/analysis/modularization.md",
             "docs/DISTRIBUTION.md",
-            "docs/CHANGELOG.md");
+            "docs/CHANGELOG.md",
+            "docs/CHANGELOG-ARCHIVE.md");
 
     @Test
     @DisplayName("every attach instruction names the JAR that carries Premain-Class")
