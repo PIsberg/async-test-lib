@@ -3,6 +3,9 @@ package se.deversity.asynctest.agent;
 import com.example.agentfixture.HookedPoolBean;
 import com.example.agentfixture.HookedPoolBean.HookedPool;
 import com.example.agentfixture.HookedPoolBean.KeepingHandler;
+import com.example.agentfixture.PassingOnThreadPoolBean;
+import com.example.agentfixture.PassingOnThreadPoolBean.DeeperPool;
+import com.example.agentfixture.PassingOnThreadPoolBean.PassingOnPool;
 import net.bytebuddy.agent.ByteBuddyAgent;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.DisplayName;
@@ -13,10 +16,12 @@ import se.deversity.asynctest.AsyncTestContext;
 
 import java.util.List;
 import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.TimeUnit;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotSame;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
@@ -85,5 +90,44 @@ class PoolTaskOverrideWeavingTest {
         assertTrue(pool.awaitTermination(10, TimeUnit.SECONDS));
         assertEquals(List.of(blocker, queued), pool.before, "beforeExecute is handed each task itself");
         assertEquals(List.of(blocker, queued), pool.after, "afterExecute is handed each task itself");
+    }
+
+    @Test
+    @DisplayName("a pool that overrides execute, remove and shutdownNow is wrapped for at its super calls (#1238)")
+    void overridesThatPassOnSeeTheCallersTask() {
+        PassingOnThreadPoolBean bean = new PassingOnThreadPoolBean();
+        for (PassingOnPool pool : List.of(new PassingOnPool(), new DeeperPool())) {
+            CountDownLatch release = new CountDownLatch(1);
+            Runnable blocker = () -> {
+                try {
+                    release.await();
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                }
+            };
+            Runnable first = () -> { };
+            Runnable second = () -> { };
+            Runnable refused = () -> { };
+            AsyncTestContext.install(new AsyncTestContext(AsyncTestConfig.builder().detectAll(true).build()));
+            try {
+                bean.execute(pool, blocker);
+                bean.execute(pool, first);
+                bean.execute(pool, second);
+                assertThrows(RejectedExecutionException.class, () -> bean.execute(pool, refused));
+
+                assertNotSame(first, pool.getQueue().peek(), "the queue holds the wrapper");
+                assertEquals(List.of(blocker, first, second, refused), pool.executed, "execute saw the tasks themselves");
+                assertTrue(bean.remove(pool, first), "the caller names its own task");
+                assertEquals(List.of(first), pool.removed, "and so does the remove it reaches");
+                assertEquals(List.of(second), bean.shutdownNow(pool));
+                assertEquals(List.of(second), pool.neverRan, "the override was given the task itself");
+                if (pool instanceof DeeperPool deeper) {
+                    assertEquals(pool.executed, deeper.deeper, "both overrides saw the same tasks");
+                }
+            } finally {
+                release.countDown();
+                AsyncTestContext.uninstall();
+            }
+        }
     }
 }

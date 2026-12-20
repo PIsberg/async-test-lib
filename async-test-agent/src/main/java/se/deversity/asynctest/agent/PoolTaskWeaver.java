@@ -5,6 +5,7 @@ import net.bytebuddy.description.field.FieldDescription;
 import net.bytebuddy.description.field.FieldList;
 import net.bytebuddy.description.method.MethodDescription;
 import net.bytebuddy.description.method.MethodList;
+import net.bytebuddy.description.type.TypeDefinition;
 import net.bytebuddy.description.type.TypeDescription;
 import net.bytebuddy.implementation.Implementation;
 import net.bytebuddy.jar.asm.ClassVisitor;
@@ -46,6 +47,15 @@ import java.util.concurrent.ThreadPoolExecutor;
  * and a call of {@code rejectionHandlerMade(Object)} tell the library about that handler. Only a
  * method of the same class that nothing can override counts, since only then is the body that runs
  * the one rewritten here; a reference to another class's method is left alone.
+ *
+ * <p>A subclass with an {@code execute}, {@code remove} or {@code shutdownNow} of its own is handed the
+ * caller's task and passes it on with a super call (#1238). Each such {@code INVOKESPECIAL} becomes an
+ * {@code LDC} of the super method as a method handle and an {@code INVOKESTATIC} of the hook that
+ * performs it ({@code superExecute}, {@code superRemove}, {@code superShutdownNow}): the hook takes what
+ * the call took plus the handle and returns what it returned, so nothing around it changes. The class is
+ * reported first ({@code poolSuperCallsWoven}). A super call that reaches another class's override is
+ * left as it is, since that class makes the call that reaches the pool. A class file older than Java 7
+ * cannot hold a method handle and is left alone.
  */
 final class PoolTaskWeaver implements AsmVisitorWrapper {
 
@@ -60,7 +70,28 @@ final class PoolTaskWeaver implements AsmVisitorWrapper {
     static final String HANDLER_HOOK = "rejectionHandlerMade";
     private static final String HANDLER_HOOK_DESCRIPTOR = "(Ljava/lang/Object;)V";
 
+    /** The library method told of each pool whose super calls are rewritten (#1238). */
+    static final String SUPER_REPORT = "poolSuperCallsWoven";
+
     private static final String HANDLER = "java/util/concurrent/RejectedExecutionHandler";
+
+    private static final String POOL = "Ljava/util/concurrent/ThreadPoolExecutor;";
+    private static final String HANDLE = "Ljava/lang/invoke/MethodHandle;";
+
+    /** A pool method whose super call is performed by a hook, which also takes the method as a handle. */
+    record SuperCall(String name, String descriptor, String hook) {
+
+        String hookDescriptor() {
+            return "(" + POOL + descriptor.substring(1, descriptor.indexOf(')')) + HANDLE
+                    + descriptor.substring(descriptor.indexOf(')'));
+        }
+    }
+
+    /** The pool methods that take a queued task or return queued tasks. */
+    static final List<SuperCall> SUPER_CALLS = List.of(
+            new SuperCall("execute", "(Ljava/lang/Runnable;)V", "superExecute"),
+            new SuperCall("remove", "(Ljava/lang/Runnable;)Z", "superRemove"),
+            new SuperCall("shutdownNow", "()Ljava/util/List;", "superShutdownNow"));
 
     /** How the descriptor of a method that can stand for {@code rejectedExecution} ends. */
     private static final String HANDLED = "Ljava/lang/Runnable;Ljava/util/concurrent/ThreadPoolExecutor;)V";
@@ -84,10 +115,14 @@ final class PoolTaskWeaver implements AsmVisitorWrapper {
     /** Whether the hooks have {@link #HANDLER_HOOK}; a library from before #1238 does not. */
     private final boolean marksHandlers;
 
-    private PoolTaskWeaver(String hookOwner, Method report, boolean marksHandlers) {
+    /** Told of each pool whose super calls are rewritten; {@code null} when the library is older than that. */
+    private final @Nullable Method superReport;
+
+    private PoolTaskWeaver(String hookOwner, Method report, boolean marksHandlers, @Nullable Method superReport) {
         this.hookOwner = hookOwner;
         this.report = report;
         this.marksHandlers = marksHandlers;
+        this.superReport = superReport;
     }
 
     /**
@@ -103,7 +138,7 @@ final class PoolTaskWeaver implements AsmVisitorWrapper {
         try {
             hooks.getMethod(HOOK, Runnable.class);
             return new PoolTaskWeaver(Type.getInternalName(hooks), hooks.getMethod(REPORT, String.class),
-                    marksHandlers(hooks));
+                    marksHandlers(hooks), superReport(hooks));
         } catch (NoSuchMethodException e) {
             throw new IllegalStateException("no pool task hooks on " + hooks.getName()
                     + "; agent and library versions disagree", e);
@@ -115,6 +150,48 @@ final class PoolTaskWeaver implements AsmVisitorWrapper {
             hooks.getMethod(HANDLER_HOOK, Object.class);
             return true;
         } catch (NoSuchMethodException olderLibrary) {
+            return false;
+        }
+    }
+
+    private static @Nullable Method superReport(Class<?> hooks) {
+        try {
+            return hooks.getMethod(SUPER_REPORT, String.class);
+        } catch (NoSuchMethodException olderLibrary) {
+            return null;
+        }
+    }
+
+    /**
+     * {@return the rewritten form of a super call {@code type} makes, or {@code null} when it is no call
+     * of {@link #SUPER_CALLS} or reaches a method another subclass declares}
+     */
+    static @Nullable SuperCall superCall(TypeDescription type, String owner, String name, String descriptor) {
+        if (owner.equals(type.getInternalName())) {
+            return null;
+        }
+        for (SuperCall call : SUPER_CALLS) {
+            if (call.name().equals(name) && call.descriptor().equals(descriptor)) {
+                return reachesThePool(type, call) ? call : null;
+            }
+        }
+        return null;
+    }
+
+    private static boolean reachesThePool(TypeDescription type, SuperCall call) {
+        try {
+            TypeDefinition above = type.getSuperClass();
+            while (above != null && !above.represents(ThreadPoolExecutor.class)) {
+                for (MethodDescription.InDefinedShape method : above.asErasure().getDeclaredMethods()) {
+                    if (method.getInternalName().equals(call.name())
+                            && method.getDescriptor().equals(call.descriptor())) {
+                        return false;
+                    }
+                }
+                above = above.getSuperClass();
+            }
+            return above != null;
+        } catch (RuntimeException | LinkageError unresolvable) { // NOPMD - an unresolvable type is left alone
             return false;
         }
     }
@@ -222,6 +299,18 @@ final class PoolTaskWeaver implements AsmVisitorWrapper {
         String className = instrumentedType.getName();
         return new ClassVisitor(Opcodes.ASM9, classVisitor) {
             private boolean reported;
+            private boolean superCalls;
+
+            @Override
+            public void visit(int version, int access, String name, String signature,
+                              String superName, String[] interfaces) {
+                Method told = superReport;
+                if (pool && told != null && (version & 0xFFFF) >= Opcodes.V1_7) {
+                    superCalls = true;
+                    report(told, className);
+                }
+                super.visit(version, access, name, signature, superName, interfaces);
+            }
 
             @Override
             public MethodVisitor visitMethod(int access, String name, String descriptor,
@@ -230,6 +319,20 @@ final class PoolTaskWeaver implements AsmVisitorWrapper {
                 Site override = site(pool, handler, access, name, descriptor);
                 Site site = override != null || !marksHandlers ? override : handlerBody(access, name, descriptor);
                 return new MethodVisitor(Opcodes.ASM9, delegate) {
+                    @Override
+                    public void visitMethodInsn(int opcode, String owner, String method, String type,
+                                                boolean isInterface) {
+                        SuperCall call = superCalls && opcode == Opcodes.INVOKESPECIAL
+                                ? superCall(instrumentedType, owner, method, type) : null;
+                        if (call == null) {
+                            super.visitMethodInsn(opcode, owner, method, type, isInterface);
+                            return;
+                        }
+                        super.visitLdcInsn(new Handle(Opcodes.H_INVOKESPECIAL, owner, method, type, false));
+                        super.visitMethodInsn(Opcodes.INVOKESTATIC, hookOwner, call.hook(),
+                                call.hookDescriptor(), false);
+                    }
+
                     @Override
                     public void visitInvokeDynamicInsn(String linked, String type, Handle bootstrap,
                                                        Object... arguments) {
@@ -252,7 +355,7 @@ final class PoolTaskWeaver implements AsmVisitorWrapper {
                         super.visitVarInsn(Opcodes.ASTORE, site.slot());
                         if (override != null && !reported) {
                             reported = true;
-                            report(className);
+                            report(report, className);
                         }
                     }
                 };
@@ -261,9 +364,9 @@ final class PoolTaskWeaver implements AsmVisitorWrapper {
     }
 
     /** Tells the library {@code className} was rewritten; silently, since weaving must never throw. */
-    private void report(String className) {
+    private static void report(Method told, String className) {
         try {
-            report.invoke(null, className);
+            told.invoke(null, className);
         } catch (ReflectiveOperationException | RuntimeException | LinkageError e) { // NOPMD - unreported keeps the pool unwrapped
             // The pool then stays unwrapped, as before #1173.
         }

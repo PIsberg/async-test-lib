@@ -349,8 +349,10 @@ public class AtomicityValidator implements RoundScoped {
      * <p>This is the Eraser initialization state, kept per receiver rather than per field: an
      * object is under construction until a second thread can reach it, and that boundary is a
      * property of the object, not of each field alone. {@code shared} flips once and never
-     * back. Identity hashes can collide; a collision makes two objects look like one and flips
-     * {@code shared} early, which can only withhold the excuse, never widen it.
+     * back. Identity hashes can collide, and a state shared by two objects flips
+     * {@code shared} early for the younger one, so its builder's own writes read as racing its first
+     * reader (#2127). So the state names the instance it belongs to, and a colliding object has one of
+     * its own in {@link #collidedStates}.
      */
     private static final class ReceiverState {
         final long firstThread;
@@ -359,9 +361,17 @@ public class AtomicityValidator implements RoundScoped {
         /** How many takes have been observed for this receiver; see {@link #recordOwnershipTaken}. */
         final int generation;
 
-        ReceiverState(long firstThread, int generation) {
+        /** The object's identity hash, which finds its state when a take names only the hash. */
+        final int identity;
+
+        /** The object's {@link #instanceOf} number, 0 when the event that made the state named none. */
+        final int instance;
+
+        ReceiverState(long firstThread, int generation, int identity, int instance) {
             this.firstThread = firstThread;
             this.generation = generation;
+            this.identity = identity;
+            this.instance = instance;
         }
     }
 
@@ -508,6 +518,7 @@ public class AtomicityValidator implements RoundScoped {
         }
         Set<Integer> dead = new HashSet<>(collectedOwners);
         collectedOwners.removeAll(dead);
+        collidedStates.keySet().removeAll(dead);
         Set<Integer> removedIdentities = new HashSet<>();
         for (Map.Entry<String, List<FieldAccessRecord>> entry : fieldHistory.entrySet()) {
             List<FieldAccessRecord> history = entry.getValue();
@@ -585,6 +596,12 @@ public class AtomicityValidator implements RoundScoped {
      * woven static field's identity is its declaring class's (#1053).
      */
     private final Map<Integer, ReceiverState> receiverStates = new ConcurrentHashMap<>();
+
+    /**
+     * Publication state by instance number, for an object whose identity hash another object's entry
+     * in {@link #receiverStates} already holds (#2127). Empty in almost every run.
+     */
+    private final Map<Integer, ReceiverState> collidedStates = new ConcurrentHashMap<>();
 
     /** Maps receiver identity to a map of (generation -> threadId of that generation's taker). */
     private final Map<Integer, Map<Integer, Long>> generationTakers = new ConcurrentHashMap<>();
@@ -679,7 +696,7 @@ public class AtomicityValidator implements RoundScoped {
      * through a publication that follows the builder's writes, so the flip cannot land before
      * the construction accesses it ends.
      */
-    private boolean inExclusivePhase(int identity, long threadId) {
+    private boolean inExclusivePhase(int identity, int instance, long threadId) {
         if (identity == 0) {
             return false;
         }
@@ -688,10 +705,17 @@ public class AtomicityValidator implements RoundScoped {
         // offer to the container it was taken from named it (recordOwnershipOffered): recording the
         // first thread seen afterwards would name the taker as its own predecessor. Recording here
         // also keeps the per-access path free of boxing (RunnerAllocationBudgetTest).
-        ReceiverState state = receiverStates.computeIfAbsent(identity, ignored -> {
-            recordTaker(identity, 0, threadId);
-            return new ReceiverState(threadId, 0);
-        });
+        ReceiverState state = collidedState(instance);
+        if (state == null) {
+            state = receiverStates.computeIfAbsent(identity, ignored -> {
+                recordTaker(identity, 0, threadId);
+                return new ReceiverState(threadId, 0, identity, instance);
+            });
+            if (state.instance != 0 && instance != 0 && state.instance != instance) {
+                state = collidedStates.computeIfAbsent(instance,
+                        ignored -> new ReceiverState(threadId, 0, identity, instance));
+            }
+        }
         if (state.shared) {
             return false;
         }
@@ -700,6 +724,11 @@ public class AtomicityValidator implements RoundScoped {
             return false;
         }
         return true;
+    }
+
+    /** {@return the state of an object whose hash another object's state holds, else {@code null}} */
+    private @Nullable ReceiverState collidedState(int instance) {
+        return collidedStates.isEmpty() ? null : collidedStates.get(instance);
     }
 
     /** Sentinel for "this caller carried no lock information at all". */
@@ -1085,12 +1114,13 @@ public class AtomicityValidator implements RoundScoped {
      * @param volatileField   whether the field is declared {@code volatile}
      * @param constantTag     the constant this write stored
      * @param identity        identity hash of the owner, 0 for statics
+     * @param instance        the owner's {@link #instanceOf} number, 0 when no owner was handed over
      * @param threadId        the accessing thread
      * @return whether the receiver was still exclusive to the thread building it
      */
     private boolean noteGuard(String fieldName, boolean isWrite, long lockFingerprint,
                               int ownMonitor, int methodMonitor, boolean volatileField,
-                              int constantTag, int identity, long threadId) {
+                              int constantTag, int identity, int instance, long threadId) {
         if (fieldName == null || fieldName.isBlank()) {
             return false;
         }
@@ -1098,7 +1128,7 @@ public class AtomicityValidator implements RoundScoped {
         // record (#312). The locksets are fed unconditionally: whether construction
         // accesses are excused is decided at analysis time, where the corroboration the
         // excuse needs - the receiver staying shared across later rounds - is visible.
-        boolean exclusive = inExclusivePhase(identity, threadId);
+        boolean exclusive = inExclusivePhase(identity, instance, threadId);
         // Per instance, not just per field. One WeakEntry in a striped cache is written under
         // its own segment's lock every time; merging the entries makes those locks disagree
         // and collapses an intersection that is consistent for every object taken alone.
@@ -1185,11 +1215,13 @@ public class AtomicityValidator implements RoundScoped {
         if (!enabled) {
             return;
         }
+        int instance = identity == 0 ? 0 : instanceOf(receiver);
         boolean exclusive = noteGuard(fieldName, isWrite, lockFingerprint, ownMonitor,
-                methodMonitor, volatileField, constantTag, identity, threadId);
+                methodMonitor, volatileField, constantTag, identity, instance, threadId);
+        // An object with a state of its own has seen no take, so it is still in generation 0.
+        int generation = collidedState(instance) == null ? generationOf(identity) : 0;
         record(fieldName, value, isWrite, threadId, null, false, lockFingerprint, identity,
-                ownMonitor, methodMonitor, exclusive, storedIdentity, generationOf(identity),
-                identity == 0 ? 0 : instanceOf(receiver),
+                ownMonitor, methodMonitor, exclusive, storedIdentity, generation, instance,
                 stamp != null ? stamp : stampIfOwn(threadId), epochOf(round));
     }
 
@@ -1476,7 +1508,12 @@ public class AtomicityValidator implements RoundScoped {
             return;
         }
         ReceiverState state = receiverStates.compute(identity, (ignored, previous) ->
-                new ReceiverState(threadId, previous == null ? 1 : previous.generation + 1));
+                new ReceiverState(threadId, previous == null ? 1 : previous.generation + 1, identity, 0));
+        if (!collidedStates.isEmpty()) {
+            // A take names the hash alone, so it may be any of the objects that share it: they go back
+            // to one state, or the one that was taken would miss its new generation.
+            collidedStates.values().removeIf(collided -> collided.identity == identity);
+        }
         // Consumed by the first take either way: once a generation exists, the takers name every
         // later previous owner, and a stale offer must not outlive the hand-off it described.
         Offer offer = offers.isEmpty() ? null : offers.remove(identity);
@@ -2872,6 +2909,7 @@ public class AtomicityValidator implements RoundScoped {
         lastOwnWriteEpoch.clear();
         atomicityViolations.clear();
         receiverStates.clear();
+        collidedStates.clear();
         generationTakers.clear();
         releasedTakes.set(0);
         offers.clear();

@@ -43,10 +43,28 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   were not woven, so an object published through one was reported as racing its reader. A won release
   swap now publishes what it stored, and `compareAndExchangeAcquire` and `weakCompareAndSetAcquire`
   acquire what they read. The side a swap does not name still orders nothing and keeps its finding.
+- **A correct object is not reported because its identity hash equals another's** (#2127).
+  `AtomicityValidator` leaves out what a thread does to an object it is still building, and kept that state
+  by identity hash. Two live objects can have the same hash, so one built after the other was shared was
+  never seen as under construction, and its builder's write was reported. Each now has its own state.
 - **With the agent on, an `addAll` or `putAll` reads its source once.** The hook read the source before the
   call did, so a lazy view (a Guava `transform`, say) built its elements twice, ran its function twice,
   and stored objects the hook had never seen. The source is now read once, and what was read is what goes
   in, unless the receiver has an `addAll` or `putAll` of its own (#2225).
+- **A `ThreadPoolExecutor` with a `PriorityBlockingQueue` works under the agent** (#2227). Inside a run
+  the agent queues a wrapper around each task, and a priority queue compares its tasks, so a correct
+  `execute` threw a `ClassCastException`. A task is now wrapped only for a pool whose queue is, or
+  extends, one of the JDK's first-in-first-out queues.
+- **A pool that overrides `execute`, `remove` or `shutdownNow` is observed** (#1238). Dubbo's eager
+  pool has this shape. Tasks given to their `execute` used to be left out of the run. The agent now rewrites the super
+  calls of such a pool inside `includes=`, so its overrides still see your own tasks.
+- **A drain that backs off on an executor outside the JDK is not called stalled** (#2156). A pass that
+  re-armed itself before taking anything was reported after 2 s on a Netty event loop or a subclass of the
+  JDK's scheduler, though not on the JDK's own. The bound is the same: 2 s past the drain's last progress.
+- **A run that cannot start because virtual threads spin says so** (#1790). A run of more than 256 threads
+  timed out when an earlier test's threads held every carrier; it now fails with that test's name. When the
+  spinning threads were started by a test body, which the library cannot see, the timeout message now says
+  that no virtual thread can start.
 - **An array pool whose helper runs under its caller's lock no longer reads as raced** (#1815). With
   `fields=true`, an element hand-off was only seen in a method or class that showed a lock itself. Every
   reference element store and load is now woven, as every field load is. It costs about 1 ns per access.

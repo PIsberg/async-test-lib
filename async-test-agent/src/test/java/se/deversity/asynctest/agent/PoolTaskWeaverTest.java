@@ -1,16 +1,21 @@
 package se.deversity.asynctest.agent;
 
 import com.example.agentfixture.LambdaRejectionBean;
+import com.example.agentfixture.PassingOnThreadPoolBean.DeeperPool;
+import com.example.agentfixture.PassingOnThreadPoolBean.PassingOnPool;
 import net.bytebuddy.ByteBuddy;
 import net.bytebuddy.description.type.TypeDescription;
 import net.bytebuddy.jar.asm.Handle;
 import net.bytebuddy.jar.asm.Opcodes;
+import net.bytebuddy.jar.asm.Type;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import se.deversity.asynctest.AgentConcurrencyUtilHooks;
 
 import java.nio.charset.StandardCharsets;
+import java.util.Arrays;
 import java.util.concurrent.LinkedBlockingQueue;
+import java.util.concurrent.ScheduledThreadPoolExecutor;
 import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
 
@@ -56,7 +61,7 @@ class PoolTaskWeaverTest {
                 "(Ljava/lang/Runnable;Ljava/lang/Throwable;)V"));
         assertNull(PoolTaskWeaver.site(true, false, PROTECTED, "afterExecute", "(Ljava/lang/Runnable;)V"));
         assertNull(PoolTaskWeaver.site(true, true, PROTECTED, "execute", "(Ljava/lang/Runnable;)V"),
-                "an execute override still keeps its pool unwrapped");
+                "an execute override is handed the caller's task, and wraps it at its super call");
     }
 
     @Test
@@ -145,6 +150,57 @@ class PoolTaskWeaverTest {
         assertEquals(LoggingPool.class.getName(), OlderHooks.woven, "and the library is told so");
         assertFalse(pool.contains("rejectionHandlerMade"), "the call would fail inside user code");
         assertFalse(woven(LambdaRejectionBean.class, OlderHooks.class).contains("rejectionHandlerMade"));
+    }
+
+    /** What {@code superCall} says of a super call in the bean's {@code type}. */
+    private static PoolTaskWeaver.SuperCall superCall(Class<?> type, String owner, String name, String descriptor) {
+        return PoolTaskWeaver.superCall(TypeDescription.ForLoadedType.of(type), owner, name, descriptor);
+    }
+
+    @Test
+    @DisplayName("a super call that reaches the pool's own execute, remove or shutdownNow goes through a hook (#1238)")
+    void superCallsThatReachThePoolAreRewritten() {
+        String pool = "java/util/concurrent/ThreadPoolExecutor";
+        String overriding = "com/example/agentfixture/PassingOnThreadPoolBean$PassingOnPool";
+        String run = "(Ljava/lang/Runnable;)V";
+        PoolTaskWeaver.SuperCall execute = superCall(PassingOnPool.class, pool, "execute", run);
+        assertNotNull(execute);
+        assertEquals("(Ljava/util/concurrent/ThreadPoolExecutor;Ljava/lang/Runnable;Ljava/lang/invoke/MethodHandle;)V",
+                execute.hookDescriptor());
+        assertNotNull(superCall(PassingOnPool.class, pool, "remove", "(Ljava/lang/Runnable;)Z"));
+        assertNotNull(superCall(PassingOnPool.class, pool, "shutdownNow", "()Ljava/util/List;"));
+        assertNull(superCall(PassingOnPool.class, pool, "submit", run), "a method that takes no queued task");
+        assertNull(superCall(DeeperPool.class, overriding, "execute", run), "it reaches the override above it");
+        assertNull(superCall(PassingOnPool.class, overriding, "execute", run), "a method of its own");
+        assertNull(superCall(LeakyTimer.class, "java/util/concurrent/ScheduledThreadPoolExecutor", "execute", run),
+                "a scheduled pool has an execute of its own, which queues no wrapper");
+        assertNull(superCall(LambdaRejectionBean.class, "java/lang/Object", "execute", run), "no pool");
+    }
+
+    /** A scheduled pool that overrides {@code execute}. */
+    static class LeakyTimer extends ScheduledThreadPoolExecutor {
+        LeakyTimer() {
+            super(1);
+        }
+
+        @Override
+        public void execute(Runnable task) {
+            super.execute(task);
+        }
+    }
+
+    @Test
+    @DisplayName("every hook a super call is rewritten to exists with that descriptor (#1238)")
+    void theSuperCallHooksExist() {
+        for (PoolTaskWeaver.SuperCall call : PoolTaskWeaver.SUPER_CALLS) {
+            assertTrue(Arrays.stream(AgentConcurrencyUtilHooks.class.getMethods())
+                            .anyMatch(hook -> hook.getName().equals(call.hook())
+                                    && Type.getMethodDescriptor(hook).equals(call.hookDescriptor())),
+                    call.hook() + call.hookDescriptor());
+        }
+        assertTrue(woven(PassingOnPool.class, AgentConcurrencyUtilHooks.class).contains("superExecute"));
+        assertFalse(woven(PassingOnPool.class, OlderHooks.class).contains("superExecute"),
+                "a library from before the hook gets no call to it");
     }
 
     @Test

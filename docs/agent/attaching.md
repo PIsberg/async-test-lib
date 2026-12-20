@@ -638,8 +638,10 @@ the virtual-thread executor, a `ThreadPoolExecutor` inside a run, and `Executors
 them), and on the exact `ScheduledThreadPoolExecutor`, directly or behind `Executors` wrappers, an
 immediate `schedule` and every re-arm carry it to the pass they start; a hand-off that opens no
 gate of its own (a timer handing the drain to a pool, a re-trigger while the counter is above 0)
-passes the running pass's gate on. On any other executor, a Netty event loop for one, a pass that
-backs off before taking is still reported (#2156). Such a deferral ends 2 s after the gate's last
+passes the running pass's gate on. No other executor, a Netty event loop for one, is handed a
+wrapper, so a pass there cannot say which gate it runs for: a delayed task of the drain's class,
+scheduled outside any pass that can, counts as the re-arm of each drain of that class such an executor
+was given (#2156). Such a deferral ends 2 s after the gate's last
 take or add from 0, since a timeout or heartbeat of the drain's own class cannot be told from a
 re-arm: an abandoned drain beside one is reported 4 s after its last take instead of 2 s, and a
 correct drain backing off for longer than 2 s with nothing taken is reported as before (#2148
@@ -1051,8 +1053,11 @@ the caller's own task. `PoolTaskWeaver` rewrites a subclass's `beforeExecute` an
 a handler class's `rejectedExecution`, to be handed that task too: it inserts a call at the method's
 entry that stores the task the wrapper holds back into the parameter, and tells the library which
 classes it rewrote (#1173). A handler written as a lambda, or as a reference to a method of the class
-that makes it which nothing can override, is handed that task the same way (#1238). A subclass
-overriding `execute`, `remove` or `shutdownNow`, a handler that refers to another class's method or
+that makes it which nothing can override, is handed that task the same way (#1238). A subclass's own
+`execute`, `remove` and `shutdownNow` are handed and given the caller's tasks, since the wrapping and
+unwrapping happen at their super calls, which the agent rewrites (#1238). A pool is wrapped for only if
+its queue is, or extends, one of the JDK's first-in-first-out queues: a `PriorityBlockingQueue` compares
+its tasks, so it is given the caller's own (#2227). A handler that refers to another class's method or
 to one a subclass can override, an override or handler outside `includes=`, and an executor outside
 the JDK are not wrapped for, and give no edge (#1238). With `fields=true`, a volatile write releases that field
 of its object, and a read of the same field acquires at the read what the write whose value it

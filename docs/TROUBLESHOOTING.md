@@ -92,9 +92,14 @@ interrupt does not stop it. If as many spin as there are carriers, no other virt
 the rest of the JVM (#1786).
 
 * `runner.carriers.held test=... heldBy=...` (WARN): no virtual thread could start within 500 ms, so
-  this run uses platform threads. A run of more than 256 threads stays on virtual threads.
+  this run uses platform threads.
+* `No virtual thread could start within N ms because threads left by an earlier test (X) are still
+  running`: the same, for a run of more than 256 threads. That is too many for platform threads, so the
+  run fails with this message once its `timeoutMs` has passed and no carrier came free (#1790).
 * `N virtual thread(s) left by an earlier test (X) are still running` in a timeout message: test X may
   be the cause. Look at it first.
+* `No new virtual thread can start` in a timeout message: virtual threads the library did not start hold
+  every carrier. Look for a spin loop in a virtual thread that this test or one before it started itself.
 
 Fix the test named there: let its loop park (`LockSupport.parkNanos`) or end on an interrupt, or set
 `useVirtualThreads = false` on it.

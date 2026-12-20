@@ -271,7 +271,7 @@ public class ConcurrencyRunner {
         // enough of them the worker granted the next turn has no carrier left to run on.
         final long accessesBefore = TelemetryRegistry.trackedAccesses();
         final boolean virtualWorkers = config.useVirtualThreads && !config.controlledSchedule
-                && carriersAreFree(invocationContext.getExecutable(), actualThreads);
+                && carriersAreFree(invocationContext.getExecutable(), actualThreads, config.timeoutMs);
 
         @Nullable BenchmarkRecorder benchmarkRecorder = config.enableBenchmarking
                 ? newBenchmarkRecorder(invocationContext, config, actualThreads)
@@ -748,13 +748,25 @@ public class ConcurrencyRunner {
     /**
      * {@return whether a virtual worker can run at all} An earlier run whose body spins keeps the
      * carriers for the life of the JVM, and this run would time out with nothing wrong in it, so
-     * it uses platform threads instead and says why (#1786). Not for a run too wide for that.
+     * it uses platform threads instead and says why (#1786).
+     *
+     * @throws AssertionError when the run is too wide for platform threads and no carrier came free
+     *                        within {@code timeoutMs}, so it could only time out (#1790)
      */
-    private static boolean carriersAreFree(Method testMethod, int actualThreads) throws InterruptedException {
-        Set<String> holders = actualThreads <= MAX_PLATFORM_FALLBACK
-                ? AbandonedWorkers.testsHoldingTheCarriers() : Set.of();
+    private static boolean carriersAreFree(Method testMethod, int actualThreads, long timeoutMs)
+            throws InterruptedException {
+        Set<String> holders = AbandonedWorkers.testsHoldingTheCarriers();
         if (holders.isEmpty()) {
             return true;
+        }
+        if (actualThreads > MAX_PLATFORM_FALLBACK) {
+            if (AbandonedWorkers.aVirtualThreadStarts(timeoutMs)) {
+                return true; // a busy machine, not held carriers
+            }
+            throw new AssertionError(String.format(Locale.ROOT, "No virtual thread could start within %d ms"
+                    + " because threads left by an earlier test (%s) are still running, and this run's %d threads"
+                    + " are too many for platform threads. Make that test's spin loop end or park, or set"
+                    + " useVirtualThreads = false on it.", timeoutMs, String.join(", ", holders), actualThreads));
         }
         log.warn("runner.carriers.held test={} heldBy={} hint=\"no virtual thread can start because threads "
                 + "of that earlier test are still running, so this run uses platform threads; make that "

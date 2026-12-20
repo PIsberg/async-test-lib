@@ -4,13 +4,21 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 
+import java.lang.invoke.MethodHandle;
+import java.lang.invoke.MethodHandles;
+import java.lang.invoke.MethodType;
 import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.Comparator;
 import java.util.List;
 import java.util.concurrent.ArrayBlockingQueue;
 import java.util.concurrent.BlockingQueue;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.Future;
 import java.util.concurrent.LinkedBlockingQueue;
+import java.util.concurrent.PriorityBlockingQueue;
+import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.RejectedExecutionHandler;
 import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
@@ -19,6 +27,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotSame;
 import static org.junit.jupiter.api.Assertions.assertSame;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
@@ -226,6 +235,179 @@ class PoolTaskOverrideHooksTest {
             assertTrue(pool.getQueue().isEmpty());
         } finally {
             release.countDown();
+        }
+    }
+
+    /** A pool whose {@code execute}, {@code remove} and {@code shutdownNow} make their super calls as woven ones do. */
+    static class PassingOnPool extends ThreadPoolExecutor {
+        private static final MethodHandle EXECUTE = superMethod("execute", void.class, Runnable.class);
+        private static final MethodHandle REMOVE = superMethod("remove", boolean.class, Runnable.class);
+        private static final MethodHandle SHUTDOWN_NOW = superMethod("shutdownNow", List.class);
+
+        final List<Object> seen = new CopyOnWriteArrayList<>();
+
+        PassingOnPool() {
+            super(1, 1, 0, TimeUnit.SECONDS, new ArrayBlockingQueue<>(2));
+        }
+
+        private static MethodHandle superMethod(String name, Class<?> returns, Class<?>... takes) {
+            try {
+                return MethodHandles.lookup().findSpecial(ThreadPoolExecutor.class, name,
+                        MethodType.methodType(returns, takes), PassingOnPool.class);
+            } catch (ReflectiveOperationException e) {
+                throw new AssertionError(e);
+            }
+        }
+
+        @Override
+        public void execute(Runnable task) {
+            seen.add(task);
+            try {
+                AgentConcurrencyUtilHooks.superExecute(this, task, EXECUTE);
+            } catch (RuntimeException e) {
+                throw e;
+            } catch (Throwable e) {
+                throw new AssertionError(e);
+            }
+        }
+
+        @Override
+        public boolean remove(Runnable task) {
+            seen.add(task);
+            try {
+                return AgentConcurrencyUtilHooks.superRemove(this, task, REMOVE);
+            } catch (Throwable e) {
+                throw new AssertionError(e);
+            }
+        }
+
+        @Override
+        public List<Runnable> shutdownNow() {
+            try {
+                List<Runnable> left = AgentConcurrencyUtilHooks.superShutdownNow(this, SHUTDOWN_NOW);
+                seen.addAll(left);
+                return left;
+            } catch (Throwable e) {
+                throw new AssertionError(e);
+            }
+        }
+    }
+
+    /** The same pool in a class the agent never reported. */
+    static final class UnreportedPool extends PassingOnPool {
+        @Override
+        public void execute(Runnable task) {
+            super.execute(task);
+        }
+    }
+
+    @Test
+    @DisplayName("a pool whose super calls were woven queues the wrapper and sees the caller's tasks only (#1238)")
+    void wovenSuperCallsAreWrappedFor() {
+        AgentConcurrencyUtilHooks.poolSuperCallsWoven(PassingOnPool.class.getName());
+        AgentConcurrencyUtilHooks.poolSuperCallsWoven(null);
+        installed();
+        PassingOnPool pool = kept(new PassingOnPool());
+        CountDownLatch release = new CountDownLatch(1);
+        try {
+            occupy(pool, release);
+            pool.seen.clear();
+            Runnable first = () -> { };
+            Runnable second = () -> { };
+            Runnable refused = () -> { };
+            Runnable unknown = () -> { };
+            AgentConcurrencyUtilHooks.execute(pool, first);
+            AgentConcurrencyUtilHooks.execute(pool, second);
+            assertThrows(RejectedExecutionException.class, () -> AgentConcurrencyUtilHooks.execute(pool, refused));
+            assertThrows(NullPointerException.class, () -> pool.execute(null));
+            assertEquals(Arrays.asList(first, second, refused, null), pool.seen, "execute is handed the task itself");
+
+            assertNotSame(first, pool.getQueue().peek(), "its super call queues the wrapper");
+            assertEquals(List.of(first, second), new ArrayList<>(AgentConcurrencyUtilHooks.poolQueue(pool)));
+            assertTrue(AgentConcurrencyUtilHooks.removeFromPool(pool, first));
+            assertFalse(AgentConcurrencyUtilHooks.removeFromPool(pool, unknown));
+            assertEquals(1, pool.getQueue().size());
+            assertEquals(List.of(second), AgentConcurrencyUtilHooks.shutdownNow(pool));
+            assertEquals(Arrays.asList(first, second, refused, null, first, unknown, second), pool.seen,
+                    "remove is handed the task itself, and shutdownNow was given it");
+        } finally {
+            release.countDown();
+        }
+    }
+
+    @Test
+    @DisplayName("a task that reaches a woven super call by way of the JDK's submit is not wrapped (#1238)")
+    void aTaskTheJdkHandsOverIsLeftAlone() throws Exception {
+        AgentConcurrencyUtilHooks.poolSuperCallsWoven(PassingOnPool.class.getName());
+        installed();
+        PassingOnPool pool = kept(new PassingOnPool());
+        CountDownLatch release = new CountDownLatch(1);
+        try {
+            occupy(pool, release);
+            // Nothing woven made this submit, so nothing would order the task before a get on its future.
+            Future<?> submitted = pool.submit(() -> { });
+            assertSame(submitted, pool.getQueue().peek(), "the queue holds the JDK's own future");
+            Runnable mine = () -> { };
+            AgentConcurrencyUtilHooks.execute(pool, mine);
+            assertEquals(List.of(submitted, mine), new ArrayList<>(AgentConcurrencyUtilHooks.poolQueue(pool)));
+            release.countDown();
+            submitted.get(10, TimeUnit.SECONDS);
+        } finally {
+            release.countDown();
+        }
+    }
+
+    @Test
+    @DisplayName("an execute override in a class whose super calls were not woven keeps its pool unwrapped")
+    void unreportedSuperCallsAreLeftAlone() {
+        AgentConcurrencyUtilHooks.poolSuperCallsWoven(PassingOnPool.class.getName());
+        installed();
+        UnreportedPool pool = kept(new UnreportedPool());
+        CountDownLatch release = new CountDownLatch(1);
+        try {
+            occupy(pool, release);
+            Runnable mine = () -> { };
+            AgentConcurrencyUtilHooks.execute(pool, mine);
+            assertSame(mine, pool.getQueue().peek());
+            assertTrue(AgentConcurrencyUtilHooks.removeFromPool(pool, mine));
+        } finally {
+            release.countDown();
+        }
+    }
+
+    /** A task a priority queue orders. */
+    record Ranked(int rank, List<Integer> ran) implements Runnable, Comparable<Ranked> {
+        @Override
+        public void run() {
+            ran.add(rank);
+        }
+
+        @Override
+        public int compareTo(Ranked other) {
+            return Integer.compare(rank, other.rank);
+        }
+    }
+
+    @Test
+    @DisplayName("a pool whose queue orders its tasks is given the caller's own, which the queue compares")
+    void aQueueThatComparesItsTasksGetsTheCallersOwn() throws InterruptedException {
+        installed();
+        for (BlockingQueue<Runnable> queue : List.of(new PriorityBlockingQueue<Runnable>(),
+                new PriorityBlockingQueue<Runnable>(11, Comparator.comparingInt(task -> ((Ranked) task).rank())))) {
+            ThreadPoolExecutor pool = kept(new ThreadPoolExecutor(1, 1, 0, TimeUnit.SECONDS, queue));
+            CountDownLatch release = new CountDownLatch(1);
+            List<Integer> ran = new CopyOnWriteArrayList<>();
+            try {
+                occupy(pool, release);
+                for (int rank : new int[] {3, 1, 2}) {
+                    AgentConcurrencyUtilHooks.execute(pool, new Ranked(rank, ran));
+                }
+            } finally {
+                release.countDown();
+            }
+            pool.shutdown();
+            assertTrue(pool.awaitTermination(10, TimeUnit.SECONDS));
+            assertEquals(List.of(1, 2, 3), ran, "by rank, as without the agent");
         }
     }
 
