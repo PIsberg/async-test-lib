@@ -125,6 +125,12 @@ final class QueuePollAnalysis {
                 && call.owner.endsWith("/AgentThreadHooks");
     }
 
+    /** {@return whether {@code call} is the hook {@code PoolTaskWeaver} inserts before a cast, which returns its argument} */
+    private static boolean passesItsArgumentOn(MethodInsnNode call) {
+        return call.getOpcode() == Opcodes.INVOKESTATIC && PoolTaskWeaver.VIEW_HOOK.equals(call.name)
+                && call.owner.endsWith("/AgentConcurrencyUtilHooks");
+    }
+
     private static boolean contains(byte[] haystack, byte[] needle) {
         outer:
         for (int i = 0; i <= haystack.length - needle.length; i++) {
@@ -226,6 +232,11 @@ final class QueuePollAnalysis {
             }
             BasicValue result = basic.naryOperation(insn, types);
             int opcode = insn.getOpcode();
+            if (insn instanceof MethodInsnNode call && passesItsArgumentOn(call)) {
+                // The cast hook PoolTaskWeaver puts before a CHECKCAST hands back what it was given, so
+                // a poll behind it is the same poll (#2242 review).
+                return result == null ? null : new Polled(result, values.get(0).polls());
+            }
             if (insn instanceof MethodInsnNode call && copiesTheReceiver(call)) {
                 // A copy of the receiver the next call dereferences, handed to an observing hook an
                 // outer weaver inserted: no test of it (#2098 review).

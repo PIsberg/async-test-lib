@@ -1,6 +1,7 @@
 package se.deversity.asynctest.agent;
 
 import com.example.agentfixture.PollShapesBean;
+import com.example.agentfixture.PollShapesBean.DrainingPool;
 import net.bytebuddy.ByteBuddy;
 import net.bytebuddy.asm.AsmVisitorWrapper;
 import net.bytebuddy.dynamic.DynamicType;
@@ -29,15 +30,21 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 class UncheckedPollWeavingTest {
 
     private static byte[] woven() throws IOException {
+        return woven(PollShapesBean.class);
+    }
+
+    private static byte[] woven(Class<?> type) throws IOException {
         // The class loader's locator, so the type pool resolves Queue and BlockingQueue for the
         // tables' assignability checks.
-        DynamicType.Builder<?> builder = new ByteBuddy().redefine(PollShapesBean.class);
+        DynamicType.Builder<?> builder = new ByteBuddy().redefine(type);
         for (AsmVisitorWrapper wrapper : CollectionAccessWeaver.substitutions(AgentCollectionHooks.class)) {
             builder = builder.visit(wrapper);
         }
         for (AsmVisitorWrapper wrapper : CollectionAccessWeaver.concurrencySubstitutions(AgentConcurrencyUtilHooks.class)) {
             builder = builder.visit(wrapper);
         }
+        // Last, as in the agent: the outermost wrapper, whose calls the tables' analysis reads.
+        builder = builder.visit(PoolTaskWeaver.of(AgentConcurrencyUtilHooks.class));
         return builder.make().getBytes();
     }
 
@@ -79,6 +86,14 @@ class UncheckedPollWeavingTest {
         assertEquals(List.of("queuePoll"), pollHooksIn(woven, "checkedLoop"));
         assertEquals(List.of("poll"), pollHooksIn(woven, "checkedBlocking"));
         assertEquals(List.of("queuePoll"), pollHooksIn(woven, "discarded"));
+    }
+
+    /** The call the pool weaver puts before the cast hands the poll's result back: it is no null test. */
+    @Test
+    void aPollBehindTheCastHookOfAPoolThatReadsItsQueueIsStillJudged() throws IOException {
+        byte[] woven = woven(DrainingPool.class);
+        assertEquals(List.of("pollUnchecked"), pollHooksIn(woven, "runNext"));
+        assertEquals(List.of("poll"), pollHooksIn(woven, "runNextIfAny"));
     }
 
     @Test

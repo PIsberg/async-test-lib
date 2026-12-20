@@ -2,6 +2,7 @@ package se.deversity.asynctest.agent;
 
 import com.example.agentfixture.EagerPoolBean;
 import com.example.agentfixture.EagerPoolBean.AddingItsOwnPool;
+import com.example.agentfixture.EagerPoolBean.DiscardingOldestPool;
 import com.example.agentfixture.EagerPoolBean.EagerPool;
 import com.example.agentfixture.HookedPoolBean;
 import com.example.agentfixture.HookedPoolBean.HookedPool;
@@ -141,6 +142,43 @@ class PoolTaskOverrideWeavingTest {
             });
             assertTrue(ran.await(10, TimeUnit.SECONDS), shape + ": the queued task never ran");
         }
+    }
+
+    @Test
+    @DisplayName("a task DiscardOldestPolicy hands back to a pool's own execute is wrapped once (#2242 review)")
+    void aTaskTheDiscardOldestPolicyHandsBackIsWrappedOnce() throws InterruptedException {
+        EagerPoolBean bean = new EagerPoolBean();
+        DiscardingOldestPool pool = new DiscardingOldestPool();
+        CountDownLatch started = new CountDownLatch(1);
+        CountDownLatch release = new CountDownLatch(1);
+        CountDownLatch ran = new CountDownLatch(1);
+        Runnable evicted = () -> { };
+        Runnable kept = ran::countDown;
+        AsyncTestContext.install(new AsyncTestContext(AsyncTestConfig.builder().detectAll(true).build()));
+        try {
+            bean.execute(pool, () -> {
+                started.countDown();
+                try {
+                    release.await();
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                }
+            });
+            assertTrue(started.await(10, TimeUnit.SECONDS));
+            bean.execute(pool, evicted);
+            bean.execute(pool, kept);
+
+            assertNotSame(kept, pool.getQueue().peek(), "the task is wrapped");
+            assertEquals(List.of(kept), bean.queued(pool),
+                    "wrapped twice, the woven getQueue showed the inner wrapper, not the caller's task");
+            assertTrue(bean.remove(pool, kept), "the caller names its own task");
+        } finally {
+            release.countDown();
+            AsyncTestContext.uninstall();
+        }
+        pool.shutdown();
+        assertTrue(pool.awaitTermination(10, TimeUnit.SECONDS));
+        assertEquals(1, ran.getCount(), "removed, the task never ran");
     }
 
     @Test

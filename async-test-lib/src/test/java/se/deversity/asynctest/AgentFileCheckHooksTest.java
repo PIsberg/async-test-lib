@@ -350,6 +350,28 @@ class AgentFileCheckHooksTest {
         assertFalse(AsyncTestContext.fileCheckThenActDetector().analyze().hasIssues());
     }
 
+    /** A {@code File} subclass may refuse {@code toPath()}; the hooks run inside user code and must not throw. */
+    @Test
+    void aFileWhosePathThrowsIsNotRecordedAndThrowsNothing() throws Exception {
+        File refusing = new File(file.toString()) {
+            private static final long serialVersionUID = 1L;
+
+            @Override
+            public Path toPath() {
+                throw new IllegalStateException("no path for this file");
+            }
+        };
+        on(first, () -> {
+            assertFalse(AgentIoHooks.fileExists(refusing));
+            AgentIoHooks.fileOpeningToWrite(refusing);
+            AgentIoHooks.fileOpened();
+            AgentIoHooks.fileOpeningToRead(refusing);
+            AgentIoHooks.fileOpened();
+            return null;
+        });
+        assertFalse(AsyncTestContext.fileCheckThenActDetector().analyze().hasIssues());
+    }
+
     @Test
     void aChannelThatEmptiesTheFileIsAWrite() throws Exception {
         assertReportedAfterAnAbsence(() -> {

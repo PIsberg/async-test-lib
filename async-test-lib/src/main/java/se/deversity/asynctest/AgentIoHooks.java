@@ -40,7 +40,6 @@ import java.nio.channels.Selector;
 import java.nio.charset.Charset;
 import java.nio.file.CopyOption;
 import java.nio.file.Files;
-import java.nio.file.InvalidPathException;
 import java.nio.file.LinkOption;
 import java.nio.file.OpenOption;
 import java.nio.file.Path;
@@ -206,7 +205,7 @@ public final class AgentIoHooks {
         if (!exists && before > 0) {
             try {
                 checked(file.toPath(), before, false);
-            } catch (InvalidPathException e) { // NOPMD - a File may hold a name no Path can; nobody can write it
+            } catch (RuntimeException e) { // NOPMD - a name no Path can hold, or a File whose toPath() throws
                 return false;
             }
         }
@@ -311,10 +310,17 @@ public final class AgentIoHooks {
      * @param writes whether it empties or appends to the file, rather than reading it
      * @param append whether it keeps what is there
      */
-    private record Opening(@Nullable Path path, long start, boolean writes, boolean append) {
+    private record Opening(@Nullable Path path, long start, boolean writes, boolean append, boolean wasEmpty) {
     }
 
-    private static final Opening APPENDING = new Opening(null, 0, true, true);
+    private static final Opening APPENDING = new Opening(null, 0, true, true, false);
+
+    /**
+     * The calling thread's last constructor that opened an empty file to write it: if the thread locks
+     * that file next, the open was the lock-file idiom, which loses nothing (#2242 review). Replaced by
+     * the next constructor, and taken by the next {@code FileChannel} lock.
+     */
+    private static final ThreadLocal<Opening> EMPTIED = new ThreadLocal<>();
 
     /**
      * The constructor the calling thread is about to run. Set immediately before it and taken
@@ -338,14 +344,30 @@ public final class AgentIoHooks {
     public static void fileOpeningToWrite(@Nullable Object fileOrName) {
         long start = moment();
         if (start > 0) {
-            OPENING.set(new Opening(pathOf(fileOrName), start, true, APPENDING.equals(OPENING.get())));
+            boolean append = APPENDING.equals(OPENING.get());
+            Path path = pathOf(fileOrName);
+            OPENING.set(new Opening(path, start, true, append, !append && isEmptyFile(path)));
+        }
+    }
+
+    /**
+     * {@return whether {@code path} names a file that is there and holds nothing} Opening such a file to
+     * write it loses nobody's data, and code that only opens one to lock it writes nothing (#2242 review).
+     * A file still being written by the thread that created it is empty too, so this alone decides
+     * nothing: {@link #lockingAfterAnOpen} does, when the same thread locks the file next.
+     */
+    private static boolean isEmptyFile(@Nullable Path path) {
+        try {
+            return path != null && Files.isRegularFile(path) && Files.size(path) == 0;
+        } catch (IOException | RuntimeException e) { // NOPMD - not known to be empty, so the open counts
+            return false;
         }
     }
 
     /** Inserted before a {@code FileInputStream} or {@code FileReader} constructor that opens a file (#2238). */
     public static void fileOpeningToRead(@Nullable Object fileOrName) {
         if (AsyncTestContext.currentFileCheckThenActDetector() != null) {
-            OPENING.set(new Opening(pathOf(fileOrName), 0, false, false));
+            OPENING.set(new Opening(pathOf(fileOrName), 0, false, false, false));
         }
     }
 
@@ -357,8 +379,12 @@ public final class AgentIoHooks {
             return;
         }
         OPENING.remove();
+        EMPTIED.remove();
         if (opening.writes()) {
             detector.recordObservedWrite(opening.path(), opening.start(), true, !opening.append(), true);
+            if (opening.wasEmpty()) {
+                EMPTIED.set(opening);
+            }
         } else {
             detector.recordRead(opening.path());
         }
@@ -368,7 +394,7 @@ public final class AgentIoHooks {
         try {
             return fileOrName instanceof File file ? file.toPath()
                     : fileOrName instanceof String name ? Path.of(name) : null;
-        } catch (InvalidPathException e) { // NOPMD - the constructor refuses the name, or nobody else can write it
+        } catch (RuntimeException e) { // NOPMD - an invalid name, or a File whose toPath() throws: never into user code
             return null;
         }
     }
@@ -1467,8 +1493,28 @@ public final class AgentIoHooks {
         }
     }
 
+    /**
+     * Withdraws the write the calling thread's last {@code java.io} constructor recorded, when it emptied
+     * a file that was empty and {@code channel} is that file's: the thread opened it to lock it, the
+     * lock-file idiom, and wrote nothing anyone could lose (#2242 review). One {@code ThreadLocal} read
+     * otherwise.
+     */
+    private static void lockingAfterAnOpen(FileChannel channel) {
+        Opening opened = EMPTIED.get();
+        if (opened == null) {
+            return;
+        }
+        EMPTIED.remove();
+        FileCheckThenActDetector detector = AsyncTestContext.currentFileCheckThenActDetector();
+        Path file = detector == null || opened.path() == null ? null : FileChannelPaths.of(channel);
+        if (file != null && file.toAbsolutePath().normalize().equals(opened.path().toAbsolutePath().normalize())) {
+            detector.withdrawWrite(opened.path(), opened.start());
+        }
+    }
+
     /** Weaves {@code FileChannel.lock()}. */
     public static FileLock fileChannelLock(FileChannel channel) throws IOException {
+        lockingAfterAnOpen(channel);
         Path file = lockAttempt(channel, 0, Long.MAX_VALUE);
         FileLock lock = channel.lock();
         lockAcquired(file, lock);
@@ -1478,6 +1524,7 @@ public final class AgentIoHooks {
     /** Weaves {@code FileChannel.lock(long, long, boolean)}. */
     public static FileLock fileChannelLock(FileChannel channel, long position, long size, boolean shared)
             throws IOException {
+        lockingAfterAnOpen(channel);
         Path file = lockAttempt(channel, position, size);
         FileLock lock = channel.lock(position, size, shared);
         lockAcquired(file, lock);
@@ -1486,6 +1533,7 @@ public final class AgentIoHooks {
 
     /** Weaves {@code FileChannel.tryLock()}. */
     public static @Nullable FileLock fileChannelTryLock(FileChannel channel) throws IOException {
+        lockingAfterAnOpen(channel);
         Path file = lockAttempt(channel, 0, Long.MAX_VALUE);
         FileLock lock = channel.tryLock();
         lockAcquired(file, lock);
@@ -1495,6 +1543,7 @@ public final class AgentIoHooks {
     /** Weaves {@code FileChannel.tryLock(long, long, boolean)}. */
     public static @Nullable FileLock fileChannelTryLock(FileChannel channel, long position, long size,
             boolean shared) throws IOException {
+        lockingAfterAnOpen(channel);
         Path file = lockAttempt(channel, position, size);
         FileLock lock = channel.tryLock(position, size, shared);
         lockAcquired(file, lock);

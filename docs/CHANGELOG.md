@@ -147,6 +147,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- **Four gaps the review of #2238 and #2229 found** (#2242 review).
+  - **A lock file is no longer a write.** A `FileOutputStream` opened on an empty file only to lock it
+    was recorded as a write, so a lock-file idiom was reported as `staleAbsence`. Such an open is now
+    withdrawn when the same thread locks that file's channel next. An empty file opened and written
+    is still a write.
+  - **The `java.io` hooks do not throw** for a `File` subclass whose `toPath()` throws. The same holds for `File.exists`.
+  - **An unchecked `poll()` in a pool that reads its own queue is judged again.** The call the agent puts
+    before a cast was taken for a null test.
+  - **A pool with its own `execute` and `DiscardOldestPolicy` wraps a task once.** Before, the task the
+    policy hands back was wrapped twice, and `getQueue` and `remove` missed it. A handler that requeues
+    the task wraps it behind an `Executors` wrapper too.
 - **With `fields=true` alone, a field guarded by a `ReentrantLock` is no longer reported** (#1869). The agent
   wove `java.util.concurrent` lock calls only with `collections=true`, so `AtomicityValidator` said that
   correct code wrote the field with no lock, and could only add that it might have missed one. Lock calls are
