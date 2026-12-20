@@ -130,6 +130,7 @@ import se.deversity.asynctest.diagnostics.HappensBefore;
 import se.deversity.asynctest.diagnostics.LatchMisuseDetector;
 import se.deversity.asynctest.diagnostics.BlockingOnNonBlockingThreadDetector;
 import se.deversity.asynctest.diagnostics.AtomicNonAtomicUpdateDetector;
+import se.deversity.asynctest.diagnostics.DiscardedTaskFutureDetector;
 import se.deversity.asynctest.diagnostics.ExecutorDeadlockDetector;
 import se.deversity.asynctest.diagnostics.MdcContextLeakDetector;
 import se.deversity.asynctest.diagnostics.ProcessStreamStarvationDetector;
@@ -1656,6 +1657,7 @@ public final class AgentConcurrencyUtilHooks {
     public static @Nullable Object join(CompletableFuture<Object> receiver) {
         awaitingResult(receiver);
         if (!receiver.isDone()) {
+            awaitedFromAPool(receiver);
             blocking("CompletableFuture.join", true);
         }
         Object siblingPool = siblingWaitBegins(receiver);
@@ -4192,7 +4194,11 @@ public final class AgentConcurrencyUtilHooks {
         }
         MissedSignalDetector.agentScheduleCalling();
         try {
-            return answered(Submissions.remember(CompletableFuture.supplyAsync(handed, executor), handed));
+            PoolHandOff toPool = PoolHandOff.watching(executor);
+            if (toPool == null) {
+                return answered(Submissions.remember(CompletableFuture.supplyAsync(handed, executor), handed));
+            }
+            return toPool.gave(answered(Submissions.remember(CompletableFuture.supplyAsync(handed, toPool), handed)));
         } catch (RuntimeException | Error e) {
             MissedSignalDetector.agentScheduleThrew();
             // Any throw means the task never ran: a rejection, a null executor, a handler that
@@ -4344,7 +4350,11 @@ public final class AgentConcurrencyUtilHooks {
         }
         MissedSignalDetector.agentScheduleCalling();
         try {
-            return answered(Submissions.remember(CompletableFuture.runAsync(handed, executor), handed));
+            PoolHandOff toPool = PoolHandOff.watching(executor);
+            if (toPool == null) {
+                return answered(Submissions.remember(CompletableFuture.runAsync(handed, executor), handed));
+            }
+            return toPool.gave(answered(Submissions.remember(CompletableFuture.runAsync(handed, toPool), handed)));
         } catch (RuntimeException | Error e) {
             MissedSignalDetector.agentScheduleThrew();
             // Any throw means the task never ran: a rejection, a null executor, a handler that
@@ -4369,6 +4379,75 @@ public final class AgentConcurrencyUtilHooks {
         if (detector != null) {
             detector.recordDiscarded(future, Thread.currentThread(),
                     "CompletableFuture.supplyAsync or runAsync");
+        }
+        letGo(future);
+    }
+
+    /** A future nobody can wait for: that its pool drops the task is then no finding (#2232). */
+    private static void letGo(Future<?> future) {
+        DiscardedTaskFutureDetector detector = AsyncTestContext.currentDiscardedTaskFutureDetector();
+        if (detector != null) {
+            detector.recordResultDropped(future);
+        }
+    }
+
+    /** A wait for a future not yet done, which its pool may never run (#2232). */
+    private static void awaitedFromAPool(Future<?> future) {
+        DiscardedTaskFutureDetector detector = AsyncTestContext.currentDiscardedTaskFutureDetector();
+        if (detector != null) {
+            detector.recordWait(future);
+        }
+    }
+
+    /** {@return the pool {@code executor} is, or forwards to, or {@code null}} */
+    private static @Nullable ThreadPoolExecutor threadPool(Executor executor) {
+        Executor pool = executor instanceof ThreadPoolExecutor ? executor : delegate(executor);
+        return pool instanceof ThreadPoolExecutor threads ? threads : null;
+    }
+
+    /** Hands a future {@code submit} just returned to the run's {@link DiscardedTaskFutureDetector}, and returns it. */
+    private static <F extends Future<?>> F followed(ExecutorService receiver, F future) {
+        DiscardedTaskFutureDetector detector = AsyncTestContext.currentDiscardedTaskFutureDetector();
+        if (detector != null) {
+            detector.recordSubmitted(threadPool(receiver), future, null);
+        }
+        return future;
+    }
+
+    /**
+     * Stands in for a pool in one {@code supplyAsync} or {@code runAsync}, to learn the task the
+     * future puts in the pool's queue, which is neither the future nor the caller's function (#2232).
+     * The future does not keep its executor, so nothing else sees this one.
+     */
+    private static final class PoolHandOff implements Executor {
+        private final DiscardedTaskFutureDetector detector;
+        private final ThreadPoolExecutor pool;
+        private final Executor executor;
+        private @Nullable Runnable queued;
+
+        private PoolHandOff(DiscardedTaskFutureDetector detector, ThreadPoolExecutor pool, Executor executor) {
+            this.detector = detector;
+            this.pool = pool;
+            this.executor = executor;
+        }
+
+        /** {@return a stand-in for {@code executor}, or {@code null} when no run listens or it is no thread pool} */
+        static @Nullable PoolHandOff watching(@Nullable Executor executor) {
+            DiscardedTaskFutureDetector detector = AsyncTestContext.currentDiscardedTaskFutureDetector();
+            ThreadPoolExecutor pool = detector == null || executor == null ? null : threadPool(executor);
+            return detector == null || executor == null || pool == null ? null
+                    : new PoolHandOff(detector, pool, executor);
+        }
+
+        @Override
+        public void execute(Runnable task) {
+            queued = task;
+            executor.execute(task);
+        }
+
+        <F extends Future<?>> F gave(F future) {
+            detector.recordObservedSubmitted(pool, queued, future);
+            return future;
         }
     }
 
@@ -4736,6 +4815,7 @@ public final class AgentConcurrencyUtilHooks {
 
     /** {@link #blocking} for a get of {@code future}, managed when it is a {@code CompletableFuture}. */
     private static void blockingOn(Future<?> future) {
+        awaitedFromAPool(future);
         if (future instanceof CompletableFuture<?> completable) {
             waitedFor(completable);
             blocking("CompletableFuture.get", true);
@@ -4779,10 +4859,10 @@ public final class AgentConcurrencyUtilHooks {
         MissedSignalDetector.agentScheduleCalling();
         try {
             if (!wrapsInvisibly(receiver, task)) {
-                return answered(receiver.submit(task)); // a Callable is no drain (#2105)
+                return followed(receiver, answered(receiver.submit(task))); // a Callable is no drain (#2105)
             }
             handed = new HandedTask(task).onExecutor(receiver);
-            return answered(Submissions.remember(receiver.submit((Callable<Object>) handed), handed));
+            return followed(receiver, answered(Submissions.remember(receiver.submit((Callable<Object>) handed), handed)));
         } catch (RejectedExecutionException e) {
             MissedSignalDetector.agentScheduleThrew();
             if (handed != null) {
@@ -4819,10 +4899,10 @@ public final class AgentConcurrencyUtilHooks {
         try {
             if (!wrapsInvisibly(receiver, task)) {
                 MissedSignalDetector.agentPassUnseen(gated != null ? gated : carried(task));
-                return receiver.submit(task);
+                return followed(receiver, receiver.submit(task));
             }
             handed = new HandedTask(task).onExecutor(receiver).drains(gated != null ? gated : carried(task));
-            return Submissions.remember(receiver.submit((Runnable) handed), handed);
+            return followed(receiver, Submissions.remember(receiver.submit((Runnable) handed), handed));
         } catch (RejectedExecutionException e) {
             if (handed != null) {
                 handed.abandoned();
@@ -4860,10 +4940,10 @@ public final class AgentConcurrencyUtilHooks {
         try {
             if (!wrapsInvisibly(receiver, task)) {
                 MissedSignalDetector.agentPassUnseen(gated != null ? gated : carried(task));
-                return receiver.submit(task, result);
+                return followed(receiver, receiver.submit(task, result));
             }
             handed = new HandedTask(task).onExecutor(receiver).drains(gated != null ? gated : carried(task));
-            return Submissions.remember(receiver.submit((Runnable) handed, result), handed);
+            return followed(receiver, Submissions.remember(receiver.submit((Runnable) handed, result), handed));
         } catch (RejectedExecutionException e) {
             if (handed != null) {
                 handed.abandoned();
@@ -4900,6 +4980,7 @@ public final class AgentConcurrencyUtilHooks {
         if (detector != null) {
             detector.recordDiscarded(future, Thread.currentThread(), call);
         }
+        letGo(future);
     }
 
     /**

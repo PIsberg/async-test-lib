@@ -408,5 +408,7 @@ public enum DetectorType {
     /** Virtual threads holding their carrier inside blocking native calls (#2168). */
     VIRTUAL_THREAD_NATIVE_CARRIER_HOLD,
     /** synchronized, wait or notify on a JDK Lock, Condition or other synchronizer instead of its own API (#2231). */
-    INTRINSIC_MONITOR_ON_SYNCHRONIZER
+    INTRINSIC_MONITOR_ON_SYNCHRONIZER,
+    /** a future whose task a full ThreadPoolExecutor dropped in silence, so nothing ever completes it (#2232). */
+    DISCARDED_TASK_FUTURE
 }

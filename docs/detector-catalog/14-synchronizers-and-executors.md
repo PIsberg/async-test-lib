@@ -27,3 +27,28 @@ buggy shape fires, the correct twin stays silent.
   synchronized (lock) { d.recordMonitorEnter(lock, "stock"); units++; }
   lock.lock(); d.recordApiUse(lock, "stock");
   ```
+
+### 165. Discarded Task Future
+* **Severity**: `HIGH` (a thread waited for the dropped task), `MEDIUM` (the future was kept and nobody has waited yet)
+* **Trust tier**: **fact**: the pool, its queue and the future are asked, so the evidence class is `OBSERVED`.
+* **Description**: Detects a future whose task a `ThreadPoolExecutor` dropped without telling anyone (#2232). When the pool and its queue are full, `DiscardPolicy` returns as if nothing had happened and `DiscardOldestPolicy` throws away the head of the queue. The future is neither completed nor cancelled, so `get()` on it never returns. A future counts as dropped when it was outside the queue of a pool not yet shut down, is still incomplete at the end, and there are more such futures than workers still running a task. `waitOnDiscardedTask` is a dropped task somebody waited for; `discardedTask` is one nobody has.
+* **Not reported**: tasks `shutdownNow()` handed back, a submit to a pool already shut down, a future the caller never kept (seen with the agent), a pool class that overrides `execute` or brings its own queue class, and any other rejection handler, which may have parked the task to run later.
+* **With the agent**: nothing needs recording. `submit`, `supplyAsync` and `runAsync` on a `ThreadPoolExecutor`, also behind an `Executors` wrapper, and the `get` or `join` that waits are woven. A task lost inside `invokeAll` is not seen, since its futures never reach the caller.
+* **Buggy Code**:
+  ```java
+  var pool = new ThreadPoolExecutor(4, 4, 0, SECONDS, new ArrayBlockingQueue<>(100),
+          new ThreadPoolExecutor.DiscardPolicy());
+  Row row = pool.submit(load).get();    // never returns once the pool was full
+  ```
+* **Fixed Code**:
+  ```java
+  var pool = new ThreadPoolExecutor(4, 4, 0, SECONDS, new ArrayBlockingQueue<>(100),
+          new ThreadPoolExecutor.CallerRunsPolicy());   // or the default AbortPolicy, which throws
+  ```
+* **Detect** (without the agent):
+  ```java
+  var d = AsyncTestContext.discardedTaskFutureDetector();
+  Future<Row> row = pool.submit(load);
+  d.recordSubmitted(pool, row, "loader");
+  d.recordWait(row);
+  ```

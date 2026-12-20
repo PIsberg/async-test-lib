@@ -2784,6 +2784,57 @@ class CorpusRecordingLaneTest {
         monitorThenLock(MONITOR_BESIDE_A_LOCK, LOCK_BESIDE_A_MONITOR);
     }
 
+    // --- DiscardedTaskFuture (#2232) ------------------------------------------------------------
+
+    /**
+     * Fills a pool of one thread and one queue slot, submits a third task and waits briefly for it,
+     * then lets the pool finish.
+     */
+    private static void submitToAFullPool(java.util.concurrent.RejectedExecutionHandler handler) throws Exception {
+        CorpusRecorder.countBodyExecution();
+        java.util.concurrent.CountDownLatch running = new java.util.concurrent.CountDownLatch(1);
+        java.util.concurrent.CountDownLatch gate = new java.util.concurrent.CountDownLatch(1);
+        java.util.concurrent.ThreadPoolExecutor pool = new java.util.concurrent.ThreadPoolExecutor(1, 1, 1, java.util.concurrent.TimeUnit.SECONDS,
+                new java.util.concurrent.ArrayBlockingQueue<>(1), handler);
+        try {
+            pool.execute(() -> {
+                running.countDown();
+                try {
+                    gate.await();
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                }
+            });
+            running.await();
+            pool.execute(() -> { });
+            java.util.concurrent.Future<String> third = pool.submit(() -> "third");
+            var detector = AsyncTestContext.discardedTaskFutureDetector();
+            detector.recordSubmitted(pool, third, "corpus-pool");
+            detector.recordWait(third);
+            try {
+                third.get(10, java.util.concurrent.TimeUnit.MILLISECONDS);
+            } catch (java.util.concurrent.TimeoutException e) {
+                // what a caller with no timeout would wait for, for ever
+            }
+        } finally {
+            gate.countDown();
+            pool.shutdown();
+            pool.awaitTermination(10, java.util.concurrent.TimeUnit.SECONDS);
+        }
+    }
+
+    /** The pool drops the third task and its future never completes. */
+    @AsyncTest(threads = THREADS, invocations = INVOCATIONS, timeoutMs = 20_000, detectAll = true)
+    void recorded_submit_aFullPoolDiscards() throws Exception {
+        submitToAFullPool(new java.util.concurrent.ThreadPoolExecutor.DiscardPolicy());
+    }
+
+    /** The submitting thread runs the third task. */
+    @AsyncTest(threads = THREADS, invocations = INVOCATIONS, timeoutMs = 20_000, detectAll = true)
+    void recorded_submit_aFullPoolRunsOnTheCaller() throws Exception {
+        submitToAFullPool(new java.util.concurrent.ThreadPoolExecutor.CallerRunsPolicy());
+    }
+
     // --- AtomicNonAtomicUpdate ----------------------------------------------------------------
 
     /**

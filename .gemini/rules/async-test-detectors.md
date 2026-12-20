@@ -54,6 +54,9 @@
 ### se.deversity.asynctest.diagnostics.DeadlineOutlivedMutationDetector
 - **Test Location**: src/test/java/se/deversity/asynctest/diagnostics/DeadlineOutlivedMutationDetectorTest.java
 
+### se.deversity.asynctest.diagnostics.DiscardedTaskFutureDetector
+- **Test Location**: src/test/java/se/deversity/asynctest/diagnostics/DiscardedTaskFutureDetectorTest.java
+
 ### se.deversity.asynctest.diagnostics.FileChannelPositionRaceDetector
 - **Test Location**: src/test/java/se/deversity/asynctest/diagnostics/FileChannelPositionRaceDetectorTest.java
 
@@ -261,6 +264,10 @@
 ### se.deversity.asynctest.diagnostics.DeadlineOutlivedMutationDetector
 - **Strategy**: OTHER
 - **Note**: Per-attempt state in the weakly keyed ConcurrentHashMap of AbstractInstanceDetector, its expiry and watched future changed under the state's own monitor; late writes are tallied per target in a ConcurrentHashMap, each tally under its own monitor.
+
+### se.deversity.asynctest.diagnostics.DiscardedTaskFutureDetector
+- **Strategy**: SYNCHRONIZED
+- **Note**: The followed submissions are one list guarded by one monitor, so a submission is compared with exactly the ones recorded before it; whether any is followed is a volatile flag read without it, and each submission's flags are volatile and only ever set.
 
 ### se.deversity.asynctest.diagnostics.FileChannelPositionRaceDetector
 - **Strategy**: OTHER

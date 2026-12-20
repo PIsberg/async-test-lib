@@ -44,7 +44,7 @@ mavenPublishing {
     )
     pom {
         name = "Async Test Library"
-        description = "Enterprise-grade JUnit 5 concurrency testing library with 164 problem detectors " +
+        description = "Enterprise-grade JUnit 5 concurrency testing library with 165 problem detectors " +
                 "for detecting deadlocks, visibility issues, false sharing, livelocks, and other subtle concurrency bugs."
     }
 }

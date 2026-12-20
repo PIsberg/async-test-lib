@@ -386,6 +386,27 @@ class StructuredViolationCoverageTest {
                 d.recordObservedMonitorEnter(new java.util.concurrent.locks.ReentrantLock());
                 return d.analyze();
             }),
+            new Path("DiscardedTaskFutureDetector", "a full pool with DiscardPolicy", () -> {
+                var d = new DiscardedTaskFutureDetector();
+                var gate = new java.util.concurrent.CountDownLatch(1);
+                var pool = new java.util.concurrent.ThreadPoolExecutor(1, 1, 1,
+                        java.util.concurrent.TimeUnit.SECONDS, new java.util.concurrent.SynchronousQueue<>(),
+                        new java.util.concurrent.ThreadPoolExecutor.DiscardPolicy());
+                try {
+                    pool.execute(() -> {
+                        try {
+                            gate.await();
+                        } catch (InterruptedException e) {
+                            Thread.currentThread().interrupt();
+                        }
+                    });
+                    d.recordSubmitted(pool, pool.submit(() -> "dropped"), "loader");
+                    gate.countDown();
+                    return d.analyze();
+                } finally {
+                    pool.shutdownNow();
+                }
+            }),
             new Path("VirtualThreadNativeCarrierHoldDetector", "a virtual thread held in a native call 12 ms", () -> {
                 var d = new VirtualThreadNativeCarrierHoldDetector();
                 Thread vt = Thread.ofVirtual().start(() -> {

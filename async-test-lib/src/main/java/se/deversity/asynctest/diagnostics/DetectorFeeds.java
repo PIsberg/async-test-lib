@@ -52,6 +52,9 @@ public final class DetectorFeeds {
     private static final Set<DetectorType> AGENT_FED = EnumSet.of(
             DetectorType.ATOMICITY_VIOLATIONS,
             DetectorType.SHARED_COLLECTIONS,
+            // submit, supplyAsync and runAsync on a ThreadPoolExecutor, and the get or join that waits
+            // (#2232): the pool, its queue and the future are asked whether the task can still run.
+            DetectorType.DISCARDED_TASK_FUTURE,
             // synchronized (lock), condition.wait() and the lock and condition calls (#2231): the monitor
             // and the API of one synchronizer are both seen, so using both is seen too.
             DetectorType.INTRINSIC_MONITOR_ON_SYNCHRONIZER,

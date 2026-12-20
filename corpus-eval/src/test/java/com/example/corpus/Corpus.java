@@ -1942,6 +1942,22 @@ final class Corpus {
                     "the same two regions, the monitor a plain Object guarding its own counter. The pair "
                             + "separates on what the monitor belongs to"),
 
+            new RecordingSubject("agent_submit_aFullPoolDiscards", JDK,
+                    "java.util.concurrent.ThreadPoolExecutor",
+                    DetectorType.DISCARDED_TASK_FUTURE, Contract.THREAD_SAFE,
+                    RecordingSubject.Expectation.MUST_FIRE,
+                    "each worker fills a pool of one thread and one queue slot, submits a third task and "
+                            + "waits for its future, which DiscardPolicy left incomplete for good. Nothing is "
+                            + "recorded: the woven submit and get are the feed (#2232)",
+                    IssueSeverity.HIGH),
+
+            new RecordingSubject("agent_submit_aFullPoolRunsOnTheCaller", JDK,
+                    "java.util.concurrent.ThreadPoolExecutor",
+                    DetectorType.DISCARDED_TASK_FUTURE, Contract.THREAD_SAFE,
+                    RecordingSubject.Expectation.MUST_STAY_SILENT,
+                    "the same pool, submissions and wait, with CallerRunsPolicy. The pair separates on the "
+                            + "rejection handler"),
+
             new RecordingSubject("agent_zipFile_readAfterAnotherWorkerClosedIt", JDK, "java.util.zip.ZipFile",
                     DetectorType.CONCURRENT_CLOSE_RACE, Contract.THREAD_SAFE,
                     RecordingSubject.Expectation.MUST_FIRE,
@@ -3713,6 +3729,22 @@ final class Corpus {
                     RecordingSubject.Expectation.MUST_STAY_SILENT,
                     "the same two regions and the same two records, with a plain Object as the monitor. "
                             + "The pair separates on what the monitor belongs to"),
+
+            new RecordingSubject("recorded_submit_aFullPoolDiscards", JDK,
+                    "java.util.concurrent.ThreadPoolExecutor",
+                    DetectorType.DISCARDED_TASK_FUTURE, Contract.THREAD_SAFE,
+                    RecordingSubject.Expectation.MUST_FIRE,
+                    "each worker fills a pool of one thread and one queue slot, submits a third task and "
+                            + "waits for it. DiscardPolicy returns as if nothing had happened, so the future "
+                            + "is incomplete after the pool has terminated",
+                    IssueSeverity.HIGH),
+
+            new RecordingSubject("recorded_submit_aFullPoolRunsOnTheCaller", JDK,
+                    "java.util.concurrent.ThreadPoolExecutor",
+                    DetectorType.DISCARDED_TASK_FUTURE, Contract.THREAD_SAFE,
+                    RecordingSubject.Expectation.MUST_STAY_SILENT,
+                    "the same pool, submissions, records and wait, with CallerRunsPolicy: the submitting "
+                            + "thread runs the third task. The pair separates on the rejection handler"),
 
             // --- AtomicNonAtomicUpdate: each operation is atomic and the pair is not, which is
             //     the same shape as the ConcurrentMap check-then-act row one type down.

@@ -165,6 +165,7 @@ import se.deversity.asynctest.diagnostics.UnstructuredCoroutineLeakDetector;
 import se.deversity.asynctest.diagnostics.KotlinFlowAndChannelConcurrencyDetector;
 import se.deversity.asynctest.diagnostics.VirtualThreadNativeCarrierHoldDetector;
 import se.deversity.asynctest.diagnostics.IntrinsicMonitorOnSynchronizerDetector;
+import se.deversity.asynctest.diagnostics.DiscardedTaskFutureDetector;
 import se.deversity.vibetags.annotations.AIContext;
 import se.deversity.vibetags.annotations.AIThreadSafe;
 
@@ -404,6 +405,7 @@ final class DetectorRegistry {
     final @Nullable KotlinFlowAndChannelConcurrencyDetector kotlinFlowAndChannelConcurrencyDetector;
     final @Nullable VirtualThreadNativeCarrierHoldDetector virtualThreadNativeCarrierHoldDetector;
     final @Nullable IntrinsicMonitorOnSynchronizerDetector intrinsicMonitorOnSynchronizerDetector;
+    final @Nullable DiscardedTaskFutureDetector discardedTaskFutureDetector;
 
     /** The run's selection, read by {@link #create} while the constructor runs. */
     private final Set<DetectorType> enabled;
@@ -656,6 +658,7 @@ final class DetectorRegistry {
         kotlinFlowAndChannelConcurrencyDetector = create(DetectorType.KOTLIN_FLOW_AND_CHANNEL_CONCURRENCY, KotlinFlowAndChannelConcurrencyDetector::new);
         virtualThreadNativeCarrierHoldDetector = create(DetectorType.VIRTUAL_THREAD_NATIVE_CARRIER_HOLD, VirtualThreadNativeCarrierHoldDetector::new);
         intrinsicMonitorOnSynchronizerDetector = create(DetectorType.INTRINSIC_MONITOR_ON_SYNCHRONIZER, IntrinsicMonitorOnSynchronizerDetector::new);
+        discardedTaskFutureDetector = create(DetectorType.DISCARDED_TASK_FUTURE, DiscardedTaskFutureDetector::new);
     }
 
     /**
@@ -1278,6 +1281,9 @@ final class DetectorRegistry {
         ifIssue(intrinsicMonitorOnSynchronizerDetector,
                 IntrinsicMonitorOnSynchronizerDetector::analyze,
                 IntrinsicMonitorOnSynchronizerDetector.Report::hasIssues, out);
+        ifIssue(discardedTaskFutureDetector,
+                DiscardedTaskFutureDetector::analyze,
+                DiscardedTaskFutureDetector.Report::hasIssues, out);
 
         lastGrades = out.grades();
         lastSeverities = out.severities();

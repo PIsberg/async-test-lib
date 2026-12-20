@@ -5338,4 +5338,53 @@ class DetectorAccuracyEvalTest {
                 "premise: the lock excluded the second thread");
         assertFalse(detector.analyze().hasIssues(), "the lock was used as a lock: " + detector.analyze());
     }
+
+    /**
+     * Submits past a pool whose one worker and one queue slot are taken, lets the pool finish, and
+     * returns whether the third future ever completed.
+     */
+    private static boolean thirdFutureCompletes(DiscardedTaskFutureDetector detector,
+            java.util.concurrent.RejectedExecutionHandler handler) throws Exception {
+        var gate = new java.util.concurrent.CountDownLatch(1);
+        var running = new java.util.concurrent.CountDownLatch(1);
+        var pool = new java.util.concurrent.ThreadPoolExecutor(1, 1, 1, java.util.concurrent.TimeUnit.SECONDS,
+                new java.util.concurrent.ArrayBlockingQueue<>(1), handler);
+        pool.submit(() -> {
+            running.countDown();
+            gate.await();
+            return null;
+        });
+        running.await();
+        pool.submit(() -> "queued");
+        java.util.concurrent.Future<String> third = pool.submit(() -> "third");
+        detector.recordSubmitted(pool, third, "loader");
+        detector.recordWait(third);
+        gate.countDown();
+        pool.shutdown();
+        assertTrue(pool.awaitTermination(10, java.util.concurrent.TimeUnit.SECONDS), "the pool ended");
+        return third.isDone();
+    }
+
+    @Test
+    @DisplayName("discarded task future: DiscardPolicy on a full pool (true positive)")
+    void discardedTaskFutureFiresOnASilentDrop() throws Exception {
+        DiscardedTaskFutureDetector detector = new DiscardedTaskFutureDetector();
+
+        assertFalse(thirdFutureCompletes(detector, new java.util.concurrent.ThreadPoolExecutor.DiscardPolicy()),
+                "premise: the pool ended and the future is still incomplete");
+        var report = detector.analyze();
+        assertTrue(report.structuredViolations.stream()
+                        .anyMatch(v -> "waitOnDiscardedTask".equals(v.attributes().get("issue"))),
+                "a wait on that future never ends: " + report);
+    }
+
+    @Test
+    @DisplayName("discarded task future: CallerRunsPolicy on the same full pool stays silent (true negative)")
+    void discardedTaskFutureStaysSilentWhenTheCallerRuns() throws Exception {
+        DiscardedTaskFutureDetector detector = new DiscardedTaskFutureDetector();
+
+        assertTrue(thirdFutureCompletes(detector, new java.util.concurrent.ThreadPoolExecutor.CallerRunsPolicy()),
+                "premise: the submitting thread ran the task");
+        assertFalse(detector.analyze().hasIssues(), "no task was dropped: " + detector.analyze());
+    }
 }

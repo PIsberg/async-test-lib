@@ -173,6 +173,7 @@ import se.deversity.asynctest.diagnostics.UnstructuredCoroutineLeakDetector;
 import se.deversity.asynctest.diagnostics.KotlinFlowAndChannelConcurrencyDetector;
 import se.deversity.asynctest.diagnostics.VirtualThreadNativeCarrierHoldDetector;
 import se.deversity.asynctest.diagnostics.IntrinsicMonitorOnSynchronizerDetector;
+import se.deversity.asynctest.diagnostics.DiscardedTaskFutureDetector;
 import se.deversity.vibetags.annotations.AIAudit;
 import se.deversity.vibetags.annotations.AICallersOnly;
 import se.deversity.vibetags.annotations.AICore;
@@ -521,6 +522,7 @@ public final class AsyncTestContext {
     final @Nullable KotlinFlowAndChannelConcurrencyDetector kotlinFlowAndChannelConcurrencyDetector;
     final @Nullable VirtualThreadNativeCarrierHoldDetector virtualThreadNativeCarrierHoldDetector;
     final @Nullable IntrinsicMonitorOnSynchronizerDetector intrinsicMonitorOnSynchronizerDetector;
+    final @Nullable DiscardedTaskFutureDetector discardedTaskFutureDetector;
 
     // ---- Agent-telemetry bridge target (1.7.0+) ----
     // Exposed via atomicityValidator() so se.deversity.asynctest.telemetry.TelemetryBridge
@@ -701,6 +703,7 @@ public final class AsyncTestContext {
         kotlinFlowAndChannelConcurrencyDetector = registry.kotlinFlowAndChannelConcurrencyDetector;
         virtualThreadNativeCarrierHoldDetector = registry.virtualThreadNativeCarrierHoldDetector;
         intrinsicMonitorOnSynchronizerDetector = registry.intrinsicMonitorOnSynchronizerDetector;
+        discardedTaskFutureDetector = registry.discardedTaskFutureDetector;
         // Agent-telemetry bridge target
         atomicityValidator                     = registry.atomicityValidator;
 
@@ -4443,6 +4446,30 @@ public final class AsyncTestContext {
     static @Nullable IntrinsicMonitorOnSynchronizerDetector currentIntrinsicMonitorOnSynchronizerDetector() {
         AsyncTestContext context = agentContext();
         return context == null ? null : context.intrinsicMonitorOnSynchronizerDetector;
+    }
+
+    /**
+     * Returns the {@link DiscardedTaskFutureDetector} for the current test.
+     *
+     * @throws IllegalStateException if not inside {@code @AsyncTest} or {@link DetectorType#DISCARDED_TASK_FUTURE} is not enabled
+     * @since 1.17.0
+     *
+     * @return the {@link DiscardedTaskFutureDetector} for the active {@code @AsyncTest} context
+     */
+    public static DiscardedTaskFutureDetector discardedTaskFutureDetector() {
+        return require(DetectorType.DISCARDED_TASK_FUTURE, c -> c.discardedTaskFutureDetector);
+    }
+
+    /**
+     * {@return the {@link DiscardedTaskFutureDetector} of the run the calling thread works for, or {@code null}}
+     *
+     * <p>Same null-returning contract as {@link #currentSharedCollectionDetector()}, for woven calls
+     * that do not know a test is in progress; it follows a handed task and a started thread
+     * ({@link #agentContext}) (#2232).
+     */
+    static @Nullable DiscardedTaskFutureDetector currentDiscardedTaskFutureDetector() {
+        AsyncTestContext context = agentContext();
+        return context == null ? null : context.discardedTaskFutureDetector;
     }
 
     // ---- Phase 1 / Phase 3 detector accessors ----

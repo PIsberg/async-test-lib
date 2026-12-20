@@ -16,6 +16,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   for a `wait` or `notify` made without the monitor, and `monitorOnSynchronizer` (MEDIUM) for the
   monitor alone. Your own lock classes and the atomics are left out, since a monitor on either is
   often correct. With the agent nothing needs recording. FACT on `OBSERVED`. Catalog entry 164.
+- **`DISCARDED_TASK_FUTURE`: a future whose task a full pool dropped in silence** (#2232). With
+  `DiscardPolicy` or `DiscardOldestPolicy` a full `ThreadPoolExecutor` drops a task and neither
+  completes nor cancels its future, so `get()` never returns. `DiscardedTaskFutureDetector` reports
+  `waitOnDiscardedTask` (HIGH) when a thread waited and `discardedTask` (MEDIUM) when the future was
+  kept. What `shutdownNow()` handed back and, with the agent, a future the caller never kept are
+  silent. The woven `submit`, `supplyAsync`, `runAsync`, `get` and `join` feed it. FACT on
+  `OBSERVED`. Catalog entry 165.
 - **`@AsyncTest(runSeed = N)` repeats a whole run, not only one round** (#2108, #2106). The seed a
   failing run prints is the failing round's, and `replaySeed` puts every round on it, so a failure
   that needs what earlier rounds left behind could not be brought back, and a check made after the run

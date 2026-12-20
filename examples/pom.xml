@@ -182,5 +182,6 @@
         <module>165-kotlin-flow-and-channel-concurrency</module>
         <module>166-virtual-thread-native-carrier-hold</module>
         <module>167-intrinsic-monitor-on-synchronizer</module>
+        <module>168-discarded-task-future</module>
     </modules>
 </project>
