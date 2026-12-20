@@ -40,6 +40,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   reports it at MEDIUM with the call and its place; the same action run by `clean()` on its caller is
   silent, and so are a free lock and file I/O. The agent now weaves `Cleaner.register`. PROMPT on
   `OBSERVED`. Catalog entry 168.
+- **`FILE_CHECK_THEN_ACT`: a file written on a check or a read another thread had made stale** (#2034,
+  #1975). `FileCheckThenActDetector` reports, at MEDIUM, a thread that found no file and wrote it in
+  place after another thread had, and one that read a file and wrote it back over another thread's
+  change. It judges the order of the calls per path and round, so it needs to know no lock. The agent
+  now weaves `Files.exists`, `notExists`, `copy`, `move`, `newOutputStream`, `newBufferedWriter` and
+  `File.exists`. PROMPT on `OBSERVED`. Catalog entry 169.
 - **`@AsyncTest(runSeed = N)` repeats a whole run, not only one round** (#2108, #2106). The seed a
   failing run prints is the failing round's, and `replaySeed` puts every round on it, so a failure
   that needs what earlier rounds left behind could not be brought back, and a check made after the run

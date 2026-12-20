@@ -52,6 +52,9 @@ public final class DetectorFeeds {
     private static final Set<DetectorType> AGENT_FED = EnumSet.of(
             DetectorType.ATOMICITY_VIOLATIONS,
             DetectorType.SHARED_COLLECTIONS,
+            // Files.exists, notExists and File.exists, the Files reads, and the Files writes, copies and
+            // moves (#2034, #1975): each with its path, in the order they happened.
+            DetectorType.FILE_CHECK_THEN_ACT,
             // Cleaner.register (#2233): the action runs marked, and a woven sleep, wait, join, database or
             // network call, or a contended lock, reports it when it runs on the Cleaner's own thread.
             DetectorType.BLOCKING_CLEANER_ACTION,

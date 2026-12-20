@@ -491,6 +491,8 @@ public final class AsyncTestConfig {
     public final boolean detectUnreachableMaxPoolSize;
     /** Whether {@link DetectorType#BLOCKING_CLEANER_ACTION} is enabled for this run. */
     public final boolean detectBlockingCleanerAction;
+    /** Whether {@link DetectorType#FILE_CHECK_THEN_ACT} is enabled for this run. */
+    public final boolean detectFileCheckThenAct;
 
     // ---- Benchmarking ----
     /** Resolved value of {@link AsyncTest#enableBenchmarking()} for this run. */
@@ -707,6 +709,7 @@ public final class AsyncTestConfig {
         detectSharedServiceLoader = enabled.contains(DetectorType.SHARED_SERVICE_LOADER);
         detectUnreachableMaxPoolSize = enabled.contains(DetectorType.UNREACHABLE_MAX_POOL_SIZE);
         detectBlockingCleanerAction = enabled.contains(DetectorType.BLOCKING_CLEANER_ACTION);
+        detectFileCheckThenAct = enabled.contains(DetectorType.FILE_CHECK_THEN_ACT);
         enableBenchmarking             = b.enableBenchmarking;
         benchmarkRegressionThreshold   = b.benchmarkRegressionThreshold;
         failOnBenchmarkRegression      = b.failOnBenchmarkRegression;
@@ -2046,6 +2049,13 @@ public final class AsyncTestConfig {
          * @since 1.17.0
          */
         public Builder detectBlockingCleanerAction(boolean v) { return flag(DetectorType.BLOCKING_CLEANER_ACTION, v); }
+        /**
+         * Sets {@link AsyncTestConfig#detectFileCheckThenAct}.
+         * @param v the value to use
+         * @return this builder
+         * @since 1.17.0
+         */
+        public Builder detectFileCheckThenAct(boolean v) { return flag(DetectorType.FILE_CHECK_THEN_ACT, v); }
         /**
          * Sets {@link AsyncTestConfig#enableBenchmarking}.
          * @param v the value to use

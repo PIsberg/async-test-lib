@@ -1,5 +1,7 @@
 package se.deversity.asynctest;
 
+import java.io.BufferedWriter;
+import java.io.File;
 import java.io.FileInputStream;
 import java.io.FileOutputStream;
 import java.io.IOException;
@@ -34,9 +36,14 @@ import java.nio.channels.SelectableChannel;
 import java.nio.channels.SelectionKey;
 import java.nio.channels.Selector;
 import java.nio.charset.Charset;
+import java.nio.file.CopyOption;
 import java.nio.file.Files;
+import java.nio.file.InvalidPathException;
+import java.nio.file.LinkOption;
 import java.nio.file.OpenOption;
 import java.nio.file.Path;
+import java.nio.file.StandardCopyOption;
+import java.nio.file.StandardOpenOption;
 import java.nio.file.attribute.FileAttribute;
 import java.sql.Connection;
 import java.sql.PreparedStatement;
@@ -56,6 +63,7 @@ import org.jspecify.annotations.Nullable;
 
 import se.deversity.asynctest.diagnostics.BlockingCleanerActionDetector;
 import se.deversity.asynctest.diagnostics.BlockingIoUnderLockDetector;
+import se.deversity.asynctest.diagnostics.FileCheckThenActDetector;
 import se.deversity.asynctest.diagnostics.HeldLocks;
 import se.deversity.asynctest.diagnostics.AlienCallUnderLockDetector;
 import se.deversity.asynctest.diagnostics.MappedByteBufferLifecycleRaceDetector;
@@ -92,6 +100,10 @@ import se.deversity.vibetags.annotations.AIContract;
  *       {@code PreparedStatement}.</li>
  * </ul>
  *
+ * <p>The same {@code Files} reads and writes, with {@code exists}, {@code notExists}, {@code copy},
+ * {@code move}, {@code newOutputStream}, {@code newBufferedWriter} and {@code File.exists}, feed
+ * {@code FILE_CHECK_THEN_ACT} (#2034), which needs no lock held.
+ *
  * <p>The file lock calls of {@code FileChannel} and {@code AsynchronousFileChannel} feed
  * {@code NIO_FILE_LOCK_CONCURRENCY} from here too (#2188): each attempt with its range, and the
  * {@code FileLock} it returned, against the file {@link FileChannelPaths} finds for the channel.
@@ -110,7 +122,7 @@ import se.deversity.vibetags.annotations.AIContract;
  *
  * @since 1.16.0
  */
-@AIContract(reason = "Called from bytecode the agent rewrites: the method names and erased signatures here are matched by CollectionAccessWeaver.IO_ENTRIES and cannot change independently of it, and each hook returns exactly what the call it replaces returns. Every hook records before it makes the call, because the finding is that the lock was held while the thread blocked, which a call that blocks forever or throws still did, and then makes the original call with the same arguments and propagates its exceptions unchanged. The HeldLocks.anyHeld() check comes before anything but BlockingCleanerActionDetector.anyActionRuns(), one read of a counter that is zero unless a watched Cleaner action runs (#2233), so a call outside any lock costs two reads and allocates nothing: InputStream.read is among the hottest calls in user code. A stream is recorded only when it is a file or socket stream itself (realIo), because the weaver sees the static type and a ByteArrayInputStream or a buffering wrapper typed InputStream reaches the same hook; a numeric InetAddress is parsed, not resolved, and records nothing. DriverManager.getConnection must never be woven here: it is caller-sensitive and would search for drivers through this class's loader. The FileChannel and AsynchronousFileChannel lock hooks (#2188) feed NioFileLockConcurrencyDetector instead and are not guarded by HeldLocks, because an unserialized file lock is the finding whether or not a JVM lock is held: they record the attempt with its range before the call and the returned lock after it, and the file comes from FileChannelPaths, so a channel whose file cannot be read records nothing. The Selector, SelectableChannel.register and SelectionKey.interestOps hooks (#2189) feed NioSelectorConcurrencyDetector, also without the HeldLocks gate since the detector confirms the locks itself: a select or a key-set read is recorded before the call, and an open, a register, an interest change or a wakeup after it, because each of those is only true once the call returned. The asynchronous channel hooks (#2190) feed NioAsyncChannelConcurrencyDetector: the submission is recorded before the call, a handler is wrapped inside the hook (never at the call site, which stays stack-neutral) so the completion is recorded before the user's handler runs, and a returned Future is queued in AsyncChannelOps and swept as completed once done, so a finished operation is never judged pending. asyncBufferAccess is called from the woven ByteBuffer hooks and must stay a single volatile read until an asynchronous operation was woven, "
+@AIContract(reason = "Called from bytecode the agent rewrites: the method names and erased signatures here are matched by CollectionAccessWeaver.IO_ENTRIES and cannot change independently of it, and each hook returns exactly what the call it replaces returns. Every hook records before it makes the call, because the finding is that the lock was held while the thread blocked, which a call that blocks forever or throws still did, and then makes the original call with the same arguments and propagates its exceptions unchanged. The HeldLocks.anyHeld() check comes before anything but BlockingCleanerActionDetector.anyActionRuns(), one read of a counter that is zero unless a watched Cleaner action runs (#2233), so a call outside any lock costs two reads and allocates nothing: InputStream.read is among the hottest calls in user code. A stream is recorded only when it is a file or socket stream itself (realIo), because the weaver sees the static type and a ByteArrayInputStream or a buffering wrapper typed InputStream reaches the same hook; a numeric InetAddress is parsed, not resolved, and records nothing. DriverManager.getConnection must never be woven here: it is caller-sensitive and would search for drivers through this class's loader. The Files checks, reads, writes, copies and moves, and File.exists, also feed FileCheckThenActDetector (#2034) whether or not a lock is held: the moment before the call is taken first and the event recorded once the call ended, a write that threw as one that failed. The FileChannel and AsynchronousFileChannel lock hooks (#2188) feed NioFileLockConcurrencyDetector instead and are not guarded by HeldLocks, because an unserialized file lock is the finding whether or not a JVM lock is held: they record the attempt with its range before the call and the returned lock after it, and the file comes from FileChannelPaths, so a channel whose file cannot be read records nothing. The Selector, SelectableChannel.register and SelectionKey.interestOps hooks (#2189) feed NioSelectorConcurrencyDetector, also without the HeldLocks gate since the detector confirms the locks itself: a select or a key-set read is recorded before the call, and an open, a register, an interest change or a wakeup after it, because each of those is only true once the call returned. The asynchronous channel hooks (#2190) feed NioAsyncChannelConcurrencyDetector: the submission is recorded before the call, a handler is wrapped inside the hook (never at the call site, which stays stack-neutral) so the completion is recorded before the user's handler runs, and a returned Future is queued in AsyncChannelOps and swept as completed once done, so a finished operation is never judged pending. asyncBufferAccess is called from the woven ByteBuffer hooks and must stay a single volatile read until an asynchronous operation was woven, "
         + "and so must mappedAccess until a woven map was recorded (#2191). The functional-interface hooks (#2184) make the original call in every case: "
         + "outside a lock they cost one field read, and a callback frame they open is closed in a finally, so a callback that throws still closes it.")
 public final class AgentIoHooks {
@@ -118,64 +130,176 @@ public final class AgentIoHooks {
     private AgentIoHooks() {
     }
 
+    // ---- A check or a read of a file, and the write it decides (#2034) ----
+
+    /** {@return where the run is now, for a check about to be made, or 0 when nobody asks} */
+    private static long moment() {
+        FileCheckThenActDetector detector = AsyncTestContext.currentFileCheckThenActDetector();
+        return detector == null ? 0 : detector.moment();
+    }
+
+    private static <T> T read(Path path, T content) {
+        FileCheckThenActDetector detector = AsyncTestContext.currentFileCheckThenActDetector();
+        if (detector != null) {
+            detector.recordRead(path);
+        }
+        return content;
+    }
+
+    private static boolean checked(@Nullable Path path, long before, boolean exists) {
+        FileCheckThenActDetector detector = AsyncTestContext.currentFileCheckThenActDetector();
+        if (detector != null && !exists) {
+            detector.recordObservedAbsent(path, before);
+        }
+        return exists;
+    }
+
+    /** A call that writes a file. */
+    private interface Write<T> {
+        T make() throws IOException;
+    }
+
+    private static <T> T write(Path path, OpenOption[] options, Write<T> call) throws IOException {
+        List<OpenOption> chosen = List.of(options);
+        return write(path, true, !chosen.contains(StandardOpenOption.CREATE_NEW)
+                && !chosen.contains(StandardOpenOption.APPEND), call);
+    }
+
+    private static <T> T write(Path path, boolean inPlace, boolean replaces, Write<T> call) throws IOException {
+        FileCheckThenActDetector detector = AsyncTestContext.currentFileCheckThenActDetector();
+        if (detector == null) {
+            return call.make();
+        }
+        long start = detector.moment();
+        boolean done = false;
+        try {
+            T made = call.make();
+            done = true;
+            return made;
+        } finally {
+            detector.recordObservedWrite(path, start, inPlace, replaces, done);
+        }
+    }
+
+    /** Weaves {@code Files.exists(Path, LinkOption[])}. */
+    public static boolean filesExists(Path path, LinkOption... options) {
+        long before = moment();
+        return checked(path, before, Files.exists(path, options));
+    }
+
+    /** Weaves {@code Files.notExists(Path, LinkOption[])}. */
+    public static boolean filesNotExists(Path path, LinkOption... options) {
+        long before = moment();
+        return !checked(path, before, !Files.notExists(path, options));
+    }
+
+    /** Weaves {@code File.exists()}. */
+    public static boolean fileExists(File file) {
+        long before = moment();
+        boolean exists = file.exists();
+        if (!exists && before > 0) {
+            try {
+                checked(file.toPath(), before, false);
+            } catch (InvalidPathException e) { // NOPMD - a File may hold a name no Path can; nobody can write it
+                return false;
+            }
+        }
+        return exists;
+    }
+
+    /** Weaves {@code Files.copy(InputStream, Path, CopyOption[])}. */
+    public static long filesCopy(InputStream in, Path target, CopyOption... options) throws IOException {
+        return write(target, true, List.of(options).contains(StandardCopyOption.REPLACE_EXISTING),
+                () -> Files.copy(in, target, options));
+    }
+
+    /** Weaves {@code Files.copy(Path, Path, CopyOption[])}. */
+    public static Path filesCopy(Path source, Path target, CopyOption... options) throws IOException {
+        return write(target, true, List.of(options).contains(StandardCopyOption.REPLACE_EXISTING),
+                () -> Files.copy(source, target, options));
+    }
+
+    /** Weaves {@code Files.move(Path, Path, CopyOption[])}. */
+    public static Path filesMove(Path source, Path target, CopyOption... options) throws IOException {
+        List<CopyOption> chosen = List.of(options);
+        return write(target, false, chosen.contains(StandardCopyOption.REPLACE_EXISTING)
+                || chosen.contains(StandardCopyOption.ATOMIC_MOVE), () -> Files.move(source, target, options));
+    }
+
+    /** Weaves {@code Files.newOutputStream(Path, OpenOption[])}, which empties the file when it opens it. */
+    public static OutputStream filesNewOutputStream(Path path, OpenOption... options) throws IOException {
+        return write(path, options, () -> Files.newOutputStream(path, options));
+    }
+
+    /** Weaves {@code Files.newBufferedWriter(Path, OpenOption[])}. */
+    public static BufferedWriter filesNewBufferedWriter(Path path, OpenOption... options) throws IOException {
+        return write(path, options, () -> Files.newBufferedWriter(path, options));
+    }
+
+    /** Weaves {@code Files.newBufferedWriter(Path, Charset, OpenOption[])}. */
+    public static BufferedWriter filesNewBufferedWriter(Path path, Charset charset, OpenOption... options)
+            throws IOException {
+        return write(path, options, () -> Files.newBufferedWriter(path, charset, options));
+    }
+
     /** Weaves {@code Files.readString(Path)}. */
     public static String filesReadString(Path path) throws IOException {
         record(path, "Files.readString");
-        return Files.readString(path);
+        return read(path, Files.readString(path));
     }
 
     /** Weaves {@code Files.readString(Path, Charset)}. */
     public static String filesReadString(Path path, Charset charset) throws IOException {
         record(path, "Files.readString");
-        return Files.readString(path, charset);
+        return read(path, Files.readString(path, charset));
     }
 
     /** Weaves {@code Files.readAllBytes(Path)}. */
     public static byte[] filesReadAllBytes(Path path) throws IOException {
         record(path, "Files.readAllBytes");
-        return Files.readAllBytes(path);
+        return read(path, Files.readAllBytes(path));
     }
 
     /** Weaves {@code Files.readAllLines(Path)}. */
     public static List<String> filesReadAllLines(Path path) throws IOException {
         record(path, "Files.readAllLines");
-        return Files.readAllLines(path);
+        return read(path, Files.readAllLines(path));
     }
 
     /** Weaves {@code Files.readAllLines(Path, Charset)}. */
     public static List<String> filesReadAllLines(Path path, Charset charset) throws IOException {
         record(path, "Files.readAllLines");
-        return Files.readAllLines(path, charset);
+        return read(path, Files.readAllLines(path, charset));
     }
 
     /** Weaves {@code Files.write(Path, byte[], OpenOption[])}. */
     public static Path filesWrite(Path path, byte[] bytes, OpenOption... options) throws IOException {
         record(path, "Files.write");
-        return Files.write(path, bytes, options);
+        return write(path, options, () -> Files.write(path, bytes, options));
     }
 
     /** Weaves {@code Files.write(Path, Iterable, OpenOption[])}. */
     public static Path filesWrite(Path path, Iterable<? extends CharSequence> lines, OpenOption... options) throws IOException {
         record(path, "Files.write");
-        return Files.write(path, lines, options);
+        return write(path, options, () -> Files.write(path, lines, options));
     }
 
     /** Weaves {@code Files.write(Path, Iterable, Charset, OpenOption[])}. */
     public static Path filesWrite(Path path, Iterable<? extends CharSequence> lines, Charset charset, OpenOption... options) throws IOException {
         record(path, "Files.write");
-        return Files.write(path, lines, charset, options);
+        return write(path, options, () -> Files.write(path, lines, charset, options));
     }
 
     /** Weaves {@code Files.writeString(Path, CharSequence, OpenOption[])}. */
     public static Path filesWriteString(Path path, CharSequence text, OpenOption... options) throws IOException {
         record(path, "Files.writeString");
-        return Files.writeString(path, text, options);
+        return write(path, options, () -> Files.writeString(path, text, options));
     }
 
     /** Weaves {@code Files.writeString(Path, CharSequence, Charset, OpenOption[])}. */
     public static Path filesWriteString(Path path, CharSequence text, Charset charset, OpenOption... options) throws IOException {
         record(path, "Files.writeString");
-        return Files.writeString(path, text, charset, options);
+        return write(path, options, () -> Files.writeString(path, text, charset, options));
     }
 
     /** Weaves {@code InetAddress.getByName(String)}. */

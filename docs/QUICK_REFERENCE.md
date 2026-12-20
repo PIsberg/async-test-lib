@@ -176,7 +176,7 @@ USAGE.md ............ for end users
 RELEASE.md .......... release process (canonical)
 DISTRIBUTION.md ..... distribution/technical reference
 ARCHITECTURE.md ..... system design
-DETECTOR_CATALOG.md . all 168 detectors with examples
+DETECTOR_CATALOG.md . all 169 detectors with examples
 INDEX.md ............ full documentation map
 ```
 

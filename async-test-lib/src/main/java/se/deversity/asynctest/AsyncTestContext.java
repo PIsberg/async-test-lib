@@ -177,6 +177,7 @@ import se.deversity.asynctest.diagnostics.DiscardedTaskFutureDetector;
 import se.deversity.asynctest.diagnostics.SharedServiceLoaderDetector;
 import se.deversity.asynctest.diagnostics.UnreachableMaxPoolSizeDetector;
 import se.deversity.asynctest.diagnostics.BlockingCleanerActionDetector;
+import se.deversity.asynctest.diagnostics.FileCheckThenActDetector;
 import se.deversity.vibetags.annotations.AIAudit;
 import se.deversity.vibetags.annotations.AICallersOnly;
 import se.deversity.vibetags.annotations.AICore;
@@ -529,6 +530,7 @@ public final class AsyncTestContext {
     final @Nullable SharedServiceLoaderDetector sharedServiceLoaderDetector;
     final @Nullable UnreachableMaxPoolSizeDetector unreachableMaxPoolSizeDetector;
     final @Nullable BlockingCleanerActionDetector blockingCleanerActionDetector;
+    final @Nullable FileCheckThenActDetector fileCheckThenActDetector;
 
     // ---- Agent-telemetry bridge target (1.7.0+) ----
     // Exposed via atomicityValidator() so se.deversity.asynctest.telemetry.TelemetryBridge
@@ -713,6 +715,7 @@ public final class AsyncTestContext {
         sharedServiceLoaderDetector = registry.sharedServiceLoaderDetector;
         unreachableMaxPoolSizeDetector = registry.unreachableMaxPoolSizeDetector;
         blockingCleanerActionDetector = registry.blockingCleanerActionDetector;
+        fileCheckThenActDetector = registry.fileCheckThenActDetector;
         // Agent-telemetry bridge target
         atomicityValidator                     = registry.atomicityValidator;
 
@@ -4551,6 +4554,30 @@ public final class AsyncTestContext {
     static @Nullable BlockingCleanerActionDetector currentBlockingCleanerActionDetector() {
         AsyncTestContext context = agentContext();
         return context == null ? null : context.blockingCleanerActionDetector;
+    }
+
+    /**
+     * Returns the {@link FileCheckThenActDetector} for the current test.
+     *
+     * @throws IllegalStateException if not inside {@code @AsyncTest} or {@link DetectorType#FILE_CHECK_THEN_ACT} is not enabled
+     * @since 1.17.0
+     *
+     * @return the {@link FileCheckThenActDetector} for the active {@code @AsyncTest} context
+     */
+    public static FileCheckThenActDetector fileCheckThenActDetector() {
+        return require(DetectorType.FILE_CHECK_THEN_ACT, c -> c.fileCheckThenActDetector);
+    }
+
+    /**
+     * {@return the {@link FileCheckThenActDetector} of the run the calling thread works for, or {@code null}}
+     *
+     * <p>Same null-returning contract as {@link #currentSharedCollectionDetector()}, for woven calls
+     * that do not know a test is in progress; it follows a handed task and a started thread
+     * ({@link #agentContext}) (#2034).
+     */
+    static @Nullable FileCheckThenActDetector currentFileCheckThenActDetector() {
+        AsyncTestContext context = agentContext();
+        return context == null ? null : context.fileCheckThenActDetector;
     }
 
     // ---- Phase 1 / Phase 3 detector accessors ----

@@ -5514,4 +5514,60 @@ class DetectorAccuracyEvalTest {
             ran.countDown();
         };
     }
+
+    /** Two threads each write {@code model} if they find it missing; a lock covers both steps when given. */
+    private static void downloadOnTwoThreads(FileCheckThenActDetector detector, java.nio.file.Path model,
+            @org.jspecify.annotations.Nullable Object lock) throws InterruptedException {
+        var bothChecked = new java.util.concurrent.CyclicBarrier(2);
+        java.util.concurrent.Callable<Void> download = () -> {
+            if (!java.nio.file.Files.exists(model)) {
+                detector.recordCheckedAbsent(model);
+                if (lock == null) {
+                    bothChecked.await();
+                }
+                detector.recordWrite(model);
+                java.nio.file.Files.write(model, new byte[8]);
+            }
+            return null;
+        };
+        Runnable body = () -> {
+            try {
+                if (lock == null) {
+                    download.call();
+                } else {
+                    synchronized (lock) {
+                        download.call();
+                    }
+                }
+            } catch (Exception e) {
+                throw new IllegalStateException(e);
+            }
+        };
+        Thread first = new Thread(body);
+        Thread second = new Thread(body);
+        first.start();
+        second.start();
+        first.join();
+        second.join();
+    }
+
+    @Test
+    @DisplayName("file check then act: two threads find no file and both write it (true positive)")
+    void fileCheckThenActFiresOnTwoWrites(@org.junit.jupiter.api.io.TempDir java.nio.file.Path dir)
+            throws InterruptedException {
+        FileCheckThenActDetector detector = new FileCheckThenActDetector();
+        downloadOnTwoThreads(detector, dir.resolve("model.bin"), null);
+
+        assertTrue(detector.analyze().hasIssues(), "the second write rested on a stale check: " + detector.analyze());
+    }
+
+    @Test
+    @DisplayName("file check then act: one lock over the check and the write (true negative)")
+    void fileCheckThenActStaysSilentUnderALock(@org.junit.jupiter.api.io.TempDir java.nio.file.Path dir)
+            throws InterruptedException {
+        FileCheckThenActDetector detector = new FileCheckThenActDetector();
+        downloadOnTwoThreads(detector, dir.resolve("model.bin"), new Object());
+
+        assertFalse(detector.analyze().hasIssues(), "the second thread found the file: " + detector.analyze());
+    }
 }

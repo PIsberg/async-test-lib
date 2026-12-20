@@ -63,6 +63,9 @@
 ### se.deversity.asynctest.diagnostics.FileChannelPositionRaceDetector
 - **Test Location**: src/test/java/se/deversity/asynctest/diagnostics/FileChannelPositionRaceDetectorTest.java
 
+### se.deversity.asynctest.diagnostics.FileCheckThenActDetector
+- **Test Location**: src/test/java/se/deversity/asynctest/diagnostics/FileCheckThenActDetectorTest.java
+
 ### se.deversity.asynctest.diagnostics.FinalFieldMutationDetector
 - **Test Location**: src/test/java/se/deversity/asynctest/diagnostics/FinalFieldMutationDetectorTest.java
 
@@ -285,6 +288,10 @@
 ### se.deversity.asynctest.diagnostics.FileChannelPositionRaceDetector
 - **Strategy**: OTHER
 - **Note**: Per-instance state in ConcurrentHashMap with get-then-computeIfAbsent hot path; thread-id/name sets are ConcurrentHashMap.newKeySet() and track only implicit-position accessors.
+
+### se.deversity.asynctest.diagnostics.FileCheckThenActDetector
+- **Strategy**: OTHER
+- **Note**: Events of the current round go on a ConcurrentLinkedQueue bounded by an AtomicInteger, each numbered from one AtomicLong. A round is judged on the runner thread in markInvocationStart, after its workers finished, or on a copy in analyze(); findings are counters in a ConcurrentHashMap.
 
 ### se.deversity.asynctest.diagnostics.FinalFieldMutationDetector
 - **Strategy**: OTHER

@@ -437,6 +437,20 @@ class StructuredViolationCoverageTest {
                 }
                 return d.analyze();
             }),
+            new Path("FileCheckThenActDetector", "a write after another thread's", () -> {
+                var d = new FileCheckThenActDetector();
+                var model = java.nio.file.Path.of("model.bin");
+                d.recordCheckedAbsent(model);
+                Thread other = new Thread(() -> d.recordWrite(model));
+                other.start();
+                try {
+                    other.join();
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                }
+                d.recordWrite(model);
+                return d.analyze();
+            }),
             new Path("UnreachableMaxPoolSizeDetector", "a backlog on an unbounded queue", () -> {
                 var d = new UnreachableMaxPoolSizeDetector();
                 var gate = new java.util.concurrent.CountDownLatch(1);

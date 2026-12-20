@@ -2001,6 +2001,20 @@ final class Corpus {
                     RecordingSubject.Expectation.MUST_STAY_SILENT,
                     "the same action, run by the caller through clean()"),
 
+            new RecordingSubject("agent_files_bothThreadsWriteTheMissingFile", JDK,
+                    "java.nio.file.Files",
+                    DetectorType.FILE_CHECK_THEN_ACT, Contract.THREAD_SAFE,
+                    RecordingSubject.Expectation.MUST_FIRE,
+                    "two threads find no file, wait for each other, and both write it in place. Nothing "
+                            + "is recorded: the woven Files.exists and Files.write are the feed (#2034)",
+                    IssueSeverity.MEDIUM),
+
+            new RecordingSubject("agent_files_oneLockOverCheckAndWrite", JDK,
+                    "java.nio.file.Files",
+                    DetectorType.FILE_CHECK_THEN_ACT, Contract.THREAD_SAFE,
+                    RecordingSubject.Expectation.MUST_STAY_SILENT,
+                    "the same check and write under one lock: the second thread finds the file"),
+
             new RecordingSubject("agent_zipFile_readAfterAnotherWorkerClosedIt", JDK, "java.util.zip.ZipFile",
                     DetectorType.CONCURRENT_CLOSE_RACE, Contract.THREAD_SAFE,
                     RecordingSubject.Expectation.MUST_FIRE,
@@ -3835,6 +3849,21 @@ final class Corpus {
                     RecordingSubject.Expectation.MUST_STAY_SILENT,
                     "the same action and the same record, run by the caller through clean(). The pair "
                             + "separates on whose thread runs the action"),
+
+            new RecordingSubject("recorded_files_bothThreadsWriteTheMissingFile", JDK,
+                    "java.nio.file.Files",
+                    DetectorType.FILE_CHECK_THEN_ACT, Contract.THREAD_SAFE,
+                    RecordingSubject.Expectation.MUST_FIRE,
+                    "two threads find no file, wait for each other, and both write it in place. The "
+                            + "second write rests on a check the first made stale",
+                    IssueSeverity.MEDIUM),
+
+            new RecordingSubject("recorded_files_oneLockOverCheckAndWrite", JDK,
+                    "java.nio.file.Files",
+                    DetectorType.FILE_CHECK_THEN_ACT, Contract.THREAD_SAFE,
+                    RecordingSubject.Expectation.MUST_STAY_SILENT,
+                    "the same check, write and records under one lock. The second thread finds the file, "
+                            + "so the pair separates on whether the check still held"),
 
             // --- AtomicNonAtomicUpdate: each operation is atomic and the pair is not, which is
             //     the same shape as the ConcurrentMap check-then-act row one type down.

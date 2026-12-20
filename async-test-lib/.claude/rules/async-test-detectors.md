@@ -4,7 +4,7 @@ paths: ["**/diagnostics/**"]
 
 ## Conventions for every detector in this package
 
-These hold for all 168 detectors and are therefore stated once here rather than restated as a
+These hold for all 169 detectors and are therefore stated once here rather than restated as a
 per-class `@AITestDriven` annotation — one annotation per detector cost one `<element>` line each
 in the always-loaded `<scoped_rules>` index of `CLAUDE.md`.
 
@@ -86,6 +86,9 @@ a performance budget) are annotated individually and appear below.
 
 ### se.deversity.asynctest.diagnostics.FileChannelPositionRaceDetector
 - **Test Location**: src/test/java/se/deversity/asynctest/diagnostics/FileChannelPositionRaceDetectorTest.java
+
+### se.deversity.asynctest.diagnostics.FileCheckThenActDetector
+- **Test Location**: src/test/java/se/deversity/asynctest/diagnostics/FileCheckThenActDetectorTest.java
 
 ### se.deversity.asynctest.diagnostics.FinalFieldMutationDetector
 - **Test Location**: src/test/java/se/deversity/asynctest/diagnostics/FinalFieldMutationDetectorTest.java
@@ -309,6 +312,10 @@ a performance budget) are annotated individually and appear below.
 ### se.deversity.asynctest.diagnostics.FileChannelPositionRaceDetector
 - **Strategy**: OTHER
 - **Note**: Per-instance state in ConcurrentHashMap with get-then-computeIfAbsent hot path; thread-id/name sets are ConcurrentHashMap.newKeySet() and track only implicit-position accessors.
+
+### se.deversity.asynctest.diagnostics.FileCheckThenActDetector
+- **Strategy**: OTHER
+- **Note**: Events of the current round go on a ConcurrentLinkedQueue bounded by an AtomicInteger, each numbered from one AtomicLong. A round is judged on the runner thread in markInvocationStart, after its workers finished, or on a copy in analyze(); findings are counters in a ConcurrentHashMap.
 
 ### se.deversity.asynctest.diagnostics.FinalFieldMutationDetector
 - **Strategy**: OTHER

@@ -151,6 +151,10 @@ final class LibraryReach {
                 "agent-fed since #2233 through the woven Cleaner.register; a firing library row "
                         + "needs a library whose Cleaner action sleeps or waits, and no corpus library "
                         + "has one");
+        unreached(DetectorType.FILE_CHECK_THEN_ACT,
+                "agent-fed since #2034 through the woven Files calls; a firing library row needs "
+                        + "two threads of a library to race on one file path, and the two it was asked "
+                        + "for (OpenNLP, Maven Resolver) are not in the corpus");
         unreached(DetectorType.CONCURRENT_CLOSE_RACE,
                 "agent-fed since #2180 through the woven ZipFile operations and close(), and since #2200 "
                         + "a Deflater's or Inflater's; a firing "

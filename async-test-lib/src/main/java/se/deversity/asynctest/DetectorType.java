@@ -416,5 +416,7 @@ public enum DetectorType {
     /** a ThreadPoolExecutor whose unbounded queue keeps it at its core size while tasks wait (#2234). */
     UNREACHABLE_MAX_POOL_SIZE,
     /** a Cleaner action that blocks the one thread its Cleaner runs every action on (#2233). */
-    BLOCKING_CLEANER_ACTION
+    BLOCKING_CLEANER_ACTION,
+    /** a file written on the strength of a check or a read another thread had made stale by writing it (#2034). */
+    FILE_CHECK_THEN_ACT
 }

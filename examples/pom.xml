@@ -186,5 +186,6 @@
         <module>169-shared-service-loader</module>
         <module>170-unreachable-max-pool-size</module>
         <module>171-blocking-cleaner-action</module>
+        <module>172-file-check-then-act</module>
     </modules>
 </project>

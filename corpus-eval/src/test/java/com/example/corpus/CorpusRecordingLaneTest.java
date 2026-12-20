@@ -2948,6 +2948,61 @@ class CorpusRecordingLaneTest {
         registerASleepyAction(new java.util.concurrent.CountDownLatch(1)).clean();
     }
 
+    // --- FileCheckThenAct (#2034) ---------------------------------------------------------------
+
+    /** Two threads each write one file if they find it missing: in step, or one after the other. */
+    private static void writeIfMissing(boolean underOneLock) throws Exception {
+        CorpusRecorder.countBodyExecution();
+        var detector = AsyncTestContext.fileCheckThenActDetector();
+        java.nio.file.Path dir = java.nio.file.Files.createTempDirectory("corpus");
+        java.nio.file.Path file = dir.resolve("model.bin");
+        java.util.concurrent.CyclicBarrier bothChecked = new java.util.concurrent.CyclicBarrier(2);
+        java.util.concurrent.locks.ReentrantLock lock = new java.util.concurrent.locks.ReentrantLock();
+        Runnable body = () -> {
+            if (underOneLock) {
+                lock.lock();
+            }
+            try {
+                if (!java.nio.file.Files.exists(file)) {
+                    detector.recordCheckedAbsent(file);
+                    if (!underOneLock) {
+                        bothChecked.await();
+                    }
+                    detector.recordWrite(file);
+                    java.nio.file.Files.write(file, new byte[8]);
+                }
+            } catch (java.io.IOException | java.util.concurrent.BrokenBarrierException e) {
+                throw new IllegalStateException(e);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+            } finally {
+                if (underOneLock) {
+                    lock.unlock();
+                }
+            }
+        };
+        Thread one = new Thread(body);
+        Thread two = new Thread(body);
+        one.start();
+        two.start();
+        one.join();
+        two.join();
+        java.nio.file.Files.delete(file);
+        java.nio.file.Files.delete(dir);
+    }
+
+    /** Both find no file, and both write it. */
+    @AsyncTest(threads = THREADS, invocations = INVOCATIONS, timeoutMs = 20_000, detectAll = true)
+    void recorded_files_bothThreadsWriteTheMissingFile() throws Exception {
+        writeIfMissing(false);
+    }
+
+    /** One writes it, and the other finds it. */
+    @AsyncTest(threads = THREADS, invocations = INVOCATIONS, timeoutMs = 20_000, detectAll = true)
+    void recorded_files_oneLockOverCheckAndWrite() throws Exception {
+        writeIfMissing(true);
+    }
+
     // --- AtomicNonAtomicUpdate ----------------------------------------------------------------
 
     /**
