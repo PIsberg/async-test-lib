@@ -38,8 +38,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **`BLOCKING_CLEANER_ACTION`: a `Cleaner` action that blocks its Cleaner's thread** (#2233). A
   `Cleaner` runs all its actions on one thread, so one that sleeps, waits, calls a database or asks
   for a lock someone else holds keeps every other cleanup waiting. `BlockingCleanerActionDetector`
-  reports it at MEDIUM with the call and its place; the same action run by `clean()` on its caller is
-  silent, and so are a free lock and file I/O. The agent now weaves `Cleaner.register`. PROMPT on
+  reports it at MEDIUM with the call and its place, and so a wait to enter a `synchronized` block
+  (#2237); the same action run by `clean()` on its caller is silent, and so are a free lock and file I/O. The agent now weaves `Cleaner.register`. PROMPT on
   `OBSERVED`. Catalog entry 168.
 - **`FILE_CHECK_THEN_ACT`: a file written on a check or a read another thread had made stale** (#2034,
   #1975). `FileCheckThenActDetector` reports, at MEDIUM, a thread that found no file and wrote it in

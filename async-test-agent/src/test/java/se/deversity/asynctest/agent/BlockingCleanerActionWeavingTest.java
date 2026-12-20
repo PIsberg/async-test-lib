@@ -49,13 +49,19 @@ class BlockingCleanerActionWeavingTest {
         NativePages.freedUnderALockInUse();
     }
 
+    @AsyncTest(threads = 2, invocations = 1, timeoutMs = 30_000, includes = DetectorType.BLOCKING_CLEANER_ACTION)
+    void anActionWaitsToEnterASynchronizedBlock() throws InterruptedException {
+        NativePages.freedInsideAMonitorInUse();
+    }
+
     @AfterAll
     static void verdict() {
         try {
             String found = findings.violationsFrom("BlockingCleanerAction").toString();
-            assertEquals(2, findings.violationsFrom("BlockingCleanerAction").size(), found);
+            assertEquals(3, findings.violationsFrom("BlockingCleanerAction").size(), found);
             assertTrue(found.contains("Thread.sleep at NativePages"), found);
             assertTrue(found.contains("Lock.lock (held by another thread) at NativePages"), found);
+            assertTrue(found.contains("synchronized (held by another thread) at NativePages"), found);
         } finally {
             findings.close();
         }

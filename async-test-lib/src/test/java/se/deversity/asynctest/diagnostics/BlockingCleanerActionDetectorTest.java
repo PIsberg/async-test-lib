@@ -4,9 +4,11 @@ import org.junit.jupiter.api.Test;
 import se.deversity.asynctest.report.Violation;
 
 import java.lang.ref.Cleaner;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicReference;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -113,6 +115,64 @@ class BlockingCleanerActionDetectorTest {
 
         assertEquals("outer", findings().get(0).attributes().get("operation"));
         assertEquals("inner", other.analyze().structuredViolations.get(0).attributes().get("operation"));
+    }
+
+    /** Runs {@code whileWaiting} once the Cleaner's thread is blocked on {@code monitor}, held here. */
+    private void withAnActionWaitingToEnter(Object monitor, Runnable whileWaiting) throws InterruptedException {
+        AtomicReference<Thread> cleaner = new AtomicReference<>();
+        CountDownLatch entered = new CountDownLatch(1);
+        synchronized (monitor) {
+            register(Cleaner.create(), detector.watch(() -> {
+                cleaner.set(Thread.currentThread());
+                BlockingCleanerActionDetector.wovenMonitorEnter(monitor);
+                entered.countDown();
+            }));
+            for (int i = 0; i < 1_000 && !isBlocked(cleaner.get()); i++) {
+                System.gc();
+                TimeUnit.MILLISECONDS.sleep(10);
+            }
+            assertTrue(isBlocked(cleaner.get()), "premise: the Cleaner's thread waits for the monitor held here");
+            whileWaiting.run();
+        }
+        assertTrue(entered.await(10, TimeUnit.SECONDS));
+    }
+
+    private static boolean isBlocked(Thread thread) {
+        return thread != null && thread.getState() == Thread.State.BLOCKED;
+    }
+
+    /** #2237: the hook runs before the block is entered, and nothing names a monitor's owner. */
+    @Test
+    void aWaitToEnterASynchronizedBlockIsReported() throws InterruptedException {
+        withAnActionWaitingToEnter(new Object(), () -> { });
+
+        assertEquals(1, findings().size(), findings()::toString);
+        assertEquals("synchronized (held by another thread)", findings().get(0).attributes().get("operation"));
+        assertEquals(1L, findings().get(0).attributes().get("calls"));
+    }
+
+    @Test
+    void aWaitThatHasNotEndedIsReportedToo() throws InterruptedException {
+        List<Violation> meanwhile = new ArrayList<>();
+        withAnActionWaitingToEnter(new Object(), () -> meanwhile.addAll(findings()));
+
+        assertEquals(1, meanwhile.size(), meanwhile::toString);
+    }
+
+    @Test
+    void aFreeMonitorOneAlreadyHeldAndACallersThreadAreSilent() throws InterruptedException {
+        Object monitor = new Object();
+        BlockingCleanerActionDetector.wovenMonitorEnter(monitor);
+        onACleanersThread(detector.watch(() -> {
+            BlockingCleanerActionDetector.wovenMonitorEnter(monitor);
+            synchronized (monitor) {
+                BlockingCleanerActionDetector.wovenMonitorEnter(monitor);
+            }
+            BlockingCleanerActionDetector.wovenMonitorEnter(null);
+        }));
+        detector.watch(() -> BlockingCleanerActionDetector.wovenMonitorEnter(monitor)).run();
+
+        assertTrue(findings().isEmpty(), findings()::toString);
     }
 
     @Test

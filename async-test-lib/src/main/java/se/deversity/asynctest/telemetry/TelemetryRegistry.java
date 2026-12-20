@@ -10,6 +10,7 @@ import se.deversity.asynctest.AgentMonitorHooks;
 import se.deversity.asynctest.AsyncTestContext;
 import se.deversity.asynctest.diagnostics.ABAProblemDetector;
 import se.deversity.asynctest.diagnostics.AtomicNonAtomicUpdateDetector;
+import se.deversity.asynctest.diagnostics.BlockingCleanerActionDetector;
 import se.deversity.asynctest.diagnostics.HappensBefore;
 import se.deversity.asynctest.diagnostics.HeldLocks;
 import se.deversity.asynctest.diagnostics.SelfGuard;
@@ -786,6 +787,7 @@ public final class TelemetryRegistry {
         // no paused peer holds it (#1022). Before the lockset push, so the lockset says held only
         // once the worker is about to enter.
         ControlledSchedule.acquiring(monitor);
+        BlockingCleanerActionDetector.wovenMonitorEnter(monitor); // in a Cleaner's action (#2237)
         HeldLocks.acquired(monitor);
         AgentMonitorHooks.lockOrderMonitorEntered(monitor); // a nesting edge, for #1243
         AgentMonitorHooks.synchronizerMonitorEntered(monitor); // a lock used as a monitor, for #2231
