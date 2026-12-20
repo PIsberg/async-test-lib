@@ -45,7 +45,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   place after another thread had, and one that read a file and wrote it back over another thread's
   change. It judges the order of the calls per path and round, so it needs to know no lock. The agent
   now weaves `Files.exists`, `notExists`, `copy`, `move`, `newOutputStream`, `newBufferedWriter` and
-  `File.exists`. PROMPT on `OBSERVED`. Catalog entry 169.
+  `File.exists`, and (#2238) `newInputStream`, `newBufferedReader`, `lines`, `FileChannel.open` and the
+  `java.io` stream, reader and writer constructors that open a file by name. PROMPT on `OBSERVED`.
+  Catalog entry 169.
 - **`@AsyncTest(runSeed = N)` repeats a whole run, not only one round** (#2108, #2106). The seed a
   failing run prints is the failing round's, and `replaySeed` puts every round on it, so a failure
   that needs what earlier rounds left behind could not be brought back, and a check made after the run

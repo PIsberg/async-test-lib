@@ -47,6 +47,11 @@ class FileCheckThenActSparesGuardedFilesTest {
         ModelFiles.countedTwice();
     }
 
+    @AsyncTest(threads = 2, invocations = 5, includes = DetectorType.FILE_CHECK_THEN_ACT)
+    void streamsOpenedUnderOneLock() throws Exception {
+        ModelFiles.streamedUnderOneLock();
+    }
+
     @AfterAll
     static void verdict() {
         try {

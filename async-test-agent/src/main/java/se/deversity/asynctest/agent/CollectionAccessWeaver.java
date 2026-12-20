@@ -1720,6 +1720,20 @@ final class CollectionAccessWeaver {
                     java.nio.file.Path.class, java.nio.file.OpenOption[].class),
             Entry.staticCall(java.nio.file.Files.class, "newBufferedWriter", "filesNewBufferedWriter",
                     java.nio.file.Path.class, Charset.class, java.nio.file.OpenOption[].class),
+            // A stream read of a file counts where the stream is opened (#2238).
+            Entry.staticCall(java.nio.file.Files.class, "newInputStream", "filesNewInputStream",
+                    java.nio.file.Path.class, java.nio.file.OpenOption[].class),
+            Entry.staticCall(java.nio.file.Files.class, "newBufferedReader", "filesNewBufferedReader",
+                    java.nio.file.Path.class),
+            Entry.staticCall(java.nio.file.Files.class, "newBufferedReader", "filesNewBufferedReader",
+                    java.nio.file.Path.class, Charset.class),
+            Entry.staticCall(java.nio.file.Files.class, "lines", "filesLines", java.nio.file.Path.class),
+            Entry.staticCall(java.nio.file.Files.class, "lines", "filesLines",
+                    java.nio.file.Path.class, Charset.class),
+            Entry.staticCall(java.nio.channels.FileChannel.class, "open", "fileChannelOpen",
+                    java.nio.file.Path.class, java.nio.file.OpenOption[].class),
+            Entry.staticCall(java.nio.channels.FileChannel.class, "open", "fileChannelOpen",
+                    java.nio.file.Path.class, java.util.Set.class, java.nio.file.attribute.FileAttribute[].class),
             Entry.staticCall(java.net.InetAddress.class, "getByName", "inetGetByName", String.class),
             Entry.staticCall(java.net.InetAddress.class, "getAllByName", "inetGetAllByName", String.class),
             Entry.staticCall(java.net.InetAddress.class, "getLocalHost", "inetGetLocalHost"),
@@ -2355,12 +2369,12 @@ final class CollectionAccessWeaver {
     }
 
     /**
-     * {@return the blocking I/O substitutions (#2185)}
+     * {@return the blocking I/O substitutions (#2185), and the bracketing of the constructors that open a file (#2238)}
      *
      * @param ioHooks the class holding the hooks, resolved in the weaving class loader
      */
     static List<AsmVisitorWrapper> ioSubstitutions(Class<?> ioHooks) {
-        return List.of(new SubstitutionWrapper(targets(IO_ENTRIES, ioHooks)));
+        return List.of(new SubstitutionWrapper(targets(IO_ENTRIES, ioHooks)), FileOpenWeaver.of(ioHooks));
     }
 
     /**

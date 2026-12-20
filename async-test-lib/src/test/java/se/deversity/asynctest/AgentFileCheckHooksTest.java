@@ -9,6 +9,9 @@ import se.deversity.asynctest.report.Violation;
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
 import java.io.File;
+import java.io.FileWriter;
+import java.io.IOException;
+import java.nio.channels.FileChannel;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.FileAlreadyExistsException;
 import java.nio.file.Files;
@@ -16,6 +19,7 @@ import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
 import java.nio.file.StandardOpenOption;
 import java.util.List;
+import java.util.Set;
 import java.util.concurrent.Callable;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.ExecutorService;
@@ -230,6 +234,165 @@ class AgentFileCheckHooksTest {
             assertEquals("old", content.toString(StandardCharsets.UTF_8));
             return content;
         });
+    }
+
+    @Test
+    void aStreamReadCountsWhereItOpens() throws Exception {
+        assertReportedAfterARead(() -> {
+            try (var in = AgentIoHooks.filesNewInputStream(file)) {
+                assertEquals("old", new String(in.readAllBytes(), StandardCharsets.UTF_8));
+            }
+            return null;
+        });
+    }
+
+    @Test
+    void aReaderInACharset() throws Exception {
+        assertReportedAfterARead(() -> {
+            try (var in = AgentIoHooks.filesNewBufferedReader(file, StandardCharsets.UTF_8)) {
+                assertEquals("old", in.readLine());
+            }
+            return null;
+        });
+    }
+
+    @Test
+    void aReader() throws Exception {
+        assertReportedAfterARead(() -> {
+            try (var in = AgentIoHooks.filesNewBufferedReader(file)) {
+                assertEquals("old", in.readLine());
+            }
+            return null;
+        });
+    }
+
+    @Test
+    void lines() throws Exception {
+        assertReportedAfterARead(() -> {
+            try (var lines = AgentIoHooks.filesLines(file)) {
+                assertEquals(List.of("old"), lines.toList());
+            }
+            return null;
+        });
+    }
+
+    @Test
+    void linesInACharset() throws Exception {
+        assertReportedAfterARead(() -> {
+            try (var lines = AgentIoHooks.filesLines(file, StandardCharsets.UTF_8)) {
+                assertEquals(List.of("old"), lines.toList());
+            }
+            return null;
+        });
+    }
+
+    /** What {@code FileOpenWeaver} makes of a {@code new FileWriter(target, append)} (#2238). */
+    private static Object wovenWriter(Object target, boolean append, String text) throws IOException {
+        AgentIoHooks.fileAppending(append);
+        AgentIoHooks.fileOpeningToWrite(target);
+        try (FileWriter out = new FileWriter(target.toString(), StandardCharsets.UTF_8, append)) {
+            AgentIoHooks.fileOpened();
+            out.write(text);
+        }
+        return target;
+    }
+
+    @Test
+    void aConstructorThatEmptiesTheFileIsAWrite() throws Exception {
+        assertReportedAfterAnAbsence(() -> wovenWriter(file.toFile(), false, "mine"));
+    }
+
+    @Test
+    void aFileNamedByAStringIsTheSameFile() throws Exception {
+        assertReportedAfterAnAbsence(() -> wovenWriter(file.toString(), false, "mine"));
+    }
+
+    @Test
+    void aConstructorThatAppendsIsSilentAndForgetsThatItDid() throws Exception {
+        List<Violation> found = findingsAfter(this::noFile, () -> wovenWriter(file.toFile(), true, "+"));
+        assertTrue(found.isEmpty(), found::toString);
+        assertEquals("theirs+", Files.readString(file));
+
+        Files.delete(file);
+        assertReportedAfterAnAbsence(() -> wovenWriter(file.toFile(), false, "mine"));
+    }
+
+    @Test
+    void aConstructorThatReadsStartsALostUpdate() throws Exception {
+        assertReportedAfterARead(() -> {
+            AgentIoHooks.fileOpeningToRead(file.toFile());
+            AgentIoHooks.fileOpened();
+            return null;
+        });
+    }
+
+    @Test
+    void aConstructorThatThrewIsNotTakenForTheNextOne() throws Exception {
+        Path other = dir.resolve("other.bin");
+        List<Violation> found = findingsAfter(this::noFile, () -> {
+            AgentIoHooks.fileOpeningToWrite(file.toFile()); // and the constructor throws
+            AgentIoHooks.fileOpeningToRead(other.toFile());
+            AgentIoHooks.fileOpened();
+            return null;
+        });
+        assertTrue(found.isEmpty(), found::toString);
+    }
+
+    @Test
+    void aNameNoPathCanHoldIsNotRecorded() throws Exception {
+        on(first, () -> {
+            AgentIoHooks.fileOpeningToWrite("a\0b");
+            AgentIoHooks.fileOpened();
+            AgentIoHooks.fileOpeningToWrite(null);
+            AgentIoHooks.fileOpened();
+            return null;
+        });
+        assertFalse(AsyncTestContext.fileCheckThenActDetector().analyze().hasIssues());
+    }
+
+    @Test
+    void aChannelThatEmptiesTheFileIsAWrite() throws Exception {
+        assertReportedAfterAnAbsence(() -> {
+            try (FileChannel out = AgentIoHooks.fileChannelOpen(file, StandardOpenOption.WRITE,
+                    StandardOpenOption.CREATE, StandardOpenOption.TRUNCATE_EXISTING)) {
+                return out.write(StandardCharsets.UTF_8.encode("mine"));
+            }
+        });
+    }
+
+    @Test
+    void aChannelOpenedWithASetOfOptions() throws Exception {
+        assertReportedAfterAnAbsence(() -> {
+            try (FileChannel out = AgentIoHooks.fileChannelOpen(file,
+                    Set.of(StandardOpenOption.WRITE, StandardOpenOption.TRUNCATE_EXISTING))) {
+                return out.write(StandardCharsets.UTF_8.encode("mine"));
+            }
+        });
+    }
+
+    /** It has to open the file to lock it, and looks again once it holds the lock. */
+    @Test
+    void aChannelOpenedToTakeTheFileLockIsSilent() throws Exception {
+        List<Violation> found = findingsAfter(this::noFile, () -> {
+            try (FileChannel ch = AgentIoHooks.fileChannelOpen(file, StandardOpenOption.WRITE, StandardOpenOption.CREATE);
+                 var lock = ch.lock()) {
+                assertTrue(lock.isValid());
+                return ch.size() > 0 ? 0 : ch.write(StandardCharsets.UTF_8.encode("mine"));
+            }
+        });
+        assertTrue(found.isEmpty(), found::toString);
+        assertEquals("theirs", Files.readString(file));
+    }
+
+    @Test
+    void aChannelThatMayOnlyCreateClaimsTheFile() throws Exception {
+        on(first, this::noFile);
+        on(second, () -> {
+            AgentIoHooks.fileChannelOpen(file, StandardOpenOption.WRITE, StandardOpenOption.CREATE_NEW).close();
+            return null;
+        });
+        on(first, () -> AgentIoHooks.filesWriteString(file, "mine"));
+        assertEquals(1, AsyncTestContext.fileCheckThenActDetector().analyze().structuredViolations.size());
     }
 
     @Test
