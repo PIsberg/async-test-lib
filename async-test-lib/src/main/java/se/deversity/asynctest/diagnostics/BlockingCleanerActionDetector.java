@@ -17,7 +17,6 @@ import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.LongAdder;
@@ -48,7 +47,7 @@ import java.util.concurrent.atomic.LongAdder;
  *
  * @since 1.17.0
  */
-@AIThreadSafe(strategy = AIThreadSafe.Strategy.OTHER, note = "Findings are a ConcurrentHashMap from call and place to a LongAdder, bounded by MAX_FINDINGS. The watched action a thread is running lives in a ThreadLocal, touched only by that thread, behind an AtomicInteger that lets every other woven call return after one read. The synchronized blocks being entered are a concurrent set; analyze() asks each entry's thread for its state.")
+@AIThreadSafe(strategy = AIThreadSafe.Strategy.OTHER, note = "Findings are a ConcurrentHashMap from call and place to a LongAdder, bounded by MAX_FINDINGS. The watched action a thread is running lives in a ThreadLocal, touched only by that thread, behind an AtomicInteger that lets every other woven call return after one read. The synchronized blocks being entered are a ConcurrentHashMap by thread; analyze() asks the JVM what each thread waits for.")
 @AITestDriven(testLocation = "src/test/java/se/deversity/asynctest/diagnostics/BlockingCleanerActionDetectorTest.java", framework = {AITestDriven.Framework.JUNIT_5}, coverageGoal = 80)
 public final class BlockingCleanerActionDetector {
 
@@ -69,18 +68,18 @@ public final class BlockingCleanerActionDetector {
 
     private final Map<Finding, LongAdder> findings = new ConcurrentHashMap<>();
 
-    /** The {@code synchronized} blocks that actions are entering now. */
-    private final Set<Entering> entering = ConcurrentHashMap.newKeySet();
+    /** The {@code synchronized} block each Cleaner's thread is entering now; a thread enters one at a time. */
+    private final Map<Thread, Entering> entering = new ConcurrentHashMap<>();
 
     /**
      * A {@code synchronized} block a Cleaner's thread is entering: a finding if it has to wait.
      *
      * @param monitor the identity hash of the monitor, which is how the JVM names the one a thread waits for
      */
-    private record Entering(Thread thread, int monitor, Finding finding) {
+    private record Entering(int monitor, Finding finding) {
 
-        /** {@return whether the thread waits for this very monitor}, and not for one a class load takes */
-        boolean waits() {
+        /** {@return whether {@code thread} waits for this very monitor}, and not for one a class load takes */
+        boolean keepsWaiting(Thread thread) {
             ThreadInfo info = Threads.BEAN.getThreadInfo(thread.threadId());
             LockInfo wanted = info == null || info.getThreadState() != Thread.State.BLOCKED ? null : info.getLockInfo();
             return wanted != null && wanted.getIdentityHashCode() == monitor;
@@ -188,10 +187,10 @@ public final class BlockingCleanerActionDetector {
         if (thread.isVirtual() || !onACleanersThread()) { // the JVM counts no virtual thread's blocks
             return;
         }
-        Entering now = new Entering(thread, System.identityHashCode(monitor),
+        Entering now = new Entering(System.identityHashCode(monitor),
                 finding("synchronized (held by another thread)"));
         boolean waited;
-        entering.add(now);
+        entering.put(thread, now);
         try {
             timesBlocked(thread);
             long before = timesBlocked(thread);
@@ -199,7 +198,7 @@ public final class BlockingCleanerActionDetector {
                 waited = timesBlocked(thread) > before;
             }
         } finally {
-            entering.remove(now);
+            entering.remove(thread);
         }
         if (waited) {
             count(now.finding());
@@ -256,11 +255,11 @@ public final class BlockingCleanerActionDetector {
         Report r = new Report();
         Map<Finding, Long> counted = new HashMap<>();
         findings.forEach((finding, calls) -> counted.put(finding, calls.sum()));
-        for (Entering now : entering) { // one that never gets in is never counted above
-            if (now.waits()) {
+        entering.forEach((thread, now) -> { // one that never gets in is never counted above
+            if (now.keepsWaiting(thread)) {
                 counted.merge(now.finding(), 1L, Long::sum);
             }
-        }
+        });
         counted.entrySet().stream()
                 .sorted(Map.Entry.comparingByKey(java.util.Comparator.comparing(Finding::toString)))
                 .forEach(entry -> {
