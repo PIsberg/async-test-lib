@@ -1189,6 +1189,8 @@ final class CollectionAccessWeaver {
                     .whenResultDiscarded("asyncResultDiscarded"),
             Entry.staticCall(CompletableFuture.class, "runAsync", "runAsync", Runnable.class,
                     Executor.class).whenResultDiscarded("asyncResultDiscarded"),
+            // The action of a Cleaner, marked while it runs (#2233).
+            Entry.call(java.lang.ref.Cleaner.class, "register", "cleanerRegister", Object.class, Runnable.class),
             // execute wraps its task only on the JDK executors that never hand it back; the
             // hook decides by the executor's exact class (#741, #834).
             Entry.call(Executor.class, "execute", "execute", Runnable.class),

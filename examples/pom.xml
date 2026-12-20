@@ -185,5 +185,6 @@
         <module>168-discarded-task-future</module>
         <module>169-shared-service-loader</module>
         <module>170-unreachable-max-pool-size</module>
+        <module>171-blocking-cleaner-action</module>
     </modules>
 </project>

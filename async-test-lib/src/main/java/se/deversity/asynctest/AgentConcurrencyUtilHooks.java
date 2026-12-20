@@ -8,6 +8,7 @@ import java.io.InputStream;
 import java.lang.invoke.MethodHandle;
 import java.lang.invoke.MethodHandles;
 import java.lang.invoke.MethodType;
+import java.lang.ref.Cleaner;
 import java.lang.reflect.UndeclaredThrowableException;
 import java.nio.charset.Charset;
 import java.time.Duration;
@@ -114,6 +115,7 @@ import java.util.function.Supplier;
 import org.jspecify.annotations.Nullable;
 
 import se.deversity.asynctest.diagnostics.AlienCallUnderLockDetector;
+import se.deversity.asynctest.diagnostics.BlockingCleanerActionDetector;
 import se.deversity.asynctest.diagnostics.CompletableFutureObtrudeDetector;
 import se.deversity.asynctest.diagnostics.MissedSignalDetector;
 import se.deversity.asynctest.diagnostics.ThreadPoolMonitor;
@@ -4406,6 +4408,22 @@ public final class AgentConcurrencyUtilHooks {
         return pool instanceof ThreadPoolExecutor threads ? threads : null;
     }
 
+    /**
+     * Weaves {@code Cleaner.register(Object, Runnable)} (#2233). While a run hears
+     * {@link BlockingCleanerActionDetector} the action is registered inside one that marks it while it
+     * runs. The thread running it is not attributed to the run, so no other detector hears it.
+     *
+     * @param receiver the cleaner
+     * @param object   the object whose collection starts the action
+     * @param action   what to run; a missing one is left for {@code register} to reject
+     * @return what the cleaner returned
+     * @since 1.17.0
+     */
+    public static Cleaner.Cleanable cleanerRegister(Cleaner receiver, Object object, Runnable action) {
+        BlockingCleanerActionDetector detector = AsyncTestContext.currentBlockingCleanerActionDetector();
+        return receiver.register(object, detector == null || action == null ? action : detector.watch(action));
+    }
+
     /** Lets the run's {@link UnreachableMaxPoolSizeDetector} look at a pool that has just taken a task (#2234). */
     private static void taskTaken(Executor receiver) {
         UnreachableMaxPoolSizeDetector detector = AsyncTestContext.currentUnreachableMaxPoolSizeDetector();
@@ -4491,6 +4509,7 @@ public final class AgentConcurrencyUtilHooks {
     static void blocking(String callType, boolean managed) {
         // A callback the agent saw dispatched under a lock blocked here (#2184): one read outside one.
         AlienCallUnderLockDetector.wovenBlocking(callType);
+        BlockingCleanerActionDetector.wovenBlocking(callType); // on a Cleaner's own thread (#2233)
         Thread thread = Thread.currentThread();
         BlockingOnNonBlockingThreadDetector nonBlocking =
                 AsyncTestContext.currentBlockingOnNonBlockingThreadDetector();

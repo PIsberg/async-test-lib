@@ -4,7 +4,7 @@ paths: ["**/diagnostics/**"]
 
 ## Conventions for every detector in this package
 
-These hold for all 167 detectors and are therefore stated once here rather than restated as a
+These hold for all 168 detectors and are therefore stated once here rather than restated as a
 per-class `@AITestDriven` annotation — one annotation per detector cost one `<element>` line each
 in the always-loaded `<scoped_rules>` index of `CLAUDE.md`.
 
@@ -41,6 +41,9 @@ a performance budget) are annotated individually and appear below.
 
 ### se.deversity.asynctest.diagnostics.AsyncContextPropagationLossDetector
 - **Test Location**: src/test/java/se/deversity/asynctest/diagnostics/AsyncContextPropagationLossDetectorTest.java
+
+### se.deversity.asynctest.diagnostics.BlockingCleanerActionDetector
+- **Test Location**: src/test/java/se/deversity/asynctest/diagnostics/BlockingCleanerActionDetectorTest.java
 
 ### se.deversity.asynctest.diagnostics.BlockingIoUnderLockDetector
 - **Test Location**: src/test/java/se/deversity/asynctest/diagnostics/BlockingIoUnderLockDetectorTest.java
@@ -246,6 +249,10 @@ a performance budget) are annotated individually and appear below.
 ### se.deversity.asynctest.diagnostics.AsyncContextPropagationLossDetector
 - **Strategy**: OTHER
 - **Note**: Per-task state in the weakly keyed ConcurrentHashMap of AbstractInstanceDetector, its hand-off snapshot and read keys changed under the state's own monitor; findings are tallied per key and issue in a ConcurrentHashMap, each tally under its own monitor.
+
+### se.deversity.asynctest.diagnostics.BlockingCleanerActionDetector
+- **Strategy**: OTHER
+- **Note**: Findings are a ConcurrentHashMap from call and place to a LongAdder, bounded by MAX_FINDINGS. The watched action a thread is running lives in a ThreadLocal, touched only by that thread, behind an AtomicInteger that lets every other woven call return after one read.
 
 ### se.deversity.asynctest.diagnostics.BlockingIoUnderLockDetector
 - **Strategy**: OTHER

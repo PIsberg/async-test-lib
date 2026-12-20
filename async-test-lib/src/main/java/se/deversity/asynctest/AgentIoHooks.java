@@ -54,6 +54,7 @@ import javax.sql.DataSource;
 
 import org.jspecify.annotations.Nullable;
 
+import se.deversity.asynctest.diagnostics.BlockingCleanerActionDetector;
 import se.deversity.asynctest.diagnostics.BlockingIoUnderLockDetector;
 import se.deversity.asynctest.diagnostics.HeldLocks;
 import se.deversity.asynctest.diagnostics.AlienCallUnderLockDetector;
@@ -103,12 +104,13 @@ import se.deversity.vibetags.annotations.AIContract;
  * <h2>The cost outside a lock</h2>
  *
  * <p>Every hook asks {@link HeldLocks#anyHeld()} first, a field read on the calling thread, and
- * goes straight to the original call when nothing is held. A stream read in a loop, the hottest
- * call here, pays that read and nothing else, and allocates nothing.
+ * goes straight to the original call when nothing is held. Before that it reads one counter, which
+ * says whether any Cleaner action runs (#2233). A stream read in a loop, the hottest call here, pays
+ * those two reads and nothing else, and allocates nothing.
  *
  * @since 1.16.0
  */
-@AIContract(reason = "Called from bytecode the agent rewrites: the method names and erased signatures here are matched by CollectionAccessWeaver.IO_ENTRIES and cannot change independently of it, and each hook returns exactly what the call it replaces returns. Every hook records before it makes the call, because the finding is that the lock was held while the thread blocked, which a call that blocks forever or throws still did, and then makes the original call with the same arguments and propagates its exceptions unchanged. The HeldLocks.anyHeld() check comes first so a call outside any lock costs one field read and allocates nothing: InputStream.read is among the hottest calls in user code. A stream is recorded only when it is a file or socket stream itself (realIo), because the weaver sees the static type and a ByteArrayInputStream or a buffering wrapper typed InputStream reaches the same hook; a numeric InetAddress is parsed, not resolved, and records nothing. DriverManager.getConnection must never be woven here: it is caller-sensitive and would search for drivers through this class's loader. The FileChannel and AsynchronousFileChannel lock hooks (#2188) feed NioFileLockConcurrencyDetector instead and are not guarded by HeldLocks, because an unserialized file lock is the finding whether or not a JVM lock is held: they record the attempt with its range before the call and the returned lock after it, and the file comes from FileChannelPaths, so a channel whose file cannot be read records nothing. The Selector, SelectableChannel.register and SelectionKey.interestOps hooks (#2189) feed NioSelectorConcurrencyDetector, also without the HeldLocks gate since the detector confirms the locks itself: a select or a key-set read is recorded before the call, and an open, a register, an interest change or a wakeup after it, because each of those is only true once the call returned. The asynchronous channel hooks (#2190) feed NioAsyncChannelConcurrencyDetector: the submission is recorded before the call, a handler is wrapped inside the hook (never at the call site, which stays stack-neutral) so the completion is recorded before the user's handler runs, and a returned Future is queued in AsyncChannelOps and swept as completed once done, so a finished operation is never judged pending. asyncBufferAccess is called from the woven ByteBuffer hooks and must stay a single volatile read until an asynchronous operation was woven, "
+@AIContract(reason = "Called from bytecode the agent rewrites: the method names and erased signatures here are matched by CollectionAccessWeaver.IO_ENTRIES and cannot change independently of it, and each hook returns exactly what the call it replaces returns. Every hook records before it makes the call, because the finding is that the lock was held while the thread blocked, which a call that blocks forever or throws still did, and then makes the original call with the same arguments and propagates its exceptions unchanged. The HeldLocks.anyHeld() check comes before anything but BlockingCleanerActionDetector.anyActionRuns(), one read of a counter that is zero unless a watched Cleaner action runs (#2233), so a call outside any lock costs two reads and allocates nothing: InputStream.read is among the hottest calls in user code. A stream is recorded only when it is a file or socket stream itself (realIo), because the weaver sees the static type and a ByteArrayInputStream or a buffering wrapper typed InputStream reaches the same hook; a numeric InetAddress is parsed, not resolved, and records nothing. DriverManager.getConnection must never be woven here: it is caller-sensitive and would search for drivers through this class's loader. The FileChannel and AsynchronousFileChannel lock hooks (#2188) feed NioFileLockConcurrencyDetector instead and are not guarded by HeldLocks, because an unserialized file lock is the finding whether or not a JVM lock is held: they record the attempt with its range before the call and the returned lock after it, and the file comes from FileChannelPaths, so a channel whose file cannot be read records nothing. The Selector, SelectableChannel.register and SelectionKey.interestOps hooks (#2189) feed NioSelectorConcurrencyDetector, also without the HeldLocks gate since the detector confirms the locks itself: a select or a key-set read is recorded before the call, and an open, a register, an interest change or a wakeup after it, because each of those is only true once the call returned. The asynchronous channel hooks (#2190) feed NioAsyncChannelConcurrencyDetector: the submission is recorded before the call, a handler is wrapped inside the hook (never at the call site, which stays stack-neutral) so the completion is recorded before the user's handler runs, and a returned Future is queued in AsyncChannelOps and swept as completed once done, so a finished operation is never judged pending. asyncBufferAccess is called from the woven ByteBuffer hooks and must stay a single volatile read until an asynchronous operation was woven, "
         + "and so must mappedAccess until a woven map was recorded (#2191). The functional-interface hooks (#2184) make the original call in every case: "
         + "outside a lock they cost one field read, and a callback frame they open is closed in a finally, so a callback that throws still closes it.")
 public final class AgentIoHooks {
@@ -1343,12 +1345,17 @@ public final class AgentIoHooks {
     }
 
     /**
-     * Hands one blocking call to the detector when the calling thread holds a lock.
+     * Hands one blocking call to the detector when the calling thread holds a lock, and one that waits
+     * for another host or a database to {@link BlockingCleanerActionDetector}, which reports it inside
+     * a Cleaner action (#2233).
      *
      * @param target    what the call uses, never charged as its own lock; may be {@code null}
      * @param operation the call, for the report
      */
     static void record(@Nullable Object target, String operation) {
+        if (BlockingCleanerActionDetector.anyActionRuns() && waitsForAnother(target, operation)) {
+            BlockingCleanerActionDetector.wovenBlocking(operation);
+        }
         if (!HeldLocks.anyHeld()) {
             return;
         }
@@ -1357,6 +1364,18 @@ public final class AgentIoHooks {
         if (detector != null) {
             detector.recordBlockingIo(target, operation);
         }
+    }
+
+    /**
+     * {@return whether the call waits for another host or a database, rather than for a local file}
+     * Releasing a file is what a Cleaner is for, and flushing or deleting one is part of it.
+     */
+    private static boolean waitsForAnother(@Nullable Object target, String operation) {
+        if (operation.startsWith("Files.") || operation.startsWith("FileChannel.")) {
+            return false;
+        }
+        return !(target instanceof InputStream || target instanceof OutputStream)
+                || "java.net".equals(target.getClass().getPackageName());
     }
 
     /**

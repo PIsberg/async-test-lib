@@ -94,3 +94,24 @@ buggy shape fires, the correct twin stays silent.
   pool.submit(order);
   AsyncTestContext.unreachableMaxPoolSizeDetector().recordTaskSubmitted(pool, "orders");
   ```
+
+### 168. Blocking Cleaner Action
+* **Severity**: `MEDIUM`
+* **Trust tier**: **prompt**: the block is observed on the Cleaner's own thread, so the evidence class is `OBSERVED`; whether anything else needed that Cleaner meanwhile is for you to judge.
+* **Description**: Detects a `java.lang.ref.Cleaner` action that blocks the thread its Cleaner runs every action on (#2233). The actions run one after another, so one that sleeps, waits for another thread, calls a database or a remote host, or asks for a lock someone else holds keeps the memory, files and handles of every other dropped object taken. The report names the call, its place and the thread.
+* **Not reported**: the same action run by `Cleanable.clean()`, which runs on its caller; a lock that was free; reading, writing or deleting a file; and a wait to enter a `synchronized` block.
+* **With the agent**: nothing needs recording. `Cleaner.register` is woven, and so are the calls the action makes: `Thread.sleep` and `join`, `Object.wait`, `Condition.await`, `CountDownLatch.await`, `CyclicBarrier.await`, `BlockingQueue.take`, `Future.get` and `join`, `Lock.lock` on a `ReentrantLock` or `ReentrantReadWriteLock`, and `InetAddress` lookups, `HttpClient.send`, `Socket.connect`, socket streams, `DataSource.getConnection` and the JDBC `execute*` calls. A Cleaner runs an action only after its object was collected, so a test that never collects sees nothing: drop the object and call `System.gc()` until the action ran.
+* **Buggy Code**:
+  ```java
+  CLEANER.register(page, () -> { flushed.await(); free(address); });  // every other page waits too
+  ```
+* **Fixed Code**:
+  ```java
+  cleanable = CLEANER.register(page, () -> free(address));
+  public void close() { flushed.await(); cleanable.clean(); }          // the owner waits
+  ```
+* **Detect** (without the agent; the Cleaner's thread belongs to no test, so fetch the detector outside the action):
+  ```java
+  var detector = AsyncTestContext.blockingCleanerActionDetector();
+  CLEANER.register(page, () -> { detector.recordBlockingCall("CountDownLatch.await"); flushed.await(); });
+  ```

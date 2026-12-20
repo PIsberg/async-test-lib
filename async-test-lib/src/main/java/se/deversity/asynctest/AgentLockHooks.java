@@ -16,6 +16,7 @@ import java.util.concurrent.locks.StampedLock;
 import org.apiguardian.api.API;
 import org.apiguardian.api.API.Status;
 
+import se.deversity.asynctest.diagnostics.BlockingCleanerActionDetector;
 import se.deversity.asynctest.diagnostics.HeldLocks;
 import se.deversity.asynctest.diagnostics.LockLeakDetector;
 import se.deversity.asynctest.diagnostics.LockUpgradeDeadlockDetector;
@@ -288,6 +289,19 @@ public final class AgentLockHooks {
         }
     }
 
+    /** {@return whether a thread other than this one holds {@code lock} in a way that keeps this one out} */
+    private static boolean heldByAnother(Lock lock) {
+        if (lock instanceof ReentrantLock plain) {
+            return plain.isLocked() && !plain.isHeldByCurrentThread();
+        }
+        View view = viewOf(lock);
+        if (view == null || !(view.owner() instanceof ReentrantReadWriteLock owner)) {
+            return false;
+        }
+        return (owner.isWriteLocked() && !owner.isWriteLockedByCurrentThread())
+                || (!view.shared() && owner.getReadLockCount() > owner.getReadHoldCount());
+    }
+
     private static void noteAcquired(Lock lock) {
         noteAcquired(lock, true);
     }
@@ -482,6 +496,9 @@ public final class AgentLockHooks {
     public static void lock(Lock receiver) {
         noteWriteAttempt(receiver, false);
         beforeBlockingAcquire(receiver);
+        if (BlockingCleanerActionDetector.anyActionRuns() && heldByAnother(receiver)) {
+            BlockingCleanerActionDetector.wovenBlocking("Lock.lock (held by another thread)");
+        }
         if (LockOrderValidator.anyWaitHoldsALock()) {
             LockOrderValidator.blockingOn(orderIdentity(receiver));
         }
@@ -509,6 +526,9 @@ public final class AgentLockHooks {
     public static void lockInterruptibly(Lock receiver) throws InterruptedException {
         noteWriteAttempt(receiver, false);
         beforeBlockingAcquire(receiver);
+        if (BlockingCleanerActionDetector.anyActionRuns() && heldByAnother(receiver)) {
+            BlockingCleanerActionDetector.wovenBlocking("Lock.lock (held by another thread)");
+        }
         if (LockOrderValidator.anyWaitHoldsALock()) {
             LockOrderValidator.blockingOn(orderIdentity(receiver));
         }

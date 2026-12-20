@@ -489,6 +489,8 @@ public final class AsyncTestConfig {
     public final boolean detectSharedServiceLoader;
     /** Whether {@link DetectorType#UNREACHABLE_MAX_POOL_SIZE} is enabled for this run. */
     public final boolean detectUnreachableMaxPoolSize;
+    /** Whether {@link DetectorType#BLOCKING_CLEANER_ACTION} is enabled for this run. */
+    public final boolean detectBlockingCleanerAction;
 
     // ---- Benchmarking ----
     /** Resolved value of {@link AsyncTest#enableBenchmarking()} for this run. */
@@ -704,6 +706,7 @@ public final class AsyncTestConfig {
         detectDiscardedTaskFuture = enabled.contains(DetectorType.DISCARDED_TASK_FUTURE);
         detectSharedServiceLoader = enabled.contains(DetectorType.SHARED_SERVICE_LOADER);
         detectUnreachableMaxPoolSize = enabled.contains(DetectorType.UNREACHABLE_MAX_POOL_SIZE);
+        detectBlockingCleanerAction = enabled.contains(DetectorType.BLOCKING_CLEANER_ACTION);
         enableBenchmarking             = b.enableBenchmarking;
         benchmarkRegressionThreshold   = b.benchmarkRegressionThreshold;
         failOnBenchmarkRegression      = b.failOnBenchmarkRegression;
@@ -2036,6 +2039,13 @@ public final class AsyncTestConfig {
          * @since 1.17.0
          */
         public Builder detectUnreachableMaxPoolSize(boolean v) { return flag(DetectorType.UNREACHABLE_MAX_POOL_SIZE, v); }
+        /**
+         * Sets {@link AsyncTestConfig#detectBlockingCleanerAction}.
+         * @param v the value to use
+         * @return this builder
+         * @since 1.17.0
+         */
+        public Builder detectBlockingCleanerAction(boolean v) { return flag(DetectorType.BLOCKING_CLEANER_ACTION, v); }
         /**
          * Sets {@link AsyncTestConfig#enableBenchmarking}.
          * @param v the value to use

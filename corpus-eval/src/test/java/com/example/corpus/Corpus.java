@@ -1987,6 +1987,20 @@ final class Corpus {
                     RecordingSubject.Expectation.MUST_STAY_SILENT,
                     "the same pool and tasks on a queue with room for one task"),
 
+            new RecordingSubject("agent_cleaner_actionSleepsOnItsThread", JDK,
+                    "java.lang.ref.Cleaner",
+                    DetectorType.BLOCKING_CLEANER_ACTION, Contract.THREAD_SAFE,
+                    RecordingSubject.Expectation.MUST_FIRE,
+                    "an action that sleeps, run by the Cleaner after its object was collected. Nothing "
+                            + "is recorded: the woven register and sleep are the feed (#2233)",
+                    IssueSeverity.MEDIUM),
+
+            new RecordingSubject("agent_cleaner_actionSleepsOnTheCaller", JDK,
+                    "java.lang.ref.Cleaner",
+                    DetectorType.BLOCKING_CLEANER_ACTION, Contract.THREAD_SAFE,
+                    RecordingSubject.Expectation.MUST_STAY_SILENT,
+                    "the same action, run by the caller through clean()"),
+
             new RecordingSubject("agent_zipFile_readAfterAnotherWorkerClosedIt", JDK, "java.util.zip.ZipFile",
                     DetectorType.CONCURRENT_CLOSE_RACE, Contract.THREAD_SAFE,
                     RecordingSubject.Expectation.MUST_FIRE,
@@ -3806,6 +3820,21 @@ final class Corpus {
                     RecordingSubject.Expectation.MUST_STAY_SILENT,
                     "the same pool, tasks and records on a queue with room for one task. The pair "
                             + "separates on the queue's bound"),
+
+            new RecordingSubject("recorded_cleaner_actionSleepsOnItsThread", JDK,
+                    "java.lang.ref.Cleaner",
+                    DetectorType.BLOCKING_CLEANER_ACTION, Contract.THREAD_SAFE,
+                    RecordingSubject.Expectation.MUST_FIRE,
+                    "an action that sleeps, run by the Cleaner after its object was collected. Every "
+                            + "other action of that Cleaner waits for the sleep",
+                    IssueSeverity.MEDIUM),
+
+            new RecordingSubject("recorded_cleaner_actionSleepsOnTheCaller", JDK,
+                    "java.lang.ref.Cleaner",
+                    DetectorType.BLOCKING_CLEANER_ACTION, Contract.THREAD_SAFE,
+                    RecordingSubject.Expectation.MUST_STAY_SILENT,
+                    "the same action and the same record, run by the caller through clean(). The pair "
+                            + "separates on whose thread runs the action"),
 
             // --- AtomicNonAtomicUpdate: each operation is atomic and the pair is not, which is
             //     the same shape as the ConcurrentMap check-then-act row one type down.

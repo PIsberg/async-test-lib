@@ -168,6 +168,7 @@ import se.deversity.asynctest.diagnostics.IntrinsicMonitorOnSynchronizerDetector
 import se.deversity.asynctest.diagnostics.DiscardedTaskFutureDetector;
 import se.deversity.asynctest.diagnostics.SharedServiceLoaderDetector;
 import se.deversity.asynctest.diagnostics.UnreachableMaxPoolSizeDetector;
+import se.deversity.asynctest.diagnostics.BlockingCleanerActionDetector;
 import se.deversity.vibetags.annotations.AIContext;
 import se.deversity.vibetags.annotations.AIThreadSafe;
 
@@ -410,6 +411,7 @@ final class DetectorRegistry {
     final @Nullable DiscardedTaskFutureDetector discardedTaskFutureDetector;
     final @Nullable SharedServiceLoaderDetector sharedServiceLoaderDetector;
     final @Nullable UnreachableMaxPoolSizeDetector unreachableMaxPoolSizeDetector;
+    final @Nullable BlockingCleanerActionDetector blockingCleanerActionDetector;
 
     /** The run's selection, read by {@link #create} while the constructor runs. */
     private final Set<DetectorType> enabled;
@@ -665,6 +667,7 @@ final class DetectorRegistry {
         discardedTaskFutureDetector = create(DetectorType.DISCARDED_TASK_FUTURE, DiscardedTaskFutureDetector::new);
         sharedServiceLoaderDetector = create(DetectorType.SHARED_SERVICE_LOADER, SharedServiceLoaderDetector::new);
         unreachableMaxPoolSizeDetector = create(DetectorType.UNREACHABLE_MAX_POOL_SIZE, UnreachableMaxPoolSizeDetector::new);
+        blockingCleanerActionDetector = create(DetectorType.BLOCKING_CLEANER_ACTION, BlockingCleanerActionDetector::new);
     }
 
     /**
@@ -1296,6 +1299,9 @@ final class DetectorRegistry {
         ifIssue(unreachableMaxPoolSizeDetector,
                 UnreachableMaxPoolSizeDetector::analyze,
                 UnreachableMaxPoolSizeDetector.Report::hasIssues, out);
+        ifIssue(blockingCleanerActionDetector,
+                BlockingCleanerActionDetector::analyze,
+                BlockingCleanerActionDetector.Report::hasIssues, out);
 
         lastGrades = out.grades();
         lastSeverities = out.severities();

@@ -34,6 +34,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   tasks waiting and every thread busy while its larger maximum was out of reach; the configuration
   alone draws nothing. The woven `execute`, `submit`, `supplyAsync` and `runAsync` feed it. FACT on
   `OBSERVED`. Catalog entry 167.
+- **`BLOCKING_CLEANER_ACTION`: a `Cleaner` action that blocks its Cleaner's thread** (#2233). A
+  `Cleaner` runs all its actions on one thread, so one that sleeps, waits, calls a database or asks
+  for a lock someone else holds keeps every other cleanup waiting. `BlockingCleanerActionDetector`
+  reports it at MEDIUM with the call and its place; the same action run by `clean()` on its caller is
+  silent, and so are a free lock and file I/O. The agent now weaves `Cleaner.register`. PROMPT on
+  `OBSERVED`. Catalog entry 168.
 - **`@AsyncTest(runSeed = N)` repeats a whole run, not only one round** (#2108, #2106). The seed a
   failing run prints is the failing round's, and `replaySeed` puts every round on it, so a failure
   that needs what earlier rounds left behind could not be brought back, and a check made after the run

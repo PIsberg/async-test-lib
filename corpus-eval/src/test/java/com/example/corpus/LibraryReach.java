@@ -147,6 +147,10 @@ final class LibraryReach {
                 "agent-fed since #2234 through the woven submit and execute; a firing library row "
                         + "needs a library whose pool has a maximum above its core size and an "
                         + "unbounded queue, and no corpus library builds one");
+        unreached(DetectorType.BLOCKING_CLEANER_ACTION,
+                "agent-fed since #2233 through the woven Cleaner.register; a firing library row "
+                        + "needs a library whose Cleaner action sleeps or waits, and no corpus library "
+                        + "has one");
         unreached(DetectorType.CONCURRENT_CLOSE_RACE,
                 "agent-fed since #2180 through the woven ZipFile operations and close(), and since #2200 "
                         + "a Deflater's or Inflater's; a firing "

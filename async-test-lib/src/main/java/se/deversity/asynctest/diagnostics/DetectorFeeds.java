@@ -52,6 +52,9 @@ public final class DetectorFeeds {
     private static final Set<DetectorType> AGENT_FED = EnumSet.of(
             DetectorType.ATOMICITY_VIOLATIONS,
             DetectorType.SHARED_COLLECTIONS,
+            // Cleaner.register (#2233): the action runs marked, and a woven sleep, wait, join, database or
+            // network call, or a contended lock, reports it when it runs on the Cleaner's own thread.
+            DetectorType.BLOCKING_CLEANER_ACTION,
             // submit, execute, supplyAsync and runAsync on a ThreadPoolExecutor (#2234): the pool is asked
             // for its sizes and its queue right after the call.
             DetectorType.UNREACHABLE_MAX_POOL_SIZE,

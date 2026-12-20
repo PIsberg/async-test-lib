@@ -1,0 +1,205 @@
+package se.deversity.asynctest.diagnostics;
+
+import org.apiguardian.api.API;
+import org.apiguardian.api.API.Status;
+import org.jspecify.annotations.Nullable;
+import se.deversity.asynctest.DetectorFailurePolicy;
+import se.deversity.asynctest.report.Violation;
+import se.deversity.vibetags.annotations.AITestDriven;
+import se.deversity.vibetags.annotations.AIThreadSafe;
+
+import java.lang.ref.WeakReference;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.LongAdder;
+
+/**
+ * Reports a {@link java.lang.ref.Cleaner} action that blocks on the Cleaner's own thread (#2233).
+ *
+ * <p>A {@code Cleaner} runs the actions registered with it one after another on one thread. An
+ * action that sleeps, waits for another thread, calls a database or a remote host, or asks for a
+ * lock someone else holds keeps every later action waiting: the memory, files and handles they were
+ * to release stay taken, and if what the action waits for needs one of them, for good.
+ *
+ * <p>Only the Cleaner's thread counts. {@code Cleanable.clean()} runs the action on its caller, which
+ * may block as it likes; the two are told apart by the Cleaner's own frame on the calling thread's
+ * stack. A lock that was free, and reading or writing a file, draw nothing.
+ *
+ * <p>Usage, from inside the action:
+ * <pre>{@code
+ * @AsyncTest(includes = DetectorType.BLOCKING_CLEANER_ACTION)
+ * void connectionsAreReleased() {
+ *     var detector = AsyncTestContext.blockingCleanerActionDetector();
+ *     CLEANER.register(connection, () -> {
+ *         detector.recordBlockingCall("CountDownLatch.await");
+ *         flushed.await();
+ *     });
+ * }
+ * }</pre>
+ *
+ * @since 1.17.0
+ */
+@AIThreadSafe(strategy = AIThreadSafe.Strategy.OTHER, note = "Findings are a ConcurrentHashMap from call and place to a LongAdder, bounded by MAX_FINDINGS. The watched action a thread is running lives in a ThreadLocal, touched only by that thread, behind an AtomicInteger that lets every other woven call return after one read.")
+@AITestDriven(testLocation = "src/test/java/se/deversity/asynctest/diagnostics/BlockingCleanerActionDetectorTest.java", framework = {AITestDriven.Framework.JUNIT_5}, coverageGoal = 80)
+public final class BlockingCleanerActionDetector {
+
+    private static final String REMEDY = "let the action only free the resource, without waiting for anyone, and do "
+            + "what may block in close(), which the owner calls on its own thread; or hand it to an executor.";
+
+    /** The class whose {@code run} is the body of every Cleaner's thread, whatever factory made it. */
+    private static final String CLEANER_LOOP = "jdk.internal.ref.CleanerImpl";
+
+    /** At most this many distinct findings are kept. */
+    private static final int MAX_FINDINGS = 256;
+
+    /** How many watched actions run now, in the whole JVM: the one read a woven call pays otherwise. */
+    private static final AtomicInteger RUNNING = new AtomicInteger();
+
+    /** The detector of the watched action the calling thread is running. */
+    private static final ThreadLocal<BlockingCleanerActionDetector> WATCHING = new ThreadLocal<>();
+
+    private final Map<Finding, LongAdder> findings = new ConcurrentHashMap<>();
+
+    /** One blocking call, at one place in the code, on one Cleaner's thread. */
+    private record Finding(String operation, String place, String thread) {
+    }
+
+    /**
+     * A registered action. It holds the detector weakly: an action stays registered for as long as
+     * its object lives, which may be the life of the JVM.
+     */
+    private record WatchedAction(Runnable action, WeakReference<BlockingCleanerActionDetector> detectorRef)
+            implements Runnable {
+
+        @Override
+        public void run() {
+            BlockingCleanerActionDetector detector = detectorRef.get();
+            if (detector == null) {
+                action.run();
+                return;
+            }
+            BlockingCleanerActionDetector before = WATCHING.get(); // an action may clean another object
+            WATCHING.set(detector);
+            RUNNING.incrementAndGet();
+            try {
+                action.run();
+            } finally {
+                RUNNING.decrementAndGet();
+                if (before == null) {
+                    WATCHING.remove();
+                } else {
+                    WATCHING.set(before);
+                }
+            }
+        }
+    }
+
+    /**
+     * Wraps an action a woven {@code Cleaner.register} is about to register, so the woven calls it
+     * makes reach this detector.
+     *
+     * @param action the action the code under test registers
+     * @return an action that runs it
+     */
+    @API(status = Status.INTERNAL)
+    public Runnable watch(Runnable action) {
+        return new WatchedAction(action, new WeakReference<>(this));
+    }
+
+    /** {@return whether any watched action is running, so a caller can skip finding out more} */
+    @API(status = Status.INTERNAL)
+    public static boolean anyActionRuns() {
+        return RUNNING.get() > 0;
+    }
+
+    /**
+     * Takes a blocking call the agent saw on the calling thread, about to be made. Outside a watched
+     * action it returns at once.
+     *
+     * @param operation the call, for the report
+     */
+    @API(status = Status.INTERNAL)
+    public static void wovenBlocking(String operation) {
+        if (anyActionRuns()) {
+            BlockingCleanerActionDetector detector = WATCHING.get();
+            if (detector != null) {
+                detector.recordBlockingCall(operation);
+            }
+        }
+    }
+
+    /**
+     * Records that the calling thread is about to block; ignored unless it is a Cleaner's thread.
+     *
+     * @param operation the call, for the report, such as {@code "CountDownLatch.await"};
+     *                  {@code null} is ignored
+     */
+    public void recordBlockingCall(@Nullable String operation) {
+        if (operation == null || !onACleanersThread()) {
+            return;
+        }
+        String place = SiteCapture.capture().map(SiteCapture.Site::render).orElse("an unknown place");
+        Finding finding = new Finding(operation, place, Thread.currentThread().getName());
+        LongAdder calls = findings.get(finding);
+        if (calls == null) {
+            if (findings.size() >= MAX_FINDINGS) {
+                return;
+            }
+            calls = findings.computeIfAbsent(finding, f -> new LongAdder());
+        }
+        calls.increment();
+    }
+
+    /** {@return whether the calling thread is inside a Cleaner's loop}, as opposed to a {@code clean()} call */
+    private static boolean onACleanersThread() {
+        return StackWalker.getInstance().walk(frames -> frames.anyMatch(
+                f -> CLEANER_LOOP.equals(f.getClassName()) && "run".equals(f.getMethodName())));
+    }
+
+    /**
+     * Judges the calls recorded during the run.
+     *
+     * @return the Cleaner actions that blocked the Cleaner's thread
+     */
+    public Report analyze() {
+        Report r = new Report();
+        findings.entrySet().stream()
+                .sorted(Map.Entry.comparingByKey(java.util.Comparator.comparing(Finding::toString)))
+                .forEach(entry -> {
+                    Finding f = entry.getKey();
+                    long calls = entry.getValue().sum();
+                    ReportSections.addFinding(r.violations, r.structuredViolations, "BlockingCleanerAction",
+                            IssueSeverity.MEDIUM,
+                            String.format("%s at %s blocked '%s', the one thread its Cleaner runs every action on "
+                                            + "(%d time%s). Until it returns, no other object registered with that "
+                                            + "Cleaner is cleaned.",
+                                    f.operation(), f.place(), f.thread(), calls, calls == 1 ? "" : "s"),
+                            Map.of("operation", f.operation(), "location", f.place(), "thread", f.thread(),
+                                    "calls", calls));
+                });
+        return DetectorFailurePolicy.checkedReport(this, r);
+    }
+
+    /** What {@link #analyze()} found. */
+    public static final class Report {
+        /** Findings as human-readable lines, for the text report. */
+        public final List<String> violations = new ArrayList<>();
+        /** The same findings as {@link Violation} objects, for machine-readable reports. */
+        public final List<Violation> structuredViolations = new ArrayList<>();
+
+        /**
+         * {@return whether there are issues}
+         */
+        public boolean hasIssues() {
+            return !violations.isEmpty();
+        }
+
+        @Override
+        public String toString() {
+            return ReportSections.findingsText("BLOCKING CLEANER ACTION", violations, REMEDY);
+        }
+    }
+}

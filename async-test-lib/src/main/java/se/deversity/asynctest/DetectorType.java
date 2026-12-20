@@ -414,5 +414,7 @@ public enum DetectorType {
     /** one ServiceLoader iterated or reloaded by several threads (#2235). */
     SHARED_SERVICE_LOADER,
     /** a ThreadPoolExecutor whose unbounded queue keeps it at its core size while tasks wait (#2234). */
-    UNREACHABLE_MAX_POOL_SIZE
+    UNREACHABLE_MAX_POOL_SIZE,
+    /** a Cleaner action that blocks the one thread its Cleaner runs every action on (#2233). */
+    BLOCKING_CLEANER_ACTION
 }

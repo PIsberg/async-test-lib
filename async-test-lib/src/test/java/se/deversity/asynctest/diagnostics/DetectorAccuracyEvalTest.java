@@ -5475,4 +5475,43 @@ class DetectorAccuracyEvalTest {
                 "premise: the full queue made the pool grow");
         assertFalse(detector.analyze().hasIssues(), "the pool grew: " + detector.analyze());
     }
+
+    @Test
+    @DisplayName("blocking cleaner action: the Cleaner's thread sleeps (true positive)")
+    void blockingCleanerActionFiresOnTheCleanersThread() throws InterruptedException {
+        BlockingCleanerActionDetector detector = new BlockingCleanerActionDetector();
+        var ran = new java.util.concurrent.CountDownLatch(1);
+        java.lang.ref.Cleaner.create().register(new Object(), sleepingRelease(detector, ran));
+        for (int i = 0; i < 500 && ran.getCount() > 0; i++) {
+            System.gc();
+            ran.await(20, java.util.concurrent.TimeUnit.MILLISECONDS);
+        }
+
+        assertEquals(0, ran.getCount(), "premise: the object was collected and its action ran");
+        assertTrue(detector.analyze().hasIssues(), "every other cleanup waited: " + detector.analyze());
+    }
+
+    @Test
+    @DisplayName("blocking cleaner action: clean() runs the same action on its caller (true negative)")
+    void blockingCleanerActionStaysSilentOnTheCaller() {
+        BlockingCleanerActionDetector detector = new BlockingCleanerActionDetector();
+        var ran = new java.util.concurrent.CountDownLatch(1);
+        java.lang.ref.Cleaner.create().register(new Object(), sleepingRelease(detector, ran)).clean();
+
+        assertEquals(0, ran.getCount(), "premise: the action ran");
+        assertFalse(detector.analyze().hasIssues(), "only the caller waited: " + detector.analyze());
+    }
+
+    private static Runnable sleepingRelease(BlockingCleanerActionDetector detector,
+            java.util.concurrent.CountDownLatch ran) {
+        return () -> {
+            detector.recordBlockingCall("Thread.sleep");
+            try {
+                Thread.sleep(1);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+            }
+            ran.countDown();
+        };
+    }
 }

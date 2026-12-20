@@ -420,6 +420,23 @@ class StructuredViolationCoverageTest {
                 }
                 return d.analyze();
             }),
+            new Path("BlockingCleanerActionDetector", "an action that blocks its Cleaner's thread", () -> {
+                var d = new BlockingCleanerActionDetector();
+                var ran = new java.util.concurrent.CountDownLatch(1);
+                java.lang.ref.Cleaner.create().register(new Object(), () -> {
+                    d.recordBlockingCall("Thread.sleep");
+                    ran.countDown();
+                });
+                try {
+                    for (int i = 0; i < 500 && ran.getCount() > 0; i++) {
+                        System.gc();
+                        ran.await(20, java.util.concurrent.TimeUnit.MILLISECONDS);
+                    }
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                }
+                return d.analyze();
+            }),
             new Path("UnreachableMaxPoolSizeDetector", "a backlog on an unbounded queue", () -> {
                 var d = new UnreachableMaxPoolSizeDetector();
                 var gate = new java.util.concurrent.CountDownLatch(1);

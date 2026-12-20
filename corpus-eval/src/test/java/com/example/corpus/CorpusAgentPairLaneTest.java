@@ -2722,6 +2722,46 @@ class CorpusAgentPairLaneTest {
         loadAGrowingPool(new java.util.concurrent.ArrayBlockingQueue<>(1));
     }
 
+    // --- BlockingCleanerAction (#2233) ----------------------------------------------------------
+
+    /** Set by the one body that waits for a collection; one finding needs one, and each costs a full GC. */
+    private static final java.util.concurrent.atomic.AtomicBoolean COLLECTED =
+            new java.util.concurrent.atomic.AtomicBoolean();
+
+    private static java.lang.ref.Cleaner.Cleanable registerASleepyAction(java.util.concurrent.CountDownLatch ran) {
+        return java.lang.ref.Cleaner.create().register(new Object(), () -> {
+            try {
+                Thread.sleep(1);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+            }
+            ran.countDown();
+        });
+    }
+
+    private static void dropAndCollect() throws InterruptedException {
+        java.util.concurrent.CountDownLatch ran = new java.util.concurrent.CountDownLatch(1);
+        registerASleepyAction(ran);
+        if (COLLECTED.compareAndSet(false, true)) {
+            for (int i = 0; i < 500 && ran.getCount() > 0; i++) {
+                System.gc();
+                ran.await(20, java.util.concurrent.TimeUnit.MILLISECONDS);
+            }
+        }
+    }
+
+    /** The object is dropped, and the Cleaner runs its action. */
+    @AsyncTest(threads = THREADS, invocations = INVOCATIONS, timeoutMs = 20_000, detectAll = true)
+    void agent_cleaner_actionSleepsOnItsThread() throws Exception {
+        dropAndCollect();
+    }
+
+    /** The caller runs the same action itself. */
+    @AsyncTest(threads = THREADS, invocations = INVOCATIONS, timeoutMs = 20_000, detectAll = true)
+    void agent_cleaner_actionSleepsOnTheCaller() throws Exception {
+        registerASleepyAction(new java.util.concurrent.CountDownLatch(1)).clean();
+    }
+
     // --- commons-pool2 use after return (#2183) -------------------------------------------------
 
     /** A pooled connection whose state is a plain field, read and written by woven field instructions. */

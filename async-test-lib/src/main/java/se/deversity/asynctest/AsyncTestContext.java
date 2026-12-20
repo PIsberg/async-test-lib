@@ -176,6 +176,7 @@ import se.deversity.asynctest.diagnostics.IntrinsicMonitorOnSynchronizerDetector
 import se.deversity.asynctest.diagnostics.DiscardedTaskFutureDetector;
 import se.deversity.asynctest.diagnostics.SharedServiceLoaderDetector;
 import se.deversity.asynctest.diagnostics.UnreachableMaxPoolSizeDetector;
+import se.deversity.asynctest.diagnostics.BlockingCleanerActionDetector;
 import se.deversity.vibetags.annotations.AIAudit;
 import se.deversity.vibetags.annotations.AICallersOnly;
 import se.deversity.vibetags.annotations.AICore;
@@ -527,6 +528,7 @@ public final class AsyncTestContext {
     final @Nullable DiscardedTaskFutureDetector discardedTaskFutureDetector;
     final @Nullable SharedServiceLoaderDetector sharedServiceLoaderDetector;
     final @Nullable UnreachableMaxPoolSizeDetector unreachableMaxPoolSizeDetector;
+    final @Nullable BlockingCleanerActionDetector blockingCleanerActionDetector;
 
     // ---- Agent-telemetry bridge target (1.7.0+) ----
     // Exposed via atomicityValidator() so se.deversity.asynctest.telemetry.TelemetryBridge
@@ -710,6 +712,7 @@ public final class AsyncTestContext {
         discardedTaskFutureDetector = registry.discardedTaskFutureDetector;
         sharedServiceLoaderDetector = registry.sharedServiceLoaderDetector;
         unreachableMaxPoolSizeDetector = registry.unreachableMaxPoolSizeDetector;
+        blockingCleanerActionDetector = registry.blockingCleanerActionDetector;
         // Agent-telemetry bridge target
         atomicityValidator                     = registry.atomicityValidator;
 
@@ -4524,6 +4527,30 @@ public final class AsyncTestContext {
     static @Nullable UnreachableMaxPoolSizeDetector currentUnreachableMaxPoolSizeDetector() {
         AsyncTestContext context = agentContext();
         return context == null ? null : context.unreachableMaxPoolSizeDetector;
+    }
+
+    /**
+     * Returns the {@link BlockingCleanerActionDetector} for the current test.
+     *
+     * @throws IllegalStateException if not inside {@code @AsyncTest} or {@link DetectorType#BLOCKING_CLEANER_ACTION} is not enabled
+     * @since 1.17.0
+     *
+     * @return the {@link BlockingCleanerActionDetector} for the active {@code @AsyncTest} context
+     */
+    public static BlockingCleanerActionDetector blockingCleanerActionDetector() {
+        return require(DetectorType.BLOCKING_CLEANER_ACTION, c -> c.blockingCleanerActionDetector);
+    }
+
+    /**
+     * {@return the {@link BlockingCleanerActionDetector} of the run the calling thread works for, or {@code null}}
+     *
+     * <p>Same null-returning contract as {@link #currentSharedCollectionDetector()}, for woven calls
+     * that do not know a test is in progress; it follows a handed task and a started thread
+     * ({@link #agentContext}) (#2233).
+     */
+    static @Nullable BlockingCleanerActionDetector currentBlockingCleanerActionDetector() {
+        AsyncTestContext context = agentContext();
+        return context == null ? null : context.blockingCleanerActionDetector;
     }
 
     // ---- Phase 1 / Phase 3 detector accessors ----
