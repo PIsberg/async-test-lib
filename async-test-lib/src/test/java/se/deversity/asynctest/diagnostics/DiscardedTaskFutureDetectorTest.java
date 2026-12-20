@@ -358,6 +358,71 @@ class DiscardedTaskFutureDetectorTest {
         interruptAndJoin(caller);
     }
 
+    /** Takes the worker and one queue slot with tasks no future was asked for; returns the queued one. */
+    private Runnable othersHold(ThreadPoolExecutor pool) throws InterruptedException {
+        CountDownLatch running = new CountDownLatch(1);
+        pool.execute(() -> {
+            running.countDown();
+            try {
+                gate.await();
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+            }
+        });
+        running.await();
+        Runnable queued = () -> { };
+        pool.execute(queued);
+        return queued;
+    }
+
+    /** #2244: the worker and the queue slot are other callers', so neither stands for one of the call's tasks. */
+    @Test
+    void tasksDroppedWhileOthersKeepThePoolBusyAreCounted() throws InterruptedException {
+        ThreadPoolExecutor pool = pool(1, new ThreadPoolExecutor.DiscardPolicy());
+        othersHold(pool);
+        Thread caller = inInvokeAll(pool, 2);
+        detector.markRoundTimedOut();
+        interruptAndJoin(caller);
+
+        assertEquals("2", onlyFinding("waitOnDiscardedTask", IssueSeverity.HIGH).attributes().get("discarded"));
+    }
+
+    /** Two calls on one pool are counted together, from the first one's start. */
+    @Test
+    void whatTwoInvokeAllCallsLostIsCountedOnce() throws InterruptedException {
+        ThreadPoolExecutor pool = pool(1, new ThreadPoolExecutor.DiscardPolicy());
+        Thread first = inInvokeAll(pool, 2); // one runs, one queues
+        Thread second = inInvokeAll(pool, 2); // both are dropped
+        detector.markRoundTimedOut();
+        interruptAndJoin(first);
+        interruptAndJoin(second);
+
+        assertEquals("2", onlyFinding("waitOnDiscardedTask", IssueSeverity.HIGH).attributes().get("discarded"));
+    }
+
+    @Test
+    void aTaskOfAnotherCallerEvictedByAnInvokeAllIsNotOneOfItsOwn() throws InterruptedException {
+        ThreadPoolExecutor pool = pool(1, new ThreadPoolExecutor.DiscardOldestPolicy());
+        othersHold(pool);
+        Thread caller = inInvokeAll(pool, 1); // takes the queue slot
+        detector.markRoundTimedOut();
+        interruptAndJoin(caller);
+
+        assertTrue(findings().isEmpty(), () -> findings().toString());
+    }
+
+    @Test
+    void aTaskOfAnotherCallerTakenOutOfTheQueueIsNotOneTheInvokeAllLost() throws InterruptedException {
+        ThreadPoolExecutor pool = pool(2, new ThreadPoolExecutor.DiscardPolicy());
+        Runnable queued = othersHold(pool);
+        Thread caller = inInvokeAll(pool, 1);
+        assertTrue(pool.remove(queued), "premise: it was still queued");
+        detector.markRoundTimedOut();
+        interruptAndJoin(caller);
+
+        assertTrue(findings().isEmpty(), () -> findings().toString());
+    }
+
     @Test
     void anInvokeAllOnAPoolThatTellsItsCallersIsNotFollowed() {
         List<Callable<String>> tasks = List.of(() -> "done");
