@@ -45,6 +45,7 @@ class DiscardedTaskFutureSparesAToldCallerTest {
         try (DroppingLoader loader = new DroppingLoader(new ThreadPoolExecutor.CallerRunsPolicy())) {
             assertEquals("value", loader.submitAndWait());
             assertEquals("value", loader.supplyAndWait());
+            assertEquals(2, loader.loadAll().size(), "the caller ran both");
         }
     }
 

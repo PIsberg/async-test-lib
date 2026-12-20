@@ -124,6 +124,44 @@ class AgentDiscardedTaskHooksTest {
         waiter.join();
     }
 
+    /** Its futures never reach the caller, so the call itself is followed (#2240). */
+    @Test
+    void anInvokeAllThatNeverReturns() throws InterruptedException {
+        AsyncTestContext context = AsyncTestContext.get();
+        Thread caller = new Thread(() -> {
+            AsyncTestContext.install(context);
+            try {
+                AgentConcurrencyUtilHooks.invokeAll(pool, List.of(() -> "never", () -> "never either"));
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+            } finally {
+                AsyncTestContext.uninstall();
+            }
+        });
+        caller.start();
+        while (caller.getState() != Thread.State.WAITING) {
+            Thread.onSpinWait();
+        }
+        List<Violation> found = AsyncTestContext.discardedTaskFutureDetector().analyze().structuredViolations;
+        caller.interrupt();
+        caller.join();
+
+        assertEquals(1, found.size(), found::toString);
+        assertEquals("waitOnDiscardedTask", found.get(0).attributes().get("issue"));
+    }
+
+    @Test
+    void anInvokeAllThatReturns() throws Exception {
+        gate.countDown();
+        while (pool.getActiveCount() > 0 || !pool.getQueue().isEmpty()) {
+            Thread.onSpinWait();
+        }
+        List<Future<Object>> results = AgentConcurrencyUtilHooks.invokeAll(pool, List.of(() -> "one", () -> "two"));
+
+        assertEquals(List.of("one", "two"), List.of(results.get(0).get(), results.get(1).get()));
+        assertTrue(findingsOnceThePoolEnded().isEmpty());
+    }
+
     @Test
     void futuresTheCallerDroppedAreSilent() throws InterruptedException {
         Runnable task = () -> { };

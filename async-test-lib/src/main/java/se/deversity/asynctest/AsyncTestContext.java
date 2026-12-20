@@ -1771,6 +1771,9 @@ public final class AsyncTestContext {
         if (lockLeakDetector != null) {
             lockLeakDetector.markRoundTimedOut();
         }
+        if (discardedTaskFutureDetector != null) {
+            discardedTaskFutureDetector.markRoundTimedOut();
+        }
     }
 
     /**

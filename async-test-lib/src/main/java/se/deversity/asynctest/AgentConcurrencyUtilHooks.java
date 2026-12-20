@@ -9487,7 +9487,8 @@ public final class AgentConcurrencyUtilHooks {
 
     /**
      * Weaves {@code ExecutorService.invokeAll(Collection)}. A task of this pool that calls it waits
-     * for tasks of its own pool, as a {@code get} on one does (#1175).
+     * for tasks of its own pool, as a {@code get} on one does (#1175). On a pool that may drop a task
+     * in silence the call is followed while it waits, since it then never returns (#2240).
      *
      * @param receiver the executor
      * @param tasks    the tasks to run and wait for
@@ -9500,11 +9501,13 @@ public final class AgentConcurrencyUtilHooks {
             throws InterruptedException {
         ControlledSchedule.point();
         int count = taskCount(tasks); // read before the call, which the tasks may change
+        DiscardedTaskFutureDetector discarded = AsyncTestContext.currentDiscardedTaskFutureDetector();
+        var followed = discarded == null ? null : discarded.invokeAllStarts(threadPool(receiver), tasks);
         Object pool = runningOn(receiver) == null ? null : recordSiblingWait(receiver, count);
         MissedSignalDetector.agentScheduleCalling(); // a Callable is no drain (#2105)
         boolean accepted = false;
         try {
-            var result = receiver.invokeAll(tasks);
+            var result = receiver.invokeAll(followed == null ? tasks : followed.tasks());
             // No tasks accepted none, left for a fallback execute; decided from the tasks, not from
             // the result, which an executor may return as null (#2105 review).
             accepted = count > 0;
@@ -9514,6 +9517,9 @@ public final class AgentConcurrencyUtilHooks {
             accepted = true;
             throw e;
         } finally {
+            if (discarded != null && followed != null) {
+                discarded.invokeAllEnded(followed);
+            }
             // Anything else (a rejection, no tasks, a null task) leaves the add for a fallback execute.
             if (accepted) {
                 MissedSignalDetector.agentScheduleAnswered();
