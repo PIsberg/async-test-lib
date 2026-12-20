@@ -594,9 +594,13 @@ public final class AsyncTestAgent {
                     + " findings keep saying that the agent did not see java.util.concurrent locks.");
         }
         TelemetryRegistry.agentInstalled(weaveFields, options.collections());
-        TelemetryRegistry.agentAttachedWith(agentArgs);
         if (!includes.isEmpty()) {
             TelemetryRegistry.includesWoven(includes, prefix -> includeCounts.get(includes.indexOf(prefix)));
+        }
+        try {
+            TelemetryRegistry.agentAttachedWith(agentArgs); // last: a report line, worth no failed install (#2047)
+        } catch (NoSuchMethodError olderLibrary) { // NOPMD - a library before 1.17.0 prints no such line
+            // The transformer is in; failing here would release the gate and let a second one in.
         }
 
         // Say which already-loaded classes the transformer was never handed. Nothing above can

@@ -115,7 +115,8 @@ class ConsoleReportRenderingTest {
         String failing = run(RepeatedThenFailingDummy.class, new ConcurrentHashMap<>(), 1);
 
         assertFalse(folded.contains("=fields=true,includes=com.acme"), "a folded line is no report: " + folded);
-        assertTrue(passing.contains("=fields=true,includes=com.acme"), passing);
+        assertTrue(passing.indexOf("SHARED MESSAGE DIGEST") >= 0
+                && passing.indexOf("SHARED MESSAGE DIGEST") < passing.indexOf("=fields=true,includes=com.acme"), passing);
         assertFalse(again.contains("=fields=true,includes=com.acme"), "once per JVM: " + again);
         assertTrue(failing.contains("=fields=true,includes=com.acme"), "a failing run reports too: " + failing);
     }

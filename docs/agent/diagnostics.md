@@ -61,10 +61,11 @@ those options named a defect at FACT. It goes to stderr, beside the reports, so 
 not hide it.
 
 The first reports printed in full are followed by one line, once per JVM, saying how the agent was
-attached (#2047): `[AsyncTest] The reports above were made with -javaagent:<async-test-agent
-jar>=fields=true,includes=com.acme`. The options decide what can be reported, so this is what to pass to
-see a finding from a CI log again. With an agent attached at run time the arguments are the ones it
-chose. Without an agent nothing is printed.
+attached (#2047): `[AsyncTest] The agent made the reports above with the arguments
+fields=true,includes=com.acme ; to see them again, attach it with -javaagent:<async-test-agent
+jar>=fields=true,includes=com.acme .` The options decide what can be reported, so this is what to pass to
+see a finding from a CI log again. When the runner attached the agent itself, they are the ones it chose.
+Without an agent nothing is printed.
 
 A run after which an `includes=` entry has still woven no class prints one stderr line naming it,
 once per entry per JVM (#2044): `[AsyncTest] After <test> the agent has woven no class under

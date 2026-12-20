@@ -170,10 +170,11 @@ final class RunReporter {
         if (arguments == null) {
             return "";
         }
-        return "[AsyncTest] The reports above were made with "
-                + (arguments.isBlank() ? "-javaagent:<async-test-agent jar> and no arguments"
-                        : "-javaagent:<async-test-agent jar>=" + arguments)
-                + " (attach the agent the same way to see them again). Printed once per JVM.";
+        return "[AsyncTest] The agent made the reports above "
+                + (arguments.isBlank() ? "with no arguments; to see them again, attach it with -javaagent:<async-test-agent jar>"
+                        : "with the arguments " + arguments + " ; to see them again, attach it with"
+                                + " -javaagent:<async-test-agent jar>=" + arguments)
+                + " . Printed once per JVM.";
     }
 
     /**

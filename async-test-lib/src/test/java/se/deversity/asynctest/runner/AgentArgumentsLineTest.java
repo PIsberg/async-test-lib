@@ -17,7 +17,7 @@ class AgentArgumentsLineTest {
     void theArgumentsAreReadyToPaste() {
         String line = RunReporter.agentArgumentsLine("fields=true,includes=com.acme;org.lib");
 
-        assertTrue(line.contains("-javaagent:<async-test-agent jar>=fields=true,includes=com.acme;org.lib "), line);
+        assertTrue(line.contains("-javaagent:<async-test-agent jar>=fields=true,includes=com.acme;org.lib ."), line);
         assertTrue(line.contains("once per JVM"), line);
     }
 
