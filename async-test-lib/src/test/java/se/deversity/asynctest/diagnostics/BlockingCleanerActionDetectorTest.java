@@ -187,4 +187,50 @@ class BlockingCleanerActionDetectorTest {
         assertFalse(detector.analyze().hasIssues());
         assertFalse(detector.analyze().toString().isBlank());
     }
+
+    /** A holder of the monitor; its {@code synchronized} method is what the Cleaner's action calls. */
+    private static final class Table {
+        synchronized void free() {
+            // nothing: entering is the whole wait
+        }
+    }
+
+    @Test
+    void aWaitToEnterASynchronizedMethodIsSeenFromTheHolder() throws InterruptedException {
+        Table table = new Table();
+        AtomicReference<Thread> cleaner = new AtomicReference<>();
+        CountDownLatch freed = new CountDownLatch(1);
+        synchronized (table) {
+            register(Cleaner.create(), detector.watch(() -> {
+                cleaner.set(Thread.currentThread());
+                table.free();
+                freed.countDown();
+            }));
+            for (int i = 0; i < 1_000 && !isBlockedOn(table, cleaner.get()); i++) {
+                System.gc();
+                TimeUnit.MILLISECONDS.sleep(10);
+            }
+            assertTrue(isBlockedOn(table, cleaner.get()), "premise: the action waits to enter the method");
+            BlockingCleanerActionDetector.wovenMonitorReleasing(new Object()); // another monitor: not this wait
+            assertTrue(findings().isEmpty(), findings()::toString);
+            BlockingCleanerActionDetector.wovenMonitorReleasing(table);
+            BlockingCleanerActionDetector.wovenMonitorReleasing(table); // a second holder of the same wait
+        }
+        assertTrue(freed.await(10, TimeUnit.SECONDS));
+
+        assertEquals(1, findings().size(), findings()::toString);
+        Violation v = findings().get(0);
+        assertEquals(1L, v.attributes().get("calls"), "one wait, however many holders release it");
+        assertEquals("synchronized method BlockingCleanerActionDetectorTest$Table.free (held by another thread)",
+                v.attributes().get("operation"));
+        assertTrue(String.valueOf(v.attributes().get("location")).contains("BlockingCleanerActionDetectorTest"),
+                v::toString);
+    }
+
+    @Test
+    void aReleaseWithNoActionRunningLooksAtNothing() {
+        BlockingCleanerActionDetector.wovenMonitorReleasing(new Object());
+        BlockingCleanerActionDetector.wovenMonitorReleasing(null);
+        assertTrue(findings().isEmpty(), findings()::toString);
+    }
 }

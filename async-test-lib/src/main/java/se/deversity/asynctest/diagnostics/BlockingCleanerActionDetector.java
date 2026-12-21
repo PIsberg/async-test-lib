@@ -66,10 +66,22 @@ public final class BlockingCleanerActionDetector {
     /** The detector of the watched action the calling thread is running. */
     private static final ThreadLocal<BlockingCleanerActionDetector> WATCHING = new ThreadLocal<>();
 
+    /**
+     * The threads running a watched action now, with its detector, so a thread releasing a monitor
+     * can ask whether one of them waits for it (#2243). Each entry lives as long as its action.
+     */
+    private static final Map<Thread, BlockingCleanerActionDetector> ACTING = new ConcurrentHashMap<>();
+
     private final Map<Finding, LongAdder> findings = new ConcurrentHashMap<>();
 
     /** The {@code synchronized} block each Cleaner's thread is entering now; a thread enters one at a time. */
     private final Map<Thread, Entering> entering = new ConcurrentHashMap<>();
+
+    /**
+     * For each Cleaner's thread, the JVM's count of its blocks when a wait of it was last counted
+     * through {@link #wovenMonitorReleasing}: a wait two holders release in turn is one wait.
+     */
+    private final Map<Thread, Long> countedWaits = new ConcurrentHashMap<>();
 
     /**
      * A {@code synchronized} block a Cleaner's thread is entering: a finding if it has to wait.
@@ -111,12 +123,16 @@ public final class BlockingCleanerActionDetector {
             }
             BlockingCleanerActionDetector before = WATCHING.get(); // an action may clean another object
             WATCHING.set(detector);
+            if (before == null) {
+                ACTING.put(Thread.currentThread(), detector);
+            }
             RUNNING.incrementAndGet();
             try {
                 action.run();
             } finally {
                 RUNNING.decrementAndGet();
                 if (before == null) {
+                    ACTING.remove(Thread.currentThread());
                     WATCHING.remove();
                 } else {
                     WATCHING.set(before);
@@ -173,6 +189,69 @@ public final class BlockingCleanerActionDetector {
                 detector.enter(monitor);
             }
         }
+    }
+
+    /**
+     * Takes a monitor the calling thread is about to release, from the end of a woven
+     * {@code synchronized} method or block, while it still holds it (#2243). A Cleaner's thread that
+     * waits to enter a {@code synchronized} method is past every woven instruction before the wait
+     * ends, since the method takes its monitor from a flag, so the wait is found from the holder's
+     * side: a thread running a watched action that the JVM reports blocked on this very monitor.
+     * Outside a watched action it returns after one read.
+     *
+     * @param monitor the monitor about to be released
+     */
+    @API(status = Status.INTERNAL)
+    public static void wovenMonitorReleasing(@Nullable Object monitor) {
+        if (anyActionRuns() && monitor != null) {
+            Thread releasing = Thread.currentThread();
+            for (Map.Entry<Thread, BlockingCleanerActionDetector> acting : ACTING.entrySet()) {
+                Thread thread = acting.getKey();
+                if (thread != releasing && thread.getState() == Thread.State.BLOCKED) {
+                    acting.getValue().blockedBehind(thread, monitor);
+                }
+            }
+        }
+    }
+
+    /**
+     * Counts {@code thread}'s wait for {@code monitor}, if the JVM names that monitor, the thread is a
+     * Cleaner's, and this wait is not one counted already. A woven block's entry is left to
+     * {@link #enter}, which counts it there.
+     */
+    private void blockedBehind(Thread thread, Object monitor) {
+        if (entering.containsKey(thread)) {
+            return;
+        }
+        ThreadInfo info = Threads.BEAN.getThreadInfo(thread.threadId(), Integer.MAX_VALUE);
+        LockInfo wanted = info == null || info.getThreadState() != Thread.State.BLOCKED ? null : info.getLockInfo();
+        if (wanted == null || wanted.getIdentityHashCode() != System.identityHashCode(monitor)) {
+            return; // not this monitor: a class load's, or one an unwoven holder has
+        }
+        StackTraceElement[] trace = info.getStackTrace();
+        boolean cleaners = false;
+        for (StackTraceElement frame : trace) {
+            if (CLEANER_LOOP.equals(frame.getClassName()) && "run".equals(frame.getMethodName())) {
+                cleaners = true;
+                break;
+            }
+        }
+        Long before = countedWaits.put(thread, info.getBlockedCount());
+        if (!cleaners || (before != null && before == info.getBlockedCount())) {
+            return;
+        }
+        // The blocked frame is the method's own, at no line yet: name it, and place the wait at the call.
+        List<StackTraceElement> frames = SiteCapture.userFrames(trace, 2);
+        if (frames.isEmpty()) {
+            count(new Finding("synchronized method (held by another thread)", "an unknown place", thread.getName()));
+            return;
+        }
+        StackTraceElement callee = frames.get(0);
+        String name = callee.getClassName().substring(callee.getClassName().lastIndexOf('.') + 1)
+                + "." + callee.getMethodName();
+        StackTraceElement at = frames.size() > 1 ? frames.get(1) : callee;
+        count(new Finding("synchronized method " + name + " (held by another thread)",
+                SiteCapture.Site.of(at).render(), thread.getName()));
     }
 
     /**

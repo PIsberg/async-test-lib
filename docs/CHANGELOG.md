@@ -106,7 +106,9 @@ Releases 1.13.2 and older are in [CHANGELOG-ARCHIVE.md](CHANGELOG-ARCHIVE.md).
   `Cleaner` runs all its actions on one thread, so one that sleeps, waits, calls a database or asks
   for a lock someone else holds keeps every other cleanup waiting. `BlockingCleanerActionDetector`
   reports it at MEDIUM with the call and its place, a wait to enter a `synchronized` block included
-  (#2237). The same action run by `clean()` on its caller is silent, and so are a free lock and file
+  (#2237), and a wait to enter a `synchronized` method, seen from the holder: the end of a woven
+  `synchronized` method or block asks whether an action's thread is blocked on that monitor, and the
+  finding names the method and the line that called it (#2243). The same action run by `clean()` on its caller is silent, and so are a free lock and file
   I/O. The agent now weaves `Cleaner.register`. PROMPT on `OBSERVED`. Catalog entry 168.
 - **`FILE_CHECK_THEN_ACT`: a file written on a check or a read another thread had made stale** (#2034,
   #1975). `FileCheckThenActDetector` reports, at MEDIUM, a thread that found no file and wrote it in

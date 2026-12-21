@@ -895,6 +895,7 @@ public final class TelemetryRegistry {
      * @since 1.12.3
      */
     public static void methodMonitorExited(Object monitor) {
+        BlockingCleanerActionDetector.wovenMonitorReleasing(monitor); // a Cleaner waiting for it (#2243)
         ControlledSchedule.released(monitor);
         HeldLocks.methodMonitorReleased(monitor);
         AgentMonitorHooks.lockOrderMonitorExited(monitor);
@@ -8764,6 +8765,7 @@ public final class TelemetryRegistry {
      * @since 1.9.6
      */
     public static void monitorExited(Object monitor) {
+        BlockingCleanerActionDetector.wovenMonitorReleasing(monitor); // a Cleaner waiting for it (#2243)
         ControlledSchedule.released(monitor);
         HeldLocks.released(monitor);
         AgentMonitorHooks.lockOrderMonitorExited(monitor);

@@ -76,6 +76,53 @@ public final class NativePages {
         collectUntil(freed);
     }
 
+    /**
+     * The bug: the action calls a {@code synchronized} method of an object the dropping thread is
+     * inside (#2243). The method takes its monitor from an access flag, so nothing woven runs before
+     * the wait.
+     */
+    public static void freedThroughASynchronizedMethodInUse() throws InterruptedException {
+        Table table = new Table();
+        AtomicReference<Thread> cleaner = new AtomicReference<>();
+        CountDownLatch freed = new CountDownLatch(1);
+        synchronized (table) {
+            drop(() -> {
+                cleaner.set(Thread.currentThread());
+                table.free(freed);
+            });
+            for (int i = 0; i < 500 && !isBlockedOn(table, cleaner.get()); i++) {
+                System.gc();
+                TimeUnit.MILLISECONDS.sleep(10);
+            }
+        }
+        collectUntil(freed);
+    }
+
+    /**
+     * Correct: the action calls a {@code synchronized} method nobody else holds, while the dropping
+     * thread enters and leaves a monitor of its own, so a release is looked at while the action runs.
+     */
+    public static void freedThroughAFreeSynchronizedMethod() throws InterruptedException {
+        Table table = new Table();
+        Object own = new Object();
+        CountDownLatch freed = new CountDownLatch(1);
+        drop(() -> table.free(freed));
+        for (int i = 0; i < 500 && freed.getCount() > 0; i++) {
+            synchronized (own) {
+                System.gc();
+            }
+            freed.await(20, TimeUnit.MILLISECONDS);
+        }
+        collectUntil(freed);
+    }
+
+    /** A page table whose free takes its monitor by the method's flag. */
+    static final class Table {
+        synchronized void free(CountDownLatch freed) {
+            freed.countDown();
+        }
+    }
+
     /** A thread also blocks on monitors of the JDK's, while a class loads, so this names the one. */
     private static boolean isBlockedOn(Object monitor, Thread thread) {
         ThreadInfo info = thread == null ? null : ManagementFactory.getThreadMXBean().getThreadInfo(thread.threadId());
