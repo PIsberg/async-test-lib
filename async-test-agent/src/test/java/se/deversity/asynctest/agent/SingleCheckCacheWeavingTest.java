@@ -86,6 +86,12 @@ class SingleCheckCacheWeavingTest {
     }
 
     @Test
+    @DisplayName("a start-once check that answers the state it saw is reported")
+    void aDoubleStartThatAnswersIsReported() throws Exception {
+        assertReported("startedAs", (bean, missed) -> bean.startAndAnswer(missed, "running"));
+    }
+
+    @Test
     @DisplayName("a cache another method reads without the check is reported")
     void anUncheckedReadIsReported() throws Exception {
         assertReported("peeked", (bean, missed) -> {

@@ -5,7 +5,8 @@ package com.example.agentfixture;
  * the shapes that look like it and are wrong (#1252).
  *
  * <p>{@code atMiss} runs between the check and the store, so a test can hold two threads there and
- * make both miss.
+ * make both miss. The caches run it inside the computing call: a call made for its effect alone, next
+ * to the store, is not the idiom.
  */
 public final class CachedHashBean {
 
@@ -16,13 +17,18 @@ public final class CachedHashBean {
     private int state;
     private int peeked;
     private int readTwice;
+    private int startedAs;
+
+    private static int hashOf(String value, Runnable atMiss) {
+        atMiss.run();
+        return value.hashCode();
+    }
 
     /** {@return the hash of final state, computed again by every thread that misses} Correct. */
     public int cachedHash(Runnable atMiss) {
         int h = hash;
         if (h == 0) {
-            atMiss.run();
-            h = text.hashCode();
+            h = hashOf(text, atMiss);
             hash = h;
         }
         return h;
@@ -32,8 +38,7 @@ public final class CachedHashBean {
     public int cachedPerCaller(Runnable atMiss, String mine) {
         int h = perCaller;
         if (h == 0) {
-            atMiss.run();
-            h = mine.hashCode();
+            h = hashOf(mine, atMiss);
             perCaller = h;
         }
         return h;
@@ -56,12 +61,21 @@ public final class CachedHashBean {
         }
     }
 
+    /** {@return the state it saw} Starts once, it hopes, and answers what it checked, as a cache does. */
+    public int startAndAnswer(Runnable starting, String running) {
+        int s = startedAs;
+        if (s == 0) {
+            startedAs = running.length();
+            starting.run();
+        }
+        return s;
+    }
+
     /** {@return a cached hash another method reads with no check} */
     public int cachedPeeked(Runnable atMiss) {
         int h = peeked;
         if (h == 0) {
-            atMiss.run();
-            h = text.hashCode();
+            h = hashOf(text, atMiss);
             peeked = h;
         }
         return h;
@@ -75,8 +89,7 @@ public final class CachedHashBean {
     /** {@return the hash, read again after the check}, which may still see 0. */
     public int cachedReadTwice(Runnable atMiss) {
         if (readTwice == 0) {
-            atMiss.run();
-            readTwice = text.hashCode();
+            readTwice = hashOf(text, atMiss);
         }
         return readTwice;
     }

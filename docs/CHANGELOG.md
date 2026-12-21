@@ -258,7 +258,8 @@ Releases 1.13.2 and older are in [CHANGELOG-ARCHIVE.md](CHANGELOG-ARCHIVE.md).
   recognises the shape from the method's bytecode (`SingleCheckCacheAnalysis`) and passes the stored
   value, and the finding goes only when every access to the field comes from such a method and every store
   held the same value. Threads that all store `count + 1` also agree on a value and are still reported, as
-  are a value that differs per caller, a start-once flag, a field read twice and a cache a plain getter reads.
+  are a value that differs per caller, a start-once check, a field read twice and a cache a plain getter reads.
+  What it cannot see is an effect inside the computing call: `port = server.bind()` run twice reads as a cache.
 
 - **A lock a user subclass of `ExecutorService`, `ZipFile`, `RandomAccessFile`, `Deflater` or
   `Inflater` releases in its own `close()` is credited** (#2250). The lock-owner release of #1986
