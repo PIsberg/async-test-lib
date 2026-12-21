@@ -212,7 +212,12 @@ runner.telemetry.unattributed test=… events=42 reason="…" hint="…"
 ```
 
 To get evidence from that work, start it with `Thread.start` or submit it to a JDK executor from
-the `@AsyncTest` workers, or run it on the workers themselves.
+the `@AsyncTest` workers, or run it on the workers themselves. Where the hand-off is inside code
+you cannot change, such as the JDK's `HttpClient` handing a body publisher to its executor,
+`-Dasynctest.attributeUnownedThreads=true` counts a field access on a thread no run owns as the
+run's while it is the only run in progress (`RunOverlap.alone()`), and the runner logs
+`runner.telemetry.unowned_attributed test=… events=…` (#2096). It is off by default: such a thread
+may be one an earlier test left running.
 
 ---
 

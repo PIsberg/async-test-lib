@@ -10,6 +10,17 @@ Releases 1.13.2 and older are in [CHANGELOG-ARCHIVE.md](CHANGELOG-ARCHIVE.md).
 
 ### Added
 
+- **`-Dasynctest.attributeUnownedThreads=true` counts a thread no run owns as the run's while it is
+  the only run in progress** (#2096). A woven field access in a task that unwoven code hands to a pool,
+  as the JDK's `HttpClient` hands a request body publisher to its executor, ran on a thread no run
+  owns and was dropped, so Apache CXF 4.2.4's `HttpClientBodyPublisher.contentLength` race (#1997)
+  drew no finding in a test driving CXF through `HttpClient`. Opted in, such an access counts as the
+  run's whenever no other run is in progress in the JVM, and the run logs
+  `runner.telemetry.unowned_attributed` with the count. Off by default: the thread may be one an
+  earlier test left running, so its findings stay `AtomicityValidator`'s `PROMPT` grade, and with
+  test classes in parallel nothing is attributed while two runs overlap. Field accesses only; the
+  collection and lock feeds still drop such a thread.
+
 - **`CONCURRENT_CLOSE_RACE` hears a `Formatter` closed under its writer** (#2206). With `collections=true`
   both `format` overloads, `flush`, `out`, `locale` and `toString` are bracketed and `close()` recorded as
   an idempotent close, as for a `Scanner` below. `format` keeps going to `SHARED_FORMATTER`'s hook, which

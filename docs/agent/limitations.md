@@ -139,4 +139,12 @@ or `lock::lock` compiles to an `invokedynamic`, and the JVM makes the call from 
   `fields=true;collections=true`; 0 with the agent off or default). The same calls made on the
   workers are reported as an unlocked read in a round where another thread wrote under a lock
   (#1997), with the released 1.15.0 agent on CXF's own class as on a fixture, and
-  `NullCheckThenDereferenceWeavingTest` pins both that and the miss (#2096).
+  `NullCheckThenDereferenceWeavingTest` pins both that and the miss (#2096). Opting in with
+  `-Dasynctest.attributeUnownedThreads=true` counts a field access on a thread no run owns as the
+  run's while no other run is in progress in the JVM, which reports this race
+  (`UnownedThreadAttributionWeavingTest`). It is off by default because such a thread may be one an
+  earlier test left running, and its access would then be reported in the wrong test; with test
+  classes running in parallel it attributes nothing while two runs overlap. Field accesses only:
+  the collection and lock feeds still drop such a thread. A run that attributed any logs
+  `runner.telemetry.unowned_attributed` with the count, and the findings stay
+  `AtomicityValidator`'s, graded `PROMPT`.
