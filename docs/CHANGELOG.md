@@ -40,8 +40,10 @@ Releases 1.13.2 and older are in [CHANGELOG-ARCHIVE.md](CHANGELOG-ARCHIVE.md).
   drew no finding in a test driving CXF through `HttpClient`. Opted in, such an access counts as the
   run's while no other `@AsyncTest` run has overlapped it, and the run logs
   `runner.telemetry.unowned-attributed` with the count. Off by default: the thread may be one an
-  earlier test left running, or an ordinary `@Test` beside the run under JUnit parallel execution,
-  so its findings stay `AtomicityValidator`'s `PROMPT` grade. Once another run overlaps, even
+  earlier test left running, so its findings stay `AtomicityValidator`'s `PROMPT` grade. Refused
+  under JUnit parallel execution (`junit.jupiter.execution.parallel.enabled=true`), with a
+  `runner.telemetry.unowned-refused` warning, since an ordinary `@Test` beside the run is not
+  counted as overlapping it and would be taken as the run's (#2252). Once another run overlaps, even
   briefly, nothing more is attributed, and the thread running the run (its per-invocation hooks) is
   never counted. What is attributed: field accesses and the queue and `StampedLock` marks, and (#2253)
   every detector the agent's hooks reach on such a thread (collections, shared instances,

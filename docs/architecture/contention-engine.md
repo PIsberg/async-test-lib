@@ -222,9 +222,11 @@ thread running the run, and the runner logs `runner.telemetry.unowned-attributed
 `SelfGuard.Scope.current()` once a thread's bound, lent and spawned lookups all miss, so the agent's
 collection, shared-instance and executor hooks, and the threads and tasks such a thread starts,
 work for the run too (#2253); the runner registers it with `attributeUnownedThreads` and clears it
-in its `finally`. It is off by default: such a thread may be one an earlier test left running, or an
-ordinary `@Test` running beside the run under JUnit parallel execution, which `RunOverlap` does
-not count.
+in its `finally`. It is off by default: such a thread may be one an earlier test left running. Under
+JUnit parallel execution it is refused: an ordinary `@Test` running beside the run is something
+`RunOverlap` does not count, so `AsyncTestInvocationInterceptor` reads
+`junit.jupiter.execution.parallel.enabled` and hands it to the runner (`ConcurrencyRunner.junitParallel`),
+which then attributes nothing and logs `runner.telemetry.unowned-refused` (#2252).
 
 ---
 

@@ -106,6 +106,31 @@ public class ConcurrencyRunner {
      */
     static final String ATTRIBUTE_UNOWNED_THREADS = "asynctest.attributeUnownedThreads";
 
+    /**
+     * Whether the JUnit engine running the calling thread's test runs tests in parallel, for the
+     * length of one run: set by {@code AsyncTestInvocationInterceptor} around it (#2252). Unset for
+     * {@code AsyncTestRunner.run}, which no JUnit configuration describes.
+     */
+    private static final ThreadLocal<Boolean> JUNIT_PARALLEL = new ThreadLocal<>();
+
+    /**
+     * Internal: tells the runs this thread starts next whether JUnit runs tests in parallel, read
+     * from {@code junit.jupiter.execution.parallel.enabled} (#2252); {@code false} forgets it. Called
+     * by the JUnit extension around each run. Under parallel execution
+     * {@code -Dasynctest.attributeUnownedThreads=true} is refused: {@link RunOverlap} counts only
+     * {@code @AsyncTest} runs, so an ordinary {@code @Test} running beside the run would be taken as
+     * the run's. Not part of the test-author API.
+     *
+     * @param parallel whether JUnit parallel execution is enabled
+     */
+    public static void junitParallel(boolean parallel) {
+        if (parallel) {
+            JUNIT_PARALLEL.set(Boolean.TRUE);
+        } else {
+            JUNIT_PARALLEL.remove();
+        }
+    }
+
     /** Set by {@link #executeBeforeTeardown} for the length of its {@link #execute} call. */
     private static final ThreadLocal<Boolean> TEARDOWN_FOLLOWS = new ThreadLocal<>();
 
@@ -484,14 +509,25 @@ public class ConcurrencyRunner {
         // Opted in, an access on a thread no run owns counts as this run's while no other run is in
         // progress (#2096): the only way a task unwoven code hands to a pool, as the JDK's HttpClient
         // does, is seen at all. Off by default, since such a thread may be one an earlier run left.
-        if (telemetryBridge != null && Boolean.getBoolean(ATTRIBUTE_UNOWNED_THREADS)) {
+        // Refused under JUnit parallel execution, where an ordinary @Test beside the run, which
+        // RunOverlap does not count, would be taken as the run's (#2252).
+        boolean attributingUnowned = Boolean.getBoolean(ATTRIBUTE_UNOWNED_THREADS);
+        if (attributingUnowned && Boolean.TRUE.equals(JUNIT_PARALLEL.get())) {
+            attributingUnowned = false;
+            log.warn("runner.telemetry.unowned-refused test={} "
+                    + "reason=\"asynctest.attributeUnownedThreads is set but "
+                    + "junit.jupiter.execution.parallel.enabled is true, and only @AsyncTest runs count "
+                    + "as overlapping, so an ordinary @Test beside this run would be taken as its own\" "
+                    + "hint=\"run the suite that needs the option serially\"",
+                    testMethod.getName());
+        }
+        if (telemetryBridge != null && attributingUnowned) {
             // Sticky per run: any overlap, even one that has ended, attributes nothing more, and the
             // runner's own thread (before/after-invocation hooks, listeners) is never a stranger.
             telemetryBridge.attributeUnownedThreads(() -> !overlap.overlappedNow(), Thread.currentThread().threadId());
         }
         // The same for the agent's hooks that ask whose run a thread works for: collections,
         // shared instances, executors and the threads such a thread starts (#2253).
-        boolean attributingUnowned = Boolean.getBoolean(ATTRIBUTE_UNOWNED_THREADS);
         if (attributingUnowned) {
             phase2Context.attributeUnownedThreads(() -> !overlap.overlappedNow(), Thread.currentThread().threadId());
         }
