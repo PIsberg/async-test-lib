@@ -133,13 +133,16 @@ class SatelliteVersionsTest {
     @Test
     void installSnippetsNameTheReactorVersion() {
         String reactorVersion = firstGroup(REACTOR_VERSION, read(repoRoot().resolve("pom.xml")));
+        // Between releases main builds the next -SNAPSHOT (#2130), and the snippets keep naming the
+        // release a reader can resolve: the newest one in the changelog below it.
+        String expected = reactorVersion.endsWith("-SNAPSHOT") ? lastReleaseBelow(reactorVersion) : reactorVersion;
         List<String> stale = new ArrayList<>();
         int seen = 0;
         for (String doc : INSTALL_DOCS) {
             Matcher coordinate = LIBRARY_COORDINATE.matcher(read(repoRoot().resolve(doc)));
             while (coordinate.find()) {
                 seen++;
-                if (!coordinate.group(1).equals(reactorVersion)) {
+                if (!coordinate.group(1).equals(expected)) {
                     stale.add(doc + ": " + coordinate.group());
                 }
             }
@@ -148,9 +151,38 @@ class SatelliteVersionsTest {
                 "Only " + seen + " library coordinates found in " + INSTALL_DOCS + ", expected at least "
                         + MIN_INSTALL_COORDINATES + ". The snippets moved, or the pattern stopped matching them.");
         assertTrue(stale.isEmpty(),
-                "Install snippets disagree with the reactor version " + reactorVersion + ". The release skill's "
-                        + "bump-version.sh rewrites these, so a hit here is a coordinate it did not match:\n  "
+                "Install snippets must name " + expected + " (the reactor builds " + reactorVersion + "; a "
+                        + "-SNAPSHOT reactor's snippets name the newest release in docs/CHANGELOG.md below it). "
+                        + "The release skill's bump-version.sh moves them on a release and leaves them on a "
+                        + "-SNAPSHOT bump, so a hit here is a coordinate it did not match:\n  "
                         + String.join("\n  ", stale));
+    }
+
+    /** A released heading in the changelog, {@code ## [1.16.0] - 2026-12-16}, unless marked {@code [YANKED]}. */
+    private static final Pattern RELEASE_HEADING =
+            Pattern.compile("^## \\[(\\d+)\\.(\\d+)\\.(\\d+)\\]\\s+-\\s+\\d(?![^\\n]*\\[YANKED\\])", Pattern.MULTILINE);
+
+    /** {@return the newest released version in docs/CHANGELOG.md below {@code snapshot}'s base version} */
+    private static String lastReleaseBelow(String snapshot) {
+        String[] base = snapshot.substring(0, snapshot.indexOf('-')).split("\\.");
+        long limit = key(Integer.parseInt(base[0]), Integer.parseInt(base[1]), Integer.parseInt(base[2]));
+        Matcher heading = RELEASE_HEADING.matcher(read(repoRoot().resolve("docs/CHANGELOG.md")));
+        long best = -1;
+        String found = null;
+        while (heading.find()) {
+            long k = key(Integer.parseInt(heading.group(1)), Integer.parseInt(heading.group(2)),
+                    Integer.parseInt(heading.group(3)));
+            if (k < limit && k > best) {
+                best = k;
+                found = heading.group(1) + "." + heading.group(2) + "." + heading.group(3);
+            }
+        }
+        assertTrue(found != null, "docs/CHANGELOG.md has no release below " + snapshot);
+        return found;
+    }
+
+    private static long key(int major, int minor, int patch) {
+        return major * 1_000_000L + minor * 1_000L + patch;
     }
 
     @Test

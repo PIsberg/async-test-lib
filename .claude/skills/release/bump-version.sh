@@ -93,13 +93,15 @@ ALLOWLIST=(
 # Main carries the next -SNAPSHOT between releases (#2130), so a local install never writes a jar
 # under a coordinate Central already serves. The files a user copies from keep naming the last
 # release meanwhile: a -SNAPSHOT target leaves them alone, and a release made from a -SNAPSHOT
-# moves them from the last release tag rather than from the reactor version.
+# moves them from the release README's install snippet names rather than from the reactor version.
 USER_FACING=(README.md docs/USAGE.md docs/QUICK_REFERENCE.md docs/DISTRIBUTION.md .claude/SKILL.md)
 LAST_RELEASE=""
 if [[ "$CURRENT" == *-SNAPSHOT && "$NEW" != *-SNAPSHOT ]]; then
-  LAST_RELEASE="$(git tag --list 'v[0-9]*' --sort=-v:refname | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | head -1 | sed 's/^v//')"
+  # What README's install snippet names, not the newest local tag: a clone missing the latest tag
+  # would otherwise look for an older version, find none, and leave every snippet behind.
+  LAST_RELEASE="$(sed -n 's|.*se\.deversity\.async-test-lib:async-test-lib:\([0-9][0-9.]*\).*|\1|p' README.md | head -1 || true)"
   if [[ -z "$LAST_RELEASE" ]]; then
-    echo "error: no vX.Y.Z tag found, so the user-facing pins have no release to move from (git fetch --tags?)" >&2
+    echo "error: README.md names no se.deversity.async-test-lib:async-test-lib:X.Y.Z coordinate, so the user-facing pins have no release to move from" >&2
     exit 1
   fi
 fi
@@ -224,8 +226,15 @@ fi
 
 # Surface anything else still referencing the old version, so a human can judge it.
 echo
-echo "Other tracked files still mentioning $CURRENT (review manually — NOT auto-bumped):"
-others="$(git grep -l -F "$CURRENT" -- . \
+# A -SNAPSHOT bump leaves the last release in place on purpose, so only $CURRENT is worth a look;
+# a release from a -SNAPSHOT moved the user-facing files from $LAST_RELEASE, so that is the one
+# a snippet outside the allowlist would still name.
+REPORTED="$CURRENT"
+if [[ -n "$LAST_RELEASE" ]]; then
+  REPORTED="$LAST_RELEASE"
+fi
+echo "Other tracked files still mentioning $REPORTED (review manually — NOT auto-bumped):"
+others="$(git grep -l -F "$REPORTED" -- . \
   ':(exclude)docs/CHANGELOG.md' \
   ':(exclude)docs/CHANGELOG-ARCHIVE.md' \
   "${ALLOWLIST[@]/#/:(exclude)}" 2>/dev/null || true)"

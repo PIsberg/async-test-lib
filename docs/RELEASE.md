@@ -109,8 +109,8 @@ measurement — run it before calling a release safe to upgrade to.
 ## Where the version lives
 
 `pom.xml` is **canonical**. The Gradle build reads the version out of it at configuration
-time, so `gradle.properties` is not in this list and does not need bumping. These must all move
-together:
+time, so `gradle.properties` is not in this list and does not need bumping. These move together on a release; on a bump to the next `-SNAPSHOT` the five user-facing rows
+(`README.md` to `.claude/SKILL.md`) stay on the release, as the paragraph after the table says:
 
 | File | What |
 | --- | --- |
@@ -132,7 +132,10 @@ build installed a 1.15.2 jar whose sha1 differed from Central's. A `-SNAPSHOT` i
 So a bump to a `-SNAPSHOT` moves every pin in the table except the five user-facing files
 (`README.md`, `docs/USAGE.md`, `docs/QUICK_REFERENCE.md`, `docs/DISTRIBUTION.md`,
 `.claude/SKILL.md`), which keep naming the last release users can resolve. The release bump from a
-`-SNAPSHOT` then moves those five from the last `vX.Y.Z` tag, and the rest from the `-SNAPSHOT`.
+`-SNAPSHOT` then moves those five from the release README's install snippet names, and the rest
+from the `-SNAPSHOT`. Main sits on the next minor (`1.17.0-SNAPSHOT` after 1.16.0); a patch of the
+last release (`1.16.1`) is cut from it the same way, and step 8 then returns main to
+`1.17.0-SNAPSHOT`.
 `publish.yml` refuses a tag whose version is not the poms' version, and a `-SNAPSHOT` pom, before
 it signs or deploys anything. The builds outside the reactor resolve the `-SNAPSHOT` from
 `~/.m2` only, so run `mvn install` before building one locally, as CI does.
@@ -339,7 +342,7 @@ that matter.
 Once Central serves the release, move main to the next `-SNAPSHOT` on a branch and open a PR:
 
 ```bash
-bash .claude/skills/release/bump-version.sh 1.17.1-SNAPSHOT
+bash .claude/skills/release/bump-version.sh 1.18.0-SNAPSHOT   # the next minor, after releasing 1.17.0
 ```
 
 and re-pin the japicmp `<oldVersion>` to the version just released, which is now the newest

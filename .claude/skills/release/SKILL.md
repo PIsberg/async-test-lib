@@ -40,13 +40,16 @@ of `X.Y.0-RCn`):
 
 | Option | Result | When |
 | --- | --- | --- |
-| Release the SNAPSHOT | `X.Y.Z` | current version is `X.Y.Z-SNAPSHOT`, the usual case on main (#2130) |
+| Release the SNAPSHOT | `X.Y.0` | current version is `X.Y.0-SNAPSHOT`, the usual case on main (#2130): new detectors and features since the last release |
+| Patch the last release | `X.(Y-1).(Z+1)` | current version is `X.Y.0-SNAPSHOT` and only fixes landed since the last release `X.(Y-1).Z` |
 | Promote RC to final | `X.Y.0` | current version is an RC and it's ready |
 | Next RC | `X.Y.0-RC(n+1)` | more changes needed before final |
 | Minor | `X.(Y+1).0` | new detectors / backward-compatible features |
 | Major | `(X+1).0.0` | breaking change to public API |
 
-Patch (`X.Y.(Z+1)`) applies when the current version is already final. Skip options that don't
+Main sits on the next minor's `-SNAPSHOT` between releases (step 8), so "Minor" and "Major" are
+relative to the last release, not to the SNAPSHOT: from `1.17.0-SNAPSHOT`, a minor is `1.17.0`, not
+`1.18.0`. Patch (`X.Y.(Z+1)`) of a version that is already final applies as before. Skip options that don't
 make sense for the current version rather than offering nonsense.
 
 Sanity-check the answer: the tag `v<version>` must not already exist, and the version must
@@ -58,10 +61,12 @@ sort above the latest tag.
 bash .claude/skills/release/bump-version.sh <new-version>
 ```
 
-The script rewrites the exact current version string where it is a pin, in an allowlist:
-`pom.xml` and the three module poms, `versions/pom.xml`, the fixtures' and the corpus's own
-`<version>` and the language modules' `<parent><version>`, `README.md`, `docs/USAGE.md`,
-`docs/QUICK_REFERENCE.md`, `docs/DISTRIBUTION.md`, `.claude/SKILL.md`.
+The script rewrites the version where it is a pin, in an allowlist: `pom.xml` and the three module
+poms, `versions/pom.xml`, the fixtures' and the corpus's own `<version>` and the language modules'
+`<parent><version>` move from the current version; `README.md`, `docs/USAGE.md`,
+`docs/QUICK_REFERENCE.md`, `docs/DISTRIBUTION.md` and `.claude/SKILL.md` move from the release
+README's install snippet names when the current version is a `-SNAPSHOT`, and stay where they are
+on a bump to a `-SNAPSHOT` (#2130).
 
 `versions/pom.xml`'s `<async-test.version>` is the one pin every build outside the reactor
 resolves: the 151 examples, both consumer fixtures and the corpus inherit it, and their Gradle
@@ -209,7 +214,7 @@ Once the publish is green and Central serves the release, move main to the next 
 branch and open a PR (#2130):
 
 ```bash
-bash .claude/skills/release/bump-version.sh <X.Y.(Z+1)>-SNAPSHOT
+bash .claude/skills/release/bump-version.sh <X.(Y+1).0>-SNAPSHOT   # 1.17.0-SNAPSHOT after 1.16.0 or 1.16.1
 ```
 
 Then re-pin the japicmp `<oldVersion>` in `async-test-lib/pom.xml` to the version just
@@ -225,7 +230,7 @@ conclusion from local 1.6.0 to 1.7.3 jars. A `-SNAPSHOT` coordinate is never on 
 
 A `-SNAPSHOT` target leaves `README.md`, `docs/USAGE.md`, `docs/QUICK_REFERENCE.md`,
 `docs/DISTRIBUTION.md` and `.claude/SKILL.md` on the last release, since users copy from them;
-the release bump in step 3 moves them from the last `vX.Y.Z` tag. `publish.yml` refuses a tag
+the release bump in step 3 moves them from the release README's install snippet names. `publish.yml` refuses a tag
 whose version is not the poms' version, and a `-SNAPSHOT` pom, before it signs or deploys anything.
 
 ## If the publish fails

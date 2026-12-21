@@ -26,6 +26,14 @@ set -euo pipefail
 VERSION="${1:?usage: build-javadoc-site.sh <version> <output-dir>}"
 OUT="${2:?usage: build-javadoc-site.sh <version> <output-dir>}"
 
+# Main builds the next -SNAPSHOT between releases (#2130). sort -V ranks 1.17.0-SNAPSHOT above
+# 1.16.0, so a site built from main would publish unreleased javadoc as api/latest; a run from a
+# tag on a SNAPSHOT commit, which publish.yml refuses, would do the same.
+if [[ "$VERSION" == *-SNAPSHOT ]]; then
+  echo "error: $VERSION is a -SNAPSHOT; the javadoc site publishes released versions only. Run it from a release tag." >&2
+  exit 1
+fi
+
 GROUP_PATH="se/deversity/async-test-lib"
 CENTRAL="https://repo1.maven.org/maven2/${GROUP_PATH}"
 MODULES=(async-test-lib async-test-agent async-test-analysis)
