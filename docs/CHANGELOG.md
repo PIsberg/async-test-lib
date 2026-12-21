@@ -44,9 +44,11 @@ Releases 1.13.2 and older are in [CHANGELOG-ARCHIVE.md](CHANGELOG-ARCHIVE.md).
   so its findings stay `AtomicityValidator`'s `PROMPT` grade. Once another run overlaps, even
   briefly, nothing more is attributed, and the thread running the run (its per-invocation hooks) is
   never counted. What is attributed: field accesses and the queue and `StampedLock` marks, and (#2253)
-  everything the agent's collection, shared-instance and executor hooks see on such a thread, a
-  check-then-act on a `ConcurrentHashMap` among them, with the threads and pool tasks it starts or
-  submits.
+  every detector the agent's hooks reach on such a thread (collections, shared instances,
+  executors, locks, latches, coroutines), a check-then-act on a `ConcurrentHashMap` among them, with
+  the threads and pool tasks it starts or submits. Never attributed: such a thread's death, which a
+  run fails on only for a thread it started, and the test-author `AsyncTestContext` accessors, which
+  still refuse outside a run.
 
 - **`CONCURRENT_CLOSE_RACE` hears a `Formatter` closed under its writer** (#2206). With `collections=true`
   both `format` overloads, `flush`, `out`, `locale` and `toString` are bracketed and `close()` recorded as

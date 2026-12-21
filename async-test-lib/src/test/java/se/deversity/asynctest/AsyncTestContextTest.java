@@ -276,6 +276,11 @@ class AsyncTestContextTest {
         ctx.attributeUnownedThreads(alone::get, Thread.currentThread().threadId());
         try {
             assertSame(ctx, seenFromAStranger(), "opted in and alone: the stranger is the run's");
+            boolean[] worker = {true};
+            Thread stranger = new Thread(() -> worker[0] = AsyncTestContext.isWorkerOf(ctx));
+            stranger.start();
+            stranger.join();
+            assertFalse(worker[0], "taken on, never a worker: its pool tasks are not the interrupt injection's (#2077)");
             assertNull(AsyncTestContext.agentContext(), "the runner's own thread is never a stranger");
             alone.set(false);
             assertNull(seenFromAStranger(), "another run overlapped: nothing more is attributed");
@@ -299,5 +304,46 @@ class AsyncTestContextTest {
             later.attributeUnownedThreads(null, -1);
         }
         assertNull(seenFromAStranger());
+    }
+
+    @Test
+    void aStrangersDeathIsNeverTheRunsEvenWhileItTakesStrangers() throws InterruptedException {
+        AsyncTestContext ctx = new AsyncTestContext(AsyncTestConfig.builder().build());
+        ctx.attributeUnownedThreads(() -> true, Thread.currentThread().threadId());
+        BodyThreadFailures.install();
+        try {
+            Thread stranger = new Thread(() -> {
+                throw new AssertionError("an assertion of some other test's thread");
+            }, "stranger");
+            stranger.start();
+            stranger.join();
+        } finally {
+            BodyThreadFailures.uninstall();
+            ctx.attributeUnownedThreads(null, Thread.currentThread().threadId());
+        }
+        assertEquals(List.of(), ctx.takeBodyThreadAssertions(),
+                "the run never started that thread, so its death must not fail the run (BodyThreadFailures)");
+    }
+
+    @Test
+    void theTestAuthorApiStillRefusesAStrangerWhileTheRunTakesStrangers() throws InterruptedException {
+        AsyncTestContext ctx = new AsyncTestContext(AsyncTestConfig.builder().detectAll(true).build());
+        ctx.attributeUnownedThreads(() -> true, Thread.currentThread().threadId());
+        Throwable[] thrown = new Throwable[1];
+        try {
+            Thread stranger = new Thread(() -> {
+                try {
+                    AsyncTestContext.atomicityValidator();
+                } catch (Throwable t) { // NOPMD AvoidCatchingThrowable - what the accessor threw is the result
+                    thrown[0] = t;
+                }
+            });
+            stranger.start();
+            stranger.join();
+        } finally {
+            ctx.attributeUnownedThreads(null, Thread.currentThread().threadId());
+        }
+        assertInstanceOf(IllegalStateException.class, thrown[0], "an accessor outside any run must refuse");
+        assertTrue(thrown[0].getMessage().contains("is not active"), thrown[0].getMessage());
     }
 }

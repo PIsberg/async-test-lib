@@ -940,8 +940,13 @@ public final class AsyncTestContext {
      * {@return the run the calling thread works for, as the agent's hooks see it, or {@code null}}
      *
      * <p>A worker's installed context first; else the run that lent the thread a handed task it
-     * is running; else the run whose thread started this one through a woven {@code Thread.start}.
-     * A run whose analysis has started lends nothing. Reads only; installs nothing.
+     * is running; else the run whose thread started this one through a woven {@code Thread.start};
+     * else, opted in with {@code -Dasynctest.attributeUnownedThreads=true}, the run that takes threads
+     * no run owns while it is alone, for any thread but its runner's (#2253). A run whose analysis has
+     * started lends nothing. Reads only; installs nothing. That last source makes every
+     * {@code current*Detector()} helper answer on such a thread, so a detector that judges what never
+     * happened during the run reads it as the run's too; that is the trade the option documents.
+     * What decides a failure or the test-author API uses {@link #ownedContext()} instead.
      *
      * <p>Three kinds of accessor use it: the shared-instance ones, whose detectors judge overlap;
      * the ones whose detector judges a single event on the thread it happens on (an explicit
@@ -954,6 +959,21 @@ public final class AsyncTestContext {
      * daemon thread waiting on a latch counted down after the run reported as latch misuse.
      */
     static @Nullable AsyncTestContext agentContext() {
+        return lookup(true);
+    }
+
+    /**
+     * {@return the run the calling thread works for by ownership alone, or {@code null}}: a worker's,
+     * a lent task's or a started thread's run, as {@link #agentContext()} resolves it, but never the run
+     * that takes threads no run owns (#2253). What decides a failure or a call of the test-author API
+     * uses this: a death of a thread the run never started must not fail it (BodyThreadFailures), and
+     * a detector accessor called outside any run must still refuse.
+     */
+    static @Nullable AsyncTestContext ownedContext() {
+        return lookup(false);
+    }
+
+    private static @Nullable AsyncTestContext lookup(boolean strangers) {
         AsyncTestContext context = CURRENT.get();
         if (context != null) {
             return context;
@@ -969,7 +989,7 @@ public final class AsyncTestContext {
                 return context.analysed ? null : context;
             }
         }
-        UnownedRun unowned = UNOWNED_RUN;
+        UnownedRun unowned = strangers ? UNOWNED_RUN : null;
         if (unowned == null || Thread.currentThread().threadId() == unowned.runnerThreadId
                 || unowned.context.analysed || !unowned.alone.getAsBoolean()) {
             return null;
@@ -1001,15 +1021,21 @@ public final class AsyncTestContext {
     @API(status = Status.INTERNAL, since = "1.17.0")
     public void attributeUnownedThreads(java.util.function.@Nullable BooleanSupplier alone, long runnerThreadId) {
         requireRunnerThread("attributeUnownedThreads");
-        if (alone != null) {
-            UNOWNED_RUN = new UnownedRun(this, alone, runnerThreadId);
-        } else {
-            UnownedRun unowned = UNOWNED_RUN;
-            if (unowned != null && unowned.context == this) { // NOPMD CompareObjectsWithEquals - this very run
-                UNOWNED_RUN = null;
-            }
-        }
+        attributeUnowned(this, alone, runnerThreadId);
         SelfGuard.Scope.attributeUnowned(sharingScope, alone, runnerThreadId);
+    }
+
+    /** Sets or clears the one run that takes threads no run owns; clears only {@code run}'s own registration. */
+    private static void attributeUnowned(AsyncTestContext run, java.util.function.@Nullable BooleanSupplier alone,
+                                         long runnerThreadId) {
+        if (alone != null) {
+            UNOWNED_RUN = new UnownedRun(run, alone, runnerThreadId);
+            return;
+        }
+        UnownedRun unowned = UNOWNED_RUN;
+        if (unowned != null && unowned.context == run) { // NOPMD CompareObjectsWithEquals - this very run
+            UNOWNED_RUN = null;
+        }
     }
 
     /**
@@ -1536,6 +1562,11 @@ public final class AsyncTestContext {
             @Nullable Function<Thread, @Nullable Consumer<@Nullable Throwable>> tasks) {
         requireRunnerThread("interruptingTasks");
         this.taskInterrupts = tasks;
+    }
+
+    /** {@return whether the calling thread is one of {@code run}'s workers, its context installed} */
+    static boolean isWorkerOf(AsyncTestContext run) {
+        return CURRENT.get() == run; // NOPMD CompareObjectsWithEquals - this very run
     }
 
     /**
@@ -4808,12 +4839,13 @@ public final class AsyncTestContext {
 
     /**
      * {@return the run the calling thread works for, or {@code null}} A worker's installed context
-     * first; else, as {@link #agentContext()} resolves it, a run that lent the thread a task or
+     * first; else, as {@link #ownedContext()} resolves it, a run that lent the thread a task or
      * started it through a woven {@code Thread.start}; else the open run the thread was constructed
-     * under, which needs no agent (#1388). A thread whose run is over gets {@code null}.
+     * under, which needs no agent (#1388). A thread whose run is over gets {@code null}, and so does
+     * a thread no run owns, even with {@code -Dasynctest.attributeUnownedThreads=true} (#2253).
      */
     private static @Nullable AsyncTestContext runOfCallingThread() {
-        AsyncTestContext context = agentContext();
+        AsyncTestContext context = ownedContext();
         return context != null ? context : BodyThreadFailures.openRunOfCallingThread();
     }
 

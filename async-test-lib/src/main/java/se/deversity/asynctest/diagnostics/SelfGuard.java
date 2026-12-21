@@ -436,7 +436,8 @@ public final class SelfGuard {
         /**
          * {@return the calling thread's scope, or {@code null} outside a run}: a worker's bound
          * scope, else one lent for a handed task, else that of the run whose thread started this
-         * one (#834)
+         * one (#834), else, opted in, that of the run that takes threads no run owns while it is
+         * alone (#2253)
          */
         static @Nullable Scope current() {
             Scope scope = BOUND.get();

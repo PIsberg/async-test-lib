@@ -178,7 +178,10 @@ final class AgentHandOffHooks {
             this.submitted = HappensBefore.handOff();
             this.token = TOKENS.incrementAndGet();
             this.submittedIn = AsyncTestContext.agentContext();
-            this.submittedBy = submittedIn == null ? null : Thread.currentThread();
+            // Only a worker's own submission can be one the interrupt injection follows (#2077): a
+            // thread the run merely took on (#2253) must not switch its rounds to tasks.
+            this.submittedBy = submittedIn == null || !AsyncTestContext.isWorkerOf(submittedIn)
+                    ? null : Thread.currentThread();
             this.adoption = ControlledSchedule.submitting();
             this.perturbed = Perturbation.submitting();
             TelemetryRegistry.taskSubmitted(token);
