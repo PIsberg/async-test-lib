@@ -1,0 +1,74 @@
+name: Experiment 2127 Treiber row
+
+# Scratch experiment for #2127, not for main: the corpus idiom lane's correct Treiber stack row at
+# 1000 rounds on CI's JDK 21 runners, on current main and on 1.15.2 (before #1331 and #2228), five
+# legs each. Runs only on a push to this experiment branch.
+
+on:
+  push:
+    branches: [ experiment/2127-treiber-ci ]
+
+permissions:
+  contents: read
+
+jobs:
+  treiber:
+    name: Treiber x1000 (${{ matrix.build }}, leg ${{ matrix.leg }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        build: [ main, v1152 ]
+        leg: [ 1, 2, 3, 4, 5 ]
+    steps:
+      - name: Harden the runner (Block unexpected outbound calls)
+        uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
+        with:
+          egress-policy: block
+          allowed-endpoints: >
+            agent.api.stepsecurity.io:443
+            api.github.com:443
+            github.com:443
+            objects.githubusercontent.com:443
+            release-assets.githubusercontent.com:443
+            repo.maven.apache.org:443
+            repo1.maven.org:443
+            results-receiver.actions.githubusercontent.com:443
+
+      - name: Checkout code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ matrix.build == 'main' && '37ea8f0626064c1793534dcbdcb80703fa33dbe9' || '9241b347c' }}
+          fetch-depth: 0
+
+      - name: Set up Java
+        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          java-version: '21'
+          distribution: 'temurin'
+          cache: maven
+
+      - name: Raise the Treiber row to 1000 rounds
+        run: |
+          set -euo pipefail
+          f=corpus-eval/src/test/java/com/example/corpus/CorpusIdiomLaneTest.java
+          perl -0pi -e 's/invocations = INVOCATIONS, timeoutMs = 20_000(, detectAll = true\)\s*\n(\s*)void idiom_treiberStack_pushesAFreshNodePerValue)/invocations = 1000, timeoutMs = 900_000$1/' "$f"
+          grep -n -B1 "void idiom_treiberStack_pushesAFreshNodePerValue" "$f"
+          grep -q "invocations = 1000" "$f"
+
+      - name: Install library
+        run: mvn -B -q -DskipTests -Djacoco.skip=true clean install
+
+      - name: Run the corpus and read the Treiber verdict
+        run: |
+          set -uo pipefail
+          mvn -B -f corpus-eval/pom.xml test -Dmaven.test.failure.ignore=true > corpus.log 2>&1
+          echo "mvn exit $?"
+          if grep -q "idiom_treiberStack_pushesAFreshNodePerValue, the correct idiom" corpus.log; then
+            echo "TREIBER_FIRED"
+            grep -n -A8 "idiom_treiberStack_pushesAFreshNodePerValue, the correct idiom" corpus.log | head -40
+          else
+            echo "TREIBER_SILENT"
+          fi
+          grep -E "Tests run:.*CorpusIdiomLaneTest|BUILD" corpus.log | tail -5
