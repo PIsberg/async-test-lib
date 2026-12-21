@@ -10,6 +10,13 @@ Releases 1.13.2 and older are in [CHANGELOG-ARCHIVE.md](CHANGELOG-ARCHIVE.md).
 
 ### Added
 
+- **Findings decided at the end of a run name the call behind them** (#1828). `LOCK_LEAKS`,
+  `FUTURE_IGNORED`, `COMPLETABLE_FUTURE_EXCEPTIONS` and `THREAD_LOCAL_LEAKS` said that a lock was
+  still held, a dropped future had failed or a value was left behind, and not where. The agent now
+  weaves the place in as a constant, so with it attached the report has a line such as
+  `accessed at: held since Orders.place(Orders.java:42)` and the `Violation` carries the site.
+  No stack is read. A call made through a method reference (`lock::lock`) still has no place.
+
 - **`CONCURRENT_MAP_CHECK_THEN_ACT` reports a conditional removal that succeeds more often than
   there were entries** (#2033). Apache Geode 2.0.4's `Region.remove(key, value)` answered `true` to
   every thread racing on one present entry (6,370 for 1,000 removals), and no configuration reported

@@ -13,6 +13,7 @@ import java.util.concurrent.ConcurrentLinkedQueue;
 import java.util.concurrent.Future;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.LongAdder;
+import org.jspecify.annotations.Nullable;
 
 /**
  * Detects {@link java.util.concurrent.Future} instances returned from
@@ -56,7 +57,7 @@ public class FutureIgnoredDetector extends AbstractInstanceDetector<FutureIgnore
         final String taskName;
         final String submitterThreadName;
         volatile boolean inspected = false;
-        volatile java.lang.ref.@org.jspecify.annotations.Nullable WeakReference<Object> futureRef;
+        volatile java.lang.ref.@Nullable WeakReference<Object> futureRef;
 
         boolean isObserved() {
             if (inspected) {
@@ -107,7 +108,7 @@ public class FutureIgnoredDetector extends AbstractInstanceDetector<FutureIgnore
     static final int MAX_DISCARDED = 4_096;
 
     /** A future whose caller dropped it, and the thread that did. */
-    private record Discarded(Future<?> future, String threadLabel, String call) { }
+    private record Discarded(Future<?> future, String threadLabel, String call, @Nullable String callSite) { }
 
     private final Queue<Discarded> discarded = new ConcurrentLinkedQueue<>();
     private final AtomicInteger discardedCount = new AtomicInteger();
@@ -127,16 +128,29 @@ public class FutureIgnoredDetector extends AbstractInstanceDetector<FutureIgnore
      * @since 1.13.2
      */
     public void recordDiscarded(Future<?> future, Thread thread, String call) {
+        recordDiscarded(future, thread, call, null);
+    }
+
+    /**
+     * Internal: {@link #recordDiscarded(Future, Thread, String)} with the place of the woven call (#1828).
+     *
+     * @param future   the discarded future (null-safe)
+     * @param thread   the thread that discarded it (null-safe)
+     * @param call     the call that returned it, for the report
+     * @param callSite where the call is, as the agent wove it, or {@code null}
+     * @since 1.17.0
+     */
+    public void recordDiscarded(Future<?> future, Thread thread, String call, @Nullable String callSite) {
         if (future == null || thread == null) return;
         if (discardedCount.incrementAndGet() > MAX_DISCARDED) {
             discardedDropped.increment();
             return;
         }
-        discarded.add(new Discarded(future, ReportSections.threadLabel(thread), call));
+        discarded.add(new Discarded(future, ReportSections.threadLabel(thread), call, callSite));
     }
 
     /** A periodic task's future, the call that scheduled it, and the thread that did. */
-    private record Periodic(Future<?> future, String threadLabel, String call) { }
+    private record Periodic(Future<?> future, String threadLabel, String call, @Nullable String callSite) { }
 
     private final Queue<Periodic> periodic = new ConcurrentLinkedQueue<>();
     private final AtomicInteger periodicCount = new AtomicInteger();
@@ -158,12 +172,25 @@ public class FutureIgnoredDetector extends AbstractInstanceDetector<FutureIgnore
      * @since 1.14.3
      */
     public void recordPeriodic(Future<?> future, Thread thread, String call) {
+        recordPeriodic(future, thread, call, null);
+    }
+
+    /**
+     * Internal: {@link #recordPeriodic(Future, Thread, String)} with the place of the woven call (#1828).
+     *
+     * @param future   the periodic task's future (null-safe)
+     * @param thread   the thread that scheduled it (null-safe)
+     * @param call     the call that scheduled it, for the report
+     * @param callSite where the call is, as the agent wove it, or {@code null}
+     * @since 1.17.0
+     */
+    public void recordPeriodic(Future<?> future, Thread thread, String call, @Nullable String callSite) {
         if (future == null || thread == null) return;
         if (periodicCount.incrementAndGet() > MAX_DISCARDED) {
             periodicDropped.increment();
             return;
         }
-        periodic.add(new Periodic(future, ReportSections.threadLabel(thread), call));
+        periodic.add(new Periodic(future, ReportSections.threadLabel(thread), call, callSite));
     }
 
     /**
@@ -179,7 +206,7 @@ public class FutureIgnoredDetector extends AbstractInstanceDetector<FutureIgnore
     }
 
     /** {@return the failure {@code future} completed with, or {@code null} if it has not failed} */
-    private static @org.jspecify.annotations.Nullable Throwable failureOf(Future<?> future) {
+    private static @Nullable Throwable failureOf(Future<?> future) {
         try {
             return future.isDone() && future.state() == Future.State.FAILED
                     ? future.exceptionNow() : null;
@@ -225,9 +252,11 @@ public class FutureIgnoredDetector extends AbstractInstanceDetector<FutureIgnore
                     "Future returned by %s was discarded by thread '%s' and its task failed with "
                             + "%s: %s — nothing can ever observe that exception",
                     d.call(), d.threadLabel(), failure.getClass().getName(), failure.getMessage());
+            List<SiteCapture.Site> calledAt = CallSites.of(d.callSite());
             r.violations.add(finding);
+            r.calledAt.putIfAbsent(finding, calledAt);
             r.structuredViolations.add(new Violation("FutureIgnored", IssueSeverity.HIGH,
-                    finding, List.of(), Map.of(
+                    finding, calledAt, Map.of(
                             "call", d.call(),
                             "exception", failure.getClass().getName()),
                     Instant.now()));
@@ -242,9 +271,11 @@ public class FutureIgnoredDetector extends AbstractInstanceDetector<FutureIgnore
                             + "cancelled every later run, and the exception sits in a "
                             + "ScheduledFuture nothing read",
                     p.call(), p.threadLabel(), failure.getClass().getName(), failure.getMessage());
+            List<SiteCapture.Site> calledAt = CallSites.of(p.callSite());
             r.violations.add(finding);
+            r.calledAt.putIfAbsent(finding, calledAt);
             r.structuredViolations.add(new Violation("FutureIgnored", IssueSeverity.HIGH,
-                    finding, List.of(), Map.of(
+                    finding, calledAt, Map.of(
                             "call", p.call(),
                             "exception", failure.getClass().getName()),
                     Instant.now()));
@@ -256,6 +287,8 @@ public class FutureIgnoredDetector extends AbstractInstanceDetector<FutureIgnore
     /** Report produced by {@link #analyze()}. */
     public static class FutureIgnoredReport {
         final List<String> violations = new ArrayList<>();
+        /** Where the call that returned a finding's future is, when the agent said (#1828). */
+        final Map<String, List<SiteCapture.Site>> calledAt = new java.util.HashMap<>();
         /** The findings as Violations, at the severity the text resolved to (#801). */
         public final List<Violation> structuredViolations = new ArrayList<>();
         /** Discarded futures past {@link #MAX_DISCARDED} that were counted and not judged. */
@@ -269,7 +302,9 @@ public class FutureIgnoredDetector extends AbstractInstanceDetector<FutureIgnore
         @Override
         public String toString() {
             StringBuilder sb = new StringBuilder("IGNORED FUTURE DETECTED:\n");
-            for (String v : violations) sb.append("  - ").append(v).append("\n");
+            for (String v : violations) {
+                CallSites.print(sb, "  ", v, "submitted", calledAt.get(v));
+            }
             if (discardedNotTracked > 0) {
                 sb.append("  Note: ").append(discardedNotTracked).append(" discarded future(s) past the first ")
                   .append(MAX_DISCARDED).append(" were counted and not judged.\n");

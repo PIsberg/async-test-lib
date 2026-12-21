@@ -11,6 +11,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
+import org.jspecify.annotations.Nullable;
 
 /**
  * Monitors ThreadLocal lifecycle usage to detect leaks and poor cleanup.
@@ -140,6 +141,10 @@ public class ThreadLocalMonitor implements RoundScoped {
         volatile boolean perTask;
         /** Reads in one task of a value another task on that thread set, as report lines. */
         final Set<String> staleReads = ConcurrentHashMap.newKeySet();
+        /** Thread id to where the thread-local was last set there, when the agent said (#1828). */
+        final Map<Long, String> setAt = new ConcurrentHashMap<>();
+        /** Where the values the stale reads saw were set. */
+        final Set<String> staleSetAt = ConcurrentHashMap.newKeySet();
 
         TaskUse(String label) {
             this.label = label;
@@ -164,9 +169,28 @@ public class ThreadLocalMonitor implements RoundScoped {
      * @since 1.13.2
      */
     public void agentTaskSet(ThreadLocal<?> threadLocal, long task) {
+        agentTaskSet(threadLocal, task, null);
+    }
+
+    /**
+     * Internal: {@link #agentTaskSet(ThreadLocal, long)} with the place of the woven call, which a
+     * stale read of the value then names (#1828).
+     *
+     * @param threadLocal the thread-local set
+     * @param task        the id of the task running on the calling thread
+     * @param callSite    where the call is, as the agent wove it, or {@code null}
+     * @since 1.17.0
+     */
+    public void agentTaskSet(ThreadLocal<?> threadLocal, long task, @Nullable String callSite) {
         if (!enabled || threadLocal == null) return;
         TaskUse use = taskUseOf(threadLocal);
-        Long previous = use.lastSetter.put(Thread.currentThread().threadId(), task);
+        long thread = Thread.currentThread().threadId();
+        if (callSite == null) {
+            use.setAt.remove(thread);
+        } else {
+            use.setAt.put(thread, callSite);
+        }
+        Long previous = use.lastSetter.put(thread, task);
         if (previous != null && previous != task) {
             use.perTask = true;
         }
@@ -192,6 +216,10 @@ public class ThreadLocalMonitor implements RoundScoped {
         Long setter = use.lastSetter.get(thread.threadId());
         if (setter != null && setter != task) {
             use.staleReads.add(thread.getName().isEmpty() ? "#" + thread.threadId() : thread.getName());
+            String setAt = use.setAt.get(thread.threadId());
+            if (setAt != null) {
+                use.staleSetAt.add(setAt);
+            }
         }
     }
 
@@ -283,11 +311,13 @@ public class ThreadLocalMonitor implements RoundScoped {
         }
         for (TaskUse use : uses) {
             if (use.perTask && !use.staleReads.isEmpty()) {
-                report.staleReads.add(String.format(
+                String stale = String.format(
                     "%s: read in a pooled task on %s holding the value an earlier task on that "
                     + "thread set and never removed; tasks set it per request, so the reader "
                     + "acted on another request's state",
-                    use.label, String.join(", ", new java.util.TreeSet<>(use.staleReads))));
+                    use.label, String.join(", ", new java.util.TreeSet<>(use.staleReads)));
+                report.staleReads.add(stale);
+                report.setAt.put(stale, CallSites.of(use.staleSetAt));
             }
         }
 
@@ -319,8 +349,8 @@ public class ThreadLocalMonitor implements RoundScoped {
                         finding, List.of(), Map.of(), Instant.now()));
             }
             for (String finding : report.staleReads) {
-                report.structuredViolations.add(new Violation("ThreadLocalMonitor", severity,
-                        finding, List.of(), Map.of(), Instant.now()));
+                report.structuredViolations.add(new Violation("ThreadLocalMonitor", severity, finding,
+                        report.setAt.getOrDefault(finding, List.of()), Map.of(), Instant.now()));
             }
         }
         return DetectorFailurePolicy.checkedReport(this, report);
@@ -366,6 +396,8 @@ public class ThreadLocalMonitor implements RoundScoped {
         public final Set<String> threadLocalAccumulation = new HashSet<>();
         /** Per-task thread-locals a pooled task read while they held another task's value (#995). */
         public final Set<String> staleReads = new HashSet<>();
+        /** Where the value a stale read saw was set, when the agent said (#1828). */
+        final Map<String, List<SiteCapture.Site>> setAt = new java.util.HashMap<>();
 
         /**
          * {@return whether there are issues}
@@ -387,7 +419,7 @@ public class ThreadLocalMonitor implements RoundScoped {
             if (!staleReads.isEmpty()) {
                 sb.append("\nRead by the next task on a pooled thread:\n");
                 for (String read : staleReads) {
-                    sb.append("  - ").append(read).append('\n');
+                    CallSites.print(sb, "  ", read, "set", setAt.get(read));
                 }
             }
             if (!likelyLeaks.isEmpty()) {

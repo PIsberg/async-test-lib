@@ -325,4 +325,20 @@ public class CompletableFutureExceptionDetectorTest {
         CompletableFutureExceptionDetector d = new CompletableFutureExceptionDetector();
         AbstractInstanceDetectorTest.assertNotRetained(CompletableFuture<Void>::new, f -> d.recordFutureCreated(f, null));
     }
+
+    @Test
+    void aDiscardedFailureNamesTheCallThatReturnedIt() {
+        CompletableFutureExceptionDetector detector = new CompletableFutureExceptionDetector();
+        CompletableFuture<Void> failed = CompletableFuture.failedFuture(new IllegalStateException("lost"));
+        detector.recordDiscarded(failed, Thread.currentThread(), "the call",
+                "com.example.Orders#place(Orders.java:42)");
+        CompletableFuture<Void> unplaced = CompletableFuture.failedFuture(new IllegalArgumentException("too"));
+        detector.recordDiscarded(unplaced, Thread.currentThread(), "the call");
+
+        var report = detector.analyze();
+        String text = report.toString();
+        assertTrue(text.contains("accessed at: submitted Orders.place(Orders.java:42)"), text);
+        assertEquals(1, text.split("accessed at", -1).length - 1, "the other call gave no place: " + text);
+        assertEquals(1, report.structuredViolations.stream().filter(v -> !v.sites().isEmpty()).count(), text);
+    }
 }
