@@ -1156,17 +1156,70 @@ class MissedSignalDrainTest {
             // drain running and excuses it. On Windows the sleep and the 25 ms beats wake on one timer
             // tick, so that look came first in 3 of 4 runs: look again until one falls between beats.
             // Without the limit every look defers, since the beats keep re-arming.
-            List<String> found = bounded.analyze().abandonedDrains;
+            List<String> found = bounded.analyze().reArmingDrains;
             long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(2);
             while (found.isEmpty() && System.nanoTime() - deadline < 0) {
                 Thread.sleep(7);
-                found = bounded.analyze().abandonedDrains;
+                found = bounded.analyze().reArmingDrains;
             }
             assertEquals(1, found.size(), "the limit ends the heartbeat's deferral: " + found);
+            assertEquals(List.of(), bounded.analyze().abandonedDrains, "a drain whose class keeps re-arming is "
+                    + "reported as one, since a back-off and a heartbeat beside an abandoned drain look alike (#2148)");
             assertEquals(Duration.ofSeconds(2), MissedSignalDetector.DRAIN_PASS_DEFERRAL_LIMIT,
                     "by default the heartbeat hides the drain for one more stall period: the bound, not a cure");
             assertEquals(Duration.ofSeconds(2).toNanos(), new MissedSignalDetector().drainPassDeferralLimitNanos,
                     "the detector the registry builds takes the default");
+        } finally {
+            scheduler.shutdownNow();
+        }
+    }
+
+    /**
+     * The issue's own shape (#2148): a drain that took once and then keeps backing off, re-arming
+     * itself with a fresh lambda each pass and taking nothing, past the run's pass deferral limit. It
+     * is reported as a drain that kept re-arming, at a lower severity than one that was abandoned,
+     * since a heartbeat of its class beside an abandoned drain reads the same.
+     */
+    @Test
+    void aDrainThatKeepsBackingOffPastTheLimitIsReportedAsReArming() throws InterruptedException {
+        ScheduledThreadPoolExecutor scheduler = new ScheduledThreadPoolExecutor(1);
+        try {
+            MissedSignalDetector run = new MissedSignalDetector(Duration.ZERO, Duration.ofMillis(200));
+            AtomicInteger counter = new AtomicInteger();
+            AtomicInteger passes = new AtomicInteger();
+            CountDownLatch backedOff = new CountDownLatch(6);
+            Runnable[] drain = new Runnable[1];
+            drain[0] = () -> {
+                if (passes.incrementAndGet() == 1) {
+                    add(counter, -1, null);              // takes 1 of 3, then backs off for good
+                } else {
+                    backedOff.countDown();
+                }
+                AgentConcurrencyUtilHooks.schedule(scheduler, () -> drain[0].run(), 20, TimeUnit.MILLISECONDS);
+            };
+            add(counter, 1, run);
+            AgentConcurrencyUtilHooks.execute(scheduler, drain[0]);
+            run.agentWatch(counter);
+            add(counter, 1, run);
+            add(counter, 1, run);
+            assertTrue(backedOff.await(10, TimeUnit.SECONDS), "the drain never backed off");
+            Thread.sleep(250);                           // past the 200 ms limit, still backing off
+            MissedSignalDetector.MissedSignalReport report = run.analyze();
+            long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(2);
+            while (report.reArmingDrains.isEmpty() && System.nanoTime() - deadline < 0) {
+                Thread.sleep(7);                         // a look inside a pass excuses the drain
+                report = run.analyze();
+            }
+            assertEquals(List.of(), report.abandonedDrains, "it keeps coming back, so it was not abandoned: " + report);
+            assertEquals(1, report.reArmingDrains.size(), "but it has taken nothing past the limit: " + report);
+            assertTrue(report.reArmingDrains.get(0).contains("kept re-arming itself"), report.reArmingDrains.get(0));
+            assertEquals(List.of(IssueSeverity.MEDIUM), report.structuredViolations.stream()
+                    .map(se.deversity.asynctest.report.Violation::severity).toList(),
+                    "a back-off is no lost wake-up, so it does not rank with one");
+            assertTrue(report.hasIssues());
+            assertTrue(report.toString().contains("Drains that kept re-arming without taking"), report.toString());
+            assertTrue(IssueSeverity.markedIn(report.toString()).isEmpty(),
+                    "the text marks no severity, so it cannot rank an abandoned drain beside it lower");
         } finally {
             scheduler.shutdownNow();
         }
@@ -1473,8 +1526,11 @@ class MissedSignalDrainTest {
             assertTrue(beaten.await(10, TimeUnit.SECONDS), "the heartbeat never beat three times");
             Thread.sleep(100);
             settled(scheduler);
-            List<String> found = findings(run);
-            assertEquals(1, found.size(), "no earlier window deferred the abandoned drain: " + found);
+            MissedSignalDetector.MissedSignalReport report = run.analyze();
+            assertEquals(List.of(), report.abandonedDrains, "a heartbeat of the drain's class kept re-arming");
+            assertEquals(1, report.reArmingDrains.size(),
+                    "no earlier window deferred the abandoned drain, which is reported beside its heartbeat (#2148): "
+                            + report);
         } finally {
             scheduler.shutdownNow();
         }

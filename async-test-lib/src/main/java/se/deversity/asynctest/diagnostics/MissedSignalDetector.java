@@ -974,6 +974,11 @@ public class MissedSignalDetector implements RoundScoped {
         final String executor;
         final SiteCapture.@Nullable Site scheduledAt;
         final AtomicInteger addsSinceTake = new AtomicInteger();
+        /**
+         * Delayed schedules of a task of the drain's class from inside its passes since its last take
+         * or add from 0 (#2148): two or more, and the drain is cycling rather than waiting once.
+         */
+        final AtomicInteger reArmsSinceProgress = new AtomicInteger();
         volatile boolean evicted;
         /** Not a work-in-progress counter after all: see {@link #taken} and {@link #agentTaskScheduled}. */
         volatile boolean disqualified;
@@ -1056,6 +1061,7 @@ public class MissedSignalDetector implements RoundScoped {
 
         /** A task of the drain's class was scheduled {@code delayNanos} from now inside one of its passes (#2148). */
         void passDeferred(long delayNanos) {
+            reArmsSinceProgress.incrementAndGet();
             long until = System.nanoTime() + Math.min(delayNanos, MAX_DEFERRAL_NANOS);
             long was;
             do {
@@ -1085,6 +1091,7 @@ public class MissedSignalDetector implements RoundScoped {
         /** An add that found the counter at 0: the drain is owed from now. */
         void opened() {
             addsSinceTake.incrementAndGet();
+            reArmsSinceProgress.set(0);
             long now = System.nanoTime();
             openedNanos = now;
             activeNanos = now;
@@ -1107,6 +1114,7 @@ public class MissedSignalDetector implements RoundScoped {
             activeNanos = now;
             everTaken = true;
             addsSinceTake.set(0);
+            reArmsSinceProgress.set(0);
         }
 
         /** Whether a stack is inside the task: its {@code run}, or any frame of a lambda's class. */
@@ -1119,9 +1127,20 @@ public class MissedSignalDetector implements RoundScoped {
             return false;
         }
 
+        /**
+         * {@return whether the drain kept re-arming itself past the pass deferral limit} (#2148): a
+         * task of its class was scheduled again from inside its passes at least twice since its last
+         * progress, the latest to run past the point the limit cuts the deferral at. A drain backing
+         * off and a heartbeat of its class beside an abandoned drain both read this way.
+         */
+        boolean keptReArming(long passLimitNanos) {
+            long progress = Math.max(lastTakeNanos, openedNanos);
+            return reArmsSinceProgress.get() >= 2 && passDeferredUntilNanos - (progress + passLimitNanos) > 0;
+        }
+
         /** {@return the finding, or {@code null} while the counter is drained, unjudged or still being drained} */
         @Nullable String describe(long now, long stalledAfterNanos, long passLimitNanos,
-                Supplier<Collection<StackTraceElement[]>> stacks) {
+                Supplier<Collection<StackTraceElement[]>> stacks, boolean reArming) {
             Object live = counter.get();
             if (live == null || evicted || disqualified || !everTaken) {
                 return null;
@@ -1143,6 +1162,15 @@ public class MissedSignalDetector implements RoundScoped {
                 if (runsHere(stack)) {
                     return null;
                 }
+            }
+            if (reArming) {
+                return String.format(Locale.ROOT,
+                        "%s kept re-arming itself without taking: %s that schedules it on %s only when an add"
+                                + " finds it at 0 holds %d, the last take from it left %d, nothing has taken from it"
+                                + " for %.1f s, and a task of its class was scheduled again from inside its passes"
+                                + " %d times since",
+                        task, counterName(live), executor, counted, lastTakeLeft, untouched / 1e9,
+                        reArmsSinceProgress.get());
             }
             return String.format(Locale.ROOT,
                     "%s stopped draining with work still counted: %s that schedules it on %s"
@@ -1859,9 +1887,11 @@ public class MissedSignalDetector implements RoundScoped {
         long now = System.nanoTime();
         Supplier<Collection<StackTraceElement[]>> allStacks = new AllStacks();
         for (DrainGate gate : watchedDrains) {
-            String finding = gate.describe(now, drainStalledAfterNanos, drainPassDeferralLimitNanos, allStacks);
+            boolean reArming = gate.keptReArming(drainPassDeferralLimitNanos);
+            String finding = gate.describe(now, drainStalledAfterNanos, drainPassDeferralLimitNanos, allStacks,
+                    reArming);
             if (finding != null) {
-                report.abandonedDrains.add(finding);
+                (reArming ? report.reArmingDrains : report.abandonedDrains).add(finding);
                 if (gate.scheduledAt != null) {
                     report.scheduledAt.put(finding, gate.scheduledAt);
                 }
@@ -1916,7 +1946,13 @@ public class MissedSignalDetector implements RoundScoped {
         final Map<String, SiteCapture.Site> waitedAt = new HashMap<>();
         /** Drains that returned with work still counted and were never scheduled again (#1950). */
         final List<String> abandonedDrains = new ArrayList<>();
-        /** Where each abandoned drain was first scheduled from. */
+        /**
+         * Drains that kept re-arming themselves without taking past the pass deferral limit (#2148):
+         * a back-off waiting on something other than its counter, or a heartbeat of the drain's class
+         * beside a drain that was abandoned. Ranked below a lost wake-up.
+         */
+        final List<String> reArmingDrains = new ArrayList<>();
+        /** Where each abandoned or re-arming drain was first scheduled from. */
         final Map<String, SiteCapture.Site> scheduledAt = new HashMap<>();
 
         /**
@@ -1925,7 +1961,7 @@ public class MissedSignalDetector implements RoundScoped {
          * @return {@code true} when this detector recorded something worth reporting
          */
         public boolean hasIssues() {
-            return !missedConditions.isEmpty() || !abandonedDrains.isEmpty();
+            return !missedConditions.isEmpty() || !abandonedDrains.isEmpty() || !reArmingDrains.isEmpty();
         }
 
         /** The findings as Violations, at the severity the text resolved to (#801). */
@@ -1949,6 +1985,11 @@ public class MissedSignalDetector implements RoundScoped {
                 structuredViolations.add(new Violation("MissedSignal", severity,
                         entry, site == null ? List.of() : List.of(site), Map.of(), Instant.now()));
             }
+            for (String entry : reArmingDrains) { // a back-off may be correct: never ranked as a lost wake-up
+                SiteCapture.Site site = scheduledAt.get(entry);
+                structuredViolations.add(new Violation("MissedSignal", IssueSeverity.MEDIUM,
+                        entry, site == null ? List.of() : List.of(site), Map.of(), Instant.now()));
+            }
         }
 
         @Override
@@ -1965,7 +2006,7 @@ public class MissedSignalDetector implements RoundScoped {
                                 .append(site.render()).append('\n');
                     }
                 }
-            } else if (abandonedDrains.isEmpty()) {
+            } else if (abandonedDrains.isEmpty() && reArmingDrains.isEmpty()) {
                 sb.append("  No missed signals detected.\n");
             }
             if (!abandonedDrains.isEmpty()) {
@@ -1990,7 +2031,30 @@ public class MissedSignalDetector implements RoundScoped {
       becoming writable) schedule the drain whenever the counter is above 0
 """);
             }
-            if (missedConditions.isEmpty() && !abandonedDrains.isEmpty()) {
+            if (!reArmingDrains.isEmpty()) {
+                sb.append("  Drains that kept re-arming without taking:\n");
+                for (String entry : reArmingDrains) {
+                    sb.append("    - ").append(entry).append("\n");
+                    SiteCapture.Site site = scheduledAt.get(entry);
+                    if (site != null) {
+                        sb.append("      ").append(SiteCapture.REPORT_LINE).append("scheduled ")
+                                .append(site.render()).append('\n');
+                    }
+                }
+                sb.append("""
+  Why: The drain keeps scheduling a task of its own class with a delay and takes nothing, while work stays
+     counted. That is either a back-off: the drain waits for something other than this counter (a channel
+     becoming writable, a window opening) and checks again; or a timer or heartbeat of the drain's class
+     that keeps running beside a drain that returned and was never scheduled again. The calls alone do
+     not tell the two apart.
+  Fix:
+    - If it is a back-off, nothing is lost as long as the event it waits for comes; make sure that event
+      schedules the drain, or bound how long the drain backs off
+    - If it is a timer beside the drain, see the abandoned drain above: loop until the counter reaches 0
+      before returning, or schedule the drain again before returning with work still counted
+""");
+            }
+            if (missedConditions.isEmpty() && (!abandonedDrains.isEmpty() || !reArmingDrains.isEmpty())) {
                 return sb.toString();
             }
 
