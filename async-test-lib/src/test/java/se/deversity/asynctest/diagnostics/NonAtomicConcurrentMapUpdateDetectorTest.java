@@ -1758,4 +1758,55 @@ class NonAtomicConcurrentMapUpdateDetectorTest {
         assertSame(table, NonAtomicConcurrentMapUpdateDetector.removalMonitorOf(table));
         assertNull(NonAtomicConcurrentMapUpdateDetector.removalMonitorOf(new java.util.concurrent.ConcurrentHashMap<>()));
     }
+
+    // ---- #2033: a conditional removal that reports success more often than there were entries
+
+    private static long overClaims(NonAtomicConcurrentMapUpdateDetector d) {
+        return d.analyze().violations.stream()
+                .filter(v -> v.contains("succeeded more often than there were entries to remove")).count();
+    }
+
+    @Test
+    void removalsTwoPastTheCreationsOfARoundAreReported() {
+        var d = new NonAtomicConcurrentMapUpdateDetector();
+        var map = new java.util.concurrent.ConcurrentHashMap<String, String>();
+        d.agentClaim(map, "job", false);
+        d.agentClaim(map, "job", true);
+        d.agentClaim(map, "job", true);
+        d.agentClaim(map, "job", true);
+        assertEquals(1, overClaims(d), "one creation, at most one entry already there, three removals told true");
+        assertTrue(d.analyze().violations.get(0).contains("up to 3 removal(s) of one key answered success after 1 creation"),
+                d.analyze().toString());
+    }
+
+    @Test
+    void oneRemovalPastTheCreationsIsTheEntryTheRoundBeganWith() {
+        var d = new NonAtomicConcurrentMapUpdateDetector();
+        var map = new java.util.concurrent.ConcurrentHashMap<String, String>();
+        d.agentClaim(map, "job", true);
+        d.agentClaim(map, "job", false);
+        d.agentClaim(map, "job", true);
+        assertEquals(0, overClaims(d), "an entry there at the round's start, removed, created and removed again");
+    }
+
+    @Test
+    void aMapAComputeTouchedIsNotJudged() {
+        var d = new NonAtomicConcurrentMapUpdateDetector();
+        var map = new java.util.concurrent.ConcurrentHashMap<String, String>();
+        d.agentClaimsUntracked(map);
+        d.agentClaim(map, "job", true);
+        d.agentClaim(map, "job", true);
+        d.agentClaim(map, "job", true);
+        assertEquals(0, overClaims(d), "a compute or merge may have created entries the count never saw");
+    }
+
+    @Test
+    void keysAreCountedApart() {
+        var d = new NonAtomicConcurrentMapUpdateDetector();
+        var map = new java.util.concurrent.ConcurrentHashMap<String, String>();
+        d.agentClaim(map, "a", true);
+        d.agentClaim(map, "b", true);
+        d.agentClaim(map, "c", true);
+        assertEquals(0, overClaims(d), "one removal of each of three keys, each there when the round began");
+    }
 }
