@@ -137,6 +137,9 @@ public final class TelemetryBridge implements TelemetryEventBuffer.DrainCallback
      */
     private volatile java.util.function.@Nullable BooleanSupplier unownedWhileAlone;
 
+    /** The runner's own thread, never attributed as a stranger: it runs the per-invocation hooks. */
+    private volatile long unownedExcluded = -1;
+
     /** Accesses on threads no run owns that {@link #unownedWhileAlone} attributed to this run. */
     private final java.util.concurrent.atomic.LongAdder attributedUnownedEvents =
             new java.util.concurrent.atomic.LongAdder();
@@ -581,7 +584,7 @@ public final class TelemetryBridge implements TelemetryEventBuffer.DrainCallback
             // is the only moment it cannot be another run's (#2096). It may still be a thread an
             // earlier run left behind; that is the trade the option documents.
             java.util.function.BooleanSupplier alone = unownedWhileAlone;
-            if (alone == null || !alone.getAsBoolean()) {
+            if (alone == null || threadId == unownedExcluded || !alone.getAsBoolean()) {
                 droppedNonWorkerEvents.increment();
                 return;
             }
@@ -1049,9 +1052,12 @@ public final class TelemetryBridge implements TelemetryEventBuffer.DrainCallback
      * runner's opt-in {@code -Dasynctest.attributeUnownedThreads=true}. A thread the run's workers
      * started or handed a task to through a woven call is the run's either way.
      *
-     * @param alone whether this run is the only one in progress in the JVM
+     * @param alone          whether no other run has been in progress at any moment of this one
+     * @param runnerThreadId the thread running the run, which is never attributed: its
+     *                       before/after-invocation hooks run between rounds, ordered with no worker
      */
-    public void attributeUnownedThreads(java.util.function.BooleanSupplier alone) {
+    public void attributeUnownedThreads(java.util.function.BooleanSupplier alone, long runnerThreadId) {
+        unownedExcluded = runnerThreadId;
         unownedWhileAlone = alone;
     }
 

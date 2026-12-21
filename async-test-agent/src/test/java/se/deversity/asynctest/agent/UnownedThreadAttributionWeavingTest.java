@@ -78,6 +78,9 @@ class UnownedThreadAttributionWeavingTest {
     @AfterAll
     static void thePoolThreadsReadsAreTheRuns() {
         try {
+            if (findings == null) {
+                return;                                       // @BeforeAll's assumption aborted: nothing ran
+            }
             String field = NullingStreamPublisher.OnAPool.class.getName() + ".stream";
             assertTrue(findings.violationsFrom("AtomicityValidator").stream()
                             .map(v -> String.valueOf(v.attributes().get("report")))
@@ -89,7 +92,9 @@ class UnownedThreadAttributionWeavingTest {
         } finally {
             System.clearProperty(PROPERTY);
             UNWOVEN_POOL.shutdownNow();
-            findings.close();
+            if (findings != null) {
+                findings.close();
+            }
         }
     }
 }

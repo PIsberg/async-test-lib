@@ -485,7 +485,9 @@ public class ConcurrencyRunner {
         // progress (#2096): the only way a task unwoven code hands to a pool, as the JDK's HttpClient
         // does, is seen at all. Off by default, since such a thread may be one an earlier run left.
         if (telemetryBridge != null && Boolean.getBoolean(ATTRIBUTE_UNOWNED_THREADS)) {
-            telemetryBridge.attributeUnownedThreads(RunOverlap::alone);
+            // Sticky per run: any overlap, even one that has ended, attributes nothing more, and the
+            // runner's own thread (before/after-invocation hooks, listeners) is never a stranger.
+            telemetryBridge.attributeUnownedThreads(() -> !overlap.overlappedNow(), Thread.currentThread().threadId());
         }
         if (workerThreadIds != null) {
             phase2Context.attributeDeadlocks(workerThreadIds, overlap::overlapped);
@@ -2332,16 +2334,16 @@ public class ConcurrencyRunner {
                     + "belong to no round and carry no atomicity evidence\" "
                     + "hint=\"start threads with Thread.start or submit tasks to a JDK "
                     + "executor from the @AsyncTest workers, or set "
-                    + "-Dasynctest.attributeUnownedThreads=true while no other test runs "
-                    + "beside this one, or read a clean atomicity report as covering the "
+                    + "-Dasynctest.attributeUnownedThreads=true in a suite that runs "
+                    + "serially, or read a clean atomicity report as covering the "
                     + "workers only\"",
                 testName, unattributed);
         }
         long attributed = telemetryBridge.attributedUnownedEvents();
         if (attributed > 0) {
-            log.info("runner.telemetry.unowned_attributed test={} events={} "
-                    + "reason=\"asynctest.attributeUnownedThreads is set and no other run was in "
-                    + "progress, so field accesses on threads no run owns were counted as this "
+            log.info("runner.telemetry.unowned-attributed test={} events={} "
+                    + "reason=\"asynctest.attributeUnownedThreads is set and no other @AsyncTest run "
+                    + "overlapped this one, so agent events on threads no run owns were counted as this "
                     + "run's\" hint=\"a finding on them is a prompt: such a thread may be one an "
                     + "earlier test left running\"",
                 testName, attributed);

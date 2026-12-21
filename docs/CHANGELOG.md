@@ -15,11 +15,13 @@ Releases 1.13.2 and older are in [CHANGELOG-ARCHIVE.md](CHANGELOG-ARCHIVE.md).
   as the JDK's `HttpClient` hands a request body publisher to its executor, ran on a thread no run
   owns and was dropped, so Apache CXF 4.2.4's `HttpClientBodyPublisher.contentLength` race (#1997)
   drew no finding in a test driving CXF through `HttpClient`. Opted in, such an access counts as the
-  run's whenever no other run is in progress in the JVM, and the run logs
-  `runner.telemetry.unowned_attributed` with the count. Off by default: the thread may be one an
-  earlier test left running, so its findings stay `AtomicityValidator`'s `PROMPT` grade, and with
-  test classes in parallel nothing is attributed while two runs overlap. Field accesses only; the
-  collection and lock feeds still drop such a thread.
+  run's while no other `@AsyncTest` run has overlapped it, and the run logs
+  `runner.telemetry.unowned-attributed` with the count. Off by default: the thread may be one an
+  earlier test left running, or an ordinary `@Test` beside the run under JUnit parallel execution,
+  so its findings stay `AtomicityValidator`'s `PROMPT` grade. Once another run overlaps, even
+  briefly, nothing more is attributed, and the thread running the run (its per-invocation hooks) is
+  never counted. Field accesses and the queue and `StampedLock` marks only; a thread such a thread
+  starts is not adopted, and the collection hooks' own detectors still see nothing of it.
 
 - **`CONCURRENT_CLOSE_RACE` hears a `Formatter` closed under its writer** (#2206). With `collections=true`
   both `format` overloads, `flush`, `out`, `locale` and `toString` are bracketed and `close()` recorded as
