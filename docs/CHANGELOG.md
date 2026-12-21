@@ -164,6 +164,19 @@ Releases 1.13.2 and older are in [CHANGELOG-ARCHIVE.md](CHANGELOG-ARCHIVE.md).
 
 ### Changed
 
+- **Main builds the next `-SNAPSHOT` between releases** (#2130). After 1.16.0, main had stayed on
+  1.16.0, so a `mvn install` from it wrote a jar under the coordinate Central serves, and that jar
+  shadowed the release for every consumer on the machine (during the 1.15.2 release a local 1.15.2
+  jar's sha1 differed from Central's). The reactor, `versions/pom.xml`, the fixtures and the corpus
+  are now on `1.17.0-SNAPSHOT`; `README.md`, `docs/USAGE.md`, `docs/QUICK_REFERENCE.md`,
+  `docs/DISTRIBUTION.md` and `.claude/SKILL.md` keep naming 1.16.0, the release users can resolve.
+  `bump-version.sh` leaves those five alone on a `-SNAPSHOT` target and moves them from the last
+  `vX.Y.Z` tag on a release from a `-SNAPSHOT`. `publish.yml` refuses a tag whose version is not
+  the poms', and a `-SNAPSHOT` pom, before it signs or deploys anything. The japicmp baseline moves
+  to 1.16.0, so a pull request that breaks API added in 1.16.0 now fails in its own CI rather than at
+  the next release. The release skill and `docs/RELEASE.md` gain a step 8 that opens the next
+  development version.
+
 - **`VIRTUAL_THREAD_NATIVE_CARRIER_HOLD` documents its supertype miss as an accepted limit** (#2198). A call typed
   to a supertype whose method is not `native`, such as sqlite-jdbc's `DB.step` reaching `NativeDB.step`, is not
   timed. Timing the override would mean renaming the native method through a native-method prefix. JNA's

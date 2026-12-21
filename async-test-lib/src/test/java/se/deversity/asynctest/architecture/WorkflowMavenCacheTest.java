@@ -180,8 +180,8 @@ class WorkflowMavenCacheTest {
      * paths are part of every entry's cache version, and changing them would make every job miss
      * at once and fetch from Central, which answers with 429 (#2124). So the step right after each
      * restore runs a script, in bash on every OS and unconditionally, that deletes every version of
-     * the library a build installed rather than downloaded: main keeps building the released version
-     * number after a release (#2130), so a cached copy of a version number is not the release, and
+     * the library a build installed rather than downloaded: a release tag's build, and a main from
+     * before #2130, built the released number, so a cached copy of a version number is not the release, and
      * japicmp would compare against it once the pom moved on (#2151 review).
      */
     @Test

@@ -40,6 +40,7 @@ of `X.Y.0-RCn`):
 
 | Option | Result | When |
 | --- | --- | --- |
+| Release the SNAPSHOT | `X.Y.Z` | current version is `X.Y.Z-SNAPSHOT`, the usual case on main (#2130) |
 | Promote RC to final | `X.Y.0` | current version is an RC and it's ready |
 | Next RC | `X.Y.0-RC(n+1)` | more changes needed before final |
 | Minor | `X.(Y+1).0` | new detectors / backward-compatible features |
@@ -173,7 +174,7 @@ git push origin "v<version>"     # this is what triggers the publish
 
 Push the commit **before** the tag, so the workflow builds a commit that exists on `main`.
 
-## 7. Watch the publish
+## 7. Watch the publish (then step 8)
 
 ```bash
 gh run watch "$(gh run list --workflow=publish.yml --limit 1 --json databaseId -q '.[0].databaseId')"
@@ -201,6 +202,31 @@ plugin id that is the portal's manual approval, which the user checks at
 
 An `ECONNREFUSED` in the workflow is harden-runner blocking an egress host — add it to
 `allowed-endpoints` in `publish.yml`, in the job that failed, not a flake to retry.
+
+## 8. Open the next development version
+
+Once the publish is green and Central serves the release, move main to the next `-SNAPSHOT` on a
+branch and open a PR (#2130):
+
+```bash
+bash .claude/skills/release/bump-version.sh <X.Y.(Z+1)>-SNAPSHOT
+```
+
+Then re-pin the japicmp `<oldVersion>` in `async-test-lib/pom.xml` to the version just
+released: it is now the newest release below the version main builds, which
+`JapicmpBaselineIsThePreviousReleaseTest` checks. Add a fresh empty `## [Unreleased]` to the
+changelog if step 4 did not.
+
+**Why main never stays on a released number.** A `mvn install` from main writes its jar to
+`~/.m2` under the coordinate it builds. On a released number that jar shadows the one Central
+serves for every consumer on the machine: during the 1.15.2 release a local build installed a
+1.15.2 jar whose sha1 differed from Central's, and on 2026-08-08 a downstream sweep drew a wrong
+conclusion from local 1.6.0 to 1.7.3 jars. A `-SNAPSHOT` coordinate is never on Central.
+
+A `-SNAPSHOT` target leaves `README.md`, `docs/USAGE.md`, `docs/QUICK_REFERENCE.md`,
+`docs/DISTRIBUTION.md` and `.claude/SKILL.md` on the last release, since users copy from them;
+the release bump in step 3 moves them from the last `vX.Y.Z` tag. `publish.yml` refuses a tag
+whose version is not the poms' version, and a `-SNAPSHOT` pom, before it signs or deploys anything.
 
 ## If the publish fails
 

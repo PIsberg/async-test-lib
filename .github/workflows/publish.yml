@@ -77,6 +77,24 @@ jobs:
         shell: bash
         run: bash .github/scripts/drop-restored-library.sh
 
+      - name: Refuse a tag that is not the version the poms build (#2130)
+        # Main carries the next -SNAPSHOT between releases, so a tag pushed on a commit the release
+        # skill did not bump would deploy a -SNAPSHOT, or deploy the poms' version under a tag that
+        # names another. Either is a release nobody meant; stop before anything is signed or sent.
+        run: |
+          set -euo pipefail
+          TAG_VERSION="${GITHUB_REF_NAME#v}"
+          POM_VERSION="$(sed -n 's|^[[:space:]]*<version>\(.*\)</version>.*|\1|p' pom.xml | head -1)"
+          if [[ "$POM_VERSION" == *-SNAPSHOT ]]; then
+            echo "::error::pom.xml is at $POM_VERSION: a -SNAPSHOT is never published. Run the release skill's bump to the final version, merge it, then tag that commit."
+            exit 1
+          fi
+          if [[ "$TAG_VERSION" != "$POM_VERSION" ]]; then
+            echo "::error::tag $GITHUB_REF_NAME names $TAG_VERSION, but pom.xml builds $POM_VERSION."
+            exit 1
+          fi
+          echo "Publishing $POM_VERSION"
+
       - name: Import GPG key
         run: |
           echo "$MAVEN_GPG_PRIVATE_KEY" | gpg --batch --import
