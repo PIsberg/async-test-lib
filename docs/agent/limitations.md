@@ -55,6 +55,15 @@ Part of the [Agent Instrumentation Guide](../AGENT.md).
 - **JDK and framework classes are never instrumented.** Anything under `java.`/`jdk.`/`sun.`/
   `com.sun.`, Byte Buddy, this library, synthetic types other than Kotlin multifile facade parts
   (#1107), and bootstrap-loaded types are excluded by design.
+- **An `addAll` or `putAll` of your own reads a lazy source twice.** The hooks read the source before
+  the call, to record what goes in and to publish it, so the source is copied once and the copy is
+  what goes in (#2225). A receiver whose `addAll` or `putAll` is its own is handed the caller's
+  source instead, since it may ask what that source is, and a source that builds its elements as it
+  is read (a Guava `transform` view) then builds them once for the hook and once for the call (#2226,
+  accepted). A wrapper that recorded each element as the receiver read it would change the class the
+  receiver sees, and not reading the source at all would drop the publication, so a consumer of those
+  elements would be reported racing with their producer. The double read happens only when the
+  receiver is a `Queue`, publishes its elements, or a detector that reads values is on.
 - **A serializable method reference is not woven.** A method reference such as `builder::append`
 or `lock::lock` compiles to an `invokedynamic`, and the JVM makes the call from a hidden class
   no agent can weave. The weaver points the lambda factory at the hook instead, so those calls are
