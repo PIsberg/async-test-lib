@@ -1440,7 +1440,8 @@ public final class AsyncTestContext {
      * <p>It turns {@code true} right before the interrupt is sent, so a body that saw the interrupt is
      * always told. The other way round does not hold: the interrupt goes to a worker seen waiting, whose
      * wait may have ended by itself meanwhile, so {@code true} does not say that the last call was the one
-     * interrupted. A rule that an uninterrupted call passes too, as above, is safe. It is {@code false} in every other worker, on a thread the body started, in a run
+     * interrupted. A rule that an uninterrupted call passes too, as above, is safe. It is {@code false} in every other worker, on a thread the body started, on every thread when
+     * the round's interrupt went to a task a worker handed to a pool (#2077), in a run
      * without {@code injectInterrupts} and outside an {@code @AsyncTest} round.
      *
      * @since 1.17.0

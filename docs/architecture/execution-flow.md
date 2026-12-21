@@ -186,14 +186,18 @@ run that delivered no interrupt fails (#2041). After closing each round's inject
 reached, and `runner.config` says `interrupts=injected` (#2079).
 
 Each round also hands `AsyncTestContext.interruptingTasks` a function the agent's `HandedTask` calls on
-the pool thread as a task a worker handed over starts (#2077); while the round is ARMED it registers
+the pool thread as a value-returning task (`call` or `get`, never `run`) a worker handed over
+starts (#2077); while the round is ARMED, and unless the task runs inline on its worker, it registers
 the task and returns the callback its `finally` calls first, with what the task threw. The injector
 looks at those tasks for the target worker's: odd rounds after the worker, even rounds before it, and
 only at them once the run has handed any over, because the worker waiting on the task's future is
-already waiting before the task reaches its own wait. The worker's own judgement skips an interrupt
-that went to a task. The task's callback waits out FIRING and records a loss when the task returned
-normally with the flag cleared; the runner takes it after closing each round, and once more after
-the last, so a task that ends late still fails the run. A thread the body starts is not interrupted:
+already waiting before the task reaches its own wait. The injector interrupts a task only under
+the task's lock while it has not ended, so a pool thread that has moved on to its next task is never
+interrupted. The worker's own judgement passes a body exception when the interrupt went to its task.
+The task's callback waits out FIRING, clears the flag (ForkJoinPool on JDK 21 keeps it for the next
+task) and records a loss when the task returned normally with the flag cleared; the runner takes it
+after closing each round and once more after the last, so a task that ends before then fails the run,
+while one still running at that point is not judged. A thread the body starts is not interrupted:
 nothing it returns says whether it passed the interrupt on.
 
 **Failure paths.** On failure the runner prints the replay seed, fires listeners, prints reports and

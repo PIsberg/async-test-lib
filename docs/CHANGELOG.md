@@ -12,14 +12,15 @@ Releases 1.13.2 and older are in [CHANGELOG-ARCHIVE.md](CHANGELOG-ARCHIVE.md).
 
 - **`injectInterrupts` also interrupts a task a worker hands to a pool** (#2077). A race where the
   interrupted thread is a pool task, such as Thrift's `serve()` (#2039), was never reached, because
-  only the round's workers were interrupted. With the agent attached, a task the drawn worker hands to
-  a JDK executor through a woven `submit` or `execute` is interrupted while it waits in its own code:
-  odd rounds look for the waiting worker first, and even rounds for such a task, only for one once
-  the run has handed any over. A task that returns normally with the flag cleared fails the round it
-  ends in, or the run when it ends after the last round, since whoever cancels it with
-  `cancel(true)` or `shutdownNow()` gets a result as if nothing happened. Throwing, or keeping the
-  flag, passes. A thread the body starts is still not interrupted: nothing it returns says whether it
-  passed the interrupt on.
+  only the round's workers were interrupted. With the agent attached, a `Callable` or `Supplier` the
+  drawn worker hands to a JDK executor through a woven `submit` or `supplyAsync` is interrupted while
+  it waits in its own code: odd rounds look for the waiting worker first, and even rounds for such a
+  task, only for one once the run has handed any over. A task that returns its value normally with
+  the flag cleared fails the round it ends in, since its reader takes a value computed through an
+  interrupted wait with nothing saying so. Throwing, or keeping the flag, passes, and so does a body
+  that lets the future's failure out. A `Runnable` is left alone, since returning is how a loop
+  task stops, and so is a thread the body starts. A task still running at the run's last check is
+  not judged.
 
 - **`-Dasynctest.attributeUnownedThreads=true` counts a thread no run owns as the run's while it is
   the only run in progress** (#2096). A woven field access in a task that unwoven code hands to a pool,

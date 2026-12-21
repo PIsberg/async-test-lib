@@ -285,6 +285,21 @@ final class AgentHandOffHooks {
             }
         }
 
+        /**
+         * Tells injectInterrupts how a value-returning task ended (#2077). A throw here, only an
+         * out-of-memory error building its message, must not replace the task's own outcome or skip
+         * the cleanup after it.
+         */
+        private static void judged(Consumer<@Nullable Throwable> interrupts, @Nullable Throwable failed) {
+            try {
+                interrupts.accept(failed);
+            } catch (Throwable judging) { // NOPMD AvoidCatchingThrowable - the task's outcome and cleanup come first
+                if (failed != null) {
+                    failed.addSuppressed(judging);
+                }
+            }
+        }
+
         @Override
         public void run() {
             Object scheduled = starting();
@@ -308,19 +323,13 @@ final class AgentHandOffHooks {
                 sameGate = drainGate.equals(outerGate) ? drainGate : null; // a gate's token equals by identity
                 window = MissedSignalDetector.agentPassStarting(nestedPass);
             }
-            Consumer<@Nullable Throwable> interrupts = AsyncTestContext.taskStarting(submittedIn, submittedBy);
-            Throwable failed = null;
             try {
                 ((Runnable) task).run();
             } catch (Throwable thrown) { // NOPMD AvoidCatchingThrowable - marked and rethrown as is
-                failed = thrown;
                 // If it kills this pool thread, the death is the submitting run's (#1253).
                 BodyThreadFailures.handedTaskThrew(submittedIn, thrown);
                 throw thrown;
             } finally {
-                if (interrupts != null) {
-                    interrupts.accept(failed); // first, while the flag is as the task left it (#2077)
-                }
                 AgentConcurrencyUtilHooks.RUNNING_HANDED.set(outerRunning);
                 if (drainGate != null) {
                     // a drain pass's take window ends with it, unless an outer pass of this gate goes on (#2148)
@@ -360,7 +369,7 @@ final class AgentHandOffHooks {
                 throw thrown;
             } finally {
                 if (interrupts != null) {
-                    interrupts.accept(failed); // first, while the flag is as the task left it (#2077)
+                    judged(interrupts, failed); // first, while the flag is as the task left it (#2077)
                 }
                 AgentConcurrencyUtilHooks.RUNNING_HANDED.set(outerRunning);
                 leavePool(entered, outer);
@@ -397,7 +406,7 @@ final class AgentHandOffHooks {
                 throw thrown;
             } finally {
                 if (interrupts != null) {
-                    interrupts.accept(failed); // first, while the flag is as the task left it (#2077)
+                    judged(interrupts, failed); // first, while the flag is as the task left it (#2077)
                 }
                 AgentConcurrencyUtilHooks.RUNNING_HANDED.set(outerRunning);
                 leavePool(entered, outer);

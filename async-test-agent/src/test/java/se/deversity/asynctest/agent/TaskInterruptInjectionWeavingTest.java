@@ -17,11 +17,11 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
 /**
- * {@code injectInterrupts = true} also reaches a task a worker handed to a pool (#2077): in every
- * other round, the one the seed's worker submitted is interrupted while it waits in its own code,
- * and is judged when it ends. A task that returns normally with the flag cleared lost the
- * interrupt, as a body does; one that keeps the flag or lets {@code InterruptedException} out
- * passed it on to whoever reads its future.
+ * {@code injectInterrupts = true} also reaches a value-returning task a worker handed to a pool
+ * (#2077): in every other round, the one the seed's worker submitted is interrupted while it waits in
+ * its own code, and is judged when it ends. A task that returns its value normally with the flag
+ * cleared lost the interrupt; one that keeps the flag or lets {@code InterruptedException} out passed
+ * it on to whoever reads its future, and the body letting that future's failure out passes too.
  *
  * <p>Own class, because {@code selfAttach} is at most once per JVM; {@code forkEvery=1} gives it
  * its own JVM.
@@ -68,11 +68,17 @@ class TaskInterruptInjectionWeavingTest {
 
     @Test
     void aPoolTaskThatRestoresTheFlagPasses() throws Throwable {
+        int before = InterruptedPoolTask.TASK_INTERRUPTS.get();
         AsyncTestRunner.run(config(), () -> InterruptedPoolTask.restoring(pool));
+        assertTrue(InterruptedPoolTask.TASK_INTERRUPTS.get() > before,
+                "an even round, once the run handed a task over, interrupts the task and not the worker");
     }
 
     @Test
-    void aPoolTaskThatLetsInterruptedExceptionOutPasses() throws Throwable {
+    void aPoolTaskThatLetsInterruptedExceptionOutPassesThroughTheBodysThrow() throws Throwable {
+        int before = InterruptedPoolTask.TASK_INTERRUPTS.get();
+        // The body lets the future's ExecutionException out: the interrupt passed on, not a failure.
         AsyncTestRunner.run(config(), () -> InterruptedPoolTask.lettingItOut(pool));
+        assertTrue(InterruptedPoolTask.TASK_INTERRUPTS.get() > before, "the task was interrupted");
     }
 }

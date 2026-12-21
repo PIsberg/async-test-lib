@@ -4,54 +4,62 @@ import java.util.concurrent.Callable;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Future;
+import java.util.concurrent.atomic.AtomicInteger;
 
 /**
- * A body that hands its wait to a pool and waits for the result, for
+ * A body that hands its wait to a pool and reads the task's value, for
  * {@code TaskInterruptInjectionWeavingTest} (#2077). Woven, so the submit wraps the task and the
  * interrupt injection can reach the pool thread while the task sleeps in its own code.
  */
 public final class InterruptedPoolTask {
 
+    /** How many times a task here caught the interrupt, so a test sees the task path ran. */
+    public static final AtomicInteger TASK_INTERRUPTS = new AtomicInteger();
+
     private InterruptedPoolTask() {
     }
 
-    /** The task swallows an interrupt: its future completes normally, as if nothing happened. */
-    public static void swallowing(ExecutorService pool) throws InterruptedException, ExecutionException {
-        Future<?> done = pool.submit(() -> {
+    /** The task swallows an interrupt and returns its value as if it had slept. */
+    public static String swallowing(ExecutorService pool) throws InterruptedException, ExecutionException {
+        Callable<String> sleeper = () -> {
             try {
                 Thread.sleep(300);
             } catch (InterruptedException swallowed) {
-                // neither rethrown nor restored
+                TASK_INTERRUPTS.incrementAndGet(); // neither rethrown nor restored
             }
-        });
-        done.get();
+            return "slept";
+        };
+        Future<String> done = pool.submit(sleeper);
+        return done.get();
     }
 
-    /** The task restores the flag, so whoever cancelled it can still see it. */
-    public static void restoring(ExecutorService pool) throws InterruptedException, ExecutionException {
-        Future<?> done = pool.submit(() -> {
+    /** The task restores the flag, so the interrupt is not lost with its value. */
+    public static String restoring(ExecutorService pool) throws InterruptedException, ExecutionException {
+        Callable<String> sleeper = () -> {
             try {
                 Thread.sleep(300);
             } catch (InterruptedException e) {
+                TASK_INTERRUPTS.incrementAndGet();
                 Thread.currentThread().interrupt();
             }
-        });
-        done.get();
-    }
-
-    /** The task lets the interrupt out; the body reads the future's failure as an interrupted call. */
-    public static void lettingItOut(ExecutorService pool) throws InterruptedException {
-        Callable<Object> sleeper = () -> {
-            Thread.sleep(300);
             return "slept";
         };
-        Future<Object> done = pool.submit(sleeper);
-        try {
-            done.get();
-        } catch (ExecutionException e) {
-            if (!(e.getCause() instanceof InterruptedException)) {
-                throw new IllegalStateException(e);
+        Future<String> done = pool.submit(sleeper);
+        return done.get();
+    }
+
+    /** The task lets the interrupt out, and the body lets the future's failure out in turn. */
+    public static String lettingItOut(ExecutorService pool) throws InterruptedException, ExecutionException {
+        Callable<String> sleeper = () -> {
+            try {
+                Thread.sleep(300);
+            } catch (InterruptedException e) {
+                TASK_INTERRUPTS.incrementAndGet();
+                throw e;
             }
-        }
+            return "slept";
+        };
+        Future<String> done = pool.submit(sleeper);
+        return done.get();
     }
 }

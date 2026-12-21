@@ -610,7 +610,7 @@ public class ConcurrencyRunner {
             if (!late.isEmpty()) {
                 throw buildMultiFailureError(late);
             }
-            // A handed task that ended after the last round, as the joins above let it, lost its interrupt (#2077).
+            // A handed task that ended after the last round, before this check, lost its interrupt (#2077).
             AssertionError lostLate = injection == null ? null : injection.takeTaskLoss();
             if (lostLate != null) {
                 throw lostLate;
