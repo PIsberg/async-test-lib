@@ -348,7 +348,10 @@ re-confirms its own holds at each point, which catches a monitor left by an exce
 wait the agent does not weave (a class outside `includes=`, a `super.wait()`, a write lock's condition) is
 noticed once the waiting worker has escaped, and its hold is dropped until it is back
 ([#2220](https://github.com/PIsberg/async-test-lib/issues/2220)); the exception is a monitor waited on by a
-virtual thread the body started, which keeps the monitor from its peers while any other worker can run. When no ready worker can proceed, the round is handed out anyway, and
+virtual thread the body started, which keeps the monitor from its peers while any other worker can run.
+No public JDK call names the monitor a virtual thread waits on, so this stays: put the class that waits
+inside `includes=`, where the wait is woven and hands the monitor back itself
+([#2222](https://github.com/PIsberg/async-test-lib/issues/2222)). When no ready worker can proceed, the round is handed out anyway, and
 `runner.schedule.round` counts it as `fallbacks=`. A thread the body starts with a
 woven `Thread.start` (or a `Thread.Builder`) joins the round at its first point, under a slot the
 order of the starts decides, and an untimed `join` on it waits inside the schedule, so a worker
