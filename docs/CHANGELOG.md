@@ -41,8 +41,8 @@ Releases 1.13.2 and older are in [CHANGELOG-ARCHIVE.md](CHANGELOG-ARCHIVE.md).
   run's while no other `@AsyncTest` run has overlapped it, and the run logs
   `runner.telemetry.unowned-attributed` with the count. Off by default: the thread may be one an
   earlier test left running, so its findings stay `AtomicityValidator`'s `PROMPT` grade. Refused
-  under JUnit parallel execution (`junit.jupiter.execution.parallel.enabled=true`), with a
-  `runner.telemetry.unowned-refused` warning, since an ordinary `@Test` beside the run is not
+  under JUnit parallel execution (`junit.jupiter.execution.parallel.enabled=true`, whatever the
+  mode defaults or `@Isolated`), with one `runner.telemetry.unowned-refused` warning per JVM, since an ordinary `@Test` beside the run is not
   counted as overlapping it and would be taken as the run's (#2252). Once another run overlaps, even
   briefly, nothing more is attributed, and the thread running the run (its per-invocation hooks) is
   never counted. What is attributed: field accesses and the queue and `StampedLock` marks, and (#2253)

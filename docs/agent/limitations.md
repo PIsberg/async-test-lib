@@ -149,8 +149,11 @@ or `lock::lock` compiles to an `invokedynamic`, and the JVM makes the call from 
   never counted. Only `@AsyncTest` runs are counted as overlapping, so under JUnit parallel execution
   an ordinary `@Test` running woven code beside the run would be attributed to it: with
   `junit.jupiter.execution.parallel.enabled=true` the option is refused and the run logs
-  `runner.telemetry.unowned-refused` (#2252). Use it in a suite that runs serially; a run started
-  with `AsyncTestRunner.run` outside JUnit has no such setting to read. What is attributed are the field accesses and the queue hand-off and
+  `runner.telemetry.unowned-refused` once (#2252). `@Isolated` and `same_thread` mode defaults do
+  not lift the refusal, since other classes may still run beside the run; disable parallel execution
+  for the suite that needs the option. A run started with `AsyncTestRunner.run` is never refused,
+  even from inside a JUnit test, since it has no `ExtensionContext` to read: use the option there
+  only in a suite that runs serially. What is attributed are the field accesses and the queue hand-off and
   `StampedLock` optimistic-read marks, and what every detector the agent's hooks reach (collections,
   shared instances, executors, locks, latches, coroutines) sees on such a thread, with the threads and
   tasks it starts or submits (#2253, `UnownedCollectionAttributionWeavingTest`). Those adopted
