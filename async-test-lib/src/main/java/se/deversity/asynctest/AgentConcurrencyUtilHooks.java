@@ -5537,7 +5537,8 @@ public final class AgentConcurrencyUtilHooks {
         try {
             if (!(command instanceof ForkJoinTask) && executesInvisibly(receiver)) {
                 handed = new HandedTask(command).endsIn(receiver).drains(gated != null ? gated : carried(command));
-                if (receiver instanceof ThreadPoolExecutor pool && refusesToItsOwnHandler(pool)) {
+                ThreadPoolExecutor pool = threadPool(receiver); // behind an Executors wrapper too (#2242 review)
+                if (pool != null && refusesToItsOwnHandler(pool)) {
                     executeWhereAHandlerMayQueue(pool, command, handed);
                 } else {
                     receiver.execute(handed);
@@ -9195,7 +9196,10 @@ public final class AgentConcurrencyUtilHooks {
             throws Throwable {
         PoolExecute led = POOL_EXECUTE.get();
         if (led == null || led.pool != pool // NOPMD CompareObjectsWithEquals - this very pool
-                || command == null || command instanceof ForkJoinTask) {
+                || command == null || command instanceof ForkJoinTask
+                // Already wrapped: a JDK handler hands the refused wrapper back to execute, as
+                // DiscardOldestPolicy does, and wrapping it again hides the task (#2242 review).
+                || command instanceof HandedTask) {
             original.invoke(pool, command);
             return;
         }

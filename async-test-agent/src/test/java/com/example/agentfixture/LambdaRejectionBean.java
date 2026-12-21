@@ -3,6 +3,7 @@ package com.example.agentfixture;
 import java.util.List;
 import java.util.concurrent.ArrayBlockingQueue;
 import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.Executor;
 import java.util.concurrent.RejectedExecutionHandler;
 import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
@@ -70,6 +71,11 @@ public class LambdaRejectionBean {
     /** Submits from woven code. */
     public void execute(ThreadPoolExecutor pool, Runnable task) {
         pool.execute(task);
+    }
+
+    /** Submits from woven code, to whatever executor stands in front of the pool. */
+    public void execute(Executor executor, Runnable task) {
+        executor.execute(task);
     }
 
     private static ThreadPoolExecutor pool(RejectedExecutionHandler handler) {

@@ -10,8 +10,11 @@ import se.deversity.asynctest.AsyncTestConfig;
 import se.deversity.asynctest.AsyncTestContext;
 
 import java.util.List;
+import java.util.function.Consumer;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
 import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
 
@@ -92,6 +95,20 @@ class LambdaRejectionHandlerWeavingTest {
     void aTaskTheHandlerQueuesIsWrapped() throws InterruptedException {
         LambdaRejectionBean bean = new LambdaRejectionBean();
         ThreadPoolExecutor pool = bean.withRequeueing();
+        requeuedByTheHandler(bean, pool, task -> bean.execute(pool, task));
+    }
+
+    @Test
+    @DisplayName("so is one given to the pool through an Executors wrapper (#2242 review)")
+    void aTaskTheHandlerQueuesBehindAWrapperIsWrapped() throws InterruptedException {
+        LambdaRejectionBean bean = new LambdaRejectionBean();
+        ThreadPoolExecutor pool = bean.withRequeueing();
+        ExecutorService wrapper = Executors.unconfigurableExecutorService(pool);
+        requeuedByTheHandler(bean, pool, task -> bean.execute(wrapper, task));
+    }
+
+    private static void requeuedByTheHandler(LambdaRejectionBean bean, ThreadPoolExecutor pool,
+                                             Consumer<Runnable> execute) throws InterruptedException {
         CountDownLatch started = new CountDownLatch(1);
         CountDownLatch release = new CountDownLatch(1);
         CountDownLatch ran = new CountDownLatch(1);
@@ -107,8 +124,8 @@ class LambdaRejectionHandlerWeavingTest {
                 }
             });
             assertTrue(started.await(10, TimeUnit.SECONDS));
-            bean.execute(pool, () -> { });
-            bean.execute(pool, refused);
+            execute.accept(() -> { });
+            execute.accept(refused);
 
             assertEquals(List.of(refused), bean.refused, "premise: the handler was handed the caller's task");
             assertEquals(List.of(refused), bean.queued(pool), "premise: and queued it");

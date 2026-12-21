@@ -141,7 +141,8 @@ the order the pieces appear in a run, not alphabetical.
 | [architecture/diagrams.md](architecture/diagrams.md) | C4, sequence, class, activity and deployment diagrams + PlantUML sources |
 | [diagrams/README.md](diagrams/README.md) | The PlantUML sources and their rendered PNGs, one row per diagram |
 | [diagrams/GENERATE_DIAGRAMS.md](diagrams/GENERATE_DIAGRAMS.md) | Rendering the PlantUML sources locally (CLI, server or IDE plugin) |
-| [CHANGELOG.md](CHANGELOG.md) | Version history |
+| [CHANGELOG.md](CHANGELOG.md) | Version history, 1.14.0 and newer |
+| [CHANGELOG-ARCHIVE.md](CHANGELOG-ARCHIVE.md) | Version history, 1.13.2 and older |
 
 ## Releasing & distributing
 

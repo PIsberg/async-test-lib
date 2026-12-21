@@ -149,6 +149,34 @@ final class RunReporter {
                 + " Printed once per JVM.";
     }
 
+    /** Whether {@link #announceAgentArguments} has printed in this JVM. */
+    static final AtomicBoolean AGENT_ARGUMENTS_ANNOUNCED = new AtomicBoolean();
+
+    /** Prints, once per JVM, the agent arguments the first full reports were made with (#2047). */
+    private static void announceAgentArguments() {
+        String line = agentArgumentsLine(TelemetryRegistry.agentArguments());
+        if (!line.isEmpty() && AGENT_ARGUMENTS_ANNOUNCED.compareAndSet(false, true)) {
+            System.err.println(line);
+        }
+    }
+
+    /**
+     * {@return the line saying how to attach the agent so that a rerun reports the same, or the empty
+     * string when no agent is attached}
+     *
+     * @param arguments what {@link TelemetryRegistry#agentArguments()} answered
+     */
+    static String agentArgumentsLine(@Nullable String arguments) {
+        if (arguments == null) {
+            return "";
+        }
+        return "[AsyncTest] The agent made the reports above "
+                + (arguments.isBlank() ? "with no arguments; to see them again, attach it with -javaagent:<async-test-agent jar>"
+                        : "with the arguments " + arguments + " ; to see them again, attach it with"
+                                + " -javaagent:<async-test-agent jar>=" + arguments)
+                + " . Printed once per JVM.";
+    }
+
     /**
      * {@link #analyzeAndGate}'s reporting half, for any set of reports: prints each, hands it to the
      * listeners, and, when {@code gate} is set, fails the test on the ones at or above failOn that
@@ -165,6 +193,7 @@ final class RunReporter {
         boolean fingerprinting = baseline.size() > 0 || Baseline.updateMode();
         boolean fullReports = Boolean.getBoolean(FULL_REPORT_PROPERTY);
         int folded = 0;
+        boolean inFull = false;
         int suppressed = 0;
         List<String> failing = new ArrayList<>();
         Map<String, List<String>> failingFingerprints = new LinkedHashMap<>();
@@ -211,6 +240,7 @@ final class RunReporter {
                 } else {
                     System.err.println(trustBanner(e.getKey(), grades));
                     System.err.println(onConsole(e.getValue()));
+                    inFull = true;
                 }
                 AsyncTestListenerRegistry.fireDetectorReport(e.getKey(), e.getValue(), structuredSeverity, grades);
                 if (trips) {
@@ -220,6 +250,9 @@ final class RunReporter {
             }
         } finally {
             strict = AsyncTestListenerRegistry.releaseListenerAssertions(outerStrict);
+        }
+        if (inFull) {
+            announceAgentArguments();
         }
         if (folded > 0) {
             System.err.println("[AsyncTest] " + folded + " PROMPT/ADVISORY report(s) shown as one line each;"
@@ -605,9 +638,10 @@ final class RunReporter {
         Map<String, List<GradedFindings.Grade>> graded = phase2Analysis.grades();
         Map<String, IssueSeverity> structured = phase2Analysis.severities();
         List<AssertionError> held;
+        Map<String, String> reports = phase2Analysis.get();
         @Nullable List<AssertionError> outer = AsyncTestListenerRegistry.holdListenerAssertions();
         try {
-            for (Map.Entry<String, String> finding : phase2Analysis.get().entrySet()) {
+            for (Map.Entry<String, String> finding : reports.entrySet()) {
                 List<GradedFindings.Grade> grades = graded.getOrDefault(finding.getKey(), List.of());
                 System.err.println("\n" + trustBanner(finding.getKey(), grades));
                 System.err.println(onConsole(finding.getValue()));
@@ -617,6 +651,9 @@ final class RunReporter {
         } finally {
             // Released in a finally, so a throwing report cannot leave the thread holding.
             held = AsyncTestListenerRegistry.releaseListenerAssertions(outer);
+        }
+        if (!reports.isEmpty()) {
+            announceAgentArguments();
         }
         return held;
     }

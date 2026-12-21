@@ -10,10 +10,13 @@ import se.deversity.vibetags.annotations.AIThreadSafe;
 import java.util.AbstractList;
 import java.util.ArrayList;
 import java.util.Collection;
+import java.util.Collections;
+import java.util.IdentityHashMap;
 import java.util.Iterator;
 import java.util.List;
 import java.util.ListIterator;
 import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.Callable;
 import java.util.concurrent.Future;
 import java.util.concurrent.RejectedExecutionHandler;
@@ -230,10 +233,16 @@ public final class DiscardedTaskFutureDetector {
         private final AtomicInteger started = new AtomicInteger();
         private final AtomicInteger finished = new AtomicInteger();
         private volatile int handedOver;
+        /** What the pool had begun, and what it had queued, before it was handed the first task. */
+        private final long begunBefore;
+        private final Set<Runnable> queuedBefore = Collections.newSetFromMap(new IdentityHashMap<>());
 
         private InvokeAllCall(ThreadPoolExecutor pool, String policy, List<Callable<T>> tasks) {
             this.pool = pool;
             this.policy = policy;
+            this.queuedBefore.addAll(pool.getQueue());
+            // Twice, for the lower: a task ending between a worker's two bookkeeping steps counts double.
+            this.begunBefore = Math.min(begun(pool), begun(pool));
             for (Callable<T> task : tasks) {
                 counted.add(() -> {
                     started.incrementAndGet();
@@ -307,11 +316,11 @@ public final class DiscardedTaskFutureDetector {
         if (given.contains(null)) { // the pool's to refuse, with its own exception
             return null;
         }
-        InvokeAllCall<T> call = new InvokeAllCall<>(pool, policy, given);
-        synchronized (lock) {
+        synchronized (lock) { // around the count too: the first call in the list has the earliest one
+            InvokeAllCall<T> call = new InvokeAllCall<>(pool, policy, given);
             inInvokeAll.add(call);
+            return call;
         }
-        return call;
     }
 
     /**
@@ -374,6 +383,7 @@ public final class DiscardedTaskFutureDetector {
      * seen somewhere: it has left the queue, then its worker is active, then it has started.
      */
     private static int discarded(ThreadPoolExecutor pool, List<InvokeAllCall<?>> calls) {
+        long begunNow = begun(pool); // before what the calls started, so a start between is not counted twice
         int queued = pool.getQueue().size();
         int active = pool.getActiveCount();
         int finished = 0;
@@ -390,7 +400,50 @@ public final class DiscardedTaskFutureDetector {
             return 0; // shutdownNow may have handed the tasks back
         }
         int aboutToStart = Math.max(0, active - (started - finished));
-        return handedOver - started - queued - aboutToStart;
+        int lost = handedOver - started - queued - aboutToStart;
+        // Each call with those after it is a bound of its own, so a busy pool does not let an older
+        // call's baseline hide what a later one lost (#2244 review).
+        int handedSince = 0;
+        int startedSince = 0;
+        for (int i = calls.size() - 1; i >= 0; i--) {
+            InvokeAllCall<?> call = calls.get(i);
+            handedSince += call.handedOver;
+            startedSince += call.started.get();
+            lost = Math.max(lost, handedSince - takenSince(pool, call, begunNow - startedSince));
+        }
+        return lost;
+    }
+
+    /**
+     * {@return how many tasks {@code pool} took, at most, since {@code call} started} It counts every
+     * caller's, so the rest of what was handed over is a drop even while other tasks keep the pool busy
+     * (#2244). A task that waited in the queue before the call is left out only while it is still there:
+     * one that is gone ran, was evicted or was removed, and the pool does not say which. Asked of each
+     * call in progress, with the calls after it.
+     *
+     * @param begunByOthers what the pool has begun, less what {@code call} and the calls after it started
+     */
+    private static int takenSince(ThreadPoolExecutor pool, InvokeAllCall<?> call, long begunByOthers) {
+        // A worker the pool started without a task is active until its thread first unlocks it, so the
+        // baseline can count tasks never begun (after prestartAllCoreThreads, say). Every task of these
+        // calls that started began after this one did, so what was begun less those is a bound too.
+        long before = Math.min(call.begunBefore, begunByOthers);
+        long taken = pool.getTaskCount() - before; // before the queue is read, or a task leaving it is missed
+        for (Runnable queued : pool.getQueue()) {
+            if (call.queuedBefore.contains(queued)) {
+                taken--;
+            }
+        }
+        return (int) Math.max(0, Math.min(Integer.MAX_VALUE, taken));
+    }
+
+    /**
+     * {@return the tasks {@code pool} has begun, roughly} A task that ends between the two reads is
+     * missed; one whose worker is between counting it complete and unlocking counts twice; and a worker
+     * started without a task counts as one until its thread first unlocks it.
+     */
+    private static long begun(ThreadPoolExecutor pool) {
+        return pool.getCompletedTaskCount() + pool.getActiveCount();
     }
 
     /**

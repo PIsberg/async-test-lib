@@ -146,6 +146,27 @@ public final class FileCheckThenActDetector implements RoundScoped {
         add(Kind.WRITE, file, start, moment(), inPlace && replaces, replaces && done, done);
     }
 
+    /**
+     * Withdraws the write the calling thread recorded on {@code file} from {@code start}: the agent saw
+     * it was an open of an empty file to lock it, which wrote nothing (#2242 review).
+     *
+     * @param file  the file; {@code null} is ignored
+     * @param start the {@link #moment()} the write was recorded with
+     */
+    @API(status = Status.INTERNAL)
+    public void withdrawWrite(@Nullable Path file, long start) {
+        if (file == null) {
+            return;
+        }
+        Path normalized = file.toAbsolutePath().normalize();
+        Thread self = Thread.currentThread();
+        if (round.removeIf(e -> e.kind() == Kind.WRITE && e.thread() == self // NOPMD CompareObjectsWithEquals - this very thread
+                && e.start() == start
+                && e.file().equals(normalized))) {
+            roundSize.decrementAndGet();
+        }
+    }
+
     private void add(Kind kind, @Nullable Path file, long start, long end, boolean onAbsence, boolean onRead,
                      boolean done) {
         if (file == null) {

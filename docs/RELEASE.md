@@ -96,7 +96,7 @@ Semantic versioning, with `-RCn` for release candidates:
 `DetectorType` deserves a specific warning, because it does not look like public API and is.
 Removing a constant is **source-breaking for every consumer naming it** in an `excludes`
 attribute, and the break lands at compile time in their test sources, not at runtime in ours.
-1.7.3 removed `UNCOMMITTED_CHANGES` this way. It was deliberate, documented in the changelog as
+1.7.3 removed `UNCOMMITTED_CHANGES` this way. It was deliberate, documented in the changelog (now [CHANGELOG-ARCHIVE.md](CHANGELOG-ARCHIVE.md)) as
 `Removed — … Breaking`, and enumerated in the japicmp excludes — but it shipped as a **PATCH**,
 which the rule above says is for bug fixes. The 2026-08-08 downstream sweep found the casualty:
 `skill3` failed to compile at eight sites, and only a source change let it move off 1.7.0-RC8.
@@ -135,7 +135,7 @@ Gradle build lists `mavenCentral()` before `mavenLocal()`.
 
 Deliberately **not** rewritten by the bump script:
 
-- `docs/CHANGELOG.md` version headings — that is history.
+- `docs/CHANGELOG.md` and `docs/CHANGELOG-ARCHIVE.md` version headings — that is history.
 - Prose stating a *minimum* version ("requires async-test-lib 1.7.0+") — semantically a floor,
   not a pin.
 
@@ -170,7 +170,7 @@ Then re-pin the japicmp baseline in `async-test-lib/pom.xml` to the version you 
 ```
 
 A version that never reached Central has no artifact to compare against. Mark its changelog
-heading `[YANKED]` (Keep a Changelog's marker, as on `## [1.13.0] - 2026-10-08 [YANKED]`) and both
+heading `[YANKED]` (Keep a Changelog's marker, as on `## [1.13.0] - 2026-10-08 [YANKED]` in the archive) and both
 baseline tests skip it, so 1.13.1 compares against 1.12.4.
 
 **This step is not optional, and skipping it used to be silent.** `JapicmpBaselineFreshnessTest`

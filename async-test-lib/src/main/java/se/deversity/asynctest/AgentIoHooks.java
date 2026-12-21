@@ -5,8 +5,10 @@ import java.io.BufferedWriter;
 import java.io.File;
 import java.io.FileInputStream;
 import java.io.FileOutputStream;
+import java.io.FilterInputStream;
 import java.io.IOException;
 import java.io.InputStream;
+import java.io.InputStreamReader;
 import java.io.OutputStream;
 import java.net.InetAddress;
 import java.net.Socket;
@@ -38,14 +40,17 @@ import java.nio.channels.SelectableChannel;
 import java.nio.channels.SelectionKey;
 import java.nio.channels.Selector;
 import java.nio.charset.Charset;
+import java.nio.charset.CharsetDecoder;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.CopyOption;
 import java.nio.file.Files;
-import java.nio.file.InvalidPathException;
 import java.nio.file.LinkOption;
+import java.nio.file.NoSuchFileException;
 import java.nio.file.OpenOption;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
 import java.nio.file.StandardOpenOption;
+import java.nio.file.attribute.BasicFileAttributes;
 import java.nio.file.attribute.FileAttribute;
 import java.sql.Connection;
 import java.sql.PreparedStatement;
@@ -128,7 +133,7 @@ import se.deversity.vibetags.annotations.AIContract;
  *
  * @since 1.16.0
  */
-@AIContract(reason = "Called from bytecode the agent rewrites: the method names and erased signatures here are matched by CollectionAccessWeaver.IO_ENTRIES and cannot change independently of it, and each hook returns exactly what the call it replaces returns. Every hook records before it makes the call, because the finding is that the lock was held while the thread blocked, which a call that blocks forever or throws still did, and then makes the original call with the same arguments and propagates its exceptions unchanged. The HeldLocks.anyHeld() check comes before anything but BlockingCleanerActionDetector.anyActionRuns(), one read of a counter that is zero unless a watched Cleaner action runs (#2233), so a call outside any lock costs two reads and allocates nothing: InputStream.read is among the hottest calls in user code. A stream is recorded only when it is a file or socket stream itself (realIo), because the weaver sees the static type and a ByteArrayInputStream or a buffering wrapper typed InputStream reaches the same hook; a numeric InetAddress is parsed, not resolved, and records nothing. DriverManager.getConnection must never be woven here: it is caller-sensitive and would search for drivers through this class's loader. The Files checks, reads, writes, copies and moves, and File.exists, also feed FileCheckThenActDetector (#2034) whether or not a lock is held: the moment before the call is taken first and the event recorded once the call ended, a write that threw as one that failed. fileAppending, fileOpeningToWrite, fileOpeningToRead and fileOpened (#2238) replace no call: FileOpenWeaver inserts them around a java.io constructor, so none of them may throw. The FileChannel and AsynchronousFileChannel lock hooks (#2188) feed NioFileLockConcurrencyDetector instead and are not guarded by HeldLocks, because an unserialized file lock is the finding whether or not a JVM lock is held: they record the attempt with its range before the call and the returned lock after it, and the file comes from FileChannelPaths, so a channel whose file cannot be read records nothing. The Selector, SelectableChannel.register and SelectionKey.interestOps hooks (#2189) feed NioSelectorConcurrencyDetector, also without the HeldLocks gate since the detector confirms the locks itself: a select or a key-set read is recorded before the call, and an open, a register, an interest change or a wakeup after it, because each of those is only true once the call returned. The asynchronous channel hooks (#2190) feed NioAsyncChannelConcurrencyDetector: the submission is recorded before the call, a handler is wrapped inside the hook (never at the call site, which stays stack-neutral) so the completion is recorded before the user's handler runs, and a returned Future is queued in AsyncChannelOps and swept as completed once done, so a finished operation is never judged pending. asyncBufferAccess is called from the woven ByteBuffer hooks and must stay a single volatile read until an asynchronous operation was woven, "
+@AIContract(reason = "Called from bytecode the agent rewrites: the method names and erased signatures here are matched by CollectionAccessWeaver.IO_ENTRIES and cannot change independently of it, and each hook returns exactly what the call it replaces returns (one exception, for FileCheckThenActDetector, below). Every hook records before it makes the call, because the finding is that the lock was held while the thread blocked, which a call that blocks forever or throws still did, and then makes the original call with the same arguments and propagates its exceptions unchanged. The HeldLocks.anyHeld() check comes before anything but BlockingCleanerActionDetector.anyActionRuns(), one read of a counter that is zero unless a watched Cleaner action runs (#2233), so a call outside any lock costs two reads and allocates nothing: InputStream.read is among the hottest calls in user code. A stream is recorded only when it is a file or socket stream itself (realIo), because the weaver sees the static type and a ByteArrayInputStream or a buffering wrapper typed InputStream reaches the same hook; a numeric InetAddress is parsed, not resolved, and records nothing. DriverManager.getConnection must never be woven here: it is caller-sensitive and would search for drivers through this class's loader. The Files checks, reads, writes, copies and moves, and File.exists, also feed FileCheckThenActDetector (#2034) whether or not a lock is held: the moment before the call is taken first and the event recorded once the call ended, a write that threw as one that failed; the one exception to returning what the replaced call returns: a default file system stream newInputStream or newBufferedReader hands back is wrapped so its read is recorded once its first read returned, not at the open (#2247), and realIo still counts it as a file's; another provider's stream is returned as it is and read at the open. fileAppending, fileOpeningToWrite, fileOpeningToRead and fileOpened (#2238) replace no call: FileOpenWeaver inserts them around a java.io constructor, so none of them may throw. The FileChannel and AsynchronousFileChannel lock hooks (#2188) feed NioFileLockConcurrencyDetector instead and are not guarded by HeldLocks, because an unserialized file lock is the finding whether or not a JVM lock is held: they record the attempt with its range before the call and the returned lock after it, and the file comes from FileChannelPaths, so a channel whose file cannot be read records nothing. The Selector, SelectableChannel.register and SelectionKey.interestOps hooks (#2189) feed NioSelectorConcurrencyDetector, also without the HeldLocks gate since the detector confirms the locks itself: a select or a key-set read is recorded before the call, and an open, a register, an interest change or a wakeup after it, because each of those is only true once the call returned. The asynchronous channel hooks (#2190) feed NioAsyncChannelConcurrencyDetector: the submission is recorded before the call, a handler is wrapped inside the hook (never at the call site, which stays stack-neutral) so the completion is recorded before the user's handler runs, and a returned Future is queued in AsyncChannelOps and swept as completed once done, so a finished operation is never judged pending. asyncBufferAccess is called from the woven ByteBuffer hooks and must stay a single volatile read until an asynchronous operation was woven, "
         + "and so must mappedAccess until a woven map was recorded (#2191). The functional-interface hooks (#2184) make the original call in every case: "
         + "outside a lock they cost one field read, and a callback frame they open is closed in a finally, so a callback that throws still closes it.")
 public final class AgentIoHooks {
@@ -206,7 +211,7 @@ public final class AgentIoHooks {
         if (!exists && before > 0) {
             try {
                 checked(file.toPath(), before, false);
-            } catch (InvalidPathException e) { // NOPMD - a File may hold a name no Path can; nobody can write it
+            } catch (RuntimeException e) { // NOPMD - a name no Path can hold, or a File whose toPath() throws
                 return false;
             }
         }
@@ -253,19 +258,105 @@ public final class AgentIoHooks {
         return write(path, options, () -> Files.newBufferedWriter(path, charset, options));
     }
 
-    /** Weaves {@code Files.newInputStream(Path, OpenOption[])}: the read counts where the stream opens (#2238). */
+    /**
+     * Weaves {@code Files.newInputStream(Path, OpenOption[])} (#2238): the read counts where the stream
+     * is first read, not where it opens, since code may open it before taking the lock that guards
+     * its reads (#2247).
+     */
     public static InputStream filesNewInputStream(Path path, OpenOption... options) throws IOException {
-        return read(path, Files.newInputStream(path, options));
+        InputStream in = Files.newInputStream(path, options);
+        FileCheckThenActDetector detector = AsyncTestContext.currentFileCheckThenActDetector();
+        if (detector == null) {
+            return in;
+        }
+        // Only the default file system's own stream is wrapped: another provider's class is left as the
+        // caller may expect it, and its read counts at the open, as before (#2247 review).
+        return realIo(in) ? new ReadWhereRead(in, detector, path) : read(path, in);
     }
 
-    /** Weaves {@code Files.newBufferedReader(Path)}. */
+    /** Weaves {@code Files.newBufferedReader(Path)}: built as the JDK builds it, on a stream read where read. */
     public static BufferedReader filesNewBufferedReader(Path path) throws IOException {
-        return read(path, Files.newBufferedReader(path));
+        return filesNewBufferedReader(path, StandardCharsets.UTF_8);
     }
 
-    /** Weaves {@code Files.newBufferedReader(Path, Charset)}. */
+    /** Weaves {@code Files.newBufferedReader(Path, Charset)}: built as the JDK builds it, on a stream read where read. */
     public static BufferedReader filesNewBufferedReader(Path path, Charset charset) throws IOException {
-        return read(path, Files.newBufferedReader(path, charset));
+        FileCheckThenActDetector detector = AsyncTestContext.currentFileCheckThenActDetector();
+        if (detector == null) {
+            return Files.newBufferedReader(path, charset);
+        }
+        CharsetDecoder decoder = charset.newDecoder();
+        return new BufferedReader(new InputStreamReader(filesNewInputStream(path), decoder));
+    }
+
+    /**
+     * A default file system stream that tells {@link FileCheckThenActDetector} it was read once its
+     * first read returned, on the thread that read it (#2247). Every read delegates, so the stream
+     * behaves as the one it wraps; one that is never read, or whose reads all threw, records nothing.
+     * Only the first read counts: a header read before a lock and the rest inside it are judged from
+     * the header, and another thread reading on is not recorded. Both are misses, never a finding.
+     */
+    private static final class ReadWhereRead extends FilterInputStream {
+        private final FileCheckThenActDetector detector;
+        private final Path path;
+        private volatile boolean counted;
+
+        ReadWhereRead(InputStream in, FileCheckThenActDetector detector, Path path) {
+            super(in);
+            this.detector = detector;
+            this.path = path;
+        }
+
+        private void reading() {
+            if (!counted) {
+                counted = true;
+                detector.recordRead(path);
+            }
+        }
+
+        // Each records after the call returned, as every other read hook does: a write that
+        // overlapped the read may be what it saw.
+        @Override
+        public int read() throws IOException {
+            int b = in.read();
+            reading();
+            return b;
+        }
+
+        @Override
+        public int read(byte[] b, int off, int len) throws IOException {
+            int n = in.read(b, off, len);
+            reading();
+            return n;
+        }
+
+        @Override
+        public byte[] readAllBytes() throws IOException {
+            byte[] all = in.readAllBytes();
+            reading();
+            return all;
+        }
+
+        @Override
+        public byte[] readNBytes(int len) throws IOException {
+            byte[] some = in.readNBytes(len);
+            reading();
+            return some;
+        }
+
+        @Override
+        public int readNBytes(byte[] b, int off, int len) throws IOException {
+            int n = in.readNBytes(b, off, len);
+            reading();
+            return n;
+        }
+
+        @Override
+        public long transferTo(OutputStream out) throws IOException {
+            long n = in.transferTo(out);
+            reading();
+            return n;
+        }
     }
 
     /** Weaves {@code Files.lines(Path)}. */
@@ -311,10 +402,21 @@ public final class AgentIoHooks {
      * @param writes whether it empties or appends to the file, rather than reading it
      * @param append whether it keeps what is there
      */
-    private record Opening(@Nullable Path path, long start, boolean writes, boolean append) {
+    private record Opening(@Nullable Path path, long start, boolean writes, boolean append, boolean wasEmpty) {
     }
 
-    private static final Opening APPENDING = new Opening(null, 0, true, true);
+    private static final Opening APPENDING = new Opening(null, 0, true, true, false);
+
+    /**
+     * The calling thread's last constructor that opened an empty file to write it: if the thread locks
+     * that file next, the open was the lock-file idiom, which loses nothing (#2242 review). Replaced by
+     * the next constructor, and taken by the next {@code FileChannel} lock.
+     */
+    private static final ThreadLocal<Emptied> EMPTIED = new ThreadLocal<>();
+
+    /** A recorded open that lost nothing, and the detector of the run that recorded it. */
+    private record Emptied(FileCheckThenActDetector detector, Path path, long start) {
+    }
 
     /**
      * The constructor the calling thread is about to run. Set immediately before it and taken
@@ -338,14 +440,36 @@ public final class AgentIoHooks {
     public static void fileOpeningToWrite(@Nullable Object fileOrName) {
         long start = moment();
         if (start > 0) {
-            OPENING.set(new Opening(pathOf(fileOrName), start, true, APPENDING.equals(OPENING.get())));
+            boolean append = APPENDING.equals(OPENING.get());
+            Path path = pathOf(fileOrName);
+            OPENING.set(new Opening(path, start, true, append, !append && losesNothing(path)));
+        }
+    }
+
+    /**
+     * {@return whether opening {@code path} to write it would lose nothing}: it is not there, or is a
+     * file that holds nothing. Code that only opens such a file to lock it writes nothing (#2242 review).
+     * A file still being written by the thread that created it is empty too, so this alone decides
+     * nothing: {@link #lockingAfterAnOpen} does, when the same thread locks the file next.
+     */
+    private static boolean losesNothing(@Nullable Path path) {
+        if (path == null) {
+            return false;
+        }
+        try {
+            BasicFileAttributes found = Files.readAttributes(path, BasicFileAttributes.class);
+            return found.isRegularFile() && found.size() == 0;
+        } catch (NoSuchFileException absent) {
+            return true;
+        } catch (IOException | RuntimeException e) { // NOPMD - not known to lose nothing, so the open counts
+            return false;
         }
     }
 
     /** Inserted before a {@code FileInputStream} or {@code FileReader} constructor that opens a file (#2238). */
     public static void fileOpeningToRead(@Nullable Object fileOrName) {
         if (AsyncTestContext.currentFileCheckThenActDetector() != null) {
-            OPENING.set(new Opening(pathOf(fileOrName), 0, false, false));
+            OPENING.set(new Opening(pathOf(fileOrName), 0, false, false, false));
         }
     }
 
@@ -357,8 +481,13 @@ public final class AgentIoHooks {
             return;
         }
         OPENING.remove();
+        EMPTIED.remove();
         if (opening.writes()) {
             detector.recordObservedWrite(opening.path(), opening.start(), true, !opening.append(), true);
+            Path opened = opening.path();
+            if (opening.wasEmpty() && opened != null) {
+                EMPTIED.set(new Emptied(detector, opened, opening.start()));
+            }
         } else {
             detector.recordRead(opening.path());
         }
@@ -368,7 +497,7 @@ public final class AgentIoHooks {
         try {
             return fileOrName instanceof File file ? file.toPath()
                     : fileOrName instanceof String name ? Path.of(name) : null;
-        } catch (InvalidPathException e) { // NOPMD - the constructor refuses the name, or nobody else can write it
+        } catch (RuntimeException e) { // NOPMD - an invalid name, or a File whose toPath() throws: never into user code
             return null;
         }
     }
@@ -1467,8 +1596,31 @@ public final class AgentIoHooks {
         }
     }
 
+    /**
+     * Withdraws the write the calling thread's last {@code java.io} constructor recorded, when it emptied
+     * a file that was empty and {@code channel} is that file's: the thread opened it to lock it, the
+     * lock-file idiom, and wrote nothing anyone could lose (#2242 review). One {@code ThreadLocal} read
+     * otherwise.
+     */
+    private static void lockingAfterAnOpen(FileChannel channel) {
+        Emptied opened = EMPTIED.get();
+        if (opened == null) {
+            return;
+        }
+        EMPTIED.remove();
+        // Only the run that recorded the open: a pooled thread may carry one over from an earlier run.
+        if (opened.detector() != AsyncTestContext.currentFileCheckThenActDetector()) { // NOPMD CompareObjectsWithEquals - this very run
+            return;
+        }
+        Path file = FileChannelPaths.of(channel);
+        if (file != null && file.toAbsolutePath().normalize().equals(opened.path().toAbsolutePath().normalize())) {
+            opened.detector().withdrawWrite(opened.path(), opened.start());
+        }
+    }
+
     /** Weaves {@code FileChannel.lock()}. */
     public static FileLock fileChannelLock(FileChannel channel) throws IOException {
+        lockingAfterAnOpen(channel);
         Path file = lockAttempt(channel, 0, Long.MAX_VALUE);
         FileLock lock = channel.lock();
         lockAcquired(file, lock);
@@ -1478,6 +1630,7 @@ public final class AgentIoHooks {
     /** Weaves {@code FileChannel.lock(long, long, boolean)}. */
     public static FileLock fileChannelLock(FileChannel channel, long position, long size, boolean shared)
             throws IOException {
+        lockingAfterAnOpen(channel);
         Path file = lockAttempt(channel, position, size);
         FileLock lock = channel.lock(position, size, shared);
         lockAcquired(file, lock);
@@ -1486,6 +1639,7 @@ public final class AgentIoHooks {
 
     /** Weaves {@code FileChannel.tryLock()}. */
     public static @Nullable FileLock fileChannelTryLock(FileChannel channel) throws IOException {
+        lockingAfterAnOpen(channel);
         Path file = lockAttempt(channel, 0, Long.MAX_VALUE);
         FileLock lock = channel.tryLock();
         lockAcquired(file, lock);
@@ -1495,6 +1649,7 @@ public final class AgentIoHooks {
     /** Weaves {@code FileChannel.tryLock(long, long, boolean)}. */
     public static @Nullable FileLock fileChannelTryLock(FileChannel channel, long position, long size,
             boolean shared) throws IOException {
+        lockingAfterAnOpen(channel);
         Path file = lockAttempt(channel, position, size);
         FileLock lock = channel.tryLock(position, size, shared);
         lockAcquired(file, lock);
@@ -1644,7 +1799,8 @@ public final class AgentIoHooks {
      * @param stream the receiver of a woven stream call
      */
     static boolean realIo(Object stream) {
-        if (stream instanceof FileInputStream || stream instanceof FileOutputStream) {
+        if (stream instanceof FileInputStream || stream instanceof FileOutputStream
+                || stream instanceof ReadWhereRead) { // wraps only a default file system stream (#2247)
             return true;
         }
         String pkg = stream.getClass().getPackageName();

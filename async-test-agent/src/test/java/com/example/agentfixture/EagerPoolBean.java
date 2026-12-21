@@ -2,6 +2,7 @@ package com.example.agentfixture;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.concurrent.ArrayBlockingQueue;
 import java.util.concurrent.BlockingQueue;
 import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.RejectedExecutionException;
@@ -113,6 +114,21 @@ public final class EagerPoolBean {
         void requeue(Runnable task) throws InterruptedException {
             getQueue().put(own);
             getQueue().put(task);
+        }
+    }
+
+    /**
+     * Passes every task on to {@code super.execute}, with the JDK's {@code DiscardOldestPolicy}, which
+     * evicts the head of the queue and hands the task it was given back to this {@code execute}.
+     */
+    public static final class DiscardingOldestPool extends ThreadPoolExecutor {
+        public DiscardingOldestPool() {
+            super(1, 1, 0, TimeUnit.SECONDS, new ArrayBlockingQueue<>(1), new ThreadPoolExecutor.DiscardOldestPolicy());
+        }
+
+        @Override
+        public void execute(Runnable task) {
+            super.execute(task);
         }
     }
 

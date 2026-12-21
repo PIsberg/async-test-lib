@@ -50,7 +50,7 @@ public final class DroppingLoader implements AutoCloseable {
 
     /**
      * {@return the values, if the pool ran every task}; a pool that dropped one keeps the caller here
-     * (#2240). There are three, since the busy worker and the queued task may each stand for one of them.
+     * (#2240).
      */
     public List<Future<String>> loadAll() throws InterruptedException {
         return pool.invokeAll(List.<Callable<String>>of(() -> "one", () -> "two", () -> "three"));

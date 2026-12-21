@@ -6,19 +6,24 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import se.deversity.asynctest.report.Violation;
 
+import java.io.BufferedReader;
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
 import java.io.File;
 import java.io.FileWriter;
 import java.io.IOException;
+import java.io.InputStream;
 import java.nio.channels.FileChannel;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.FileAlreadyExistsException;
+import java.nio.file.FileSystem;
+import java.nio.file.FileSystems;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
 import java.nio.file.StandardOpenOption;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.Callable;
 import java.util.concurrent.ExecutionException;
@@ -236,14 +241,160 @@ class AgentFileCheckHooksTest {
         });
     }
 
+    /** Opened before another thread's write and read after it: the read is what counts, not the open (#2247). */
     @Test
-    void aStreamReadCountsWhereItOpens() throws Exception {
+    void aStreamOpenedBeforeAWriteButReadAfterItIsSilent() throws Exception {
+        assertSilentWhenReadAfterTheirWrite(() -> AgentIoHooks.filesNewInputStream(file), in -> {
+            try (InputStream stream = (InputStream) in) {
+                return new String(stream.readAllBytes(), StandardCharsets.UTF_8);
+            }
+        });
+    }
+
+    @Test
+    void aReaderOpenedBeforeAWriteButReadAfterItIsSilent() throws Exception {
+        assertSilentWhenReadAfterTheirWrite(() -> AgentIoHooks.filesNewBufferedReader(file), in -> {
+            try (BufferedReader reader = (BufferedReader) in) {
+                return reader.readLine();
+            }
+        });
+        assertSilentWhenReadAfterTheirWrite(() -> AgentIoHooks.filesNewBufferedReader(file, StandardCharsets.UTF_8), in -> {
+            try (BufferedReader reader = (BufferedReader) in) {
+                return reader.readLine();
+            }
+        });
+    }
+
+    /** The stream handed back is still a file's to the blocking-I/O-under-lock hooks. */
+    @Test
+    void theStreamHandedBackIsStillRealIo() throws Exception {
+        Files.writeString(file, "old");
+        try (InputStream in = AgentIoHooks.filesNewInputStream(file)) {
+            assertTrue(AgentIoHooks.realIo(in), in.getClass().getName());
+        }
+    }
+
+    /** Another file system's stream is handed back as it is, and stays out of the blocking-I/O hooks. */
+    @Test
+    void aZipFileSystemStreamIsNotWrapped() throws Exception {
+        Path zip = file.resolveSibling("fs.zip");
+        try (FileSystem fs = FileSystems.newFileSystem(zip, Map.of("create", "true"))) {
+            Path inside = fs.getPath("/entry.txt");
+            Files.writeString(inside, "zipped");
+            try (InputStream in = AgentIoHooks.filesNewInputStream(inside)) {
+                assertFalse(AgentIoHooks.realIo(in), in.getClass().getName());
+                assertEquals("zipped", new String(in.readAllBytes(), StandardCharsets.UTF_8));
+            }
+        }
+    }
+
+    /** A read that threw read nothing: the read is recorded once it returned. */
+    @Test
+    void aReadThatThrowsReadsNothing() throws Exception {
+        Files.writeString(file, "old");
+        on(first, () -> {
+            InputStream in = AgentIoHooks.filesNewInputStream(file);
+            in.close();
+            assertThrows(IOException.class, in::read, "premise: a read after close throws");
+            return null;
+        });
+        on(second, () -> AgentIoHooks.filesWriteString(file, "theirs"));
+        on(first, () -> AgentIoHooks.filesWriteString(file, "mine"));
+        assertFalse(AsyncTestContext.fileCheckThenActDetector().analyze().hasIssues());
+    }
+
+    @Test
+    void aStreamOpenedButNeverReadReadsNothing() throws Exception {
+        Files.writeString(file, "old");
+        on(first, () -> {
+            AgentIoHooks.filesNewInputStream(file).close();
+            return null;
+        });
+        on(second, () -> AgentIoHooks.filesWriteString(file, "theirs"));
+        on(first, () -> AgentIoHooks.filesWriteString(file, "mine"));
+        assertFalse(AsyncTestContext.fileCheckThenActDetector().analyze().hasIssues());
+    }
+
+    /** What a test hands the opened stream or reader to, to read it. */
+    private interface ReadIt {
+        String read(Object opened) throws IOException;
+    }
+
+    /** The first thread opens, the second writes, then the first reads what the second wrote and writes. */
+    private void assertSilentWhenReadAfterTheirWrite(Callable<?> open, ReadIt read) throws Exception {
+        Files.writeString(file, "old");
+        Object[] opened = new Object[1];
+        on(first, () -> opened[0] = open.call());
+        on(second, () -> AgentIoHooks.filesWriteString(file, "theirs"));
+        on(first, () -> {
+            assertEquals("theirs", read.read(opened[0]), "premise: the read saw the other thread's write");
+            return AgentIoHooks.filesWriteString(file, "mine");
+        });
+        List<Violation> found = AsyncTestContext.fileCheckThenActDetector().analyze().structuredViolations;
+        assertTrue(found.isEmpty(), found::toString);
+        AsyncTestContext.fileCheckThenActDetector().markInvocationStart(); // a fresh round for the next call
+    }
+
+    @Test
+    void aStreamReadCountsWhereItIsRead() throws Exception {
         assertReportedAfterARead(() -> {
             try (var in = AgentIoHooks.filesNewInputStream(file)) {
                 assertEquals("old", new String(in.readAllBytes(), StandardCharsets.UTF_8));
             }
             return null;
         });
+    }
+
+    // Every way of reading the wrapped stream records the read, and reads what the file holds (#2247).
+    @Test
+    void aStreamReadByReadCounts() throws Exception {
+        everyReadOfTheStreamCounts("read");
+    }
+
+    @Test
+    void aStreamReadByReadRangeCounts() throws Exception {
+        everyReadOfTheStreamCounts("readRange");
+    }
+
+    @Test
+    void aStreamReadByReadNBytesCounts() throws Exception {
+        everyReadOfTheStreamCounts("readNBytes");
+    }
+
+    @Test
+    void aStreamReadByReadNBytesIntoCounts() throws Exception {
+        everyReadOfTheStreamCounts("readNBytesInto");
+    }
+
+    @Test
+    void aStreamReadByTransferToCounts() throws Exception {
+        everyReadOfTheStreamCounts("transferTo");
+    }
+
+    private void everyReadOfTheStreamCounts(String how) throws Exception {
+        assertReportedAfterARead(() -> {
+            try (InputStream in = AgentIoHooks.filesNewInputStream(file)) {
+                String got = readBy(how, in);
+                assertTrue(!got.isEmpty() && "old".startsWith(got), got);
+            }
+            return null;
+        });
+    }
+
+    private static String readBy(String how, InputStream in) throws IOException {
+        byte[] b = new byte[3];
+        return switch (how) {
+            case "read" -> String.valueOf((char) in.read());
+            case "readRange" -> new String(b, 0, in.read(b, 0, 3), StandardCharsets.UTF_8);
+            case "readNBytes" -> new String(in.readNBytes(3), StandardCharsets.UTF_8);
+            case "readNBytesInto" -> new String(b, 0, in.readNBytes(b, 0, 3), StandardCharsets.UTF_8);
+            case "transferTo" -> {
+                ByteArrayOutputStream out = new ByteArrayOutputStream();
+                in.transferTo(out);
+                yield out.toString(StandardCharsets.UTF_8);
+            }
+            default -> throw new IllegalArgumentException(how);
+        };
     }
 
     @Test
@@ -344,6 +495,28 @@ class AgentFileCheckHooksTest {
             AgentIoHooks.fileOpeningToWrite("a\0b");
             AgentIoHooks.fileOpened();
             AgentIoHooks.fileOpeningToWrite(null);
+            AgentIoHooks.fileOpened();
+            return null;
+        });
+        assertFalse(AsyncTestContext.fileCheckThenActDetector().analyze().hasIssues());
+    }
+
+    /** A {@code File} subclass may refuse {@code toPath()}; the hooks run inside user code and must not throw. */
+    @Test
+    void aFileWhosePathThrowsIsNotRecordedAndThrowsNothing() throws Exception {
+        File refusing = new File(file.toString()) {
+            private static final long serialVersionUID = 1L;
+
+            @Override
+            public Path toPath() {
+                throw new IllegalStateException("no path for this file");
+            }
+        };
+        on(first, () -> {
+            assertFalse(AgentIoHooks.fileExists(refusing));
+            AgentIoHooks.fileOpeningToWrite(refusing);
+            AgentIoHooks.fileOpened();
+            AgentIoHooks.fileOpeningToRead(refusing);
             AgentIoHooks.fileOpened();
             return null;
         });

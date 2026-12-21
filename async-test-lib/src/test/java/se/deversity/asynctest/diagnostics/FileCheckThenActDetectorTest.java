@@ -42,6 +42,26 @@ class FileCheckThenActDetectorTest {
     }
 
     @Test
+    void aWithdrawnWriteIsNoWriteAndOnlyTheCallersOwnIsWithdrawn() throws Exception {
+        on(first, () -> detector.recordCheckedAbsent(MODEL));
+        on(second, () -> detector.recordCheckedAbsent(MODEL));
+        long[] starts = new long[2];
+        on(first, () -> {
+            starts[0] = detector.moment();
+            detector.recordObservedWrite(MODEL, starts[0], true, true, true);
+        });
+        on(second, () -> {
+            starts[1] = detector.moment();
+            detector.recordObservedWrite(MODEL, starts[1], true, true, true);
+        });
+        on(first, () -> detector.withdrawWrite(MODEL, starts[1])); // the other thread's: stays
+        assertEquals(1, findings().size(), findings()::toString);
+
+        on(second, () -> detector.withdrawWrite(MODEL.toAbsolutePath(), starts[1])); // the same file, named absolutely
+        assertSilent();
+    }
+
+    @Test
     void twoThreadsThatBothFoundNoFileAndBothWroteItAreReported() throws Exception {
         on(first, () -> detector.recordCheckedAbsent(MODEL));
         on(second, () -> detector.recordCheckedAbsent(MODEL));

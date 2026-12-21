@@ -137,7 +137,7 @@ done behind the existing API. Only deletions must wait for 2.0.
   2026-10-06 added the base class with weak identity keys and moved the five `Shared*` detectors
   whose scaffolding was identical; ten more waves moved every detector whose state is per
   subject, each with a retention test that was red on the old code. What stays on its own map
-  is listed in the changelog entry for #918, with the reason. The thread-id/name key sets live in
+  is listed in the changelog entry for #918 ([CHANGELOG-ARCHIVE.md](../CHANGELOG-ARCHIVE.md)), with the reason. The thread-id/name key sets live in
   `SelfGuard.ThreadTrackedInstance`, and the enabled flag stayed per detector, since only some
   detectors have one): owns the instance map, `stateFor()` (get-then-computeIfAbsent hot path),
   the unnamed label, and `clearStates()` for `reset()`.

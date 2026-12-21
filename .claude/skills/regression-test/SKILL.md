@@ -295,7 +295,7 @@ Find out whether the library or the consumer is wrong, and do not guess:
 2. Diff the enum across the **sha1-verified** published jars — never `~/.m2` unchecked. The
    preflight script is the pattern; download each version, verify, then
    `javap -cp <jar> se.deversity.asynctest.DetectorType`.
-3. Check `docs/CHANGELOG.md` for that version. A removal recorded under **Removed — … Breaking**
+3. Check `docs/CHANGELOG.md` for that version (`docs/CHANGELOG-ARCHIVE.md` for 1.13.2 and older). A removal recorded under **Removed — … Breaking**
    is intentional; fix the consumer. A removal nobody documented is a library defect; fix it
    here and say so.
 
