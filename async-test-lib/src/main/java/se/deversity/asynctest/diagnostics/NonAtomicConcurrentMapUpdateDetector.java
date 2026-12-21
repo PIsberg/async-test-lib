@@ -1554,7 +1554,7 @@ public final class NonAtomicConcurrentMapUpdateDetector {
                 held.worstRemoved = counts.removed;
                 held.worstCreated = counts.created;
             }
-            if (held.keys.size() > 0 && held.shownKeys.size() < LostBuilds.KEYS_SHOWN) {
+            if (held.shownKeys.size() < LostBuilds.KEYS_SHOWN) {
                 held.shownKeys.add(String.valueOf(key));
             }
             held.threads.addAll(counts.threads);
@@ -1565,7 +1565,7 @@ public final class NonAtomicConcurrentMapUpdateDetector {
     /** One map's count for #2033: the keys followed, and the rounds whose removals outnumbered what there was. */
     private static final class ClaimMap {
         final String label;
-        final ConcurrentHashMap<Object, Claims> keys = new ConcurrentHashMap<>();
+        final Map<Object, Claims> keys = new ConcurrentHashMap<>();
         /** Set once a write the count cannot see touched the map; it is judged no more. */
         volatile boolean untracked;
         // Guarded by this.
