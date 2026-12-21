@@ -27,7 +27,9 @@ import java.lang.ref.WeakReference;
  * ({@link AsyncTestContext#agentContext()}), and a pool thread killed by a task a run handed over
  * through a woven {@code execute} belongs to that run, whichever run constructed the thread. A
  * thread constructed under a run that is over and started by a later one belongs to the later. A
- * thread that belongs to no run, or to one whose analysis has started, is only passed on: without
+ * thread that belongs to no run, or to one whose analysis has started, is only passed on, even with
+ * {@code -Dasynctest.attributeUnownedThreads=true}, which lends such a thread to a run for the agent's
+ * hooks but never makes its death the run's ({@link AsyncTestContext#ownedContext()}, #2253): without
  * the agent, a pool kept in a static belongs to the run that first constructed its thread, so a
  * later run's task that kills it is missed rather than blamed on the wrong test.
  *
@@ -227,7 +229,8 @@ public final class BodyThreadFailures {
         }
         // Constructed under a run that is over, or under none: a run that started the thread
         // through a woven Thread.start since then is the one it works for.
-        AsyncTestContext startedBy = AsyncTestContext.agentContext();
+        // By ownership only: a thread no run owns is never this run's death to report (#2253).
+        AsyncTestContext startedBy = AsyncTestContext.ownedContext();
         return startedBy != null ? startedBy : run;
     }
 }

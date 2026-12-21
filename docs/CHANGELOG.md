@@ -40,11 +40,17 @@ Releases 1.13.2 and older are in [CHANGELOG-ARCHIVE.md](CHANGELOG-ARCHIVE.md).
   drew no finding in a test driving CXF through `HttpClient`. Opted in, such an access counts as the
   run's while no other `@AsyncTest` run has overlapped it, and the run logs
   `runner.telemetry.unowned-attributed` with the count. Off by default: the thread may be one an
-  earlier test left running, or an ordinary `@Test` beside the run under JUnit parallel execution,
-  so its findings stay `AtomicityValidator`'s `PROMPT` grade. Once another run overlaps, even
+  earlier test left running, so its findings stay `AtomicityValidator`'s `PROMPT` grade. Refused
+  under JUnit parallel execution (`junit.jupiter.execution.parallel.enabled=true`, whatever the
+  mode defaults or `@Isolated`), with one `runner.telemetry.unowned-refused` warning per JVM, since an ordinary `@Test` beside the run is not
+  counted as overlapping it and would be taken as the run's (#2252). Once another run overlaps, even
   briefly, nothing more is attributed, and the thread running the run (its per-invocation hooks) is
-  never counted. Field accesses and the queue and `StampedLock` marks only; a thread such a thread
-  starts is not adopted, and the collection hooks' own detectors still see nothing of it.
+  never counted. What is attributed: field accesses and the queue and `StampedLock` marks, and (#2253)
+  every detector the agent's hooks reach on such a thread (collections, shared instances,
+  executors, locks, latches, coroutines), a check-then-act on a `ConcurrentHashMap` among them, with
+  the threads and pool tasks it starts or submits. Never attributed: such a thread's death, which a
+  run fails on only for a thread it started, and the test-author `AsyncTestContext` accessors, which
+  still refuse outside a run.
 
 - **`CONCURRENT_CLOSE_RACE` hears a `Formatter` closed under its writer** (#2206). With `collections=true`
   both `format` overloads, `flush`, `out`, `locale` and `toString` are bracketed and `close()` recorded as
