@@ -1668,7 +1668,6 @@ final class CollectionAccessWeaver {
             Entry.call(java.io.RandomAccessFile.class, "writeChars", "rafWriteChars", String.class),
             Entry.call(java.io.RandomAccessFile.class, "close", "rafClose"),
             // A Scanner closed under a thread still reading it (#2206); final, so the class is the JDK's.
-            Entry.call(java.util.Scanner.class, "hasNext", "scannerHasNext"),
             Entry.call(java.util.Scanner.class, "next", "scannerNext"),
             Entry.call(java.util.Scanner.class, "hasNextLine", "scannerHasNextLine"),
             Entry.call(java.util.Scanner.class, "nextLine", "scannerNextLine"),

@@ -28,14 +28,19 @@ public final class SharedScannerCloser {
         }
     }
 
-    /** The fix: both workers read under the lock, wait for each other, then both close, each way. */
+    /**
+     * The fix: both workers read under the lock, wait for each other, then both close under it,
+     * each way. A Scanner's close checks a plain flag, so two closes at once can race inside it.
+     */
     public void readThenCloseTogether() throws Exception {
         synchronized (this) {
             read();
         }
         step.await(10, TimeUnit.SECONDS);
-        scanner.close();
-        close(scanner);
+        synchronized (this) {
+            scanner.close();
+            close(scanner);
+        }
     }
 
     private static void close(Closeable closeable) throws java.io.IOException {
@@ -44,7 +49,7 @@ public final class SharedScannerCloser {
 
     private String read() {
         try {
-            return scanner.hasNextLine() ? scanner.nextLine() : "";
+            return scanner.hasNext() ? scanner.nextLine() : "";
         } catch (IllegalStateException closed) {
             return ""; // taken for the end of the input: the rest of it is never read
         }

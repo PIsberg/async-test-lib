@@ -52,7 +52,7 @@ class ScannerCloseRaceWeavingTest {
         try {
             assertTrue(findings.violationsFrom("ConcurrentCloseRace").toString().contains("Use after close"),
                     "SharedScannerCloser.closeWhileTheOtherReads reads a scanner another worker closed. "
-                            + "Nothing was reported, so the woven hasNextLine() or close() did not reach "
+                            + "Nothing was reported, so the woven hasNext() or close() did not reach "
                             + "AgentCloseHooks. Findings were: " + findings.violations());
         } finally {
             findings.close();

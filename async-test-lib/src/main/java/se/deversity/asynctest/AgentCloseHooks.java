@@ -852,8 +852,10 @@ public final class AgentCloseHooks {
     }
 
     // A Scanner closed under a thread still reading it (#2206): the read throws
-    // IllegalStateException. Scanner is final, so the class is the JDK's and its close, which has no
-    // effect once closed, is idempotent by contract.
+    // IllegalStateException. Scanner is final, so the class is the JDK's, and its close has no effect
+    // once it is closed. That holds one close after another only: two at once race on a plain flag
+    // inside Scanner, a concurrentClose this feed does not report. hasNext() arrives through
+    // AgentSharedInstanceHooks.iteratorHasNext, whose Iterator row takes the call.
 
     /**
      * {@code scanner.hasNext()}, bracketed.

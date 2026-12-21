@@ -12,7 +12,8 @@ Releases 1.13.2 and older are in [CHANGELOG-ARCHIVE.md](CHANGELOG-ARCHIVE.md).
 
 - **`CONCURRENT_CLOSE_RACE` hears a `Scanner` closed under its reader** (#2206). With `collections=true`
   the agent brackets a `Scanner`'s `hasNext`, `next`, `hasNextLine`, `nextLine` and `int` and `long`
-  reads, and records `close()`, which has no effect once closed, as an idempotent close. A read that
+  reads, and records `close()`, which has no effect once closed, as an idempotent close (two closes at
+  once can still race inside `Scanner`; that is not reported). A read that
   starts after or during another thread's close is reported as `useAfterClose` or `useDuringClose`, on
   `OBSERVED` evidence; a close made through a `Closeable` helper counts too. `Formatter`, streams and
   channels are still not followed.

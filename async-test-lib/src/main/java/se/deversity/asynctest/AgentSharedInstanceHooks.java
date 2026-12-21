@@ -1113,7 +1113,10 @@ public final class AgentSharedInstanceHooks {
      */
     public static boolean iteratorHasNext(java.util.Iterator<?> receiver) {
         ControlledSchedule.point();
-        boolean more = receiver.hasNext();
+        // A Scanner is an Iterator, and this row takes its hasNext(): bracket it for
+        // CONCURRENT_CLOSE_RACE here, since a call is substituted only once (#2206).
+        boolean more = receiver instanceof java.util.Scanner scanner
+                ? AgentCloseHooks.scannerHasNext(scanner) : receiver.hasNext();
         // Recorded only when there was something left: an empty iterator has no cursor to share,
         // and libraries hand one stateless empty instance to every caller, Collections.emptyIterator()
         // and Jackson's and Guava's own, which the corpus showed as six threads on one Iterator.
