@@ -79,6 +79,23 @@ class OverClaimedRemovalWeavingTest {
     }
 
     @Test
+    void aRemovalByKeyThatHandsTheValueToEveryRacerIsReported() throws Throwable {
+        ClaimingMap map = new ClaimingMap(true);
+        long before = overClaims();
+        AsyncTestRunner.run(config(), () -> ClaimingMap.putAndRelease(map));
+        assertTrue(overClaims() > before, "a put that found nothing creates, a remove(key) with a value removes: "
+                + findings.violations());
+    }
+
+    @Test
+    void aMapAComputeCreatesEntriesInIsNotJudged() throws Throwable {
+        ClaimingMap map = new ClaimingMap(false);
+        long before = overClaims();
+        AsyncTestRunner.run(config(), () -> ClaimingMap.claimComputeAndRelease(map));
+        assertEquals(before, overClaims(), "compute created entries the count never saw: " + findings.violations());
+    }
+
+    @Test
     void aRemovalThatHandsBackTheMapsOwnAnswerIsSilent() throws Throwable {
         ClaimingMap map = new ClaimingMap(false);
         long before = overClaims();

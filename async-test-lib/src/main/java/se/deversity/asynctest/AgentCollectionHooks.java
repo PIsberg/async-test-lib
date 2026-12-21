@@ -319,26 +319,18 @@ public final class AgentCollectionHooks {
                 AsyncTestContext.currentNonAtomicConcurrentMapUpdateDetector();
         if (detector != null && selfSynchronized(receiver)) {
             detector.agentPutIfAbsent(receiver, key, value, present);
-            if (present == null) {
-                detector.agentClaim(receiver, key, false);
-            }
         }
     }
 
     /**
-     * Counts a creation or a removal of {@code key} on a self-synchronized map, for the removals
-     * that outnumber the entries there were to remove (#2033).
-     *
-     * @param receiver the map
-     * @param key      the key created or removed
-     * @param removed  whether the call removed the entry, rather than created it
+     * {@return the detector that counts creations and removals on {@code receiver} for the
+     * removals that outnumber the entries there were (#2033), or {@code null} for none}: only a
+     * self-synchronized map. Asked before the map is called, so the round is read then too.
      */
-    private static void claimed(Map<Object, Object> receiver, @Nullable Object key, boolean removed) {
+    private static @Nullable NonAtomicConcurrentMapUpdateDetector claimsFor(Map<Object, Object> receiver) {
         NonAtomicConcurrentMapUpdateDetector detector =
                 AsyncTestContext.currentNonAtomicConcurrentMapUpdateDetector();
-        if (detector != null && selfSynchronized(receiver)) {
-            detector.agentClaim(receiver, key, removed);
-        }
+        return detector != null && selfSynchronized(receiver) ? detector : null;
     }
 
     /** Tells the count of #2033 that {@code receiver} took a write that may create an entry it does not count. */
@@ -781,8 +773,13 @@ public final class AgentCollectionHooks {
         storingGuarded(receiver, value);
         boolean stored = false;
         try {
+            NonAtomicConcurrentMapUpdateDetector claims = claimsFor(receiver);
+            int round = claims != null ? claims.claimRound() : 0;
             Object present = receiver.putIfAbsent(key, value);
             stored = present == null;
+            if (stored && claims != null) {
+                claims.agentClaim(receiver, key, false, round);
+            }
             if (stored) {
                 storedFuture(receiver, key, value);
             } else {
@@ -1881,13 +1878,15 @@ public final class AgentCollectionHooks {
         storingGuarded(receiver, value);
         boolean stored = false;
         try {
+            NonAtomicConcurrentMapUpdateDetector claims = claimsFor(receiver);
+            int round = claims != null ? claims.claimRound() : 0;
             Object previous = setProperty
                     ? ((java.util.Properties) receiver).setProperty((String) key, (String) value)
                     : receiver.put(key, value);
             stored = true;
             storedFuture(receiver, key, value);
-            if (previous == null) {
-                claimed(receiver, key, false);
+            if (previous == null && claims != null) {
+                claims.agentClaim(receiver, key, false, round);
             }
             return previous;
         } finally {
@@ -2225,9 +2224,11 @@ public final class AgentCollectionHooks {
         Perturbation.key(receiver, key, true); // a check-then-act on the key is a window (#2072)
         record(receiver, "remove", true);
         actHalf(receiver, key, null, true);
+        NonAtomicConcurrentMapUpdateDetector claims = claimsFor(receiver);
+        int round = claims != null ? claims.claimRound() : 0;
         Object removed = receiver.remove(key);
-        if (removed != null) {
-            claimed(receiver, key, true);
+        if (removed != null && claims != null) {
+            claims.agentClaim(receiver, key, true, round);
         }
         return received(receiver, removed);
     }
@@ -2562,6 +2563,8 @@ public final class AgentCollectionHooks {
             detector = null;
         }
         long started = detector != null ? detector.agentRemovalStarts() : -1;
+        NonAtomicConcurrentMapUpdateDetector claims = claimsFor(receiver);
+        int round = claims != null ? claims.claimRound() : 0;
         Object monitor = started >= 0 ? NonAtomicConcurrentMapUpdateDetector.removalMonitorOf(receiver) : null;
         Object live;
         boolean removed;
@@ -2576,8 +2579,8 @@ public final class AgentCollectionHooks {
                 removed = receiver.remove(key, value);
             }
         }
-        if (removed) {
-            claimed(receiver, key, true);
+        if (removed && claims != null) {
+            claims.agentClaim(receiver, key, true, round);
         }
         if (removed && live != null && detector != null) {
             try {

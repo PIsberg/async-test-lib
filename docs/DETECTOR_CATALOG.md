@@ -488,10 +488,17 @@ thread racing on one present entry, 6,370 times for 1,000 removals, and nothing 
 hooks count, per self-synchronized map and key, the creations (a `putIfAbsent` that stored, a
 `put` that found nothing) and the removals that answered success (`remove(key, value)` true,
 `remove(key)` with a value); in a correct map the removals of one round outnumber the creations by
-at most the one entry there when the round began. A map a `compute`, `merge` or `putAll` touched
-is judged no more, since those can create entries the count does not see. A `HIGH` `PROMPT` graded
-`HEURISTIC`: an entry created by code the agent does not weave, or on the runner's thread, reads as
-a missing creation.
+at most the one entry there when the round began. The round is read before the map is called. A map
+a `compute`, `computeIfAbsent`, `merge` or `putAll` touched is judged no more, since those can
+create entries the count does not see, and so is a sorted map with its own comparator, which can hold
+one entry for keys `equals` tells apart. A key is judged only after a counted call created it in the
+run: a Guava cache that loads through `get(key, loader)` and drops through `invalidate` creates
+every entry through a method that is not a `Map` call, and would otherwise read as removing what
+nothing created. Maps are held weakly, at most 256, with 4,096 keys each. A `HIGH` `PROMPT` graded
+`HEURISTIC`: an entry created by a call the count does not see (unwoven code, a thread outside the
+run, a map method other than `put` or `putIfAbsent`) on a key that a counted call also creates
+still reads as a missing creation, and so does a map that compares keys by identity behind a
+`Collections.synchronizedMap` wrapper.
 
 A member lost when another thread unlinks the live collection holding it is reported too (#1955).
 netty-socketio 2.0.14 keeps each room as a set in a `ConcurrentMap`: `join` adds to the set it

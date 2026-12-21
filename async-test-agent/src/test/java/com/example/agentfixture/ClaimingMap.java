@@ -31,13 +31,31 @@ public final class ClaimingMap extends AbstractMap<String, String> implements Co
         if (!Objects.equals(delegate.get(key), value)) {
             return false;
         }
+        pause();
+        delegate.remove(key); // its answer ignored: the caller is told it removed whether or not it did
+        return true;
+    }
+
+    @Override
+    public String remove(Object key) {
+        if (!broken) {
+            return delegate.remove(key);
+        }
+        String seen = delegate.get(key);
+        if (seen == null) {
+            return null;
+        }
+        pause();
+        delegate.remove(key); // its answer ignored, as above: every caller that saw the entry gets it back
+        return seen;
+    }
+
+    private static void pause() {
         try {
             Thread.sleep(2); // the window racing callers all pass, as Geode's did: 6,370 true for 1,000 removals
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
         }
-        delegate.remove(key); // its answer ignored: the caller is told it removed whether or not it did
-        return true;
     }
 
     @Override
@@ -68,6 +86,22 @@ public final class ClaimingMap extends AbstractMap<String, String> implements Co
     @Override
     public Set<Map.Entry<String, String>> entrySet() {
         return delegate.entrySet();
+    }
+
+    /** A put of the entry and a removal by key: one claim through {@code put} and {@code remove(key)}. */
+    public static int putAndRelease(ConcurrentMap<String, String> map) {
+        map.put("job", "a");
+        return map.remove("job") != null ? 1 : 0;
+    }
+
+    /**
+     * A claim and release, then one more through {@code compute}: the entry {@code compute} creates
+     * is not counted, so a map that took one is judged no more.
+     */
+    public static int claimComputeAndRelease(ConcurrentMap<String, String> map) {
+        int claimed = claimAndRelease(map);
+        map.compute("job", (k, v) -> "a");
+        return claimed + (map.remove("job", "a") ? 1 : 0);
     }
 
     /** One claim and release, as the Geode probe's workers make: create the entry if absent, then remove it. */

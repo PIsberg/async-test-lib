@@ -16,8 +16,10 @@ Releases 1.13.2 and older are in [CHANGELOG-ARCHIVE.md](CHANGELOG-ARCHIVE.md).
   it. With `collections=true`, the map hooks count per key and round the creations and the
   removals that answered success on a `ConcurrentMap`, `Hashtable` or synchronized map; removals
   more than one past the creations are reported as a `HIGH` `PROMPT`. A map a `compute`,
-  `merge` or `putAll` touched is not judged, and an entry created by code the agent does not weave
-  reads as a missing creation, which is why it is a prompt.
+  `computeIfAbsent`, `merge` or `putAll` touched, a sorted map with its own comparator, and a key
+  no counted call ever created (a cache's own loader) are not judged. An entry created by a call the
+  count does not see, on a key a counted call also creates, reads as a missing creation, which is
+  why it is a prompt.
 
 - **`injectInterrupts` also interrupts a task a worker hands to a pool** (#2077). A race where the
   interrupted thread is a pool task, such as Thrift's `serve()` (#2039), was never reached, because
