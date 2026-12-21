@@ -184,8 +184,9 @@ Releases 1.13.2 and older are in [CHANGELOG-ARCHIVE.md](CHANGELOG-ARCHIVE.md).
   are now on `1.17.0-SNAPSHOT`; `README.md`, `docs/USAGE.md`, `docs/QUICK_REFERENCE.md`,
   `docs/DISTRIBUTION.md` and `.claude/SKILL.md` keep naming 1.16.0, the release users can resolve.
   `bump-version.sh` leaves those five alone on a `-SNAPSHOT` target and moves them from the release
-  README's install snippet names on a release from a `-SNAPSHOT`. The javadoc site script refuses a
-  `-SNAPSHOT`, which `sort -V` would otherwise publish as `api/latest`. `publish.yml` refuses a tag whose version is not
+  README's install snippet names on a release from a `-SNAPSHOT`. The javadoc site keeps a
+  `-SNAPSHOT` out of `api/latest`, which `sort -V` would otherwise give it, and `javadoc.yml`
+  refuses to deploy one. `publish.yml` refuses a tag whose version is not
   the poms', and a `-SNAPSHOT` pom, before it signs or deploys anything. The japicmp baseline moves
   to 1.16.0, so a pull request that breaks API added in 1.16.0 now fails in its own CI rather than at
   the next release. The release skill and `docs/RELEASE.md` gain a step 8 that opens the next

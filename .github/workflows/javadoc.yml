@@ -106,6 +106,19 @@ jobs:
           -Dlicense.mock.mode=true
           package javadoc:javadoc
 
+      # Main builds the next -SNAPSHOT between releases (#2130): only a pull request's check may
+      # assemble one, and the site it deploys comes from a release tag.
+      - name: Refuse to deploy a -SNAPSHOT
+        if: github.event_name != 'pull_request'
+        shell: bash
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          if [[ "$VERSION" == *-SNAPSHOT ]]; then
+            echo "::error::$VERSION is a -SNAPSHOT; deploy the javadoc site from a release tag"
+            exit 1
+          fi
+
       - name: Assemble the site
         shell: bash
         env:
