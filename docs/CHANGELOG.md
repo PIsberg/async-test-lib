@@ -242,6 +242,15 @@ Releases 1.13.2 and older are in [CHANGELOG-ARCHIVE.md](CHANGELOG-ARCHIVE.md).
 
 ### Fixed
 
+- **A racy single-check cache of a primitive is no longer reported as a lost update** (#1252). With
+  `fields=true`, `int h = hash; if (h == 0) { h = text.hashCode(); hash = h; } return h;`, the shape of
+  `String.hashCode()`, drew a `HIGH` `PROMPT` from `AtomicityValidator` whenever two threads missed in
+  one of the last two rounds, although each stored the same value and lost nothing. The weaver now
+  recognises the shape from the method's bytecode (`SingleCheckCacheAnalysis`) and passes the stored
+  value, and the finding goes only when every access to the field comes from such a method and every store
+  held the same value. Threads that all store `count + 1` also agree on a value and are still reported, as
+  are a value that differs per caller, a start-once flag, a field read twice and a cache a plain getter reads.
+
 - **A lock a user subclass of `ExecutorService`, `ZipFile`, `RandomAccessFile`, `Deflater` or
   `Inflater` releases in its own `close()` is credited** (#2250). The lock-owner release of #1986
   and #2097 ran only from `LockOwnerCloseWeaver`, and a `close()` on such a subclass is

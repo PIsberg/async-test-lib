@@ -6724,6 +6724,22 @@ final class Corpus {
                             + "objects, and a reader has no edge to the writer",
                     IssueSeverity.HIGH),
 
+            new RecordingSubject("idiom_cachedHash_ofFinalState", JDK,
+                    IDIOM_LANE + "CachedHash",
+                    DetectorType.ATOMICITY_VIOLATIONS, Contract.THREAD_SAFE,
+                    RecordingSubject.Expectation.MUST_STAY_SILENT,
+                    "String.hashCode()'s racy single-check cache: each thread returns the hash it "
+                            + "read or the one it computed from final state, all the same int, so a "
+                            + "lost store costs one recomputation (#1252)"),
+
+            new RecordingSubject("idiom_cachedHash_ofTheCaller", JDK,
+                    IDIOM_LANE + "CachedHash",
+                    DetectorType.ATOMICITY_VIOLATIONS, Contract.NOT_THREAD_SAFE,
+                    RecordingSubject.Expectation.MUST_FIRE,
+                    "the same cache of a value that depends on the caller: racing threads return "
+                            + "different answers and the last store decides which one stays",
+                    IssueSeverity.HIGH),
+
             new RecordingSubject("idiom_doubleCheckedLocking_volatileField", JDK,
                     IDIOM_LANE + "VolatileLazySettings",
                     DetectorType.ATOMICITY_VIOLATIONS, Contract.THREAD_SAFE,
