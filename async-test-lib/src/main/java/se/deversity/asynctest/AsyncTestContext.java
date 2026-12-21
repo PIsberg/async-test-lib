@@ -4,6 +4,7 @@ import org.apiguardian.api.API;
 import org.apiguardian.api.API.Status;
 
 import edu.umd.cs.findbugs.annotations.SuppressFBWarnings;
+import java.util.function.Consumer;
 import org.jspecify.annotations.Nullable;
 import se.deversity.asynctest.diagnostics.ABAProblemDetector;
 import se.deversity.asynctest.diagnostics.RoundScoped;
@@ -1473,7 +1474,7 @@ public final class AsyncTestContext {
      * given the submitting thread, on the thread about to run the task, it returns what to tell when
      * the task ends, or {@code null} when it does not follow the task.
      */
-    private volatile java.util.function.@Nullable Function<Thread, java.util.function.@Nullable Consumer<@Nullable Throwable>>
+    private volatile @Nullable Function<Thread, @Nullable Consumer<@Nullable Throwable>>
             taskInterrupts;
 
     /**
@@ -1489,7 +1490,7 @@ public final class AsyncTestContext {
      */
     @API(status = Status.INTERNAL, since = "1.17.0")
     public void interruptingTasks(
-            java.util.function.@Nullable Function<Thread, java.util.function.@Nullable Consumer<@Nullable Throwable>> tasks) {
+            @Nullable Function<Thread, @Nullable Consumer<@Nullable Throwable>> tasks) {
         requireRunnerThread("interruptingTasks");
         this.taskInterrupts = tasks;
     }
@@ -1499,12 +1500,12 @@ public final class AsyncTestContext {
      * run a task {@code submitter} handed to a pool in {@code submittedIn}'s run (#2077). One volatile
      * read unless the run injects interrupts.
      */
-    static java.util.function.@Nullable Consumer<@Nullable Throwable> taskStarting(
+    static @Nullable Consumer<@Nullable Throwable> taskStarting(
             @Nullable AsyncTestContext submittedIn, @Nullable Thread submitter) {
         if (submittedIn == null || submitter == null) {
             return null;
         }
-        java.util.function.Function<Thread, java.util.function.@Nullable Consumer<@Nullable Throwable>> tasks =
+        Function<Thread, @Nullable Consumer<@Nullable Throwable>> tasks =
                 submittedIn.taskInterrupts;
         return tasks == null ? null : tasks.apply(submitter);
     }

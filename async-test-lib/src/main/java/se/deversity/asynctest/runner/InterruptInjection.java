@@ -4,6 +4,7 @@ import org.jspecify.annotations.Nullable;
 
 import java.io.InterruptedIOException;
 import java.nio.channels.ClosedByInterruptException;
+import java.util.Queue;
 import java.util.SplittableRandom;
 import java.util.concurrent.ConcurrentLinkedQueue;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -127,7 +128,7 @@ final class InterruptInjection {
         /** Set by the injector right after the interrupt, for the round's narrative. */
         private volatile boolean landed;
         /** Tasks the round's workers handed to a pool, running now (#2077). */
-        private final ConcurrentLinkedQueue<RunningTask> running = new ConcurrentLinkedQueue<>();
+        private final Queue<RunningTask> running = new ConcurrentLinkedQueue<>();
         /** Whether this round looks for a waiting task before the waiting worker: even rounds do. */
         private final boolean taskFirst;
         /** The task the interrupt went to, or {@code null} when it went to the worker or nowhere. */
