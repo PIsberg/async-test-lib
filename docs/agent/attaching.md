@@ -784,8 +784,9 @@ The limits, each a leak missed and never one invented:
   credited both, and a hold leaked in one body execution is ended by a close in a later one.
 - The close must be a direct `close()` call in woven code; one made by unwoven code (a framework's
   close, a method reference) is not seen. The close of a user subclass of `ExecutorService`,
-  `ZipFile`, `RandomAccessFile`, `Deflater` or `Inflater`, which another table substitutes,
-  is credited by that table's hook (#2250).
+  `ZipFile` or `RandomAccessFile` (and on JDK 25 and later `Deflater` or `Inflater`), which
+  another table substitutes, is credited by that table's hook, by the receiver's runtime class, also
+  through a method reference such as `pool::close` (#2250).
 - A JDK lock (`java.*`), a `ReentrantLock` or subclass (analysis asks it directly), and a
   top-level, local or anonymous lock class are never released this way.
 

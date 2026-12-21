@@ -370,6 +370,29 @@ final class CollectionAccessWeaver {
      * failing (a {@code Scanner.hasNext()} the {@code Iterator} row took, #2206).
      */
     static Map<String, Set<String>> wovenCallSitesByTable() {
+        Map<String, Set<String>> byTable = new LinkedHashMap<>();
+        tablesByName().forEach((name, table) -> {
+            Set<String> sites = new LinkedHashSet<>();
+            for (Entry entry : table) {
+                sites.add(siteOf(entry));
+            }
+            byTable.put(name, sites);
+        });
+        return byTable;
+    }
+
+    /**
+     * {@return how many rows each table has, by the names {@link #wovenCallSitesByTable} uses}, so a
+     * test can see a row listed twice, which the set of call sites folds into one (#2250 review)
+     */
+    static Map<String, Integer> rowCountsByTable() {
+        Map<String, Integer> counts = new LinkedHashMap<>();
+        tablesByName().forEach((name, table) -> counts.put(name, table.size()));
+        return counts;
+    }
+
+    /** {@return every substitution table, by its field name, in the order the agent registers them} */
+    private static Map<String, List<Entry>> tablesByName() {
         Map<String, List<Entry>> tables = new LinkedHashMap<>();
         tables.put("ENTRIES", ENTRIES);
         tables.put("LOCK_ENTRIES", LOCK_ENTRIES);
@@ -381,23 +404,20 @@ final class CollectionAccessWeaver {
         tables.put("THREAD_ENTRIES", THREAD_ENTRIES);
         tables.put("IO_ENTRIES", IO_ENTRIES);
         tables.put("CLOSE_ENTRIES", CLOSE_ENTRIES);
-        Map<String, Set<String>> byTable = new LinkedHashMap<>();
-        tables.forEach((name, table) -> {
-            Set<String> sites = new LinkedHashSet<>();
-            for (Entry entry : table) {
-                StringBuilder site = new StringBuilder(entry.declaredBy().getName())
-                        .append('#').append(entry.method()).append('(');
-                for (int i = 0; i < entry.parameters().length; i++) {
-                    if (i > 0) {
-                        site.append(", ");
-                    }
-                    site.append(entry.parameters()[i].getName());
-                }
-                sites.add(site.append(')').toString());
+        return tables;
+    }
+
+    /** {@return {@code entry} as {@code owner#method(parameter, ...)}, the form {@link #wovenCallSites} uses} */
+    private static String siteOf(Entry entry) {
+        StringBuilder site = new StringBuilder(entry.declaredBy().getName())
+                .append('#').append(entry.method()).append('(');
+        for (int i = 0; i < entry.parameters().length; i++) {
+            if (i > 0) {
+                site.append(", ");
             }
-            byTable.put(name, sites);
-        });
-        return byTable;
+            site.append(entry.parameters()[i].getName());
+        }
+        return site.append(')').toString();
     }
 
     private static final List<Entry> ENTRIES = List.of(
@@ -677,7 +697,7 @@ final class CollectionAccessWeaver {
      * counter-example, and it is why {@code Random} is not in this table: substituting there would
      * record instances that were safe all along.
      */
-    private static final List<Entry> SHARED_INSTANCE_ENTRIES = List.of(
+    private static final List<Entry> SHARED_INSTANCE_ENTRIES = withZlibClose(List.of(
             Entry.call(SimpleDateFormat.class, "format", "format", Date.class),
             Entry.call(SimpleDateFormat.class, "parse", "parse", String.class),
             Entry.call(SimpleDateFormat.class, "parse", "parse",
@@ -923,8 +943,6 @@ final class CollectionAccessWeaver {
             Entry.call(Deflater.class, "finish", "finish"),
             Entry.call(Deflater.class, "reset", "reset"),
             Entry.call(Deflater.class, "end", "end"),
-            // JDK 25 made both AutoCloseable; close() is end() by spec, so it is the same close (#2200).
-            Entry.call(Deflater.class, "close", "close"),
             Entry.call(Inflater.class, "setInput", "setInput", byte[].class),
             Entry.call(Inflater.class, "setInput", "setInput", byte[].class, int.class, int.class),
             Entry.call(Inflater.class, "setInput", "setInput", ByteBuffer.class),
@@ -933,7 +951,6 @@ final class CollectionAccessWeaver {
             Entry.call(Inflater.class, "inflate", "inflate", ByteBuffer.class),
             Entry.call(Inflater.class, "reset", "reset"),
             Entry.call(Inflater.class, "end", "end"),
-            Entry.call(Inflater.class, "close", "close"),
             // SplittableRandom is final and advances its seed with a plain non-atomic += gamma.
             Entry.call(SplittableRandom.class, "nextInt", "nextInt"),
             Entry.call(SplittableRandom.class, "nextInt", "nextInt", int.class),
@@ -949,7 +966,26 @@ final class CollectionAccessWeaver {
             Entry.call(SplittableRandom.class, "nextBytes", "nextBytes", byte[].class),
             Entry.call(SplittableRandom.class, "split", "split"),
             Entry.call(SplittableRandom.class, "split", "split",
-                    RandomGenerator.SplittableGenerator.class));
+                    RandomGenerator.SplittableGenerator.class)));
+
+    /**
+     * {@code rows} with the {@code Deflater} and {@code Inflater} {@code close()} rows, where those
+     * types declare {@code close()}: JDK 25 made both {@code AutoCloseable}, and their close is
+     * {@code end()} by spec, so it is the same idempotent close (#2200). Before JDK 25 a
+     * {@code close()} on one is a user subclass's own, which the row would replace with {@code end()}
+     * without running it (#2250 review), so it is left alone, to {@code LockOwnerCloseWeaver} like any
+     * user {@code close()}.
+     */
+    private static List<Entry> withZlibClose(List<Entry> rows) {
+        if (!AutoCloseable.class.isAssignableFrom(Deflater.class)
+                || !AutoCloseable.class.isAssignableFrom(Inflater.class)) {
+            return rows;
+        }
+        List<Entry> all = new ArrayList<>(rows);
+        all.add(Entry.call(Deflater.class, "close", "close"));
+        all.add(Entry.call(Inflater.class, "close", "close"));
+        return List.copyOf(all);
+    }
 
     /**
      * The coordination table: {@code java.util.concurrent} primitives whose protocol can be

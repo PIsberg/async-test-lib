@@ -359,8 +359,11 @@ public final class AgentLockHooks {
      * {@code Deflater} and {@code Inflater} (#2250). A call is substituted once, so the close weaver
      * never sees that call, and a lock the subclass releases in its {@code close()} stayed held. Those
      * hooks record the close for the close-race feed themselves, so only the lock half runs here, and
-     * only for a class outside the JDK, the receivers the close weaver would have handed over. Called
-     * before the close, as the weaver's call is.
+     * only for a receiver whose runtime class is outside the JDK. That is the receiver's class, not the
+     * type the call site names, which is what the close weaver asks: a close typed
+     * {@code ExecutorService} on a user pool is credited here, where the weaver would credit a close
+     * typed to the pool's own class. Called before the close, as the weaver's call is, so a lock the
+     * close takes is not nested inside the one it releases.
      *
      * @param owner the receiver of the substituted {@code close()}, or {@code null}, which the close
      *              itself then rejects

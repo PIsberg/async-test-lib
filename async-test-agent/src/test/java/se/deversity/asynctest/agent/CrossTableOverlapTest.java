@@ -34,7 +34,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  *
  * <p>Three more ways a row dies are checked too (#2250): a row of one table that an earlier row of
  * the same table already takes for every call, owners neither of which extends the other but which a
- * JDK class extends both of (a {@code LinkedList.getFirst()} the {@code Deque} row takes before the
+ * public JDK class extends both of (a {@code LinkedList.getFirst()} the {@code Deque} row takes before the
  * {@code List} one), and a {@code close()} row a user subclass can reach, which hides that close from
  * {@code LockOwnerCloseWeaver}. Owners only a user type could join, a {@code Supplier} that is also a
  * {@code Future}, are not listed: some 180 pairs share a method shape that way, almost all of them
@@ -99,9 +99,18 @@ class CrossTableOverlapTest {
      * {@code AgentLockHooks.userOwnerClosing}, as {@code SubstitutedCloseReleasesOwnedLockTest} checks
      * hook by hook (#2250); the two final owners have no user subclass to hand.
      */
-    private static final Set<String> CLOSE_HANDS_THE_OWNER = Set.of(
-            "java.util.concurrent.ExecutorService", "java.util.zip.ZipFile", "java.io.RandomAccessFile",
-            "java.util.zip.Deflater", "java.util.zip.Inflater");
+    private static final Set<String> CLOSE_HANDS_THE_OWNER = closeHandsTheOwner();
+
+    /** The {@code Deflater} and {@code Inflater} rows exist only where those types declare {@code close()}. */
+    private static Set<String> closeHandsTheOwner() {
+        Set<String> owners = new TreeSet<>(Set.of(
+                "java.util.concurrent.ExecutorService", "java.util.zip.ZipFile", "java.io.RandomAccessFile"));
+        if (AutoCloseable.class.isAssignableFrom(java.util.zip.Deflater.class)) {
+            owners.add("java.util.zip.Deflater");
+            owners.add("java.util.zip.Inflater");
+        }
+        return owners;
+    }
 
     @Test
     @DisplayName("every call two tables both match is a decided overlap")
@@ -141,6 +150,11 @@ class CrossTableOverlapTest {
                 }
             }
         });
+        CollectionAccessWeaver.rowCountsByTable().forEach((table, rows) -> {
+            if (rows != CollectionAccessWeaver.wovenCallSitesByTable().get(table).size()) {
+                dead.add(table + " lists a row twice, and the second never runs");
+            }
+        });
         assertTrue(dead.isEmpty(), "the first row that matches a call substitutes it, so a row after "
                 + "one whose owner is its supertype, with the same descriptor, never runs. Move it "
                 + "before that row: " + String.join("\n", dead));
@@ -175,7 +189,9 @@ class CrossTableOverlapTest {
         }
         Method narrowMethod = method(narrow, nameAndParams);
         Method wideMethod = method(wide, nameAndParams);
+        // A static row matches its exact owner only, so it neither takes nor loses a call this way.
         return narrowMethod != null && wideMethod != null
+                && !Modifier.isStatic(narrowMethod.getModifiers()) && !Modifier.isStatic(wideMethod.getModifiers())
                 && narrowMethod.getReturnType() == wideMethod.getReturnType();
     }
 
@@ -235,18 +251,28 @@ class CrossTableOverlapTest {
 
     private static List<Class<?>> jdkClasses;
 
-    /** {@return every public class of the running JDK's {@code java.*} modules, read once} */
+    /**
+     * {@return every public class in a package the running JDK's {@code java.*} and {@code jdk.*}
+     * modules export to everyone, the classes user code can name, read once}
+     */
     private static synchronized List<Class<?>> jdkClasses() {
         if (jdkClasses == null) {
             List<Class<?>> found = new ArrayList<>();
             FileSystem jrt = FileSystems.getFileSystem(URI.create("jrt:/"));
             try (Stream<Path> modules = Files.list(jrt.getPath("/modules"))) {
-                for (Path module : modules.filter(m -> m.getFileName().toString().startsWith("java.")).toList()) {
+                for (Path module : modules.filter(m -> m.getFileName().toString().startsWith("java.")
+                        || m.getFileName().toString().startsWith("jdk.")).toList()) {
+                    Set<String> exported = exportedPackages(module.getFileName().toString());
+                    if (exported.isEmpty()) {
+                        continue;
+                    }
                     try (Stream<Path> files = Files.walk(module)) {
                         files.map(path -> module.relativize(path).toString())
                                 .filter(name -> name.endsWith(".class") && !name.endsWith("module-info.class")
                                         && !name.endsWith("package-info.class"))
                                 .map(name -> name.substring(0, name.length() - ".class".length()).replace('/', '.'))
+                                .filter(name -> name.lastIndexOf('.') > 0
+                                        && exported.contains(name.substring(0, name.lastIndexOf('.'))))
                                 .forEach(name -> {
                                     try {
                                         Class<?> type = Class.forName(name, false, ClassLoader.getPlatformClassLoader());
@@ -265,6 +291,15 @@ class CrossTableOverlapTest {
             jdkClasses = found;
         }
         return jdkClasses;
+    }
+
+    /** {@return the packages {@code module} exports to every module, or none for a module not in the boot layer} */
+    private static Set<String> exportedPackages(String module) {
+        Set<String> exported = new java.util.HashSet<>();
+        ModuleLayer.boot().findModule(module).ifPresent(m -> m.getDescriptor().exports().stream()
+                .filter(e -> !e.isQualified())
+                .forEach(e -> exported.add(e.source())));
+        return exported;
     }
 
     /**

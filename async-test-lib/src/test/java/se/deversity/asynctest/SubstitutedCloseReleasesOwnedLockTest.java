@@ -48,8 +48,12 @@ class SubstitutedCloseReleasesOwnedLockTest {
         final Lock lock = new Gate();
         private volatile boolean shut;
 
+        /** Whether the gate was still recorded as held when this close ran. */
+        boolean heldAtClose;
+
         @Override
         public void close() {
+            heldAtClose = HeldLocks.holds(lock);
             shut = true; // releases the gate without unlock(), and ends the pool
         }
 
@@ -91,8 +95,17 @@ class SubstitutedCloseReleasesOwnedLockTest {
     static final class ClosingFile extends RandomAccessFile {
         final Lock lock = new Gate();
 
+        /** Whether the gate was still recorded as held when this close ran. */
+        boolean heldAtClose;
+
         ClosingFile(File file) throws IOException {
             super(file, "rw");
+        }
+
+        @Override
+        public void close() throws IOException {
+            heldAtClose = HeldLocks.holds(lock);
+            super.close();
         }
 
         final class Gate extends NoopLock {
@@ -174,6 +187,8 @@ class SubstitutedCloseReleasesOwnedLockTest {
         HeldLocks.acquired(pool.lock);
         AgentConcurrencyUtilHooks.closeExecutor(pool);
         assertFalse(HeldLocks.holds(pool.lock), "the pool's close released its gate");
+        assertFalse(pool.heldAtClose, "released before the close runs, so a lock the close takes "
+                + "is not nested inside the gate");
     }
 
     @Test
@@ -183,6 +198,7 @@ class SubstitutedCloseReleasesOwnedLockTest {
         HeldLocks.acquired(file.lock);
         AgentCloseHooks.rafClose(file);
         assertFalse(HeldLocks.holds(file.lock), "the file's close released its gate");
+        assertFalse(file.heldAtClose, "released before the close runs");
     }
 
     @Test
@@ -209,14 +225,13 @@ class SubstitutedCloseReleasesOwnedLockTest {
     }
 
     @Test
-    @DisplayName("a JDK receiver's close is not handed over, as the close weaver hands none")
-    void jdkReceiverUntouched() throws IOException {
-        ClosingFile owner = new ClosingFile(dir.resolve("g").toFile());
-        HeldLocks.acquired(owner.lock);
-        try (RandomAccessFile plain = new RandomAccessFile(dir.resolve("h").toFile(), "rw")) {
+    @DisplayName("another object's close releases nothing of this one")
+    void anotherObjectsCloseReleasesNothing() throws IOException {
+        try (ClosingFile owner = new ClosingFile(dir.resolve("g").toFile());
+             RandomAccessFile plain = new RandomAccessFile(dir.resolve("h").toFile(), "rw")) {
+            HeldLocks.acquired(owner.lock);
             AgentCloseHooks.rafClose(plain);
+            assertTrue(HeldLocks.holds(owner.lock), "a plain file's close is not the owner's");
         }
-        assertTrue(HeldLocks.holds(owner.lock), "another object's close releases nothing of this one");
-        owner.close();
     }
 }

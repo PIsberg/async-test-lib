@@ -247,8 +247,12 @@ Releases 1.13.2 and older are in [CHANGELOG-ARCHIVE.md](CHANGELOG-ARCHIVE.md).
   and #2097 ran only from `LockOwnerCloseWeaver`, and a `close()` on such a subclass is
   substituted by that type's table row first, so the weaver never saw it: the hold stayed in
   `LockLeakDetector`, `HeldLocks` and `LockOrderValidator`, a leak reported and every later access
-  on that thread read as guarded. Those rows' hooks now hand a receiver outside the JDK to
-  `AgentLockHooks.userOwnerClosing` before the close (`SubstitutedCloseReleasesOwnedLockTest`).
+  on that thread read as guarded. Those rows' hooks now hand a receiver whose runtime class is outside
+  the JDK to `AgentLockHooks.userOwnerClosing` before the close (`SubstitutedCloseReleasesOwnedLockTest`).
+- **Before JDK 25, a `Deflater` or `Inflater` subclass's own `close()` runs under the agent**
+  (#2250 review). The two types have no `close()` before JDK 25, so one on a subclass is the user's,
+  and the agent's row replaced it with `end()` without running it: whatever else it did, a pool
+  return or a lock release, was skipped. The rows now exist only where the JDK declares the method.
 
 - **A native method inherited without being redeclared is timed through the subclass** (#2198 review).
   `VIRTUAL_THREAD_NATIVE_CARRIER_HOLD`'s agent feed read only the methods the call's owner declares,

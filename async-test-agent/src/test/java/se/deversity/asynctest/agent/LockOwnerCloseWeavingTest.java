@@ -2,6 +2,7 @@ package se.deversity.asynctest.agent;
 
 import com.example.agentfixture.ClosingFile;
 import com.example.agentfixture.ClosingQueryContext;
+import com.example.agentfixture.OwnCloseDeflater;
 import net.bytebuddy.agent.ByteBuddyAgent;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
@@ -55,6 +56,13 @@ class LockOwnerCloseWeavingTest {
     @AsyncTest(threads = 4, invocations = 25, detectAll = true)
     void recordUpdatedUnderTheFilesLock() throws IOException {
         ClosingFile.updateARecord();
+    }
+
+    /** A user subclass's own close() runs under the agent, on every JDK (#2250 review). */
+    @org.junit.jupiter.api.Test
+    void aDeflaterSubclassKeepsItsOwnClose() {
+        assertTrue(OwnCloseDeflater.closeRunsItsOwn(),
+                "before JDK 25 Deflater has no close(), so the subclass's is the user's and must run");
     }
 
     @AsyncTest(threads = 2, invocations = 5, detectAll = true)
