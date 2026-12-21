@@ -10,6 +10,42 @@ Releases 1.13.2 and older are in [CHANGELOG-ARCHIVE.md](CHANGELOG-ARCHIVE.md).
 
 ### Added
 
+- **`CONCURRENT_MAP_CHECK_THEN_ACT` reports a conditional removal that succeeds more often than
+  there were entries** (#2033). Apache Geode 2.0.4's `Region.remove(key, value)` answered `true` to
+  every thread racing on one present entry (6,370 for 1,000 removals), and no configuration reported
+  it. With `collections=true`, the map hooks count per key and round the creations and the
+  removals that answered success on a `ConcurrentMap`, `Hashtable` or synchronized map; removals
+  more than one past the creations are reported as a `HIGH` `PROMPT`. A map a `compute`,
+  `computeIfAbsent`, `merge` or `putAll` touched, a sorted map with its own comparator, and a key
+  no counted call ever created (a cache's own loader) are not judged. An entry created by a call the
+  count does not see, on a key a counted call also creates, reads as a missing creation, which is
+  why it is a prompt.
+
+- **`injectInterrupts` also interrupts a task a worker hands to a pool** (#2077). A race where the
+  interrupted thread is a pool task, such as Thrift's `serve()` (#2039), was never reached, because
+  only the round's workers were interrupted. With the agent attached, a `Callable` or `Supplier` the
+  drawn worker hands to a JDK executor through a woven `submit` or `supplyAsync` is interrupted while
+  it waits in its own code: odd rounds look for the waiting worker first, and even rounds for such a
+  task, only for one once the run has handed any over. A task that returns its value normally with
+  the flag cleared fails the round it ends in, since its reader takes a value computed through an
+  interrupted wait with nothing saying so. Throwing, or keeping the flag, passes, and so does a body
+  that lets the future's failure out. A `Runnable` is left alone, since returning is how a loop
+  task stops, and so is a thread the body starts. A task still running at the run's last check is
+  not judged.
+
+- **`-Dasynctest.attributeUnownedThreads=true` counts a thread no run owns as the run's while it is
+  the only run in progress** (#2096). A woven field access in a task that unwoven code hands to a pool,
+  as the JDK's `HttpClient` hands a request body publisher to its executor, ran on a thread no run
+  owns and was dropped, so Apache CXF 4.2.4's `HttpClientBodyPublisher.contentLength` race (#1997)
+  drew no finding in a test driving CXF through `HttpClient`. Opted in, such an access counts as the
+  run's while no other `@AsyncTest` run has overlapped it, and the run logs
+  `runner.telemetry.unowned-attributed` with the count. Off by default: the thread may be one an
+  earlier test left running, or an ordinary `@Test` beside the run under JUnit parallel execution,
+  so its findings stay `AtomicityValidator`'s `PROMPT` grade. Once another run overlaps, even
+  briefly, nothing more is attributed, and the thread running the run (its per-invocation hooks) is
+  never counted. Field accesses and the queue and `StampedLock` marks only; a thread such a thread
+  starts is not adopted, and the collection hooks' own detectors still see nothing of it.
+
 - **`CONCURRENT_CLOSE_RACE` hears a `Formatter` closed under its writer** (#2206). With `collections=true`
   both `format` overloads, `flush`, `out`, `locale` and `toString` are bracketed and `close()` recorded as
   an idempotent close, as for a `Scanner` below. `format` keeps going to `SHARED_FORMATTER`'s hook, which
@@ -164,11 +200,56 @@ Releases 1.13.2 and older are in [CHANGELOG-ARCHIVE.md](CHANGELOG-ARCHIVE.md).
 
 ### Changed
 
+- **Main builds the next `-SNAPSHOT` between releases** (#2130). After 1.16.0, main had stayed on
+  1.16.0, so a `mvn install` from it wrote a jar under the coordinate Central serves, and that jar
+  shadowed the release for every consumer on the machine (during the 1.15.2 release a local 1.15.2
+  jar's sha1 differed from Central's). The reactor, `versions/pom.xml`, the fixtures and the corpus
+  are now on `1.17.0-SNAPSHOT`; `README.md`, `docs/USAGE.md`, `docs/QUICK_REFERENCE.md`,
+  `docs/DISTRIBUTION.md` and `.claude/SKILL.md` keep naming 1.16.0, the release users can resolve.
+  `bump-version.sh` leaves those five alone on a `-SNAPSHOT` target and moves them from the release
+  README's install snippet names on a release from a `-SNAPSHOT`. The javadoc site keeps a
+  `-SNAPSHOT` out of `api/latest`, which `sort -V` would otherwise give it, and `javadoc.yml`
+  refuses to deploy one. `publish.yml` refuses a tag whose version is not
+  the poms', and a `-SNAPSHOT` pom, before it signs or deploys anything. The japicmp baseline moves
+  to 1.16.0, so a pull request that breaks API added in 1.16.0 now fails in its own CI rather than at
+  the next release. The release skill and `docs/RELEASE.md` gain a step 8 that opens the next
+  development version.
+
+- **`VIRTUAL_THREAD_NATIVE_CARRIER_HOLD` documents its supertype miss as an accepted limit** (#2198). A call typed
+  to a supertype whose method is not `native`, such as sqlite-jdbc's `DB.step` reaching `NativeDB.step`, is not
+  timed. Timing the override would mean renaming the native method through a native-method prefix. JNA's
+  direct mapping binds a class's `native` methods by name, so the rename would turn such a class into an
+  `UnsatisfiedLinkError`, and the agent cannot see that coming when it weaves. `docs/agent/attaching.md`,
+  `docs/agent/weaving.md` and the catalog now say so, and name the workaround: `recordNativeEnter` and
+  `recordNativeExit` around such a call.
+
 - **The changelog is split in two** (#2135). `docs/CHANGELOG.md` was 14,080 lines under 55 headings. It now holds
   1.14.0 and newer, 5,633 lines, and `docs/CHANGELOG-ARCHIVE.md` holds 1.13.2 back to 0.5.0, unchanged. The
   release script, the gates that exempt history and the 1.13.0 migration note know both files.
 
 ### Fixed
+
+- **A native method inherited without being redeclared is timed through the subclass** (#2198 review).
+  `VIRTUAL_THREAD_NATIVE_CARRIER_HOLD`'s agent feed read only the methods the call's owner declares,
+  while javac names the subclass as owner of `Sub.blocking()` or `sub.read()` when `Sub` inherits them,
+  so such a call was never timed. The lookup now walks up the superclasses to the first that declares
+  the method, short of the JDK's, as JVM resolution does: a private method of a superclass ends the walk
+  as not native. A superclass whose methods cannot be read (retransformation reads loaded classes by
+  reflection, which throws a `NoClassDefFoundError` for a signature naming a missing class) counts as
+  not native instead of leaving the whole class unwoven, and each method named is answered once per
+  woven class.
+
+- **`MISSED_SIGNAL` no longer calls a drain that keeps backing off a lost wake-up** (#2148). A correct drain
+  that re-arms itself with a fresh lambda each pass and takes nothing for over 2 s, waiting for something
+  other than its counter such as a channel becoming writable, was reported as a drain that stopped with
+  work still counted, ranked `CRITICAL`. A gate whose passes scheduled a task of its class twice or more
+  since its last take or add from 0, each made once the earliest one before it was half way due (the timers one pass schedules are one, in any order, and a delay under 1 ms never counts), the latest due past the
+  pass deferral limit and still recent at the analysis, is now reported in a list of its own ("kept
+  re-arming itself without taking") at `MEDIUM`, with a fix for each reading. It is still reported,
+  because a heartbeat of the drain's class beside an abandoned drain leaves the same calls. A single long
+  re-arm, two timers one pass schedules, a drain that backed off and then gave up (once its last
+  re-arm is 2 s past due, so a last timer of its class scheduled far out keeps it `MEDIUM` for up to 10
+  minutes), and schedules made outside any pass are still an abandoned drain.
 
 - **Three calls the agent judged by their static type** (#2206 review, found by `CrossTableOverlapTest`).
   A call is substituted once, by the first table that matches it, so:

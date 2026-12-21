@@ -90,18 +90,62 @@ ALLOWLIST=(
   corpus-eval/pom.xml
 )
 
+# Main carries the next -SNAPSHOT between releases (#2130), so a local install never writes a jar
+# under a coordinate Central already serves. The files a user copies from keep naming the last
+# release meanwhile: a -SNAPSHOT target leaves them alone, and a release made from a -SNAPSHOT
+# moves them from the release README's install snippet names rather than from the reactor version.
+USER_FACING=(README.md docs/USAGE.md docs/QUICK_REFERENCE.md docs/DISTRIBUTION.md .claude/SKILL.md)
+LAST_RELEASE=""
+if [[ "$CURRENT" == *-SNAPSHOT && "$NEW" != *-SNAPSHOT ]]; then
+  # What README's install snippet names, not the newest local tag: a clone missing the latest tag
+  # would otherwise look for an older version, find none, and leave every snippet behind.
+  LAST_RELEASE="$(sed -n 's|.*se\.deversity\.async-test-lib:async-test-lib:\([0-9][0-9.]*\).*|\1|p' README.md | head -1 || true)"
+  if [[ -z "$LAST_RELEASE" ]]; then
+    echo "error: README.md names no se.deversity.async-test-lib:async-test-lib:X.Y.Z coordinate, so the user-facing pins have no release to move from" >&2
+    exit 1
+  fi
+fi
+
+# {return} the version file $1 pins today, or nothing when this bump leaves it alone
+from_version() {
+  local f="$1" u
+  for u in "${USER_FACING[@]}"; do
+    if [[ "$f" == "$u" ]]; then
+      if [[ "$NEW" == *-SNAPSHOT ]]; then
+        return 0
+      fi
+      if [[ -n "$LAST_RELEASE" ]]; then
+        echo "$LAST_RELEASE"
+        return 0
+      fi
+    fi
+  done
+  echo "$CURRENT"
+}
+
 echo "Bumping $CURRENT -> $NEW"
+if [[ "$NEW" == *-SNAPSHOT ]]; then
+  echo "(a -SNAPSHOT: ${USER_FACING[*]} keep naming the last release)"
+elif [[ -n "$LAST_RELEASE" ]]; then
+  echo "(from a -SNAPSHOT: ${USER_FACING[*]} move from the last release, $LAST_RELEASE)"
+fi
 echo
 
 changed=0
+remaining=0
 for f in "${ALLOWLIST[@]}"; do
   if [[ ! -f "$f" ]]; then
     echo "  ! $f (missing — skipped)"
     continue
   fi
-  hits="$(grep -c -F "$CURRENT" "$f" || true)"
+  FROM="$(from_version "$f")"
+  if [[ -z "$FROM" ]]; then
+    echo "  = $f (user-facing: kept on the last release)"
+    continue
+  fi
+  hits="$(grep -c -F "$FROM" "$f" || true)"
   if [[ "$hits" -eq 0 ]]; then
-    echo "  · $f (no occurrence of $CURRENT)"
+    echo "  · $f (no occurrence of $FROM)"
     continue
   fi
   # \Q..\E quotes the dotted version so '.' can't match arbitrary characters. The version is
@@ -119,7 +163,7 @@ for f in "${ALLOWLIST[@]}"; do
   # a separate, deliberate step (docs/RELEASE.md section 2), not a side effect of bumping.
   # Without this guard the 1.9.2 bump moved the baseline off the 1.9.1 it had just been
   # re-pinned to, silently undoing the fix that release shipped.
-  CURRENT="$CURRENT" NEW="$NEW" perl -pi -e '
+  CURRENT="$FROM" NEW="$NEW" perl -pi -e '
     $in_old = 1 if m{<oldVersion>};
     unless ($in_old) {
       s{(<version>)\Q$ENV{CURRENT}\E(</version>)}{$1$ENV{NEW}$2}g;
@@ -129,31 +173,38 @@ for f in "${ALLOWLIST[@]}"; do
     }
     $in_old = 0 if m{</oldVersion>};
   ' "$f"
-  echo "  ✓ $f ($hits occurrence(s))"
-  changed=$((changed + hits))
+  left="$(grep -c -F "$FROM" "$f" || true)"
+  echo "  ✓ $f ($((hits - left)) pin(s) $FROM -> $NEW)"
+  changed=$((changed + hits - left))
+  remaining=$((remaining + left))
 done
 
 echo
-remaining="$(grep -c -F "$CURRENT" "${ALLOWLIST[@]}" 2>/dev/null | awk -F: '{s+=$2} END {print s+0}')" || true
-pins=$((changed - remaining))
-echo "Rewrote $pins pin(s) across ${#ALLOWLIST[@]} allowlisted file(s)."
+echo "Rewrote $changed pin(s) across ${#ALLOWLIST[@]} allowlisted file(s)."
 
 # The rewrite above is deliberately pin-shaped, so prose that merely mentions the version
 # survives. That is the point: a "since 1.7.0" floor or a historical note about which jars
 # were broken must NOT move with the release. Report them so a human judges each one.
 if [[ "$remaining" -gt 0 ]]; then
   echo
-  echo "$remaining prose mention(s) of $CURRENT left alone — check each one:"
-  grep -n -F "$CURRENT" "${ALLOWLIST[@]}" 2>/dev/null | sed 's/^/  - /'
+  echo "$remaining prose mention(s) of the old version left alone — check each one:"
+  for f in "${ALLOWLIST[@]}"; do
+    [[ -f "$f" ]] || continue
+    FROM="$(from_version "$f")"
+    [[ -n "$FROM" ]] || continue
+    grep -n -F "$FROM" "$f" 2>/dev/null | sed "s|^|  - $f:|" || true
+  done
 fi
 
 # A pin left behind is the dangerous case: the build would resolve the PREVIOUS release.
 # Skips the <oldVersion> block for the same reason the rewrite does: a baseline still on
-# $CURRENT is correct, not a missed pin.
+# the old version is correct, not a missed pin.
 missed=""
 for f in "${ALLOWLIST[@]}"; do
   [[ -f "$f" ]] || continue
-  hit="$(CURRENT="$CURRENT" FILE="$f" perl -ne '
+  FROM="$(from_version "$f")"
+  [[ -n "$FROM" ]] || continue
+  hit="$(CURRENT="$FROM" FILE="$f" perl -ne '
     $in_old = 1 if m{<oldVersion>};
     print "$ENV{FILE}:$.:$_"
       if !$in_old
@@ -168,15 +219,22 @@ for f in "${ALLOWLIST[@]}"; do
 done
 if [[ -n "$missed" ]]; then
   echo
-  echo "error: pin-shaped occurrences of $CURRENT survived the rewrite:" >&2
+  echo "error: pin-shaped occurrences of the old version survived the rewrite:" >&2
   echo "$missed" | sed 's/^/  - /' >&2
   exit 1
 fi
 
 # Surface anything else still referencing the old version, so a human can judge it.
 echo
-echo "Other tracked files still mentioning $CURRENT (review manually — NOT auto-bumped):"
-others="$(git grep -l -F "$CURRENT" -- . \
+# A -SNAPSHOT bump leaves the last release in place on purpose, so only $CURRENT is worth a look;
+# a release from a -SNAPSHOT moved the user-facing files from $LAST_RELEASE, so that is the one
+# a snippet outside the allowlist would still name.
+REPORTED="$CURRENT"
+if [[ -n "$LAST_RELEASE" ]]; then
+  REPORTED="$LAST_RELEASE"
+fi
+echo "Other tracked files still mentioning $REPORTED (review manually — NOT auto-bumped):"
+others="$(git grep -l -F "$REPORTED" -- . \
   ':(exclude)docs/CHANGELOG.md' \
   ':(exclude)docs/CHANGELOG-ARCHIVE.md' \
   "${ALLOWLIST[@]/#/:(exclude)}" 2>/dev/null || true)"

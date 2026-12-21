@@ -139,4 +139,17 @@ or `lock::lock` compiles to an `invokedynamic`, and the JVM makes the call from 
   `fields=true;collections=true`; 0 with the agent off or default). The same calls made on the
   workers are reported as an unlocked read in a round where another thread wrote under a lock
   (#1997), with the released 1.15.0 agent on CXF's own class as on a fixture, and
-  `NullCheckThenDereferenceWeavingTest` pins both that and the miss (#2096).
+  `NullCheckThenDereferenceWeavingTest` pins both that and the miss (#2096). Opting in with
+  `-Dasynctest.attributeUnownedThreads=true` counts an agent event on a thread no run owns as the
+  run's while no other `@AsyncTest` run has been in progress at any moment of this one, which
+  reports this race (`UnownedThreadAttributionWeavingTest`). It is off by default because such a
+  thread may be one an earlier test left running, and its access would then be reported in the wrong
+  test. Once another run overlaps, even briefly, the run attributes nothing more, and the thread
+  running the run (its `@BeforeEachInvocation` and `@AfterEachInvocation` hooks, listeners) is
+  never counted. Only `@AsyncTest` runs are counted as overlapping: with JUnit parallel execution an
+  ordinary `@Test` running woven code beside the run is attributed to it, so use the option in a
+  suite that runs serially. What is attributed are the field accesses and the queue hand-off and
+  `StampedLock` optimistic-read marks; a thread or task such a thread starts or submits is not
+  adopted, and the collection hooks' own detectors still see nothing of it. A run that attributed
+  any logs `runner.telemetry.unowned-attributed` with the count, and the findings stay
+  `AtomicityValidator`'s, graded `PROMPT`.

@@ -138,6 +138,20 @@ public final class NonAtomicConcurrentMapUpdateDetector {
     /** Labels for objects the test gave no name, numbered per kind within this detector (#860). */
     private final UnnamedLabels unnamedLabels = new UnnamedLabels();
 
+    /**
+     * Per map, weakly by identity, the creations and successful removals of each key (#2033); a
+     * map the count cannot judge maps to {@link #UNTRACKED}. Weak, so a map the test dropped takes
+     * its keys with it (#1595).
+     */
+    private final Map<Object, ClaimMap> claims = new ConcurrentHashMap<>();
+    private final java.lang.ref.ReferenceQueue<Object> collectedClaimMaps = new java.lang.ref.ReferenceQueue<>();
+    /** Maps followed for #2033, untracked ones included; past this, a new map is not. */
+    static final int MAX_CLAIM_MAPS = 256;
+    /** Keys followed per map for #2033; past this, a new key is not. */
+    static final int MAX_CLAIM_KEYS = 4096;
+    /** The state of every map #2033 does not judge: one shared instance, so marking a map costs its key only. */
+    private static final ClaimMap UNTRACKED = new ClaimMap("");
+
     /** One (map, key) site: its labels, the round in progress, and the round that lost a put. */
     private static final class State {
         final String mapLabel;
@@ -1455,6 +1469,241 @@ public final class NonAtomicConcurrentMapUpdateDetector {
     }
 
     /**
+     * {@return the round a creation or removal about to happen belongs to (#2033)}, read before the
+     * map is called, so a thread paused between the call and its count still counts in the round
+     * the call ran in.
+     *
+     * @since 1.17.0
+     */
+    public int claimRound() {
+        return SelfGuard.RoundThreads.roundNow();
+    }
+
+    /**
+     * Counts a creation or a successful removal of {@code key} on {@code map} in {@code round}
+     * (#2033): a {@code putIfAbsent} that stored, a {@code put} that found nothing, a
+     * {@code remove(key, value)} that answered {@code true}, a {@code remove(key)} that returned a
+     * value. Each removal needs an entry, so in a correct map a key's removals in one round
+     * outnumber its creations by at most the one entry there when the round began. A key whose
+     * round broke that is judged when the key is next counted in a later round, or at
+     * {@link #analyze()}, and only once a counted call has created it in this run: a key whose
+     * entries come only from calls this count cannot see (a cache's own loader, a thread outside the
+     * run) would otherwise read as removed from nothing. Never throws: a key's own {@code hashCode}
+     * or {@code equals} that fails here drops the count.
+     *
+     * @param map     the map, by identity
+     * @param key     the key, by equality
+     * @param removed whether the entry was removed, rather than created
+     * @param round   the round {@link #claimRound()} returned before the map was called
+     * @since 1.17.0
+     */
+    public void agentClaim(Map<?, ?> map, @Nullable Object key, boolean removed, int round) {
+        if (key == null) {
+            return;
+        }
+        try {
+            ClaimMap held = claims.get(IdentityKey.lookup(map));
+            if (held == null) {
+                held = register(map, false);
+            }
+            if (held == null || held.untracked) {
+                return;
+            }
+            Claims counts = held.keys.get(key);
+            if (counts == null) {
+                if (held.keys.size() >= MAX_CLAIM_KEYS) {
+                    return;
+                }
+                counts = held.keys.computeIfAbsent(key, k -> new Claims());
+            }
+            synchronized (counts) {
+                if (counts.round != round) {
+                    judge(held, key, counts);
+                    counts.round = round;
+                    counts.created = 0;
+                    counts.removed = 0;
+                }
+                if (removed) {
+                    counts.removed++;
+                    if (counts.removed > counts.created + 1) {
+                        Thread self = Thread.currentThread();
+                        String name = self.getName();
+                        counts.threads.add(name.isEmpty() ? "#" + self.threadId() : name);
+                    }
+                } else {
+                    counts.created++;
+                    counts.everCreated = true;
+                }
+            }
+        } catch (RuntimeException | StackOverflowError unreadable) { // NOPMD AvoidCatchingGenericException - the key's own hashCode and equals run here
+            // best effort: the map already answered the caller
+        }
+    }
+
+    /**
+     * Stops the count of #2033 on {@code map} for the rest of the run: a {@code compute},
+     * {@code merge} or {@code putAll} may create an entry it does not count, and a removal of that
+     * entry would read as one that had nothing to remove.
+     *
+     * @param map the map, by identity
+     * @since 1.17.0
+     */
+    public void agentClaimsUntracked(Map<?, ?> map) {
+        ClaimMap held = claims.get(IdentityKey.lookup(map));
+        if (held == null) {
+            register(map, true);
+        } else if (!held.untracked) {
+            held.untracked = true; // written once, not on every compute: the flag is shared by every thread
+        }
+    }
+
+    /**
+     * Starts following {@code map} and {@return its state, or {@code null} past the cap}. A map
+     * ordered by its own comparator is not judged: it may hold one entry for keys this count tells
+     * apart by {@code equals}, such as two spellings under {@code CASE_INSENSITIVE_ORDER}.
+     */
+    private @Nullable ClaimMap register(Map<?, ?> map, boolean untracked) {
+        for (java.lang.ref.Reference<?> gone = collectedClaimMaps.poll(); gone != null; gone = collectedClaimMaps.poll()) {
+            claims.remove(gone);
+        }
+        if (claims.size() >= MAX_CLAIM_MAPS) {
+            return null;
+        }
+        boolean judged = !untracked
+                && !(map instanceof java.util.SortedMap<?, ?> sorted && sorted.comparator() != null);
+        ClaimMap fresh = judged ? new ClaimMap(unnamedLabels.of(map, map.getClass().getSimpleName())) : UNTRACKED;
+        ClaimMap held = claims.putIfAbsent(new IdentityKey.Weak(map, collectedClaimMaps), fresh);
+        if (held == null) {
+            return fresh;
+        }
+        if (untracked && !held.untracked) {
+            held.untracked = true;
+        }
+        return held;
+    }
+
+    /**
+     * Folds a key's last round into its map's finding, when its removals outnumbered what there
+     * was and a counted call ever created the key. Under {@code counts}; takes {@code held} inside,
+     * never the other way round. Runs no code of the key's: it is kept, and rendered in the report.
+     */
+    private static void judge(ClaimMap held, Object key, Claims counts) {
+        if (counts.judgedRound == counts.round) {
+            return;
+        }
+        counts.judgedRound = counts.round;
+        int excess = counts.removed - counts.created - 1;
+        if (excess <= 0 || !counts.everCreated) {
+            counts.threads.clear();
+            return;
+        }
+        synchronized (held) {
+            held.rounds.set(Math.max(0, counts.round));
+            if (excess > held.worstExcess) {
+                held.worstExcess = excess;
+                held.worstRemoved = counts.removed;
+                held.worstCreated = counts.created;
+            }
+            if (held.shownKeys.size() < LostBuilds.KEYS_SHOWN && !held.shownKeys.contains(key)) {
+                held.shownKeys.add(key);
+            }
+            held.threads.addAll(counts.threads);
+        }
+        counts.threads.clear();
+    }
+
+    /** One map's count for #2033: the keys followed, and the rounds whose removals outnumbered what there was. */
+    private static final class ClaimMap {
+        final String label;
+        final Map<Object, Claims> keys = new ConcurrentHashMap<>();
+        /** Set once a write the count cannot see touched the map; it is judged no more. */
+        volatile boolean untracked;
+        // Guarded by this.
+        final java.util.BitSet rounds = new java.util.BitSet();
+        int worstExcess;
+        int worstRemoved;
+        int worstCreated;
+        /** The keys shown, kept as they are: rendered only in the report, outside every lock (#1704). */
+        final List<Object> shownKeys = new ArrayList<>();
+        final Set<String> threads = new java.util.TreeSet<>();
+
+        ClaimMap(String label) {
+            this.label = label;
+            this.untracked = label.isEmpty();
+        }
+    }
+
+    /** One key's creations and successful removals in its last round. Guarded by this. */
+    private static final class Claims {
+        int round = Integer.MIN_VALUE;
+        int judgedRound = Integer.MIN_VALUE;
+        int created;
+        int removed;
+        /** Whether a counted call created the key at any point in the run. */
+        boolean everCreated;
+        /** Threads whose removal went past what there was this round. */
+        final Set<String> threads = new java.util.HashSet<>();
+    }
+
+    /** One finding per map whose successful removals of a key outnumbered its entries in some round (#2033). */
+    private void addOverClaimedRemovals(Report r) {
+        for (ClaimMap held : claims.values()) {
+            if (held.untracked) {
+                continue;
+            }
+            for (Map.Entry<Object, Claims> e : held.keys.entrySet()) {
+                Claims counts = e.getValue();
+                synchronized (counts) {
+                    judge(held, e.getKey(), counts);
+                }
+            }
+            int rounds;
+            int removedMost;
+            int createdThen;
+            List<Object> keys;
+            String threads;
+            synchronized (held) {
+                rounds = held.rounds.cardinality();
+                removedMost = held.worstRemoved;
+                createdThen = held.worstCreated;
+                keys = List.copyOf(held.shownKeys);
+                threads = String.join(", ", held.threads);
+            }
+            if (rounds == 0) {
+                continue;
+            }
+            List<String> shown = new ArrayList<>(keys.size());
+            for (Object key : keys) {
+                shown.add(unnamedLabels.textOf(key));
+            }
+            String msg = String.format("Conditional removal on %s succeeded more often than there were entries to "
+                            + "remove: in %d round(s), up to %d removal(s) of one key answered success after %d "
+                            + "creation(s) of it, at most one entry being there when the round began (key%s %s; "
+                            + "threads %s). Each successful removal needs an entry, so at least one caller was told "
+                            + "it removed what another removed: a remove(key, value) or remove(key) that answers "
+                            + "from a check made before the removal, rather than from the removal itself. A caller "
+                            + "that takes true as a claim (a job, a lease, a slot) then acts twice. Return the "
+                            + "removal's own result, or check and remove under one lock. Entries created by a call "
+                            + "the agent does not count (unwoven code, a thread outside the run, a method of the "
+                            + "map that is not put or putIfAbsent) read as missing creations" + SelfGuard.REPORT_NOTE + ".",
+                    held.label, rounds, removedMost, createdThen,
+                    shown.size() > 1 ? "s" : "", String.join(", ", shown), threads);
+            r.violations.add(msg);
+            r.structuredViolations.add(new Violation(
+                    "NonAtomicConcurrentMapUpdate",
+                    IssueSeverity.HIGH,
+                    msg,
+                    List.of(),
+                    Map.of("issue", "overClaimedRemoval", "map", held.label, "rounds", rounds),
+                    Instant.now()));
+            // Seen, not inferred, for the map's counted calls: but an entry created by a call the
+            // count does not see would make a correct removal read as one too many.
+            r.grades.add(new GradedFindings.Grade(IssueSeverity.HIGH, TrustTier.PROMPT, msg,
+                    DetectorTrust.Evidence.HEURISTIC));
+        }
+    }
+
+    /**
      * Analyses what has been recorded about the observation and builds the report for it.
      *
      * @return the findings this detector collected during the run
@@ -1578,6 +1827,7 @@ public final class NonAtomicConcurrentMapUpdateDetector {
         }
         addLostMembers(r);
         addUncheckedLostMembers(r);
+        addOverClaimedRemovals(r);
         return DetectorFailurePolicy.checkedReport(this, r);
     }
 
@@ -1731,8 +1981,9 @@ public final class NonAtomicConcurrentMapUpdateDetector {
          * (#1693); a size or emptiness check then a
          * put is a {@code PROMPT} (#1249); a value built on a miss that lost its {@code putIfAbsent}
          * is a {@code MEDIUM} {@code PROMPT} (#2008); a member left in a collection another thread
-         * unlinked is a {@code HIGH} {@code PROMPT} (#1955), and one whose adder never read the key
-     * again a {@code MEDIUM} {@code PROMPT} (#2101)}
+         * unlinked is a {@code HIGH} {@code PROMPT} (#1955), one whose adder never read the key
+         * again a {@code MEDIUM} {@code PROMPT} (#2101), and removals of a key that answered success
+         * more often than there were entries a {@code HIGH} {@code PROMPT} (#2033)}
          *
          * @since 1.14.3
          */

@@ -4,6 +4,7 @@ import org.apiguardian.api.API;
 import org.apiguardian.api.API.Status;
 
 import edu.umd.cs.findbugs.annotations.SuppressFBWarnings;
+import java.util.function.Consumer;
 import org.jspecify.annotations.Nullable;
 import se.deversity.asynctest.diagnostics.ABAProblemDetector;
 import se.deversity.asynctest.diagnostics.RoundScoped;
@@ -1439,7 +1440,8 @@ public final class AsyncTestContext {
      * <p>It turns {@code true} right before the interrupt is sent, so a body that saw the interrupt is
      * always told. The other way round does not hold: the interrupt goes to a worker seen waiting, whose
      * wait may have ended by itself meanwhile, so {@code true} does not say that the last call was the one
-     * interrupted. A rule that an uninterrupted call passes too, as above, is safe. It is {@code false} in every other worker, on a thread the body started, in a run
+     * interrupted. A rule that an uninterrupted call passes too, as above, is safe. It is {@code false} in every other worker, on a thread the body started, on every thread when
+     * the round's interrupt went to a task a worker handed to a pool (#2077), in a run
      * without {@code injectInterrupts} and outside an {@code @AsyncTest} round.
      *
      * @since 1.17.0
@@ -1466,6 +1468,47 @@ public final class AsyncTestContext {
     public void interruptingWorker(@Nullable Thread worker) {
         requireRunnerThread("interruptingWorker");
         this.interruptedWorker = worker;
+    }
+
+    /**
+     * The round's interrupt injection for a task a worker hands to a pool (#2077), or {@code null}:
+     * given the submitting thread, on the thread about to run the task, it returns what to tell when
+     * the task ends, or {@code null} when it does not follow the task.
+     */
+    private volatile @Nullable Function<Thread, @Nullable Consumer<@Nullable Throwable>>
+            taskInterrupts;
+
+    /**
+     * Called by {@code ConcurrencyRunner}'s interrupt injection as each round opens, with what
+     * follows the tasks the round's workers hand to a pool, and with {@code null} as it closes (#2077).
+     *
+     * <p>Runner-only: public because the runner is in another package, not part of the test-author
+     * API; called from a test body it throws {@link IllegalStateException} (#947).
+     *
+     * @param tasks given a task's submitting thread, on the thread about to run it, what to tell when
+     *              it ends (what it threw, or {@code null}), or {@code null} to leave it alone
+     * @since 1.17.0
+     */
+    @API(status = Status.INTERNAL, since = "1.17.0")
+    public void interruptingTasks(
+            @Nullable Function<Thread, @Nullable Consumer<@Nullable Throwable>> tasks) {
+        requireRunnerThread("interruptingTasks");
+        this.taskInterrupts = tasks;
+    }
+
+    /**
+     * {@return what to tell when a handed task ends, or {@code null}} Called on the thread about to
+     * run a task {@code submitter} handed to a pool in {@code submittedIn}'s run (#2077). One volatile
+     * read unless the run injects interrupts.
+     */
+    static @Nullable Consumer<@Nullable Throwable> taskStarting(
+            @Nullable AsyncTestContext submittedIn, @Nullable Thread submitter) {
+        if (submittedIn == null || submitter == null) {
+            return null;
+        }
+        Function<Thread, @Nullable Consumer<@Nullable Throwable>> tasks =
+                submittedIn.taskInterrupts;
+        return tasks == null ? null : tasks.apply(submitter);
     }
 
     /**

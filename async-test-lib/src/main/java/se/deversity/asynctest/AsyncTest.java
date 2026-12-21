@@ -332,7 +332,16 @@ public @interface AsyncTest {
      * rendezvous, which then breaks for its peers. A run in which no worker was interrupted fails,
      * because it checked nothing. What the runner cannot judge, a partial result returned with the flag
      * kept or an exception that does not mention the interrupt, the body can: it asks
-     * {@link AsyncTestContext#interruptInjected()} (#2078). At DEBUG, {@code runner.config} says {@code interrupts=injected}
+     * {@link AsyncTestContext#interruptInjected()} (#2078).
+     *
+     * <p>With the agent attached, a value-returning task (a {@code Callable} or {@code Supplier}) the
+     * drawn worker hands to a JDK executor through a woven {@code submit} or {@code supplyAsync} is
+     * reached too (#2077): odd rounds look for the waiting worker first, even rounds for such a task,
+     * and only for one once the run has handed any over. A task that returns its value normally with
+     * the flag cleared lost the interrupt, since its reader takes a value computed through an
+     * interrupted wait, and fails the round it ends in; one that throws or keeps the flag passes, and
+     * so does a body that lets the future's failure out. A {@code Runnable}, which stops by returning,
+     * and a thread the body starts are not interrupted. At DEBUG, {@code runner.config} says {@code interrupts=injected}
      * and each round logs {@code runner.interrupt} with the worker drawn, whether the interrupt was
      * sent and the wait it reached (#2079).
      *

@@ -20,6 +20,20 @@ public final class UnlinkedNatives {
         return missing(value);
     }
 
+    /** {@return what the native {@code Base} declares returns, called as {@code Sub} inherits it; it throws instead} */
+    public static int callInherited(int value) {
+        return Sub.inherited(value);           // javac names Sub as the owner (#2198 review)
+    }
+
+    /** Declares a native method no library provides. */
+    static class Base {
+        static native int inherited(int value);
+    }
+
+    /** Inherits it without redeclaring it. */
+    static final class Sub extends Base {
+    }
+
     /** {@return a full-privilege lookup in this package} */
     public static MethodHandles.Lookup lookup() {
         return MethodHandles.lookup();

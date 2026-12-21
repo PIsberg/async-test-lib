@@ -15,6 +15,7 @@ import java.util.concurrent.atomic.AtomicReference;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
 /**
@@ -72,5 +73,21 @@ class NativeCallWeavingTest {
     @Test
     void theWovenCallStillThrowsWhatTheNativeMethodThrows() {
         assertThrows(UnsatisfiedLinkError.class, () -> UnlinkedNatives.call(1));
+    }
+
+    /**
+     * A native a subclass inherits without redeclaring it is woven through the subclass the call
+     * names, and the woven call links to the inherited method (#2198 review): a bootstrap that could
+     * not resolve it would throw a BootstrapMethodError, not what the native method throws.
+     */
+    @Test
+    void aNativeInheritedThroughASubclassIsWovenAndStillLinks() {
+        byte[] woven = WOVEN.get();
+        assertNotNull(woven, "UnlinkedNatives was loaded before the capturing transformer was added");
+        List<String> calls = NativeCallWeaverTest.calls(woven, "callInherited");
+        assertEquals(1, calls.size(), calls.toString());
+        assertTrue(calls.get(0).startsWith("indy inherited(I)I " + NativeCallWeaverTest.HOOKS + ".nativeCall 6:"
+                + "com/example/agentfixture/UnlinkedNatives$Sub.inherited(I)I"), calls.get(0));
+        assertThrows(UnsatisfiedLinkError.class, () -> UnlinkedNatives.callInherited(1));
     }
 }

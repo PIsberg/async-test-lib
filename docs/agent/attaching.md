@@ -235,7 +235,13 @@ With `collections=true` every call to a `native` method in `includes=`, and ever
 handle a `Linker.downcallHandle` there made, is timed on the virtual thread that makes it, so a
 virtual thread holding its carrier in a blocking JNI call or FFM downcall is reported
 (`VIRTUAL_THREAD_NATIVE_CARRIER_HOLD`, [#2195](https://github.com/PIsberg/async-test-lib/issues/2195)).
-The JDK's own native methods are left alone.
+The JDK's own native methods are left alone. Whether a call is native is read from the type the
+call names and its superclasses, so a native method a subclass inherits is timed through it, but a
+call typed to a supertype whose method is not `native` is not timed even when it
+reaches a native override (sqlite-jdbc's `DB.step`, implemented natively in `NativeDB`). That is an
+accepted limit ([#2198](https://github.com/PIsberg/async-test-lib/issues/2198)): timing the override
+itself would mean renaming the native method, which breaks JNA's direct mapping of that class.
+Bracket such a call with `recordNativeEnter` and `recordNativeExit`.
 
 With `collections=true` every call in `includes=` to a `ZipFile`'s or `JarFile`'s operations and
 `close()` is bracketed, so a zip read after, or during, another thread's close is reported
@@ -646,9 +652,17 @@ wrapper, so a pass there cannot say which gate it runs for: a delayed task of th
 scheduled outside any pass that can, counts as the re-arm of each drain of that class such an executor
 was given (#2156). Such a deferral ends 2 s after the gate's last
 take or add from 0, since a timeout or heartbeat of the drain's own class cannot be told from a
-re-arm: an abandoned drain beside one is reported 4 s after its last take instead of 2 s, and a
-correct drain backing off for longer than 2 s with nothing taken is reported as before (#2148
-stays open for that). On those executors a pass's take window ends with the pass (a pass run
+re-arm: an abandoned drain beside one is reported 4 s after its last take instead of 2 s. A drain
+whose passes kept re-arming it, twice or more since its last take or add from 0, each re-arm made
+once the earliest one before it was half way due (so the timers one pass schedules, in any order,
+are one re-arm, and a delay under 1 ms never counts), the latest due past that 2 s and no more than 2 s before the
+analysis, is reported in a list of its own, "kept re-arming itself without taking", at `MEDIUM`
+rather than as a lost wake-up: a correct drain backing off for longer than 2 s with nothing taken
+and an abandoned drain beside a heartbeat of its class leave the same calls (#2148). A single long
+re-arm, several timers one pass schedules at once, a drain that backed off and then gave up (once
+its last re-arm is 2 s past due; a last pass that scheduled a timer of its class far out keeps it
+`MEDIUM` until that timer is due, at most 10 minutes), and schedules made outside any pass on an executor that cannot name the pass are still an abandoned
+drain. On those executors a pass's take window ends with the pass (a pass run
 inline inside another puts back the outer pass's window, or keeps its own take when both run for
 one gate), so a later task of the drain's class on the same pool thread is no re-arm; a take
 outside such a pass keeps its window until the thread's next add to a gated counter, gated schedule

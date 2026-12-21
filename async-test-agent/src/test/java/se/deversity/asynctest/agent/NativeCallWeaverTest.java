@@ -194,4 +194,113 @@ class NativeCallWeaverTest {
     void aLibraryWithoutTheHooksIsRefused() {
         assertThrows(IllegalStateException.class, () -> NativeCallWeaver.of(Object.class));
     }
+
+    /** A class extending {@code superName} that declares nothing of its own. */
+    private static byte[] empty(String name, String superName) {
+        ClassWriter cw = new ClassWriter(ClassWriter.COMPUTE_MAXS);
+        cw.visit(Opcodes.V21, Opcodes.ACC_PUBLIC, name, null, superName, null);
+        cw.visitEnd();
+        return cw.toByteArray();
+    }
+
+    /** A class with {@code static native int blocking(int)}, {@code native void read()} and {@code private native void own(long)}. */
+    private static byte[] nativeBase(String name) {
+        ClassWriter cw = new ClassWriter(ClassWriter.COMPUTE_MAXS);
+        cw.visit(Opcodes.V21, Opcodes.ACC_PUBLIC, name, null, "java/lang/Object", null);
+        cw.visitMethod(Opcodes.ACC_PUBLIC | Opcodes.ACC_STATIC | Opcodes.ACC_NATIVE, "blocking", "(I)I", null, null).visitEnd();
+        cw.visitMethod(Opcodes.ACC_PUBLIC | Opcodes.ACC_NATIVE, "read", "()V", null, null).visitEnd();
+        cw.visitMethod(Opcodes.ACC_PRIVATE | Opcodes.ACC_NATIVE, "own", "(J)V", null, null).visitEnd();
+        cw.visitEnd();
+        return cw.toByteArray();
+    }
+
+    /**
+     * A native method a subclass inherits without declaring it is native through the subclass too
+     * (#2198 review): javac names the subclass as owner of {@code Sub.blocking(1)} and
+     * {@code sub.read()}, so reading the owner's declared methods alone left those calls untimed. A
+     * private native of the superclass is not inherited, and a JDK superclass is not read.
+     */
+    @Test
+    void aNativeMethodInheritedWithoutBeingRedeclaredIsNative() {
+        String base = "com/example/generated/NativeBase";
+        String sub = "com/example/generated/NativeSub";
+        String subSub = "com/example/generated/NativeSubSub";
+        TypePool pool = TypePool.Default.of(new ClassFileLocator.Compound(
+                ClassFileLocator.Simple.of(base.replace('/', '.'), nativeBase(base)),
+                ClassFileLocator.Simple.of(sub.replace('/', '.'), empty(sub, base)),
+                ClassFileLocator.Simple.of(subSub.replace('/', '.'), empty(subSub, sub)),
+                ClassFileLocator.ForClassLoader.ofSystemLoader()));
+        NativeCallWeaver.NativeLookup lookup = new NativeCallWeaver.NativeLookup(
+                subSub, pool.describe(subSub.replace('/', '.')).resolve(), pool);
+        assertTrue(lookup.isNative(sub, "blocking", "(I)I"), "a static native the subclass inherits");
+        assertTrue(lookup.isNative(sub, "read", "()V"), "an instance native the subclass inherits");
+        assertTrue(lookup.isNative(subSub, "read", "()V"), "two levels down, through the woven class itself");
+        assertFalse(lookup.isNative(sub, "own", "(J)V"), "a private native is not inherited");
+        assertFalse(lookup.isNative(sub, "hashCode", "()I"), "Object's own natives stay the JDK's");
+        assertTrue(lookup.isNative(base, "blocking", "(I)I"), "the declaring class itself, as before");
+    }
+
+    /**
+     * A private method of a superclass ends resolution there, as JVMS 5.4.3.3 does (#2198
+     * re-review): a call naming the subclass then fails to link, so a native further up is not the
+     * method it calls and is not woven.
+     */
+    @Test
+    void aPrivateMethodOfASuperclassEndsTheWalk() {
+        String grand = "com/example/generated/NativeGrand";
+        String base = "com/example/generated/PrivateBase";
+        String sub = "com/example/generated/PrivateSub";
+        ClassWriter g = new ClassWriter(0);
+        g.visit(Opcodes.V21, Opcodes.ACC_PUBLIC, grand, null, "java/lang/Object", null);
+        g.visitMethod(Opcodes.ACC_PUBLIC | Opcodes.ACC_STATIC | Opcodes.ACC_NATIVE, "foo", "()V", null, null).visitEnd();
+        g.visitEnd();
+        ClassWriter b = new ClassWriter(0);
+        b.visit(Opcodes.V21, Opcodes.ACC_PUBLIC, base, null, grand, null);
+        b.visitMethod(Opcodes.ACC_PRIVATE | Opcodes.ACC_STATIC | Opcodes.ACC_NATIVE, "foo", "()V", null, null).visitEnd();
+        b.visitEnd();
+        TypePool pool = TypePool.Default.of(new ClassFileLocator.Compound(
+                ClassFileLocator.Simple.of(grand.replace('/', '.'), g.toByteArray()),
+                ClassFileLocator.Simple.of(base.replace('/', '.'), b.toByteArray()),
+                ClassFileLocator.Simple.of(sub.replace('/', '.'), empty(sub, base)),
+                ClassFileLocator.ForClassLoader.ofSystemLoader()));
+        NativeCallWeaver.NativeLookup lookup = new NativeCallWeaver.NativeLookup(
+                sub, pool.describe(sub.replace('/', '.')).resolve(), pool);
+        assertFalse(lookup.isNative(sub, "foo", "()V"), "the private foo of the superclass is what resolves");
+        assertTrue(lookup.isNative(grand, "foo", "()V"), "named on its own class, the native is still seen");
+    }
+
+    /**
+     * A superclass whose methods cannot be read leaves the call as it was rather than failing the
+     * class (#2198 re-review): retransformation describes a loaded class by reflection, and
+     * {@code getDeclaredMethods} on a superclass naming a missing class throws a
+     * {@code NoClassDefFoundError}, which every weaver would then lose the class to.
+     */
+    @Test
+    void aSuperclassThatCannotBeReadIsNotNative() throws Exception {
+        String base = "com/example/generated/BrokenBase";
+        String sub = "com/example/generated/BrokenSub";
+        ClassWriter b = new ClassWriter(0);
+        b.visit(Opcodes.V21, Opcodes.ACC_PUBLIC, base, null, "java/lang/Object", null);
+        b.visitMethod(Opcodes.ACC_PUBLIC | Opcodes.ACC_NATIVE, "take",
+                "(Lcom/example/generated/NoSuchClass;)V", null, null).visitEnd();
+        b.visitEnd();
+        Definer loader = new Definer();
+        loader.define(base, b.toByteArray());
+        Class<?> loaded = loader.define(sub, empty(sub, base));
+        NativeCallWeaver.NativeLookup lookup = new NativeCallWeaver.NativeLookup(
+                sub, net.bytebuddy.description.type.TypeDescription.ForLoadedType.of(loaded),
+                TypePool.Default.of(ClassFileLocator.ForClassLoader.ofSystemLoader()));
+        assertFalse(lookup.isNative(sub, "read", "()V"));
+    }
+
+    /** Defines classes from bytes, a superclass before its subclass. */
+    private static final class Definer extends ClassLoader {
+        Definer() {
+            super(NativeCallWeaverTest.class.getClassLoader());
+        }
+
+        Class<?> define(String name, byte[] bytes) {
+            return defineClass(name.replace('/', '.'), bytes, 0, bytes.length);
+        }
+    }
 }

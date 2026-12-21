@@ -20,7 +20,8 @@ a different claim and the one that has actually failed.
 bash .claude/skills/regression-test/check-published-artifact.sh <version> --fix
 ```
 
-This repo's pom stays on the version it just released, so `mvn install` in the working tree
+Main builds the next `-SNAPSHOT` between releases (#2130), but a working tree checked out at a
+release tag, or a main from before #2130, still builds the released number, and `mvn install` there
 writes a jar into `~/.m2` under the *release's* coordinates. Every consumer on the machine then
 resolves the working tree instead of the artifact its users get, and the sweep goes green
 against uncommitted code.

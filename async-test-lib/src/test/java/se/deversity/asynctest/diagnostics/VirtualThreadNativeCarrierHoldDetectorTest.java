@@ -227,26 +227,22 @@ class VirtualThreadNativeCarrierHoldDetectorTest {
         }
     }
 
-    /** Spins for {@code millis} inside a native bracket: a short hold whose length a sleep could overshoot. */
-    private static void spinHold(VirtualThreadNativeCarrierHoldDetector d, String call, long millis) {
+    /** One hold of exactly {@code millis} on {@code clock}, whatever the machine's load does to a spin. */
+    private static void clockedHold(VirtualThreadNativeCarrierHoldDetector d, java.util.concurrent.atomic.AtomicLong clock,
+                                    String call, long millis) {
         d.recordNativeEnter(call);
-        try {
-            long until = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(millis);
-            while (System.nanoTime() < until) {
-                Thread.onSpinWait();
-            }
-        } finally {
-            d.recordNativeExit(call);
-        }
+        clock.addAndGet(TimeUnit.MILLISECONDS.toNanos(millis));
+        d.recordNativeExit(call);
     }
 
     @Test
     @DisplayName("repeated multi-millisecond holds are a LOW finding graded ADVISORY")
     void repeatedShortHoldsAreAdvisory() throws InterruptedException {
-        var d = new VirtualThreadNativeCarrierHoldDetector(64);
+        var clock = new java.util.concurrent.atomic.AtomicLong();
+        var d = new VirtualThreadNativeCarrierHoldDetector(64, clock::get);
         onVirtualThread(() -> {
             for (int i = 0; i < VirtualThreadNativeCarrierHoldDetector.ADVISORY_MIN_CALLS; i++) {
-                spinHold(d, "crc_update", 4);
+                clockedHold(d, clock, "crc_update", 4);
             }
         });
 
@@ -263,10 +259,11 @@ class VirtualThreadNativeCarrierHoldDetectorTest {
     @Test
     @DisplayName("short holds fewer than the advisory count stay silent")
     void fewShortHoldsAreSilent() throws InterruptedException {
-        var d = new VirtualThreadNativeCarrierHoldDetector(64);
+        var clock = new java.util.concurrent.atomic.AtomicLong();
+        var d = new VirtualThreadNativeCarrierHoldDetector(64, clock::get);
         onVirtualThread(() -> {
             for (int i = 0; i < VirtualThreadNativeCarrierHoldDetector.ADVISORY_MIN_CALLS - 1; i++) {
-                spinHold(d, "crc_update", 4);
+                clockedHold(d, clock, "crc_update", 4);
             }
         });
 

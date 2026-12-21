@@ -128,8 +128,21 @@ public final class VirtualThreadNativeCarrierHoldDetector implements RoundScoped
 
     /** @param carriers the carrier count to judge against */
     VirtualThreadNativeCarrierHoldDetector(int carriers) {
-        this.carriers = Math.max(1, carriers);
+        this(carriers, System::nanoTime);
     }
+
+    /**
+     * @param carriers the carrier count to judge against
+     * @param clock    where hold times are read, {@code System::nanoTime} outside tests: a test that
+     *                 spins for a short hold measures the machine's load, not the rule
+     */
+    VirtualThreadNativeCarrierHoldDetector(int carriers, java.util.function.LongSupplier clock) {
+        this.carriers = Math.max(1, carriers);
+        this.clock = clock;
+    }
+
+    /** Where hold times are read. */
+    private final java.util.function.LongSupplier clock;
 
     @Override
     public void markInvocationStart() {
@@ -151,7 +164,7 @@ public final class VirtualThreadNativeCarrierHoldDetector implements RoundScoped
         if (e[1] > 1) {
             return;                                   // nested: the outer call is the hold
         }
-        e[0] = System.nanoTime();
+        e[0] = clock.getAsLong();
         inside.put(Thread.currentThread(), e);
     }
 
@@ -172,7 +185,7 @@ public final class VirtualThreadNativeCarrierHoldDetector implements RoundScoped
         if (e[1] > 0) {
             return;                                   // still inside the outer call
         }
-        long now = System.nanoTime();
+        long now = clock.getAsLong();
         long held = now - e[0];
         long longHold = TimeUnit.MILLISECONDS.toNanos(LONG_HOLD_MILLIS);
         String name = call == null ? "native call" : call;

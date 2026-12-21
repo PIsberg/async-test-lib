@@ -129,6 +129,9 @@ final class AgentHandOffHooks {
         private final long token;
         private final @Nullable AsyncTestContext submittedIn;
 
+        /** The thread that handed this task over, when it did so in a run; for injectInterrupts (#2077). */
+        private final @Nullable Thread submittedBy;
+
         /** The executor a woven submit gave this task to, or {@code null}. */
         @Nullable Object executor;
 
@@ -175,6 +178,7 @@ final class AgentHandOffHooks {
             this.submitted = HappensBefore.handOff();
             this.token = TOKENS.incrementAndGet();
             this.submittedIn = AsyncTestContext.agentContext();
+            this.submittedBy = submittedIn == null ? null : Thread.currentThread();
             this.adoption = ControlledSchedule.submitting();
             this.perturbed = Perturbation.submitting();
             TelemetryRegistry.taskSubmitted(token);
@@ -281,6 +285,21 @@ final class AgentHandOffHooks {
             }
         }
 
+        /**
+         * Tells injectInterrupts how a value-returning task ended (#2077). A throw here, only an
+         * out-of-memory error building its message, must not replace the task's own outcome or skip
+         * the cleanup after it.
+         */
+        private static void judged(Consumer<@Nullable Throwable> interrupts, @Nullable Throwable failed) {
+            try {
+                interrupts.accept(failed);
+            } catch (Throwable judging) { // NOPMD AvoidCatchingThrowable - the task's outcome and cleanup come first
+                if (failed != null) {
+                    failed.addSuppressed(judging);
+                }
+            }
+        }
+
         @Override
         public void run() {
             Object scheduled = starting();
@@ -341,9 +360,17 @@ final class AgentHandOffHooks {
             boolean entered = enterPool();
             HandedTask outerRunning = AgentConcurrencyUtilHooks.RUNNING_HANDED.get();
             AgentConcurrencyUtilHooks.RUNNING_HANDED.set(this);
+            Consumer<@Nullable Throwable> interrupts = AsyncTestContext.taskStarting(submittedIn, submittedBy);
+            Throwable failed = null;
             try {
                 return ((Callable<?>) task).call();
+            } catch (Throwable thrown) { // NOPMD AvoidCatchingThrowable - noted for the interrupt judgement and rethrown
+                failed = thrown;
+                throw thrown;
             } finally {
+                if (interrupts != null) {
+                    judged(interrupts, failed); // first, while the flag is as the task left it (#2077)
+                }
                 AgentConcurrencyUtilHooks.RUNNING_HANDED.set(outerRunning);
                 leavePool(entered, outer);
                 HappensBefore.release(pool);
@@ -370,9 +397,17 @@ final class AgentHandOffHooks {
             boolean entered = enterPool();
             HandedTask outerRunning = AgentConcurrencyUtilHooks.RUNNING_HANDED.get();
             AgentConcurrencyUtilHooks.RUNNING_HANDED.set(this);
+            Consumer<@Nullable Throwable> interrupts = AsyncTestContext.taskStarting(submittedIn, submittedBy);
+            Throwable failed = null;
             try {
                 return ((Supplier<?>) task).get();
+            } catch (Throwable thrown) { // NOPMD AvoidCatchingThrowable - noted for the interrupt judgement and rethrown
+                failed = thrown;
+                throw thrown;
             } finally {
+                if (interrupts != null) {
+                    judged(interrupts, failed); // first, while the flag is as the task left it (#2077)
+                }
                 AgentConcurrencyUtilHooks.RUNNING_HANDED.set(outerRunning);
                 leavePool(entered, outer);
                 HappensBefore.release(pool);

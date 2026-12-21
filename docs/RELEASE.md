@@ -109,8 +109,8 @@ measurement — run it before calling a release safe to upgrade to.
 ## Where the version lives
 
 `pom.xml` is **canonical**. The Gradle build reads the version out of it at configuration
-time, so `gradle.properties` is not in this list and does not need bumping. These must all move
-together:
+time, so `gradle.properties` is not in this list and does not need bumping. These move together on a release; on a bump to the next `-SNAPSHOT` the five user-facing rows
+(`README.md` to `.claude/SKILL.md`) stay on the release, as the paragraph after the table says:
 
 | File | What |
 | --- | --- |
@@ -124,6 +124,21 @@ together:
 | `.claude/SKILL.md` | Maven + Gradle install snippets |
 
 `bash .claude/skills/release/bump-version.sh <version>` rewrites all of them.
+
+**Between releases main builds the next `-SNAPSHOT`** (#2130), for example `1.17.0-SNAPSHOT` after
+1.16.0. A `mvn install` from main used to write its jar under the released coordinate, which then
+shadowed the published jar for every consumer on the machine: during the 1.15.2 release a local
+build installed a 1.15.2 jar whose sha1 differed from Central's. A `-SNAPSHOT` is never on Central.
+So a bump to a `-SNAPSHOT` moves every pin in the table except the five user-facing files
+(`README.md`, `docs/USAGE.md`, `docs/QUICK_REFERENCE.md`, `docs/DISTRIBUTION.md`,
+`.claude/SKILL.md`), which keep naming the last release users can resolve. The release bump from a
+`-SNAPSHOT` then moves those five from the release README's install snippet names, and the rest
+from the `-SNAPSHOT`. Main sits on the next minor (`1.17.0-SNAPSHOT` after 1.16.0); a patch of the
+last release (`1.16.1`) is cut from it the same way, and step 8 then returns main to
+`1.17.0-SNAPSHOT`.
+`publish.yml` refuses a tag whose version is not the poms' version, and a `-SNAPSHOT` pom, before
+it signs or deploys anything. The builds outside the reactor resolve the `-SNAPSHOT` from
+`~/.m2` only, so run `mvn install` before building one locally, as CI does.
 
 **`versions/pom.xml` is load-bearing, not cosmetic.** The examples, both consumer fixtures and
 the corpus take `<async-test.version>` from it, resolve `mavenLocal()` before `mavenCentral()`,
@@ -191,16 +206,18 @@ appears in the script's "prose mentions" report; that is expected, not a missed 
 A stale baseline does not report anything; it just stops protecting the API your customers pin
 against.
 
-Between releases the baseline is one release behind on purpose. `pom.xml` stays on the version it
-last released, so the newest release below it is the one before, and the gate cannot compare against
-the version being built (#954). A pull request that removes or changes API added in the latest
-release therefore passes japicmp. It is caught at the next release instead: re-pinning the baseline
+Between releases the baseline is the last release: `pom.xml` builds the next `-SNAPSHOT` (#2130),
+the newest release below it is the one just shipped, and step 8 re-pins the baseline to it. Before
+#2130, `pom.xml` stayed on the version it last released, the newest release below it was the one
+before, and the gate could not compare against the version being built (#954). A pull request that removed or changed API added in the latest
+release then passed japicmp, and was caught only at the next release: re-pinning the baseline
 here, which `JapicmpBaselineFreshnessTest` enforces, puts that API back under comparison before the
 tag. Checked on 2026-10-09 with the version bumped to 1.13.2, the baseline re-pinned to the published
 1.13.1 and the 1.13.0 waiver deleted: removing `AsyncTestConfig.enabledDetectors()` failed the build
 with "Versions of archives indicate a patch change but binary incompatible changes found", and it was
-the only incompatibility. Late, not missed; if such a failure appears at step 4, restore the API or
-cut a minor or major instead.
+the only incompatibility. Late, not missed. Since #2130 the baseline is the last release from step 8 on, so such a pull
+request fails japicmp in its own CI. If such a failure appears at step 4, restore the API or cut a
+minor or major instead.
 
 ### 3. Update the changelog
 
@@ -312,12 +329,26 @@ bash .claude/skills/regression-test/check-published-artifact.sh 1.7.0 --fix   # 
 bash .claude/skills/regression-test/find-consumers.sh
 ```
 
-The preflight is not optional. Because `pom.xml` stays on the version it just released, any
-`mvn install` in this working tree leaves a jar in `~/.m2` wearing the release's coordinates,
+The preflight is not optional. Main moves to the next `-SNAPSHOT` only at step 8, and a tree
+checked out at the release tag builds the released number, so an `mvn install` there leaves a jar
+in `~/.m2` wearing the release's coordinates,
 and every consumer on the machine then resolves uncommitted code while appearing to test the
 release. `.claude/skills/regression-test/SKILL.md` has the per-repo commands and the test tiers
 that matter.
 
+
+### 8. Open the next development version
+
+Once Central serves the release, move main to the next `-SNAPSHOT` on a branch and open a PR:
+
+```bash
+bash .claude/skills/release/bump-version.sh 1.18.0-SNAPSHOT   # the next minor, after releasing 1.17.0
+```
+
+and re-pin the japicmp `<oldVersion>` to the version just released, which is now the newest
+release below the version main builds (`JapicmpBaselineIsThePreviousReleaseTest`). With that done
+at this step, the release bump in step 2 leaves the baseline where it is: the release being cut is
+above it, and it is still the previous release.
 ## When a release fails
 
 Fix forward. Which recovery applies depends on whether the Central upload succeeded.

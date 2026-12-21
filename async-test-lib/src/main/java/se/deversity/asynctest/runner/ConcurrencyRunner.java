@@ -100,6 +100,12 @@ public class ConcurrencyRunner {
 
     private static final Logger log = LoggerFactory.getLogger(ConcurrencyRunner.class);
 
+    /**
+     * The system property that, set to {@code true}, attributes an access on a thread no run owns
+     * to the run while it is the only one in progress (#2096). Read at each run's start.
+     */
+    static final String ATTRIBUTE_UNOWNED_THREADS = "asynctest.attributeUnownedThreads";
+
     /** Set by {@link #executeBeforeTeardown} for the length of its {@link #execute} call. */
     private static final ThreadLocal<Boolean> TEARDOWN_FOLLOWS = new ThreadLocal<>();
 
@@ -411,7 +417,7 @@ public class ConcurrencyRunner {
             config.perturb ? Perturbation.newWindows(actualThreads) : null;
         // Which worker each round interrupts, and when, learns from the last round's bodies (#2041).
         @Nullable InterruptInjection injection = config.injectInterrupts
-            ? new InterruptInjection(actualThreads, phase2Context::interruptingWorker)
+            ? new InterruptInjection(actualThreads, phase2Context::interruptingWorker, phase2Context::interruptingTasks)
             : null;
         boolean unpointedLogged = false;
 
@@ -475,6 +481,14 @@ public class ConcurrencyRunner {
         // be this run's is (#1385). Process-wide and counted like the handler above, so entered
         // right before the same try and exited in its finally.
         RunOverlap overlap = RunOverlap.enter();
+        // Opted in, an access on a thread no run owns counts as this run's while no other run is in
+        // progress (#2096): the only way a task unwoven code hands to a pool, as the JDK's HttpClient
+        // does, is seen at all. Off by default, since such a thread may be one an earlier run left.
+        if (telemetryBridge != null && Boolean.getBoolean(ATTRIBUTE_UNOWNED_THREADS)) {
+            // Sticky per run: any overlap, even one that has ended, attributes nothing more, and the
+            // runner's own thread (before/after-invocation hooks, listeners) is never a stranger.
+            telemetryBridge.attributeUnownedThreads(() -> !overlap.overlappedNow(), Thread.currentThread().threadId());
+        }
         if (workerThreadIds != null) {
             phase2Context.attributeDeadlocks(workerThreadIds, overlap::overlapped);
         }
@@ -542,6 +556,11 @@ public class ConcurrencyRunner {
                     }
                     if (interrupts != null) {
                         interrupts.close();
+                        // A task a worker handed to a pool lost the round's interrupt, or an earlier one (#2077).
+                        AssertionError lostInTask = injection == null ? null : injection.takeTaskLoss();
+                        if (lostInTask != null && roundFailure == null) {
+                            roundFailure = lostInTask;
+                        }
                         if (log.isDebugEnabled()) {
                             log.debug("runner.interrupt test={} round={} target={} delivered={} site=\"{}\"",
                                 testMethod.getName(), i, interrupts.target(), interrupts.landed(),
@@ -590,6 +609,11 @@ public class ConcurrencyRunner {
             List<Throwable> late = new ArrayList<>(phase2Context.takeBodyThreadAssertions());
             if (!late.isEmpty()) {
                 throw buildMultiFailureError(late);
+            }
+            // A handed task that ended after the last round, before this check, lost its interrupt (#2077).
+            AssertionError lostLate = injection == null ? null : injection.takeTaskLoss();
+            if (lostLate != null) {
+                throw lostLate;
             }
             // A run that interrupted nobody checked nothing, and must not pass as if it had.
             if (injection != null && injection.delivered() == 0) {
@@ -2319,9 +2343,20 @@ public class ConcurrencyRunner {
                     + "worker started or handed a task through a woven call, so they "
                     + "belong to no round and carry no atomicity evidence\" "
                     + "hint=\"start threads with Thread.start or submit tasks to a JDK "
-                    + "executor from the @AsyncTest workers, or read a clean atomicity "
-                    + "report as covering the workers only\"",
+                    + "executor from the @AsyncTest workers, or set "
+                    + "-Dasynctest.attributeUnownedThreads=true in a suite that runs "
+                    + "serially, or read a clean atomicity report as covering the "
+                    + "workers only\"",
                 testName, unattributed);
+        }
+        long attributed = telemetryBridge.attributedUnownedEvents();
+        if (attributed > 0) {
+            log.info("runner.telemetry.unowned-attributed test={} events={} "
+                    + "reason=\"asynctest.attributeUnownedThreads is set and no other @AsyncTest run "
+                    + "overlapped this one, so agent events on threads no run owns were counted as this "
+                    + "run's\" hint=\"a finding on them is a prompt: such a thread may be one an "
+                    + "earlier test left running\"",
+                testName, attributed);
         }
     }
 

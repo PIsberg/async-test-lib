@@ -323,6 +323,26 @@ public final class AgentCollectionHooks {
     }
 
     /**
+     * {@return the detector that counts creations and removals on {@code receiver} for the
+     * removals that outnumber the entries there were (#2033), or {@code null} for none}: only a
+     * self-synchronized map. Asked before the map is called, so the round is read then too.
+     */
+    private static @Nullable NonAtomicConcurrentMapUpdateDetector claimsFor(Map<Object, Object> receiver) {
+        NonAtomicConcurrentMapUpdateDetector detector =
+                AsyncTestContext.currentNonAtomicConcurrentMapUpdateDetector();
+        return detector != null && selfSynchronized(receiver) ? detector : null;
+    }
+
+    /** Tells the count of #2033 that {@code receiver} took a write that may create an entry it does not count. */
+    private static void claimsUntracked(Map<Object, Object> receiver) {
+        NonAtomicConcurrentMapUpdateDetector detector =
+                AsyncTestContext.currentNonAtomicConcurrentMapUpdateDetector();
+        if (detector != null && selfSynchronized(receiver)) {
+            detector.agentClaimsUntracked(receiver);
+        }
+    }
+
+    /**
      * Whether a collection held as {@code map}'s value is followed for a member a conditional
      * removal loses (#1955): only a map whose {@code get} has no effect, so the extra read before a
      * conditional removal changes nothing (#2103, {@link NonAtomicConcurrentMapUpdateDetector#followsValuesOf}).
@@ -753,8 +773,13 @@ public final class AgentCollectionHooks {
         storingGuarded(receiver, value);
         boolean stored = false;
         try {
+            NonAtomicConcurrentMapUpdateDetector claims = claimsFor(receiver);
+            int round = claims != null ? claims.claimRound() : 0;
             Object present = receiver.putIfAbsent(key, value);
             stored = present == null;
+            if (stored && claims != null) {
+                claims.agentClaim(receiver, key, false, round);
+            }
             if (stored) {
                 storedFuture(receiver, key, value);
             } else {
@@ -1853,11 +1878,16 @@ public final class AgentCollectionHooks {
         storingGuarded(receiver, value);
         boolean stored = false;
         try {
+            NonAtomicConcurrentMapUpdateDetector claims = claimsFor(receiver);
+            int round = claims != null ? claims.claimRound() : 0;
             Object previous = setProperty
                     ? ((java.util.Properties) receiver).setProperty((String) key, (String) value)
                     : receiver.put(key, value);
             stored = true;
             storedFuture(receiver, key, value);
+            if (previous == null && claims != null) {
+                claims.agentClaim(receiver, key, false, round);
+            }
             return previous;
         } finally {
             if (!stored) {
@@ -2082,6 +2112,7 @@ public final class AgentCollectionHooks {
     public static void mapPutAll(Map<Object, Object> receiver, Map<?, ?> entries) {
         ControlledSchedule.point();
         record(receiver, "putAll", true);
+        claimsUntracked(receiver);
         if (entries == null || !HappensBefore.publishesElements(receiver)) {
             receiver.putAll(entries);
             return;
@@ -2193,7 +2224,13 @@ public final class AgentCollectionHooks {
         Perturbation.key(receiver, key, true); // a check-then-act on the key is a window (#2072)
         record(receiver, "remove", true);
         actHalf(receiver, key, null, true);
-        return received(receiver, receiver.remove(key));
+        NonAtomicConcurrentMapUpdateDetector claims = claimsFor(receiver);
+        int round = claims != null ? claims.claimRound() : 0;
+        Object removed = receiver.remove(key);
+        if (removed != null && claims != null) {
+            claims.agentClaim(receiver, key, true, round);
+        }
+        return received(receiver, removed);
     }
 
     /**
@@ -2526,6 +2563,8 @@ public final class AgentCollectionHooks {
             detector = null;
         }
         long started = detector != null ? detector.agentRemovalStarts() : -1;
+        NonAtomicConcurrentMapUpdateDetector claims = claimsFor(receiver);
+        int round = claims != null ? claims.claimRound() : 0;
         Object monitor = started >= 0 ? NonAtomicConcurrentMapUpdateDetector.removalMonitorOf(receiver) : null;
         Object live;
         boolean removed;
@@ -2539,6 +2578,9 @@ public final class AgentCollectionHooks {
                 live = liveValue(receiver, key);
                 removed = receiver.remove(key, value);
             }
+        }
+        if (removed && claims != null) {
+            claims.agentClaim(receiver, key, true, round);
         }
         if (removed && live != null && detector != null) {
             try {
@@ -2624,6 +2666,7 @@ public final class AgentCollectionHooks {
         ControlledSchedule.point();
         Perturbation.key(receiver, key, true); // a check-then-act on the key is a window (#2072)
         record(receiver, "compute", true);
+        claimsUntracked(receiver);
         Object token = AtomicMapUpdateTokens.tokenFor(receiver, key);
         HeldLocks.acquired(token);
         try {
@@ -2647,6 +2690,7 @@ public final class AgentCollectionHooks {
         ControlledSchedule.point();
         Perturbation.key(receiver, key, true); // a check-then-act on the key is a window (#2072)
         record(receiver, "computeIfPresent", true);
+        claimsUntracked(receiver);
         Object token = AtomicMapUpdateTokens.tokenFor(receiver, key);
         HeldLocks.acquired(token);
         try {
@@ -2674,6 +2718,7 @@ public final class AgentCollectionHooks {
             Perturbation.key(receiver, key, true); // a check-then-act on the key is a window (#2072)
         }
         record(receiver, "computeIfAbsent", true);
+        claimsUntracked(receiver);
         Object token = AtomicMapUpdateTokens.tokenFor(receiver, key);
         HeldLocks.acquired(token);
         try {
@@ -2713,6 +2758,7 @@ public final class AgentCollectionHooks {
         ControlledSchedule.point();
         Perturbation.key(receiver, key, true); // a check-then-act on the key is a window (#2072)
         record(receiver, "merge", true);
+        claimsUntracked(receiver);
         Object token = AtomicMapUpdateTokens.tokenFor(receiver, key);
         HeldLocks.acquired(token);
         try {

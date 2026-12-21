@@ -412,8 +412,8 @@ the task: the drain returned with work counted and nothing scheduled it again be
 A delayed `schedule` that re-arms the drain (its task object, or a task of its class after the
 thread took from it, with no add to a gated counter, gated or delayed schedule between) defers that judgement until the delay, at most 10 minutes, and the 2 s have
 passed. A task of its class scheduled from inside a pass of the drain defers it too, taken or not,
-up to 2 s past the last take or add from 0 (#2148). On an executor outside the JDK, such as a Netty
-event loop, a pass cannot be told from other code, so any such schedule counts as the drain's (#2156).
+up to 2 s past the last take or add from 0 (#2148). A drain whose passes kept doing that, twice or more since that progress, each re-arm made once the earliest one before it was half way due (several timers of one pass are one re-arm, and a delay under 1 ms never counts), the latest due past the 2 s and still recent at the analysis, is reported separately as "kept re-arming itself without taking", at `MEDIUM`: a back-off waiting on something other than its counter and a heartbeat beside an abandoned drain read the same. On an executor outside the JDK, such as a Netty
+event loop, a pass cannot be told from other code, so any such schedule defers the drain (#2156) but never counts as a re-arm: a drain backing off there is reported as abandoned, at `CRITICAL`, once the deferral ends.
 On the HiveMQ MQTT client 1.4.2 failover probe (`FailoverTest`), three runs named
 `MqttOutgoingQosHandler` with 3 counted, 5 of 40 publishes completing; with the acknowledgement
 rescheduling the drain while the counter is above 0, two runs completed 40 of 40 and reported
@@ -481,6 +481,24 @@ threads and how many builds lost. This path has no round-wide same-instance excu
 judged alone, and one of the instance the map already holds, of the key itself (an interner) or of
 a box or an enum constant (a claim) built nothing and is not counted. `computeIfAbsent` builds
 once and stays silent.
+
+A conditional removal that answers success more often than there were entries to remove is
+reported too (#2033). Apache Geode 2.0.4's `Region.remove(key, value)` answered `true` to every
+thread racing on one present entry, 6,370 times for 1,000 removals, and nothing reported it. The
+hooks count, per self-synchronized map and key, the creations (a `putIfAbsent` that stored, a
+`put` that found nothing) and the removals that answered success (`remove(key, value)` true,
+`remove(key)` with a value); in a correct map the removals of one round outnumber the creations by
+at most the one entry there when the round began. The round is read before the map is called. A map
+a `compute`, `computeIfAbsent`, `merge` or `putAll` touched is judged no more, since those can
+create entries the count does not see, and so is a sorted map with its own comparator, which can hold
+one entry for keys `equals` tells apart. A key is judged only after a counted call created it in the
+run: a Guava cache that loads through `get(key, loader)` and drops through `invalidate` creates
+every entry through a method that is not a `Map` call, and would otherwise read as removing what
+nothing created. Maps are held weakly, at most 256, with 4,096 keys each. A `HIGH` `PROMPT` graded
+`HEURISTIC`: an entry created by a call the count does not see (unwoven code, a thread outside the
+run, a map method other than `put` or `putIfAbsent`) on a key that a counted call also creates
+still reads as a missing creation, and so does a map that compares keys by identity behind a
+`Collections.synchronizedMap` wrapper.
 
 A member lost when another thread unlinks the live collection holding it is reported too (#1955).
 netty-socketio 2.0.14 keeps each room as a set in a `ConcurrentMap`: `join` adds to the set it

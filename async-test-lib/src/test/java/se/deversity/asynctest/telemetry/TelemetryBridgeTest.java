@@ -52,6 +52,32 @@ class TelemetryBridgeTest {
         }
     }
 
+    /**
+     * Opted in, an access on a thread no run owns is forwarded while this run is the only one in
+     * progress, and counted apart (#2096); with another run in progress it may be that run's, so it
+     * is dropped as before, and so it is when not opted in.
+     */
+    @Test
+    void anUnownedThreadIsAttributedOnlyWhenOptedInAndTheRunIsAlone() {
+        AtomicityValidator av = new AtomicityValidator();
+        java.util.concurrent.atomic.AtomicBoolean alone = new java.util.concurrent.atomic.AtomicBoolean(true);
+        try (TelemetryBridge bridge = TelemetryBridge.activate(av, Set.of(WORKER_A))) {
+            assertFalse(forwarded(bridge, NON_WORKER), "not opted in: a thread no run owns is dropped");
+            bridge.attributeUnownedThreads(alone::get, WORKER_D);
+            bridge.onEvent(WORKER_A, "com.example.Account.balance", true);
+            assertTrue(forwarded(bridge, NON_WORKER), "opted in, and this run is the only one in progress");
+            bridge.onEvent(NON_WORKER, "com.example.Account.balance", false);
+            assertEquals(2L, bridge.attributedUnownedEvents(), "counted apart from the workers' own");
+            assertFalse(forwarded(bridge, WORKER_D), "the runner's own thread is never a stranger");
+            alone.set(false);
+            assertFalse(forwarded(bridge, NON_WORKER), "another run is in progress: the access may be its");
+            assertEquals(2L, bridge.attributedUnownedEvents());
+        }
+        assertTrue(av.analyzeAtomicity().unsafeFieldAccesses.stream()
+                        .anyMatch(s -> s.contains("com.example.Account.balance")),
+                "the attributed read reached the validator: with the worker's unlocked write it is a race");
+    }
+
     // ---- Threads the body hands work to (#745) ----------------------------------------------
 
     private static final long CHILD = 800_001L;
