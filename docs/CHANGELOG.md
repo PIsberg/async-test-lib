@@ -10,6 +10,22 @@ Releases 1.13.2 and older are in [CHANGELOG-ARCHIVE.md](CHANGELOG-ARCHIVE.md).
 
 ### Added
 
+- **`CONCURRENT_CLOSE_RACE` hears a `Formatter` closed under its writer** (#2206). With `collections=true`
+  both `format` overloads, `flush`, `out`, `locale` and `toString` are bracketed and `close()` recorded as
+  an idempotent close, as for a `Scanner` below. `format` keeps going to `SHARED_FORMATTER`'s hook, which
+  now brackets it too. Only a call typed `Formatter` is followed: `String.valueOf`, string concatenation and
+  a `Flushable`-typed `flush` are not. Streams and channels are still not followed.
+- **`CONCURRENT_CLOSE_RACE` hears a `Scanner` closed under its reader** (#2206). With `collections=true`
+  the agent brackets a `Scanner`'s `hasNext`, `next`, `hasNextLine`, `nextLine` and `int` and `long`
+  reads, and records `close()`, which has no effect once closed, as an idempotent close (two closes at
+  once can still race inside `Scanner`; that is not reported). A read that
+  starts after or during another thread's close is reported as `useAfterClose` or `useDuringClose`, on
+  `OBSERVED` evidence; a close made through a `Closeable` helper counts too.
+- **A gate for calls two weaving tables both match** (`CrossTableOverlapTest`, #2206 review). A call is
+  substituted once, by whichever table's wrapper sees it first, so a row another table also matches is
+  dead and nothing fails: a `Scanner.hasNext()` went to the `Iterator` row and never reached the
+  close-race hook. The test lists every such pair of rows and requires each to be decided, with its reason;
+  ten are today.
 - **A report says which agent options it was made with** (#2047). The options decide what can be reported,
   and a report in a CI log did not name them. The first reports printed in full are now followed by one
   line, once per JVM, with the `-javaagent` arguments to rerun with.
@@ -154,6 +170,17 @@ Releases 1.13.2 and older are in [CHANGELOG-ARCHIVE.md](CHANGELOG-ARCHIVE.md).
 
 ### Fixed
 
+- **Three calls the agent judged by their static type** (#2206 review, found by `CrossTableOverlapTest`).
+  A call is substituted once, by the first table that matches it, so:
+  - a poll typed `BlockingQueue` never withdrew an earlier `isEmpty()`, and a queue dropped after a
+    drainer took a job from it was reported as losing members; it now withdraws the check, as a poll
+    typed `Queue` does (#2115);
+  - an `offer` or `poll` typed `BlockingQueue` on a queue handed to a timed-out task was never a late
+    write for `DEADLINE_OUTLIVED_MUTATION`; now it is, as one typed `Queue` is (#2186);
+  - a `FutureTask` subclass run through its own type was never a callback for `ALIEN_CALL_UNDER_LOCK`;
+    now it is. A JDK `FutureTask` hides whose task it runs, so the rule that spares the component's own
+    code cannot apply to it, and it is left out however the call is typed: before, one typed
+    `Runnable` was always reported as foreign.
 - **A file read through `Files.newInputStream` or `newBufferedReader` counts where it is read** (#2247).
   `FILE_CHECK_THEN_ACT` took the open for the read, so code that opened the file, then took the lock that
   guards it, then read and wrote it inside, was reported as a `lostUpdate`. The stream or reader is now

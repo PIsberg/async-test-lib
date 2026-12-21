@@ -12,6 +12,7 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
+import java.util.Scanner;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.jar.JarFile;
 import java.util.zip.Deflater;
@@ -280,6 +281,169 @@ class AgentCloseHooksTest {
                 assertNull(AgentCloseHooks.rafReadLine(file), "the end of the file");
             });
         }
+    }
+
+    /** One use of a shared {@code Scanner} (#2206), each a woven call. */
+    interface ScannerStep {
+        Object on(Scanner scanner) throws Exception;
+    }
+
+    private static final List<ScannerStep> SCANNER_OPERATIONS = List.of(
+            AgentCloseHooks::scannerHasNext,
+            AgentCloseHooks::scannerNext,
+            AgentCloseHooks::scannerHasNextLine,
+            AgentCloseHooks::scannerNextLine,
+            AgentCloseHooks::scannerHasNextInt,
+            AgentCloseHooks::scannerNextInt,
+            AgentCloseHooks::scannerHasNextLong,
+            AgentCloseHooks::scannerNextLong);
+
+    private static Scanner scanner() {
+        return new Scanner("1 2 3 4 5 6 7 8\n9 10 11 12\n");
+    }
+
+    @Test
+    void everyScannerOperationAfterAnotherThreadsCloseIsAUseAfterClose() throws Exception {
+        for (ScannerStep operation : SCANNER_OPERATIONS) {
+            AsyncTestContext own = new AsyncTestContext(AsyncTestConfig.builder()
+                    .detectAll(false).detectConcurrentCloseRace(true).build());
+            Scanner scanner = scanner();
+            inRun(own, () -> AgentCloseHooks.scannerClose(scanner));
+            inRun(own, () -> assertThrows(IllegalStateException.class, () -> operation.on(scanner),
+                    "the JDK refuses a closed scanner; the hook hands that on"));
+            assertEquals(List.of("useAfterClose"), issues(own), "operation " + SCANNER_OPERATIONS.indexOf(operation));
+        }
+    }
+
+    @Test
+    void scannerOperationsBeforeTheCloseAreSilentAndSoIsASecondClose() throws Exception {
+        Scanner scanner = scanner();
+        for (ScannerStep operation : SCANNER_OPERATIONS) {
+            inRun(() -> operation.on(scanner));
+        }
+        inRun(() -> AgentCloseHooks.scannerClose(scanner));
+        inRun(() -> AgentCloseHooks.scannerClose(scanner));
+        assertFalse(run.concurrentCloseRaceDetector.analyze().hasIssues(),
+                "a Scanner's close has no effect once it is closed, so a second one tears nothing down");
+    }
+
+    @Test
+    void theScannerHooksDoWhatTheCallDoes() throws Exception {
+        Scanner scanner = new Scanner("a 2 3 x\nrest\n");
+        inRun(() -> {
+            assertTrue(AgentCloseHooks.scannerHasNext(scanner));
+            assertFalse(AgentCloseHooks.scannerHasNextInt(scanner));
+            assertEquals("a", AgentCloseHooks.scannerNext(scanner));
+            assertTrue(AgentCloseHooks.scannerHasNextInt(scanner));
+            assertEquals(2, AgentCloseHooks.scannerNextInt(scanner));
+            assertTrue(AgentCloseHooks.scannerHasNextLong(scanner));
+            assertEquals(3L, AgentCloseHooks.scannerNextLong(scanner));
+            assertTrue(AgentCloseHooks.scannerHasNextLine(scanner));
+            assertEquals(" x", AgentCloseHooks.scannerNextLine(scanner));
+            assertEquals("rest", AgentCloseHooks.scannerNextLine(scanner));
+            assertFalse(AgentCloseHooks.scannerHasNext(scanner));
+            assertFalse(AgentCloseHooks.scannerHasNextLine(scanner));
+            assertThrows(java.util.NoSuchElementException.class, () -> AgentCloseHooks.scannerNext(scanner));
+            AgentCloseHooks.scannerClose(scanner);
+        });
+        assertFalse(run.concurrentCloseRaceDetector.analyze().hasIssues(), "one thread used and closed it");
+    }
+
+    @Test
+    void aScannerClosedThroughTheInterfaceIsHeardToo() throws Exception {
+        Scanner scanner = scanner();
+        inRun(() -> {
+            AgentLockHooks.lockOwnerClosing(scanner);
+            scanner.close();
+        });
+        inRun(() -> assertThrows(IllegalStateException.class, () -> AgentCloseHooks.scannerNextLine(scanner)));
+        assertEquals(List.of("useAfterClose"), issues());
+    }
+
+    @Test
+    void aScannerFindingIsGradedObserved() throws Exception {
+        Scanner scanner = scanner();
+        inRun(() -> AgentCloseHooks.scannerClose(scanner));
+        inRun(() -> assertThrows(IllegalStateException.class, () -> AgentCloseHooks.scannerNext(scanner)));
+        assertEquals(List.of(DetectorTrust.Evidence.OBSERVED), run.concurrentCloseRaceDetector.analyze()
+                .grades().stream().map(GradedFindings.Grade::evidence).toList());
+    }
+
+    /** One use of a shared {@code Formatter} (#2206), each a woven call. */
+    interface FormatterStep {
+        Object on(java.util.Formatter formatter) throws Exception;
+    }
+
+    private static final List<FormatterStep> FORMATTER_OPERATIONS = List.of(
+            f -> AgentSharedInstanceHooks.format(f, "%d", 1),
+            f -> AgentSharedInstanceHooks.format(f, java.util.Locale.ROOT, "%d", 2),
+            f -> {
+                AgentCloseHooks.formatterFlush(f);
+                return null;
+            },
+            AgentCloseHooks::formatterOut,
+            AgentCloseHooks::formatterLocale,
+            AgentCloseHooks::formatterToString);
+
+    @Test
+    void everyFormatterOperationAfterAnotherThreadsCloseIsAUseAfterClose() throws Exception {
+        for (FormatterStep operation : FORMATTER_OPERATIONS) {
+            AsyncTestContext own = new AsyncTestContext(AsyncTestConfig.builder()
+                    .detectAll(false).detectConcurrentCloseRace(true).build());
+            java.util.Formatter formatter = new java.util.Formatter();
+            inRun(own, () -> AgentCloseHooks.formatterClose(formatter));
+            inRun(own, () -> assertThrows(java.util.FormatterClosedException.class, () -> operation.on(formatter),
+                    "the JDK refuses a closed formatter; the hook hands that on"));
+            assertEquals(List.of("useAfterClose"), issues(own), "operation " + FORMATTER_OPERATIONS.indexOf(operation));
+        }
+    }
+
+    @Test
+    void formatterOperationsBeforeTheCloseAreSilentAndSoIsASecondClose() throws Exception {
+        java.util.Formatter formatter = new java.util.Formatter();
+        for (FormatterStep operation : FORMATTER_OPERATIONS) {
+            inRun(() -> operation.on(formatter));
+        }
+        inRun(() -> AgentCloseHooks.formatterClose(formatter));
+        inRun(() -> AgentCloseHooks.formatterClose(formatter));
+        assertFalse(run.concurrentCloseRaceDetector.analyze().hasIssues(),
+                "a Formatter's close has no effect once it is closed, so a second one tears nothing down");
+    }
+
+    @Test
+    void theFormatterHooksDoWhatTheCallDoes() throws Exception {
+        StringBuilder out = new StringBuilder();
+        java.util.Formatter formatter = new java.util.Formatter(out, java.util.Locale.ROOT);
+        inRun(() -> {
+            AgentSharedInstanceHooks.format(formatter, "%s-%d", "a", 1);
+            assertEquals("a-1", AgentCloseHooks.formatterToString(formatter));
+            assertTrue(out == AgentCloseHooks.formatterOut(formatter), "the destination itself");
+            assertEquals(java.util.Locale.ROOT, AgentCloseHooks.formatterLocale(formatter));
+            AgentCloseHooks.formatterFlush(formatter);
+            AgentCloseHooks.formatterClose(formatter);
+        });
+        assertFalse(run.concurrentCloseRaceDetector.analyze().hasIssues(), "one thread used and closed it");
+    }
+
+    @Test
+    void aFormatterClosedThroughTheInterfaceIsHeardToo() throws Exception {
+        java.util.Formatter formatter = new java.util.Formatter();
+        inRun(() -> {
+            AgentLockHooks.lockOwnerClosing(formatter);
+            formatter.close();
+        });
+        inRun(() -> assertThrows(java.util.FormatterClosedException.class,
+                () -> AgentSharedInstanceHooks.format(formatter, "%d", 3)));
+        assertEquals(List.of("useAfterClose"), issues());
+    }
+
+    @Test
+    void aFormatterFindingIsGradedObserved() throws Exception {
+        java.util.Formatter formatter = new java.util.Formatter();
+        inRun(() -> AgentCloseHooks.formatterClose(formatter));
+        inRun(() -> assertThrows(java.util.FormatterClosedException.class, () -> AgentCloseHooks.formatterFlush(formatter)));
+        assertEquals(List.of(DetectorTrust.Evidence.OBSERVED), run.concurrentCloseRaceDetector.analyze()
+                .grades().stream().map(GradedFindings.Grade::evidence).toList());
     }
 
     @Test

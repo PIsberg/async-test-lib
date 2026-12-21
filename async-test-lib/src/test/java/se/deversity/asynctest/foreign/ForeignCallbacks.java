@@ -32,6 +32,11 @@ public final class ForeignCallbacks {
         };
     }
 
+    /** A task class of this package that takes its own lock, run as a FutureTask (#2206 review). */
+    public static java.util.concurrent.FutureTask<Object> lockingTask() {
+        return new java.util.concurrent.FutureTask<>(lockingRunnable(), null) { };
+    }
+
     public static Callable<Object> callable() {
         return () -> "called";
     }

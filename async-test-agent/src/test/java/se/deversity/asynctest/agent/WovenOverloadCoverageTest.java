@@ -80,6 +80,30 @@ class WovenOverloadCoverageTest {
         decided("java.util.concurrent.ConcurrentHashMap#forEach(java.util.function.BiConsumer)",
                 "Map.forEach, which the Map row weaves: a call site typed to this class is "
                         + "assignable to it, and the map runs it on the caller alone");
+        decided("java.util.Scanner#hasNext(java.lang.String)",
+                "a pattern or radix overload of a Scanner read (#2206): only the plain forms are followed for "
+                        + "CONCURRENT_CLOSE_RACE, which is what a line or token reader calls");
+        decided("java.util.Scanner#hasNext(java.util.regex.Pattern)",
+                "a pattern or radix overload of a Scanner read (#2206): only the plain forms are followed for "
+                        + "CONCURRENT_CLOSE_RACE, which is what a line or token reader calls");
+        decided("java.util.Scanner#next(java.lang.String)",
+                "a pattern or radix overload of a Scanner read (#2206): only the plain forms are followed for "
+                        + "CONCURRENT_CLOSE_RACE, which is what a line or token reader calls");
+        decided("java.util.Scanner#next(java.util.regex.Pattern)",
+                "a pattern or radix overload of a Scanner read (#2206): only the plain forms are followed for "
+                        + "CONCURRENT_CLOSE_RACE, which is what a line or token reader calls");
+        decided("java.util.Scanner#hasNextInt(int)",
+                "a pattern or radix overload of a Scanner read (#2206): only the plain forms are followed for "
+                        + "CONCURRENT_CLOSE_RACE, which is what a line or token reader calls");
+        decided("java.util.Scanner#nextInt(int)",
+                "a pattern or radix overload of a Scanner read (#2206): only the plain forms are followed for "
+                        + "CONCURRENT_CLOSE_RACE, which is what a line or token reader calls");
+        decided("java.util.Scanner#hasNextLong(int)",
+                "a pattern or radix overload of a Scanner read (#2206): only the plain forms are followed for "
+                        + "CONCURRENT_CLOSE_RACE, which is what a line or token reader calls");
+        decided("java.util.Scanner#nextLong(int)",
+                "a pattern or radix overload of a Scanner read (#2206): only the plain forms are followed for "
+                        + "CONCURRENT_CLOSE_RACE, which is what a line or token reader calls");
         decided("java.text.NumberFormat#format(java.lang.Object)",
                 "inherited from java.text.Format, where it is woven: a call site typed to this "
                         + "class is assignable to the Format.format(Object) entry, whose hook "

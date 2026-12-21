@@ -29,6 +29,7 @@ import java.util.Collection;
 import java.util.Collections;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
@@ -357,8 +358,32 @@ final class CollectionAccessWeaver {
      */
     static Set<String> wovenCallSites() {
         Set<String> sites = new LinkedHashSet<>();
-        for (List<Entry> table : List.of(ENTRIES, SHARED_INSTANCE_ENTRIES, CONCURRENCY_ENTRIES,
-                MONITOR_ENTRIES, STATIC_ENTRIES, GC_ENTRIES, THREAD_ENTRIES, IO_ENTRIES, CLOSE_ENTRIES)) {
+        wovenCallSitesByTable().values().forEach(sites::addAll);
+        return sites;
+    }
+
+    /**
+     * {@return every substituted call site, in the form {@link #wovenCallSites} uses, by table name}
+     *
+     * <p>Exists for {@code CrossTableOverlapTest}: a call is substituted once, by whichever table's
+     * wrapper sees it first, so a row that another table also matches is dead without any build
+     * failing (a {@code Scanner.hasNext()} the {@code Iterator} row took, #2206).
+     */
+    static Map<String, Set<String>> wovenCallSitesByTable() {
+        Map<String, List<Entry>> tables = new LinkedHashMap<>();
+        tables.put("ENTRIES", ENTRIES);
+        tables.put("LOCK_ENTRIES", LOCK_ENTRIES);
+        tables.put("SHARED_INSTANCE_ENTRIES", SHARED_INSTANCE_ENTRIES);
+        tables.put("CONCURRENCY_ENTRIES", CONCURRENCY_ENTRIES);
+        tables.put("MONITOR_ENTRIES", MONITOR_ENTRIES);
+        tables.put("STATIC_ENTRIES", STATIC_ENTRIES);
+        tables.put("GC_ENTRIES", GC_ENTRIES);
+        tables.put("THREAD_ENTRIES", THREAD_ENTRIES);
+        tables.put("IO_ENTRIES", IO_ENTRIES);
+        tables.put("CLOSE_ENTRIES", CLOSE_ENTRIES);
+        Map<String, Set<String>> byTable = new LinkedHashMap<>();
+        tables.forEach((name, table) -> {
+            Set<String> sites = new LinkedHashSet<>();
             for (Entry entry : table) {
                 StringBuilder site = new StringBuilder(entry.declaredBy().getName())
                         .append('#').append(entry.method()).append('(');
@@ -370,8 +395,9 @@ final class CollectionAccessWeaver {
                 }
                 sites.add(site.append(')').toString());
             }
-        }
-        return sites;
+            byTable.put(name, sites);
+        });
+        return byTable;
     }
 
     private static final List<Entry> ENTRIES = List.of(
@@ -1609,7 +1635,7 @@ final class CollectionAccessWeaver {
             Entry.call(Runtime.class, "gc", "runtimeGc"));
 
     /**
-     * The close-race table (#2180): a {@code ZipFile}'s and a {@code RandomAccessFile}'s (#2206)
+     * The close-race table (#2180): a {@code ZipFile}'s, a {@code RandomAccessFile}'s and a {@code Scanner}'s (#2206)
      * operations and {@code close()}, each made inside a bracket {@code ConcurrentCloseRaceDetector} judges.
      *
      * <p>Only a JDK closeable whose close is idempotent by contract belongs here. A woven call
@@ -1666,7 +1692,23 @@ final class CollectionAccessWeaver {
             Entry.call(java.io.RandomAccessFile.class, "writeDouble", "rafWriteDouble", double.class),
             Entry.call(java.io.RandomAccessFile.class, "writeBytes", "rafWriteBytes", String.class),
             Entry.call(java.io.RandomAccessFile.class, "writeChars", "rafWriteChars", String.class),
-            Entry.call(java.io.RandomAccessFile.class, "close", "rafClose"));
+            Entry.call(java.io.RandomAccessFile.class, "close", "rafClose"),
+            // A Scanner closed under a thread still reading it (#2206); final, so the class is the JDK's.
+            Entry.call(java.util.Scanner.class, "next", "scannerNext"),
+            Entry.call(java.util.Scanner.class, "hasNextLine", "scannerHasNextLine"),
+            Entry.call(java.util.Scanner.class, "nextLine", "scannerNextLine"),
+            Entry.call(java.util.Scanner.class, "hasNextInt", "scannerHasNextInt"),
+            Entry.call(java.util.Scanner.class, "nextInt", "scannerNextInt"),
+            Entry.call(java.util.Scanner.class, "hasNextLong", "scannerHasNextLong"),
+            Entry.call(java.util.Scanner.class, "nextLong", "scannerNextLong"),
+            Entry.call(java.util.Scanner.class, "close", "scannerClose"),
+            // A Formatter closed under a thread still writing through it (#2206); final. Its format()
+            // is the shared-instance table's, whose hook brackets it.
+            Entry.call(Formatter.class, "flush", "formatterFlush"),
+            Entry.call(Formatter.class, "out", "formatterOut"),
+            Entry.call(Formatter.class, "locale", "formatterLocale"),
+            Entry.call(Formatter.class, "toString", "formatterToString"),
+            Entry.call(Formatter.class, "close", "formatterClose"));
 
     /**
      * The blocking I/O table (#2185): file, socket, HTTP, DNS and JDBC calls, each handed to

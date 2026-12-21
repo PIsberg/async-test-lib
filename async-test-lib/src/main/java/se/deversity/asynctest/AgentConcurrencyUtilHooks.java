@@ -346,7 +346,10 @@ public final class AgentConcurrencyUtilHooks {
         futureTaskRunDirectly = true;
         RUNNING_DIRECTLY.add(receiver);
         try {
-            receiver.run();
+            // This row takes a FutureTask-typed run() from the Runnable.run row, a call being
+            // substituted once, so a FutureTask subclass is judged as a callback here too (#2184);
+            // a JDK FutureTask is left out there, since it hides whose task it runs.
+            AgentIoHooks.callbackRun(receiver);
         } finally {
             HappensBefore.release(receiver);
             RUNNING_DIRECTLY.remove(receiver);
@@ -1097,6 +1100,7 @@ public final class AgentConcurrencyUtilHooks {
      */
     public static boolean offer(BlockingQueue<Object> receiver, Object element) {
         ControlledSchedule.point();
+        AgentDeadlineHooks.written(receiver, false, "offer"); // as Queue.offer's hook does (#2186)
         BlockingQueueDetector detector = AsyncTestContext.currentBlockingQueueDetector();
         if (detector != null) {
             detector.observeQueue(receiver);
@@ -1140,6 +1144,7 @@ public final class AgentConcurrencyUtilHooks {
     public static boolean offer(BlockingQueue<Object> receiver, Object element, long timeout,
                                 TimeUnit unit) throws InterruptedException {
         ControlledSchedule.point();
+        AgentDeadlineHooks.written(receiver, false, "offer");
         BlockingQueueDetector detector = AsyncTestContext.currentBlockingQueueDetector();
         if (detector != null) {
             detector.observeQueue(receiver);
@@ -1198,6 +1203,7 @@ public final class AgentConcurrencyUtilHooks {
     public static Object poll(BlockingQueue<Object> receiver, long timeout, TimeUnit unit)
             throws InterruptedException {
         ControlledSchedule.point();
+        AgentDeadlineHooks.written(receiver, false, "poll");
         BlockingQueueDetector detector = AsyncTestContext.currentBlockingQueueDetector();
         if (detector != null) {
             detector.observeQueue(receiver);
@@ -1206,6 +1212,7 @@ public final class AgentConcurrencyUtilHooks {
         if (detector != null) {
             detector.recordPoll(receiver, receiver.getClass().getName(), taken != null);
         }
+        AgentCollectionHooks.headSeen(receiver, taken);
         TelemetryRegistry.ownershipTaken(taken, receiver);
         return taken;
     }
@@ -1350,6 +1357,7 @@ public final class AgentConcurrencyUtilHooks {
 
     private static Object poll(BlockingQueue<Object> receiver, boolean unchecked) {
         ControlledSchedule.point();
+        AgentDeadlineHooks.written(receiver, false, "poll"); // as Queue.poll's hook does (#2186)
         BlockingQueueDetector detector = AsyncTestContext.currentBlockingQueueDetector();
         if (detector != null) {
             detector.observeQueue(receiver);
@@ -1363,6 +1371,7 @@ public final class AgentConcurrencyUtilHooks {
             }
             detector.recordPoll(receiver, receiver.getClass().getName(), taken != null);
         }
+        AgentCollectionHooks.headSeen(receiver, taken); // withdraws a pending isEmpty, as Queue.poll's does (#2115)
         TelemetryRegistry.ownershipTaken(taken, receiver);
         return taken;
     }

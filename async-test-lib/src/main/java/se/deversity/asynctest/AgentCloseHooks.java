@@ -4,6 +4,9 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.io.RandomAccessFile;
 import java.util.Enumeration;
+import java.util.Formatter;
+import java.util.Locale;
+import java.util.Scanner;
 import java.util.jar.JarEntry;
 import java.util.jar.JarFile;
 import java.util.jar.Manifest;
@@ -19,7 +22,7 @@ import se.deversity.asynctest.diagnostics.ConcurrentCloseRaceDetector;
 
 /**
  * The agent feed of {@code CONCURRENT_CLOSE_RACE} (#2180): a woven call to a {@code ZipFile}'s,
- * {@code JarFile}'s or {@code RandomAccessFile}'s (#2206) operations or {@code close()} lands here,
+ * {@code JarFile}'s, {@code RandomAccessFile}'s, {@code Scanner}'s or {@code Formatter}'s (#2206) operations or {@code close()} lands here,
  * and is made inside a bracket the detector judges.
  *
  * <p>A woven call site cannot tell a close that won its resource's gate from one that returned at
@@ -850,6 +853,279 @@ public final class AgentCloseHooks {
         }
     }
 
+    // A Scanner closed under a thread still reading it (#2206): the read throws
+    // IllegalStateException. Scanner is final, so the class is the JDK's, and its close has no effect
+    // once it is closed. That holds one close after another only: two at once race on a plain flag
+    // inside Scanner, a concurrentClose this feed does not report. hasNext() arrives through
+    // AgentSharedInstanceHooks.iteratorHasNext, whose Iterator row takes the call.
+
+    /**
+     * {@code scanner.hasNext()}, bracketed.
+     *
+     * @param scanner the receiver
+     * @return what the call returned
+     */
+    public static boolean scannerHasNext(Scanner scanner) {
+        ConcurrentCloseRaceDetector detector = scannerOperationStarted(scanner, "hasNext");
+        try {
+            return scanner.hasNext();
+        } finally {
+            if (detector != null) {
+                detector.recordOperationEnd(scanner);
+            }
+        }
+    }
+
+    /**
+     * {@code scanner.next()}, bracketed.
+     *
+     * @param scanner the receiver
+     * @return what the call returned
+     */
+    public static String scannerNext(Scanner scanner) {
+        ConcurrentCloseRaceDetector detector = scannerOperationStarted(scanner, "next");
+        try {
+            return scanner.next();
+        } finally {
+            if (detector != null) {
+                detector.recordOperationEnd(scanner);
+            }
+        }
+    }
+
+    /**
+     * {@code scanner.hasNextLine()}, bracketed.
+     *
+     * @param scanner the receiver
+     * @return what the call returned
+     */
+    public static boolean scannerHasNextLine(Scanner scanner) {
+        ConcurrentCloseRaceDetector detector = scannerOperationStarted(scanner, "hasNextLine");
+        try {
+            return scanner.hasNextLine();
+        } finally {
+            if (detector != null) {
+                detector.recordOperationEnd(scanner);
+            }
+        }
+    }
+
+    /**
+     * {@code scanner.nextLine()}, bracketed.
+     *
+     * @param scanner the receiver
+     * @return what the call returned
+     */
+    public static String scannerNextLine(Scanner scanner) {
+        ConcurrentCloseRaceDetector detector = scannerOperationStarted(scanner, "nextLine");
+        try {
+            return scanner.nextLine();
+        } finally {
+            if (detector != null) {
+                detector.recordOperationEnd(scanner);
+            }
+        }
+    }
+
+    /**
+     * {@code scanner.hasNextInt()}, bracketed.
+     *
+     * @param scanner the receiver
+     * @return what the call returned
+     */
+    public static boolean scannerHasNextInt(Scanner scanner) {
+        ConcurrentCloseRaceDetector detector = scannerOperationStarted(scanner, "hasNextInt");
+        try {
+            return scanner.hasNextInt();
+        } finally {
+            if (detector != null) {
+                detector.recordOperationEnd(scanner);
+            }
+        }
+    }
+
+    /**
+     * {@code scanner.nextInt()}, bracketed.
+     *
+     * @param scanner the receiver
+     * @return what the call returned
+     */
+    public static int scannerNextInt(Scanner scanner) {
+        ConcurrentCloseRaceDetector detector = scannerOperationStarted(scanner, "nextInt");
+        try {
+            return scanner.nextInt();
+        } finally {
+            if (detector != null) {
+                detector.recordOperationEnd(scanner);
+            }
+        }
+    }
+
+    /**
+     * {@code scanner.hasNextLong()}, bracketed.
+     *
+     * @param scanner the receiver
+     * @return what the call returned
+     */
+    public static boolean scannerHasNextLong(Scanner scanner) {
+        ConcurrentCloseRaceDetector detector = scannerOperationStarted(scanner, "hasNextLong");
+        try {
+            return scanner.hasNextLong();
+        } finally {
+            if (detector != null) {
+                detector.recordOperationEnd(scanner);
+            }
+        }
+    }
+
+    /**
+     * {@code scanner.nextLong()}, bracketed.
+     *
+     * @param scanner the receiver
+     * @return what the call returned
+     */
+    public static long scannerNextLong(Scanner scanner) {
+        ConcurrentCloseRaceDetector detector = scannerOperationStarted(scanner, "nextLong");
+        try {
+            return scanner.nextLong();
+        } finally {
+            if (detector != null) {
+                detector.recordOperationEnd(scanner);
+            }
+        }
+    }
+
+    /**
+     * {@code scanner.close()}, recorded as an idempotent close and bracketed.
+     *
+     * @param scanner the receiver
+     */
+    public static void scannerClose(Scanner scanner) {
+        ConcurrentCloseRaceDetector detector = AsyncTestContext.currentConcurrentCloseRaceDetector();
+        if (detector != null) {
+            detector.recordIdempotentCloseStart(scanner);
+        }
+        try {
+            scanner.close();
+        } finally {
+            if (detector != null) {
+                detector.recordCloseEnd(scanner);
+            }
+        }
+    }
+
+    /** Starts an operation on {@code scanner}. {@return the detector to end it with, or {@code null} for none} */
+    private static @Nullable ConcurrentCloseRaceDetector scannerOperationStarted(Scanner scanner, String operation) {
+        ConcurrentCloseRaceDetector detector = AsyncTestContext.currentConcurrentCloseRaceDetector();
+        if (detector != null) {
+            detector.recordOperationStart(scanner, operation);
+        }
+        return detector;
+    }
+
+    // A Formatter closed under a thread still writing through it (#2206): every later call throws
+    // FormatterClosedException. Formatter is final, and its close has no effect once it is closed,
+    // one close after another. format() does not land here: AgentSharedInstanceHooks.format, whose
+    // SHARED_FORMATTER row takes the call, brackets it with operationStarted.
+
+    /**
+     * {@code formatter.flush()}, bracketed.
+     *
+     * @param formatter the receiver
+     */
+    public static void formatterFlush(Formatter formatter) {
+        ConcurrentCloseRaceDetector detector = operationStarted(formatter, "flush");
+        try {
+            formatter.flush();
+        } finally {
+            operationEnded(detector, formatter);
+        }
+    }
+
+    /**
+     * {@code formatter.out()}, bracketed.
+     *
+     * @param formatter the receiver
+     * @return what the call returned
+     */
+    public static Appendable formatterOut(Formatter formatter) {
+        ConcurrentCloseRaceDetector detector = operationStarted(formatter, "out");
+        try {
+            return formatter.out();
+        } finally {
+            operationEnded(detector, formatter);
+        }
+    }
+
+    /**
+     * {@code formatter.locale()}, bracketed.
+     *
+     * @param formatter the receiver
+     * @return what the call returned
+     */
+    public static @Nullable Locale formatterLocale(Formatter formatter) {
+        ConcurrentCloseRaceDetector detector = operationStarted(formatter, "locale");
+        try {
+            return formatter.locale();
+        } finally {
+            operationEnded(detector, formatter);
+        }
+    }
+
+    /**
+     * {@code formatter.toString()}, bracketed.
+     *
+     * @param formatter the receiver
+     * @return what the call returned
+     */
+    public static String formatterToString(Formatter formatter) {
+        ConcurrentCloseRaceDetector detector = operationStarted(formatter, "toString");
+        try {
+            return formatter.toString();
+        } finally {
+            operationEnded(detector, formatter);
+        }
+    }
+
+    /**
+     * {@code formatter.close()}, recorded as an idempotent close and bracketed.
+     *
+     * @param formatter the receiver
+     */
+    public static void formatterClose(Formatter formatter) {
+        ConcurrentCloseRaceDetector detector = AsyncTestContext.currentConcurrentCloseRaceDetector();
+        if (detector != null) {
+            detector.recordIdempotentCloseStart(formatter);
+        }
+        try {
+            formatter.close();
+        } finally {
+            if (detector != null) {
+                detector.recordCloseEnd(formatter);
+            }
+        }
+    }
+
+    /**
+     * Starts an operation on a JDK resource whose own class this feed follows, for a hook in another
+     * class that takes the call ({@code Formatter.format}, #2206). {@return the detector to end it
+     * with, or {@code null} for none}
+     */
+    static @Nullable ConcurrentCloseRaceDetector operationStarted(Object resource, String operation) {
+        ConcurrentCloseRaceDetector detector = AsyncTestContext.currentConcurrentCloseRaceDetector();
+        if (detector != null) {
+            detector.recordOperationStart(resource, operation);
+        }
+        return detector;
+    }
+
+    /** Ends what {@link #operationStarted(Object, String)} started. */
+    static void operationEnded(@Nullable ConcurrentCloseRaceDetector detector, Object resource) {
+        if (detector != null) {
+            detector.recordOperationEnd(resource);
+        }
+    }
+
     /**
      * A close about to be made through {@code Closeable} or {@code AutoCloseable}, which no row for a
      * JDK type matches: a {@code closeQuietly(Closeable)} helper, or a try-with-resources over the
@@ -866,6 +1142,7 @@ public final class AgentCloseHooks {
         }
         Class<?> type = resource.getClass();
         if (type != RandomAccessFile.class && type != Deflater.class && type != Inflater.class
+                && type != Scanner.class && type != Formatter.class
                 && !(resource instanceof ZipFile && inheritsZipClose(type))) {
             return;
         }
