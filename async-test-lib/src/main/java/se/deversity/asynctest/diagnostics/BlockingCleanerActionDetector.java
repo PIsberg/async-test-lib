@@ -220,7 +220,8 @@ public final class BlockingCleanerActionDetector {
                 own.released(releasing, monitor);
             }
             ACTING.forEach((thread, detector) -> {
-                if (thread != releasing && thread.getState() == Thread.State.BLOCKED) {
+                if (thread != releasing // NOPMD CompareObjectsWithEquals - the same thread, by identity
+                        && thread.getState() == Thread.State.BLOCKED) {
                     detector.blockedBehind(thread, monitor);
                 }
             });

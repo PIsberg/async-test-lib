@@ -792,6 +792,8 @@ text { font-family: 'Outfit', 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe
 <text class="edge-label" data-source="AtomicNonAtomicUpdateDetector" data-target="RoundScoped" data-type="IMPLEMENTS" x="5948.0" y="3086.6" text-anchor="middle" font-family="sans-serif" font-size="10" fill="#1d4ed8" font-style="italic">implements</text>
 <path class="edge-line" data-source="BlockingCleanerActionDetector" data-target="BlockingCleanerActionDetector" data-type="HAS" d="M5282.0 114.0 Q5231.6 254.0 5282.0 394.0" fill="none" stroke="#374151" stroke-width="1.6" marker-end="url(#marker-open-374151)"/>
 <text class="edge-label" data-source="BlockingCleanerActionDetector" data-target="BlockingCleanerActionDetector" data-type="HAS" x="5256.8" y="248.0" text-anchor="middle" font-family="sans-serif" font-size="10" fill="#374151" font-style="italic">WATCHING</text>
+<path class="edge-line" data-source="BlockingCleanerActionDetector" data-target="BlockingCleanerActionDetector" data-type="HAS" d="M5282.0 114.0 Q5231.6 254.0 5282.0 394.0" fill="none" stroke="#374151" stroke-width="1.6" marker-end="url(#marker-open-374151)"/>
+<text class="edge-label" data-source="BlockingCleanerActionDetector" data-target="BlockingCleanerActionDetector" data-type="HAS" x="5256.8" y="248.0" text-anchor="middle" font-family="sans-serif" font-size="10" fill="#374151" font-style="italic">ACTING</text>
 <path class="edge-line" data-source="BlockingIoUnderLockDetector" data-target="AbstractInstanceDetector" data-type="EXTENDS" d="M5572.0 8984.0 Q5964.3 8224.0 6292.0 7434.0" fill="none" stroke="#374151" stroke-width="1.6" marker-end="url(#marker-hollow-374151)"/>
 <text class="edge-label" data-source="BlockingIoUnderLockDetector" data-target="AbstractInstanceDetector" data-type="EXTENDS" x="5948.2" y="8210.5" text-anchor="middle" font-family="sans-serif" font-size="10" fill="#374151" font-style="italic">extends</text>
 <path class="edge-line" data-source="BlockingQueueDetector" data-target="AbstractInstanceDetector" data-type="EXTENDS" d="M5572.0 3143.0 Q5895.0 5170.1 6292.0 7184.0" fill="none" stroke="#374151" stroke-width="1.6" marker-end="url(#marker-hollow-374151)"/>
@@ -1385,7 +1387,7 @@ text { font-family: 'Outfit', 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe
   <text x="3976.0" y="273.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">writeLock(ReentrantReadWri…</text>
   <text x="3976.0" y="288.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">remember(Lock, Object, boo…</text>
   <text x="3976.0" y="303.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">viewOf(Lock): View</text>
-  <text x="3976.0" y="318.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">…(+46 more)</text>
+  <text x="3976.0" y="318.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">…(+49 more)</text>
 </g>
 <g id="AgentMonitorHooks">
   <title>AgentMonitorHooks [CLASS]</title>
@@ -4192,16 +4194,16 @@ text { font-family: 'Outfit', 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe
   <text x="5200.0" y="201.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">MAX_FINDINGS: int</text>
   <text x="5200.0" y="216.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">RUNNING: AtomicInteger</text>
   <text x="5200.0" y="231.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">WATCHING: ThreadLocal&lt;Bloc…</text>
-  <text x="5200.0" y="246.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">findings: Map&lt;Finding,Long…</text>
-  <text x="5200.0" y="261.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">…(+1 more)</text>
+  <text x="5200.0" y="246.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">ACTING: Map&lt;Thread,Blockin…</text>
+  <text x="5200.0" y="261.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">…(+4 more)</text>
   <line x1="5192.0" y1="275.0" x2="5372.0" y2="275.0" stroke="#374151" stroke-width="0.8" opacity="0.4"/>
   <text x="5200.0" y="288.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">watch(Runnable): Runnable</text>
   <text x="5200.0" y="303.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">anyActionRuns(): boolean</text>
   <text x="5200.0" y="318.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">wovenBlocking(String): void</text>
   <text x="5200.0" y="333.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">wovenMonitorEnter(Object):…</text>
-  <text x="5200.0" y="348.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">enter(Object): void</text>
-  <text x="5200.0" y="363.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">timesBlocked(Thread): long</text>
-  <text x="5200.0" y="378.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">…(+5 more)</text>
+  <text x="5200.0" y="348.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">wovenMonitorReleasing(Obje…</text>
+  <text x="5200.0" y="363.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">released(Thread, Object): …</text>
+  <text x="5200.0" y="378.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">…(+10 more)</text>
 </g>
 <g id="FileCheckThenActDetector">
   <title>FileCheckThenActDetector [CLASS]</title>
