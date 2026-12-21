@@ -79,9 +79,17 @@ public final class BlockingCleanerActionDetector {
 
     /**
      * For each Cleaner's thread, the JVM's count of its blocks when a wait of it was last counted
-     * through {@link #wovenMonitorReleasing}: a wait two holders release in turn is one wait.
+     * through {@link #wovenMonitorReleasing}: a wait two holders release in turn is one wait. An entry
+     * lasts as long as the thread's action.
      */
     private final Map<Thread, Long> countedWaits = new ConcurrentHashMap<>();
+
+    /**
+     * For each Cleaner's thread, the identity hash of the monitor a woven {@code synchronized} block
+     * last probed in {@link #enter}, until the thread releases it or probes another: the block's real
+     * entry comes after the probe, and a wait there is the block's, which the probe judged.
+     */
+    private final Map<Thread, Integer> probed = new ConcurrentHashMap<>();
 
     /**
      * A {@code synchronized} block a Cleaner's thread is entering: a finding if it has to wait.
@@ -122,19 +130,21 @@ public final class BlockingCleanerActionDetector {
                 return;
             }
             BlockingCleanerActionDetector before = WATCHING.get(); // an action may clean another object
+            Thread self = Thread.currentThread();
             WATCHING.set(detector);
-            if (before == null) {
-                ACTING.put(Thread.currentThread(), detector);
-            }
+            ACTING.put(self, detector); // the inner action's, as WATCHING is
             RUNNING.incrementAndGet();
             try {
                 action.run();
             } finally {
                 RUNNING.decrementAndGet();
+                detector.countedWaits.remove(self);
+                detector.probed.remove(self);
                 if (before == null) {
-                    ACTING.remove(Thread.currentThread());
+                    ACTING.remove(self);
                     WATCHING.remove();
                 } else {
+                    ACTING.put(self, before);
                     WATCHING.set(before);
                 }
             }
@@ -205,53 +215,79 @@ public final class BlockingCleanerActionDetector {
     public static void wovenMonitorReleasing(@Nullable Object monitor) {
         if (anyActionRuns() && monitor != null) {
             Thread releasing = Thread.currentThread();
-            for (Map.Entry<Thread, BlockingCleanerActionDetector> acting : ACTING.entrySet()) {
-                Thread thread = acting.getKey();
-                if (thread != releasing && thread.getState() == Thread.State.BLOCKED) {
-                    acting.getValue().blockedBehind(thread, monitor);
-                }
+            BlockingCleanerActionDetector own = ACTING.get(releasing);
+            if (own != null) {
+                own.released(releasing, monitor);
             }
+            ACTING.forEach((thread, detector) -> {
+                if (thread != releasing && thread.getState() == Thread.State.BLOCKED) {
+                    detector.blockedBehind(thread, monitor);
+                }
+            });
         }
+    }
+
+    /** A Cleaner's thread leaving the monitor its last probe named: a later wait for it is no block's. */
+    private void released(Thread thread, Object monitor) {
+        probed.remove(thread, System.identityHashCode(monitor));
     }
 
     /**
      * Counts {@code thread}'s wait for {@code monitor}, if the JVM names that monitor, the thread is a
-     * Cleaner's, and this wait is not one counted already. A woven block's entry is left to
-     * {@link #enter}, which counts it there.
+     * Cleaner's, the wait is to enter a {@code synchronized} method, and it is not one counted
+     * already. The cheap looks come first: the stack is read only for a new wait on this monitor.
      */
     private void blockedBehind(Thread thread, Object monitor) {
-        if (entering.containsKey(thread)) {
-            return;
+        int hash = System.identityHashCode(monitor);
+        if (entering.containsKey(thread) || Integer.valueOf(hash).equals(probed.get(thread))) {
+            return; // a woven block's entry, which enter() judges
         }
-        ThreadInfo info = Threads.BEAN.getThreadInfo(thread.threadId(), Integer.MAX_VALUE);
+        ThreadInfo info = Threads.BEAN.getThreadInfo(thread.threadId());
         LockInfo wanted = info == null || info.getThreadState() != Thread.State.BLOCKED ? null : info.getLockInfo();
-        if (wanted == null || wanted.getIdentityHashCode() != System.identityHashCode(monitor)) {
+        if (wanted == null || wanted.getIdentityHashCode() != hash) {
             return; // not this monitor: a class load's, or one an unwoven holder has
         }
-        StackTraceElement[] trace = info.getStackTrace();
-        boolean cleaners = false;
-        for (StackTraceElement frame : trace) {
-            if (CLEANER_LOOP.equals(frame.getClassName()) && "run".equals(frame.getMethodName())) {
-                cleaners = true;
+        Long counted = countedWaits.get(thread);
+        if (counted != null && counted == info.getBlockedCount()) {
+            return; // this wait, already counted when another holder let go
+        }
+        ThreadInfo deep = Threads.BEAN.getThreadInfo(thread.threadId(), Integer.MAX_VALUE);
+        StackTraceElement[] trace = deep == null ? new StackTraceElement[0] : deep.getStackTrace();
+        if (trace.length == 0 || "java.lang.Object".equals(trace[0].getClassName())
+                || !onACleanersLoop(trace)) {
+            return; // a wait() taking its monitor back, which the woven wait already reported
+        }
+        countedWaits.put(thread, info.getBlockedCount());
+        // The blocked frame is the synchronized method's own, at no line yet: name it, and place the
+        // wait at the first frame of the user's after it, never in this library or the Cleaner's loop.
+        StackTraceElement callee = trace[0];
+        StackTraceElement at = callee;
+        for (int i = 1; i < trace.length; i++) {
+            if (isUsers(trace[i].getClassName())) {
+                at = trace[i];
                 break;
             }
         }
-        Long before = countedWaits.put(thread, info.getBlockedCount());
-        if (!cleaners || (before != null && before == info.getBlockedCount())) {
-            return;
-        }
-        // The blocked frame is the method's own, at no line yet: name it, and place the wait at the call.
-        List<StackTraceElement> frames = SiteCapture.userFrames(trace, 2);
-        if (frames.isEmpty()) {
-            count(new Finding("synchronized method (held by another thread)", "an unknown place", thread.getName()));
-            return;
-        }
-        StackTraceElement callee = frames.get(0);
         String name = callee.getClassName().substring(callee.getClassName().lastIndexOf('.') + 1)
                 + "." + callee.getMethodName();
-        StackTraceElement at = frames.size() > 1 ? frames.get(1) : callee;
         count(new Finding("synchronized method " + name + " (held by another thread)",
                 SiteCapture.Site.of(at).render(), thread.getName()));
+    }
+
+    /** {@return whether a frame of {@code cls} is the user's: not the JDK's, nor this library's} */
+    private static boolean isUsers(String cls) {
+        return !cls.startsWith("java.") && !cls.startsWith("javax.") && !cls.startsWith("jdk.")
+                && !cls.startsWith("sun.") && !cls.startsWith("com.sun.") && !SiteCapture.isFrameworkClass(cls);
+    }
+
+    /** {@return whether {@code trace} runs inside a Cleaner's loop} */
+    private static boolean onACleanersLoop(StackTraceElement[] trace) {
+        for (StackTraceElement frame : trace) {
+            if (CLEANER_LOOP.equals(frame.getClassName()) && "run".equals(frame.getMethodName())) {
+                return true;
+            }
+        }
+        return false;
     }
 
     /**
@@ -269,6 +305,7 @@ public final class BlockingCleanerActionDetector {
         Entering now = new Entering(System.identityHashCode(monitor),
                 finding("synchronized (held by another thread)"));
         boolean waited;
+        probed.put(thread, now.monitor());
         entering.put(thread, now);
         try {
             timesBlocked(thread);
