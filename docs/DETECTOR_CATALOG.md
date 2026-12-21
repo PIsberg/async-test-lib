@@ -482,6 +482,17 @@ judged alone, and one of the instance the map already holds, of the key itself (
 a box or an enum constant (a claim) built nothing and is not counted. `computeIfAbsent` builds
 once and stays silent.
 
+A conditional removal that answers success more often than there were entries to remove is
+reported too (#2033). Apache Geode 2.0.4's `Region.remove(key, value)` answered `true` to every
+thread racing on one present entry, 6,370 times for 1,000 removals, and nothing reported it. The
+hooks count, per self-synchronized map and key, the creations (a `putIfAbsent` that stored, a
+`put` that found nothing) and the removals that answered success (`remove(key, value)` true,
+`remove(key)` with a value); in a correct map the removals of one round outnumber the creations by
+at most the one entry there when the round began. A map a `compute`, `merge` or `putAll` touched
+is judged no more, since those can create entries the count does not see. A `HIGH` `PROMPT` graded
+`HEURISTIC`: an entry created by code the agent does not weave, or on the runner's thread, reads as
+a missing creation.
+
 A member lost when another thread unlinks the live collection holding it is reported too (#1955).
 netty-socketio 2.0.14 keeps each room as a set in a `ConcurrentMap`: `join` adds to the set it
 read and reads the room back to confirm the set is still mapped, and `leave` drops an empty room

@@ -10,6 +10,15 @@ Releases 1.13.2 and older are in [CHANGELOG-ARCHIVE.md](CHANGELOG-ARCHIVE.md).
 
 ### Added
 
+- **`CONCURRENT_MAP_CHECK_THEN_ACT` reports a conditional removal that succeeds more often than
+  there were entries** (#2033). Apache Geode 2.0.4's `Region.remove(key, value)` answered `true` to
+  every thread racing on one present entry (6,370 for 1,000 removals), and no configuration reported
+  it. With `collections=true`, the map hooks count per key and round the creations and the
+  removals that answered success on a `ConcurrentMap`, `Hashtable` or synchronized map; removals
+  more than one past the creations are reported as a `HIGH` `PROMPT`. A map a `compute`,
+  `merge` or `putAll` touched is not judged, and an entry created by code the agent does not weave
+  reads as a missing creation, which is why it is a prompt.
+
 - **`injectInterrupts` also interrupts a task a worker hands to a pool** (#2077). A race where the
   interrupted thread is a pool task, such as Thrift's `serve()` (#2039), was never reached, because
   only the round's workers were interrupted. With the agent attached, a `Callable` or `Supplier` the

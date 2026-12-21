@@ -1915,8 +1915,9 @@ public final class NonAtomicConcurrentMapUpdateDetector {
          * (#1693); a size or emptiness check then a
          * put is a {@code PROMPT} (#1249); a value built on a miss that lost its {@code putIfAbsent}
          * is a {@code MEDIUM} {@code PROMPT} (#2008); a member left in a collection another thread
-         * unlinked is a {@code HIGH} {@code PROMPT} (#1955), and one whose adder never read the key
-     * again a {@code MEDIUM} {@code PROMPT} (#2101)}
+         * unlinked is a {@code HIGH} {@code PROMPT} (#1955), one whose adder never read the key
+         * again a {@code MEDIUM} {@code PROMPT} (#2101), and removals of a key that answered success
+         * more often than there were entries a {@code HIGH} {@code PROMPT} (#2033)}
          *
          * @since 1.14.3
          */
