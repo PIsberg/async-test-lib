@@ -15,8 +15,11 @@ final class RunOverlap {
 
     private static final Object LOCK = new Object();
 
-    /** Runs between enter and exit. Guarded by LOCK. */
+    /** Runs between enter and exit. Guarded by LOCK; mirrored in {@link #inProgressNow} for lock-free reads. */
     private static int inProgress;
+
+    /** {@link #inProgress} as last written under LOCK, for {@link #alone()} on the telemetry drain thread. */
+    private static volatile int inProgressNow;
 
     /** Runs ever entered. Guarded by LOCK. */
     private static long entered;
@@ -36,6 +39,7 @@ final class RunOverlap {
         synchronized (LOCK) {
             boolean others = inProgress > 0;
             inProgress++;
+            inProgressNow = inProgress;
             entered++;
             return new RunOverlap(others, entered);
         }
@@ -71,5 +75,14 @@ final class RunOverlap {
     /** One run fewer in progress. Called under LOCK. */
     private static void left() {
         inProgress--;
+        inProgressNow = inProgress;
+    }
+
+    /**
+     * {@return whether exactly one run is in progress in this JVM now} (#2096): asked by a run that
+     * is itself in progress, the answer is that no other run is. One volatile read, no lock.
+     */
+    static boolean alone() {
+        return inProgressNow == 1;
     }
 }

@@ -100,6 +100,12 @@ public class ConcurrencyRunner {
 
     private static final Logger log = LoggerFactory.getLogger(ConcurrencyRunner.class);
 
+    /**
+     * The system property that, set to {@code true}, attributes an access on a thread no run owns
+     * to the run while it is the only one in progress (#2096). Read at each run's start.
+     */
+    static final String ATTRIBUTE_UNOWNED_THREADS = "asynctest.attributeUnownedThreads";
+
     /** Set by {@link #executeBeforeTeardown} for the length of its {@link #execute} call. */
     private static final ThreadLocal<Boolean> TEARDOWN_FOLLOWS = new ThreadLocal<>();
 
@@ -475,6 +481,12 @@ public class ConcurrencyRunner {
         // be this run's is (#1385). Process-wide and counted like the handler above, so entered
         // right before the same try and exited in its finally.
         RunOverlap overlap = RunOverlap.enter();
+        // Opted in, an access on a thread no run owns counts as this run's while no other run is in
+        // progress (#2096): the only way a task unwoven code hands to a pool, as the JDK's HttpClient
+        // does, is seen at all. Off by default, since such a thread may be one an earlier run left.
+        if (telemetryBridge != null && Boolean.getBoolean(ATTRIBUTE_UNOWNED_THREADS)) {
+            telemetryBridge.attributeUnownedThreads(RunOverlap::alone);
+        }
         if (workerThreadIds != null) {
             phase2Context.attributeDeadlocks(workerThreadIds, overlap::overlapped);
         }
@@ -2319,9 +2331,20 @@ public class ConcurrencyRunner {
                     + "worker started or handed a task through a woven call, so they "
                     + "belong to no round and carry no atomicity evidence\" "
                     + "hint=\"start threads with Thread.start or submit tasks to a JDK "
-                    + "executor from the @AsyncTest workers, or read a clean atomicity "
-                    + "report as covering the workers only\"",
+                    + "executor from the @AsyncTest workers, or set "
+                    + "-Dasynctest.attributeUnownedThreads=true while no other test runs "
+                    + "beside this one, or read a clean atomicity report as covering the "
+                    + "workers only\"",
                 testName, unattributed);
+        }
+        long attributed = telemetryBridge.attributedUnownedEvents();
+        if (attributed > 0) {
+            log.info("runner.telemetry.unowned_attributed test={} events={} "
+                    + "reason=\"asynctest.attributeUnownedThreads is set and no other run was in "
+                    + "progress, so field accesses on threads no run owns were counted as this "
+                    + "run's\" hint=\"a finding on them is a prompt: such a thread may be one an "
+                    + "earlier test left running\"",
+                testName, attributed);
         }
     }
 

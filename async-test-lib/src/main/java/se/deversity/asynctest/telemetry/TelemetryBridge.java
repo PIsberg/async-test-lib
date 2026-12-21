@@ -130,6 +130,18 @@ public final class TelemetryBridge implements TelemetryEventBuffer.DrainCallback
             new java.util.concurrent.atomic.LongAdder();
 
     /**
+     * Whether this run is the only one in progress, when an access on a thread no run owns is
+     * attributed to it, opted in with {@code -Dasynctest.attributeUnownedThreads=true} (#2096);
+     * {@code null} when not opted in. Set once by the runner before its first round; read on the
+     * drain thread.
+     */
+    private volatile java.util.function.@Nullable BooleanSupplier unownedWhileAlone;
+
+    /** Accesses on threads no run owns that {@link #unownedWhileAlone} attributed to this run. */
+    private final java.util.concurrent.atomic.LongAdder attributedUnownedEvents =
+            new java.util.concurrent.atomic.LongAdder();
+
+    /**
      * {@link #fieldIdentifier} results, per run. The agent's identifiers are weave-time constants,
      * so the distinct set is the woven fields and accessors, and recomputing one per drained event
      * was 10% of an event's cost for a field instruction and 23% for an accessor name (measured,
@@ -565,8 +577,15 @@ public final class TelemetryBridge implements TelemetryEventBuffer.DrainCallback
             return;
         }
         if (!forwards(threadId)) {
-            droppedNonWorkerEvents.increment();
-            return;
+            // Opted in, a thread no run owns is this run's while no other run is in progress, which
+            // is the only moment it cannot be another run's (#2096). It may still be a thread an
+            // earlier run left behind; that is the trade the option documents.
+            java.util.function.BooleanSupplier alone = unownedWhileAlone;
+            if (alone == null || !alone.getAsBoolean()) {
+                droppedNonWorkerEvents.increment();
+                return;
+            }
+            attributedUnownedEvents.increment();
         }
         if (qualifiedName == null) return;
         if (settleRefutedSpeculation(threadId, qualifiedName)) {
@@ -1023,6 +1042,22 @@ public final class TelemetryBridge implements TelemetryEventBuffer.DrainCallback
      */
     public long droppedNonWorkerEvents() {
         return droppedNonWorkerEvents.sum();
+    }
+
+    /**
+     * Forwards an access on a thread no run owns while {@code alone} answers true (#2096): the
+     * runner's opt-in {@code -Dasynctest.attributeUnownedThreads=true}. A thread the run's workers
+     * started or handed a task to through a woven call is the run's either way.
+     *
+     * @param alone whether this run is the only one in progress in the JVM
+     */
+    public void attributeUnownedThreads(java.util.function.BooleanSupplier alone) {
+        unownedWhileAlone = alone;
+    }
+
+    /** {@return how many accesses on threads no run owns were attributed to this run (#2096)} */
+    public long attributedUnownedEvents() {
+        return attributedUnownedEvents.sum();
     }
 
     /**
