@@ -184,9 +184,20 @@ final class NativeCallWeaver implements AsmVisitorWrapper {
                 return false;
             }
             try {
-                for (MethodDescription m : type.getDeclaredMethods()
-                        .filter(ElementMatchers.named(name).and(ElementMatchers.hasDescriptor(descriptor)))) {
-                    return m.isNative();
+                // The owner a call names may inherit the method without declaring it (#2198 review):
+                // javac writes Sub.blocking() for a static native of Base. The first declaration up
+                // the superclasses decides, a private one only on the owner itself, and a JDK
+                // superclass ends the walk, as a JDK owner does above.
+                boolean owner0 = true;
+                for (TypeDescription at = type; at != null; owner0 = false) {
+                    for (MethodDescription m : at.getDeclaredMethods()
+                            .filter(ElementMatchers.named(name).and(ElementMatchers.hasDescriptor(descriptor)))) {
+                        if (owner0 || !m.isPrivate()) {
+                            return m.isNative();
+                        }
+                    }
+                    TypeDescription.Generic parent = at.getSuperClass();
+                    at = parent == null || jdkOwn(parent.asErasure().getInternalName()) ? null : parent.asErasure();
                 }
             } catch (RuntimeException e) { // NOPMD AvoidCatchingGenericException - an unresolvable type is not native
                 return false;

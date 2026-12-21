@@ -178,6 +178,12 @@ Releases 1.13.2 and older are in [CHANGELOG-ARCHIVE.md](CHANGELOG-ARCHIVE.md).
 
 ### Fixed
 
+- **A native method inherited without being redeclared is timed through the subclass** (#2198 review).
+  `VIRTUAL_THREAD_NATIVE_CARRIER_HOLD`'s agent feed read only the methods the call's owner declares,
+  while javac names the subclass as owner of `Sub.blocking()` or `sub.read()` when `Sub` inherits them,
+  so such a call was never timed. The lookup now walks up the superclasses to the first that declares
+  the method, short of the JDK's; a private native counts only on its own class.
+
 - **`MISSED_SIGNAL` no longer calls a drain that keeps backing off a lost wake-up** (#2148). A correct drain
   that re-arms itself with a fresh lambda each pass and takes nothing for over 2 s, waiting for something
   other than its counter such as a channel becoming writable, was reported as a drain that stopped with

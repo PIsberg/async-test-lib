@@ -194,4 +194,49 @@ class NativeCallWeaverTest {
     void aLibraryWithoutTheHooksIsRefused() {
         assertThrows(IllegalStateException.class, () -> NativeCallWeaver.of(Object.class));
     }
+
+    /** A class extending {@code superName} that declares nothing of its own. */
+    private static byte[] empty(String name, String superName) {
+        ClassWriter cw = new ClassWriter(ClassWriter.COMPUTE_MAXS);
+        cw.visit(Opcodes.V21, Opcodes.ACC_PUBLIC, name, null, superName, null);
+        cw.visitEnd();
+        return cw.toByteArray();
+    }
+
+    /** A class with {@code static native int blocking(int)}, {@code native void read()} and {@code private native void own(long)}. */
+    private static byte[] nativeBase(String name) {
+        ClassWriter cw = new ClassWriter(ClassWriter.COMPUTE_MAXS);
+        cw.visit(Opcodes.V21, Opcodes.ACC_PUBLIC, name, null, "java/lang/Object", null);
+        cw.visitMethod(Opcodes.ACC_PUBLIC | Opcodes.ACC_STATIC | Opcodes.ACC_NATIVE, "blocking", "(I)I", null, null).visitEnd();
+        cw.visitMethod(Opcodes.ACC_PUBLIC | Opcodes.ACC_NATIVE, "read", "()V", null, null).visitEnd();
+        cw.visitMethod(Opcodes.ACC_PRIVATE | Opcodes.ACC_NATIVE, "own", "(J)V", null, null).visitEnd();
+        cw.visitEnd();
+        return cw.toByteArray();
+    }
+
+    /**
+     * A native method a subclass inherits without declaring it is native through the subclass too
+     * (#2198 review): javac names the subclass as owner of {@code Sub.blocking(1)} and
+     * {@code sub.read()}, so reading the owner's declared methods alone left those calls untimed. A
+     * private native of the superclass is not inherited, and a JDK superclass is not read.
+     */
+    @Test
+    void aNativeMethodInheritedWithoutBeingRedeclaredIsNative() {
+        String base = "com/example/generated/NativeBase";
+        String sub = "com/example/generated/NativeSub";
+        String subSub = "com/example/generated/NativeSubSub";
+        TypePool pool = TypePool.Default.of(new ClassFileLocator.Compound(
+                ClassFileLocator.Simple.of(base.replace('/', '.'), nativeBase(base)),
+                ClassFileLocator.Simple.of(sub.replace('/', '.'), empty(sub, base)),
+                ClassFileLocator.Simple.of(subSub.replace('/', '.'), empty(subSub, sub)),
+                ClassFileLocator.ForClassLoader.ofSystemLoader()));
+        NativeCallWeaver.NativeLookup lookup = new NativeCallWeaver.NativeLookup(
+                subSub, pool.describe(subSub.replace('/', '.')).resolve(), pool);
+        assertTrue(lookup.isNative(sub, "blocking", "(I)I"), "a static native the subclass inherits");
+        assertTrue(lookup.isNative(sub, "read", "()V"), "an instance native the subclass inherits");
+        assertTrue(lookup.isNative(subSub, "read", "()V"), "two levels down, through the woven class itself");
+        assertFalse(lookup.isNative(sub, "own", "(J)V"), "a private native is not inherited");
+        assertFalse(lookup.isNative(sub, "hashCode", "()I"), "Object's own natives stay the JDK's");
+        assertTrue(lookup.isNative(base, "blocking", "(I)I"), "the declaring class itself, as before");
+    }
 }
