@@ -835,9 +835,8 @@ public class ConditionVariableDetector extends AbstractInstanceDetector<Conditio
             if (!hasIssues()) {
                 return;
             }
-            // The severity the failOn gate read from this text before #801: a marker in it,
-            // else the value DetectorDefaultSeverity declared for the detector.
-            IssueSeverity severity = IssueSeverity.markedIn(toString()).orElse(IssueSeverity.HIGH);
+            // HIGH, as grades() states it for the failOn gate, whatever a name in the text spells (#1583).
+            IssueSeverity severity = IssueSeverity.HIGH;
             for (String lost : lostSignals) {
                 SiteCapture.Site site = lostSignalSites.get(lost);
                 structuredViolations.add(new Violation("ConditionVariables", severity,

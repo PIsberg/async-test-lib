@@ -463,15 +463,15 @@ public class ThreadLeakDetector implements RoundScoped {
          * started threads in only one round of several, the first use of a lazily built thread,
          * which is a {@link TrustTier#PROMPT} (#1963). Growth of {@link Thread#activeCount()} in the opt-in auto mode counts every
          * thread in the group, the test's or not, so it stays a {@link TrustTier#PROMPT}; before
-         * this the whole detector was rated by it. Every grade keeps the severity the gate has
-         * always read for this report.
+         * this the whole detector was rated by it. Every grade is {@code HIGH}, as the structured
+         * findings are (#1583).
          */
         @Override
         public List<GradedFindings.Grade> grades() {
             if (leaks.isEmpty()) {
                 return List.of();
             }
-            IssueSeverity severity = DetectorDefaultSeverity.of(ThreadLeakDetector.class.getSimpleName(), toString());
+            IssueSeverity severity = IssueSeverity.HIGH;
             List<GradedFindings.Grade> out = new ArrayList<>(leaks.size());
             for (ThreadLeakEvent leak : leaks) {
                 // A daemon a static initializer started is the class's own, not the test's: a prompt (#1963).
@@ -503,8 +503,8 @@ public class ThreadLeakDetector implements RoundScoped {
             if (!hasIssues()) {
                 return;
             }
-            // The severity grades() gives the failOn gate, so a listener reads what the gate judged (#1583).
-            IssueSeverity severity = IssueSeverity.markedIn(toString()).orElse(IssueSeverity.HIGH);
+            // HIGH, as grades() states it for the failOn gate, whatever a name in the text spells (#1583).
+            IssueSeverity severity = IssueSeverity.HIGH;
             for (ThreadLeakEvent leak : leaks) {
                 structuredViolations.add(new Violation("ThreadLeaks", severity,
                         leak.threadName + ": " + leak.reason, List.of(), Map.of(), Instant.now()));

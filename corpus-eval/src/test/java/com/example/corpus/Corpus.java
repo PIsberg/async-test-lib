@@ -7671,7 +7671,7 @@ final class Corpus {
                     RecordingSubject.Expectation.MUST_FIRE,
                     "the same helper thread ending with the lock held: the lock names a "
                             + "holder that has finished, so nothing can ever release it",
-                    IssueSeverity.CRITICAL),
+                    IssueSeverity.HIGH),
 
             new RecordingSubject("idiom_helperThread_waitsInALoop", JDK,
                     "java.lang.Object",

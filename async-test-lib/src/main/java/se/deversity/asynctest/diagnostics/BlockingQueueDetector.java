@@ -564,9 +564,8 @@ public class BlockingQueueDetector extends AbstractInstanceDetector<BlockingQueu
         }
 
         if (report.hasIssues()) {
-            // The severity grades() gives the failOn gate, so a listener reads what the gate judged (#1583).
-            IssueSeverity severity = IssueSeverity.markedIn(report.toString())
-                    .orElse(IssueSeverity.HIGH);
+            // HIGH, as grades() states it for the failOn gate, whatever a name in the text spells (#1583).
+            IssueSeverity severity = IssueSeverity.HIGH;
             for (String finding : report.saturation) {
                 report.structuredViolations.add(new Violation("BlockingQueue", severity,
                         finding, List.of(), Map.of(), Instant.now()));
@@ -643,15 +642,15 @@ public class BlockingQueueDetector extends AbstractInstanceDetector<BlockingQueu
          * {@link DetectorTrust.Evidence#ASSERTED} evidence rather than a verdict. Saturation is 90%
          * of capacity, a threshold, and a full bounded queue is backpressure working, so it stays a
          * {@link TrustTier#PROMPT}; before this the whole detector was rated by it. The activity
-         * counts are context, not findings, and are not graded. Every grade keeps the severity the
-         * gate has always read for this report.
+         * counts are context, not findings, and are not graded. Every grade is
+         * {@code HIGH}, as the structured findings are (#1583).
          */
         @Override
         public List<GradedFindings.Grade> grades() {
             if (!hasIssues()) {
                 return List.of();
             }
-            IssueSeverity severity = DetectorDefaultSeverity.of(BlockingQueueDetector.class.getSimpleName(), toString());
+            IssueSeverity severity = IssueSeverity.HIGH;
             List<GradedFindings.Grade> out = new ArrayList<>();
             for (String dropped : droppedElements) {
                 out.add(new GradedFindings.Grade(severity, TrustTier.FACT, dropped, DetectorTrust.Evidence.ASSERTED));
