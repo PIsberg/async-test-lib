@@ -187,10 +187,8 @@ final class NativeCallWeaver implements AsmVisitorWrapper {
             }
             TypeDescription type = self.equals(owner) ? selfType
                     : owners.computeIfAbsent(owner, this::describe).orElse(null);
-            if (type == null) {
-                return false;
-            }
-            return answers.computeIfAbsent(owner + '.' + name + descriptor, k -> declaredNative(type, name, descriptor));
+            return type != null
+                    && answers.computeIfAbsent(owner + '.' + name + descriptor, k -> declaredNative(type, name, descriptor));
         }
 
         private static boolean declaredNative(TypeDescription type, String name, String descriptor) {
