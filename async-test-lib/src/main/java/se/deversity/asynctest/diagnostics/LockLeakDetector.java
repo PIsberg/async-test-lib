@@ -528,9 +528,8 @@ public class LockLeakDetector implements RoundScoped {
         if (!report.hasIssues()) {
             return;
         }
-        // The severity the failOn gate read from this text before #801: a marker in it,
-        // else the value DetectorDefaultSeverity declared for the detector.
-        IssueSeverity severity = IssueSeverity.markedIn(report.toString()).orElse(IssueSeverity.CRITICAL);
+        // The severity grades() gives the failOn gate, so a listener reads what the gate judged (#1583).
+        IssueSeverity severity = IssueSeverity.markedIn(report.toString()).orElse(IssueSeverity.HIGH);
         for (List<String> findings : List.of(report.lockLeaks, report.heldLocks, report.excessiveHoldTimes)) {
             for (String finding : findings) {
                 report.structuredViolations.add(new Violation("LockLeaks", severity,

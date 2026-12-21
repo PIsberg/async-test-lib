@@ -686,7 +686,7 @@ public class LockLeakDetectorTest {
                 .map(se.deversity.asynctest.report.Violation::message).toList());
         for (se.deversity.asynctest.report.Violation violation : report.structuredViolations) {
             assertEquals("LockLeaks", violation.detector(), violation.toString());
-            assertEquals(IssueSeverity.CRITICAL, violation.severity(), violation.toString());
+            assertEquals(IssueSeverity.HIGH, violation.severity(), violation.toString());
         }
     }
 

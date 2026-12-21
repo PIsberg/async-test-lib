@@ -564,10 +564,9 @@ public class BlockingQueueDetector extends AbstractInstanceDetector<BlockingQueu
         }
 
         if (report.hasIssues()) {
-            // The severity the failOn gate read from this text before #801: a marker in it,
-            // else the value DetectorDefaultSeverity declared for the detector.
+            // The severity grades() gives the failOn gate, so a listener reads what the gate judged (#1583).
             IssueSeverity severity = IssueSeverity.markedIn(report.toString())
-                    .orElse(IssueSeverity.MEDIUM);
+                    .orElse(IssueSeverity.HIGH);
             for (String finding : report.saturation) {
                 report.structuredViolations.add(new Violation("BlockingQueue", severity,
                         finding, List.of(), Map.of(), Instant.now()));

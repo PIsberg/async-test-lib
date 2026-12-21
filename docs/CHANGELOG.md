@@ -242,6 +242,15 @@ Releases 1.13.2 and older are in [CHANGELOG-ARCHIVE.md](CHANGELOG-ARCHIVE.md).
 
 ### Fixed
 
+- **Listeners, JSON and SARIF read the severity the `failOn` gate judges for a leaked thread, a leaked
+  lock and a full or lossy queue** (#1583, #1649). The gate judged all three at `HIGH` while the
+  reports said `MEDIUM` for `ThreadLeakDetector` and `BlockingQueueDetector` and `CRITICAL` for
+  `LockLeakDetector`, so a build could fail at `HIGH` over a finding SARIF showed as a `warning`. All
+  now say `HIGH`. No build passes or fails differently at `failOn`; a listener or an assertion that
+  matched the old severities does. The two values parted in 1.12.4, when the table that gave the gate
+  `MEDIUM`, `MEDIUM` and `CRITICAL` was emptied (#801). `StructuredViolationCoverageTest` now compares
+  the two for every graded report it drives.
+
 - **A racy single-check cache of a primitive is no longer reported as a lost update** (#1252). With
   `fields=true`, `int h = hash; if (h == 0) { h = text.hashCode(); hash = h; } return h;`, the shape of
   `String.hashCode()`, drew a `HIGH` `PROMPT` from `AtomicityValidator` whenever two threads missed in

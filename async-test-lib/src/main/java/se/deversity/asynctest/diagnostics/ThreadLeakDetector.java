@@ -503,9 +503,8 @@ public class ThreadLeakDetector implements RoundScoped {
             if (!hasIssues()) {
                 return;
             }
-            // The severity the failOn gate read from this text before #801: a marker in it,
-            // else the value DetectorDefaultSeverity declared for the detector.
-            IssueSeverity severity = IssueSeverity.markedIn(toString()).orElse(IssueSeverity.MEDIUM);
+            // The severity grades() gives the failOn gate, so a listener reads what the gate judged (#1583).
+            IssueSeverity severity = IssueSeverity.markedIn(toString()).orElse(IssueSeverity.HIGH);
             for (ThreadLeakEvent leak : leaks) {
                 structuredViolations.add(new Violation("ThreadLeaks", severity,
                         leak.threadName + ": " + leak.reason, List.of(), Map.of(), Instant.now()));
