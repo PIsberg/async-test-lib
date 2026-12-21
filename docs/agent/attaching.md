@@ -653,11 +653,14 @@ scheduled outside any pass that can, counts as the re-arm of each drain of that 
 was given (#2156). Such a deferral ends 2 s after the gate's last
 take or add from 0, since a timeout or heartbeat of the drain's own class cannot be told from a
 re-arm: an abandoned drain beside one is reported 4 s after its last take instead of 2 s. A drain
-whose passes kept scheduling a task of its class, twice or more since its last take or add from 0
-and the latest past that 2 s, is reported in a list of its own, "kept re-arming itself without
-taking", at `MEDIUM` rather than as a lost wake-up: a correct drain backing off for longer than 2 s
-with nothing taken and an abandoned drain beside a heartbeat of its class leave the same calls
-(#2148). A single long re-arm is still an abandoned drain. On those executors a pass's take window ends with the pass (a pass run
+whose passes kept re-arming it, twice or more since its last take or add from 0, each re-arm made
+once the one before came due, the latest due past that 2 s and no more than 2 s before the
+analysis, is reported in a list of its own, "kept re-arming itself without taking", at `MEDIUM`
+rather than as a lost wake-up: a correct drain backing off for longer than 2 s with nothing taken
+and an abandoned drain beside a heartbeat of its class leave the same calls (#2148). A single long
+re-arm, several timers one pass schedules at once, a drain that backed off and then gave up, and
+schedules made outside any pass on an executor that cannot name the pass are still an abandoned
+drain. On those executors a pass's take window ends with the pass (a pass run
 inline inside another puts back the outer pass's window, or keeps its own take when both run for
 one gate), so a later task of the drain's class on the same pool thread is no re-arm; a take
 outside such a pass keeps its window until the thread's next add to a gated counter, gated schedule

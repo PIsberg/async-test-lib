@@ -188,10 +188,12 @@ Releases 1.13.2 and older are in [CHANGELOG-ARCHIVE.md](CHANGELOG-ARCHIVE.md).
   that re-arms itself with a fresh lambda each pass and takes nothing for over 2 s, waiting for something
   other than its counter such as a channel becoming writable, was reported as a drain that stopped with
   work still counted, ranked `CRITICAL`. A gate whose passes scheduled a task of its class twice or more
-  since its last take or add from 0, the latest past the pass deferral limit, is now reported in a list of
-  its own ("kept re-arming itself without taking") at `MEDIUM`, with a fix for each reading. It is still
-  reported, because a heartbeat of the drain's class beside an abandoned drain leaves the same calls. A
-  single long re-arm is still an abandoned drain.
+  since its last take or add from 0, each made once the one before came due, the latest due past the
+  pass deferral limit and still recent at the analysis, is now reported in a list of its own ("kept
+  re-arming itself without taking") at `MEDIUM`, with a fix for each reading. It is still reported,
+  because a heartbeat of the drain's class beside an abandoned drain leaves the same calls. A single long
+  re-arm, two timers one pass schedules, a drain that backed off and then gave up, and schedules made
+  outside any pass are still an abandoned drain.
 
 - **Three calls the agent judged by their static type** (#2206 review, found by `CrossTableOverlapTest`).
   A call is substituted once, by the first table that matches it, so:
