@@ -43,8 +43,10 @@ Releases 1.13.2 and older are in [CHANGELOG-ARCHIVE.md](CHANGELOG-ARCHIVE.md).
   earlier test left running, or an ordinary `@Test` beside the run under JUnit parallel execution,
   so its findings stay `AtomicityValidator`'s `PROMPT` grade. Once another run overlaps, even
   briefly, nothing more is attributed, and the thread running the run (its per-invocation hooks) is
-  never counted. Field accesses and the queue and `StampedLock` marks only; a thread such a thread
-  starts is not adopted, and the collection hooks' own detectors still see nothing of it.
+  never counted. What is attributed: field accesses and the queue and `StampedLock` marks, and (#2253)
+  everything the agent's collection, shared-instance and executor hooks see on such a thread, a
+  check-then-act on a `ConcurrentHashMap` among them, with the threads and pool tasks it starts or
+  submits.
 
 - **`CONCURRENT_CLOSE_RACE` hears a `Formatter` closed under its writer** (#2206). With `collections=true`
   both `format` overloads, `flush`, `out`, `locale` and `toString` are bracketed and `close()` recorded as

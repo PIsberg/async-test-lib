@@ -489,6 +489,12 @@ public class ConcurrencyRunner {
             // runner's own thread (before/after-invocation hooks, listeners) is never a stranger.
             telemetryBridge.attributeUnownedThreads(() -> !overlap.overlappedNow(), Thread.currentThread().threadId());
         }
+        // The same for the agent's hooks that ask whose run a thread works for: collections,
+        // shared instances, executors and the threads such a thread starts (#2253).
+        boolean attributingUnowned = Boolean.getBoolean(ATTRIBUTE_UNOWNED_THREADS);
+        if (attributingUnowned) {
+            phase2Context.attributeUnownedThreads(() -> !overlap.overlappedNow(), Thread.currentThread().threadId());
+        }
         if (workerThreadIds != null) {
             phase2Context.attributeDeadlocks(workerThreadIds, overlap::overlapped);
         }
@@ -674,6 +680,9 @@ public class ConcurrencyRunner {
             // First, so nothing below can skip it: the set holds one run's workers at most (#1857).
             HappensBefore.unretire(retiredThreads.stream().mapToLong(Long::longValue).toArray());
             BodyThreadFailures.uninstall();
+            if (attributingUnowned) {
+                phase2Context.attributeUnownedThreads(null, Thread.currentThread().threadId());
+            }
             overlap.exit();
             shutDownWorkers(executor);
             AbandonedWorkers.remember(rounds.stillInBody(), displayNameOf(testMethod));

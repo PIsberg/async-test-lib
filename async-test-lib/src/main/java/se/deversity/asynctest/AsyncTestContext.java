@@ -962,12 +962,54 @@ public final class AsyncTestContext {
         if (context != null) {
             return context;
         }
-        if (SPAWNED.isEmpty()) {
+        if (!SPAWNED.isEmpty()) {
+            WeakReference<AsyncTestContext> spawnedBy = SPAWNED.get(Thread.currentThread().threadId());
+            context = spawnedBy == null ? null : spawnedBy.get();
+            if (context != null) {
+                return context.analysed ? null : context;
+            }
+        }
+        UnownedRun unowned = UNOWNED_RUN;
+        if (unowned == null || Thread.currentThread().threadId() == unowned.runnerThreadId
+                || unowned.context.analysed || !unowned.alone.getAsBoolean()) {
             return null;
         }
-        WeakReference<AsyncTestContext> spawnedBy = SPAWNED.get(Thread.currentThread().threadId());
-        context = spawnedBy == null ? null : spawnedBy.get();
-        return context == null || context.analysed ? null : context;
+        return unowned.context;
+    }
+
+    /** The run a thread no run owns works for while it is alone (#2253); see {@link #attributeUnownedThreads}. */
+    private record UnownedRun(AsyncTestContext context, java.util.function.BooleanSupplier alone, long runnerThreadId) { }
+
+    /** The run that takes threads no run owns, or {@code null}: at most one, the last to opt in. */
+    private static volatile @Nullable UnownedRun UNOWNED_RUN;
+
+    /**
+     * Called by {@code ConcurrencyRunner} when {@code -Dasynctest.attributeUnownedThreads=true} is
+     * set (#2096, #2253): a thread no run owns works for this run, for the agent's collection,
+     * shared-instance and executor hooks and for the threads and tasks it starts, while
+     * {@code alone} answers true. The runner's own thread never does. {@code alone == null} stops it,
+     * when this run is still the one; the runner calls that in its finally.
+     *
+     * <p>Runner-only: public because the runner is in another package, not part of the test-author
+     * API; called from a test body it throws {@link IllegalStateException} (#947).
+     *
+     * @param alone          whether no other run has been in progress at any moment of this one,
+     *                       sticky once false; {@code null} to stop
+     * @param runnerThreadId the runner's thread
+     * @since 1.17.0
+     */
+    @API(status = Status.INTERNAL, since = "1.17.0")
+    public void attributeUnownedThreads(java.util.function.@Nullable BooleanSupplier alone, long runnerThreadId) {
+        requireRunnerThread("attributeUnownedThreads");
+        if (alone != null) {
+            UNOWNED_RUN = new UnownedRun(this, alone, runnerThreadId);
+        } else {
+            UnownedRun unowned = UNOWNED_RUN;
+            if (unowned != null && unowned.context == this) { // NOPMD CompareObjectsWithEquals - this very run
+                UNOWNED_RUN = null;
+            }
+        }
+        SelfGuard.Scope.attributeUnowned(sharingScope, alone, runnerThreadId);
     }
 
     /**

@@ -256,4 +256,48 @@ class AsyncTestContextTest {
 
         assertFalse(leakDetected.get(), "ThreadLocal must be cleaned up after uninstall");
     }
+
+    // ---- #2253: a thread no run owns, opted in
+
+    /** {@return what agentContext() answers on a fresh thread that no run owns} */
+    private static AsyncTestContext seenFromAStranger() throws InterruptedException {
+        AsyncTestContext[] seen = new AsyncTestContext[1];
+        Thread stranger = new Thread(() -> seen[0] = AsyncTestContext.agentContext());
+        stranger.start();
+        stranger.join();
+        return seen[0];
+    }
+
+    @Test
+    void aThreadNoRunOwnsWorksForTheRunThatTookThemOnlyWhileItIsAlone() throws InterruptedException {
+        AsyncTestContext ctx = new AsyncTestContext(AsyncTestConfig.builder().build());
+        java.util.concurrent.atomic.AtomicBoolean alone = new java.util.concurrent.atomic.AtomicBoolean(true);
+        assertNull(seenFromAStranger(), "nothing opted in");
+        ctx.attributeUnownedThreads(alone::get, Thread.currentThread().threadId());
+        try {
+            assertSame(ctx, seenFromAStranger(), "opted in and alone: the stranger is the run's");
+            assertNull(AsyncTestContext.agentContext(), "the runner's own thread is never a stranger");
+            alone.set(false);
+            assertNull(seenFromAStranger(), "another run overlapped: nothing more is attributed");
+            alone.set(true);
+        } finally {
+            ctx.attributeUnownedThreads(null, Thread.currentThread().threadId());
+        }
+        assertNull(seenFromAStranger(), "stopped at the run's end");
+    }
+
+    @Test
+    void aRunThatNoLongerTakesStrangersDoesNotStopTheOneThatDoes() throws InterruptedException {
+        AsyncTestContext earlier = new AsyncTestContext(AsyncTestConfig.builder().build());
+        AsyncTestContext later = new AsyncTestContext(AsyncTestConfig.builder().build());
+        earlier.attributeUnownedThreads(() -> true, -1);
+        later.attributeUnownedThreads(() -> true, -1);
+        try {
+            earlier.attributeUnownedThreads(null, -1);
+            assertSame(later, seenFromAStranger(), "the earlier run's end leaves the later run's registration");
+        } finally {
+            later.attributeUnownedThreads(null, -1);
+        }
+        assertNull(seenFromAStranger());
+    }
 }

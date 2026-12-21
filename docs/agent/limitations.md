@@ -149,7 +149,8 @@ or `lock::lock` compiles to an `invokedynamic`, and the JVM makes the call from 
   never counted. Only `@AsyncTest` runs are counted as overlapping: with JUnit parallel execution an
   ordinary `@Test` running woven code beside the run is attributed to it, so use the option in a
   suite that runs serially. What is attributed are the field accesses and the queue hand-off and
-  `StampedLock` optimistic-read marks; a thread or task such a thread starts or submits is not
-  adopted, and the collection hooks' own detectors still see nothing of it. A run that attributed
-  any logs `runner.telemetry.unowned-attributed` with the count, and the findings stay
-  `AtomicityValidator`'s, graded `PROMPT`.
+  `StampedLock` optimistic-read marks, and what the collection, shared-instance and executor hooks
+  see on such a thread, with the threads and tasks it starts or submits (#2253,
+  `UnownedCollectionAttributionWeavingTest`). A run that attributed field events logs
+  `runner.telemetry.unowned-attributed` with the count; the field findings stay
+  `AtomicityValidator`'s, graded `PROMPT`, and the others keep their own detector's grade.
