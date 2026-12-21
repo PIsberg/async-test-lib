@@ -13,14 +13,14 @@ permissions:
 
 jobs:
   treiber:
-    name: Treiber x1000 (${{ matrix.build }}, leg ${{ matrix.leg }})
+    name: Treiber x2000 (${{ matrix.build }}, leg ${{ matrix.leg }})
     runs-on: ubuntu-latest
-    timeout-minutes: 60
+    timeout-minutes: 90
     strategy:
       fail-fast: false
       matrix:
         build: [ main, v1152 ]
-        leg: [ 1, 2, 3, 4, 5 ]
+        leg: [ 1, 2, 3, 4, 5, 6, 7, 8, 9, 10 ]
     steps:
       - name: Harden the runner (Block unexpected outbound calls)
         uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
@@ -39,7 +39,7 @@ jobs:
       - name: Checkout code
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          ref: ${{ matrix.build == 'main' && '37ea8f0626064c1793534dcbdcb80703fa33dbe9' || '9241b347c' }}
+          ref: ${{ matrix.build == 'main' && '37ea8f0626064c1793534dcbdcb80703fa33dbe9' || '9241b347c505f9e65df825b03e094896f85e352e' }}
           fetch-depth: 0
 
       - name: Set up Java
@@ -53,9 +53,9 @@ jobs:
         run: |
           set -euo pipefail
           f=corpus-eval/src/test/java/com/example/corpus/CorpusIdiomLaneTest.java
-          perl -0pi -e 's/invocations = INVOCATIONS, timeoutMs = 20_000(, detectAll = true\)\s*\n(\s*)void idiom_treiberStack_pushesAFreshNodePerValue)/invocations = 1000, timeoutMs = 900_000$1/' "$f"
+          perl -0pi -e 's/invocations = INVOCATIONS, timeoutMs = 20_000(, detectAll = true\)\s*\n(\s*)void idiom_treiberStack_pushesAFreshNodePerValue)/invocations = 2000, timeoutMs = 1_800_000$1/' "$f"
           grep -n -B1 "void idiom_treiberStack_pushesAFreshNodePerValue" "$f"
-          grep -q "invocations = 1000" "$f"
+          grep -q "invocations = 2000" "$f"
 
       - name: Install library
         run: mvn -B -q -DskipTests -Djacoco.skip=true clean install
@@ -66,9 +66,9 @@ jobs:
           mvn -B -f corpus-eval/pom.xml test -Dmaven.test.failure.ignore=true > corpus.log 2>&1
           echo "mvn exit $?"
           if grep -q "idiom_treiberStack_pushesAFreshNodePerValue, the correct idiom" corpus.log; then
-            echo "TREIBER_FIRED"
+            v=FIRED; echo "verdict: treiber $v"
             grep -n -A8 "idiom_treiberStack_pushesAFreshNodePerValue, the correct idiom" corpus.log | head -40
           else
-            echo "TREIBER_SILENT"
+            v=SILENT; echo "verdict: treiber $v"
           fi
           grep -E "Tests run:.*CorpusIdiomLaneTest|BUILD" corpus.log | tail -5
