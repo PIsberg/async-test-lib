@@ -10,6 +10,12 @@ Releases 1.13.2 and older are in [CHANGELOG-ARCHIVE.md](CHANGELOG-ARCHIVE.md).
 
 ### Added
 
+- **`CONCURRENT_CLOSE_RACE` hears a `Scanner` closed under its reader** (#2206). With `collections=true`
+  the agent brackets a `Scanner`'s `hasNext`, `next`, `hasNextLine`, `nextLine` and `int` and `long`
+  reads, and records `close()`, which has no effect once closed, as an idempotent close. A read that
+  starts after or during another thread's close is reported as `useAfterClose` or `useDuringClose`, on
+  `OBSERVED` evidence; a close made through a `Closeable` helper counts too. `Formatter`, streams and
+  channels are still not followed.
 - **A report says which agent options it was made with** (#2047). The options decide what can be reported,
   and a report in a CI log did not name them. The first reports printed in full are now followed by one
   line, once per JVM, with the `-javaagent` arguments to rerun with.

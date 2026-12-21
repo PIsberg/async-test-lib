@@ -12,6 +12,7 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
+import java.util.Scanner;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.jar.JarFile;
 import java.util.zip.Deflater;
@@ -280,6 +281,92 @@ class AgentCloseHooksTest {
                 assertNull(AgentCloseHooks.rafReadLine(file), "the end of the file");
             });
         }
+    }
+
+    /** One use of a shared {@code Scanner} (#2206), each a woven call. */
+    interface ScannerStep {
+        Object on(Scanner scanner) throws Exception;
+    }
+
+    private static final List<ScannerStep> SCANNER_OPERATIONS = List.of(
+            AgentCloseHooks::scannerHasNext,
+            AgentCloseHooks::scannerNext,
+            AgentCloseHooks::scannerHasNextLine,
+            AgentCloseHooks::scannerNextLine,
+            AgentCloseHooks::scannerHasNextInt,
+            AgentCloseHooks::scannerNextInt,
+            AgentCloseHooks::scannerHasNextLong,
+            AgentCloseHooks::scannerNextLong);
+
+    private static Scanner scanner() {
+        return new Scanner("1 2 3 4 5 6 7 8\n9 10 11 12\n");
+    }
+
+    @Test
+    void everyScannerOperationAfterAnotherThreadsCloseIsAUseAfterClose() throws Exception {
+        for (ScannerStep operation : SCANNER_OPERATIONS) {
+            AsyncTestContext own = new AsyncTestContext(AsyncTestConfig.builder()
+                    .detectAll(false).detectConcurrentCloseRace(true).build());
+            Scanner scanner = scanner();
+            inRun(own, () -> AgentCloseHooks.scannerClose(scanner));
+            inRun(own, () -> assertThrows(IllegalStateException.class, () -> operation.on(scanner),
+                    "the JDK refuses a closed scanner; the hook hands that on"));
+            assertEquals(List.of("useAfterClose"), issues(own), "operation " + SCANNER_OPERATIONS.indexOf(operation));
+        }
+    }
+
+    @Test
+    void scannerOperationsBeforeTheCloseAreSilentAndSoIsASecondClose() throws Exception {
+        Scanner scanner = scanner();
+        for (ScannerStep operation : SCANNER_OPERATIONS) {
+            inRun(() -> operation.on(scanner));
+        }
+        inRun(() -> AgentCloseHooks.scannerClose(scanner));
+        inRun(() -> AgentCloseHooks.scannerClose(scanner));
+        assertFalse(run.concurrentCloseRaceDetector.analyze().hasIssues(),
+                "a Scanner's close has no effect once it is closed, so a second one tears nothing down");
+    }
+
+    @Test
+    void theScannerHooksDoWhatTheCallDoes() throws Exception {
+        Scanner scanner = new Scanner("a 2 3 x\nrest\n");
+        inRun(() -> {
+            assertTrue(AgentCloseHooks.scannerHasNext(scanner));
+            assertFalse(AgentCloseHooks.scannerHasNextInt(scanner));
+            assertEquals("a", AgentCloseHooks.scannerNext(scanner));
+            assertTrue(AgentCloseHooks.scannerHasNextInt(scanner));
+            assertEquals(2, AgentCloseHooks.scannerNextInt(scanner));
+            assertTrue(AgentCloseHooks.scannerHasNextLong(scanner));
+            assertEquals(3L, AgentCloseHooks.scannerNextLong(scanner));
+            assertTrue(AgentCloseHooks.scannerHasNextLine(scanner));
+            assertEquals(" x", AgentCloseHooks.scannerNextLine(scanner));
+            assertEquals("rest", AgentCloseHooks.scannerNextLine(scanner));
+            assertFalse(AgentCloseHooks.scannerHasNext(scanner));
+            assertFalse(AgentCloseHooks.scannerHasNextLine(scanner));
+            assertThrows(java.util.NoSuchElementException.class, () -> AgentCloseHooks.scannerNext(scanner));
+            AgentCloseHooks.scannerClose(scanner);
+        });
+        assertFalse(run.concurrentCloseRaceDetector.analyze().hasIssues(), "one thread used and closed it");
+    }
+
+    @Test
+    void aScannerClosedThroughTheInterfaceIsHeardToo() throws Exception {
+        Scanner scanner = scanner();
+        inRun(() -> {
+            AgentLockHooks.lockOwnerClosing(scanner);
+            scanner.close();
+        });
+        inRun(() -> assertThrows(IllegalStateException.class, () -> AgentCloseHooks.scannerNextLine(scanner)));
+        assertEquals(List.of("useAfterClose"), issues());
+    }
+
+    @Test
+    void aScannerFindingIsGradedObserved() throws Exception {
+        Scanner scanner = scanner();
+        inRun(() -> AgentCloseHooks.scannerClose(scanner));
+        inRun(() -> assertThrows(IllegalStateException.class, () -> AgentCloseHooks.scannerNext(scanner)));
+        assertEquals(List.of(DetectorTrust.Evidence.OBSERVED), run.concurrentCloseRaceDetector.analyze()
+                .grades().stream().map(GradedFindings.Grade::evidence).toList());
     }
 
     @Test

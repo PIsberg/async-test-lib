@@ -246,9 +246,11 @@ thread ends it is reported too ([#2200](https://github.com/PIsberg/async-test-li
 `RandomAccessFile` one thread closes under another's `seek`, `length` or any
 read or write of its own (not one through `getChannel()`), whose
 `IOException` a store that logs it turns into a lost write
-([#2206](https://github.com/PIsberg/async-test-lib/issues/2206)). Any of the four closed through a
+([#2206](https://github.com/PIsberg/async-test-lib/issues/2206)). So is a `Scanner` one thread closes
+while another calls its `hasNext`, `next`, `hasNextLine`, `nextLine` or `int` and `long` reads, which
+then throw `IllegalStateException`. Any of the five closed through a
 `Closeable` or `AutoCloseable`, as a `closeQuietly(Closeable)` helper in `includes=` does, counts as
-closed. A subclass's close does not count, save that of a `ZipFile` subclass that inherits it; other streams, channels, `Scanner` and
+closed. A subclass's close does not count, save that of a `ZipFile` subclass that inherits it; other streams, channels and
 `Formatter` need their own records.
 
 With `fields=true` a commons-pool2 pool's woven `borrowObject` and `returnObject` and every woven

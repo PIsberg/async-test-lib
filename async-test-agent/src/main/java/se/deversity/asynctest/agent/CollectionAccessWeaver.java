@@ -1609,7 +1609,7 @@ final class CollectionAccessWeaver {
             Entry.call(Runtime.class, "gc", "runtimeGc"));
 
     /**
-     * The close-race table (#2180): a {@code ZipFile}'s and a {@code RandomAccessFile}'s (#2206)
+     * The close-race table (#2180): a {@code ZipFile}'s, a {@code RandomAccessFile}'s and a {@code Scanner}'s (#2206)
      * operations and {@code close()}, each made inside a bracket {@code ConcurrentCloseRaceDetector} judges.
      *
      * <p>Only a JDK closeable whose close is idempotent by contract belongs here. A woven call
@@ -1666,7 +1666,17 @@ final class CollectionAccessWeaver {
             Entry.call(java.io.RandomAccessFile.class, "writeDouble", "rafWriteDouble", double.class),
             Entry.call(java.io.RandomAccessFile.class, "writeBytes", "rafWriteBytes", String.class),
             Entry.call(java.io.RandomAccessFile.class, "writeChars", "rafWriteChars", String.class),
-            Entry.call(java.io.RandomAccessFile.class, "close", "rafClose"));
+            Entry.call(java.io.RandomAccessFile.class, "close", "rafClose"),
+            // A Scanner closed under a thread still reading it (#2206); final, so the class is the JDK's.
+            Entry.call(java.util.Scanner.class, "hasNext", "scannerHasNext"),
+            Entry.call(java.util.Scanner.class, "next", "scannerNext"),
+            Entry.call(java.util.Scanner.class, "hasNextLine", "scannerHasNextLine"),
+            Entry.call(java.util.Scanner.class, "nextLine", "scannerNextLine"),
+            Entry.call(java.util.Scanner.class, "hasNextInt", "scannerHasNextInt"),
+            Entry.call(java.util.Scanner.class, "nextInt", "scannerNextInt"),
+            Entry.call(java.util.Scanner.class, "hasNextLong", "scannerHasNextLong"),
+            Entry.call(java.util.Scanner.class, "nextLong", "scannerNextLong"),
+            Entry.call(java.util.Scanner.class, "close", "scannerClose"));
 
     /**
      * The blocking I/O table (#2185): file, socket, HTTP, DNS and JDBC calls, each handed to
