@@ -240,9 +240,11 @@ public final class ConcurrentCloseRaceDetector
 
     /**
      * Records that the calling thread began closing {@code resource}, a resource whose own close is
-     * idempotent and exclusive by contract, as a JDK {@code Closeable}'s is: every close call is
+     * idempotent by contract, as a JDK {@code Closeable}'s is: every close call is
      * recorded, gate or no gate, and the resource's closes are judged against its operations only,
-     * never against each other (#2180). Pair it with {@link #recordCloseEnd(Object)}.
+     * never against each other (#2180), so two closes that race inside a close the JDK does not make
+     * exclusive ({@code Scanner}, {@code Formatter}) are not reported. Pair it with
+     * {@link #recordCloseEnd(Object)}.
      *
      * @param resource the resource, by identity; {@code null} records nothing
      */

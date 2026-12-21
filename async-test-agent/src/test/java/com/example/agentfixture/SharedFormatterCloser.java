@@ -29,14 +29,13 @@ public final class SharedFormatterCloser {
         }
     }
 
-    /** The fix: both workers write under the lock, wait for each other, then both close under it, each way. */
+    /** The fix: both workers write under the lock, wait for each other, then both close it through {@code Closeable}. */
     public void writeThenCloseTogether() throws Exception {
         synchronized (this) {
             write(1);
         }
         step.await(10, TimeUnit.SECONDS);
         synchronized (this) {
-            formatter.close();
             close(formatter);
         }
     }

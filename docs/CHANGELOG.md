@@ -13,7 +13,8 @@ Releases 1.13.2 and older are in [CHANGELOG-ARCHIVE.md](CHANGELOG-ARCHIVE.md).
 - **`CONCURRENT_CLOSE_RACE` hears a `Formatter` closed under its writer** (#2206). With `collections=true`
   both `format` overloads, `flush`, `out`, `locale` and `toString` are bracketed and `close()` recorded as
   an idempotent close, as for a `Scanner` below. `format` keeps going to `SHARED_FORMATTER`'s hook, which
-  now brackets it too. Streams and channels are still not followed.
+  now brackets it too. Only a call typed `Formatter` is followed: `String.valueOf`, string concatenation and
+  a `Flushable`-typed `flush` are not. Streams and channels are still not followed.
 - **`CONCURRENT_CLOSE_RACE` hears a `Scanner` closed under its reader** (#2206). With `collections=true`
   the agent brackets a `Scanner`'s `hasNext`, `next`, `hasNextLine`, `nextLine` and `int` and `long`
   reads, and records `close()`, which has no effect once closed, as an idempotent close (two closes at

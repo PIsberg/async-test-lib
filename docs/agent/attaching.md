@@ -249,7 +249,8 @@ read or write of its own (not one through `getChannel()`), whose
 ([#2206](https://github.com/PIsberg/async-test-lib/issues/2206)). So is a `Scanner` one thread closes
 while another calls its `hasNext`, `next`, `hasNextLine`, `nextLine` or `int` and `long` reads, which
 then throw `IllegalStateException`. So is a `Formatter` closed while another thread calls its `format`,
-`flush`, `out`, `locale` or `toString`, which then throw `FormatterClosedException`. Any of the six closed through a
+`flush`, `out`, `locale` or `toString` through a variable typed `Formatter`, which then throw
+`FormatterClosedException` (`String.valueOf`, string concatenation and a `Flushable`-typed `flush` are not followed). Any of the six closed through a
 `Closeable` or `AutoCloseable`, as a `closeQuietly(Closeable)` helper in `includes=` does, counts as
 closed. A subclass's close does not count, save that of a `ZipFile` subclass that inherits it; other streams and channels need their own records.
 

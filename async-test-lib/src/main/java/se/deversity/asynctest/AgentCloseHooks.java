@@ -1025,8 +1025,8 @@ public final class AgentCloseHooks {
 
     // A Formatter closed under a thread still writing through it (#2206): every later call throws
     // FormatterClosedException. Formatter is final, and its close has no effect once it is closed,
-    // one close after another. format() arrives through AgentSharedInstanceHooks.format, whose
-    // SHARED_FORMATTER row takes the call, and is bracketed there with operationStarted.
+    // one close after another. format() does not land here: AgentSharedInstanceHooks.format, whose
+    // SHARED_FORMATTER row takes the call, brackets it with operationStarted.
 
     /**
      * {@code formatter.flush()}, bracketed.
