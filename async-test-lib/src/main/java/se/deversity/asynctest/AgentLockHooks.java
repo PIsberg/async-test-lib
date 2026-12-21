@@ -349,6 +349,36 @@ public final class AgentLockHooks {
      * @since 1.15.2
      */
     public static void lockOwnerClosing(Object owner) {
+        ownerClosing(owner);
+        AgentCloseHooks.closing(owner); // a close the call site types as Closeable (#2206)
+    }
+
+    /**
+     * The lock half of {@link #lockOwnerClosing}, for the {@code close()} of a user subclass of a type
+     * another table substitutes: {@code ExecutorService}, {@code ZipFile}, {@code RandomAccessFile},
+     * {@code Deflater} and {@code Inflater} (#2250). A call is substituted once, so the close weaver
+     * never sees that call, and a lock the subclass releases in its {@code close()} stayed held. Those
+     * hooks record the close for the close-race feed themselves, so only the lock half runs here, and
+     * only for a class outside the JDK, the receivers the close weaver would have handed over. Called
+     * before the close, as the weaver's call is.
+     *
+     * @param owner the receiver of the substituted {@code close()}, or {@code null}, which the close
+     *              itself then rejects
+     */
+    static void userOwnerClosing(@org.jspecify.annotations.Nullable Object owner) {
+        if (owner != null && !isJdkClass(owner.getClass().getName())) {
+            ownerClosing(owner);
+        }
+    }
+
+    /** {@return whether {@code name} is a JDK class's, the owners the close weaver leaves alone} */
+    private static boolean isJdkClass(String name) {
+        return name.startsWith("java.") || name.startsWith("javax.") || name.startsWith("jdk.")
+                || name.startsWith("sun.") || name.startsWith("com.sun.");
+    }
+
+    /** Ends the calling thread's holds of the locks {@code owner}'s close releases (#1986, #2097). */
+    private static void ownerClosing(Object owner) {
         HeldLocks.ownerClosed(owner);
         LockOrderValidator order = AsyncTestContext.currentLockOrderValidator();
         if (order != null) {
@@ -358,7 +388,6 @@ public final class AgentLockHooks {
         if (leak != null) {
             leak.recordOwnerClosed(owner);
         }
-        AgentCloseHooks.closing(owner); // a close the call site types as Closeable (#2206)
     }
 
     /**

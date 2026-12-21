@@ -1898,6 +1898,7 @@ public final class AgentSharedInstanceHooks {
      */
     public static void close(Deflater receiver) {
         ControlledSchedule.point();
+        AgentLockHooks.userOwnerClosing(receiver); // the close weaver never sees this call (#2250)
         recordDeflater(receiver);
         ConcurrentCloseRaceDetector closes = closeRaceClose(receiver);
         try {
@@ -2009,6 +2010,7 @@ public final class AgentSharedInstanceHooks {
      */
     public static void close(Inflater receiver) {
         ControlledSchedule.point();
+        AgentLockHooks.userOwnerClosing(receiver); // the close weaver never sees this call (#2250)
         recordDeflater(receiver);
         ConcurrentCloseRaceDetector closes = closeRaceClose(receiver);
         try {

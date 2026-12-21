@@ -212,6 +212,7 @@ public final class AgentCloseHooks {
      * @throws IOException as the call does
      */
     public static void zipClose(ZipFile zip) throws IOException {
+        AgentLockHooks.userOwnerClosing(zip); // the close weaver never sees this call (#2250)
         ConcurrentCloseRaceDetector detector = AsyncTestContext.currentConcurrentCloseRaceDetector();
         if (detector == null || !inheritsZipClose(zip.getClass())) {
             zip.close();
@@ -840,6 +841,7 @@ public final class AgentCloseHooks {
      * @throws IOException as the call does
      */
     public static void rafClose(RandomAccessFile file) throws IOException {
+        AgentLockHooks.userOwnerClosing(file); // the close weaver never sees this call (#2250)
         ConcurrentCloseRaceDetector detector = detectorFor(file);
         if (detector != null) {
             detector.recordIdempotentCloseStart(file);

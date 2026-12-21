@@ -67,7 +67,12 @@ Releases 1.13.2 and older are in [CHANGELOG-ARCHIVE.md](CHANGELOG-ARCHIVE.md).
   substituted once, by whichever table's wrapper sees it first, so a row another table also matches is
   dead and nothing fails: a `Scanner.hasNext()` went to the `Iterator` row and never reached the
   close-race hook. The test lists every such pair of rows and requires each to be decided, with its reason;
-  ten are today.
+  twelve are today. It also fails on a row an earlier row of its own table takes for every call, on
+  owners a JDK class implements both of (a `LinkedList.getFirst()` the `Deque` row takes before the
+  `List` one, decided: both hooks record the same read), and on a `close()` row a user subclass can
+  reach whose hook is not checked to credit the lock release below (#2250). Owners only a user type
+  could join, a `Supplier` that is also a `Future`, are not listed: some 180 pairs share a method
+  shape that way, nearly all absurd, and no JDK class makes one real.
 - **A report says which agent options it was made with** (#2047). The options decide what can be reported,
   and a report in a CI log did not name them. The first reports printed in full are now followed by one
   line, once per JVM, with the `-javaagent` arguments to rerun with.
@@ -234,6 +239,14 @@ Releases 1.13.2 and older are in [CHANGELOG-ARCHIVE.md](CHANGELOG-ARCHIVE.md).
   release script, the gates that exempt history and the 1.13.0 migration note know both files.
 
 ### Fixed
+
+- **A lock a user subclass of `ExecutorService`, `ZipFile`, `RandomAccessFile`, `Deflater` or
+  `Inflater` releases in its own `close()` is credited** (#2250). The lock-owner release of #1986
+  and #2097 ran only from `LockOwnerCloseWeaver`, and a `close()` on such a subclass is
+  substituted by that type's table row first, so the weaver never saw it: the hold stayed in
+  `LockLeakDetector`, `HeldLocks` and `LockOrderValidator`, a leak reported and every later access
+  on that thread read as guarded. Those rows' hooks now hand a receiver outside the JDK to
+  `AgentLockHooks.userOwnerClosing` before the close (`SubstitutedCloseReleasesOwnedLockTest`).
 
 - **A native method inherited without being redeclared is timed through the subclass** (#2198 review).
   `VIRTUAL_THREAD_NATIVE_CARRIER_HOLD`'s agent feed read only the methods the call's owner declares,

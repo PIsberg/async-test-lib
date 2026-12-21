@@ -9043,6 +9043,7 @@ public final class AgentConcurrencyUtilHooks {
      */
     public static void closeExecutor(ExecutorService receiver) {
         ControlledSchedule.point();
+        AgentLockHooks.userOwnerClosing(receiver); // the close weaver never sees this call (#2250)
         awaited(receiver);
         receiver.close();
         poolTerminated(receiver);
