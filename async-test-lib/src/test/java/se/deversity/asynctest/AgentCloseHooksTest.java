@@ -369,6 +369,83 @@ class AgentCloseHooksTest {
                 .grades().stream().map(GradedFindings.Grade::evidence).toList());
     }
 
+    /** One use of a shared {@code Formatter} (#2206), each a woven call. */
+    interface FormatterStep {
+        Object on(java.util.Formatter formatter) throws Exception;
+    }
+
+    private static final List<FormatterStep> FORMATTER_OPERATIONS = List.of(
+            f -> AgentSharedInstanceHooks.format(f, "%d", 1),
+            f -> AgentSharedInstanceHooks.format(f, java.util.Locale.ROOT, "%d", 2),
+            f -> {
+                AgentCloseHooks.formatterFlush(f);
+                return null;
+            },
+            AgentCloseHooks::formatterOut,
+            AgentCloseHooks::formatterLocale,
+            AgentCloseHooks::formatterToString);
+
+    @Test
+    void everyFormatterOperationAfterAnotherThreadsCloseIsAUseAfterClose() throws Exception {
+        for (FormatterStep operation : FORMATTER_OPERATIONS) {
+            AsyncTestContext own = new AsyncTestContext(AsyncTestConfig.builder()
+                    .detectAll(false).detectConcurrentCloseRace(true).build());
+            java.util.Formatter formatter = new java.util.Formatter();
+            inRun(own, () -> AgentCloseHooks.formatterClose(formatter));
+            inRun(own, () -> assertThrows(java.util.FormatterClosedException.class, () -> operation.on(formatter),
+                    "the JDK refuses a closed formatter; the hook hands that on"));
+            assertEquals(List.of("useAfterClose"), issues(own), "operation " + FORMATTER_OPERATIONS.indexOf(operation));
+        }
+    }
+
+    @Test
+    void formatterOperationsBeforeTheCloseAreSilentAndSoIsASecondClose() throws Exception {
+        java.util.Formatter formatter = new java.util.Formatter();
+        for (FormatterStep operation : FORMATTER_OPERATIONS) {
+            inRun(() -> operation.on(formatter));
+        }
+        inRun(() -> AgentCloseHooks.formatterClose(formatter));
+        inRun(() -> AgentCloseHooks.formatterClose(formatter));
+        assertFalse(run.concurrentCloseRaceDetector.analyze().hasIssues(),
+                "a Formatter's close has no effect once it is closed, so a second one tears nothing down");
+    }
+
+    @Test
+    void theFormatterHooksDoWhatTheCallDoes() throws Exception {
+        StringBuilder out = new StringBuilder();
+        java.util.Formatter formatter = new java.util.Formatter(out, java.util.Locale.ROOT);
+        inRun(() -> {
+            AgentSharedInstanceHooks.format(formatter, "%s-%d", "a", 1);
+            assertEquals("a-1", AgentCloseHooks.formatterToString(formatter));
+            assertTrue(out == AgentCloseHooks.formatterOut(formatter), "the destination itself");
+            assertEquals(java.util.Locale.ROOT, AgentCloseHooks.formatterLocale(formatter));
+            AgentCloseHooks.formatterFlush(formatter);
+            AgentCloseHooks.formatterClose(formatter);
+        });
+        assertFalse(run.concurrentCloseRaceDetector.analyze().hasIssues(), "one thread used and closed it");
+    }
+
+    @Test
+    void aFormatterClosedThroughTheInterfaceIsHeardToo() throws Exception {
+        java.util.Formatter formatter = new java.util.Formatter();
+        inRun(() -> {
+            AgentLockHooks.lockOwnerClosing(formatter);
+            formatter.close();
+        });
+        inRun(() -> assertThrows(java.util.FormatterClosedException.class,
+                () -> AgentSharedInstanceHooks.format(formatter, "%d", 3)));
+        assertEquals(List.of("useAfterClose"), issues());
+    }
+
+    @Test
+    void aFormatterFindingIsGradedObserved() throws Exception {
+        java.util.Formatter formatter = new java.util.Formatter();
+        inRun(() -> AgentCloseHooks.formatterClose(formatter));
+        inRun(() -> assertThrows(java.util.FormatterClosedException.class, () -> AgentCloseHooks.formatterFlush(formatter)));
+        assertEquals(List.of(DetectorTrust.Evidence.OBSERVED), run.concurrentCloseRaceDetector.analyze()
+                .grades().stream().map(GradedFindings.Grade::evidence).toList());
+    }
+
     @Test
     void aCloseTypedByTheInterfaceIsHeardThroughTheLockOwnerHook() throws Exception {
         try (RandomAccessFile file = file()) {

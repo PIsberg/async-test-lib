@@ -1467,7 +1467,13 @@ public final class AgentSharedInstanceHooks {
     public static Formatter format(Formatter receiver, String format, Object... args) {
         ControlledSchedule.point();
         recordFormatter(receiver);
-        return receiver.format(format, args);
+        // A format after another thread's close (#2206): this row takes the call, so it is bracketed here.
+        ConcurrentCloseRaceDetector closeRace = AgentCloseHooks.operationStarted(receiver, "format");
+        try {
+            return receiver.format(format, args);
+        } finally {
+            AgentCloseHooks.operationEnded(closeRace, receiver);
+        }
     }
 
     /**
@@ -1491,7 +1497,12 @@ public final class AgentSharedInstanceHooks {
                                    Object... args) {
         ControlledSchedule.point();
         recordFormatter(receiver);
-        return receiver.format(locale, format, args);
+        ConcurrentCloseRaceDetector closeRace = AgentCloseHooks.operationStarted(receiver, "format");
+        try {
+            return receiver.format(locale, format, args);
+        } finally {
+            AgentCloseHooks.operationEnded(closeRace, receiver);
+        }
     }
 
     /**

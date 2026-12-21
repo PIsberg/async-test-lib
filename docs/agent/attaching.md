@@ -248,10 +248,10 @@ read or write of its own (not one through `getChannel()`), whose
 `IOException` a store that logs it turns into a lost write
 ([#2206](https://github.com/PIsberg/async-test-lib/issues/2206)). So is a `Scanner` one thread closes
 while another calls its `hasNext`, `next`, `hasNextLine`, `nextLine` or `int` and `long` reads, which
-then throw `IllegalStateException`. Any of the five closed through a
+then throw `IllegalStateException`. So is a `Formatter` closed while another thread calls its `format`,
+`flush`, `out`, `locale` or `toString`, which then throw `FormatterClosedException`. Any of the six closed through a
 `Closeable` or `AutoCloseable`, as a `closeQuietly(Closeable)` helper in `includes=` does, counts as
-closed. A subclass's close does not count, save that of a `ZipFile` subclass that inherits it; other streams, channels and
-`Formatter` need their own records.
+closed. A subclass's close does not count, save that of a `ZipFile` subclass that inherits it; other streams and channels need their own records.
 
 With `fields=true` a commons-pool2 pool's woven `borrowObject` and `returnObject` and every woven
 access to a field of the object it lent are a lease and its uses, so a connection read after it was

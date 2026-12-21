@@ -1701,7 +1701,14 @@ final class CollectionAccessWeaver {
             Entry.call(java.util.Scanner.class, "nextInt", "scannerNextInt"),
             Entry.call(java.util.Scanner.class, "hasNextLong", "scannerHasNextLong"),
             Entry.call(java.util.Scanner.class, "nextLong", "scannerNextLong"),
-            Entry.call(java.util.Scanner.class, "close", "scannerClose"));
+            Entry.call(java.util.Scanner.class, "close", "scannerClose"),
+            // A Formatter closed under a thread still writing through it (#2206); final. Its format()
+            // is the shared-instance table's, whose hook brackets it.
+            Entry.call(Formatter.class, "flush", "formatterFlush"),
+            Entry.call(Formatter.class, "out", "formatterOut"),
+            Entry.call(Formatter.class, "locale", "formatterLocale"),
+            Entry.call(Formatter.class, "toString", "formatterToString"),
+            Entry.call(Formatter.class, "close", "formatterClose"));
 
     /**
      * The blocking I/O table (#2185): file, socket, HTTP, DNS and JDBC calls, each handed to
