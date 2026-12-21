@@ -235,7 +235,12 @@ With `collections=true` every call to a `native` method in `includes=`, and ever
 handle a `Linker.downcallHandle` there made, is timed on the virtual thread that makes it, so a
 virtual thread holding its carrier in a blocking JNI call or FFM downcall is reported
 (`VIRTUAL_THREAD_NATIVE_CARRIER_HOLD`, [#2195](https://github.com/PIsberg/async-test-lib/issues/2195)).
-The JDK's own native methods are left alone.
+The JDK's own native methods are left alone. Whether a call is native is read from the type the
+call names, so a call typed to a supertype whose method is not `native` is not timed even when it
+reaches a native override (sqlite-jdbc's `DB.step`, implemented natively in `NativeDB`). That is an
+accepted limit ([#2198](https://github.com/PIsberg/async-test-lib/issues/2198)): timing the override
+itself would mean renaming the native method, which breaks JNA's direct mapping of that class.
+Bracket such a call with `recordNativeEnter` and `recordNativeExit`.
 
 With `collections=true` every call in `includes=` to a `ZipFile`'s or `JarFile`'s operations and
 `close()` is bracketed, so a zip read after, or during, another thread's close is reported

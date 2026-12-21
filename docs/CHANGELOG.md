@@ -164,6 +164,14 @@ Releases 1.13.2 and older are in [CHANGELOG-ARCHIVE.md](CHANGELOG-ARCHIVE.md).
 
 ### Changed
 
+- **`VIRTUAL_THREAD_NATIVE_CARRIER_HOLD` documents its supertype miss as an accepted limit** (#2198). A call typed
+  to a supertype whose method is not `native`, such as sqlite-jdbc's `DB.step` reaching `NativeDB.step`, is not
+  timed. Timing the override would mean renaming the native method through a native-method prefix. JNA's
+  direct mapping binds a class's `native` methods by name, so the rename would turn such a class into an
+  `UnsatisfiedLinkError`, and the agent cannot see that coming when it weaves. `docs/agent/attaching.md`,
+  `docs/agent/weaving.md` and the catalog now say so, and name the workaround: `recordNativeEnter` and
+  `recordNativeExit` around such a call.
+
 - **The changelog is split in two** (#2135). `docs/CHANGELOG.md` was 14,080 lines under 55 headings. It now holds
   1.14.0 and newer, 5,633 lines, and `docs/CHANGELOG-ARCHIVE.md` holds 1.13.2 back to 0.5.0, unchanged. The
   release script, the gates that exempt history and the 1.13.0 migration note know both files.
