@@ -17,6 +17,7 @@ import static org.junit.platform.engine.discovery.DiscoverySelectors.selectClass
  * runner refuses the option there. A thread the body starts with a plain {@code new Thread} has no
  * owner without the agent, so whether it sees the run is whether the option is on.
  */
+@E2E
 class UnownedAttributionParallelRefusalTest {
 
     private static final String PROPERTY = "asynctest.attributeUnownedThreads";
