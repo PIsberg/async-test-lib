@@ -121,7 +121,9 @@ import org.jspecify.annotations.Nullable;
  * until the delay, at most {@link #MAX_DEFERRAL_NANOS}, has ended ({@link #agentScheduleDeferred}),
  * and so does a delayed schedule of a task of the drain's class made from inside one of its passes,
  * taken or not, but only up to {@link #DRAIN_PASS_DEFERRAL_LIMIT} past the last take or add from 0
- * (#2148): such a task may be a timeout rather than a re-arm.
+ * (#2148): such a task may be a timeout rather than a re-arm. A gate whose passes did so twice or more
+ * since that progress, the latest past that limit, is reported apart, as a drain that kept re-arming
+ * itself without taking, at {@code MEDIUM}: a back-off and a heartbeat beside an abandoned drain read alike.
  * The gates are static, since the drain usually runs on an executor no run started, and held
  * weakly, at most {@link #MAX_DRAIN_GATES} at once.
  *

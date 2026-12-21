@@ -412,7 +412,7 @@ the task: the drain returned with work counted and nothing scheduled it again be
 A delayed `schedule` that re-arms the drain (its task object, or a task of its class after the
 thread took from it, with no add to a gated counter, gated or delayed schedule between) defers that judgement until the delay, at most 10 minutes, and the 2 s have
 passed. A task of its class scheduled from inside a pass of the drain defers it too, taken or not,
-up to 2 s past the last take or add from 0 (#2148). On an executor outside the JDK, such as a Netty
+up to 2 s past the last take or add from 0 (#2148). A drain whose passes kept doing that, twice or more since that progress and the latest past the 2 s, is reported separately as "kept re-arming itself without taking", at `MEDIUM`: a back-off waiting on something other than its counter and a heartbeat beside an abandoned drain read the same. On an executor outside the JDK, such as a Netty
 event loop, a pass cannot be told from other code, so any such schedule counts as the drain's (#2156).
 On the HiveMQ MQTT client 1.4.2 failover probe (`FailoverTest`), three runs named
 `MqttOutgoingQosHandler` with 3 counted, 5 of 40 publishes completing; with the acknowledgement
