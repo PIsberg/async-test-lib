@@ -358,12 +358,26 @@ class AgentIoHooksForwardingTest {
         java.util.concurrent.FutureTask<Object> quiet = new java.util.concurrent.FutureTask<>(() -> { }, null);
         underLock(() -> AgentConcurrencyUtilHooks.futureTaskRun(quiet));
         assertTrue(quiet.isDone(), "the hook runs the task");
+        underLock(() -> AgentConcurrencyUtilHooks.futureTaskRun(new java.util.concurrent.FutureTask<>(
+                ForeignCallbacks.lockingRunnable(), null)));
+        underLock(() -> AgentIoHooks.callbackRun(new java.util.concurrent.FutureTask<>(
+                ForeignCallbacks.lockingRunnable(), null)));
+        underLock(() -> AgentConcurrencyUtilHooks.futureTaskRun(new OwnLockingTask()));
         assertFalse(AsyncTestContext.alienCallUnderLockDetector().analyze().hasIssues(),
-                "a task that takes no lock and does not block is not a finding");
-        underLock(() -> AgentConcurrencyUtilHooks.futureTaskRun(
-                new java.util.concurrent.FutureTask<>(ForeignCallbacks.lockingRunnable(), null)));
+                "a JDK FutureTask hides whose task it runs, so it is left out, however typed; and a task "
+                        + "class of the dispatcher's own package is the component's own code");
+        java.util.concurrent.FutureTask<Object> foreign = ForeignCallbacks.lockingTask();
+        underLock(() -> AgentConcurrencyUtilHooks.futureTaskRun(foreign));
+        assertTrue(foreign.isDone(), "the hook runs the task");
         assertTrue(AsyncTestContext.alienCallUnderLockDetector().analyze().hasIssues(),
-                "a task from another class took its own lock under ours");
+                "a task class of another package took its own lock under ours");
+    }
+
+    /** A task class of this package that takes a lock of its own. */
+    private static final class OwnLockingTask extends java.util.concurrent.FutureTask<Object> {
+        OwnLockingTask() {
+            super(ForeignCallbacks.lockingRunnable(), null);
+        }
     }
 
     @Test

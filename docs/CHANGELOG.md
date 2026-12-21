@@ -166,11 +166,17 @@ Releases 1.13.2 and older are in [CHANGELOG-ARCHIVE.md](CHANGELOG-ARCHIVE.md).
 
 ### Fixed
 
-- **A `FutureTask` run through a variable of its own type is a callback under a held lock too.**
-  `ALIEN_CALL_UNDER_LOCK` heard `task.run()` only when the call site typed the task `Runnable`: a call is
-  substituted once, and the concurrency table's `FutureTask.run` row took the `FutureTask`-typed call
-  from the `Runnable.run` row, so a foreign task that took its own lock under ours was silent. Found by
-  the new `CrossTableOverlapTest` (Added).
+- **Three calls the agent judged by their static type** (#2206 review, found by `CrossTableOverlapTest`).
+  A call is substituted once, by the first table that matches it, so:
+  - a poll typed `BlockingQueue` never withdrew an earlier `isEmpty()`, and a queue dropped after a
+    drainer took a job from it was reported as losing members; it now withdraws the check, as a poll
+    typed `Queue` does (#2115);
+  - an `offer` or `poll` typed `BlockingQueue` on a queue handed to a timed-out task was never a late
+    write for `DEADLINE_OUTLIVED_MUTATION`; now it is, as one typed `Queue` is (#2186);
+  - a `FutureTask` subclass run through its own type was never a callback for `ALIEN_CALL_UNDER_LOCK`;
+    now it is. A JDK `FutureTask` hides whose task it runs, so the rule that spares the component's own
+    code cannot apply to it, and it is left out however the call is typed: before, one typed
+    `Runnable` was always reported as foreign.
 - **A file read through `Files.newInputStream` or `newBufferedReader` counts where it is read** (#2247).
   `FILE_CHECK_THEN_ACT` took the open for the read, so code that opened the file, then took the lock that
   guards it, then read and wrote it inside, was reported as a `lostUpdate`. The stream or reader is now

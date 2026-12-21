@@ -888,6 +888,27 @@ class AgentMapCheckThenActHooksTest {
     }
 
     @Test
+    @DisplayName("a poll typed BlockingQueue that returned a job withdraws the check as Queue.poll does (#2206 review)")
+    @SuppressWarnings("unchecked")
+    void aBlockingQueuePollThatFoundAJobWithdrawsTheCheck() throws Exception {
+        AsyncTestContext context = newContext();
+        Map<Object, Object> jobs = new ConcurrentHashMap<>();
+        java.util.concurrent.BlockingQueue<Object> queue = new java.util.concurrent.LinkedBlockingQueue<>();
+        jobs.put("k", queue);
+        try (Role drainer = new Role("drainer", context); Role producer = new Role("producer", context)) {
+            drainer.run(() -> assertTrue(AgentCollectionHooks.queueIsEmpty(
+                    (java.util.Queue<Object>) AgentCollectionHooks.mapGet(jobs, "k"))));
+            producer.run(() -> offerAndReadBack(jobs, "job-1"));
+            drainer.run(() -> assertTrue("job-1".equals(AgentConcurrencyUtilHooks.poll(queue))));
+            producer.run(() -> offerAndReadBack(jobs, "job-2"));
+            drainer.run(() -> assertTrue(AgentCollectionHooks.mapRemove(jobs, "k", queue)));
+        }
+        NonAtomicConcurrentMapUpdateDetector.Report report = reportOf(context);
+        assertFalse(report.hasIssues(), "the drainer took a job after its check, so dropping the queue was "
+                + "a discard on purpose: " + report);
+    }
+
+    @Test
     @DisplayName("a woven peek that saw a job after the isEmpty() withdraws the check (#2115)")
     @SuppressWarnings("unchecked")
     void aPeekThatSawAJobWithdrawsTheCheck() throws Exception {

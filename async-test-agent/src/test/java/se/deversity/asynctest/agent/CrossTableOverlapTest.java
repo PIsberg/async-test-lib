@@ -56,14 +56,16 @@ class CrossTableOverlapTest {
                         + "(realIo), so nothing is lost (#994, PipedStreamWeavingTest)");
         DECIDED.put("CONCURRENCY_ENTRIES java.util.concurrent.BlockingQueue#offer(java.lang.Object) <-> ENTRIES java.util.Queue#offer(java.lang.Object)",
                 "the BlockingQueue hook is that type's version of Queue.offer: it hands the element "
-                        + "over and feeds BLOCKING_QUEUE (#454, #630); a blocking queue is thread-safe, so "
-                        + "the collection race recording of the Queue hook has nothing to find");
+                        + "over, feeds BLOCKING_QUEUE (#454, #630) and marks the late write and the add the "
+                        + "Queue hook marks (#2186, #2102); a blocking queue is thread-safe, so the "
+                        + "collection race recording of the Queue hook has nothing to find");
         DECIDED.put("CONCURRENCY_ENTRIES java.util.concurrent.BlockingQueue#poll() <-> ENTRIES java.util.Queue#poll()",
-                "as BlockingQueue.offer: the BlockingQueue hook takes the element over and judges "
-                        + "an unchecked poll (#1278)");
+                "as BlockingQueue.offer: the BlockingQueue hook takes the element over, judges an "
+                        + "unchecked poll (#1278), and marks the late write and the head it saw, which "
+                        + "withdraws a pending isEmpty, as Queue.poll's hook does (#2186, #2115)");
         DECIDED.put("CONCURRENCY_ENTRIES java.util.concurrent.FutureTask#run() <-> IO_ENTRIES java.lang.Runnable#run()",
                 "futureTaskRun takes a FutureTask-typed run() and makes it through callbackRun, so "
-                        + "the Runnable row's callback frame is opened there (#1307, #2184)");
+                        + "a FutureTask subclass is judged as the Runnable row judges it (#1307, #2184)");
         DECIDED.put("ENTRIES java.lang.Iterable#iterator() <-> SHARED_INSTANCE_ENTRIES java.util.ServiceLoader#iterator()",
                 "serviceLoaderIterator takes a ServiceLoader-typed call and records the walk, as "
                         + "iterableIterator does for one typed Iterable; a loader is no collection, so "

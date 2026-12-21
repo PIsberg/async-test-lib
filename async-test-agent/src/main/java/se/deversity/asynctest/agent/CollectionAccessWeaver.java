@@ -372,6 +372,7 @@ final class CollectionAccessWeaver {
     static Map<String, Set<String>> wovenCallSitesByTable() {
         Map<String, List<Entry>> tables = new LinkedHashMap<>();
         tables.put("ENTRIES", ENTRIES);
+        tables.put("LOCK_ENTRIES", LOCK_ENTRIES);
         tables.put("SHARED_INSTANCE_ENTRIES", SHARED_INSTANCE_ENTRIES);
         tables.put("CONCURRENCY_ENTRIES", CONCURRENCY_ENTRIES);
         tables.put("MONITOR_ENTRIES", MONITOR_ENTRIES);

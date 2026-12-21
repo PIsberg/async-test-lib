@@ -1002,7 +1002,10 @@ public final class AgentIoHooks {
      * @return the detector the frame was opened in, which the hook closes it in, or {@code null}
      */
     static @Nullable AlienCallUnderLockDetector openCallback(@Nullable Object target, String callback) {
-        if (target == null || !HeldLocks.anyHeld()) {
+        if (target == null || !HeldLocks.anyHeld()
+                || target.getClass() == java.util.concurrent.FutureTask.class) { // NOPMD CompareObjectsWithEquals - an exact class
+            // A JDK FutureTask hides whose task it runs, so the package rule below cannot tell the
+            // component's own task from a foreign one: left out rather than reported (#2206 review).
             return null;
         }
         AlienCallUnderLockDetector detector = AsyncTestContext.currentAlienCallUnderLockDetector();

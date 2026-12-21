@@ -136,6 +136,58 @@ class AgentDeadlineHooksTest {
         assertTrue(reported(), "the fallback answered the caller, and the attempt then wrote the ledger");
     }
 
+    /** A blocking queue the attempts are handed (#2206 review): its offer and poll are writes too. */
+    private final java.util.concurrent.BlockingQueue<Object> outbox = new java.util.concurrent.LinkedBlockingQueue<>();
+
+    /** {@code write}, made after the caller's timed get gave up on the attempt. */
+    private void lateAfterATimedGet(Runnable write) throws Exception {
+        CountDownLatch go = new CountDownLatch(1);
+        CompletableFuture<Object> attempt = AgentConcurrencyUtilHooks.supplyAsync(after(go, write));
+        assertTrue(started.await(10, TimeUnit.SECONDS), "the attempt never started");
+        assertThrows(TimeoutException.class,
+                () -> AgentConcurrencyUtilHooks.get(cast(attempt), 1, TimeUnit.MILLISECONDS));
+        go.countDown();
+        attempt.get(10, TimeUnit.SECONDS);
+    }
+
+    @Test
+    void aLateOfferToAHandedBlockingQueueIsReported() throws Exception {
+        lateAfterATimedGet(() -> AgentConcurrencyUtilHooks.offer(cast(outbox), "charge"));
+        assertTrue(reported(), "a call typed BlockingQueue is late as one typed Queue is");
+    }
+
+    @Test
+    void aLateTimedOfferToAHandedBlockingQueueIsReported() throws Exception {
+        lateAfterATimedGet(() -> {
+            try {
+                AgentConcurrencyUtilHooks.offer(cast(outbox), "charge", 1, TimeUnit.SECONDS);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+            }
+        });
+        assertTrue(reported(), "a timed offer is a write as the plain one is");
+    }
+
+    @Test
+    void aLatePollOfAHandedBlockingQueueIsReported() throws Exception {
+        outbox.add("charge");
+        lateAfterATimedGet(() -> AgentConcurrencyUtilHooks.poll(cast(outbox)));
+        assertTrue(reported(), "a poll takes from the queue it was handed, a write as Queue.poll is");
+    }
+
+    @Test
+    void aLateTimedPollOfAHandedBlockingQueueIsReported() throws Exception {
+        outbox.add("charge");
+        lateAfterATimedGet(() -> {
+            try {
+                AgentConcurrencyUtilHooks.poll(cast(outbox), 1, TimeUnit.SECONDS);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+            }
+        });
+        assertTrue(reported(), "a timed poll is a write as the plain one is");
+    }
+
     /** Waits until the attempt's write has landed in the ledger, or the task has had ample time. */
     private void awaitWritten() throws InterruptedException {
         for (int i = 0; i < 500 && ledger.isEmpty(); i++) {

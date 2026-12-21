@@ -364,7 +364,7 @@ public final class AgentCollectionHooks {
      * Tells the check-then-act detector that a {@code poll} or {@code peek} found {@code head} in a
      * queue (#2115): an earlier emptiness check of this thread's no longer decides a removal.
      */
-    private static void headSeen(Collection<Object> receiver, @Nullable Object head) {
+    static void headSeen(Collection<Object> receiver, @Nullable Object head) {
         if (head == null) return;
         NonAtomicConcurrentMapUpdateDetector detector =
                 AsyncTestContext.currentNonAtomicConcurrentMapUpdateDetector();
