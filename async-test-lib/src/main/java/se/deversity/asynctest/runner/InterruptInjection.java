@@ -5,8 +5,11 @@ import org.jspecify.annotations.Nullable;
 import java.io.InterruptedIOException;
 import java.nio.channels.ClosedByInterruptException;
 import java.util.SplittableRandom;
+import java.util.concurrent.ConcurrentLinkedQueue;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLongArray;
+import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.Function;
 import java.util.concurrent.locks.LockSupport;
 import java.util.function.Consumer;
 
@@ -32,6 +35,17 @@ import java.util.function.Consumer;
  * the flag cleared lost it, and fails the round naming where the worker waited. The flag is cleared
  * before the worker runs another round. A run in which no worker was interrupted fails, since it
  * checked nothing.
+ *
+ * <p>With the agent attached the interrupt can also reach a task the target worker handed to a pool
+ * (#2077), while the task waits in its own code. Odd rounds look for the waiting worker first and then
+ * for such a task; even rounds look for the task, and once a worker of the run has handed one to a
+ * pool, only for a task, since a worker waiting for its task's result is already waiting before the
+ * task reaches its own wait. A task is judged when it ends, by the same rule: one
+ * that returned normally with the flag cleared lost the interrupt, so whoever cancels it with
+ * {@code cancel(true)} or {@code shutdownNow()} gets a result as if nothing happened. That fails the
+ * round it ends in, or the run when it ends after the last round. Only tasks handed through a woven
+ * submit or execute are seen; a thread the body starts is not interrupted, since nothing it returns
+ * says whether it passed the interrupt on.
  */
 final class InterruptInjection {
 
@@ -48,14 +62,31 @@ final class InterruptInjection {
     private final AtomicInteger delivered = new AtomicInteger();
     /** Told the worker a round interrupts, right before the interrupt, and {@code null} as each round opens. */
     private final Consumer<@Nullable Thread> interrupting;
+    /** Given what follows the round's handed tasks as it opens, and {@code null} as it closes (#2077). */
+    private final Consumer<@Nullable Function<Thread, @Nullable Consumer<@Nullable Throwable>>> tasks;
+    /**
+     * Whether a worker of this run has handed a task to a pool: from then on a task-first round
+     * interrupts only a task, since its worker waits for the task before the task reaches its wait.
+     */
+    private volatile boolean handsTasks;
+    /** The first interrupt a task lost, until the runner takes it. */
+    private final AtomicReference<@Nullable AssertionError> taskLoss = new AtomicReference<>();
 
     /**
      * @param workers      the run's worker count
      * @param interrupting told which worker is interrupted, for {@code AsyncTestContext.interruptInjected()} (#2078)
+     * @param tasks        given what follows the tasks a round's workers hand to a pool (#2077)
      */
-    InterruptInjection(int workers, Consumer<@Nullable Thread> interrupting) {
+    InterruptInjection(int workers, Consumer<@Nullable Thread> interrupting,
+                       Consumer<@Nullable Function<Thread, @Nullable Consumer<@Nullable Throwable>>> tasks) {
         this.bodyNanos = new AtomicLongArray(workers);
         this.interrupting = interrupting;
+        this.tasks = tasks;
+    }
+
+    /** {@return the first interrupt a handed task lost since the last call, or {@code null}} (#2077) */
+    @Nullable AssertionError takeTaskLoss() {
+        return taskLoss.getAndSet(null);
     }
 
     /** {@return how many interrupts the run delivered} */
@@ -66,8 +97,9 @@ final class InterruptInjection {
     /** {@return the error for a run that delivered none} */
     AssertionError noneDelivered(int rounds) {
         return new AssertionError("injectInterrupts = true delivered no interrupt in " + rounds + " rounds: no worker"
-                + " waited inside its body (a sleep, wait, park, blocking queue or lock) after the drawn delay, so"
-                + " nothing checked that the body passes an interrupt on (#2041)");
+                + " waited inside its body (a sleep, wait, park, blocking queue or lock) after the drawn delay, and no"
+                + " task it handed to a pool waited in its own code, so nothing checked that an interrupt is passed"
+                + " on (#2041)");
     }
 
     /** {@return the injection for one round} Close it in a {@code finally}. */
@@ -76,7 +108,9 @@ final class InterruptInjection {
         SplittableRandom random = new SplittableRandom(seed);
         int target = random.nextInt(bodyNanos.length());
         long last = bodyNanos.get(target);
-        return new RoundInjection(target, last > 0 ? random.nextLong(last) : 0L, round);
+        RoundInjection injection = new RoundInjection(target, last > 0 ? random.nextLong(last) : 0L, round);
+        tasks.accept(injection::taskStarting);
+        return injection;
     }
 
     /** One round's injection: one target worker, one interrupt at most. */
@@ -92,11 +126,18 @@ final class InterruptInjection {
         private volatile String site = "an unknown call";
         /** Set by the injector right after the interrupt, for the round's narrative. */
         private volatile boolean landed;
+        /** Tasks the round's workers handed to a pool, running now (#2077). */
+        private final ConcurrentLinkedQueue<RunningTask> running = new ConcurrentLinkedQueue<>();
+        /** Whether this round looks for a waiting task before the waiting worker: even rounds do. */
+        private final boolean taskFirst;
+        /** The task the interrupt went to, or {@code null} when it went to the worker or nowhere. */
+        private volatile @Nullable RunningTask interruptedTask;
 
         RoundInjection(int target, long delayNanos, int round) {
             this.target = target;
             this.delayNanos = delayNanos;
             this.round = round;
+            this.taskFirst = round % 2 == 0;
             this.injector = new Thread(this::inject, "asynctest-interrupt-injector");
             injector.setDaemon(true);
             injector.start(); // here, before the barrier, so the target pays two volatile writes and not a thread start
@@ -127,22 +168,107 @@ final class InterruptInjection {
             }
             long due = this.due;
             while (state.get() == ARMED) {
-                if (System.nanoTime() - due >= 0) {
-                    Thread.State s = worker.getState();
-                    if (s == Thread.State.WAITING || s == Thread.State.TIMED_WAITING) {
-                        String where = bodyWait(worker.getStackTrace());
-                        if (where != null && state.compareAndSet(ARMED, FIRING)) {
-                            site = where;
-                            landed = true; // before the interrupt, so a narrative read after it never misses one
-                            interrupting.accept(worker); // likewise, so a body that saw the interrupt is told
-                            worker.interrupt();
-                            delivered.incrementAndGet();
-                            state.set(DELIVERED);
-                            return;
-                        }
-                    }
+                if (System.nanoTime() - due >= 0 && fired(worker)) {
+                    return;
                 }
                 LockSupport.parkNanos(POLL_NANOS);
+            }
+        }
+
+        /** {@return whether it interrupted {@code worker} or a task it handed to a pool} */
+        private boolean fired(Thread worker) {
+            if (!taskFirst) {
+                return atWorker(worker) || atTask(worker);
+            }
+            return handsTasks ? atTask(worker) : atTask(worker) || atWorker(worker);
+        }
+
+        /** {@return whether it interrupted {@code worker}, found waiting in its body} */
+        private boolean atWorker(Thread worker) {
+            String where = waitingAt(worker);
+            return where != null && fire(worker, where, null);
+        }
+
+        /** {@return whether it interrupted a task {@code worker} handed to a pool, found waiting in its own code} */
+        private boolean atTask(Thread worker) {
+            for (RunningTask task : running) {
+                if (task.submitter == worker) { // NOPMD CompareObjectsWithEquals - this very thread
+                    String where = waitingAt(task.runner);
+                    if (where != null) {
+                        return fire(task.runner, where + " in a task worker " + target + " handed to a pool", task);
+                    }
+                }
+            }
+            return false;
+        }
+
+        /** {@return where {@code thread} waits in code of the test's, or {@code null}} */
+        private @Nullable String waitingAt(Thread thread) {
+            Thread.State s = thread.getState();
+            return s == Thread.State.WAITING || s == Thread.State.TIMED_WAITING ? bodyWait(thread.getStackTrace()) : null;
+        }
+
+        private boolean fire(Thread thread, String where, @Nullable RunningTask task) {
+            if (!state.compareAndSet(ARMED, FIRING)) {
+                return false;
+            }
+            site = where;
+            interruptedTask = task; // before the interrupt, so the task's end finds it
+            landed = true; // before the interrupt, so a narrative read after it never misses one
+            interrupting.accept(thread); // likewise, so a body that saw the interrupt is told
+            thread.interrupt();
+            delivered.incrementAndGet();
+            state.set(DELIVERED);
+            return true;
+        }
+
+        /**
+         * {@return what to tell when the task ends, or {@code null}} Called on the thread about to
+         * run a task {@code submitter} handed to a pool; follows it only while this round may still
+         * interrupt.
+         */
+        @Nullable Consumer<@Nullable Throwable> taskStarting(Thread submitter) {
+            if (state.get() != ARMED) {
+                return null;
+            }
+            RunningTask task = new RunningTask(submitter, Thread.currentThread());
+            running.add(task);
+            handsTasks = true;
+            return task;
+        }
+
+        /** A task a worker handed to a pool, while it runs; told what it threw when it ends. */
+        private final class RunningTask implements Consumer<@Nullable Throwable> {
+            final Thread submitter;
+            final Thread runner;
+
+            RunningTask(Thread submitter, Thread runner) {
+                this.submitter = submitter;
+                this.runner = runner;
+            }
+
+            @Override
+            public void accept(@Nullable Throwable thrown) {
+                running.remove(this);
+                if (interruptedTask != this) { // NOPMD CompareObjectsWithEquals - this very task
+                    return;
+                }
+                while (state.get() == FIRING) {
+                    Thread.onSpinWait();
+                }
+                // Not cleared: a pool clears its thread's flag between tasks, and a flag kept is
+                // what the canceller reads.
+                // Thrown, the future fails and its reader learns: an exception passes the interrupt
+                // on, and an error is the task's own failure, which the pool already reports.
+                if (thrown != null || runner.isInterrupted()) {
+                    return;
+                }
+                taskLoss.compareAndSet(null, new AssertionError("An interrupt delivered while it waited in " + site
+                        + " was lost in round " + round + ": the task returned normally with the interrupt flag"
+                        + " cleared, so whoever cancels it with cancel(true) or shutdownNow() gets a result as if"
+                        + " nothing happened. An interrupted task must say so: let InterruptedException out (a"
+                        + " Callable can), or restore the flag with Thread.currentThread().interrupt()"
+                        + " (injectInterrupts = true, #2077)"));
             }
         }
 
@@ -169,7 +295,7 @@ final class InterruptInjection {
                 while ((s = state.get()) == FIRING) {
                     Thread.onSpinWait();
                 }
-                interrupted = s == DELIVERED;
+                interrupted = s == DELIVERED && interruptedTask == null; // a task's is judged when it ends
                 state.set(DONE);
             }
             joinInjector();
@@ -211,6 +337,7 @@ final class InterruptInjection {
         void close() {
             state.compareAndSet(ARMED, DONE);
             joinInjector();
+            tasks.accept(null);
         }
 
         private void joinInjector() {

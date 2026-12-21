@@ -129,6 +129,9 @@ final class AgentHandOffHooks {
         private final long token;
         private final @Nullable AsyncTestContext submittedIn;
 
+        /** The thread that handed this task over, when it did so in a run; for injectInterrupts (#2077). */
+        private final @Nullable Thread submittedBy;
+
         /** The executor a woven submit gave this task to, or {@code null}. */
         @Nullable Object executor;
 
@@ -175,6 +178,7 @@ final class AgentHandOffHooks {
             this.submitted = HappensBefore.handOff();
             this.token = TOKENS.incrementAndGet();
             this.submittedIn = AsyncTestContext.agentContext();
+            this.submittedBy = submittedIn == null ? null : Thread.currentThread();
             this.adoption = ControlledSchedule.submitting();
             this.perturbed = Perturbation.submitting();
             TelemetryRegistry.taskSubmitted(token);
@@ -304,13 +308,19 @@ final class AgentHandOffHooks {
                 sameGate = drainGate.equals(outerGate) ? drainGate : null; // a gate's token equals by identity
                 window = MissedSignalDetector.agentPassStarting(nestedPass);
             }
+            Consumer<@Nullable Throwable> interrupts = AsyncTestContext.taskStarting(submittedIn, submittedBy);
+            Throwable failed = null;
             try {
                 ((Runnable) task).run();
             } catch (Throwable thrown) { // NOPMD AvoidCatchingThrowable - marked and rethrown as is
+                failed = thrown;
                 // If it kills this pool thread, the death is the submitting run's (#1253).
                 BodyThreadFailures.handedTaskThrew(submittedIn, thrown);
                 throw thrown;
             } finally {
+                if (interrupts != null) {
+                    interrupts.accept(failed); // first, while the flag is as the task left it (#2077)
+                }
                 AgentConcurrencyUtilHooks.RUNNING_HANDED.set(outerRunning);
                 if (drainGate != null) {
                     // a drain pass's take window ends with it, unless an outer pass of this gate goes on (#2148)
@@ -341,9 +351,17 @@ final class AgentHandOffHooks {
             boolean entered = enterPool();
             HandedTask outerRunning = AgentConcurrencyUtilHooks.RUNNING_HANDED.get();
             AgentConcurrencyUtilHooks.RUNNING_HANDED.set(this);
+            Consumer<@Nullable Throwable> interrupts = AsyncTestContext.taskStarting(submittedIn, submittedBy);
+            Throwable failed = null;
             try {
                 return ((Callable<?>) task).call();
+            } catch (Throwable thrown) { // NOPMD AvoidCatchingThrowable - noted for the interrupt judgement and rethrown
+                failed = thrown;
+                throw thrown;
             } finally {
+                if (interrupts != null) {
+                    interrupts.accept(failed); // first, while the flag is as the task left it (#2077)
+                }
                 AgentConcurrencyUtilHooks.RUNNING_HANDED.set(outerRunning);
                 leavePool(entered, outer);
                 HappensBefore.release(pool);
@@ -370,9 +388,17 @@ final class AgentHandOffHooks {
             boolean entered = enterPool();
             HandedTask outerRunning = AgentConcurrencyUtilHooks.RUNNING_HANDED.get();
             AgentConcurrencyUtilHooks.RUNNING_HANDED.set(this);
+            Consumer<@Nullable Throwable> interrupts = AsyncTestContext.taskStarting(submittedIn, submittedBy);
+            Throwable failed = null;
             try {
                 return ((Supplier<?>) task).get();
+            } catch (Throwable thrown) { // NOPMD AvoidCatchingThrowable - noted for the interrupt judgement and rethrown
+                failed = thrown;
+                throw thrown;
             } finally {
+                if (interrupts != null) {
+                    interrupts.accept(failed); // first, while the flag is as the task left it (#2077)
+                }
                 AgentConcurrencyUtilHooks.RUNNING_HANDED.set(outerRunning);
                 leavePool(entered, outer);
                 HappensBefore.release(pool);

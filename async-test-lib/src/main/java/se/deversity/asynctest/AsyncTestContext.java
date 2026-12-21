@@ -1469,6 +1469,47 @@ public final class AsyncTestContext {
     }
 
     /**
+     * The round's interrupt injection for a task a worker hands to a pool (#2077), or {@code null}:
+     * given the submitting thread, on the thread about to run the task, it returns what to tell when
+     * the task ends, or {@code null} when it does not follow the task.
+     */
+    private volatile java.util.function.@Nullable Function<Thread, java.util.function.@Nullable Consumer<@Nullable Throwable>>
+            taskInterrupts;
+
+    /**
+     * Called by {@code ConcurrencyRunner}'s interrupt injection as each round opens, with what
+     * follows the tasks the round's workers hand to a pool, and with {@code null} as it closes (#2077).
+     *
+     * <p>Runner-only: public because the runner is in another package, not part of the test-author
+     * API; called from a test body it throws {@link IllegalStateException} (#947).
+     *
+     * @param tasks given a task's submitting thread, on the thread about to run it, what to tell when
+     *              it ends (what it threw, or {@code null}), or {@code null} to leave it alone
+     * @since 1.17.0
+     */
+    @API(status = Status.INTERNAL, since = "1.17.0")
+    public void interruptingTasks(
+            java.util.function.@Nullable Function<Thread, java.util.function.@Nullable Consumer<@Nullable Throwable>> tasks) {
+        requireRunnerThread("interruptingTasks");
+        this.taskInterrupts = tasks;
+    }
+
+    /**
+     * {@return what to tell when a handed task ends, or {@code null}} Called on the thread about to
+     * run a task {@code submitter} handed to a pool in {@code submittedIn}'s run (#2077). One volatile
+     * read unless the run injects interrupts.
+     */
+    static java.util.function.@Nullable Consumer<@Nullable Throwable> taskStarting(
+            @Nullable AsyncTestContext submittedIn, @Nullable Thread submitter) {
+        if (submittedIn == null || submitter == null) {
+            return null;
+        }
+        java.util.function.Function<Thread, java.util.function.@Nullable Consumer<@Nullable Throwable>> tasks =
+                submittedIn.taskInterrupts;
+        return tasks == null ? null : tasks.apply(submitter);
+    }
+
+    /**
      * Called by {@code ConcurrencyRunner} at the start of each invocation round, after the
      * previous round's workers have all finished, so the detectors that count per round can close
      * the round in progress. Touches only this context's own detector instances, never the

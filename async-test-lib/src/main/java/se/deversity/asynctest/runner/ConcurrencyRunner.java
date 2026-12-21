@@ -417,7 +417,7 @@ public class ConcurrencyRunner {
             config.perturb ? Perturbation.newWindows(actualThreads) : null;
         // Which worker each round interrupts, and when, learns from the last round's bodies (#2041).
         @Nullable InterruptInjection injection = config.injectInterrupts
-            ? new InterruptInjection(actualThreads, phase2Context::interruptingWorker)
+            ? new InterruptInjection(actualThreads, phase2Context::interruptingWorker, phase2Context::interruptingTasks)
             : null;
         boolean unpointedLogged = false;
 
@@ -556,6 +556,11 @@ public class ConcurrencyRunner {
                     }
                     if (interrupts != null) {
                         interrupts.close();
+                        // A task a worker handed to a pool lost the round's interrupt, or an earlier one (#2077).
+                        AssertionError lostInTask = injection == null ? null : injection.takeTaskLoss();
+                        if (lostInTask != null && roundFailure == null) {
+                            roundFailure = lostInTask;
+                        }
                         if (log.isDebugEnabled()) {
                             log.debug("runner.interrupt test={} round={} target={} delivered={} site=\"{}\"",
                                 testMethod.getName(), i, interrupts.target(), interrupts.landed(),
@@ -604,6 +609,11 @@ public class ConcurrencyRunner {
             List<Throwable> late = new ArrayList<>(phase2Context.takeBodyThreadAssertions());
             if (!late.isEmpty()) {
                 throw buildMultiFailureError(late);
+            }
+            // A handed task that ended after the last round, as the joins above let it, lost its interrupt (#2077).
+            AssertionError lostLate = injection == null ? null : injection.takeTaskLoss();
+            if (lostLate != null) {
+                throw lostLate;
             }
             // A run that interrupted nobody checked nothing, and must not pass as if it had.
             if (injection != null && injection.delivered() == 0) {
