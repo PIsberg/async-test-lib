@@ -346,7 +346,9 @@ public final class AgentConcurrencyUtilHooks {
         futureTaskRunDirectly = true;
         RUNNING_DIRECTLY.add(receiver);
         try {
-            receiver.run();
+            // This row takes a FutureTask-typed run() from the Runnable.run row, a call being
+            // substituted once, so the task is a callback under a held lock here too (#2184).
+            AgentIoHooks.callbackRun(receiver);
         } finally {
             HappensBefore.release(receiver);
             RUNNING_DIRECTLY.remove(receiver);

@@ -348,6 +348,24 @@ class AgentIoHooksForwardingTest {
                 "a callback from another class took its own lock under ours");
     }
 
+    /**
+     * A {@code FutureTask} run through a variable of its own type reaches the concurrency table's
+     * hook, not the {@code Runnable.run} row, since a call is substituted once: it is a callback
+     * under the lock all the same (#2184, CrossTableOverlapTest).
+     */
+    @Test
+    void aFutureTaskRunUnderALockIsACallbackToo() throws Exception {
+        java.util.concurrent.FutureTask<Object> quiet = new java.util.concurrent.FutureTask<>(() -> { }, null);
+        underLock(() -> AgentConcurrencyUtilHooks.futureTaskRun(quiet));
+        assertTrue(quiet.isDone(), "the hook runs the task");
+        assertFalse(AsyncTestContext.alienCallUnderLockDetector().analyze().hasIssues(),
+                "a task that takes no lock and does not block is not a finding");
+        underLock(() -> AgentConcurrencyUtilHooks.futureTaskRun(
+                new java.util.concurrent.FutureTask<>(ForeignCallbacks.lockingRunnable(), null)));
+        assertTrue(AsyncTestContext.alienCallUnderLockDetector().analyze().hasIssues(),
+                "a task from another class took its own lock under ours");
+    }
+
     @Test
     void asynchronousFileHooksReadWriteAndLockAsTheJdkDoes() throws Exception {
         Path f = dir.resolve("af.bin");

@@ -29,6 +29,7 @@ import java.util.Collection;
 import java.util.Collections;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
@@ -357,8 +358,31 @@ final class CollectionAccessWeaver {
      */
     static Set<String> wovenCallSites() {
         Set<String> sites = new LinkedHashSet<>();
-        for (List<Entry> table : List.of(ENTRIES, SHARED_INSTANCE_ENTRIES, CONCURRENCY_ENTRIES,
-                MONITOR_ENTRIES, STATIC_ENTRIES, GC_ENTRIES, THREAD_ENTRIES, IO_ENTRIES, CLOSE_ENTRIES)) {
+        wovenCallSitesByTable().values().forEach(sites::addAll);
+        return sites;
+    }
+
+    /**
+     * {@return every substituted call site, in the form {@link #wovenCallSites} uses, by table name}
+     *
+     * <p>Exists for {@code CrossTableOverlapTest}: a call is substituted once, by whichever table's
+     * wrapper sees it first, so a row that another table also matches is dead without any build
+     * failing (a {@code Scanner.hasNext()} the {@code Iterator} row took, #2206).
+     */
+    static Map<String, Set<String>> wovenCallSitesByTable() {
+        Map<String, List<Entry>> tables = new LinkedHashMap<>();
+        tables.put("ENTRIES", ENTRIES);
+        tables.put("SHARED_INSTANCE_ENTRIES", SHARED_INSTANCE_ENTRIES);
+        tables.put("CONCURRENCY_ENTRIES", CONCURRENCY_ENTRIES);
+        tables.put("MONITOR_ENTRIES", MONITOR_ENTRIES);
+        tables.put("STATIC_ENTRIES", STATIC_ENTRIES);
+        tables.put("GC_ENTRIES", GC_ENTRIES);
+        tables.put("THREAD_ENTRIES", THREAD_ENTRIES);
+        tables.put("IO_ENTRIES", IO_ENTRIES);
+        tables.put("CLOSE_ENTRIES", CLOSE_ENTRIES);
+        Map<String, Set<String>> byTable = new LinkedHashMap<>();
+        tables.forEach((name, table) -> {
+            Set<String> sites = new LinkedHashSet<>();
             for (Entry entry : table) {
                 StringBuilder site = new StringBuilder(entry.declaredBy().getName())
                         .append('#').append(entry.method()).append('(');
@@ -370,8 +394,9 @@ final class CollectionAccessWeaver {
                 }
                 sites.add(site.append(')').toString());
             }
-        }
-        return sites;
+            byTable.put(name, sites);
+        });
+        return byTable;
     }
 
     private static final List<Entry> ENTRIES = List.of(

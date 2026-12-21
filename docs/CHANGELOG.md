@@ -17,6 +17,11 @@ Releases 1.13.2 and older are in [CHANGELOG-ARCHIVE.md](CHANGELOG-ARCHIVE.md).
   starts after or during another thread's close is reported as `useAfterClose` or `useDuringClose`, on
   `OBSERVED` evidence; a close made through a `Closeable` helper counts too. `Formatter`, streams and
   channels are still not followed.
+- **A gate for calls two weaving tables both match** (`CrossTableOverlapTest`, #2206 review). A call is
+  substituted once, by whichever table's wrapper sees it first, so a row another table also matches is
+  dead and nothing fails: a `Scanner.hasNext()` went to the `Iterator` row and never reached the
+  close-race hook. The test lists every such pair of rows and requires each to be decided, with its reason;
+  ten are today.
 - **A report says which agent options it was made with** (#2047). The options decide what can be reported,
   and a report in a CI log did not name them. The first reports printed in full are now followed by one
   line, once per JVM, with the `-javaagent` arguments to rerun with.
@@ -161,6 +166,11 @@ Releases 1.13.2 and older are in [CHANGELOG-ARCHIVE.md](CHANGELOG-ARCHIVE.md).
 
 ### Fixed
 
+- **A `FutureTask` run through a variable of its own type is a callback under a held lock too.**
+  `ALIEN_CALL_UNDER_LOCK` heard `task.run()` only when the call site typed the task `Runnable`: a call is
+  substituted once, and the concurrency table's `FutureTask.run` row took the `FutureTask`-typed call
+  from the `Runnable.run` row, so a foreign task that took its own lock under ours was silent. Found by
+  the new `CrossTableOverlapTest` (Added).
 - **A file read through `Files.newInputStream` or `newBufferedReader` counts where it is read** (#2247).
   `FILE_CHECK_THEN_ACT` took the open for the read, so code that opened the file, then took the lock that
   guards it, then read and wrote it inside, was reported as a `lostUpdate`. The stream or reader is now
