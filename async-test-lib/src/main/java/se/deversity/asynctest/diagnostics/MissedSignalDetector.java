@@ -122,7 +122,7 @@ import org.jspecify.annotations.Nullable;
  * and so does a delayed schedule of a task of the drain's class made from inside one of its passes,
  * taken or not, but only up to {@link #DRAIN_PASS_DEFERRAL_LIMIT} past the last take or add from 0
  * (#2148): such a task may be a timeout rather than a re-arm. A gate whose passes re-armed it twice or
- * more since that progress, each once the one before came due, the latest due past that limit and still
+ * more since that progress, each once the earliest one before it was half way due, the latest due past that limit and still
  * recent, is reported apart, as a drain that kept re-arming itself without taking, at {@code MEDIUM}: a
  * back-off and a heartbeat beside an abandoned drain read alike.
  * The gates are static, since the drain usually runs on an executor no run started, and held
@@ -899,6 +899,12 @@ public class MissedSignalDetector implements RoundScoped {
     static final int MAX_DRAIN_GATES = 64;
     /** The longest delay a re-arming drain is trusted to wait out (#2105), so no sum overflows. */
     static final long MAX_DEFERRAL_NANOS = java.util.concurrent.TimeUnit.MINUTES.toNanos(10);
+
+    /**
+     * The shortest delay a re-arm counts with (#2148 re-review): below it, half the delay cannot tell
+     * the next pass from a second schedule of the same pass, so such a schedule only defers.
+     */
+    static final long MIN_RE_ARM_NANOS = java.util.concurrent.TimeUnit.MILLISECONDS.toNanos(1);
     /**
      * How far past a gate's last take or add from 0 a re-arm from inside one of its passes defers
      * it (#2148), the stall threshold itself. Such a re-arm is matched by its class, and a timeout or
@@ -979,15 +985,18 @@ public class MissedSignalDetector implements RoundScoped {
         final AtomicInteger addsSinceTake = new AtomicInteger();
         /**
          * Re-arms of the drain from inside its passes since its last take or add from 0 (#2148): a
-         * delayed schedule of a task of its class, counted only once the one before it came due, so
-         * two timers one pass schedules are one. Two or more, and the drain is cycling.
+         * delayed schedule of a task of its class, at least {@link #MIN_RE_ARM_NANOS} out, counted
+         * only once the earliest re-arm since the last counted one is half way due, so the timers one
+         * pass schedules are one re-arm in whatever order it schedules them. Two or more, and the
+         * drain is cycling. Moved under {@link #reArmLock}; reset without it on progress.
          */
         final AtomicInteger reArmsSinceProgress = new AtomicInteger();
-        /** When the latest counted or uncounted re-arm was made, and its delay; for the next one's count. */
-        volatile long lastReArmCallNanos;
-        volatile long lastReArmDelayNanos;
-        /** When the latest re-arm is due: the drain still cycles while this is recent (#2148 review). */
-        volatile long lastReArmUntilNanos;
+        /** Guards the re-arm count's increment and the two marks below, so two passes on a pool count one cycle once. */
+        private final Object reArmLock = new Object();
+        /** From when the next re-arm counts: half way to the earliest re-arm since the last counted one. */
+        private long nextReArmCountNanos;
+        /** When the earliest re-arm since the last counted one is due: the drain still cycles while this is recent. */
+        private long lastReArmUntilNanos;
         volatile boolean evicted;
         /** Not a work-in-progress counter after all: see {@link #taken} and {@link #agentTaskScheduled}. */
         volatile boolean disqualified;
@@ -1058,7 +1067,7 @@ public class MissedSignalDetector implements RoundScoped {
 
         /** The drain's own task was scheduled to run {@code delayNanos} from now (#2105). */
         void deferred(long delayNanos) {
-            long until = System.nanoTime() + Math.min(delayNanos, MAX_DEFERRAL_NANOS);
+            long until = System.nanoTime() + Math.max(0, Math.min(delayNanos, MAX_DEFERRAL_NANOS));
             long was;
             do {
                 was = deferredUntilNanos;
@@ -1071,16 +1080,26 @@ public class MissedSignalDetector implements RoundScoped {
         /** A task of the drain's class was scheduled {@code delayNanos} from now inside one of its passes (#2148). */
         void passDeferred(long delayNanos, boolean fromAPass) {
             long now = System.nanoTime();
-            long delay = Math.min(delayNanos, MAX_DEFERRAL_NANOS);
+            long delay = Math.max(0, Math.min(delayNanos, MAX_DEFERRAL_NANOS));
             long until = now + delay;
-            if (fromAPass) {
-                // Counted once the previous re-arm is half way due: the drain came back and re-armed.
-                if (reArmsSinceProgress.get() == 0 || now - (lastReArmCallNanos + lastReArmDelayNanos / 2) >= 0) {
-                    reArmsSinceProgress.incrementAndGet();
+            if (fromAPass && delay >= MIN_RE_ARM_NANOS) {
+                long half = now + delay / 2;
+                synchronized (reArmLock) {
+                    // Counted once the earliest re-arm since the last counted one is half way due: the
+                    // drain came back and re-armed. A later timer of the same pass only moves the marks in.
+                    if (reArmsSinceProgress.get() == 0 || now - nextReArmCountNanos >= 0) {
+                        reArmsSinceProgress.incrementAndGet();
+                        nextReArmCountNanos = half;
+                        lastReArmUntilNanos = until;
+                    } else {
+                        if (half - nextReArmCountNanos < 0) {
+                            nextReArmCountNanos = half;
+                        }
+                        if (until - lastReArmUntilNanos < 0) {
+                            lastReArmUntilNanos = until;
+                        }
+                    }
                 }
-                lastReArmCallNanos = now;
-                lastReArmDelayNanos = delay;
-                lastReArmUntilNanos = until;
             }
             long was;
             do {
@@ -1111,7 +1130,6 @@ public class MissedSignalDetector implements RoundScoped {
         void opened() {
             addsSinceTake.incrementAndGet();
             reArmsSinceProgress.set(0);
-            lastReArmDelayNanos = 0;
             long now = System.nanoTime();
             openedNanos = now;
             activeNanos = now;
@@ -1135,7 +1153,6 @@ public class MissedSignalDetector implements RoundScoped {
             everTaken = true;
             addsSinceTake.set(0);
             reArmsSinceProgress.set(0);
-            lastReArmDelayNanos = 0;
         }
 
         /** Whether a stack is inside the task: its {@code run}, or any frame of a lambda's class. */
@@ -1151,14 +1168,18 @@ public class MissedSignalDetector implements RoundScoped {
         /**
          * {@return how many times the drain re-armed itself, when it kept doing so past the pass
          * deferral limit, else 0} (#2148): at least twice since its last progress, from inside its
-         * passes, each after the one before came due, the latest due past the point the limit cuts the
+         * passes, each once the earliest before it was half way due, the latest due past the point the limit cuts the
          * deferral at and no longer ago than the stall period or the limit, so a drain that gave up is
          * abandoned again. A drain backing off and a heartbeat of its class beside an abandoned drain
          * both read this way.
          */
         int keptReArming(long now, long stalledAfterNanos, long passLimitNanos) {
-            int reArms = reArmsSinceProgress.get();
-            long latest = lastReArmUntilNanos;
+            int reArms;
+            long latest;
+            synchronized (reArmLock) {
+                reArms = reArmsSinceProgress.get();
+                latest = lastReArmUntilNanos;
+            }
             long progress = Math.max(lastTakeNanos, openedNanos);
             boolean keeps = reArms >= 2 && latest - (progress + passLimitNanos) > 0
                     && now - latest < Math.max(stalledAfterNanos, passLimitNanos);

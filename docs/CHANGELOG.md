@@ -195,18 +195,23 @@ Releases 1.13.2 and older are in [CHANGELOG-ARCHIVE.md](CHANGELOG-ARCHIVE.md).
   `VIRTUAL_THREAD_NATIVE_CARRIER_HOLD`'s agent feed read only the methods the call's owner declares,
   while javac names the subclass as owner of `Sub.blocking()` or `sub.read()` when `Sub` inherits them,
   so such a call was never timed. The lookup now walks up the superclasses to the first that declares
-  the method, short of the JDK's; a private native counts only on its own class.
+  the method, short of the JDK's, as JVM resolution does: a private method of a superclass ends the walk
+  as not native. A superclass whose methods cannot be read (retransformation reads loaded classes by
+  reflection, which throws a `NoClassDefFoundError` for a signature naming a missing class) counts as
+  not native instead of leaving the whole class unwoven, and each method named is answered once per
+  woven class.
 
 - **`MISSED_SIGNAL` no longer calls a drain that keeps backing off a lost wake-up** (#2148). A correct drain
   that re-arms itself with a fresh lambda each pass and takes nothing for over 2 s, waiting for something
   other than its counter such as a channel becoming writable, was reported as a drain that stopped with
   work still counted, ranked `CRITICAL`. A gate whose passes scheduled a task of its class twice or more
-  since its last take or add from 0, each made once the one before came due, the latest due past the
+  since its last take or add from 0, each made once the earliest one before it was half way due (the timers one pass schedules are one, in any order, and a delay under 1 ms never counts), the latest due past the
   pass deferral limit and still recent at the analysis, is now reported in a list of its own ("kept
   re-arming itself without taking") at `MEDIUM`, with a fix for each reading. It is still reported,
   because a heartbeat of the drain's class beside an abandoned drain leaves the same calls. A single long
-  re-arm, two timers one pass schedules, a drain that backed off and then gave up, and schedules made
-  outside any pass are still an abandoned drain.
+  re-arm, two timers one pass schedules, a drain that backed off and then gave up (once its last
+  re-arm is 2 s past due, so a last timer of its class scheduled far out keeps it `MEDIUM` for up to 10
+  minutes), and schedules made outside any pass are still an abandoned drain.
 
 - **Three calls the agent judged by their static type** (#2206 review, found by `CrossTableOverlapTest`).
   A call is substituted once, by the first table that matches it, so:
