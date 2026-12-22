@@ -1236,7 +1236,7 @@ text { font-family: 'Outfit', 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe
   <text x="3776.0" y="243.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">acquire(Semaphore): void</text>
   <text x="3776.0" y="258.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">acquireUninterruptibly(Sem…</text>
   <text x="3776.0" y="273.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">acquireUninterruptibly(Sem…</text>
-  <text x="3776.0" y="288.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">…(+507 more)</text>
+  <text x="3776.0" y="288.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">…(+509 more)</text>
 </g>
 <g id="AgentConstructionHooks">
   <title>AgentConstructionHooks [CLASS]</title>
@@ -1312,7 +1312,7 @@ text { font-family: 'Outfit', 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe
   <text x="3376.0" y="783.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">sharedThreadLocalMonitor()…</text>
   <text x="3376.0" y="798.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">sharedBusyWaitDetector(): …</text>
   <text x="3376.0" y="813.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">sharedAtomicityValidator()…</text>
-  <text x="3376.0" y="828.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">…(+311 more)</text>
+  <text x="3376.0" y="828.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">…(+312 more)</text>
 </g>
 <g id="AgentDeadlineHooks">
   <title>AgentDeadlineHooks [CLASS]</title>
@@ -2166,17 +2166,17 @@ text { font-family: 'Outfit', 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe
   <text x="5490.0" y="1582.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">waitWord: String</text>
   <text x="5490.0" y="1597.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">signalWord: String</text>
   <text x="5490.0" y="1612.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">invocationEpoch: AtomicLong</text>
-  <text x="5490.0" y="1627.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">DRAIN_STALLED_AFTER: Durat…</text>
-  <text x="5490.0" y="1642.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">MAX_DRAIN_GATES: int</text>
-  <text x="5490.0" y="1657.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">…(+12 more)</text>
+  <text x="5490.0" y="1627.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">MAX_FLAG_OWNERS: int</text>
+  <text x="5490.0" y="1642.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">POLLED: int</text>
+  <text x="5490.0" y="1657.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">…(+19 more)</text>
   <line x1="5482.0" y1="1671.0" x2="5662.0" y2="1671.0" stroke="#374151" stroke-width="0.8" opacity="0.4"/>
   <text x="5490.0" y="1684.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">followDrains(): void</text>
-  <text x="5490.0" y="1699.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">markInvocationStart(): void</text>
-  <text x="5490.0" y="1714.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">recordWait(String): void</text>
-  <text x="5490.0" y="1729.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">recordWait(Object): void</text>
-  <text x="5490.0" y="1744.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">recordWait(Object, boolean…</text>
-  <text x="5490.0" y="1759.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">recordLoopStart(Object): v…</text>
-  <text x="5490.0" y="1774.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">…(+60 more)</text>
+  <text x="5490.0" y="1699.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">followFlags(): void</text>
+  <text x="5490.0" y="1714.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">anyFlagSet(): boolean</text>
+  <text x="5490.0" y="1729.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">agentFlagStored(Object, bo…</text>
+  <text x="5490.0" y="1744.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">setOutstanding(Flag, Threa…</text>
+  <text x="5490.0" y="1759.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">clearUnlessSeen(Flag, Thre…</text>
+  <text x="5490.0" y="1774.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">…(+71 more)</text>
 </g>
 <g id="LazyInitRaceDetector">
   <title>LazyInitRaceDetector [CLASS]</title>
@@ -2721,15 +2721,15 @@ text { font-family: 'Outfit', 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe
   <text x="5490.0" y="3865.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">MAX_WRITES_PER_WINDOW: int</text>
   <text x="5490.0" y="3880.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">WINDOW: ThreadLocal&lt;Public…</text>
   <text x="5490.0" y="3895.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">fieldsWoven: boolean</text>
-  <text x="5490.0" y="3910.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">…(+13 more)</text>
+  <text x="5490.0" y="3910.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">…(+14 more)</text>
   <line x1="5482.0" y1="3924.0" x2="5662.0" y2="3924.0" stroke="#374151" stroke-width="0.8" opacity="0.4"/>
   <text x="5490.0" y="3937.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">fieldsWoven(): void</text>
-  <text x="5490.0" y="3952.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">newState(Object, String): …</text>
-  <text x="5490.0" y="3967.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">recordGet(Object, String, …</text>
-  <text x="5490.0" y="3982.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">recordSet(Object, String, …</text>
-  <text x="5490.0" y="3997.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">recordCas(Object, String, …</text>
-  <text x="5490.0" y="4012.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">agentRead(Object): void</text>
-  <text x="5490.0" y="4027.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">…(+24 more)</text>
+  <text x="5490.0" y="3952.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">unreadableHolder(): String</text>
+  <text x="5490.0" y="3967.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">newState(Object, String): …</text>
+  <text x="5490.0" y="3982.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">recordGet(Object, String, …</text>
+  <text x="5490.0" y="3997.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">recordSet(Object, String, …</text>
+  <text x="5490.0" y="4012.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">recordCas(Object, String, …</text>
+  <text x="5490.0" y="4027.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">…(+25 more)</text>
 </g>
 <g id="SynchronizedCollectionIterationDetector">
   <title>SynchronizedCollectionIterationDetector [CLASS]</title>
@@ -5528,7 +5528,7 @@ text { font-family: 'Outfit', 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe
   <text x="2128.0" y="243.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">drewRunSeed(AsyncTestConfi…</text>
   <text x="2128.0" y="258.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">runSeedFor(AsyncTestConfig…</text>
   <text x="2128.0" y="273.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">failedRunSeedHint(AsyncTes…</text>
-  <text x="2128.0" y="288.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">…(+59 more)</text>
+  <text x="2128.0" y="288.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">…(+60 more)</text>
 </g>
 <g id="InterruptInjection">
   <title>InterruptInjection [CLASS]</title>
