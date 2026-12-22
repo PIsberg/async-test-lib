@@ -388,10 +388,6 @@ public class AtomicityValidator implements RoundScoped {
      * string each time (#2068).
      */
     private record GuardKey(String field, int identity) {
-        @Override
-        public int hashCode() {
-            return 31 * field.hashCode() + identity;
-        }
     }
 
     /** {@return the lock model of {@code fieldName} on the object with this identity hash, made when missing} */
@@ -435,13 +431,14 @@ public class AtomicityValidator implements RoundScoped {
     }
 
     /**
-     * Instance numbers by receiver identity, weakly held; see {@link #instanceOf}.
+     * Instance numbers by receiver identity, stored under a {@link IdentityKey.Weak} and looked up with a
+     * strong {@link IdentityKey}, which is why the key type is {@code Object}; see {@link #instanceOf}.
      *
      * <p>Everything else in this class is keyed by identity hash, where a collision merges two
      * objects and can only withhold an excuse. The grouping into per-instance histories is the one
      * place a merge invents a finding, so it is keyed by the object itself.
      */
-    private final Map<IdentityKey.Weak, Integer> instances = new ConcurrentHashMap<>();
+    private final Map<Object, Integer> instances = new ConcurrentHashMap<>();
 
     /** Where {@link #instances} keys arrive once their receiver is collected. */
     private final java.lang.ref.ReferenceQueue<Object> collectedInstances =

@@ -591,12 +591,40 @@ public final class HappensBefore {
     }
 
     /**
+     * A counter kept in {@code field} is about to move from {@code seen} to {@code next}: when that raises
+     * it, it is a gauge and no countdown for {@link #counted}. Called before the store, so a thread that
+     * then takes the raise back finds the mark; an attempt that loses leaves it, which can only add a
+     * finding.
+     *
+     * @param owner the object the field belongs to; {@code null} is ignored
+     * @param field the field's name, as its releases name it; {@code null} is ignored
+     * @param seen  the value the store expects
+     * @param next  the value it stores
+     * @since 1.17.0
+     */
+    @API(status = Status.INTERNAL)
+    public static void raising(@Nullable Object owner, @Nullable String field, long seen, long next) {
+        if (owner == null || field == null || next <= seen) {
+            return;
+        }
+        FieldClock clock = fieldClock(CLOCKS.get(), owner, field);
+        if (!clock.raised) {
+            clock.raised = true;
+        }
+    }
+
+    /**
      * A counter kept in {@code field} moved from {@code seen} to {@code next}, called after that store
      * and its {@link #releaseVolatile(Object, String, long)}. The step that brings a countdown to zero
      * acquires what every earlier step released (#1445): whoever takes the last of N comes after the
      * other N - 1 in every schedule, which is why the last one out may read what they all wrote. A
-     * counter that was ever raised is a gauge, and reaches zero by the luck of one schedule; ordering
-     * by that would hide a race the next schedule has, so it acquires nothing.
+     * counter that was ever raised ({@link #raising}) is a gauge, and reaches zero by the luck of one
+     * schedule; ordering by that would hide a race the next schedule has, so it acquires nothing.
+     *
+     * <p>A gauge that starts full, a permit count of N, looks like a countdown until its first permit
+     * comes back, and one raised through a plain {@code set} or a {@code VarHandle} swap looks like one
+     * for good. Taking its last permit then orders the taker after the earlier takers' writes from before
+     * their takes, in that schedule only.
      *
      * @param owner the object the field belongs to; {@code null} is ignored
      * @param field the field's name, as the release named it
@@ -606,16 +634,12 @@ public final class HappensBefore {
      */
     @API(status = Status.INTERNAL)
     public static void counted(@Nullable Object owner, String field, long seen, long next) {
-        if (owner == null || (next < seen && next != 0L)) {
+        if (owner == null || next != 0L || seen <= 0L) {
             return;
         }
         ThreadClock me = CLOCKS.get();
         FieldClock clock = fieldClock(me, owner, field);
-        if (next > seen) {
-            if (!clock.raised) {
-                clock.raised = true;
-            }
-        } else if (next < seen && !clock.raised) {
+        if (!clock.raised) {
             acquireStamp(me, clock.publishedBy(next, null, false));
         }
     }

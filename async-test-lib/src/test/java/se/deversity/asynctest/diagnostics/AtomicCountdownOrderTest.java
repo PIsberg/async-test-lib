@@ -1,5 +1,6 @@
 package se.deversity.asynctest.diagnostics;
 
+import java.util.List;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicIntegerFieldUpdater;
 import java.util.concurrent.atomic.AtomicLong;
@@ -16,6 +17,7 @@ import org.junit.jupiter.api.TestFactory;
 
 import se.deversity.asynctest.telemetry.TelemetryRegistry;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -37,6 +39,12 @@ class AtomicCountdownOrderTest {
         final AtomicLong total = new AtomicLong(3L);
         volatile int left = 3;
         volatile long leftLong = 3L;
+
+        static {
+            // As the agent does where newUpdater is called; without it the field has no name here.
+            TelemetryRegistry.atomicUpdaterBound(LEFT, Pending.class.getName() + ".left");
+            TelemetryRegistry.atomicUpdaterBound(LEFT_LONG, Pending.class.getName() + ".leftLong");
+        }
     }
 
     private static Stream<Named<Consumer<Pending>>> countdowns() {
@@ -56,6 +64,10 @@ class AtomicCountdownOrderTest {
                 }),
                 Named.of("AtomicIntegerFieldUpdater.decrementAndGet",
                         p -> TelemetryRegistry.decrementAndGetIntUpdater(Pending.LEFT, p)),
+                Named.of("AtomicIntegerFieldUpdater.compareAndSet", p ->
+                        assertTrue(TelemetryRegistry.compareAndSetIntUpdater(Pending.LEFT, p, p.left, p.left - 1))),
+                Named.of("AtomicLongFieldUpdater.compareAndSet", p -> assertTrue(
+                        TelemetryRegistry.compareAndSetLongUpdater(Pending.LEFT_LONG, p, p.leftLong, p.leftLong - 1L))),
                 Named.of("AtomicLongFieldUpdater.decrementAndGet",
                         p -> TelemetryRegistry.decrementAndGetLongUpdater(Pending.LEFT_LONG, p)));
     }
@@ -87,6 +99,51 @@ class AtomicCountdownOrderTest {
         Party second = after(() -> TelemetryRegistry.decrementAndGetAtomicInteger(active));
 
         assertFalse(knows(second, first), "the other order was just as likely");
+    }
+
+    /** Every way to raise a counter by one, with the plain decrement of the same counter. */
+    private static Stream<Named<List<Consumer<Pending>>>> raises() {
+        Consumer<Pending> count = p -> TelemetryRegistry.decrementAndGetAtomicInteger(p.count);
+        Consumer<Pending> total = p -> TelemetryRegistry.decrementAndGetAtomicLong(p.total);
+        Consumer<Pending> left = p -> TelemetryRegistry.decrementAndGetIntUpdater(Pending.LEFT, p);
+        Consumer<Pending> leftLong = p -> TelemetryRegistry.decrementAndGetLongUpdater(Pending.LEFT_LONG, p);
+        return Stream.of(
+                Named.of("AtomicInteger.incrementAndGet", List.of(
+                        p -> TelemetryRegistry.incrementAndGetAtomicInteger(p.count), count)),
+                Named.of("AtomicInteger.compareAndSet", List.of(
+                        p -> TelemetryRegistry.compareAndSetAtomicInteger(p.count, 3, 4), count)),
+                Named.of("AtomicInteger.compareAndExchange", List.of(
+                        p -> TelemetryRegistry.compareAndExchangeAtomicInteger(p.count, 3, 4), count)),
+                Named.of("AtomicInteger.weakCompareAndSetVolatile", List.of(p -> {
+                    while (!TelemetryRegistry.weakCompareAndSetVolatileAtomicInteger(p.count, 3, 4)) {
+                        Thread.onSpinWait(); // a weak swap may fail for no reason
+                    }
+                }, count)),
+                Named.of("AtomicLong.incrementAndGet", List.of(
+                        p -> TelemetryRegistry.incrementAndGetAtomicLong(p.total), total)),
+                Named.of("AtomicLong.compareAndExchange", List.of(
+                        p -> TelemetryRegistry.compareAndExchangeAtomicLong(p.total, 3L, 4L), total)),
+                Named.of("AtomicIntegerFieldUpdater.compareAndSet", List.of(
+                        p -> TelemetryRegistry.compareAndSetIntUpdater(Pending.LEFT, p, 3, 4), left)),
+                Named.of("AtomicLongFieldUpdater.compareAndSet", List.of(
+                        p -> TelemetryRegistry.compareAndSetLongUpdater(Pending.LEFT_LONG, p, 3L, 4L), leftLong)));
+    }
+
+    @TestFactory
+    @DisplayName("a counter raised once, through any form, is a gauge")
+    Stream<DynamicTest> aCounterRaisedOnceOrdersNobody() {
+        return DynamicTest.stream(raises(), forms -> {
+            Pending pending = new Pending();
+            after(() -> forms.get(0).accept(pending));
+            after(() -> forms.get(1).accept(pending));
+            after(() -> forms.get(1).accept(pending));
+            Party first = after(() -> forms.get(1).accept(pending));
+            Party last = after(() -> forms.get(1).accept(pending));
+
+            assertEquals(9L, pending.count.get() + pending.left + pending.total.get() + pending.leftLong,
+                    "one counter of the four went from 3 to 0");
+            assertFalse(knows(last, first), "it reached zero in this order by chance");
+        });
     }
 
     @Test

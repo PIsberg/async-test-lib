@@ -1002,7 +1002,7 @@ public class MissedSignalDetectorTest {
         SetterServer server = new SetterServer(detector);
         launchThen(server::stop, server::run);
 
-        assertTrue(detector.analyze().toString().contains("Server.running"), "the setter returned, its caller loops");
+        assertTrue(detector.analyze().toString().contains("SetterServer.running"), "the setter returned, its caller loops");
     }
 
     @Test
@@ -1067,11 +1067,13 @@ public class MissedSignalDetectorTest {
         SetterServer server = new SetterServer(detector);
         launchThen(server::onError, server::run);
 
-        assertTrue(detector.analyze().toString().contains("Server.running"), "setStopped() names the stop itself");
+        assertTrue(detector.analyze().toString().contains("SetterServer.running"), "setStopped() names the stop itself");
     }
 
     /** Sets and tests its running flag through its own accessors only. */
-    private static final class SetterServer {
+    static final class SetterServer {
+        private static final String FIELD = SetterServer.class.getName() + ".running";
+        volatile boolean running; // the detector follows only a boolean field the class declares
         private final MissedSignalDetector detector;
 
         SetterServer(MissedSignalDetector detector) {
@@ -1079,11 +1081,11 @@ public class MissedSignalDetectorTest {
         }
 
         void setRunning(boolean running) {
-            detector.agentFlagStored(this, running, RUNNING);
+            detector.agentFlagStored(this, running, FIELD);
         }
 
         void isRunning() {
-            detector.agentFlagLoaded(this, true, RUNNING);
+            detector.agentFlagLoaded(this, true, FIELD);
         }
 
         void stop() {
@@ -1095,7 +1097,7 @@ public class MissedSignalDetectorTest {
         }
 
         void setStopped() {
-            detector.agentFlagStored(this, false, RUNNING);
+            detector.agentFlagStored(this, false, FIELD);
         }
 
         void onError() {
@@ -1103,7 +1105,7 @@ public class MissedSignalDetectorTest {
         }
 
         void send() {
-            detector.agentFlagLoaded(this, true, RUNNING); // if (!running) throw ...
+            detector.agentFlagLoaded(this, true, FIELD); // if (!running) throw ...
         }
 
         static void use(SetterServer server) {

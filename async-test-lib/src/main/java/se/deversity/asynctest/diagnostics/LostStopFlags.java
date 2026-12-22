@@ -478,7 +478,7 @@ final class LostStopFlags {
             List<StackWalker.StackFrame> top = frames.dropWhile(frame -> isHookFrame(frame.getClassName()))
                     .limit(2).toList();
             return !top.isEmpty() && (isFrame(top.get(0), site)
-                    || top.size() == 2 && isAccessor(top.get(0).getMethodName()) && isFrame(top.get(1), site));
+                    || (top.size() == 2 && isAccessor(top.get(0).getMethodName()) && isFrame(top.get(1), site)));
         });
     }
 

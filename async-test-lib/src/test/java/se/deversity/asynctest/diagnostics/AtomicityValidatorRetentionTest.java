@@ -346,8 +346,8 @@ class AtomicityValidatorRetentionTest {
         long before = threads.getCurrentThreadAllocatedBytes();
         readTimes(validator, owner, 10_000);
         long perAccess = (threads.getCurrentThreadAllocatedBytes() - before) / 10_000;
-        // 200 interpreted and 64 compiled; it was 392 and 256 with a joined key and a weak one per lookup.
-        assertTrue(perAccess < 300, "bytes per access: " + perAccess);
+        // 200 interpreted and 64 compiled; 264 with the joined key alone, 392 before all of #2068.
+        assertTrue(perAccess < 240, "bytes per access: " + perAccess);
     }
 
     private static void readTimes(AtomicityValidator validator, Holder owner, int times) {
