@@ -369,6 +369,32 @@ public final class HeldLocks {
     }
 
     /**
+     * Declares that the calling thread entered {@code stream} through a JDK wrapper that holds its own
+     * lock around the call, such as a {@code PrintStream} (#1982). Nobody can name that lock, so the
+     * stream stands for it in this thread's lockset. It is no monitor the thread holds: only the lockset
+     * counts it, not {@link #anyHeld()}, {@link #holds(Object)} or the lock order.
+     *
+     * @param stream the stream entered
+     * @since 1.17.0
+     */
+    @API(status = Status.INTERNAL)
+    public static void wrappedStreamEntered(Object stream) {
+        FRAMES.get().enterStream(System.identityHashCode(stream));
+    }
+
+    /**
+     * Ends the innermost {@link #wrappedStreamEntered} for {@code stream}; one with no match is ignored.
+     *
+     * @param stream     the stream being left
+     * @param entirely whether to end all of them, which an exception may have left behind
+     * @since 1.17.0
+     */
+    @API(status = Status.INTERNAL)
+    public static void wrappedStreamLeft(Object stream, boolean entirely) {
+        FRAMES.get().leaveStream(System.identityHashCode(stream), entirely);
+    }
+
+    /**
      * {@return whether the calling thread currently holds {@code lock} by declaration}
      *
      * <p>Says nothing about monitors the thread holds without declaring them; use
@@ -884,7 +910,58 @@ public final class HeldLocks {
             useOwners = new Object[0];
             useValues = new Object[0];
             uses = 0;
+            streams = 0;
             fingerprintsValid = false;
+        }
+
+        /** The streams this thread is in through a wrapper (#1982): identity, when entered, how often. */
+        private int[] streamHashes = NONE;
+        private long[] streamAt = new long[0];
+        private int[] streamEntries = NONE;
+        private int streams;
+
+        void enterStream(int hash) {
+            int at = indexOfStream(hash);
+            if (at >= 0) {
+                streamEntries[at]++;
+                return;
+            }
+            if (streams == streamHashes.length) {
+                int size = Math.max(2, streams * 2);
+                streamHashes = Arrays.copyOf(streamHashes, size);
+                streamAt = Arrays.copyOf(streamAt, size);
+                streamEntries = Arrays.copyOf(streamEntries, size);
+            }
+            acquisitions++;
+            streamHashes[streams] = hash;
+            streamAt[streams] = acquisitions;
+            streamEntries[streams] = 1;
+            streams++;
+            fingerprintsValid = false;
+        }
+
+        void leaveStream(int hash, boolean entirely) {
+            int at = indexOfStream(hash);
+            if (at < 0) {
+                return;
+            }
+            streamEntries[at]--;
+            if (entirely || streamEntries[at] == 0) {
+                streams--;
+                streamHashes[at] = streamHashes[streams];
+                streamAt[at] = streamAt[streams];
+                streamEntries[at] = streamEntries[streams];
+                fingerprintsValid = false;
+            }
+        }
+
+        private int indexOfStream(int hash) {
+            for (int i = 0; i < streams; i++) {
+                if (streamHashes[i] == hash) {
+                    return i;
+                }
+            }
+            return -1;
         }
 
         /** {@return this frame, with any revocable lock its thread no longer holds dropped} */
@@ -1211,6 +1288,11 @@ public final class HeldLocks {
                 xor ^= hashes[i];
                 size++;
             }
+            for (int i = 0; i < streams; i++) {
+                sum += streamHashes[i];
+                xor ^= streamHashes[i];
+                size++;
+            }
             if (size == 0) {
                 return 0L;
             }
@@ -1269,7 +1351,8 @@ public final class HeldLocks {
                     return true;
                 }
             }
-            return false;
+            int stream = indexOfStream(hash);
+            return stream >= 0 && streamAt[stream] <= since;
         }
 
         /**
@@ -1307,6 +1390,11 @@ public final class HeldLocks {
                     size++;
                 }
             }
+            for (int i = 0; i < streams; i++) {
+                if (streamAt[i] <= since) {
+                    size++;
+                }
+            }
             if (size == 0) {
                 return NONE;
             }
@@ -1315,6 +1403,12 @@ public final class HeldLocks {
             for (int i = 0; i < depth; i++) {
                 if (!(forWrite && shared[i]) && acquiredAt[i] <= since) {
                     out[at] = hashes[i];
+                    at++;
+                }
+            }
+            for (int i = 0; i < streams; i++) {
+                if (streamAt[i] <= since) {
+                    out[at] = streamHashes[i];
                     at++;
                 }
             }

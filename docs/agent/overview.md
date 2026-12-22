@@ -82,6 +82,8 @@ spin path is never taken.
   No cheaper check is sound: a held monitor does not prove its method is still running when the
   same monitor is also held by an outer activation or an unwoven block, and nothing marks an
   exception unwinding past a method, so the verdict cannot be cached between events.
+- Each call of `write`, `append`, `flush` or `close` on a woven `OutputStream` or `Writer` walks the
+  stack to its caller, at most 64 times per stream, thread and round (#1982).
 - Each volatile field the model has seen keeps up to four releases while its owner lives:
   measured at 340 bytes per field with one writer and 444 to 492 bytes with four to eight
   (#813, #844). Fields are held weakly, so the state goes with the owner. A reference slot

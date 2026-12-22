@@ -29,6 +29,10 @@ Part of the [Agent Instrumentation Guide](../AGENT.md).
   `fields=true;collections=true` (async-findings reports 109, 129 and 144). A run that
   finds nothing with the default agent says so on stderr, once per JVM, and names the two options
   it ran without (#2045).
+  A cheaper check of the stream case for the default agent, two threads inside one stream's `write` with no
+  common lock, was measured and dropped (#1982): at the method's entry a lock taken inside `write` is not
+  held yet, and without the two options `java.util.concurrent` locks are not seen at all, so it would
+  report correct streams.
 - **Without `fields=true`, `arrays=true` or `collections=true`, the agent does not see `java.util.concurrent`
   locks.** The lock calls (`ReentrantLock.lock()` and the like) are woven with any of them; before
   1.17.0 only with `collections=true` (#1869). With none, a field written through a setter

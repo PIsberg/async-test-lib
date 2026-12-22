@@ -511,14 +511,15 @@ final class FieldAccessWeaver {
                                  MethodList<?> methods,
                                  int writerFlags,
                                  int readerFlags) {
-            // Only a synchronized instance method loads its monitor from local 0, so only a class
-            // with one needs reading for a store there before it is woven (#1416).
-            boolean scanLocalZero = methods.stream()
+            // Only a synchronized instance method, and a stream's (#1982), loads local 0, so only a
+            // class with one needs reading for a store there before it is woven (#1416).
+            boolean stream = WrappedStreamBracket.isStream(instrumentedType);
+            boolean scanLocalZero = stream || methods.stream()
                     .anyMatch(method -> method.isSynchronized() && !method.isStatic());
             boolean scanCaches = weaveFieldInstructions && fields.stream().anyMatch(field ->
                     SingleCheckCacheAnalysis.canBeCache(field.getModifiers(), field.getDescriptor()));
             if (!analyseStores && !scanLocalZero && !scanCaches) {
-                return weaving(instrumentedType, classVisitor, typePool, Map.of(), Set.of(), Map.of());
+                return weaving(instrumentedType, classVisitor, typePool, false, Map.of(), Set.of(), Map.of());
             }
             // Buffer the class as handed to us, analyse exactly those bytes, then replay them into
             // the weaving visitor with the reader flags the rest of the chain expects (#1191). A
@@ -530,9 +531,9 @@ final class FieldAccessWeaver {
                     super.visitEnd();
                     byte[] bytes = buffer.toByteArray();
                     new ClassReader(bytes).accept(
-                            weaving(instrumentedType, classVisitor, typePool,
+                            weaving(instrumentedType, classVisitor, typePool, stream,
                                     analyseStores ? storeVerdicts(bytes) : Map.of(),
-                                    scanLocalZero ? synchronizedMethodsOverwritingThis(bytes) : Set.of(),
+                                    scanLocalZero ? methodsOverwritingThis(bytes) : Set.of(),
                                     scanCaches ? singleCheckCaches(bytes) : Map.of()),
                             readerFlags);
                 }
@@ -564,17 +565,17 @@ final class FieldAccessWeaver {
         }
 
         /**
-         * {@return name plus descriptor of each synchronized instance method that stores into
+         * {@return name plus descriptor of each instance method that stores into
          * local 0, where {@code this} arrives}
          */
-        private static Set<String> synchronizedMethodsOverwritingThis(byte[] bytes) {
+        private static Set<String> methodsOverwritingThis(byte[] bytes) {
             Set<String> overwriting = new java.util.HashSet<>();
             new ClassReader(bytes).accept(new ClassVisitor(Opcodes.ASM9) {
                 @Override
                 public @Nullable MethodVisitor visitMethod(int access, String name, String descriptor,
                                                            @Nullable String signature,
                                                            String @Nullable [] exceptions) {
-                    if ((access & Opcodes.ACC_SYNCHRONIZED) == 0 || (access & Opcodes.ACC_STATIC) != 0) {
+                    if ((access & Opcodes.ACC_STATIC) != 0) {
                         return null;
                     }
                     return new MethodVisitor(Opcodes.ASM9) {
@@ -598,7 +599,8 @@ final class FieldAccessWeaver {
         }
 
         private ClassVisitor weaving(TypeDescription instrumentedType, ClassVisitor classVisitor,
-                                     TypePool typePool, Map<String, List<Boolean>> storeVerdicts,
+                                     TypePool typePool, boolean stream,
+                                     Map<String, List<Boolean>> storeVerdicts,
                                      Set<String> overwriteThis, Map<String, Set<String>> caches) {
             return new ClassVisitor(Opcodes.ASM9, classVisitor) {
 
@@ -641,6 +643,9 @@ final class FieldAccessWeaver {
                     delegate = PoolHandOffWeaver.borrowOverride(delegate, staticMethod, superClass, name,
                             descriptor, typePool); // (#2209)
                     delegate = PoolHandOffWeaver.borrowStarts(delegate, access); // (#2209 review)
+                    if (stream && !overwriteThis.contains(name + descriptor)) {
+                        delegate = WrappedStreamBracket.around(delegate, access, name);
+                    }
                     return new FieldAccessMethodVisitor(delegate,
                             weaveFieldInstructions && !typeInitializer, typePool,
                             "<init>".equals(name), monitorLoadsFromThis, staticMethod,

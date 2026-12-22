@@ -950,6 +950,29 @@ public final class TelemetryRegistry {
     }
 
     /**
+     * Records that the calling thread is at the start of a method of {@code stream}, an
+     * {@code OutputStream} or a {@code Writer} of the woven code's own, that a JDK wrapper may call under
+     * its lock (#1982).
+     *
+     * @param stream the stream or writer
+     * @since 1.17.0
+     */
+    public static void wrappedStreamEntered(Object stream) {
+        WrappedStreams.entered(stream);
+    }
+
+    /**
+     * Records that the calling thread is about to return from a method {@link #wrappedStreamEntered}
+     * was called in. An exception leaving the method calls nothing, as for {@link #methodMonitorExited}.
+     *
+     * @param stream the stream or writer
+     * @since 1.17.0
+     */
+    public static void wrappedStreamExited(Object stream) {
+        WrappedStreams.exited(stream);
+    }
+
+    /**
      * Records that {@code handle} is a {@code VarHandle} on {@code qualifiedName}.
      *
      * <p>Emitted by the weaver right after a {@code findVarHandle} call in a type initializer,
@@ -8884,6 +8907,7 @@ public final class TelemetryRegistry {
         // earlier run's fingerprints were resolved as that run's events arrived, so the table can
         // start empty; a worker thread that cached a registration re-registers on its next access.
         HeldLocks.forgetRegisteredLocksets();
+        WrappedStreams.clear();
         if (!RUNNING.compareAndSet(false, true)) {
             // Already running, but allow updating the callback.
             setCallback(callback);

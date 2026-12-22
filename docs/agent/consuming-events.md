@@ -71,6 +71,15 @@ previous one, with nothing changed in between, is not sent again
     outright. A field guarded by its owner's synchronized methods is not reported, and neither is
     one guarded by *another* object's synchronized method that every access runs under, in a
     helper, a static method or a lambda body it calls.
+  - **A stream of your own behind a JDK wrapper counts the wrapper's lock.** `new PrintStream(capture)`
+    takes a lock for each `println` and calls `capture.write` under it, in JDK code nothing weaves. The
+    `write`, `append`, `flush` and `close` methods of a woven `OutputStream` or `Writer` ask the call
+    stack whether they were called through a `PrintStream`, `PrintWriter`, `BufferedWriter`,
+    `BufferedOutputStream`, `OutputStreamWriter` or a locking `write` of `Writer` itself, and then
+    everything they touch, a counter, a list, a `StringBuilder`, counts as guarded (#1982). A thread that
+    writes the stream directly shares no lock with them and is reported. The stack does not say which
+    wrapper it was: a wrapper per thread around one stream guards nothing, and is reported once two threads
+    were inside the stream at the same time in that run.
 - **`VisibilityMonitor` — not routed.** Its analysis is value-equality based, so an access
   stream with no values carries no signal for it; worse, it rejects `null` values. Should a
   future agent version capture values, a value-aware overload can be added without breaking
