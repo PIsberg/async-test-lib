@@ -536,9 +536,13 @@ once and stays silent.
 A value put back over an invalidation is reported as a stale write-back (#1945). A thread finds a key
 absent, another thread removes that key and finds nothing, or clears the map, and the first thread
 then puts what it loaded. If the load read the data before it changed, the cache serves the old value
-until something invalidates it again, as MyBatis's second-level cache does (#1888). A removal of a key
+until something invalidates it again. Measured on five stale-cache findings with every detector on, it
+names MyBatis's second-level cache (#1888) and Ebean's bean cache (#1903) at the put, and is silent on
+Cayenne (#1905), OpenJPA (#1897) and DataNucleus (#1906), which go stale another way. A removal of a key
 counts only when it found nothing, because an eviction or an expiry removes an entry there is, and a
-`clear` counts unless its thread had just called `size()` on the map, which is how a memo bounds itself.
+`clear` counts unless its thread called `size()` on the map and no keyed method since, which is how a memo
+bounds itself. A miss is a `get`, a `containsKey` or a `getProperty` that found nothing; a
+`getOrDefault` starts none, and a `WeakHashMap` is left out, since a remembered miss would keep its key.
 The hooks see the order of the calls and not when the value was read, so the finding is a `MEDIUM`
 prompt, one per map, naming the keys and both threads. The false positives to expect are a value that
 does not come from the changed data and a `clear` that frees room or resets the map between uses. It

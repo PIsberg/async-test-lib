@@ -658,25 +658,48 @@ public final class NonAtomicConcurrentMapUpdateDetector {
     }
 
     /**
-     * Records a woven {@code put}, or a {@code putIfAbsent} that stored, and judges it against the
-     * calling thread's miss of the key (#1945).
+     * Records that the calling thread stored a whole map into {@code map}, so none of its earlier
+     * misses there says what it puts next (#1945).
      *
      * @param map the map written, by identity
-     * @param key the key written
      * @since 1.17.0
      */
-    public void agentStored(Map<?, ?> map, @Nullable Object key) {
-        staleWriteBacks.stored(map, key);
+    public void agentMissesSettled(Map<?, ?> map) {
+        staleWriteBacks.settled(map);
     }
 
     /**
-     * {@return the position of a woven {@code remove} or {@code clear} about to run, for
-     * {@link #agentInvalidated}}
+     * Records a woven {@code put}, or a {@code putIfAbsent} that stored, and judges it against the
+     * calling thread's miss of the key (#1945).
+     *
+     * @param map    the map written, by identity
+     * @param key    the key written
+     * @param before what {@link #agentNow} answered before the map was called
+     * @since 1.17.0
+     */
+    public void agentStored(Map<?, ?> map, @Nullable Object key, long before) {
+        staleWriteBacks.stored(map, key, before);
+    }
+
+    /**
+     * {@return the position the last invalidation of this run took, read before a store calls the
+     * map, for {@link #agentStored}} A read only: every woven put makes it, and an update of one
+     * counter there would order threads the code under test leaves racing.
      *
      * @since 1.17.0
      */
-    public long agentInvalidationStarts() {
-        return staleWriteBacks.invalidationStarts();
+    public long agentNow() {
+        return staleWriteBacks.now();
+    }
+
+    /**
+     * {@return a new position in the order of this run's invalidations, taken before the map is
+     * called, for {@link #agentInvalidated}}
+     *
+     * @since 1.17.0
+     */
+    public long agentPosition() {
+        return staleWriteBacks.position();
     }
 
     /**
@@ -685,7 +708,7 @@ public final class NonAtomicConcurrentMapUpdateDetector {
      * @param map     the map invalidated, by identity
      * @param key     the key removed; not read for a clear
      * @param clear   whether the call was a {@code clear}
-     * @param started what {@link #agentInvalidationStarts} answered before the call
+     * @param started what {@link #agentPosition} answered before the call
      * @since 1.17.0
      */
     public void agentInvalidated(Map<?, ?> map, @Nullable Object key, boolean clear, long started) {
@@ -711,7 +734,7 @@ public final class NonAtomicConcurrentMapUpdateDetector {
         if (map == null) return;
         KeylessState state = keyless.get(new IdentityKey(map));
         if (state == null) {
-            String label = unnamedLabels.of(map, map.getClass().getSimpleName());
+            String label = unnamedLabels.ofType(map);
             state = keyless.computeIfAbsent(new IdentityKey(map), k -> new KeylessState(label));
         }
         PendingCheck pending = pendingChecks.get();
@@ -830,7 +853,7 @@ public final class NonAtomicConcurrentMapUpdateDetector {
         }
         LostBuilds lost = lostBuilds.get(IdentityKey.lookup(map));
         if (lost == null) {
-            String label = unnamedLabels.of(map, map.getClass().getSimpleName());
+            String label = unnamedLabels.ofType(map);
             String firstUse = SiteCapture.capture()
                     .map(at -> " (first lost at " + at.render() + ")").orElse("");
             lost = lostBuilds.computeIfAbsent(new IdentityKey(map), k -> new LostBuilds(label, firstUse));
@@ -946,7 +969,7 @@ public final class NonAtomicConcurrentMapUpdateDetector {
         Site site = new Site(new IdentityKey(map), key);
         State s = sites.get(site);
         if (s == null) {
-            final String label = unnamedLabels.of(map, map.getClass().getSimpleName());
+            final String label = unnamedLabels.ofType(map);
             final String keyText = unnamedLabels.textOf(key);
             final String op = (operation != null) ? operation : "check-then-act";
             final String firstUse = SiteCapture.capture()
@@ -1248,7 +1271,7 @@ public final class NonAtomicConcurrentMapUpdateDetector {
                 heldDropped.incrementAndGet();
                 return;
             }
-            String label = unnamedLabels.of(map, map.getClass().getSimpleName());
+            String label = unnamedLabels.ofType(map);
             Site site = new Site(new IdentityKey(map), key);
             KeyAdds adds = addsOf(map, key);
             held = heldValues.computeIfAbsent(new IdentityKey.Weak(value, collectedValues), k -> new Held(site, label, adds));
@@ -1652,7 +1675,7 @@ public final class NonAtomicConcurrentMapUpdateDetector {
         }
         boolean judged = !untracked
                 && !(map instanceof java.util.SortedMap<?, ?> sorted && sorted.comparator() != null);
-        ClaimMap fresh = judged ? new ClaimMap(unnamedLabels.of(map, map.getClass().getSimpleName())) : UNTRACKED;
+        ClaimMap fresh = judged ? new ClaimMap(unnamedLabels.ofType(map)) : UNTRACKED;
         ClaimMap held = claims.putIfAbsent(new IdentityKey.Weak(map, collectedClaimMaps), fresh);
         if (held == null) {
             return fresh;

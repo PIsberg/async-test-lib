@@ -1752,6 +1752,13 @@ class AgentMapCheckThenActHooksTest {
                 return size() > 100;
             }
         };
+        assertNamedAndShort(lru, "LinkedHashMap@");
+        assertNamedAndShort(new ConcurrentHashMap<>() {
+            private static final long serialVersionUID = 1L;
+        }, "ConcurrentHashMap@");
+    }
+
+    private static void assertNamedAndShort(Map<Object, Object> lru, String name) throws Exception {
         AsyncTestContext context = newContext();
         for (int i = 0; i < 8; i++) {
             String key = "user-" + i;
@@ -1763,7 +1770,7 @@ class AgentMapCheckThenActHooksTest {
         }
         String finding = reportOf(context).violations.stream()
                 .filter(v -> v.startsWith("Stale write-back")).findFirst().orElseThrow();
-        assertTrue(finding.startsWith("Stale write-back on LinkedHashMap@"), finding);
+        assertTrue(finding.startsWith("Stale write-back on " + name), finding);
         assertTrue(finding.contains("8 time(s)"), finding);
         assertEquals(5, finding.split("loader-", -1).length - 1, finding);
         assertEquals(5, finding.split("clearer-", -1).length - 1, finding);
@@ -1806,6 +1813,9 @@ class AgentMapCheckThenActHooksTest {
             for (Runnable sees : List.<Runnable>of(
                     () -> AgentCollectionHooks.mapGet(cache, "user-1"),
                     () -> AgentCollectionHooks.mapContainsKey(cache, "user-1"),
+                    () -> AgentCollectionHooks.mapGetOrDefault(cache, "user-1", "none"),
+                    () -> AgentCollectionHooks.mapPutAll(cache, Map.of("user-1", "newest")),
+                    () -> AgentCollectionHooks.mapRemove(cache, "user-1"),
                     () -> AgentCollectionHooks.mapPutIfAbsent(cache, "user-1", "old"),
                     () -> AgentCollectionHooks.mapComputeIfAbsent(cache, "user-1", k -> "old"),
                     () -> AgentCollectionHooks.mapMerge(cache, "user-1", "old", (a, b) -> a))) {
@@ -1868,11 +1878,12 @@ class AgentMapCheckThenActHooksTest {
                 AgentCollectionHooks.mapRemove(new java.util.TreeMap<>(
                         java.util.Comparator.comparing(k -> ((Hostile) k).id())), key);
                 AsyncTestContext.nonAtomicConcurrentMapUpdateDetector().agentInvalidated(sorted, key, false,
-                        AsyncTestContext.nonAtomicConcurrentMapUpdateDetector().agentInvalidationStarts());
+                        AsyncTestContext.nonAtomicConcurrentMapUpdateDetector().agentPosition());
             }
             meet.run();
             if (loads) {
-                AsyncTestContext.nonAtomicConcurrentMapUpdateDetector().agentStored(sorted, key);
+                AsyncTestContext.nonAtomicConcurrentMapUpdateDetector().agentStored(sorted, key,
+                        AsyncTestContext.nonAtomicConcurrentMapUpdateDetector().agentNow());
             }
         });
     }
@@ -1895,6 +1906,90 @@ class AgentMapCheckThenActHooksTest {
         } finally {
             AsyncTestContext.uninstall();
         }
+    }
+
+    /** A key whose {@code equals} casts without asking, as hand-written ones do. */
+    private record Casting(int hash) {
+        @Override
+        public int hashCode() {
+            return hash;
+        }
+
+        @Override
+        public boolean equals(Object o) {
+            return ((Casting) o).hash == hash;
+        }
+    }
+
+    @Test
+    @DisplayName("a key's equals that throws on another absent key stays inside the detector (#1945)")
+    void anEqualsThatThrowsIsNotTheProgramsToSee() {
+        AsyncTestContext context = newContext();
+        AsyncTestContext.install(context);
+        try {
+            Map<Object, Object> empty = new HashMap<>();
+            assertNull(AgentCollectionHooks.mapGet(empty, new Casting(7)));
+            assertNull(AgentCollectionHooks.mapGet(empty, 7));
+            assertNull(AgentCollectionHooks.mapGet(empty, new Casting(7)));
+            assertNull(AgentCollectionHooks.mapRemove(empty, 7));
+            assertNull(AgentCollectionHooks.mapRemove(empty, new Casting(7)));
+        } finally {
+            AsyncTestContext.uninstall();
+        }
+    }
+
+    @Test
+    @DisplayName("an invalidation that returned after the store left nothing stale (#1945)")
+    void aClearAfterTheStoreIsSilent() throws Exception {
+        AsyncTestContext context = newContext();
+        java.util.concurrent.atomic.AtomicReference<Runnable> afterTheStore = new AtomicReference<>();
+        Map<Object, Object> cache = new ConcurrentHashMap<>() {
+            private static final long serialVersionUID = 1L;
+
+            @Override
+            public Object putIfAbsent(Object key, Object value) {
+                Object present = super.putIfAbsent(key, value);
+                afterTheStore.get().run(); // before the hook sees the call return
+                return present;
+            }
+        };
+        try (Role loader = new Role("loader", context); Role clearer = new Role("clearer", context)) {
+            afterTheStore.set(() -> {
+                try {
+                    clearer.run(() -> AgentCollectionHooks.mapClear(cache));
+                } catch (Exception e) {
+                    throw new IllegalStateException(e);
+                }
+            });
+            loader.run(() -> AgentCollectionHooks.mapGet(cache, "user-1"));
+            loader.run(() -> AgentCollectionHooks.mapPutIfAbsent(cache, "user-1", "loaded"));
+        }
+        assertTrue(cache.isEmpty(), "the clear came last");
+        assertFalse(staleWriteBack(reportOf(context)));
+    }
+
+    @Test
+    @DisplayName("a missed WeakHashMap key is not kept alive (#1945)")
+    void aMissedKeyOfAWeakMapIsNotKeptAlive() throws InterruptedException {
+        AsyncTestContext context = newContext();
+        AsyncTestContext.install(context);
+        try {
+            Map<Object, Object> weak = new java.util.WeakHashMap<>();
+            java.lang.ref.WeakReference<Object> key = missedIn(weak);
+            for (int i = 0; i < 100 && key.get() != null; i++) {
+                System.gc();
+                Thread.sleep(10);
+            }
+            assertNull(key.get(), "the detector's memory of the miss keeps the key");
+        } finally {
+            AsyncTestContext.uninstall();
+        }
+    }
+
+    private static java.lang.ref.WeakReference<Object> missedIn(Map<Object, Object> map) {
+        Object key = new Object();
+        AgentCollectionHooks.mapGet(map, key);
+        return new java.lang.ref.WeakReference<>(key);
     }
 
     @Test
