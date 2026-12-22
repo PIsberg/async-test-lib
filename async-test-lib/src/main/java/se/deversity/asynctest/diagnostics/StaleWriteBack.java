@@ -232,12 +232,14 @@ final class StaleWriteBack {
         if (round.number >= number) {
             return round;
         }
-        synchronized (order) {
-            if (current.number < number) {
-                current = new Round(number);
-            }
-            return current;
+        return newRound(number);
+    }
+
+    private synchronized Round newRound(int number) {
+        if (current.number < number) {
+            current = new Round(number);
         }
+        return current;
     }
 
     /** Judges a put of {@code key} the calling thread is about to make, or has just made, against its miss. */
