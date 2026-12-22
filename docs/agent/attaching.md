@@ -723,7 +723,11 @@ field's declaring class. Not followed: a
 counter that only swaps move (a `compareAndSet` loop on the producer side too), a `Callable` or a
 scheduler outside the JDK's interfaces
 (RxJava's `Worker.schedule`), and an add that finds 0 on
-one thread whose schedule is made by another (#2105). A stall shorter than 2 s at analysis is not
+one thread whose schedule is made by another (#2105). These stay, accepted: a counter only swaps
+move is a flag, not a count, so a gate that asks whether work is still counted has nothing to ask;
+a disposed RxJava worker drops its task without throwing, so a correctly cancelled drain would read
+as abandoned until a finished drain can be told from an abandoned one (#2157); and no real case of
+an add and its schedule on different threads has been met. A stall shorter than 2 s at analysis is not
 reported.
 Up to 64 counters are followed at once, held weakly; past that the one with the oldest add from 0,
 take or creation is let go, and a counter let go is not judged.
