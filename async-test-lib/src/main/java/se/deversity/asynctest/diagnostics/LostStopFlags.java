@@ -258,11 +258,11 @@ final class LostStopFlags {
         long stopper = flag.earlyStopperId;
         HappensBefore.Stamp stop = flag.earlyStopAt;
         HappensBefore.Stamp launch = HappensBefore.launch();
-        boolean firstStart = launch != null && launch != flag.startedUnder; // NOPMD CompareObjectsWithEquals - one launch, one stamp
+        boolean known = launch != null && launch != flag.startedUnder // NOPMD CompareObjectsWithEquals - one launch, one stamp
+                && stop != null && stop.covers(launch);
         flag.earlyStopperId = 0;
         flag.startedUnder = launch;
-        if (stopper == 0 || stop == null || !firstStart || !stop.covers(launch)
-                || HappensBefore.ordered(stopper, stop, me, now)) {
+        if (stopper == 0 || !known || HappensBefore.ordered(stopper, stop, me, now)) {
             return false; // no stop, one that was not meant for this launch, or one it was started after
         }
         flag.overwrote(true, flag.earlyStopperName, thread);
@@ -383,7 +383,7 @@ final class LostStopFlags {
             return false;
         }
         boolean run = false;
-        for (String word : WORDS.split(field.substring(field.lastIndexOf('.') + 1))) {
+        for (String word : WORDS.split(field.substring(field.lastIndexOf('.') + 1), -1)) {
             String lower = word.toLowerCase(Locale.ROOT);
             if ("not".equals(lower)) {
                 return false;
