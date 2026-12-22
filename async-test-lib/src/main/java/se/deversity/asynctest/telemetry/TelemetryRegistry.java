@@ -8907,12 +8907,12 @@ public final class TelemetryRegistry {
         // earlier run's fingerprints were resolved as that run's events arrived, so the table can
         // start empty; a worker thread that cached a registration re-registers on its next access.
         HeldLocks.forgetRegisteredLocksets();
-        WrappedStreams.clear();
         if (!RUNNING.compareAndSet(false, true)) {
             // Already running, but allow updating the callback.
             setCallback(callback);
             return;
         }
+        WrappedStreams.clear(); // not while another run is in one of them
         // Re-arm recordAccess before the drain exists: events published in this window
         // are buffered (the pre-start capture behavior), not dropped.
         STOPPED.set(false);

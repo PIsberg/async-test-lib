@@ -3266,6 +3266,43 @@ public final class AgentCollectionHooks {
     }
 
     /**
+     * Weaves {@code List.sort}, a write whose comparator a synchronized wrapper calls under its lock (#2269).
+     *
+     * @param receiver   the list
+     * @param comparator the order, or {@code null} for the natural one
+     */
+    public static void listSort(List<Object> receiver, java.util.@Nullable Comparator<? super Object> comparator) {
+        ControlledSchedule.point();
+        record(receiver, "sort", true);
+        receiver.sort(comparator);
+    }
+
+    /**
+     * Weaves {@code List.replaceAll}, a write like {@link #listSort} (#2269).
+     *
+     * @param receiver the list
+     * @param operator what computes each new element
+     */
+    public static void listReplaceAll(List<Object> receiver, java.util.function.UnaryOperator<Object> operator) {
+        ControlledSchedule.point();
+        record(receiver, "replaceAll", true);
+        receiver.replaceAll(operator);
+    }
+
+    /**
+     * Weaves {@code Map.replaceAll}, a write like {@link #listSort} (#2269).
+     *
+     * @param receiver the map
+     * @param function what computes each new value
+     */
+    public static void mapReplaceAll(Map<Object, Object> receiver,
+                                     BiFunction<? super Object, ? super Object, ?> function) {
+        ControlledSchedule.point();
+        record(receiver, "replaceAll", true);
+        receiver.replaceAll(function);
+    }
+
+    /**
      * Weaves {@code Collection.contains}.
      *
      * @param receiver the collection

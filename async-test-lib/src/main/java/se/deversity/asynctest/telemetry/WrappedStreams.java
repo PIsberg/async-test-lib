@@ -24,9 +24,9 @@ import se.deversity.asynctest.diagnostics.HeldLocks;
  * threads seen inside a stream at once settle that: nothing guards it for the rest of the run.
  *
  * <p>An exception leaves the stream without telling anyone, so a call that reads the lockset more often
- * than the calls before it did has the stack asked again. A walk costs 2 to 5 microseconds, too much for
- * every access; an exception can leave the lock standing for up to {@link #MOST_TRUSTED} accesses, or
- * {@link #THEN_ONE_IN} after a call that made many.
+ * than the calls before it did asks the stack again, at doubling distances: a walk costs 2 to 5
+ * microseconds, too much for every access. An exception can so leave the lock standing for about as many
+ * accesses as the call had made, and never for more than {@link #MOST_BETWEEN} after {@link #MOST_TRUSTED}.
  */
 final class WrappedStreams {
 
@@ -38,15 +38,27 @@ final class WrappedStreams {
     static final int MOST_DIRECT = 64;
     /** The most lockset reads of a call that are taken on trust, once calls that ended made as many. */
     private static final int MOST_TRUSTED = 8;
-    /** How many reads beyond those each ask the stack, and then how seldom one does. */
-    private static final int READS_ASKED = 16;
-    private static final int THEN_ONE_IN = 64;
+    /** The most reads between two that ask the stack, once a call made more than those. */
+    private static final int MOST_BETWEEN = 64;
     /** Streams a thread remembers, a power of two; two that share a slot start over. */
     private static final int SLOTS = 8;
 
     private static final StackWalker WALKER = StackWalker.getInstance(StackWalker.Option.RETAIN_CLASS_REFERENCE);
     private static final ThreadLocal<WrappedStreams> MINE = ThreadLocal.withInitial(WrappedStreams::new);
     private static final Map<Integer, Wrapper> WRAPPERS = new ConcurrentHashMap<>();
+
+    /** Which part of the stack {@link #isInWrapped} asks about. */
+    private enum Part {
+        /** The stream's method that is running: its caller decides. */
+        THIS_CALL,
+        /** Any method of the stream the thread is in, but for the one that is running. */
+        OUTSIDE_THIS_CALL,
+        /** Any method of the stream the thread is in. */
+        ANYWHERE
+    }
+
+    /** The innermost stream this thread is in through a wrapper, which knows the one outside it. */
+    private @Nullable Stay open;
 
     private final int[] identities = new int[SLOTS];
     private final long[] rounds = new long[SLOTS];
@@ -56,28 +68,74 @@ final class WrappedStreams {
 
     /** The calling thread is at the start of a method of {@code stream} that a wrapper may call. */
     static void entered(Object stream) {
+        WrappedStreams mine = MINE.get();
         int identity = System.identityHashCode(stream);
-        Wrapper wrapper = WRAPPERS.isEmpty() ? null : WRAPPERS.get(identity);
-        if (wrapper != null && wrapper.enteredAgain()) {
+        if (mine.isEnteredAgain(~identity)) {
             return;
         }
         if (Thread.holdsLock(stream)) {
-            // Its own monitor: a synchronized caller, or a BufferedWriter or BufferedReader, which lock
+            // Its own monitor: a synchronized method, or a BufferedWriter or BufferedReader, which lock
             // the writer or reader they are given. The lockset does not have it when the JDK took it.
             HeldLocks.callLocking(stream);
-        } else if (MINE.get().comesThroughAWrapper(stream.getClass(), identity)) {
-            Wrapper lock = WRAPPERS.computeIfAbsent(identity, key -> new Wrapper(stream.getClass()));
-            if (lock.admits()) {
-                HeldLocks.mayHoldUnseen(lock);
+        }
+        if (mine.comesThroughAWrapper(stream.getClass(), identity)) {
+            Wrapper lock = WRAPPERS.computeIfAbsent(identity, key -> new Wrapper(stream.getClass(), ~identity));
+            Stay stay = new Stay(lock, mine.open);
+            if (lock.admits(stay)) {
+                mine.open = stay;
+                HeldLocks.mayHoldUnseen(stay);
             }
         }
     }
 
+    /**
+     * {@return whether the thread is in the stream already, and this call is inside that one} Forgets the
+     * streams an exception took it out of, whichever stream it enters now.
+     */
+    private boolean isEnteredAgain(int lock) {
+        while (open != null && !isInWrapped(open.lock.stream, Part.OUTSIDE_THIS_CALL)) {
+            close(open);
+        }
+        for (Stay stay = open; stay != null; stay = stay.outer) {
+            if (stay.identity() == lock) {
+                stay.depth++;
+                return true;
+            }
+        }
+        return false;
+    }
+
     /** The calling thread is about to return from a method {@link #entered} was called for. */
     static void exited(Object stream) {
-        Wrapper wrapper = WRAPPERS.isEmpty() ? null : WRAPPERS.get(System.identityHashCode(stream));
-        if (wrapper != null && wrapper.left()) {
-            HeldLocks.unseenReleased(wrapper);
+        WrappedStreams mine = MINE.get();
+        if (mine.open == null) {
+            return;
+        }
+        int lock = ~System.identityHashCode(stream);
+        for (Stay stay = mine.open; stay != null; stay = stay.outer) {
+            if (stay.identity() == lock) {
+                stay.depth--;
+                if (stay.depth == 0) {
+                    stay.lock.usual = Math.max(stay.lock.usual, Math.min(stay.reads, MOST_TRUSTED));
+                    mine.close(stay);
+                }
+                return;
+            }
+        }
+    }
+
+    /** Ends {@code last}, and any stream inside it that an exception left open. */
+    @SuppressWarnings({"ReferenceEquality", "PMD.CompareObjectsWithEquals"}) // the one stay, by identity
+    private void close(Stay last) {
+        Stay inner = open;
+        while (inner != null) {
+            inner.lock.left(inner);
+            HeldLocks.unseenReleased(inner);
+            open = inner.outer;
+            if (inner == last) {
+                return;
+            }
+            inner = open;
         }
     }
 
@@ -97,7 +155,7 @@ final class WrappedStreams {
         if (direct[slot] >= MOST_DIRECT) {
             return false;
         }
-        boolean wrapped = isInWrapped(stream, true);
+        boolean wrapped = isInWrapped(stream, Part.THIS_CALL);
         direct[slot] = wrapped ? 0 : direct[slot] + 1;
         return wrapped;
     }
@@ -105,27 +163,33 @@ final class WrappedStreams {
     /**
      * {@return whether the calling thread is in a method of {@code stream} that a locking wrapper called}
      *
-     * @param stream      the stream's class
-     * @param fromTheHook whether the stream's method is the innermost one, so that its caller decides
+     * @param stream the stream's class
+     * @param part   which of the stream's methods on the stack count
      */
-    private static boolean isInWrapped(Class<?> stream, boolean fromTheHook) {
-        return WALKER.walk(frames -> isInWrapped(frames.iterator(), stream, fromTheHook));
+    private static boolean isInWrapped(Class<?> stream, Part part) {
+        return WALKER.walk(frames -> isInWrapped(frames.iterator(), stream, part));
     }
 
-    private static boolean isInWrapped(Iterator<StackWalker.StackFrame> frames, Class<?> stream, boolean fromTheHook) {
+    private static boolean isInWrapped(Iterator<StackWalker.StackFrame> frames, Class<?> stream, Part part) {
         boolean inStream = false;
+        boolean skipOne = part == Part.OUTSIDE_THIS_CALL;
         while (frames.hasNext()) {
             StackWalker.StackFrame frame = frames.next();
             Class<?> type = frame.getDeclaringClass();
-            if (type.isAssignableFrom(stream)) {
+            if (type == TelemetryRegistry.class || type == WrappedStreams.class) {
+                continue;
+            }
+            if (skipOne && type.getClassLoader() != null) {
+                skipOne = false; // the method that is running, of this stream or of another
+            } else if (type.isAssignableFrom(stream)) {
                 // Its own method, or one it inherits: a lock taken there is its own monitor.
                 inStream |= type.getClassLoader() != null;
             } else if (type.getClassLoader() == null) {
                 if (inStream && locks(frame, type)) {
                     return true;
                 }
-            } else if (type != TelemetryRegistry.class && type != WrappedStreams.class) {
-                if (inStream && fromTheHook) {
+            } else {
+                if (inStream && part == Part.THIS_CALL) {
                     return false; // code outside the JDK called the stream itself
                 }
                 inStream = false;
@@ -141,94 +205,103 @@ final class WrappedStreams {
     }
 
     /** The lock of whatever wraps one stream, as long as one thread at a time is seen inside. */
-    private static final class Wrapper implements HeldLocks.UnseenLock {
+    private static final class Wrapper {
         private final Class<?> stream;
-        private volatile @Nullable Thread thread;
+        /** Not the stream's identity hash, which stands for its monitor, nor any other object's: it is negative. */
+        private final int identity;
+        private volatile @Nullable Stay stay;
         private volatile boolean shared;
-        /** Calls the thread inside is in, and lockset reads it made in them; its own to change. */
-        private int depth;
-        private int reads;
-        /** The most reads a call that ended made, up to {@link #MOST_TRUSTED}. */
-        private int usual;
+        /** The most lockset reads a call that ended made, up to {@link #MOST_TRUSTED}. */
+        private volatile int usual;
 
-        Wrapper(Class<?> stream) {
+        Wrapper(Class<?> stream, int identity) {
             this.stream = stream;
-        }
-
-        /** {@return whether the calling thread was inside already, and now is once more} */
-        boolean enteredAgain() {
-            if (!heldNow()) {
-                return false;
-            }
-            depth++;
-            return true;
+            this.identity = identity;
         }
 
         /** {@return whether the wrappers still let one thread in at a time, now that this one is in} */
-        synchronized boolean admits() {
-            Thread other = thread;
-            if (!shared && other != null && isIn(other)) {
+        synchronized boolean admits(Stay entering) {
+            Stay other = stay;
+            if (!shared && other != null && isIn(other.thread)) {
                 shared = true;
             }
             if (shared) {
-                thread = null;
                 return false;
             }
-            depth = 1;
-            reads = 0;
-            thread = Thread.currentThread();
+            stay = entering;
             return true;
         }
 
-        /** {@return whether the calling thread left the outermost call it was inside for} */
-        synchronized boolean left() {
-            if (thread != Thread.currentThread()) { // NOPMD CompareObjectsWithEquals - the thread, by identity
-                return false;
+        /** {@code ended} is over; one that took its place since is not. */
+        @SuppressWarnings({"ReferenceEquality", "PMD.CompareObjectsWithEquals"}) // the one stay, by identity
+        synchronized void left(Stay ended) {
+            if (stay == ended) {
+                stay = null;
             }
-            depth--;
-            if (depth > 0) {
-                return false;
-            }
-            usual = Math.max(usual, Math.min(reads, MOST_TRUSTED));
-            thread = null;
-            return true;
         }
 
-        @Override
-        public int identity() {
-            return System.identityHashCode(this);
-        }
-
-        @Override
-        public boolean heldNow() {
-            if (shared || thread != Thread.currentThread()) { // NOPMD CompareObjectsWithEquals - the thread, by identity
-                return false;
-            }
-            reads++;
-            if (reads <= usual || (reads > usual + READS_ASKED && reads % THEN_ONE_IN != 0)) {
-                return true;
-            }
-            if (isInWrapped(stream, false)) {
-                return true;
-            }
-            synchronized (this) {
-                if (thread == Thread.currentThread()) { // NOPMD CompareObjectsWithEquals - the thread, by identity
-                    thread = null; // an exception took this thread out of the stream
+        /** {@return whether {@code other} is still in the stream, rather than out of it by an exception} */
+        private boolean isIn(Thread other) {
+            boolean inStream = false;
+            for (StackTraceElement frame : other.getStackTrace()) {
+                if (isOfStream(frame.getClassName())) {
+                    inStream = true;
+                } else if (!"java.base".equals(frame.getModuleName())) {
+                    inStream = false;
+                } else if (inStream && LOCKING.contains(frame.getClassName())) {
+                    return true;
                 }
             }
             return false;
         }
 
-        /** {@return whether {@code other} is still in the stream, rather than out of it by an exception} */
-        private boolean isIn(Thread other) {
-            for (StackTraceElement frame : other.getStackTrace()) {
-                for (Class<?> type = stream; type != null && type.getClassLoader() != null;
-                        type = type.getSuperclass()) {
-                    if (type.getName().equals(frame.getClassName())) {
-                        return true;
-                    }
+        private boolean isOfStream(String className) {
+            for (Class<?> type = stream; type != null && type.getClassLoader() != null; type = type.getSuperclass()) {
+                if (type.getName().equals(className)) {
+                    return true;
                 }
             }
+            return false;
+        }
+    }
+
+    /** One thread's time in one stream, from the call a wrapper made until that call returns. */
+    private static final class Stay implements HeldLocks.UnseenLock {
+        private final Wrapper lock;
+        private final Thread thread = Thread.currentThread();
+        /** The stream the thread was in through a wrapper before this one. */
+        private final @Nullable Stay outer;
+        /** Calls of the stream it is in. */
+        private int depth = 1;
+        /** Lockset reads it made in them. */
+        private int reads;
+
+        Stay(Wrapper lock, @Nullable Stay outer) {
+            this.lock = lock;
+            this.outer = outer;
+        }
+
+        @Override
+        public int identity() {
+            return lock.identity;
+        }
+
+        @Override
+        @SuppressWarnings({"ReferenceEquality", "PMD.CompareObjectsWithEquals"}) // the one stay, by identity
+        public boolean heldNow() {
+            if (lock.shared || lock.stay != this) {
+                return false;
+            }
+            reads++;
+            int beyond = reads - lock.usual;
+            // The 1st, 2nd, 4th, 8th and so on after the usual ones, and then every 64th.
+            if (beyond <= 0 || ((beyond & (beyond - 1)) != 0 && beyond % MOST_BETWEEN != 0)) {
+                return true;
+            }
+            if (isInWrapped(lock.stream, Part.ANYWHERE)) {
+                return true;
+            }
+            lock.left(this); // an exception took this thread out of the stream
             return false;
         }
     }

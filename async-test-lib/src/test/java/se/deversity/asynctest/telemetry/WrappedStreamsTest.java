@@ -40,6 +40,11 @@ class WrappedStreamsTest {
             inside.run();
             TelemetryRegistry.wrappedStreamExited(this);
         }
+
+        /** A method no wrapper calls. */
+        void report(Runnable reader) {
+            reader.run();
+        }
     }
 
     /** The same for a writer. */
@@ -341,6 +346,99 @@ class WrappedStreamsTest {
         first.join();
         second.write(3);
         assertEquals(List.of(true, false, false), stream.guarded, "and it stays so when only one is left");
+    }
+
+    @Test
+    @DisplayName("a second run that starts meanwhile does not change what the wrapper's lock is called")
+    void anotherRunStarts() {
+        Asking stream = new Asking();
+        List<Long> seen = new ArrayList<>();
+        stream.inside = () -> seen.add(HeldLocks.lockFingerprint(true));
+        PrintStream print = new PrintStream(stream, true, StandardCharsets.UTF_8);
+        print.write(1);
+        WrappedStreams.clear();
+        print.write(2);
+        assertEquals(seen.get(0), seen.get(1), "the same PrintStream guards both");
+    }
+
+    @Test
+    @DisplayName("the writes after a swallowed exception hold the lock no longer than any other write")
+    void writesAfterASwallowedException() {
+        boolean[] full = {true};
+        OutputStream disk = new OutputStream() {
+            @Override
+            public void write(int b) throws IOException {
+                TelemetryRegistry.wrappedStreamEntered(this);
+                assertNotEquals(0, HeldLocks.lockFingerprint(true));
+                if (full[0]) {
+                    throw new IOException("disk full");
+                }
+                TelemetryRegistry.wrappedStreamExited(this);
+            }
+        };
+        PrintStream print = new PrintStream(disk, true, StandardCharsets.UTF_8);
+        print.write(1);
+        full[0] = false;
+        for (int i = 0; i < 20; i++) {
+            print.write(2);
+        }
+        assertEquals(0, HeldLocks.lockFingerprint(true), "the last println returned");
+    }
+
+    @Test
+    @DisplayName("an exception out of an inner stream leaves the hold on the outer one, and nothing after it")
+    void anExceptionOutOfAnInnerStream() {
+        OutputStream broken = new OutputStream() {
+            @Override
+            public void write(int b) throws IOException {
+                TelemetryRegistry.wrappedStreamEntered(this);
+                throw new IOException("disk full");
+            }
+        };
+        PrintStream log = new PrintStream(broken, true, StandardCharsets.UTF_8);
+        Asking outer = new Asking();
+        List<Boolean> after = new ArrayList<>();
+        outer.inside = () -> {
+            log.write(1);
+            for (int i = 0; i < 200; i++) {
+                after.add(HeldLocks.lockFingerprint(true) != 0);
+            }
+        };
+        PrintStream print = new PrintStream(outer, true, StandardCharsets.UTF_8);
+        print.write(1);
+        assertFalse(after.contains(false), "the outer println is still going on");
+        assertEquals(0, HeldLocks.lockFingerprint(true), "it returned");
+        outer.inside = () -> { };
+        print.write(2);
+        assertEquals(List.of(true, true), outer.guarded);
+        assertEquals(0, HeldLocks.lockFingerprint(true));
+    }
+
+    @Test
+    @DisplayName("a thread that an exception took out of the stream may go on using it without a wrapper")
+    void aThreadInTheStreamButNotThroughAWrapper() throws InterruptedException {
+        CountDownLatch failed = new CountDownLatch(1);
+        CountDownLatch checked = new CountDownLatch(1);
+        Asking stream = new Asking();
+        stream.inside = () -> {
+            throw new IllegalStateException("disk full");
+        };
+        PrintStream print = new PrintStream(stream, true, StandardCharsets.UTF_8);
+        Thread first = new Thread(() -> {
+            assertThrows(IllegalStateException.class, () -> print.write(1));
+            Runnable reader = () -> {
+                failed.countDown();
+                awaitQuietly(checked);
+            };
+            List.of(reader).forEach(stream::report); // called by the JDK, though by no wrapper
+        });
+        first.start();
+        awaitQuietly(failed);
+        stream.inside = () -> { };
+        print.write(2);
+        checked.countDown();
+        first.join();
+        assertEquals(List.of(true, true), stream.guarded, "one wrapper, and one thread at a time in it");
     }
 
     private static void awaitQuietly(CountDownLatch latch) {

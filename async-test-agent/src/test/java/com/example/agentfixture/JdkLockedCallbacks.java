@@ -22,6 +22,9 @@ public final class JdkLockedCallbacks {
         private int inSyncList;
         private int inVector;
         private int inNestedCall;
+        private int inSort;
+        private int inReplaceAll;
+        private int inMapReplaceAll;
         private int inTwoMaps;
         private int inConcurrentWalk;
     }
@@ -69,6 +72,8 @@ public final class JdkLockedCallbacks {
     private final Map<String, Counters> otherMap = Collections.synchronizedMap(new HashMap<>(Map.of("a", counters)));
     private final Hashtable<String, Counters> table = new Hashtable<>(Map.of("a", counters));
     private final List<Counters> syncList = Collections.synchronizedList(new ArrayList<>(List.of(counters)));
+    private final List<Integer> sorted = Collections.synchronizedList(new ArrayList<>(List.of(3, 1, 2)));
+    private final List<Integer> shared = new ArrayList<>(List.of(3, 1, 2));
     private final Vector<Counters> vector = new Vector<>(List.of(counters));
     private final java.util.concurrent.ConcurrentHashMap<String, Counters> concurrent =
             new java.util.concurrent.ConcurrentHashMap<>(Map.of("a", counters));
@@ -107,6 +112,36 @@ public final class JdkLockedCallbacks {
 
     public void walkVector() {
         vector.forEach(value -> value.inVector++);
+    }
+
+    /** Compares, and so counts, under the wrapper's lock. */
+    public void sortSyncList() {
+        sorted.sort((left, right) -> {
+            counters.inSort++;
+            return left.compareTo(right);
+        });
+    }
+
+    /** Sorts a plain list with no lock. */
+    public void sortSharedList() {
+        try {
+            shared.sort(null);
+        } catch (java.util.ConcurrentModificationException e) { // NOPMD - what the race does, now and then
+        }
+    }
+
+    public void replaceAllInVector() {
+        vector.replaceAll(value -> {
+            value.inReplaceAll++;
+            return value;
+        });
+    }
+
+    public void replaceAllInHashtable() {
+        table.replaceAll((key, value) -> {
+            value.inMapReplaceAll++;
+            return value;
+        });
     }
 
     /** Calls another synchronized map inside the function, and counts after that call returned. */

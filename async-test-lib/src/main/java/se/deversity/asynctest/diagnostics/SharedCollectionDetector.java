@@ -265,7 +265,7 @@ public class SharedCollectionDetector extends AbstractInstanceDetector<SharedCol
      */
     public static void wrapperCallStarting(Object wrapper) {
         if (wrapper == null) return;
-        Object mutex = wrapper instanceof java.util.Map<?, ?> map
+        Object mutex = wrapper instanceof Map<?, ?> map
                 ? SynchronizedMutexes.mapMutexOf(map) : SynchronizedMutexes.mutexOf(wrapper);
         HeldLocks.callLocking(mutex != null ? mutex : wrapper);
     }

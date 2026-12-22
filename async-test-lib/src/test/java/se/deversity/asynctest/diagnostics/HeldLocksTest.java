@@ -569,4 +569,65 @@ class HeldLocksTest {
         }
         assertFalse(HeldLocks.heldUnseen(instance), "not held at all");
     }
+
+    @Test
+    @DisplayName("a monitor a call names counts while it is held, also across a woven re-entry (#2269)")
+    void aCalledMonitorCountsAcrossAWovenReentry() {
+        Object map = new Object();
+        HeldLocks.callLocking(map);
+        assertEquals(0L, HeldLocks.lockFingerprint(true), "the call has not taken it yet");
+        synchronized (map) { // the JDK's, not woven
+            long inTheCall = HeldLocks.lockFingerprint(true);
+            assertTrue(inTheCall != 0L);
+            try (var woven = HeldLocks.holding(map)) {
+                for (int i = 0; i < 40; i++) {
+                    assertEquals(inTheCall, HeldLocks.lockFingerprint(true), "one monitor, counted once");
+                }
+                assertEquals(1, HeldLocks.intersect(null, new Object()).length);
+            }
+            assertEquals(inTheCall, HeldLocks.lockFingerprint(true), "the call goes on after the inner block");
+        }
+        assertEquals(0L, HeldLocks.lockFingerprint(true), "the call is over");
+    }
+
+    @Test
+    @DisplayName("a monitor many reads did not find held is forgotten until a call names it again (#2269)")
+    void aCalledMonitorIsForgotten() {
+        Object map = new Object();
+        HeldLocks.callLocking(map);
+        for (int i = 0; i < 17; i++) {
+            assertEquals(0L, HeldLocks.lockFingerprint(true));
+        }
+        synchronized (map) {
+            assertEquals(0L, HeldLocks.lockFingerprint(true), "forgotten");
+            HeldLocks.callLocking(map);
+            assertTrue(HeldLocks.lockFingerprint(true) != 0L, "named again");
+        }
+    }
+
+    @Test
+    @DisplayName("a second call that takes the same monitor is a new hold, not one kept since the first (#2269)")
+    void aSecondCallIsANewHold() {
+        Object map = new Object();
+        HeldLocks.callLocking(map);
+        long mark;
+        synchronized (map) {
+            assertTrue(HeldLocks.lockFingerprint(true) != 0L);
+            mark = HeldLocks.acquisitionMark();
+            assertEquals(1, heldSince(mark), "held at the mark and since");
+        }
+        HeldLocks.callLocking(map); // nothing read the lockset between the two calls
+        synchronized (map) {
+            assertEquals(0, heldSince(mark), "free in between");
+        }
+    }
+
+    private static int heldSince(long mark) {
+        long previous = HeldLocks.countOnlyHeldSince(mark, false);
+        try {
+            return HeldLocks.intersect(null, new Object()).length;
+        } finally {
+            HeldLocks.countOnlyHeldSince(previous);
+        }
+    }
 }

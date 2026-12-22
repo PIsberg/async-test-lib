@@ -1039,10 +1039,10 @@ public final class HeldLocks {
             addUnseen(new CalledMonitor(monitor));
         }
 
-        /** Asks each unseen lock whether it is held now; one the frame has as a lock already counts there. */
+        /** Asks each unseen lock whether it is held now. */
         private void settleUnseen() {
             for (int i = unseenCount - 1; i >= 0; i--) {
-                boolean held = unseen[i].heldNow() && !hasLockWithHash(unseen[i].identity());
+                boolean held = unseen[i].heldNow();
                 if (held != unseenHeld[i]) {
                     unseenHeld[i] = held;
                     acquisitions++;
@@ -1056,13 +1056,21 @@ public final class HeldLocks {
             }
         }
 
-        private boolean hasLockWithHash(int hash) {
+        /**
+         * {@return whether the unseen lock at {@code at} joins the set: held since {@code since}, and not
+         * counted already as a lock this frame saw taken, by a woven block inside the call}
+         */
+        private boolean unseenCounts(int at, boolean forWrite, long since) {
+            if (!unseenHeld[at] || unseenAt[at] > since) {
+                return false;
+            }
+            int hash = unseen[at].identity();
             for (int i = 0; i < depth; i++) {
-                if (hashes[i] == hash) {
-                    return true;
+                if (hashes[i] == hash && !(forWrite && shared[i]) && acquiredAt[i] <= since) {
+                    return false;
                 }
             }
-            return false;
+            return true;
         }
 
         /** {@return this frame, with any revocable lock its thread no longer holds dropped} */
@@ -1393,7 +1401,7 @@ public final class HeldLocks {
                 size++;
             }
             for (int i = 0; i < unseenCount; i++) {
-                if (unseenHeld[i]) {
+                if (unseenCounts(i, forWrite, EVERY_ACQUISITION)) {
                     sum += unseen[i].identity();
                     xor ^= unseen[i].identity();
                     size++;
@@ -1501,7 +1509,7 @@ public final class HeldLocks {
                 }
             }
             for (int i = 0; i < unseenCount; i++) {
-                if (unseenHeld[i] && unseenAt[i] <= since) {
+                if (unseenCounts(i, forWrite, since)) {
                     size++;
                 }
             }
@@ -1517,7 +1525,7 @@ public final class HeldLocks {
                 }
             }
             for (int i = 0; i < unseenCount; i++) {
-                if (unseenHeld[i] && unseenAt[i] <= since) {
+                if (unseenCounts(i, forWrite, since)) {
                     out[at] = unseen[i].identity();
                     at++;
                 }

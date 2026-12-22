@@ -373,11 +373,14 @@ Releases 1.13.2 and older are in [CHANGELOG-ARCHIVE.md](CHANGELOG-ARCHIVE.md).
   unguarded, a `StringBuilder` in the first as a `VERDICT`:
   - a stream or reader of your own behind a `PrintStream`, `BufferedWriter`, `BufferedOutputStream`,
     `BufferedInputStream` and the like;
-  - what `compute`, `forEach` and the other calls on a `Collections.synchronized*` wrapper, a `Hashtable`
+  - what `compute`, `forEach`, `sort`, `replaceAll` and the like on a `Collections.synchronized*` wrapper, a `Hashtable`
     or a `Vector` run, such as an LRU cache that counts in `removeEldestEntry`.
 
   Accesses that go around the lock are still reported, and so is one stream behind a wrapper per thread, once
   two threads were seen inside it at once.
+
+- **`List.sort`, `List.replaceAll` and `Map.replaceAll` count as writes** (#2269). With
+  `collections=true` a shared `ArrayList` sorted by several threads was not seen as written.
 
 - **`forEach` and `toArray` on a `Collections.synchronized*` collection are no unsafe iteration** (#2269).
   The wrapper holds its mutex for the whole walk; only `iterator` and `stream` need `synchronized`.

@@ -74,7 +74,7 @@ previous one, with nothing changed in between, is not sent again
   - **A lock the JDK takes around a call into your code counts too**, though no woven instruction takes
     it (#1982, #2269). A call on a `Collections.synchronized*` wrapper, a `Hashtable` or a `Vector` names
     the monitor it will lock before it is made, and while `Thread.holdsLock` confirms it, what the call runs
-    is guarded: the function given to `compute`, the action given to `forEach`, the
+    is guarded: the function given to `compute`, the action given to `forEach`, the comparator given to `sort`, the
     `removeEldestEntry` of an LRU map. A walk of a `ConcurrentHashMap` holds nothing and guards nothing.
   - **A stream of your own behind a JDK wrapper counts the wrapper's lock.** `new PrintStream(capture)`
     takes a lock for each `println` and calls `capture.write` under it. The methods of a woven

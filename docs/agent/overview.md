@@ -83,8 +83,9 @@ spin path is never taken.
   same monitor is also held by an outer activation or an unwoven block, and nothing marks an
   exception unwinding past a method, so the verdict cannot be cached between events.
 - Each call a JDK wrapper such as a `PrintStream` makes into a woven stream, reader or writer walks the
-  stack once to find the wrapper (#1982): 5 microseconds on JDK 21 and 1.5 to 2 on JDK 27, so a
-  `println` of 70 characters into a stream that overrides only `write(int)` takes 0.1 to 0.4 ms. Calls
+  stack to find the wrapper (#1982): 4 microseconds on JDK 21 and 1.3 on JDK 27, so a `println` of 70
+  characters into a stream that overrides only `write(int)` takes 0.1 to 0.3 ms. A call that records more
+  than eight accesses walks it a few times more: 25 and 16 microseconds for one that records 30. Calls
   your own code makes on the stream stop asking after 64 in a round and then cost 30 to 50 ns.
 - Each volatile field the model has seen keeps up to four releases while its owner lives:
   measured at 340 bytes per field with one writer and 444 to 492 bytes with four to eight

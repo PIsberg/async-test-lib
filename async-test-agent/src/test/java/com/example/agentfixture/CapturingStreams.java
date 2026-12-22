@@ -64,6 +64,21 @@ public final class CapturingStreams {
         }
     }
 
+    /** Written only through a {@link PrintStream}, with a lock of its own around one of its two methods. */
+    public static final class HalfSynchronized extends OutputStream {
+        private int halfSynchronizedCount;
+
+        @Override
+        public synchronized void write(int b) {
+            halfSynchronizedCount++;
+        }
+
+        @Override
+        public void flush() {
+            halfSynchronizedCount++;
+        }
+    }
+
     /** Collects its text in a {@code StringBuilder}, as a captured {@code System.out} is, behind a {@link PrintStream}. */
     public static final class Captured extends OutputStream {
         private final StringBuilder text = new StringBuilder();
@@ -125,6 +140,7 @@ public final class CapturingStreams {
     private final BufferedWriter writer = new BufferedWriter(
             new OutputStreamWriter(new BehindBufferedWriter(), StandardCharsets.UTF_8));
     private final PrintStream captured = new PrintStream(new Captured(), true, StandardCharsets.UTF_8);
+    private final PrintStream half = new PrintStream(new HalfSynchronized(), true, StandardCharsets.UTF_8);
     private final WrappedPerThread perThread = new WrappedPerThread();
     private final BothWays bothWays = new BothWays();
     private final PrintStream bothWaysPrint = new PrintStream(bothWays, true, StandardCharsets.UTF_8);
@@ -146,6 +162,12 @@ public final class CapturingStreams {
     public void printCaptured() {
         for (int i = 0; i < 3; i++) {
             captured.println(i);
+        }
+    }
+
+    public void printHalfSynchronized() {
+        for (int i = 0; i < 3; i++) {
+            half.println(i);
         }
     }
 

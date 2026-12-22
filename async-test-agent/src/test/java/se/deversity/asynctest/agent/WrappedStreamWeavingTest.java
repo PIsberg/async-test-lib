@@ -64,6 +64,11 @@ class WrappedStreamWeavingTest {
     }
 
     @AsyncTest(threads = 4, invocations = 40, detectAll = true, useVirtualThreads = false)
+    void everyThreadPrintsToAHalfSynchronizedStream() {
+        STREAMS.printHalfSynchronized();
+    }
+
+    @AsyncTest(threads = 4, invocations = 40, detectAll = true, useVirtualThreads = false)
     void everyThreadPrintsThroughAWrapperOfItsOwn() {
         STREAMS.printThroughOwnWrapper();
     }
@@ -97,6 +102,8 @@ class WrappedStreamWeavingTest {
                     () -> assertTrue(findings.violationsFrom("SharedCollectionDetector").isEmpty(),
                             "PrintStream locks each println: " + findings.violationsFrom("SharedCollectionDetector")),
                     () -> assertFalse(found.contains("printedCount"), "PrintStream locks each println: " + found),
+                    () -> assertFalse(found.contains("halfSynchronizedCount"),
+                            "PrintStream locks around write and flush alike: " + found),
                     () -> assertFalse(found.contains("bufferedCount"), "BufferedWriter locks each write: " + found),
                     () -> assertFalse(found.contains(".lockedLines"), "Writer.write(String) takes the lock: " + found));
         } finally {
