@@ -334,4 +334,26 @@ class AtomicityValidatorRetentionTest {
         assertTrue(before >= 1 && validator.ownershipTakes() == before,
                 "takes counted before " + before + ", after " + validator.ownershipTakes());
     }
+
+    @Test
+    @DisplayName("an access repeated on a known object costs less than the names it used to join (#2068)")
+    void aRepeatedAccessStaysCheap() {
+        AtomicityValidator validator = new AtomicityValidator();
+        Holder owner = new Holder();
+        readTimes(validator, owner, 1000); // the entries it makes once
+        com.sun.management.ThreadMXBean threads =
+                (com.sun.management.ThreadMXBean) java.lang.management.ManagementFactory.getThreadMXBean();
+        long before = threads.getCurrentThreadAllocatedBytes();
+        readTimes(validator, owner, 10_000);
+        long perAccess = (threads.getCurrentThreadAllocatedBytes() - before) / 10_000;
+        // 200 interpreted and 64 compiled; it was 392 and 256 with a joined key and a weak one per lookup.
+        assertTrue(perAccess < 300, "bytes per access: " + perAccess);
+    }
+
+    private static void readTimes(AtomicityValidator validator, Holder owner, int times) {
+        for (int i = 0; i < times; i++) {
+            validator.recordFieldAccessUnderLocks(FIELD, null, false, 7L, 0L, 0, 0, false,
+                    Integer.MIN_VALUE, System.identityHashCode(owner), 0, owner, null, 0L);
+        }
+    }
 }

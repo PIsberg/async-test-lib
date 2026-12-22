@@ -42,6 +42,12 @@ Releases 1.13.2 and older are in [CHANGELOG-ARCHIVE.md](CHANGELOG-ARCHIVE.md).
   plus one check for a held lock. A BCrypt hash of strength 6 went from 176 to 161 ms (medians of eight
   JVMs each).
 
+- **`fields=true` analyses its events in about half the time** (#2068). One thread judges every field
+  event, and the workers wait for it when it falls behind. It joined and hashed a `field@object` string
+  twice per event, made a weak reference to look the object up, and read the object's state twice. In a
+  loop over the validator alone an event went from 229 to 106 ns with 200 objects and from 631 to 365 ns
+  with 20,000 (JDK 21, best of six).
+
 - **CI: a pull request runs only the findings regression builds it can change** (#2129). All 49 resolved
   their dependency trees on every push and drew 429s from Maven Central in required workflows. The
   nightly run still covers every build, and a dispatch with `usefulness-builds` now runs just those,
