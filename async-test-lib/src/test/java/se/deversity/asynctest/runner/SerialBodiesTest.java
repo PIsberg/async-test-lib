@@ -68,7 +68,6 @@ class SerialBodiesTest {
         String normal = stderrOf(config().build(), failsWhenOverlapped(bodies));
         assertTrue(normal.contains("two bodies overlapped"), normal);
         assertTrue(normal.contains("-D" + SerialBodies.PROPERTY + "=true"), "the failure names the control run: " + normal);
-        assertTrue(normal.contains("-Dasynctest.agent=off"), normal);
 
         System.setProperty(SerialBodies.PROPERTY, "true");
         bodies.set(0);
@@ -99,6 +98,54 @@ class SerialBodiesTest {
                     everyone.await();
                 }));
         assertTrue(timeout.getMessage().contains(SerialBodies.PROPERTY), timeout.getMessage());
+        for (Throwable workerFailure : timeout.getSuppressed()) {
+            assertFalse(String.valueOf(workerFailure).contains("lockInterruptibly")
+                    || java.util.Arrays.stream(workerFailure.getStackTrace())
+                            .anyMatch(frame -> frame.getClassName().equals(SerialBodies.class.getName())),
+                    "a worker cancelled while it waited for its turn is no failure of the test: " + workerFailure);
+        }
+    }
+
+    @Test
+    void theAgentIsNamedOnlyWhereItIsAttached() {
+        String without = SerialBodies.failedLine(null, THREADS, null);
+        String with = SerialBodies.failedLine(null, THREADS, "fields=true");
+        assertFalse(without.contains("agent"), without);
+        // -Dasynctest.agent=off does nothing to an agent the command line attached
+        assertTrue(with.contains("-javaagent:") && with.contains("-Dasynctest.agent=off"), with);
+    }
+
+    @Test
+    void aFailureInALaterRoundPromisesNoControlledReplay() {
+        System.setProperty(SerialBodies.PROPERTY, "true");
+        AtomicInteger bodies = new AtomicInteger();
+        String failed = stderrOf(config().controlledSchedule(true).build(), () -> {
+            if (bodies.incrementAndGet() > THREADS) {
+                throw new IllegalStateException("second round");
+            }
+        });
+        assertTrue(failed.contains("second round") && failed.contains("runSeed="), failed);
+        assertFalse(failed.contains("controlledSchedule = true) to replay the run"), "no schedule ran: " + failed);
+    }
+
+    @Test
+    void aRunTheGateFailsDoesNotSayItsBodiesPassed() {
+        System.setProperty(SerialBodies.PROPERTY, "true");
+        String failed = stderrOf(config().threads(2).invocations(1).detectLockLeaks(true)
+                .failOn(se.deversity.asynctest.FailOn.LOW).build(), () -> {
+            java.util.concurrent.locks.ReentrantLock lock = new java.util.concurrent.locks.ReentrantLock();
+            lock.lock();
+            se.deversity.asynctest.AsyncTestContext.lockLeakDetector().recordLockAcquired(lock, "leaked");
+        });
+        assertTrue(failed.contains("leaked"), failed);
+        assertFalse(failed.contains("bodies passed one at a time"), failed);
+    }
+
+    @Test
+    void aReplayedProbePrintsNoLineOfItsOwn() {
+        System.setProperty(SerialBodies.PROPERTY, "true");
+        String probe = stderrOf(config().invocations(1).controlledSchedule(true).replaySeed(7L).build(), () -> { });
+        assertFalse(probe.contains(SerialBodies.PROPERTY), "enumeration makes thousands of these: " + probe);
     }
 
     @Test

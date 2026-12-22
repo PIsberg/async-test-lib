@@ -553,7 +553,7 @@ public class ConcurrencyRunner {
                 progress = new RunProgress(i, config.invocations, remainingMs);
                 if (remainingMs <= 0) {
                     timeoutAlreadyReported = true;
-                    printTimedOutRunSeed(config, runSeed, i, actualThreads, runEscapes);
+                    printTimedOutRunSeed(config, controlled, runSeed, i, actualThreads, runEscapes);
                     throw RunReporter.timeoutError(effectiveTimeoutMs, null, phase2Analysis,
                             config.detectDeadlocks, progress, timeoutNotes(virtualWorkers, accessesBefore)
                                     + SerialBodies.timeoutNote(serial, actualThreads));
@@ -697,15 +697,15 @@ public class ConcurrencyRunner {
             // missing test (#426). It stays as the guard local to this branch.
             quiesceWorkers(executor, testMethod, liveWorkers);
             if (isTimeoutLike(e)) {
-                printTimedOutRunSeed(config, runSeed, progress.roundsCompleted(), actualThreads, runEscapes);
+                printTimedOutRunSeed(config, controlled, runSeed, progress.roundsCompleted(), actualThreads, runEscapes);
                 throw RunReporter.timeoutError(effectiveTimeoutMs, e, phase2Analysis, config.detectDeadlocks,
                         progressAfter(e, progress), timeoutNotes(virtualWorkers, accessesBefore)
                                 + SerialBodies.timeoutNote(serial, actualThreads));
             }
-            printLine(SerialBodies.failedLine(serial, actualThreads));
+            printLine(SerialBodies.failedLine(serial, actualThreads, TelemetryRegistry.agentArguments()));
             // A listener's error from the reports rides on the run's own failure (#1579).
             RunReporter.reportFailure(e, currentSeed, lastSchedule, config.scheduleDepth,
-                    failedRunSeedHint(config, runSeed, progress.roundsCompleted(), actualThreads, runEscapes),
+                    failedRunSeedHint(config, controlled, runSeed, progress.roundsCompleted(), actualThreads, runEscapes),
                     phase2Analysis)
                 .forEach(e::addSuppressed);
             throw e;
@@ -723,9 +723,9 @@ public class ConcurrencyRunner {
             // below must not read detector state that live workers are still writing.
             quiesceWorkers(executor, testMethod, liveWorkers);
             Throwable thrown = unwrap(t);
-            printLine(SerialBodies.failedLine(serial, actualThreads));
+            printLine(SerialBodies.failedLine(serial, actualThreads, TelemetryRegistry.agentArguments()));
             RunReporter.reportFailure(t, currentSeed, lastSchedule, config.scheduleDepth,
-                    failedRunSeedHint(config, runSeed, progress.roundsCompleted(), actualThreads, runEscapes),
+                    failedRunSeedHint(config, controlled, runSeed, progress.roundsCompleted(), actualThreads, runEscapes),
                     phase2Analysis)
                 .forEach(thrown::addSuppressed);
             throw thrown;
@@ -757,9 +757,6 @@ public class ConcurrencyRunner {
 
         // Nothing the runner can see failed, so a check the test makes next would have no seed to
         // name (#2106). Only where the seed decides the interleaving, and only a seed the runner drew.
-        if (serial != null) {
-            printLine(SerialBodies.passedLine(testMethod.getName(), (long) actualThreads * config.invocations));
-        }
         if (controlled && drewRunSeed(config)) {
             System.err.println(RunReporter.completedRunSeedHint(runSeed, actualThreads, config.scheduleDepth, runEscapes));
         }
@@ -778,6 +775,7 @@ public class ConcurrencyRunner {
         if (benchmarkRegression != null) {
             throw benchmarkRegression;
         }
+        printLine(SerialBodies.passedLine(serial, config, testMethod.getName(), actualThreads));
     }
 
     /** Prints a line of the runner's own to stderr, where the failure report goes; {@code null} prints none. */
@@ -808,23 +806,23 @@ public class ConcurrencyRunner {
      * {@return the line a failed run prints about its run seed, or {@code null} when it adds nothing to
      * the failing round's own seed: no round completed before it, or {@code replaySeed} pins them all}
      */
-    private static @Nullable String failedRunSeedHint(AsyncTestConfig config, long runSeed, int roundsBefore,
-                                                      int threads, long escapes) {
+    private static @Nullable String failedRunSeedHint(AsyncTestConfig config, boolean controlled, long runSeed,
+                                                      int roundsBefore, int threads, long escapes) {
         if (config.runSeed != 0L) {
             return RunReporter.pinnedRunSeedHint();
         }
         return roundsBefore > 0 && drewRunSeed(config)
-                ? RunReporter.failedRunSeedHint(runSeed, roundsBefore, threads, config.controlledSchedule,
+                ? RunReporter.failedRunSeedHint(runSeed, roundsBefore, threads, controlled,
                         config.scheduleDepth, escapes)
                 : null;
     }
 
     /** Prints the seed of a run that timed out, unless the test already names one: no other line does. */
-    private static void printTimedOutRunSeed(AsyncTestConfig config, long runSeed, int roundsBefore, int threads,
-                                             long escapes) {
+    private static void printTimedOutRunSeed(AsyncTestConfig config, boolean controlled, long runSeed,
+                                             int roundsBefore, int threads, long escapes) {
         if (drewRunSeed(config)) {
             System.err.println(RunReporter.timedOutRunSeedHint(runSeed, roundsBefore, threads,
-                    config.controlledSchedule, config.scheduleDepth, escapes));
+                    controlled, config.scheduleDepth, escapes));
         }
     }
 
@@ -1724,9 +1722,18 @@ public class ConcurrencyRunner {
                     runPastBarrier(workerSlot, round);
                     return;
                 }
-                serial.enter(); // past the barrier, so a round still starts with every worker there (#1708)
                 try {
-                    runPastBarrier(workerSlot, round);
+                    serial.enter(); // past the barrier, so a round still starts with every worker there (#1708)
+                } catch (InterruptedException whileWaiting) {
+                    if (round.timedOut) {
+                        return; // the runner's own cancel, not a failure of the test: no body ran here
+                    }
+                    throw whileWaiting;
+                }
+                try {
+                    if (!round.timedOut) {
+                        runPastBarrier(workerSlot, round);
+                    }
                 } finally {
                     serial.leave();
                 }
@@ -1848,6 +1855,7 @@ public class ConcurrencyRunner {
             if (phase1.livelock != null) {
                 phase1.livelock.roundTimedOut();
             }
+            round.timedOut = true;
             for (Future<?> worker : workers) {
                 worker.cancel(true);
             }
@@ -1891,6 +1899,8 @@ public class ConcurrencyRunner {
         /** Whether a worker's start-barrier wait ran out or found it broken: a timeout (#1507). */
         final java.util.concurrent.atomic.AtomicBoolean expiredAtBarrier =
                 new java.util.concurrent.atomic.AtomicBoolean();
+        /** Set before the workers are cancelled, so one still waiting for its turn starts no body (#1708). */
+        volatile boolean timedOut;
         /** The workers inside the body right now, sampled if the round runs out (#1393). */
         final Set<Thread> inBody = ConcurrentHashMap.newKeySet();
 

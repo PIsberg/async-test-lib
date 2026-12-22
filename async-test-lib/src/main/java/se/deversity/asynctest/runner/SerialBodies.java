@@ -3,6 +3,7 @@ package se.deversity.asynctest.runner;
 import java.util.concurrent.locks.ReentrantLock;
 
 import org.jspecify.annotations.Nullable;
+import se.deversity.asynctest.AsyncTestConfig;
 import se.deversity.asynctest.diagnostics.HappensBefore;
 
 /**
@@ -49,24 +50,40 @@ final class SerialBodies {
         turn.unlock();
     }
 
-    /** {@return the line a failed run prints: how to tell a race from an ordinary bug, or the answer} */
-    static @Nullable String failedLine(@Nullable SerialBodies serial, int threads) {
+    /**
+     * {@return the line a run whose body failed prints: how to tell a race from an ordinary bug, or what
+     * the control run found} {@code null} for one worker, which has nobody to overlap with.
+     *
+     * @param agentArguments the arguments the agent attached with, or {@code null} when it did not
+     */
+    static @Nullable String failedLine(@Nullable SerialBodies serial, int threads, @Nullable String agentArguments) {
         if (serial != null) {
-            return "[AsyncTest] This run failed with its bodies run one at a time (-D" + PROPERTY + "=true), so the"
-                    + " failure does not need two bodies to overlap. What is left is a bug one body shows alone,"
-                    + " state an earlier body left behind, or threads a body started itself.";
+            return "[AsyncTest] This run failed with its bodies run one at a time (-D" + PROPERTY + "=true), so no two"
+                    + " of them have to overlap for it. What is left: a bug one body shows alone, state an earlier body"
+                    + " left behind, threads a body started itself, or a body that waits for another and gave up.";
         }
         return threads == 1 ? null
                 : "[AsyncTest] Is it a race? Rerun with -D" + PROPERTY + "=true, which runs the same bodies one at a"
-                        + " time: a failure that goes away needs them to overlap. -Dasynctest.agent=off rules out the"
-                        + " agent's weaving the same way.";
+                        + " time: a failure that goes away each time points to an overlap."
+                        + (agentArguments == null ? "" : " To rule out the agent's weaving, rerun without it: take its"
+                                + " -javaagent: off the test JVM, or pass -Dasynctest.agent=off where the runner"
+                                + " attached it.");
     }
 
-    /** {@return the line a completed control run prints: a pass that must not be read as a clean run} */
-    static String passedLine(String testName, long bodies) {
-        return "[AsyncTest] All " + bodies + " bodies passed one at a time (-D" + PROPERTY + "=true) in " + testName
-                + ". No two overlapped, so this says nothing about concurrency by itself; if the test fails without"
-                + " the property, the failure needs overlapping bodies.";
+    /**
+     * {@return the line a completed control run prints, a pass that must not be read as a clean run, or
+     * {@code null} for one that replays a single controlled round} Enumerating scenarios makes up to
+     * 20,000 of those, one per scenario and schedule.
+     */
+    static @Nullable String passedLine(@Nullable SerialBodies serial, AsyncTestConfig config, String testName,
+                                       int threads) {
+        if (serial == null || (config.controlledSchedule && config.replaySeed != 0L && config.invocations == 1)) {
+            return null;
+        }
+        return "[AsyncTest] All " + (long) threads * config.invocations + " bodies passed one at a time (-D" + PROPERTY
+                + "=true) in " + testName + ". No two overlapped, so this alone says nothing about concurrency; a body"
+                + " that keeps failing without the property points to an overlap"
+                + (config.injectInterrupts ? ", or to the interrupts this run did not inject." : ".");
     }
 
     /** {@return what a timeout says about the option, or "" when it is off} */
