@@ -14,6 +14,14 @@ Releases 1.13.2 and older are in [CHANGELOG-ARCHIVE.md](CHANGELOG-ARCHIVE.md).
   newest its Java 21 leg can load; a JDK 25 regression build now holds the same two facts on 9.1.0:
   `compact()` throws while writers update, and no detector reports it. Tests only.
 
+- **`RunOutcomes` checks the order an observer is told state changes in** (#2023). SmallRye Fault
+  Tolerance's circuit breaker tells its `onStateChange` observer after the compare-and-set, on
+  whichever thread won, so the observer can hear `OPEN` twice in a row or end on a state that is gone.
+  `recordState(subject, state)` records what an observer was told, `assertStateOrder(initial, legal)`
+  names each subject told an order its legal transitions do not allow, and
+  `assertLastState(subject, actual)` compares the last state told with the real one. The pinned
+  SmallRye defect (#2019) now fails on it instead of a hand-written switch.
+
 - **`RunOutcomes` checks that nothing calls back after a cancel** (#1971). SNMP4J calls its listener
   again after `Snmp.cancel()` returned, because a retry stays armed, and OpenFeign's async client
   sends one more request after its future was cancelled; neither had a ready-made check.

@@ -18,7 +18,7 @@ fails a pinned test that has none, and derives the table below and the row table
 | Kind | Means |
 |---|---|
 | `DETECTOR` | the test asserts that a detector reports the defect |
-| `SPEC` | a ready-made check fails it: `SequentialSpec.winners`, `cleanLoans`, `latestWrite`, `RunOutcomes.assertRunAtMostOnce`, `assertAcknowledgedApplied`, `assertNotCalledBackAfterCancel`, `injectInterrupts`, `AsyncAssert.assertDeliveryRecovers`, `AsyncAssert.assertSettles` |
+| `SPEC` | a ready-made check fails it: `SequentialSpec.winners`, `cleanLoans`, `latestWrite`, `RunOutcomes.assertRunAtMostOnce`, `assertAcknowledgedApplied`, `assertNotCalledBackAfterCancel`, `assertStateOrder`, `injectInterrupts`, `AsyncAssert.assertDeliveryRecovers`, `AsyncAssert.assertSettles` |
 | `INVARIANT` | an assertion the test's author wrote fails it |
 | `EXCEPTION` | the library throws in the body and the run fails, with no check written |
 | `MISS` | the test pins that the defect happens and no detector reports it |
@@ -26,8 +26,8 @@ fails a pinned test that has none, and derives the table below and the row table
 | Caught by | Tests | Findings |
 |---|---|---|
 | DETECTOR | 11 | 9 |
-| SPEC | 19 | 19 |
-| INVARIANT | 63 | 62 |
+| SPEC | 20 | 20 |
+| INVARIANT | 62 | 61 |
 | EXCEPTION | 4 | 4 |
 | MISS | 2 | 1 |
 | all | 99 | 94 |
@@ -41,8 +41,8 @@ findings add up to 95 because #1915 counts under both `INVARIANT` and `SPEC`. Re
   Collections, Netty, MINA SSHD, Flyway); the other four are shared state: Velocity's and Camel's in
   corpus-eval, and MINA's encoder (`SHARED_CHARSET_CODER`) and JGroups' counter
   (`ATOMICITY_VIOLATIONS`) in the agent pairs.
-- **Ready-made checks catch 19.** Fourteen are defects that #1938, #1939, #1940, #1941, #1719 or #1971 turned
-  from a hand-written assertion into a spec call. Three are reconnect
+- **Ready-made checks catch 20.** Fifteen are defects that #1938, #1939, #1940, #1941, #1719, #1971 or
+  #2023 turned from a hand-written assertion into a spec call. Three are reconnect
   defects, pinned over a `LoopbackLink` when their builds were added: Milo's delay (#1948) and
   RSocket's stalled resume (#1953) with `AsyncAssert.assertDeliveryRecovers`, and the HiveMQ
   client's redelivery loop (#1951) with `AsyncAssert.assertSettles`. The other two are lost interrupts, Solr's commit
@@ -51,7 +51,7 @@ findings add up to 95 because #1915 counts under both `INVARIANT` and `SPEC`. Re
   with the flag cleared, and `injectInterrupts` counts any exception as the interrupt passed on.
   Since 1.17.0 a body can judge such a call itself with `AsyncTestContext.interruptInjected()`
   (#2078); the pinned test has not been moved.
-- **The author's own assertion catches 62 findings,** and the library throwing catches 4 more. That is
+- **The author's own assertion catches 61 findings,** and the library throwing catches 4 more. That is
   the product too: the run puts the threads in the window, and the check is a line of the test. It
   is not a detector finding, and the README says so.
 - **One is a recorded miss:** DataSketches' `compact()` throws while writers update and no detector
@@ -176,7 +176,7 @@ the next candidate.
 | #2016 | regressions/r2dbc-pool | `CancelledCloseTest` | INVARIANT |  |
 | #2017 | regressions/r2dbc-pool | `ValidationThrowTest` | INVARIANT |  |
 | #2018 | regressions/smallrye-fault-tolerance | `TimeoutEdgeInterruptTest` | INVARIANT |  |
-| #2019 | regressions/smallrye-fault-tolerance | `CircuitBreakerObserverTest` | INVARIANT |  |
+| #2019 | regressions/smallrye-fault-tolerance | `CircuitBreakerObserverTest` | SPEC | RunOutcomes.assertStateOrder |
 | #2020 | regressions/calcite | `SharedConnectionStatementsTest` | INVARIANT |  |
 | #2025 | regressions/openfeign | `CancelDuringRetrySleepTest` | SPEC | RunOutcomes.assertNotCalledBackAfterCancel |
 | #2026 | regressions/openfeign | `RacingFirstCallersTest` | INVARIANT |  |

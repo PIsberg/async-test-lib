@@ -455,6 +455,7 @@ static void check() {
 | `recordValue(value)` / `assertDistinct()` | no value was recorded twice (compared with `equals`) |
 | `expectCallback(call)` / `recordCallback(call, outcome)` / `assertCalledBackOnce()` (1.15.2) | every call's callback ran exactly once: not twice (a response and a timeout), and not never |
 | `recordCancelled(call)` / `recordCallback(call, outcome)` / `assertNotCalledBackAfterCancel(grace)` (1.17.0) | no callback of a cancelled call ran more than `grace` after the cancel returned |
+| `recordState(subject, state)` / `assertStateOrder(initial, legal)` / `assertLastState(subject, actual)` (1.17.0) | an observer was told state changes in an order they can happen in, and ended on the real state |
 | `recordSubmission(id, accepted)` / `recordRun(id)` / `assertRunAtMostOnce()` (1.15.2) | a job, listener or event ran at most once per id, once when a submission of it was accepted, and not when every submission was refused |
 | `recordAck(effect, Ack.ACKED / FAILED / UNKNOWN)` / `assertAcknowledgedApplied(found)` (1.15.2) | what each caller was told matches a final read: an acknowledged effect is there exactly once, a failed one is not, an unknown one at most once |
 
@@ -468,6 +469,11 @@ For a call that can be cancelled (#1971), call `recordCancelled` right after `ca
 `grace` covers a callback already on its way at the cancel: pick it well under that retry's delay.
 The check fails when no cancel was recorded, since it then checked nothing. Give both calls an equal
 key: a future on one side and its request id on the other never meet, and the check passes.
+For an observer of state changes (#2023), call `recordState` as its first statement and pass
+`assertStateOrder` the state before the first change and what may follow each state, such as
+`Map.of(CLOSED, Set.of(OPEN), OPEN, Set.of(HALF_OPEN), HALF_OPEN, Set.of(OPEN, CLOSED))`. A library
+that tells the observer after its compare-and-set, on whichever thread won, can tell it `OPEN` twice.
+Read first whether the library promises an order at all.
 For at most once (#1939), record each competing submission with what the caller was told and
 each run from wherever the work runs, the job's step or the listener, on any thread. Two callers
 both told "accepted" for one run pass, since an idempotent submit may answer that way; a check

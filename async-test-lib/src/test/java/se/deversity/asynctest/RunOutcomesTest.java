@@ -272,6 +272,104 @@ class RunOutcomesTest {
         cancelEachRequest(true).assertNotCalledBackAfterCancel(Duration.ofMillis(20));
     }
 
+    // --- state changes in an order they can happen in (#2023)
+
+    private enum Breaker { CLOSED, OPEN, HALF_OPEN }
+
+    private static final Map<Breaker, Set<Breaker>> BREAKER = Map.of(
+            Breaker.CLOSED, Set.of(Breaker.OPEN),
+            Breaker.OPEN, Set.of(Breaker.HALF_OPEN),
+            Breaker.HALF_OPEN, Set.of(Breaker.OPEN, Breaker.CLOSED));
+
+    @Test
+    void anImpossibleOrderIsNamed() {
+        RunOutcomes outcomes = new RunOutcomes();
+        for (Breaker told : List.of(Breaker.OPEN, Breaker.HALF_OPEN, Breaker.CLOSED, Breaker.OPEN)) {
+            outcomes.recordState("fine", told);
+        }
+        for (Breaker told : List.of(Breaker.OPEN, Breaker.OPEN, Breaker.HALF_OPEN, Breaker.HALF_OPEN)) {
+            outcomes.recordState("swapped", told);
+        }
+        AssertionError e = assertThrows(AssertionError.class,
+                () -> outcomes.assertStateOrder(Breaker.CLOSED, BREAKER));
+        assertTrue(e.getMessage().startsWith("1 of 2 subjects"), e.getMessage());
+        assertTrue(e.getMessage().contains("swapped (told OPEN after OPEN as change 2, 2 of 4 impossible)"),
+                e.getMessage());
+    }
+
+    @Test
+    void theFirstChangeIsJudgedAgainstTheInitialState() {
+        RunOutcomes outcomes = new RunOutcomes();
+        outcomes.recordState("b", Breaker.HALF_OPEN);
+        AssertionError e = assertThrows(AssertionError.class,
+                () -> outcomes.assertStateOrder(Breaker.CLOSED, BREAKER));
+        assertTrue(e.getMessage().contains("HALF_OPEN after CLOSED"), e.getMessage());
+        assertDoesNotThrow(() -> outcomes.assertStateOrder(Breaker.OPEN, BREAKER));
+        assertThrows(AssertionError.class, () -> outcomes.assertStateOrder(Breaker.OPEN, Map.of()),
+                "a state with no entry is final");
+    }
+
+    @Test
+    void theLastStateToldIsComparedWithTheActualOne() {
+        RunOutcomes outcomes = new RunOutcomes();
+        AssertionError never = assertThrows(AssertionError.class, () -> outcomes.assertLastState("b", Breaker.OPEN));
+        assertTrue(never.getMessage().contains("never told any state"), never.getMessage());
+        outcomes.recordState("b", Breaker.HALF_OPEN);
+        outcomes.recordState("b", Breaker.OPEN);
+        assertDoesNotThrow(() -> outcomes.assertLastState("b", Breaker.OPEN));
+        AssertionError stale = assertThrows(AssertionError.class,
+                () -> outcomes.assertLastState("b", Breaker.HALF_OPEN));
+        assertTrue(stale.getMessage().contains("b is HALF_OPEN, but its observer was last told OPEN"),
+                stale.getMessage());
+    }
+
+    @Test
+    void aRunThatRecordedNoStateIsNotAPass() {
+        RunOutcomes outcomes = new RunOutcomes();
+        AssertionError e = assertThrows(AssertionError.class,
+                () -> outcomes.assertStateOrder(Breaker.CLOSED, BREAKER));
+        assertTrue(e.getMessage().contains("nothing was checked"), e.getMessage());
+        assertThrows(NullPointerException.class, () -> outcomes.recordState(null, Breaker.OPEN));
+        assertThrows(NullPointerException.class, () -> outcomes.recordState("b", null));
+    }
+
+    /** Two workers move one switch off, on, off, ... and tell its observer after or inside the change. */
+    private static RunOutcomes toggle(boolean tellUnderTheLock) throws Throwable {
+        RunOutcomes outcomes = new RunOutcomes();
+        AtomicLong switched = new AtomicLong();
+        Object lock = new Object();
+        AsyncTestRunner.run(AsyncTestConfig.builder().threads(2).invocations(50).useVirtualThreads(false)
+                .timeoutMs(60_000).licenseMockMode(true).build(), () -> {
+            if (tellUnderTheLock) {
+                synchronized (lock) {
+                    outcomes.recordState("switch", switched.getAndIncrement() % 2 == 0 ? "on" : "off");
+                }
+            } else {
+                boolean on = switched.getAndIncrement() % 2 == 0;
+                AsyncTestContext.rendezvous(); // both have switched before either tells
+                if (on) {
+                    Thread.sleep(2);
+                }
+                outcomes.recordState("switch", on ? "on" : "off");
+            }
+        });
+        return outcomes;
+    }
+
+    private static final Map<String, Set<String>> SWITCH = Map.of("off", Set.of("on"), "on", Set.of("off"));
+
+    @Test
+    void anObserverToldAfterTheChangeIsReported() throws Throwable {
+        AssertionError e = assertThrows(AssertionError.class,
+                () -> toggle(false).assertStateOrder("off", SWITCH));
+        assertTrue(e.getMessage().contains("off after off"), e.getMessage());
+    }
+
+    @Test
+    void anObserverToldInsideTheChangeIsNot() throws Throwable {
+        toggle(true).assertStateOrder("off", SWITCH);
+    }
+
     // --- at most once per submission (#1939)
 
     @Test

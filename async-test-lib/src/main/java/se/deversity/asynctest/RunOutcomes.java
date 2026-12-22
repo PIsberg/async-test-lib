@@ -26,7 +26,7 @@ import se.deversity.vibetags.annotations.AIThreadSafe;
  * Counts what the workers of an {@code @AsyncTest} run did, and asserts on the totals once the run
  * is over: that a gate ran exactly once, that a lock was won at most once, that every worker
  * handed out a different id, that every call's callback ran exactly once and none after its cancel, that a submitted
- * job ran at most once, that what each caller was told matches what a final read finds.
+ * job ran at most once, that an observer is told state changes in an order they can happen in, that what each caller was told matches what a final read finds.
  *
  * <p>Hold one in a static field (or an instance field: the runner drives every round against one
  * test instance), record from the body, and assert in {@code @AfterAll} or {@code @AfterEach}:
@@ -55,7 +55,7 @@ import se.deversity.vibetags.annotations.AIThreadSafe;
  */
 @AIThreadSafe(strategy = AIThreadSafe.Strategy.LOCK_FREE, note = "Counts are LongAdders and values"
         + " sit in a ConcurrentHashMap merge, each call's callbacks in its own"
-        + " ConcurrentLinkedQueue, each cancel's time set once with putIfAbsent, each submitted id's counts in LongAdders and each effect's"
+        + " ConcurrentLinkedQueue, each subject's states in arrival order in one too, each cancel's time set once with putIfAbsent, each submitted id's counts in LongAdders and each effect's"
         + " acknowledgements in a ConcurrentLinkedQueue, so concurrent recorders never lose an update; the"
         + " assertions read totals after the run, when no worker is still recording.")
 @API(status = Status.EXPERIMENTAL, since = "1.13.0")
@@ -70,6 +70,7 @@ public final class RunOutcomes {
     private final ConcurrentMap<String, Event> events = new ConcurrentHashMap<>();
     private final ConcurrentMap<Object, Integer> values = new ConcurrentHashMap<>();
     private final ConcurrentMap<Object, Queue<String>> callbacks = new ConcurrentHashMap<>();
+    private final ConcurrentMap<Object, Queue<Object>> states = new ConcurrentHashMap<>();
     private final ConcurrentMap<Object, Long> cancelledAt = new ConcurrentHashMap<>();
     private final ConcurrentMap<Object, Queue<Late>> afterCancel = new ConcurrentHashMap<>();
     private final ConcurrentMap<Object, Submissions> submissions = new ConcurrentHashMap<>();
@@ -224,6 +225,93 @@ public final class RunOutcomes {
                     .add(new Late(outcome, System.nanoTime() - cancelled));
         }
         callbacks.computeIfAbsent(call, k -> new ConcurrentLinkedQueue<>()).add(outcome);
+    }
+
+    /**
+     * Records that an observer of {@code subject} was told it is now in {@code state}: a circuit
+     * breaker's {@code onStateChange}, a connection listener, a leader election callback. Call it as
+     * the observer's first statement, so the recorded order is the order of arrival.
+     *
+     * @param subject what changed state, compared with {@code equals}: the breaker, or its name
+     * @param state   the state the observer was told
+     * @since 1.17.0
+     */
+    public void recordState(Object subject, Object state) {
+        Objects.requireNonNull(state, "state");
+        states.computeIfAbsent(Objects.requireNonNull(subject, "subject"), k -> new ConcurrentLinkedQueue<>())
+                .add(state);
+    }
+
+    /**
+     * Fails if the states recorded for a subject could not follow each other (#2023). A library
+     * that changes its state with a compare-and-set and then tells the observer on whichever thread
+     * won can tell it two changes in the reverse order, {@code OPEN} twice in a row for a breaker,
+     * and the observer then acts on, or ends on, a state that is long gone.
+     *
+     * <p>Not every library promises an order: read what its documentation says before calling a
+     * failure a defect.
+     *
+     * @param initial the state every subject is in before its first change
+     * @param legal   the states that may follow each state; one with no entry may be followed by none
+     * @throws AssertionError listing, for each subject told an impossible order, the first such
+     *                        change and how many there were; or when no state was recorded, since
+     *                        nothing was checked then
+     * @since 1.17.0
+     */
+    public void assertStateOrder(Object initial, Map<?, ? extends Collection<?>> legal) {
+        Objects.requireNonNull(initial, "initial");
+        if (states.isEmpty()) {
+            throw new AssertionError("no state was recorded, so nothing was checked:"
+                    + " call recordState from the observer");
+        }
+        Map<String, String> impossible = new TreeMap<>();
+        states.forEach((subject, told) -> {
+            Object before = initial;
+            int arrivals = 0;
+            int wrong = 0;
+            String first = "";
+            for (Object state : told) {
+                arrivals++;
+                Collection<?> next = legal.get(before);
+                if (next == null || !next.contains(state)) {
+                    wrong++;
+                    if (wrong == 1) {
+                        first = state + " after " + before + " as change " + arrivals;
+                    }
+                }
+                before = state;
+            }
+            if (wrong > 0) {
+                impossible.put(String.valueOf(subject), "told " + first + ", " + wrong + " of " + arrivals
+                        + " impossible");
+            }
+        });
+        if (!impossible.isEmpty()) {
+            throw new AssertionError(impossible.size() + " of " + states.size()
+                    + " subjects were told state changes in an order they cannot take: "
+                    + listed(impossible.entrySet().stream().map(i -> i.getKey() + " (" + i.getValue() + ")").toList()));
+        }
+    }
+
+    /**
+     * Fails if the last state recorded for {@code subject} is not the one it is in (#2023): an
+     * observer told the last two changes in the reverse order keeps the wrong one for good. Call
+     * it once the subject is quiet and its last notification has had time to arrive.
+     *
+     * @param subject what changed state, as given to {@link #recordState}
+     * @param actual  the state the subject itself reports now
+     * @throws AssertionError when the observer was last told another state, or none
+     * @since 1.17.0
+     */
+    public void assertLastState(Object subject, Object actual) {
+        Object last = null;
+        for (Object state : states.getOrDefault(subject, new ConcurrentLinkedQueue<>())) {
+            last = state;
+        }
+        if (!Objects.equals(last, actual)) {
+            throw new AssertionError(subject + " is " + actual + ", but its observer was "
+                    + (last == null ? "never told any state" : "last told " + last));
+        }
     }
 
     /**
