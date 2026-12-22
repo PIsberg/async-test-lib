@@ -49,19 +49,19 @@ Part of the [Agent Instrumentation Guide](../AGENT.md).
   | `fields=true` off, library woven | 30, 32 | 3, 7 |
   | `fields=true` on the library (default for this probe) | 2, 3 | 0, 0 |
 
-  Measured again on 1.17.0-SNAPSHOT (#1863), `MemoryStore` only, three to six runs each:
+  Measured again on 1.17.0-SNAPSHOT (#1863), `MemoryStore` only, three to ten runs each:
 
   | Setup | Names with two owners, 100 rounds | 600 rounds |
   |---|---|---|
   | agent off | 42 to 61 | 324 to 349 |
   | agent off, JVM in interpreter mode (`-Xint`) | 4 to 8 | |
-  | library woven with neither option | 40 to 49 | |
-  | `collections=true` | 14 to 20 | |
-  | `fields=true;collections=true` | 0 to 2 | 1 to 2 |
+  | library woven with neither option | 45 to 56 | |
+  | `collections=true` | 24 to 35 | |
+  | `fields=true;collections=true` | 1 to 4 | 1 to 2 |
   | both, and `perturb = true` | 0 to 5 | |
   | both, with a field hook that returns at once | 2 to 4 | 11 to 22 |
 
-  Each option takes its share. Even an empty field hook leaves this race about 19 times rarer than with
+  `collections=true` alone costs about half of the catches, and `fields=true` most of the rest. Even an empty field hook leaves this race about 19 times rarer than with
   the agent off, so a cheaper one would help and not restore it. The likely cause is that woven code is
   slower: an interpreter with no agent hides the race too. More rounds do not restore the rate, but each
   run of 600 still caught it.
