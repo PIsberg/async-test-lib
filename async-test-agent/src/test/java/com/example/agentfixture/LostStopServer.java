@@ -1,5 +1,8 @@
 package com.example.agentfixture;
 
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.locks.LockSupport;
+
 /**
  * A run loop with a stop flag (#2046). {@link #serveClearing} clears the flag as it starts, as
  * Thrift's {@code TThreadPoolServer.preServe} and Angus Mail's {@code IdleManager.select} do, so a
@@ -75,6 +78,56 @@ public class LostStopServer {
         loop.start();
         loop.join();
         return passes[0];
+    }
+
+    /**
+     * Thrift's {@code serve()} shape (#2261): {@code preServe()} clears the flag and returns, then
+     * {@code execute()} tests it once and, seeing no stop, blocks in what stands for {@code accept()},
+     * here a 300 ms park, so a stop that ran first is lost while the loop sits blocked.
+     *
+     * @param tested counted down once the flag has been tested
+     */
+    public void serveClearingThenBlock(CountDownLatch tested) {
+        preServe();
+        execute(tested);
+    }
+
+    /** TThreadPoolServer 0.13 and later: the clear is in a helper that returns. */
+    private void preServe() {
+        stopped = false;
+    }
+
+    /** One test of the flag, then a blocking accept(). */
+    private void execute(CountDownLatch tested) {
+        boolean stop = stopped;
+        tested.countDown();
+        if (!stop) {
+            LockSupport.parkNanos(300_000_000L); // accept()
+        }
+    }
+
+    /**
+     * Starts {@link #serveClearingThenBlock} on a new thread that waits 20 ms first, calls
+     * {@link #stop()} meanwhile, and returns once the loop has tested its flag, so the round ends with
+     * the loop blocked.
+     *
+     * @throws InterruptedException if the calling thread is interrupted while waiting
+     */
+    public static void stopBeforeTheBlockingLoop() throws InterruptedException {
+        LostStopServer server = new LostStopServer();
+        CountDownLatch tested = new CountDownLatch(1);
+        Thread loop = new Thread(() -> {
+            try {
+                Thread.sleep(20);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                return;
+            }
+            server.serveClearingThenBlock(tested);
+        });
+        loop.start();
+        server.stop();
+        tested.await();
     }
 
     private int loop(int limit) {

@@ -594,6 +594,10 @@ public class MissedSignalDetector implements RoundScoped {
         /** How often that thread read the flag back {@code false} since the clear. */
         int clearerReads;
         String clearerName = "";
+        /** That thread, for its stack when the round ends (#2261); dropped with the round's flags. */
+        @Nullable Thread clearer;
+        /** The method that made that thread's first read back of {@code false}, the frame above the hooks (#2261). */
+        SiteCapture.@Nullable Site readAt;
         SiteCapture.@Nullable Site clearedAt;
 
         /** {@return the finding this flag's candidate clear makes, or {@code null}}; holding its monitor. */
@@ -605,6 +609,25 @@ public class MissedSignalDetector implements RoundScoped {
                     "%s set true by thread '%s' was set false by thread '%s' before any other thread read it,"
                             + " with nothing ordering the two, and '%s' then kept reading it false: the stop was lost",
                     shortField(field), setterName, clearerName, clearerName);
+        }
+
+        /**
+         * {@return the clearing thread when the candidate rests on a single read of a stop-named field,
+         * so its stack decides it (#2261), or {@code null}}; holding its monitor
+         */
+        @Nullable Thread readOnce(String field) {
+            return clearerId != 0 && clearerReads < POLLED && readAt != null
+                    && namesAStop(field) ? clearer : null;
+        }
+
+        /** {@return the finding for a single read whose method is still running}; holding its monitor. */
+        String blockedStop(String field, SiteCapture.Site read) {
+            return String.format(Locale.ROOT,
+                    "%s set true by thread '%s' was set false by thread '%s' before any other thread read it,"
+                            + " with nothing ordering the two, and '%s' read it false in %s.%s and was still"
+                            + " inside it when its round ended: the stop was lost",
+                    shortField(field), setterName, clearerName, clearerName, simpleName(read.className()),
+                    read.methodName());
         }
     }
 
@@ -633,16 +656,19 @@ public class MissedSignalDetector implements RoundScoped {
      * A store of {@code false} by another thread, before any thread but the setter read {@code true}
      * and with no happens-before from the set, overwrote a signal nobody received: it becomes a
      * candidate. A candidate whose clearing thread reads the flag back {@code false} at least twice
-     * (its run loop testing its stop flag, {@link #agentFlagLoaded}), and that no later set or read of
-     * {@code true} by that thread cancels, is reported when the round ends or at analysis. That is the
+     * (its run loop testing its stop flag, {@link #agentFlagLoaded}), or, on a field named like a stop
+     * ({@link #namesAStop}), once in a method it is still inside when the round ends (a loop blocked
+     * in {@code accept}, #2261), and that no later set by any thread and no read of {@code true} by the
+     * clearing thread cancels, is reported when the round ends or at analysis. That is the
      * run loop that clears its stop flag as it starts: Thrift's {@code preServe} sets
      * {@code stopped_ = false} and Angus Mail's {@code IdleManager.select} sets {@code die = false}, so
      * a {@code stop()} that ran first is undone and the loop never ends. Not reported: a clear ordered
      * after the set (the clearing thread was started or joined after it, or took the set's value
      * through a latch, a queue or a volatile or atomic read of a later write; a monitor or lock alone
      * is no edge), which is a restart; the setter's own clear; a clear whose thread reads the flag back
-     * at most once, such as a {@code stop()} checking {@code isRunning()} after clearing a flag the
-     * loop never read; and a clear in a later round.
+     * at most once and has left the method that cleared it by the end of the round, such as a
+     * {@code stop()} checking {@code isRunning()} after clearing a flag the loop never read; and a
+     * clear in a later round.
      *
      * @param owner the object whose field was written, or the declaring class for a static field
      * @param set   whether the store wrote {@code true}
@@ -699,6 +725,8 @@ public class MissedSignalDetector implements RoundScoped {
         flag.clearerId = thread.threadId();
         flag.clearerReads = 0;
         flag.clearerName = thread.getName();
+        flag.clearer = thread;
+        flag.readAt = null;
         flag.clearedAt = null;
         return true;
     }
@@ -729,6 +757,7 @@ public class MissedSignalDetector implements RoundScoped {
         if (!seeing && flag.clearerId != me) {
             return;
         }
+        boolean firstRead = false;
         synchronized (flag) {
             if (set && flag.setterId != 0 && flag.setterId != me) {
                 flag.seen = true;
@@ -738,9 +767,68 @@ public class MissedSignalDetector implements RoundScoped {
                     flag.clearerId = 0;
                 } else {
                     flag.clearerReads++;
+                    firstRead = flag.clearerReads == 1;
                 }
             }
         }
+        if (firstRead && namesAStop(field)) { // where the loop tests its flag, for #2261; outside the monitor
+            SiteCapture.Site read = hookCaller();
+            synchronized (flag) {
+                if (flag.clearerId == me && flag.readAt == null) {
+                    flag.readAt = read;
+                }
+            }
+        }
+    }
+
+    /** Field-name words that say {@code true} means stop, for the single-read path (#2261). */
+    private static final String[] STOP_WORDS = {
+        "stop", "shutdown", "close", "die", "dead", "cancel", "terminat", "quit", "exit", "abort", "kill", "halt",
+    };
+
+    /**
+     * {@return whether the simple name of {@code field} says that {@code true} stops something}
+     * A single read before blocking is also what a correct wake-up loop does after clearing its
+     * {@code wakeup} or {@code dirty} flag and draining the work that set it, so only a field named
+     * like a stop is confirmed on one read; two reads confirm any {@code boolean} (#2261).
+     */
+    static boolean namesAStop(String field) {
+        String name = field.substring(field.lastIndexOf('.') + 1).toLowerCase(Locale.ROOT);
+        for (String word : STOP_WORDS) {
+            if (name.contains(word)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /** Walks the calling thread's stack for {@link #hookCaller()}. */
+    private static final StackWalker HOOK_WALKER = StackWalker.getInstance();
+
+    /**
+     * {@return the frame that made the read, the first one above the library's hooks, or {@code null}}
+     * Not {@link SiteCapture#capture()}, which also skips user classes named like a monitor or a
+     * validator and would name their caller, whose method may still be running (#2261).
+     */
+    private static SiteCapture.@Nullable Site hookCaller() {
+        return HOOK_WALKER.walk(frames -> frames
+                .dropWhile(frame -> isHookFrame(frame.getClassName()))
+                .findFirst()
+                .map(SiteCapture.Site::of)
+                .orElse(null));
+    }
+
+    /** {@return whether {@code className} is one of the classes a woven read passes through to get here} */
+    private static boolean isHookFrame(String className) {
+        return isClassOrNested(className, MissedSignalDetector.class.getName())
+                || isClassOrNested(className, "se.deversity.asynctest.AgentConcurrencyUtilHooks")
+                || isClassOrNested(className, "se.deversity.asynctest.telemetry.TelemetryRegistry");
+    }
+
+    /** {@return whether {@code className} is {@code outer} or a class nested in it}; a test named after it is neither */
+    private static boolean isClassOrNested(String className, String outer) {
+        return className.startsWith(outer)
+                && (className.length() == outer.length() || className.charAt(outer.length()) == '$');
     }
 
     /** Moves every confirmed candidate of the round into the findings; on the runner thread or at analysis. */
@@ -750,15 +838,58 @@ public class MissedSignalDetector implements RoundScoped {
                 Flag flag = entry.getValue();
                 String finding;
                 SiteCapture.Site site;
+                Thread readOnce;
+                SiteCapture.Site read;
                 synchronized (flag) {
                     finding = flag.lostStop(entry.getKey());
                     site = flag.clearedAt;
+                    readOnce = finding == null ? flag.readOnce(entry.getKey()) : null;
+                    read = flag.readAt;
+                }
+                if (readOnce != null && read != null && stillInside(readOnce, read)) {
+                    synchronized (flag) { // a loop that tested its flag once and blocked (#2261)
+                        // Only if nothing cancelled it while the stack was read, unlocked.
+                        if (flag.readOnce(entry.getKey()) == readOnce && read.equals(flag.readAt)) { // NOPMD CompareObjectsWithEquals - this very thread
+                            finding = flag.blockedStop(entry.getKey(), read);
+                        }
+                    }
                 }
                 if (finding != null && lostFlags.putIfAbsent(entry.getKey(), finding) == null && site != null) {
                     clearedAt.put(entry.getKey(), site);
                 }
             }
         }
+    }
+
+    /**
+     * {@return whether {@code thread} is alive and runs, somewhere on its stack, the method that made
+     * {@code site}} A loop that tested its stop flag once and then blocked (in {@code accept},
+     * {@code take}) is still inside the method that made that test when its round ends; a
+     * {@code stop()} that checked {@code isRunning()} once has returned from it (#2261). The match is
+     * by class and method name, so an overload or another activation of the same method counts too.
+     * Read on the runner thread or at analysis.
+     */
+    private static boolean stillInside(Thread thread, SiteCapture.Site site) {
+        if (!thread.isAlive()) {
+            return false;
+        }
+        StackTraceElement[] stack;
+        try {
+            stack = thread.getStackTrace();
+        } catch (RuntimeException e) { // NOPMD - a stack we may not read decides nothing
+            return false;
+        }
+        for (StackTraceElement frame : stack) {
+            if (frame.getClassName().equals(site.className()) && frame.getMethodName().equals(site.methodName())) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /** {@return {@code className} without its package} */
+    private static String simpleName(String className) {
+        return className.substring(className.lastIndexOf('.') + 1);
     }
 
     /** {@return the state of {@code owner}'s {@code field}, created only for a set, never past the cap} */

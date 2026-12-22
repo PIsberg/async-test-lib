@@ -744,10 +744,13 @@ detector keeps only a field declared `boolean` (looked up once per class and fie
 stores a `boolean` as an `int`; a field whose lookup fails, a type missing at run time among them,
 is no flag). A set records the setter and its clock; a clear by another thread, before any thread
 but the setter read the flag `true` and with no happens-before from the set, is a candidate, which
-the clearing thread confirms by reading the flag back `false` twice and cancels by setting it or
-reading it `true`; confirmed candidates are reported when the round ends or at analysis
-(`LostStopWeavingTest`; its twins in `LostStopKeptWeavingTest` leave the flag alone, or start the
-clearing loop only after the stop). Until any thread of the JVM has set a followed flag, a store of
+the clearing thread confirms by reading the flag back `false` twice, or, on a field named like a
+stop, once in a method it is still running when the round ends (its stack is read then, on the
+runner thread, and matched against the frame above the library's hooks that made the read, #2261).
+A later set by any thread, or a read of `true` by the clearing thread, cancels it. Confirmed
+candidates are reported when the round ends or at analysis (`LostStopWeavingTest`,
+`LostStopBlockedWeavingTest`; the twins in `LostStopKeptWeavingTest` leave the flag alone, or start
+the clearing loop only after the stop). Until any thread of the JVM has set a followed flag, a store of
 `0` and every read return after one volatile read; after that, each pays the lookup of the
 calling thread's run. Both threads must belong to the run: a thread started from code the agent
 does not weave is not followed (with `collections=true` the woven `Thread.start` attributes it),

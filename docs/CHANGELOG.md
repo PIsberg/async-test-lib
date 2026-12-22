@@ -10,16 +10,18 @@ Releases 1.13.2 and older are in [CHANGELOG-ARCHIVE.md](CHANGELOG-ARCHIVE.md).
 
 ### Added
 
-- **`MISSED_SIGNAL` reports a stop flag the run loop cleared before it saw it** (#2046). Thrift's
-  `TThreadPoolServer.preServe` sets `stopped_ = false` and Angus Mail's `IdleManager.select` sets
-  `die = false`, so a `stop()` that ran first is undone and the loop spins on; the library reported
-  only the symptom (a leaked thread, a latch never released). With `fields=true`, a
+- **`MISSED_SIGNAL` reports a stop flag the run loop cleared before it saw it** (#2046, #2261).
+  Thrift's `TThreadPoolServer` clears `stopped_` in `preServe` and Angus Mail's `IdleManager.select`
+  sets `die = false`, so a `stop()` that ran first is undone and the loop runs on; the library
+  reported only the symptom (a leaked thread, a latch never released). With `fields=true`, a
   `volatile boolean` set `true` on one thread and set `false` on another before any thread but the
   setter read it `true`, with no happens-before between the two, is reported at `HIGH` when the
-  clearing thread read the flag back `false` twice and neither set it again nor read it `true`
-  before the round ended. A restart ordered after the stop, a flusher clearing a flag it read set, and
-  a single check after the clear stay silent; a loop that reads the flag once and then blocks is
-  missed.
+  clearing thread read the flag back `false` twice, or, for a field named like a stop (`stopped`,
+  `die`, `shutdown`, ...), once in a method it was still inside when the round ended (Thrift's
+  `execute`, blocked in `accept`). A later set by any thread, or a read of `true` by the clearing
+  thread, cancels it. A restart ordered after the stop, a flusher clearing a flag it read set, a
+  `wakeup` flag cleared and tested once before blocking, and a `stop()` whose single check has
+  returned stay silent.
 
 - **`CONCURRENT_MAP_CHECK_THEN_ACT` reports a conditional removal that succeeds more often than
   there were entries** (#2033). Apache Geode 2.0.4's `Region.remove(key, value)` answered `true` to
