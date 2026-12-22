@@ -5982,18 +5982,18 @@ final class Corpus {
                     "java.util.concurrent.ThreadPoolExecutor",
                     DetectorType.THREAD_STARVATION, Contract.THREAD_SAFE,
                     RecordingSubject.Expectation.MUST_FIRE,
-                    "a task waits behind a 1100 ms blocker on a one-thread pool, and the "
+                    "a task waits behind a 3100 ms blocker on a one-thread pool, and the "
                             + "submission time is taken before the blocker is submitted, so the wait "
-                            + "exceeds the 1000 ms threshold on any machine",
+                            + "exceeds the 3000 ms threshold the pair sets on any machine",
                     IssueSeverity.MEDIUM),
 
             new RecordingSubject("recorded_threadStarvation_taskWithAThreadOfItsOwn", JDK,
                     "java.util.concurrent.ThreadPoolExecutor",
                     DetectorType.THREAD_STARVATION, Contract.THREAD_SAFE,
                     RecordingSubject.Expectation.MUST_STAY_SILENT,
-                    "the same blocker and task on a two-thread pool, so the task starts at "
-                            + "once. Only a stall of a whole second between submitting and starting "
-                            + "could flip it"),
+                    "the same blocker, threshold and task on a two-thread pool, so the task "
+                            + "starts at once. Only a stall of three seconds between submitting and "
+                            + "starting could flip it"),
 
             new RecordingSubject("recorded_platformThreadPerTask_oneShortLivedPlatformThreadPerTask", JDK,
                     "java.lang.Thread",
