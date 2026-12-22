@@ -23,6 +23,11 @@ Releases 1.13.2 and older are in [CHANGELOG-ARCHIVE.md](CHANGELOG-ARCHIVE.md).
   `wakeup` flag cleared and tested once before blocking, and a `stop()` whose single check has
   returned stay silent.
 
+- **`-Dasynctest.serialBodies=true` runs the same bodies one at a time** (#1708), the control that says
+  whether a failure needs two of them to overlap. Workers, rounds and body counts stay as they are, so
+  exact-count checks still hold. A failing run now names the property, and `-Dasynctest.agent=off` for
+  ruling out the weaving; a pass under it says that nothing overlapped.
+
 - **`MISSED_SIGNAL` reports a stop a loop overwrote with its own `running = true`** (#2262). A
   `stop()` between the launch of `run() { running = true; while (running) ... }` and that first store
   is undone just as a cleared stop flag is. With `fields=true` and `collections=true` it is reported
