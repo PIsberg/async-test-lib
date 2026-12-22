@@ -4,6 +4,8 @@ import java.util.Arrays;
 
 import se.deversity.asynctest.AsyncTestContext;
 
+import org.apiguardian.api.API;
+import org.apiguardian.api.API.Status;
 import org.jspecify.annotations.Nullable;
 
 /**
@@ -135,10 +137,7 @@ public final class HeldLocks {
     /** {@return the calling thread's frame, with any revocable lock it no longer holds dropped} */
     private static Frame current() {
         Frame frame = FRAMES.get();
-        if (frame.revocable > 0) {
-            frame.dropRevoked();
-        }
-        return frame;
+        return frame.confirmed();
     }
 
     /**
@@ -501,7 +500,41 @@ public final class HeldLocks {
      * findings, which is the same hazard the ThreadLocal symmetry rule exists for.
      */
     public static void clear() {
+        FRAMES.get().cleared = true; // for whoever kept it, see ofThread()
         FRAMES.remove();
+    }
+
+    /**
+     * The calling thread's locks, for a caller on that thread that asks at every field access and keeps
+     * this rather than have each question look the thread up again (#1798).
+     *
+     * @since 1.17.0
+     */
+    @API(status = Status.INTERNAL)
+    public interface OfThread {
+
+        /** {@return whether {@link HeldLocks#clear} ended this one} Ask {@link HeldLocks#ofThread} again then. */
+        boolean cleared();
+
+        /**
+         * {@return what {@link HeldLocks#lockFingerprint(boolean)} answers}
+         *
+         * @param forWrite whether the access being recorded is a write
+         */
+        long lockFingerprint(boolean forWrite);
+
+        /** {@return what {@link HeldLocks#anyHeld} answers} */
+        boolean anyHeld();
+    }
+
+    /**
+     * {@return the calling thread's locks, to be used on this thread only}
+     *
+     * @since 1.17.0
+     */
+    @API(status = Status.INTERNAL)
+    public static OfThread ofThread() {
+        return FRAMES.get();
     }
 
     /**
@@ -818,7 +851,33 @@ public final class HeldLocks {
     }
 
     /** One thread's lock stack. Confined to its own thread, so it needs no synchronization. */
-    private static final class Frame {
+    private static final class Frame implements OfThread {
+
+        /** Set when the thread's frame was replaced; a keeper of this one has to ask again. */
+        private boolean cleared;
+
+        @Override
+        public boolean cleared() {
+            return cleared;
+        }
+
+        @Override
+        public long lockFingerprint(boolean forWrite) {
+            return confirmed().registeredFingerprint(forWrite);
+        }
+
+        @Override
+        public boolean anyHeld() {
+            return confirmed().depth > 0;
+        }
+
+        /** {@return this frame, with any revocable lock its thread no longer holds dropped} */
+        Frame confirmed() {
+            if (revocable > 0) {
+                dropRevoked();
+            }
+            return this;
+        }
 
         /** The most uses one thread keeps (#1814): a few fields read in one critical section. */
         private static final int MAX_USES = 8;

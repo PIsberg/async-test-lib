@@ -319,15 +319,15 @@ public final class TelemetryRegistry {
         if (ClassInitHooks.inside()) {
             return;
         }
-        long locks = HeldLocks.lockFingerprint(isWrite);
-        HappensBefore.Stamp stamp = HappensBefore.current();
+        RepeatedReads reads = RepeatedReads.mine(); // the one lookup of the thread, on every access (#1798)
+        long locks = reads.held().lockFingerprint(isWrite);
+        HappensBefore.Stamp stamp = reads.stamp();
         long round = HappensBefore.round();
         if (identity == 0) {
             BUFFER.publish(threadId, qualifiedName, isWrite, locks, volatileField, constantTag, 0,
                     afterVolatileRead, ownMonitor, methodMonitor, storedIdentity, null, stamp, round);
             return;
         }
-        RepeatedReads reads = RepeatedReads.mine();
         if (reads.starts(identity, qualifiedName, isWrite, volatileField, constantTag, afterVolatileRead,
                 locks, ownMonitor, methodMonitor, stamp, round)) {
             BUFFER.publish(threadId, qualifiedName, isWrite, locks, volatileField, constantTag, identity,
@@ -713,6 +713,9 @@ public final class TelemetryRegistry {
      * @since 1.15.0
      */
     public static void guardedLoad(@Nullable Object owner, @Nullable Object value, String field) {
+        if (value == null || !HeldLocks.anyHeld()) {
+            return; // most loads: neither half has a lock to go by, and each would look the thread up (#1798)
+        }
         Object fieldOwner = staticOwner(owner, field);
         HappensBefore.acquireGuarded(fieldOwner, field, value);
         // Kept until the lock is let go, for a take of the same object (#1814).

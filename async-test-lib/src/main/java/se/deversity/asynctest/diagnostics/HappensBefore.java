@@ -1367,14 +1367,30 @@ public final class HappensBefore {
      */
     @API(status = Status.INTERNAL)
     public static Stamp current() {
-        ThreadClock me = CLOCKS.get();
-        if (me.published) {
-            me.current = me.current.tick(me.thread);
-            me.published = false;
-            // An access after the release: the release can no longer be withdrawn.
-            me.forgetRelease();
-        }
-        return me.current;
+        return CLOCKS.get().stamp();
+    }
+
+    /**
+     * The calling thread's clock, for a caller on that thread that asks at every field access and keeps
+     * this rather than have each question look the thread up again (#1798).
+     *
+     * @since 1.17.0
+     */
+    @API(status = Status.INTERNAL)
+    public interface OfThread {
+
+        /** {@return what {@link HappensBefore#current} answers} */
+        Stamp stamp();
+    }
+
+    /**
+     * {@return the calling thread's clock, to be used on this thread only; a thread keeps one for life}
+     *
+     * @since 1.17.0
+     */
+    @API(status = Status.INTERNAL)
+    public static OfThread ofThread() {
+        return CLOCKS.get();
     }
 
     /**
@@ -2483,7 +2499,7 @@ public final class HappensBefore {
     }
 
     /** One thread's clock. Only its own thread writes it; {@link #join} reads it from another. */
-    private static final class ThreadClock {
+    private static final class ThreadClock implements OfThread {
 
         final long thread;
 
@@ -2497,6 +2513,17 @@ public final class HappensBefore {
 
         /** The stamp accesses get; replaced, never mutated. */
         volatile Stamp current;
+
+        @Override
+        public Stamp stamp() {
+            if (published) {
+                current = current.tick(thread);
+                published = false;
+                // An access after the release: the release can no longer be withdrawn.
+                forgetRelease();
+            }
+            return current;
+        }
 
         /**
          * What the thread that launched this thread's current work had done by then: the fork of its
