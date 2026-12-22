@@ -977,13 +977,19 @@ final class CollectionAccessWeaver {
      * user {@code close()}.
      */
     private static List<Entry> withZlibClose(List<Entry> rows) {
-        if (!AutoCloseable.class.isAssignableFrom(Deflater.class)
-                || !AutoCloseable.class.isAssignableFrom(Inflater.class)) {
+        return appendedWhen(AutoCloseable.class.isAssignableFrom(Deflater.class)
+                        && AutoCloseable.class.isAssignableFrom(Inflater.class),
+                rows, List.of(Entry.call(Deflater.class, "close", "close"),
+                        Entry.call(Inflater.class, "close", "close")));
+    }
+
+    /** {@return {@code rows}, followed by {@code extra} when {@code when} holds} */
+    static <T> List<T> appendedWhen(boolean when, List<T> rows, List<T> extra) {
+        if (!when) {
             return rows;
         }
-        List<Entry> all = new ArrayList<>(rows);
-        all.add(Entry.call(Deflater.class, "close", "close"));
-        all.add(Entry.call(Inflater.class, "close", "close"));
+        List<T> all = new ArrayList<>(rows);
+        all.addAll(extra);
         return List.copyOf(all);
     }
 
