@@ -7,6 +7,7 @@ import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.regex.Pattern;
 
+import edu.umd.cs.findbugs.annotations.SuppressFBWarnings;
 import org.jspecify.annotations.Nullable;
 
 /**
@@ -83,6 +84,8 @@ final class LostStopFlags {
         SiteCapture.@Nullable Site overwrittenAt;
 
         /** Makes {@code thread}'s store of {@code wrote} the candidate; holding its monitor. */
+        @SuppressFBWarnings(value = "AT_STALE_THREAD_WRITE_OF_PRIMITIVE",
+                justification = "Every caller holds this flag's monitor, as every reader of these fields does.")
         void overwrote(boolean wrote, String stopper, Thread thread) {
             loopId = thread.threadId();
             loopWrote = wrote;
@@ -370,6 +373,8 @@ final class LostStopFlags {
     private static final Set<String> RUN_WORDS = Set.of(
             "run", "running", "runs", "alive", "active", "listen", "listening", "started", "polling", "looping");
 
+    private static final Set<String> NEGATIONS = Set.of("not");
+
     /** Where a field name has a word boundary: before a capital, and at an underscore. */
     private static final Pattern WORDS = Pattern.compile("(?<=[a-z0-9])(?=[A-Z])|_");
 
@@ -385,7 +390,7 @@ final class LostStopFlags {
         boolean run = false;
         for (String word : WORDS.split(field.substring(field.lastIndexOf('.') + 1), -1)) {
             String lower = word.toLowerCase(Locale.ROOT);
-            if ("not".equals(lower)) {
+            if (NEGATIONS.contains(lower)) {
                 return false;
             }
             run |= RUN_WORDS.contains(lower);

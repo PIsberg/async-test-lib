@@ -1719,7 +1719,7 @@ public class ConcurrencyRunner {
                 }
                 round.pastBarrier.incrementAndGet();
                 if (serial == null) {
-                    runPastBarrier(workerSlot, round);
+                    failed(round, runPastBarrier(workerSlot, round));
                     return;
                 }
                 try {
@@ -1732,19 +1732,30 @@ public class ConcurrencyRunner {
                 }
                 try {
                     if (!round.timedOut) {
-                        runPastBarrier(workerSlot, round);
+                        failed(round, runPastBarrier(workerSlot, round));
                     }
                 } finally {
                     serial.leave();
                 }
             } catch (Throwable ex) {
-                round.failures.add(unwrap(ex));
+                failed(round, ex);
+            }
+        }
+
+        /** Records what a body threw, {@code null} for nothing, and releases the peers that would wait for it. */
+        private void failed(Round round, @Nullable Throwable thrown) {
+            if (thrown != null) {
+                round.failures.add(unwrap(thrown));
                 phase2Context.breakRendezvous();
             }
         }
 
-        /** The part of {@link #runBodyOnce} after the start barrier: the body, and what is set up around it. */
-        private void runPastBarrier(int workerSlot, Round round) throws Throwable {
+        /**
+         * The part of {@link #runBodyOnce} after the start barrier: the body, and what is set up around it.
+         *
+         * @return what the body failed with, or {@code null}
+         */
+        private @Nullable Throwable runPastBarrier(int workerSlot, Round round) {
             // After the barrier, so every worker joins the schedule; left in a finally, so a
             // body that throws hands the round on and clears the thread's slot before a pooled
             // thread runs the next round.
@@ -1765,7 +1776,7 @@ public class ConcurrencyRunner {
             @Nullable Throwable thrown = null;
             try {
                 invokeBody(round);
-            } catch (Throwable bodyFailure) { // NOPMD - judged below, then rethrown to the catch that records it
+            } catch (Throwable bodyFailure) { // NOPMD - judged below, then returned to the caller that records it
                 thrown = bodyFailure;
             }
             boolean bodyThrew = thrown != null;
@@ -1786,14 +1797,12 @@ public class ConcurrencyRunner {
                     round.schedule.leave();
                 }
             }
-            if (thrown != null) {
-                throw thrown;
-            }
-            if (round.interrupts != null && bodyThrew) {
+            if (thrown == null && round.interrupts != null && bodyThrew) {
                 // An interrupt the body passed on by throwing ended it before any later
                 // rendezvous: release the peers rather than let them wait out the round.
                 phase2Context.breakRendezvous();
             }
+            return thrown;
         }
 
         /**
