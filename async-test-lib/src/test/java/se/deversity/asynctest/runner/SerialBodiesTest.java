@@ -98,11 +98,26 @@ class SerialBodiesTest {
                     everyone.await();
                 }));
         assertTrue(timeout.getMessage().contains(SerialBodies.PROPERTY), timeout.getMessage());
-        for (Throwable workerFailure : timeout.getSuppressed()) {
-            assertFalse(String.valueOf(workerFailure).contains("lockInterruptibly")
-                    || java.util.Arrays.stream(workerFailure.getStackTrace())
-                            .anyMatch(frame -> frame.getClassName().equals(SerialBodies.class.getName())),
-                    "a worker cancelled while it waited for its turn is no failure of the test: " + workerFailure);
+    }
+
+    /** Several rounds of many workers: which of the cancelled waiters is first to say so is a race. */
+    @Test
+    void aWorkerCancelledWhileItWaitedForItsTurnIsNoFailureOfTheTest() {
+        System.setProperty(SerialBodies.PROPERTY, "true");
+        CountDownLatch never = new CountDownLatch(1);
+        for (int run = 0; run < 5; run++) {
+            AtomicInteger bodies = new AtomicInteger();
+            AssertionError timeout = assertThrows(AssertionError.class, () -> AsyncTestRunner.run(
+                    config().threads(32).invocations(1).timeoutMs(200).build(), () -> {
+                        bodies.incrementAndGet();
+                        never.await();
+                    }));
+            for (Throwable workerFailure : timeout.getCause().getSuppressed()) {
+                assertFalse(java.util.Arrays.stream(workerFailure.getStackTrace())
+                        .anyMatch(frame -> frame.getClassName().equals(SerialBodies.class.getName())),
+                        "the runner cancelled it, no body ran on it: " + workerFailure);
+            }
+            assertEquals(1, bodies.get(), "no body starts after the round has run out");
         }
     }
 
