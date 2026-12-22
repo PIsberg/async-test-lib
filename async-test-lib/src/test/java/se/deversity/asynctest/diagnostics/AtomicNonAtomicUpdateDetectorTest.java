@@ -999,6 +999,32 @@ public class AtomicNonAtomicUpdateDetectorTest {
     }
 
     @Test
+    void aHolderWhoseModuleIsClosedToTheLibraryIsNamed() throws InterruptedException {
+        var d = new AtomicNonAtomicUpdateDetector();
+        Breaker b = new Breaker();
+        java.util.concurrent.Phaser closed = new java.util.concurrent.Phaser(); // AtomicReference fields java.base does not open
+        on("publisher", () -> {
+            swap(d, b.state, "CLOSED", "OPEN");
+            AtomicNonAtomicUpdateDetector.volatileWritten(closed, "java.util.concurrent.Phaser.state");
+        });
+        assertEquals("java.util.concurrent.Phaser", d.unreadableHolder(),
+                "its AtomicReference fields could not be read, so it may hold the slot unseen (#2100)");
+    }
+
+    @Test
+    void aHolderTheLibraryCanReadIsNotNamed() throws InterruptedException {
+        var d = new AtomicNonAtomicUpdateDetector();
+        Breaker b = new Breaker();
+        on("publisher", () -> {
+            swap(d, b.state, "CLOSED", "OPEN");
+            AtomicNonAtomicUpdateDetector.volatileWritten(new Breaker(), NEXT_RETRY); // read: it holds another slot
+        });
+        on("bystander", () -> AtomicNonAtomicUpdateDetector.volatileWritten(
+                new java.util.concurrent.Phaser(), "java.util.concurrent.Phaser.state")); // in no window
+        assertNull(d.unreadableHolder(), "a readable holder is ruled out, and one written in no window is never asked");
+    }
+
+    @Test
     void findingsOfEveryRoundAreKept() throws InterruptedException {
         var d = new AtomicNonAtomicUpdateDetector();
         for (int round = 0; round < 2; round++) {

@@ -1063,6 +1063,54 @@ class ConcurrencyRunnerLogContractTest {
             "no unreadable pool, no line: " + events());
     }
 
+    @Test
+    @DisplayName("an atomic holder whose fields cannot be opened is named once per test at INFO (#2100)")
+    void anUnreadableAtomicHolderIsAnnouncedPerTest() {
+        EngineTestKit.engine("junit-jupiter")
+            .selectors(selectClass(UnreadableAtomicHolderDummy.class))
+            .execute()
+            .testEvents()
+            .assertStatistics(stats -> stats.succeeded(1));
+
+        List<ILoggingEvent> lines = appender.list.stream()
+            .filter(e -> e.getFormattedMessage().startsWith("runner.telemetry.atomic-holder-unreadable"))
+            .toList();
+        assertEquals(1, lines.size(), "one event per test, whatever the number of writes: " + events());
+        assertSame(Level.INFO, lines.get(0).getLevel(), "an observation about this body, so INFO");
+        assertTrue(lines.get(0).getFormattedMessage().startsWith(
+                "runner.telemetry.atomic-holder-unreadable test=publishes holder=java.util.concurrent.Phaser "),
+            "the event names the test and the holder: " + lines.get(0).getFormattedMessage());
+    }
+
+    @Test
+    @DisplayName("a run that met no unreadable atomic holder says nothing about one (#2100)")
+    void aRunWithoutAnUnreadableAtomicHolderSaysNothing() {
+        EngineTestKit.engine("junit-jupiter")
+            .selectors(selectClass(NarratedDummy.class))
+            .execute()
+            .testEvents()
+            .assertStatistics(stats -> stats.succeeded(1));
+
+        assertTrue(events().stream().noneMatch(m -> m.startsWith("runner.telemetry.atomic-holder-unreadable")),
+            "no unreadable holder, no line: " + events());
+    }
+
+    /**
+     * Publishes a state the way a woven compareAndSet does, then writes a volatile field of a
+     * {@code Phaser}, whose {@code AtomicReference} fields java.base does not open to the library.
+     */
+    static class UnreadableAtomicHolderDummy {
+        @AsyncTest(threads = 2, invocations = 2, includes = DetectorType.ATOMIC_NON_ATOMIC_UPDATE)
+        void publishes() {
+            var detector = se.deversity.asynctest.AsyncTestContext.atomicNonAtomicUpdateDetector();
+            se.deversity.asynctest.diagnostics.AtomicNonAtomicUpdateDetector.fieldsWoven();
+            java.util.concurrent.atomic.AtomicReference<String> state = new java.util.concurrent.atomic.AtomicReference<>("OPEN");
+            detector.agentPublished(state, "OPEN");
+            se.deversity.asynctest.diagnostics.AtomicNonAtomicUpdateDetector.volatileWritten(
+                    new java.util.concurrent.Phaser(), "java.util.concurrent.Phaser.state");
+        }
+    }
+
     /** Uses an object after returning it to a pool that keeps no table the library knows. */
     static class UnreadablePoolDummy {
         /** Named as commons-pool2 names its pool, through its superclass, with no {@code allObjects}. */

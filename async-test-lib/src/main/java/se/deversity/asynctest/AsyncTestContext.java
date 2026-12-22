@@ -1199,6 +1199,18 @@ public final class AsyncTestContext {
     }
 
     /**
+     * Internal: {@return the class of an object written or read in a publication window whose
+     * {@code AtomicReference} fields could not be opened, or {@code null} (#2100)} For the runner's
+     * report; not part of the stable public API.
+     *
+     * @since 1.17.0
+     */
+    @API(status = Status.INTERNAL, since = "1.17.0")
+    public @Nullable String unreadableAtomicHolder() {
+        return atomicNonAtomicUpdateDetector == null ? null : atomicNonAtomicUpdateDetector.unreadableHolder();
+    }
+
+    /**
      * Internal: tells this run's deadlock detector, when enabled, which threads are the run's, so
      * a deadlock that forms in another run in progress at the same time is left to that run
      * (#1385). A thread is the run's when it is in {@code workerThreadIds} or was started by one

@@ -740,6 +740,7 @@ public class ConcurrencyRunner {
             announceUntrackedArrayAccesses(phase2Context.untrackedArrayAccesses(), testMethod.getName());
             announceLocksetOverflows(phase2Context.locksetOverflows(), testMethod.getName());
             announceUnreadablePool(phase2Context.unreadablePool(), testMethod.getName());
+            announceUnreadableAtomicHolder(phase2Context.unreadableAtomicHolder(), testMethod.getName());
             if (pinningStream != null) {
                 closePinningStream(pinningStream, testMethod.getName());
             }
@@ -2468,6 +2469,24 @@ public class ConcurrencyRunner {
                     + " module is closed to it: record the lease through"
                     + " AsyncTestContext.pooledObjectUseAfterReturnDetector()\"",
                 testName, pool);
+        }
+    }
+
+    /**
+     * Says that an object written or read right after a state was published held
+     * {@code AtomicReference} fields the library could not open, so ATOMIC_NON_ATOMIC_UPDATE could
+     * not tell whether it held the published state and judged none of its fields (#2100). Per
+     * test, like {@code runner.telemetry.pool-unreadable}, because it is about this body.
+     */
+    private static void announceUnreadableAtomicHolder(@Nullable String holder, String testName) {
+        if (holder != null) {
+            log.info("runner.telemetry.atomic-holder-unreadable test={} holder={} "
+                    + "reason=\"its AtomicReference fields could not be opened, so ATOMIC_NON_ATOMIC_UPDATE"
+                    + " cannot see whether it holds a state published by compareAndSet, and judges none of its"
+                    + " fields\" "
+                    + "hint=\"its module does not open the package to the library: add 'opens <package> to"
+                    + " se.deversity.asynctest' or --add-opens <module>/<package>=ALL-UNNAMED for the test run\"",
+                testName, holder);
         }
     }
 

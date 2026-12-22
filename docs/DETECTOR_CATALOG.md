@@ -660,7 +660,12 @@ confirms it: it registered right before entering the monitor the waiter still ho
 controlled schedule a worker waiting for its turn on a held lock parks in the schedule, not in the
 lock's queue; with two workers the waiter's wait hands it the round and it queues on the lock, so
 the finding is reported (`WaitHoldingLockControlledScheduleTest`), but a third worker that stays
-runnable can keep it parked past the wait, and then nothing is reported (#2099).
+runnable can keep it parked past the wait, and then nothing is reported (#2099). These limits are
+accepted (#2099): a `synchronized` method could be seen only by scanning every thread for one
+`BLOCKED` on each kept monitor when a wait ends, which `ThreadMXBean` cannot do for the runner's
+virtual workers and which an unregistered `BLOCKED` virtual thread cannot confirm, since it may be
+blocked on any monitor; a custom `Lock` or a `Semaphore` cannot be asked who is queued on it; a
+waiter of no run has no run to report to; and none of these was met on a real subject.
 
 `SynchronizedCollectionIterationDetector` hears the woven `iterator()`, the call a for-each loop
 compiles to, and `stream()`. A `Collections.synchronized*` wrapper takes its monitor inside each
@@ -825,7 +830,15 @@ past the round. The publisher's first 8 writes in it count, and a store or swap 
 them, because writes made before a thread's next swap belong to that swap: `next = t;
 state.compareAndSet(..)` run twice is silent. Only volatile fields of an object with an
 `AtomicReference` field (its own or inherited) holding the swapped reference count, and a field in a
-package its module does not open to the library cannot be read, so such an object is not judged. A
+package its module does not open to the library cannot be read, so such an object is not judged; the
+run then names one such class once per test in `runner.telemetry.atomic-holder-unreadable` at INFO,
+with the `opens` it needs (#2100). Not seen, and accepted (#2100): an `AtomicInteger`, `AtomicLong` or
+`AtomicBoolean` state, since a counter publishes on every increment and correct code reads it
+constantly; a field updater, a `VarHandle` or a static `AtomicReference` slot, or one held in a field
+typed as a supertype; a plain companion field, a data race the race detectors judge; `getAndSet`
+then the write, since `getAndSet(null)` and buffer swaps are takes; and a publisher whose next
+step is another store or swap, the withdrawal that keeps the double-run idiom above silent. None
+was met on a real subject. A
 round keeps 4,096 field reads and 4,096 writes after publications. Graded `PROMPT`: whether the reader
 acts on the field is not observed.
 

@@ -210,6 +210,11 @@ Releases 1.13.2 and older are in [CHANGELOG-ARCHIVE.md](CHANGELOG-ARCHIVE.md).
   agent saw, it asks the pool whether the object is back. When the pool cannot be read the use is not
   reported, and the run now says so once, with the pool's class, in `runner.telemetry.pool-unreadable` at
   INFO.
+- **A run names an atomic holder it could not read** (#2100). `ATOMIC_NON_ATOMIC_UPDATE`'s early-publication
+  check reads an object's `AtomicReference` fields to see whether it holds a state just published, and
+  an object whose module does not open its package to the library was skipped without a word, which
+  made the check silently inert there. The run now names one such class once per test in
+  `runner.telemetry.atomic-holder-unreadable` at INFO, with the `opens` it needs.
 
 ### Changed
 

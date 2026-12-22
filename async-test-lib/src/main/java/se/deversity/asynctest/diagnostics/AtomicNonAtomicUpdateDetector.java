@@ -168,22 +168,55 @@ public class AtomicNonAtomicUpdateDetector extends AbstractInstanceDetector<Atom
      */
     private static volatile boolean windowsOpened;
 
-    /** The {@code AtomicReference} instance fields of a class and its superclasses, made accessible. */
-    private static final ClassValue<Field[]> REFERENCE_FIELDS = new ClassValue<>() {
+    /**
+     * The {@code AtomicReference} instance fields of a class and its superclasses that the library
+     * could open, and whether one could not be (a module that does not open its package, #2100).
+     */
+    private static final class ReferenceFields {
+        private final Field[] readable;
+        private final boolean closed;
+
+        ReferenceFields(Field[] readable, boolean closed) {
+            this.readable = readable;
+            this.closed = closed;
+        }
+    }
+
+    /** {@link ReferenceFields} per class, the readable ones made accessible. */
+    private static final ClassValue<ReferenceFields> REFERENCE_FIELDS = new ClassValue<>() {
         @Override
-        protected Field[] computeValue(Class<?> type) {
+        protected ReferenceFields computeValue(Class<?> type) {
             List<Field> found = new ArrayList<>();
+            boolean closed = false;
             for (Class<?> c = type; c != null && c != Object.class; c = c.getSuperclass()) {
                 for (Field f : c.getDeclaredFields()) {
-                    if (!Modifier.isStatic(f.getModifiers())
-                            && AtomicReference.class.isAssignableFrom(f.getType()) && f.trySetAccessible()) {
-                        found.add(f);
+                    if (!Modifier.isStatic(f.getModifiers()) && AtomicReference.class.isAssignableFrom(f.getType())) {
+                        if (f.trySetAccessible()) {
+                            found.add(f);
+                        } else {
+                            closed = true;
+                        }
                     }
                 }
             }
-            return found.toArray(new Field[0]);
+            return new ReferenceFields(found.toArray(new Field[0]), closed);
         }
     };
+
+    /** The class of a holder whose {@code AtomicReference} fields could not be read; any one will do (#2100). */
+    private volatile @Nullable String unreadableHolder;
+
+    /**
+     * {@return the class name of an object written or read inside a publication window whose
+     * {@code AtomicReference} fields the library could not open, or {@code null} when every such
+     * object could be read} Such an object may hold the published slot unseen, so its fields are
+     * not judged (#2100).
+     *
+     * @since 1.17.0
+     */
+    public @Nullable String unreadableHolder() {
+        return unreadableHolder;
+    }
 
     /** Orders publications, writes and reads; a read before a write has the smaller number. */
     private final AtomicLong publicationOrder = new AtomicLong();
@@ -593,7 +626,8 @@ public class AtomicNonAtomicUpdateDetector extends AbstractInstanceDetector<Atom
     /**
      * Whether {@code owner} is an object one of whose {@code AtomicReference} fields, its own or
      * inherited, is the window's slot. A field the library cannot open (a module that does not
-     * open its package) is not read, so such an owner is not known to hold the slot.
+     * open its package) is not read, so such an owner is not known to hold the slot; its class is
+     * kept for {@link #unreadableHolder}, which the runner names once per test.
      */
     private static boolean holdsSlot(PublicationWindow window, @Nullable Object owner) {
         if (owner == null || owner instanceof Class<?>) return false;
@@ -603,7 +637,8 @@ public class AtomicNonAtomicUpdateDetector extends AbstractInstanceDetector<Atom
         window.judgedOwner = new WeakReference<>(owner);
         window.judgedHolds = false;
         if (slot == null) return false;
-        for (Field f : REFERENCE_FIELDS.get(owner.getClass())) {
+        ReferenceFields fields = REFERENCE_FIELDS.get(owner.getClass());
+        for (Field f : fields.readable) {
             try {
                 if (same(f.get(owner), slot)) {
                     window.slotField = f.getDeclaringClass().getSimpleName() + "." + f.getName();
@@ -612,6 +647,12 @@ public class AtomicNonAtomicUpdateDetector extends AbstractInstanceDetector<Atom
                 }
             } catch (IllegalAccessException | RuntimeException e) { // NOPMD - unreadable: not known to hold the slot
                 // unreadable: not known to hold the slot, so the next field is tried
+            }
+        }
+        if (fields.closed) {
+            AtomicNonAtomicUpdateDetector d = window.detector.get();
+            if (d != null && d.unreadableHolder == null) {
+                d.unreadableHolder = owner.getClass().getName(); // said once per test by the runner (#2100)
             }
         }
         return false;
