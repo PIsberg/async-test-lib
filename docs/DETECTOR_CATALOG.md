@@ -490,10 +490,10 @@ mutable fields are read when a thread reads the value and again when that thread
 finds it back, and a value that came back holding what it held is not reported. A stack that
 allocates a node per push is therefore silent when a push and a pop above the head bring the head
 back, and one that pushes a popped node back over a different `next` is reported. So is a
-swap to an object the read found two references behind the value when that path no longer leads to
-it (#1326): a pop of two nodes that installs `head.next.next` after the second node was pushed back
-over another. A push, whose new node points at the expected one, is not judged on that node's
-links. An array, a JDK collection and a value whose final fields reach mutable state cannot be compared and are reported
+swap to a node the read found two links behind the value when that path no longer leads to it
+(#1326): a pop of two nodes that installs `head.next.next` after the second node was pushed back
+over another. A push, whose new node leads to the expected one, is not judged on where that node's
+links lead. An array, a JDK collection and a value whose final fields reach mutable state cannot be compared and are reported
 as before, and so is a reused stamp of an `AtomicStampedReference`.
 
 `SynchronizedNonFinalDetector` joined with #793. Recorded without the instance that declares the

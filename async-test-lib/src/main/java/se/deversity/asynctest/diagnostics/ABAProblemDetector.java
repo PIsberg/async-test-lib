@@ -99,20 +99,21 @@ import java.util.concurrent.atomic.AtomicStampedReference;
  * per push is silent when a push and a pop above the head bring the head back, since the node's
  * {@code next} is what the popping thread read, while a stack that pushes a popped node back over a
  * different {@code next} is reported. Its own fields are compared by identity for a reference. A
- * new value the read found one reference further, a pop of two nodes that installs
- * {@code head.next.next}, is asked for too (#1326): when the value came back holding what it held,
- * but that path no longer leads to the new value, the swap is reported. A swap to something
- * computed from deeper state (a new node, a sum, {@code null}) leaves no such path and is not seen
- * to be stale, and a node that came back exactly as it was is silent, also for a caller to whom its
- * having left matters. A push, whose new value refers to the expected one through a field of its
- * type, depends on none of the expected node's links, so only its other fields are compared. An
- * array, a value whose fields cannot be opened (a JDK collection) and a value whose fields are all
- * final but reach mutable state cannot be compared, and are reported as before. An
- * {@code AtomicStampedReference} is not asked: a pair that came back reused a stamp, which is the
- * defect whatever the value holds. The agent's records keep no history, only each thread's last
- * read, what the value held then, and whether the value left it and came back since, so a hot
- * atomic costs one entry per thread. They are reported under the atomic's class and identity, apart
- * from the named variables above.
+ * new value the read found one link further, over two fields of the node's own type, is asked for
+ * too (#1326): a pop of two nodes that installs {@code head.next.next} is reported when the value
+ * came back holding what it held but that path no longer leads to the new value. A swap to
+ * something found through a holder object or computed from deeper state (a new node, a sum,
+ * {@code null}) leaves no such path and is not seen to be stale, and a node that came back exactly
+ * as it was is silent, also for a caller to whom its having left matters. A push, whose new value
+ * leads to the expected one along one link within eight nodes, does not depend on where the
+ * expected node's links lead, so those are not compared, except one whose old target the pushed
+ * node took over. An array, a value whose fields cannot be opened (a JDK collection) and a value
+ * whose fields are all final but reach mutable state cannot be compared, and are reported as
+ * before. An {@code AtomicStampedReference} is not asked: a pair that came back reused a stamp,
+ * which is the defect whatever the value holds. The agent's records keep no history, only each
+ * thread's last read, what the value held then, and whether the value left it and came back since,
+ * so a hot atomic costs one entry per thread. They are reported under the atomic's class and
+ * identity, apart from the named variables above.
  *
  * <p>A value going A to B and back to A is not a finding on its own. One thread pushing and
  * then popping, a flag set and cleared, a counter incremented and decremented: each is an
@@ -828,7 +829,7 @@ public class ABAProblemDetector implements RoundScoped {
                                      @Nullable Object expected, @Nullable Object update, SlotSwap swap) {
             // Outside the lock, as in compareAndSet(AtomicReference, ...): it may load classes.
             boolean stateful = canCarryState(expected);
-            boolean push = stateful && refersTo(update, expected);
+            boolean push = stateful && leadsTo(update, expected);
             synchronized (lock) {
                 boolean swapped = swap.swap(holder, selector, index, expected, update);
                 judgeCompareAndSet(expected, update, swapped, stateful, push);
@@ -1008,6 +1009,8 @@ public class ABAProblemDetector implements RoundScoped {
             Field @Nullable [] farVia;
             Field @Nullable [] farField;
             int farCount;
+            /** Whether one of {@link #far} led back to {@link #value} at the read, as in a ring or by a {@code prev}. */
+            boolean farLedBack;
 
             Premise(long thread) {
                 this.thread = thread;
@@ -1044,31 +1047,43 @@ public class ABAProblemDetector implements RoundScoped {
                 rememberFarOf(read);
             }
 
-            /** Reads what {@code read} leads to two references deep, the first {@value #FAR} found. */
+            /**
+             * Reads what {@code read} leads to over two links between nodes of its kind, the first
+             * {@value #FAR} found. Other fields are left out: an object they reach is not a place
+             * a swap takes its new value from, and it may be one the swapping thread owns.
+             */
             private void rememberFarOf(Object read) {
                 try {
                     for (Field via : REFERENCE_FIELDS.get(read.getClass()).fields()) {
-                        Object near = via.get(read);
+                        Object near = linksKind(via, read) ? via.get(read) : null;
                         if (near == null) {
                             continue;
                         }
                         for (Field field : REFERENCE_FIELDS.get(near.getClass()).fields()) {
-                            Object found = field.get(near);
+                            Object found = linksKind(field, near) ? field.get(near) : null;
                             if (found == null) {
                                 continue;
                             }
                             if (farCount == FAR) {
                                 return;
                             }
-                            rememberFar(via, field, found);
+                            rememberFar(via, field, found, leadsTo(found, read));
                         }
                     }
                 } catch (IllegalAccessException | RuntimeException unreadable) {
-                    farCount = 0;
+                    forgetFar();
                 }
             }
 
-            private void rememberFar(Field via, Field field, Object found) {
+            /** Drops what an earlier read found, so the slot does not keep it reachable. */
+            void forgetFar() {
+                if (far != null) {
+                    Arrays.fill(far, 0, farCount, null);
+                }
+                farCount = 0;
+            }
+
+            private void rememberFar(Field via, Field field, Object found, boolean ledBack) {
                 @Nullable Object[] values = far;
                 Field[] first = farVia;
                 Field[] second = farField;
@@ -1083,6 +1098,7 @@ public class ABAProblemDetector implements RoundScoped {
                 values[farCount] = found;
                 first[farCount] = via;
                 second[farCount] = field;
+                farLedBack = farCount == 0 ? ledBack : farLedBack || ledBack;
                 farCount++;
             }
 
@@ -1093,14 +1109,14 @@ public class ABAProblemDetector implements RoundScoped {
              * @param push whether {@code update} refers to {@code expected}, as a pushed node does
              */
             boolean stillSupports(@Nullable Object expected, @Nullable Object update, boolean push) {
-                boolean onlyPointsAt = push && !readBehind(update);
-                return stateIsAsRead(expected, onlyPointsAt)
-                        && (onlyPointsAt || !movedFrom(expected, update));
+                boolean pushed = push && !readBehind(update);
+                return stateIsAsRead(expected, pushed ? update : null)
+                        && (pushed || !movedFrom(expected, update));
             }
 
             /**
-             * {@return whether a field of the value this thread read held {@code update}} The next
-             * node of a doubly linked list refers back to the head, and installing it is a pop.
+             * {@return whether the read found {@code update} behind the value and leading back to it}
+             * The next nodes of a doubly linked list or a ring do, and installing one is a pop.
              */
             @SuppressWarnings("ReferenceEquality") // a field that names another object names it by identity
             private boolean readBehind(@Nullable Object update) {
@@ -1110,6 +1126,11 @@ public class ABAProblemDetector implements RoundScoped {
                 }
                 for (Object then : values) {
                     if (then == update) { // NOPMD CompareObjectsWithEquals - identity
+                        return true;
+                    }
+                }
+                for (int i = 0; farLedBack && far != null && i < farCount; i++) {
+                    if (far[i] == update) { // NOPMD CompareObjectsWithEquals - identity
                         return true;
                     }
                 }
@@ -1132,11 +1153,11 @@ public class ABAProblemDetector implements RoundScoped {
                 }
                 boolean moved = false;
                 try {
+                    if (holds(expected, update)) {
+                        return false;
+                    }
                     for (int i = 0; i < farCount; i++) {
                         Object near = first[i].get(expected);
-                        if (near == update) { // NOPMD CompareObjectsWithEquals - identity
-                            return false;
-                        }
                         if (values[i] == update && near != null) { // NOPMD CompareObjectsWithEquals - identity
                             if (second[i].get(near) == update) { // NOPMD CompareObjectsWithEquals - identity
                                 return false;
@@ -1155,11 +1176,12 @@ public class ABAProblemDetector implements RoundScoped {
              * thread read it} A reference field is compared by identity and a primitive by value.
              * False when the state was not read.
              *
-             * @param push whether to leave out the fields that link {@code expected} to another of
-             *             its kind: a push only points at it (#1326)
+             * @param pushed the node pushed over {@code expected}, or {@code null}: a push does not
+             *               depend on where the links of {@code expected} lead, except on one whose
+             *               old target the new node took over (#1326)
              */
             @SuppressWarnings("ReferenceEquality") // a field that names another object names it by identity
-            private boolean stateIsAsRead(@Nullable Object expected, boolean push) {
+            private boolean stateIsAsRead(@Nullable Object expected, @Nullable Object pushed) {
                 Field[] fields = stateFields;
                 @Nullable Object[] values = state;
                 if (fields == null || values == null || expected == null) {
@@ -1167,11 +1189,11 @@ public class ABAProblemDetector implements RoundScoped {
                 }
                 try {
                     for (int i = 0; i < fields.length; i++) {
-                        if (push && linksKind(fields[i], expected)) {
-                            continue;
-                        }
                         Object now = fields[i].get(expected);
                         Object then = values[i];
+                        if (pushed != null && linksKind(fields[i], expected) && !holds(pushed, then)) {
+                            continue;
+                        }
                         boolean same = fields[i].getType().isPrimitive()
                                 ? now.equals(then)
                                 : now == then; // NOPMD CompareObjectsWithEquals - identity
@@ -1294,7 +1316,7 @@ public class ABAProblemDetector implements RoundScoped {
             // Outside the lock: the first answer for a class reads its fields, which may load
             // classes, and nothing that can load a class runs under this lock.
             boolean stateful = canCarryState(expected);
-            boolean push = stateful && refersTo(update, expected);
+            boolean push = stateful && leadsTo(update, expected);
             synchronized (lock) {
                 boolean swapped = atomic.compareAndSet(expected, update);
                 judgeCompareAndSet(expected, update, swapped, stateful, push);
@@ -1328,7 +1350,7 @@ public class ABAProblemDetector implements RoundScoped {
             mine.movedAway = false;
             mine.cameBack = false;
             mine.stateFields = null;
-            mine.farCount = 0;
+            mine.forgetFar();
             return mine;
         }
 
@@ -1560,23 +1582,48 @@ public class ABAProblemDetector implements RoundScoped {
         return field.getType() != Object.class && field.getType().isInstance(node);
     }
 
+    /** How many nodes {@link #leadsTo} follows. */
+    private static final int BATCH = 8;
+
     /**
-     * {@return whether a field of {@code update} that can link nodes holds {@code expected}, as the
-     * {@code next} of a pushed node holds the head it was pushed over} Called before a slot's lock
-     * is taken, for the reason {@link #canCarryState} is.
+     * {@return whether following one linking field from {@code update} reaches {@code expected}
+     * within {@value #BATCH} nodes} The {@code next} of a pushed node holds the head it was pushed
+     * over, and the last of several nodes pushed at once does. Called before a slot's lock is
+     * taken, for the reason {@link #canCarryState} is.
      */
     @SuppressWarnings("ReferenceEquality") // a field that names another object names it by identity
-    private static boolean refersTo(@Nullable Object update, @Nullable Object expected) {
+    private static boolean leadsTo(@Nullable Object update, @Nullable Object expected) {
         if (update == null || expected == null || update == expected) { // NOPMD CompareObjectsWithEquals - identity
             return false;
         }
-        for (Field field : REFERENCE_FIELDS.get(update.getClass()).fields()) {
-            try {
-                if (linksKind(field, expected) && field.get(update) == expected) { // NOPMD CompareObjectsWithEquals - identity
-                    return true;
+        try {
+            for (Field field : REFERENCE_FIELDS.get(update.getClass()).fields()) {
+                if (!linksKind(field, expected)) {
+                    continue;
                 }
-            } catch (IllegalAccessException | RuntimeException unreadable) {
-                return false;
+                Object node = update;
+                for (int i = 0; i < BATCH && field.getDeclaringClass().isInstance(node); i++) {
+                    node = field.get(node);
+                    if (node == expected) { // NOPMD CompareObjectsWithEquals - identity
+                        return true;
+                    }
+                }
+            }
+        } catch (IllegalAccessException | RuntimeException unreadable) {
+            return false;
+        }
+        return false;
+    }
+
+    /** {@return whether a field of {@code node} holds {@code target}, which is not {@code null}} */
+    @SuppressWarnings("ReferenceEquality") // a field that names another object names it by identity
+    private static boolean holds(Object node, @Nullable Object target) throws IllegalAccessException {
+        if (target == null) {
+            return false;
+        }
+        for (Field field : REFERENCE_FIELDS.get(node.getClass()).fields()) {
+            if (field.get(node) == target) { // NOPMD CompareObjectsWithEquals - identity
+                return true;
             }
         }
         return false;

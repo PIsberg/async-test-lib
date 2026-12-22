@@ -557,6 +557,7 @@ class ABAProblemDetectorTest {
     private static final class Node {
         Node next;
         Node down;
+        Holder holder;
         int size;
         final String name;
 
@@ -823,6 +824,105 @@ class ABAProblemDetectorTest {
         });
         assertTrue(stack.slot.compareAndSet(stack.head, seen, next), "the swap brings the popped B back");
         assertTrue(stack.detector.analyzeABA().toString().contains("expected A, set to B"),
+            stack.detector.analyzeABA().toString());
+    }
+
+    /** An object other nodes share, as a cluster an elected leader belongs to: not a link of the list. */
+    private static final class Holder {
+        Node last;
+    }
+
+    /**
+     * What a field that is no link leads to is not where a swap takes its new value from: electing
+     * the calling thread's own node is right whatever {@code holder.last} held before.
+     */
+    @Test
+    void underTheAgentAnObjectFoundThroughAHolderIsNoPremise() throws InterruptedException {
+        DeepStack stack = new DeepStack();
+        Node mine = new Node("mine");
+        Holder cluster = new Holder();
+        cluster.last = mine;
+        stack.a.holder = cluster;
+        Object seen = stack.slot.get(stack.head);
+        onAnotherThread(() -> {
+            stack.slot.compareAndSet(stack.head, stack.a, stack.b);
+            cluster.last = null;
+            stack.slot.compareAndSet(stack.head, stack.b, stack.a);
+        });
+        assertTrue(stack.slot.compareAndSet(stack.head, seen, mine));
+        assertFalse(stack.detector.analyzeABA().hasIssues(), stack.detector.analyzeABA().toString());
+    }
+
+    /** A leaf node with no link and no other reference field. */
+    private static class Leaf { }
+
+    private static final class Skip extends Leaf {
+        Leaf next;
+        Leaf skip;
+    }
+
+    /** A still names the new value itself, through a field whose node leads nowhere. */
+    @Test
+    void underTheAgentASwapToWhatTheValueStillNamesIsNotAnABA() throws InterruptedException {
+        ABAProblemDetector detector = new ABAProblemDetector();
+        Leaf leaf = new Leaf();
+        Skip second = new Skip();
+        second.next = leaf;
+        Skip first = new Skip();
+        first.next = second;
+        first.skip = leaf;
+        AtomicReference<Object> head = erased(new AtomicReference<>(first));
+        ABAProblemDetector.AgentSlot slot = detector.agentSlot(head);
+        Object seen = slot.get(head);
+        onAnotherThread(() -> {
+            slot.compareAndSet(head, first, second);
+            second.next = null;
+            slot.compareAndSet(head, second, first);
+        });
+        assertTrue(slot.compareAndSet(head, seen, first.skip));
+        assertFalse(detector.analyzeABA().hasIssues(), "first.skip is as read: " + detector.analyzeABA());
+    }
+
+    /** A pushed node that took over the old target of the head's link is stale when that link moved. */
+    @Test
+    void underTheAgentAPushThatCopiedAMovedLinkIsAnABA() throws InterruptedException {
+        DeepStack stack = new DeepStack();
+        Object seen = stack.slot.get(stack.head);
+        Node fresh = new Node("fresh");
+        fresh.next = (Node) seen;
+        fresh.down = ((Node) seen).next;                            // B, two below the new head
+        onAnotherThread(() -> {
+            stack.slot.compareAndSet(stack.head, stack.a, stack.b);
+            stack.a.next = stack.d;
+            stack.slot.compareAndSet(stack.head, stack.b, stack.a);
+        });
+        assertTrue(stack.slot.compareAndSet(stack.head, seen, fresh));
+        assertTrue(stack.detector.analyzeABA().hasIssues(), "fresh.down is a node that left the stack");
+    }
+
+    /** Two nodes pushed at once, the first of them a reused C. */
+    @Test
+    void underTheAgentABatchPushedOverAHeadThatCameBackIsNotAnABA() throws InterruptedException {
+        DeepStack stack = new DeepStack();
+        Object seen = stack.slot.get(stack.head);
+        stack.bringBackOver(stack.d);
+        Node fresh = new Node("fresh");
+        fresh.next = (Node) seen;
+        stack.c.next = fresh;
+        assertTrue(stack.slot.compareAndSet(stack.head, seen, stack.c));
+        assertFalse(stack.detector.analyzeABA().hasIssues(), stack.detector.analyzeABA().toString());
+    }
+
+    /** In a ring C leads back to A at the read, so installing C is a pop of two, not a push. */
+    @Test
+    void underTheAgentAPopOfTwoInARingIsStillAnABA() throws InterruptedException {
+        DeepStack stack = new DeepStack();
+        stack.c.next = stack.a;
+        Object seen = stack.slot.get(stack.head);
+        Node afterNext = ((Node) seen).next.next;
+        stack.bringBackOver(stack.d);
+        assertTrue(stack.slot.compareAndSet(stack.head, seen, afterNext));
+        assertTrue(stack.detector.analyzeABA().toString().contains("expected A, set to C"),
             stack.detector.analyzeABA().toString());
     }
 
