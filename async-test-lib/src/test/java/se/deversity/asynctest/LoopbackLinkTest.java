@@ -164,7 +164,43 @@ class LoopbackLinkTest {
     }
 
     @Test
-    void anAbandonedConnectionEndsWithTheLinkAndWithItsServer() throws Exception {
+    void anAbandonedConnectionEndsWithItsServer() throws Exception {
+        try (ServerSocket silent = new ServerSocket(0, 50, InetAddress.getLoopbackAddress());
+             LoopbackLink link = LoopbackLink.to(silent.getLocalPort());
+             Socket client = new Socket(InetAddress.getLoopbackAddress(), link.port());
+             Socket server = silent.accept()) {
+            assertEquals(1, link.cutClientSide());
+            assertTrue(closedByPeer(client));
+            assertFalse(closedByPeer(server));
+
+            server.shutdownOutput(); // the server gives up on it, and can still see the link close its end
+
+            assertTrue(closedByPeer(server), "the link kept a connection both sides have left");
+        }
+    }
+
+    @Test
+    void aClientSideCutDuringARefusalForwardsNothing() throws Exception {
+        try (LoopbackLink link = LoopbackLink.to(echo.getLocalPort())) {
+            Thread cutter = Thread.ofPlatform().start(() -> {
+                try {
+                    link.cut(Duration.ofMillis(1_500));
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                }
+            });
+            Thread.sleep(200);
+            try (Socket s = new Socket(InetAddress.getLoopbackAddress(), link.port())) {
+                link.cutClientSide(); // it or the accepting thread refuses this one
+                assertTrue(closedByPeer(s));
+            }
+            assertEquals(0, link.connections(), "refused, not forwarded");
+            cutter.join();
+        }
+    }
+
+    @Test
+    void anAbandonedConnectionEndsWithTheLink() throws Exception {
         try (ServerSocket silent = new ServerSocket(0, 50, InetAddress.getLoopbackAddress())) {
             Socket server;
             try (LoopbackLink link = LoopbackLink.to(silent.getLocalPort());

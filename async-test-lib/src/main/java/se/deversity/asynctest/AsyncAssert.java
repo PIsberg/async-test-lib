@@ -522,12 +522,10 @@ public class AsyncAssert {
         long latest = first;
         long start = System.nanoTime();
         long changedAt = start;
-        long longestQuiet = 0;
         int changes = 0;
         while (true) {
             long seen = count.getAsLong();
             long now = System.nanoTime();
-            longestQuiet = Math.max(longestQuiet, now - changedAt);
             if (seen != latest) {
                 latest = seen;
                 changedAt = now;
@@ -537,8 +535,8 @@ public class AsyncAssert {
             }
             if (now - start >= within.toNanos()) {
                 throw new AssertionError(what + " did not settle within " + within.toMillis() + " ms: from " + first
-                        + " to " + latest + ", still changing after " + changes + " changes, never the same for "
-                        + quiet.toMillis() + " ms (longest " + longestQuiet / 1_000_000 + " ms)");
+                        + " to " + latest + " in " + changes + " changes, the last " + (now - changedAt) / 1_000_000
+                        + " ms ago, and not seen the same for " + quiet.toMillis() + " ms");
             }
             try {
                 Thread.sleep(5);

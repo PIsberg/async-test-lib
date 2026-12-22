@@ -18,7 +18,7 @@ fails a pinned test that has none, and derives the table below and the row table
 | Kind | Means |
 |---|---|
 | `DETECTOR` | the test asserts that a detector reports the defect |
-| `SPEC` | a ready-made check fails it: `SequentialSpec.winners`, `cleanLoans`, `latestWrite`, `RunOutcomes.assertRunAtMostOnce`, `assertAcknowledgedApplied`, `injectInterrupts`, `AsyncAssert.assertDeliveryRecovers` |
+| `SPEC` | a ready-made check fails it: `SequentialSpec.winners`, `cleanLoans`, `latestWrite`, `RunOutcomes.assertRunAtMostOnce`, `assertAcknowledgedApplied`, `injectInterrupts`, `AsyncAssert.assertDeliveryRecovers`, `AsyncAssert.assertSettles` |
 | `INVARIANT` | an assertion the test's author wrote fails it |
 | `EXCEPTION` | the library throws in the body and the run fails, with no check written |
 | `MISS` | the test pins that the defect happens and no detector reports it |
@@ -26,25 +26,26 @@ fails a pinned test that has none, and derives the table below and the row table
 | Caught by | Tests | Findings |
 |---|---|---|
 | DETECTOR | 11 | 9 |
-| SPEC | 16 | 16 |
+| SPEC | 18 | 18 |
 | INVARIANT | 64 | 63 |
 | EXCEPTION | 4 | 4 |
 | MISS | 1 | 1 |
-| all | 96 | 92 |
+| all | 98 | 94 |
 
-Four findings have two tests each, so 96 tests pin 92 findings: #1894 (both `INVARIANT`), #1915 (one
+Four findings have two tests each, so 98 tests pin 94 findings: #1894 (both `INVARIANT`), #1915 (one
 `INVARIANT`, one `SPEC`), and #1885 and #1886, each pinned both as an agent pair in `Corpus` and as a
 defect test (`AgentPairLibraryDefectTest`) the usefulness comparison runs (#2083). The per-kind
-findings add up to 93 because #1915 counts under both `INVARIANT` and `SPEC`. Read as a whole:
+findings add up to 95 because #1915 counts under both `INVARIANT` and `SPEC`. Read as a whole:
 
-- **Detectors catch 9 of 92 pinned findings.** Five are lost interrupts (HdrHistogram, Eclipse
+- **Detectors catch 9 of 94 pinned findings.** Five are lost interrupts (HdrHistogram, Eclipse
   Collections, Netty, MINA SSHD, Flyway); the other four are shared state: Velocity's and Camel's in
   corpus-eval, and MINA's encoder (`SHARED_CHARSET_CODER`) and JGroups' counter
   (`ATOMICITY_VIOLATIONS`) in the agent pairs.
-- **Ready-made checks catch 16.** Thirteen are defects that #1938, #1939, #1940, #1941 or #1719 turned
-  from a hand-written assertion into a spec call. One is Milo's reconnect delay (#1948), pinned
-  with `AsyncAssert.assertDeliveryRecovers` and a `LoopbackLink` when its build was added. The
-  other two are lost interrupts, Solr's commit
+- **Ready-made checks catch 18.** Thirteen are defects that #1938, #1939, #1940, #1941 or #1719 turned
+  from a hand-written assertion into a spec call. Three are reconnect
+  defects, pinned over a `LoopbackLink` when their builds were added: Milo's delay (#1948) and
+  RSocket's stalled resume (#1953) with `AsyncAssert.assertDeliveryRecovers`, and the HiveMQ
+  client's redelivery loop (#1951) with `AsyncAssert.assertSettles`. The other two are lost interrupts, Solr's commit
   (#1996) and Dubbo's `ActiveLimitFilter` (#2012), that #2081 moved from a hand-built interrupter
   to `injectInterrupts(true)` (#2041). Neo4j's (#1990) stays `INVARIANT`: its `beginTx()` throws
   with the flag cleared, and `injectInterrupts` counts any exception as the interrupt passed on.
@@ -152,6 +153,8 @@ the next candidate.
 | #1933 | regressions/tupl | `RolledBackLargeValueTest` | INVARIANT |  |
 | #1934 | regressions/tupl | `ReopenAfterRollbackTest` | INVARIANT |  |
 | #1948 | regressions/milo | `ReconnectDelayTest` | SPEC | AsyncAssert.assertDeliveryRecovers |
+| #1951 | regressions/hivemq-client | `RedeliveryLoopTest` | SPEC | AsyncAssert.assertSettles |
+| #1953 | regressions/rsocket | `HalfOpenResumeTest` | SPEC | AsyncAssert.assertDeliveryRecovers |
 | #1988 | regressions/jedis | `ConcurrentSubscribeTest` | INVARIANT |  |
 | #1990 | regressions/neo4j | `InterruptedBeginTxTest` | INVARIANT |  |
 | #1991 | regressions/lmdbjava | `ConcurrentEnvCloseTest` | INVARIANT |  |

@@ -42,10 +42,10 @@ Releases 1.13.2 and older are in [CHANGELOG-ARCHIVE.md](CHANGELOG-ARCHIVE.md).
   plus one check for a held lock. A BCrypt hash of strength 6 went from 176 to 161 ms (medians of eight
   JVMs each).
 
-- **`fields=true` analyses its events in about half the time** (#2068). One thread judges every field
-  event, and the workers wait for it when it falls behind. It joined and hashed a `field@object` string
-  twice per event, made a weak reference to look the object up, and read the object's state twice. In a
-  loop over the validator alone an event went from 229 to 106 ns with 200 objects and from 631 to 365 ns
+- **`AtomicityValidator` records a `fields=true` event in about half the time** (#2068). One thread judges
+  every field event, and the workers wait for it when it falls behind. The validator joined and hashed a
+  `field@object` string twice per event, made a weak reference to look the object up, and read the
+  object's state twice. In a loop over the validator alone an event went from 229 to 106 ns with 200 objects and from 631 to 365 ns
   with 20,000 (JDK 21, best of six).
 
 - **The last thread out of an atomic countdown is ordered after the others** (#1445). A task that wrote its
@@ -57,12 +57,14 @@ Releases 1.13.2 and older are in [CHANGELOG-ARCHIVE.md](CHANGELOG-ARCHIVE.md).
 - **`LoopbackLink.cutClientSide()` leaves the server a half-open connection** (#1953). A plain cut tells
   both ends, so a server that makes a resuming client wait until the old connection dies passed it;
   RSocket-Java 1.1.5 stalls for 99 s that way. Only the client's side is closed now, and the server's
-  stays open and silent until the server, the next `cut()` or `close()` ends it.
+  stays open and silent until the server, the next `cut()` or `close()` ends it. The new regression build
+  `async-findings/regressions/rsocket/` pins it on the real library: no answer within 20 s, and the twin,
+  a cut both sides see, recovers.
 
 - **`AsyncAssert.assertSettles` fails a client that never stops reconnecting** (#1951). It reads a count,
   such as the new `LoopbackLink.connections()`, until it has stayed the same for a while, and fails when
   that does not happen in time. The HiveMQ MQTT client 1.4.2 redelivery loop has this shape: every
-  reconnect looks fine, and there is always one more.
+  reconnect looks fine, and there is always one more. `async-findings/regressions/hivemq-client/` pins it.
 
 - **CI: a pull request runs only the findings regression builds it can change** (#2129). All 49 resolved
   their dependency trees on every push and drew 429s from Maven Central in required workflows. The

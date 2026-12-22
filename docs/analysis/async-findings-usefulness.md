@@ -158,6 +158,8 @@ The same bodies made correct; a cell is how many runs passed. A twin that assert
 
 The tagged tests of the 49 regression builds under `async-findings/regressions/`, up to 3 runs per mode (a cell gives its own count), measured on CI (`findings-regressions.yml` dispatched with `usefulness-runs`, which runs `async-findings/usefulness-regressions.sh` per build) on Linux, 4 cores; JDK 21.0.13.1 for 44 builds, JDK 25.0.5.1 for 4 builds, JDK 27.0.1.1 for helidon; #1922 (rdf4j) on Windows 11, 16 cores, JDK 25.0.5.1, by hand with the same script, since its leg's OS skips the test. The same runners as above but four: the builds do not carry the agent, so there is no defaults-with-agent run, and as pinned is each build's own settings. lmdbjava attaches the agent itself, in every mode. A build may pin one defect with several methods; a run caught it when any of them did.
 
+Not measured (added since that run): #1951 (hivemq-client), #1953 (rsocket).
+
 ### Summary of the regression builds
 
 | Mode | Caught in every run | In some runs | Never | Not run | Twin runs that failed |

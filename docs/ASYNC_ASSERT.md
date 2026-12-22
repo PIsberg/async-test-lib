@@ -135,7 +135,7 @@ AsyncAssert.assertSettles("reconnects", link::connections,
         Duration.ofSeconds(60));   // or fail
 ```
 
-`connections()` is how many connections the link has forwarded. Any count works: redeliveries of one
+`connections()` is how many connections the link has accepted for forwarding. Any count works: redeliveries of one
 message, restarts, retries. Take the quiet time longer than one turn of the loop you look for, since a
 shorter one takes the pause between two turns for the end. This is the HiveMQ MQTT client 1.4.2
 redelivery loop (#1951): one cut led to 227 disconnects in 230 s.

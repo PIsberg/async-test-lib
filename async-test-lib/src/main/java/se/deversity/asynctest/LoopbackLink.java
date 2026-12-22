@@ -187,16 +187,17 @@ public final class LoopbackLink implements AutoCloseable {
      * Closes the client's side of every connection and leaves the server's side open and silent, the
      * half-open connection a server is left with when the path to its client dies (#1953). What the
      * server still sends on it is read and dropped. It ends when the server closes it, or with the
-     * next {@link #cut()} or {@link #close()}. New connections are accepted at once, so a client that
-     * reconnects meets a server that still believes in the old connection.
+     * next {@link #cut()} or {@link #close()}. New connections are accepted at once, unless a
+     * {@link #cut(Duration)} still refuses them, so a client that reconnects meets a server that still
+     * believes in the old connection.
      *
      * @return how many client connections were closed
      * @since 1.17.0
      */
     public int cutClientSide() {
         synchronized (lock) {
-            takeUp(System.nanoTime() - refusedUntil < 0); // one the client has made already is part of the outage
-            int cut = 0;
+            // One the client has made already is part of the outage; inside a refusal it is closed in full.
+            int cut = takeUp(System.nanoTime() - refusedUntil < 0);
             for (Connection connection : open) {
                 if (connection.abandon()) {
                     cut++;
@@ -207,8 +208,9 @@ public final class LoopbackLink implements AutoCloseable {
     }
 
     /**
-     * How many connections the link has forwarded since it started, the refused ones not counted: one
-     * more for every reconnect. Give it to {@link AsyncAssert#assertSettles} to fail a client that
+     * How many connections the link has accepted for forwarding since it started, whether or not the
+     * target answered; those a {@link #cut(Duration)} refused are not counted. One more for every
+     * reconnect. Give it to {@link AsyncAssert#assertSettles} to fail a client that
      * keeps reconnecting.
      *
      * @return the count so far
