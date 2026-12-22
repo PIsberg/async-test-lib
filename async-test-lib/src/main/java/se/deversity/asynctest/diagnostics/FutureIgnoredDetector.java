@@ -291,6 +291,7 @@ public class FutureIgnoredDetector extends AbstractInstanceDetector<FutureIgnore
          * Where the call that returned a finding's future is, when the agent said (#1828). Keyed by the finding's own
          * string object: two calls can fail with equal lines and be made in different places.
          */
+        @SuppressWarnings("PMD.LooseCoupling") // identity on purpose, and declared so (Error Prone IdentityHashMapUsage)
         final java.util.IdentityHashMap<String, List<SiteCapture.Site>> calledAt = new java.util.IdentityHashMap<>();
         /** The findings as Violations, at the severity this detector states. */
         public final List<Violation> structuredViolations = new ArrayList<>();

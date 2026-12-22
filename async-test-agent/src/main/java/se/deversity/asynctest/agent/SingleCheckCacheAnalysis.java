@@ -263,10 +263,9 @@ final class SingleCheckCacheAnalysis {
         Set<AbstractInsnNode> taken = reachable(check.label, null);
         Set<AbstractInsnNode> notTaken = reachable(check.getNext(), null);
         boolean onTaken = !Collections.disjoint(taken, stores);
-        if (onTaken == !Collections.disjoint(notTaken, stores)) {
-            return false;
-        }
-        return (onTaken ? taken : notTaken).stream().noneMatch(SingleCheckCacheAnalysis::isCalledForItsEffect);
+        boolean onNotTaken = !Collections.disjoint(notTaken, stores);
+        return onTaken != onNotTaken
+                && (onTaken ? taken : notTaken).stream().noneMatch(SingleCheckCacheAnalysis::isCalledForItsEffect);
     }
 
     /** {@return whether the instruction is a call, other than a constructor's, whose result is missing or dropped} */

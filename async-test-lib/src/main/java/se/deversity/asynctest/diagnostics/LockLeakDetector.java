@@ -658,6 +658,7 @@ public class LockLeakDetector implements RoundScoped {
          * Keyed by the finding's own string object: the agent names a lock by its class, so two
          * leaked locks of one class make equal lines about different places.
          */
+        @SuppressWarnings("PMD.LooseCoupling") // identity on purpose, and declared so (Error Prone IdentityHashMapUsage)
         final java.util.IdentityHashMap<String, List<SiteCapture.Site>> heldSince = new java.util.IdentityHashMap<>();
         final List<String> excessiveHoldTimes = new ArrayList<>();
         /**
