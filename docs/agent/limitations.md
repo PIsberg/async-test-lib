@@ -61,10 +61,10 @@ Part of the [Agent Instrumentation Guide](../AGENT.md).
   | both, and `perturb = true` | 0 to 5 | |
   | both, with a field hook that returns at once | 2 to 4 | 11 to 22 |
 
-  `collections=true` alone costs about half of the catches, and `fields=true` most of the rest. Even an empty field hook leaves this race about 19 times rarer than with
-  the agent off, so a cheaper one would help and not restore it. The likely cause is that woven code is
-  slower: an interpreter with no agent hides the race too. More rounds do not restore the rate, but each
-  run of 600 still caught it.
+  `collections=true` alone costs about half of the catches, and `fields=true` most of the rest. Even an
+  empty field hook leaves this race about 19 times rarer than with the agent off, so a cheaper one would
+  help and not restore it. The likely cause is that woven code is slower: an interpreter with no agent
+  hides the race too. More rounds do not restore the rate, but each run of 600 still caught it.
 
   So when a test checks results (a count, an owner, a value), also run it once **without the agent**, or
   keep `includes=` to your own packages. Take the `-javaagent:` off the test JVM, or pass
