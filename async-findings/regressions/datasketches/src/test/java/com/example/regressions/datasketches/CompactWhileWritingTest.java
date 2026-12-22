@@ -4,6 +4,7 @@ package com.example.regressions.datasketches;
 
 import com.example.regressions.usefulness.Usefulness;
 import org.apache.datasketches.theta.UpdatableThetaSketch;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import se.deversity.asynctest.AsyncFindings;
 import se.deversity.asynctest.telemetry.TelemetryRegistry;
@@ -45,8 +46,9 @@ class CompactWhileWritingTest {
         return UpdatableThetaSketch.builder().setNominalEntries(NOMINAL_ENTRIES).buildLocal(shared);
     }
 
-    /** Untagged like the corpus's: the usefulness comparison measures catches, and this pins that there is none. */
+    /** The usefulness comparison leaves a recorded miss out: it measures catches, and here is none. */
     @Test
+    @Tag("recorded-miss")
     void compactThrowsWhileWritersUpdateAndNoDetectorReportsIt() throws Throwable {
         UpdatableThetaSketch shared = sharedSketch();
         ThreadLocal<UpdatableThetaSketch> local = ThreadLocal.withInitial(() -> localOf(shared));
@@ -64,7 +66,7 @@ class CompactWhileWritingTest {
                 if (reads) {
                     try {
                         shared.compact();
-                    } catch (RuntimeException theDefect) {
+                    } catch (ArrayIndexOutOfBoundsException theDefect) {
                         thrown.incrementAndGet();
                     }
                 }
@@ -85,12 +87,15 @@ class CompactWhileWritingTest {
             writer.update(key);
         }
         awaitQuiet(shared);
+        AtomicInteger started = new AtomicInteger();
         AtomicInteger compacted = new AtomicInteger();
         Usefulness.run(config(THREADS, ROUNDS).build(), () -> {
+            started.incrementAndGet();
             assertTrue(shared.compact().getRetainedEntries(true) > 0);
             compacted.incrementAndGet();
         });
-        assertEquals(THREADS * ROUNDS, compacted.get());
+        assertNotEquals(0, started.get());
+        assertEquals(started.get(), compacted.get());
     }
 
     /** Waits until the background propagation has finished: the count stands still for 500 ms. */

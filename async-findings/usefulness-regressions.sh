@@ -2,7 +2,7 @@
 # Usefulness comparison for one regression build (#2083): runs the build's tests RUNS times under each
 # of four runners (one thread, a plain threaded test, @AsyncTest defaults, and the test's own settings)
 # and writes OUT/BUILD/<mode>-<run>.tsv, the rows `UsefulnessComparison report` reads. The builds do not
-# carry the agent (lmdbjava attaches it itself), so there is no "defaults + agent" mode here.
+# carry the agent (lmdbjava and datasketches attach it themselves), so there is no "defaults + agent" mode here.
 #
 # Usage: async-findings/usefulness-regressions.sh BUILD [RUNS] [OUT]   (RUNS 3, OUT async-findings/target/usefulness)
 # MAVEN_ARGS is passed to mvn. A build that needs a setup step (async-findings/probes/moquette/fetch.sh)

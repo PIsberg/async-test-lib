@@ -76,7 +76,8 @@ plugin block (a test source and a test resource root) to its `pom.xml`, and one 
 names its own package in `includes=` (as `lmdbjava` does): the default include, the test class's first
 three package segments (`com.example.regressions`), would also weave `Usefulness`. Each method that pins
 a defect carries `@Tag("async-finding-N")` on the line after its `@Test`, so a runner can tell it from
-its twin; a build may tag several variants of one defect, and `AsyncFindingsUsefulnessTableTest` fails a
+its twin (one that pins a `MISS`, a defect nothing reports, carries `@Tag("recorded-miss")` instead, and
+the comparison leaves it out); a build may tag several variants of one defect, and `AsyncFindingsUsefulnessTableTest` fails a
 caught-by line with no tagged method, a tag with no caught-by line or off a `@Test`, or a test class with
 no untagged twin.
 

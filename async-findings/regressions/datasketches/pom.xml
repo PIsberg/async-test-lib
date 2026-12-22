@@ -73,8 +73,9 @@
                 <configuration>
                     <argLine>-XX:+EnableDynamicAgentLoading</argLine>
                     <systemPropertyVariables>
-                        <!-- Weave field accesses in the library and in this build's own classes. -->
-                        <asynctest.agent>fields=true;includes=org.apache.datasketches;com.example.regressions.datasketches</asynctest.agent>
+                        <!-- Weave the library only: the miss test asks for a woven event, and one from
+                             its own package would answer for a library nobody wove any more. -->
+                        <asynctest.agent>fields=true;includes=org.apache.datasketches</asynctest.agent>
                     </systemPropertyVariables>
                 </configuration>
             </plugin>
