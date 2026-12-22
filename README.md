@@ -78,9 +78,9 @@ out when rerun on 1.15.2 on 2026-12-14, which reports them as a `PROMPT` until `
 valid run (#2085). Every row, and what was rerun, is in
 [the precision table](docs/analysis/async-findings-precision.md).
 
-Most of these defects were not named by a detector. Of the 92 with a pinned test, a detector reports 9 (five of them lost
-interrupts), a ready-made check such as `SequentialSpec.winners`, `RunOutcomes.assertRunAtMostOnce` or `injectInterrupts` fails 16,
-and for 63 it is an assertion the test's author wrote, with `@AsyncTest` supplying the threads, the rendezvous and the report.
+Most of these defects were not named by a detector. Of the 94 with a pinned test, a detector reports 9 (five of them lost
+interrupts), a ready-made check such as `SequentialSpec.winners`, `RunOutcomes.assertRunAtMostOnce` or `injectInterrupts` fails 20,
+and for 61 it is an assertion the test's author wrote, with `@AsyncTest` supplying the threads, the rendezvous and the report.
 Each test declares which, and [the attribution scorecard](docs/analysis/async-findings-attribution.md) counts them.
 
 Against a threaded test written without the library, measured so far on the 24 defects pinned in corpus-eval (each
@@ -91,8 +91,8 @@ ready-made check it does not have, and #1896 by the author's invariant, which pl
 whether a hand-written check would catch the first 15 is not measured. Where plain threads do catch a defect, speed
 varies: the pinned test catches #1880 within a median of 6 bodies where plain threads need 702 (in the 9 of 10 runs
 that caught it), but needs 18 for #1892 where plain threads need 6. These counts move by a run or two between batches
-of 10. [The usefulness comparison](docs/analysis/async-findings-usefulness.md) has every row; the regression builds are
-not in it yet (#2083).
+of 10. [The usefulness comparison](docs/analysis/async-findings-usefulness.md) has every row, also for the
+isolated regression builds, which it measures on CI.
 
 Try it on your own code. One annotation is enough to start:
 

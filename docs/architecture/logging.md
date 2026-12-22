@@ -57,7 +57,7 @@ them), which is what a check that fails after the run has to repeat it with (#21
 reached, `escapes=` and `fallbacks=` (grants made while every ready worker waited on a held lock),
 because whether the seed replays the round's interleaving depends on that
 count, and `runner.config` says `schedule=controlled`, `schedule=perturbed` (`perturb = true`) or
-`schedule=os`, followed by `scheduleDepth=` (0 without a controlled schedule). It also says `interrupts=injected` under `injectInterrupts = true`, or
+`schedule=os`, or `schedule=serial` under `-Dasynctest.serialBodies=true` (#1708), followed by `scheduleDepth=` (0 without a controlled schedule). It also says `interrupts=injected` under `injectInterrupts = true`, or
 `interrupts=off`, and such a run logs `runner.interrupt` once per round that opened an injection with `target=` (the worker slot
 the seed drew), `delivered=` and `site=` (the wait the interrupt reached, or `none`), so a run that
 passed shows which waits were checked (#2079).

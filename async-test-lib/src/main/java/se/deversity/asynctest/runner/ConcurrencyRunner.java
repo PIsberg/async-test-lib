@@ -305,7 +305,9 @@ public class ConcurrencyRunner {
         // on JDK 21 a virtual worker the schedule parks inside synchronized pins its carrier: with
         // enough of them the worker granted the next turn has no carrier left to run on.
         final long accessesBefore = TelemetryRegistry.trackedAccesses();
-        final boolean virtualWorkers = config.useVirtualThreads && !config.controlledSchedule
+        final @Nullable SerialBodies serial = SerialBodies.ifRequested();
+        final boolean controlled = config.controlledSchedule && serial == null;
+        final boolean virtualWorkers = config.useVirtualThreads && !controlled
                 && carriersAreFree(invocationContext.getExecutable(), actualThreads, config.timeoutMs);
 
         @Nullable BenchmarkRecorder benchmarkRecorder = config.enableBenchmarking
@@ -433,7 +435,7 @@ public class ConcurrencyRunner {
                 ? null
                 : new java.util.Random(runSeed);
         narrateRunConfig(config, testMethod.getName(), actualThreads, virtualWorkers,
-                timeoutMultiplier, effectiveTimeoutMs, runSeed);
+                timeoutMultiplier, effectiveTimeoutMs, runSeed, serial != null);
         long currentSeed = 0L;
         // The last controlled round's schedule, read by the failure report: whether the printed
         // seed replays the round's interleaving depends on whether any worker escaped it.
@@ -443,15 +445,15 @@ public class ConcurrencyRunner {
         // How many race windows each worker slot met in its last body, so each perturbed round
         // spreads its pauses over the windows a body actually has (#2042).
         java.util.concurrent.atomic.@Nullable AtomicIntegerArray perturbWindows =
-            config.perturb ? Perturbation.newWindows(actualThreads) : null;
+            config.perturb && serial == null ? Perturbation.newWindows(actualThreads) : null;
         // Which worker each round interrupts, and when, learns from the last round's bodies (#2041).
-        @Nullable InterruptInjection injection = config.injectInterrupts
+        @Nullable InterruptInjection injection = config.injectInterrupts && serial == null
             ? new InterruptInjection(actualThreads, phase2Context::interruptingWorker, phase2Context::interruptingTasks)
             : null;
         boolean unpointedLogged = false;
 
         RoundRunner rounds = new RoundRunner(invocationContext, testMethod, actualThreads, executor,
-                phase1, phase2Context, virtualWorkers, workerThreadIds);
+                phase1, phase2Context, virtualWorkers, workerThreadIds, serial);
 
         // Set by the pre-round deadline check below, read by the catch block: the error it
         // throws has already been through RunReporter.timeoutError() — listeners notified, thread dump
@@ -551,9 +553,10 @@ public class ConcurrencyRunner {
                 progress = new RunProgress(i, config.invocations, remainingMs);
                 if (remainingMs <= 0) {
                     timeoutAlreadyReported = true;
-                    printTimedOutRunSeed(config, runSeed, i, actualThreads, runEscapes);
+                    printTimedOutRunSeed(config, controlled, runSeed, i, actualThreads, runEscapes);
                     throw RunReporter.timeoutError(effectiveTimeoutMs, null, phase2Analysis,
-                            config.detectDeadlocks, progress, timeoutNotes(virtualWorkers, accessesBefore));
+                            config.detectDeadlocks, progress, timeoutNotes(virtualWorkers, accessesBefore)
+                                    + SerialBodies.timeoutNote(serial, actualThreads));
                 }
 
                 // Seed for this round — fixed from annotation, or freshly drawn.
@@ -584,7 +587,7 @@ public class ConcurrencyRunner {
                 Throwable roundFailure = runBeforeHooks(testInstance, beforeInvocationMethods);
                 // Opened immediately before the try whose finally closes it, so nothing can throw
                 // in between and leave the JVM-wide open count raised for every later hook call.
-                @Nullable ControlledSchedule schedule = config.controlledSchedule && roundFailure == null
+                @Nullable ControlledSchedule schedule = controlled && roundFailure == null
                     ? ControlledSchedule.open(actualThreads, currentSeed, config.scheduleDepth)
                     : null;
                 @Nullable Perturbation perturbation = perturbWindows != null && roundFailure == null
@@ -694,13 +697,15 @@ public class ConcurrencyRunner {
             // missing test (#426). It stays as the guard local to this branch.
             quiesceWorkers(executor, testMethod, liveWorkers);
             if (isTimeoutLike(e)) {
-                printTimedOutRunSeed(config, runSeed, progress.roundsCompleted(), actualThreads, runEscapes);
+                printTimedOutRunSeed(config, controlled, runSeed, progress.roundsCompleted(), actualThreads, runEscapes);
                 throw RunReporter.timeoutError(effectiveTimeoutMs, e, phase2Analysis, config.detectDeadlocks,
-                        progressAfter(e, progress), timeoutNotes(virtualWorkers, accessesBefore));
+                        progressAfter(e, progress), timeoutNotes(virtualWorkers, accessesBefore)
+                                + SerialBodies.timeoutNote(serial, actualThreads));
             }
+            printLine(SerialBodies.failedLine(serial, actualThreads, TelemetryRegistry.agentArguments()));
             // A listener's error from the reports rides on the run's own failure (#1579).
             RunReporter.reportFailure(e, currentSeed, lastSchedule, config.scheduleDepth,
-                    failedRunSeedHint(config, runSeed, progress.roundsCompleted(), actualThreads, runEscapes),
+                    failedRunSeedHint(config, controlled, runSeed, progress.roundsCompleted(), actualThreads, runEscapes),
                     phase2Analysis)
                 .forEach(e::addSuppressed);
             throw e;
@@ -718,8 +723,9 @@ public class ConcurrencyRunner {
             // below must not read detector state that live workers are still writing.
             quiesceWorkers(executor, testMethod, liveWorkers);
             Throwable thrown = unwrap(t);
+            printLine(SerialBodies.failedLine(serial, actualThreads, TelemetryRegistry.agentArguments()));
             RunReporter.reportFailure(t, currentSeed, lastSchedule, config.scheduleDepth,
-                    failedRunSeedHint(config, runSeed, progress.roundsCompleted(), actualThreads, runEscapes),
+                    failedRunSeedHint(config, controlled, runSeed, progress.roundsCompleted(), actualThreads, runEscapes),
                     phase2Analysis)
                 .forEach(thrown::addSuppressed);
             throw thrown;
@@ -751,7 +757,7 @@ public class ConcurrencyRunner {
 
         // Nothing the runner can see failed, so a check the test makes next would have no seed to
         // name (#2106). Only where the seed decides the interleaving, and only a seed the runner drew.
-        if (config.controlledSchedule && drewRunSeed(config)) {
+        if (controlled && drewRunSeed(config)) {
             System.err.println(RunReporter.completedRunSeedHint(runSeed, actualThreads, config.scheduleDepth, runEscapes));
         }
 
@@ -768,6 +774,14 @@ public class ConcurrencyRunner {
         }
         if (benchmarkRegression != null) {
             throw benchmarkRegression;
+        }
+        printLine(SerialBodies.passedLine(serial, config, testMethod.getName(), actualThreads));
+    }
+
+    /** Prints a line of the runner's own to stderr, where the failure report goes; {@code null} prints none. */
+    private static void printLine(@Nullable String line) {
+        if (line != null) {
+            System.err.println(line);
         }
     }
 
@@ -792,23 +806,23 @@ public class ConcurrencyRunner {
      * {@return the line a failed run prints about its run seed, or {@code null} when it adds nothing to
      * the failing round's own seed: no round completed before it, or {@code replaySeed} pins them all}
      */
-    private static @Nullable String failedRunSeedHint(AsyncTestConfig config, long runSeed, int roundsBefore,
-                                                      int threads, long escapes) {
+    private static @Nullable String failedRunSeedHint(AsyncTestConfig config, boolean controlled, long runSeed,
+                                                      int roundsBefore, int threads, long escapes) {
         if (config.runSeed != 0L) {
             return RunReporter.pinnedRunSeedHint();
         }
         return roundsBefore > 0 && drewRunSeed(config)
-                ? RunReporter.failedRunSeedHint(runSeed, roundsBefore, threads, config.controlledSchedule,
+                ? RunReporter.failedRunSeedHint(runSeed, roundsBefore, threads, controlled,
                         config.scheduleDepth, escapes)
                 : null;
     }
 
     /** Prints the seed of a run that timed out, unless the test already names one: no other line does. */
-    private static void printTimedOutRunSeed(AsyncTestConfig config, long runSeed, int roundsBefore, int threads,
-                                             long escapes) {
+    private static void printTimedOutRunSeed(AsyncTestConfig config, boolean controlled, long runSeed,
+                                             int roundsBefore, int threads, long escapes) {
         if (drewRunSeed(config)) {
             System.err.println(RunReporter.timedOutRunSeedHint(runSeed, roundsBefore, threads,
-                    config.controlledSchedule, config.scheduleDepth, escapes));
+                    controlled, config.scheduleDepth, escapes));
         }
     }
 
@@ -1053,7 +1067,7 @@ public class ConcurrencyRunner {
      */
     private static void narrateRunConfig(AsyncTestConfig config, String testName, int actualThreads,
                                          boolean virtualWorkers, double timeoutMultiplier,
-                                         long effectiveTimeoutMs, long runSeed) {
+                                         long effectiveTimeoutMs, long runSeed, boolean serial) {
         if (log.isDebugEnabled()) {
             log.debug("runner.config test={} threads={} invocations={} timeoutMs={} "
                     + "multiplier={} effectiveTimeoutMs={} virtualThreads={} stressMode={} "
@@ -1061,9 +1075,9 @@ public class ConcurrencyRunner {
                 testName, actualThreads, config.invocations, config.timeoutMs,
                 timeoutMultiplier, effectiveTimeoutMs, virtualWorkers,
                 config.virtualThreadStressMode, config.replaySeed, runSeed,
-                config.controlledSchedule ? "controlled" : config.perturb ? "perturbed" : "os",
-                config.controlledSchedule ? config.scheduleDepth : 0,
-                config.injectInterrupts ? "injected" : "off",
+                serial ? "serial" : config.controlledSchedule ? "controlled" : config.perturb ? "perturbed" : "os",
+                config.controlledSchedule && !serial ? config.scheduleDepth : 0,
+                config.injectInterrupts && !serial ? "injected" : "off",
                 config.enableBenchmarking,
                 config.enabledDetectors().size(), selectionLabel(config.enabledDetectors()));
         }
@@ -1594,12 +1608,14 @@ public class ConcurrencyRunner {
         private final AsyncTestContext phase2Context;
         private final boolean useVirtualThreads;
         private final @Nullable Set<Long> workerThreadIds;
+        private final @Nullable SerialBodies serial;
         /** The last round's {@link Round#inBody}; only the runner's thread reads or replaces it. */
         private Set<Thread> inBody = Set.of();
 
         RoundRunner(ReflectiveInvocationContext<Method> context, Method method, int threads,
                     ExecutorService executor, Phase1DetectorSet phase1, AsyncTestContext phase2Context,
-                    boolean useVirtualThreads, @Nullable Set<Long> workerThreadIds) {
+                    boolean useVirtualThreads, @Nullable Set<Long> workerThreadIds,
+                    @Nullable SerialBodies serial) {
             this.context = context;
             this.method = method;
             this.threads = threads;
@@ -1608,6 +1624,7 @@ public class ConcurrencyRunner {
             this.phase2Context = phase2Context;
             this.useVirtualThreads = useVirtualThreads;
             this.workerThreadIds = workerThreadIds;
+            this.serial = serial;
         }
 
         /**
@@ -1701,59 +1718,91 @@ public class ConcurrencyRunner {
                     return;
                 }
                 round.pastBarrier.incrementAndGet();
-                // After the barrier, so every worker joins the schedule; left in a finally, so a
-                // body that throws hands the round on and clears the thread's slot before a pooled
-                // thread runs the next round.
-                if (round.schedule != null) {
-                    round.schedule.enter(workerSlot);
+                if (serial == null) {
+                    failed(round, runPastBarrier(workerSlot, round));
+                    return;
                 }
-                if (round.perturbation != null) {
-                    round.perturbation.enter(workerSlot);
-                }
-                if (phase1.livelock != null) {
-                    phase1.livelock.workerEnteredBody(Thread.currentThread());
-                }
-                round.inBody.add(Thread.currentThread());
-                long bodyStart = System.nanoTime();
-                if (round.interrupts != null) {
-                    round.interrupts.enter(workerSlot, bodyStart);
-                }
-                @Nullable Throwable thrown = null;
                 try {
-                    invokeBody(round);
-                } catch (Throwable bodyFailure) { // NOPMD - judged below, then rethrown to the catch that records it
-                    thrown = bodyFailure;
+                    serial.enter(); // past the barrier, so a round still starts with every worker there (#1708)
+                } catch (InterruptedException whileWaiting) {
+                    if (round.timedOut) {
+                        return; // the runner's own cancel, not a failure of the test: no body ran here
+                    }
+                    throw whileWaiting;
                 }
-                boolean bodyThrew = thrown != null;
                 try {
-                    // First, so the injector stops before the body's cleanup can wait on anything.
-                    if (round.interrupts != null) {
-                        thrown = round.interrupts.leave(workerSlot, bodyStart, thrown == null ? null : unwrap(thrown));
+                    if (!round.timedOut) {
+                        failed(round, runPastBarrier(workerSlot, round));
                     }
                 } finally {
-                    if (round.perturbation != null) {
-                        round.perturbation.leave();
-                    }
-                    round.inBody.remove(Thread.currentThread());
-                    if (phase1.livelock != null) {
-                        phase1.livelock.workerLeftBody(Thread.currentThread());
-                    }
-                    if (round.schedule != null) {
-                        round.schedule.leave();
-                    }
-                }
-                if (thrown != null) {
-                    throw thrown;
-                }
-                if (round.interrupts != null && bodyThrew) {
-                    // An interrupt the body passed on by throwing ended it before any later
-                    // rendezvous: release the peers rather than let them wait out the round.
-                    phase2Context.breakRendezvous();
+                    serial.leave();
                 }
             } catch (Throwable ex) {
-                round.failures.add(unwrap(ex));
+                failed(round, ex);
+            }
+        }
+
+        /** Records what a body threw, {@code null} for nothing, and releases the peers that would wait for it. */
+        private void failed(Round round, @Nullable Throwable thrown) {
+            if (thrown != null) {
+                round.failures.add(unwrap(thrown));
                 phase2Context.breakRendezvous();
             }
+        }
+
+        /**
+         * The part of {@link #runBodyOnce} after the start barrier: the body, and what is set up around it.
+         *
+         * @return what the body failed with, or {@code null}
+         */
+        private @Nullable Throwable runPastBarrier(int workerSlot, Round round) {
+            // After the barrier, so every worker joins the schedule; left in a finally, so a
+            // body that throws hands the round on and clears the thread's slot before a pooled
+            // thread runs the next round.
+            if (round.schedule != null) {
+                round.schedule.enter(workerSlot);
+            }
+            if (round.perturbation != null) {
+                round.perturbation.enter(workerSlot);
+            }
+            if (phase1.livelock != null) {
+                phase1.livelock.workerEnteredBody(Thread.currentThread());
+            }
+            round.inBody.add(Thread.currentThread());
+            long bodyStart = System.nanoTime();
+            if (round.interrupts != null) {
+                round.interrupts.enter(workerSlot, bodyStart);
+            }
+            @Nullable Throwable thrown = null;
+            try {
+                invokeBody(round);
+            } catch (Throwable bodyFailure) { // NOPMD - judged below, then returned to the caller that records it
+                thrown = bodyFailure;
+            }
+            boolean bodyThrew = thrown != null;
+            try {
+                // First, so the injector stops before the body's cleanup can wait on anything.
+                if (round.interrupts != null) {
+                    thrown = round.interrupts.leave(workerSlot, bodyStart, thrown == null ? null : unwrap(thrown));
+                }
+            } finally {
+                if (round.perturbation != null) {
+                    round.perturbation.leave();
+                }
+                round.inBody.remove(Thread.currentThread());
+                if (phase1.livelock != null) {
+                    phase1.livelock.workerLeftBody(Thread.currentThread());
+                }
+                if (round.schedule != null) {
+                    round.schedule.leave();
+                }
+            }
+            if (thrown == null && round.interrupts != null && bodyThrew) {
+                // An interrupt the body passed on by throwing ended it before any later
+                // rendezvous: release the peers rather than let them wait out the round.
+                phase2Context.breakRendezvous();
+            }
+            return thrown;
         }
 
         /**
@@ -1815,6 +1864,7 @@ public class ConcurrencyRunner {
             if (phase1.livelock != null) {
                 phase1.livelock.roundTimedOut();
             }
+            round.timedOut = true;
             for (Future<?> worker : workers) {
                 worker.cancel(true);
             }
@@ -1858,6 +1908,8 @@ public class ConcurrencyRunner {
         /** Whether a worker's start-barrier wait ran out or found it broken: a timeout (#1507). */
         final java.util.concurrent.atomic.AtomicBoolean expiredAtBarrier =
                 new java.util.concurrent.atomic.AtomicBoolean();
+        /** Set before the workers are cancelled, so one still waiting for its turn starts no body (#1708). */
+        volatile boolean timedOut;
         /** The workers inside the body right now, sampled if the round runs out (#1393). */
         final Set<Thread> inBody = ConcurrentHashMap.newKeySet();
 

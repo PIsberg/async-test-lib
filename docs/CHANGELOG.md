@@ -10,6 +10,40 @@ Releases 1.13.2 and older are in [CHANGELOG-ARCHIVE.md](CHANGELOG-ARCHIVE.md).
 
 ### Added
 
+- **A value put back over an invalidation is reported** (#1945). A thread misses a key, another thread
+  removes that key, finding nothing, or clears the map, and the first then puts what it had loaded:
+  the cache serves the old value and the invalidation is lost, as in MyBatis's second-level cache and Ebean's bean cache. With the agent attached, `CONCURRENT_MAP_CHECK_THEN_ACT` now reports that order as a
+  `MEDIUM` prompt, one per map, on any `Map`. `Map.clear` is woven for it, so two threads that
+  clear a plain `HashMap` are a shared-collection finding too, as with `Collection.clear`.
+
+- **The DataSketches miss is also pinned on its current release** (#1711). The corpus runs 7.0.1, the
+  newest its Java 21 leg can load; a JDK 25 regression build now holds the same two facts on 9.1.0:
+  `compact()` throws while writers update, and no detector reports it. Tests only.
+
+- **`RunOutcomes` checks the order an observer is told state changes in** (#2023). SmallRye Fault
+  Tolerance's circuit breaker tells its `onStateChange` observer after the compare-and-set, on
+  whichever thread won, so the observer can hear `OPEN` twice in a row or end on a state that is gone.
+  `recordState(subject, state)` records what an observer was told, `assertStateOrder(initial, legal)`
+  names each subject told an order its legal transitions do not allow, and
+  `assertLastState(subject, actual)` compares the last state told with the real one. The pinned
+  SmallRye defect (#2019) now fails on it instead of a hand-written switch.
+
+- **`RunOutcomes` checks that nothing calls back after a cancel** (#1971). SNMP4J calls its listener
+  again after `Snmp.cancel()` returned, because a retry stays armed, and OpenFeign's async client
+  sends one more request after its future was cancelled; neither had a ready-made check.
+  `recordCancelled(call)` marks the cancel as returned, `recordCallback(call, outcome)` records each
+  callback as before, and `assertNotCalledBackAfterCancel(grace)` names every call called back later
+  than `grace` after it, with what it was told and how late. OpenFeign's pinned defect (#2025) now
+  fails on it instead of a hand-written count.
+
+- **`ABA_PROBLEM` reports a stale swap taken from two references away** (#1326). A pop of two nodes
+  installs `head.next.next`; when the head came back over the same `next` but that node was pushed
+  back over another, the swap put a popped node back and nothing was reported, because only the
+  head's own fields were compared. The woven read now also remembers up to 12 nodes two links
+  behind the value, and a compare-and-set that installs one its path no longer leads to is
+  reported. A push is no longer judged on where the links of the node it is pushed over lead,
+  which reported a correct push after the head came back over a different `next`.
+
 - **`MISSED_SIGNAL` reports a stop flag the run loop cleared before it saw it** (#2046, #2261).
   Thrift's `TThreadPoolServer` clears `stopped_` in `preServe` and Angus Mail's `IdleManager.select`
   sets `die = false`, so a `stop()` that ran first is undone and the loop runs on; the library
@@ -22,6 +56,54 @@ Releases 1.13.2 and older are in [CHANGELOG-ARCHIVE.md](CHANGELOG-ARCHIVE.md).
   thread, cancels it. A restart ordered after the stop, a flusher clearing a flag it read set, a
   `wakeup` flag cleared and tested once before blocking, and a `stop()` whose single check has
   returned stay silent.
+
+- **`-Dasynctest.serialBodies=true` runs the same bodies one at a time** (#1708), the control that says
+  whether a failure needs two of them to overlap. Workers, rounds and body counts stay as they are, so
+  exact-count checks still hold. A run whose body fails now names the property, and with
+  the agent attached how to run without it; a pass under the property says that nothing overlapped.
+
+- **`MISSED_SIGNAL` reports a stop a loop overwrote with its own `running = true`** (#2262). A
+  `stop()` between the launch of `run() { running = true; while (running) ... }` and that first store
+  is undone just as a cleared stop flag is. With `fields=true` and `collections=true` it is reported
+  when the flag is named like a running loop, the `false` came from a method named like a stop on a
+  thread that knew of the launch, and nothing orders it before the loop's `true`. A flag set before
+  the launch, a restart, and a constructor's `running = false` stay silent. A class that sets the flag
+  through its own setter is followed too, and an unrelated thread's later stop does not hide the lost one
+  (#2264).
+
+- **A woven field read costs about a tenth less under `fields=true`** (#1798). Each read looked its thread
+  up three times, and a reference load twice more for a hand-off that needs a held lock. It is once now,
+  plus one check for a held lock. A BCrypt hash of strength 6 went from 176 to 161 ms (medians of eight
+  JVMs each).
+
+- **`AtomicityValidator` records a `fields=true` event in about half the time** (#2068). One thread judges
+  every field event, and the workers wait for it when it falls behind. The validator joined and hashed a
+  `field@object` string twice per event, made a weak reference to look the object up, and read the
+  object's state twice. In a loop over the validator alone an event went from 229 to 106 ns with 200 objects and from 631 to 365 ns
+  with 20,000 (JDK 21, best of six).
+
+- **The last thread out of an atomic countdown is ordered after the others** (#1445). A task that wrote its
+  part and called `pending.decrementAndGet()`, where whoever reached zero read all the parts, was reported
+  as unordered by `AtomicityValidator` with `fields=true`. The step to zero of an `AtomicInteger`, an
+  `AtomicLong` or a field updater's counter now acquires what the earlier steps published, if the counter
+  was only ever lowered. A gauge that is raised and lowered reaches zero by chance and still orders nothing.
+
+- **`LoopbackLink.cutClientSide()` leaves the server a half-open connection** (#1953). A plain cut tells
+  both ends, so a server that makes a resuming client wait until the old connection dies passed it;
+  RSocket-Java 1.1.5 stalls for 99 s that way. Only the client's side is closed now, and the server's
+  stays open and silent until the server, the next `cut()` or `close()` ends it. The new regression build
+  `async-findings/regressions/rsocket/` pins it on the real library: no answer within 20 s, and the twin,
+  a cut both sides see, recovers.
+
+- **`AsyncAssert.assertSettles` fails a client that never stops reconnecting** (#1951). It reads a count,
+  such as the new `LoopbackLink.connections()`, until it has stayed the same for a while, and fails when
+  that does not happen in time. The HiveMQ MQTT client 1.4.2 redelivery loop has this shape: every
+  reconnect looks fine, and there is always one more. `async-findings/regressions/hivemq-client/` pins it.
+
+- **CI: a pull request runs only the findings regression builds it can change** (#2129). All 49 resolved
+  their dependency trees on every push and drew 429s from Maven Central in required workflows. The
+  nightly run still covers every build, and a dispatch with `usefulness-builds` now runs just those,
+  also with `usefulness-runs=0`.
 
 - **Findings decided at the end of a run name the call behind them** (#1828). `LOCK_LEAKS`,
   `FUTURE_IGNORED`, `COMPLETABLE_FUTURE_EXCEPTIONS` and `THREAD_LOCAL_LEAKS` said that a lock was

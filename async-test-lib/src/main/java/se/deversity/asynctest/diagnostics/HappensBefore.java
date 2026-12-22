@@ -112,6 +112,8 @@ import org.jspecify.annotations.Nullable;
  *       a read between a won swap and its release acquires nothing. An arithmetic update
  *       releases the value it is about to store, so one that loses to a concurrent update
  *       and retries has, until its own store, published to a reader of the winner's value.
+ *   <li>Since #1445: the step that brings such a counter to zero, when it was only ever lowered,
+ *       acquires what the earlier steps released ({@link #counted}).
  *   <li>Since #1247, with {@code fields=true}: a plain reference stored into a field under an
  *       exclusive lock, and a load of the same field of the same object under the same lock that
  *       returned that very object ({@link #releaseGuarded}, {@link #acquireGuarded}). The load
@@ -586,6 +588,60 @@ public final class HappensBefore {
         }
         ThreadClock me = CLOCKS.get();
         acquireStamp(me, fieldClock(me, owner, field).publishedBy(value, null, false));
+    }
+
+    /**
+     * A counter kept in {@code field} is about to move from {@code seen} to {@code next}: when that raises
+     * it, it is a gauge and no countdown for {@link #counted}. Called before the store, so a thread that
+     * then takes the raise back finds the mark; an attempt that loses leaves it, which can only add a
+     * finding.
+     *
+     * @param owner the object the field belongs to; {@code null} is ignored
+     * @param field the field's name, as its releases name it; {@code null} is ignored
+     * @param seen  the value the store expects
+     * @param next  the value it stores
+     * @since 1.17.0
+     */
+    @API(status = Status.INTERNAL)
+    public static void raising(@Nullable Object owner, @Nullable String field, long seen, long next) {
+        if (owner == null || field == null || next <= seen) {
+            return;
+        }
+        FieldClock clock = fieldClock(CLOCKS.get(), owner, field);
+        if (!clock.raised) {
+            clock.raised = true;
+        }
+    }
+
+    /**
+     * A counter kept in {@code field} moved from {@code seen} to {@code next}, called after that store
+     * and its {@link #releaseVolatile(Object, String, long)}. The step that brings a countdown to zero
+     * acquires what every earlier step released (#1445): whoever takes the last of N comes after the
+     * other N - 1 in every schedule, which is why the last one out may read what they all wrote. A
+     * counter that was ever raised ({@link #raising}) is a gauge, and reaches zero by the luck of one
+     * schedule; ordering by that would hide a race the next schedule has, so it acquires nothing.
+     *
+     * <p>A gauge that starts full, a permit count of N, looks like a countdown until its first permit
+     * comes back, and one raised through a plain {@code set} or a {@code VarHandle} swap looks like one
+     * for good. Taking its last permit then orders the taker after the earlier takers' writes from before
+     * their takes, in that schedule only.
+     *
+     * @param owner the object the field belongs to; {@code null} is ignored
+     * @param field the field's name, as the release named it
+     * @param seen  the value before the step
+     * @param next  the value after it
+     * @since 1.17.0
+     */
+    @API(status = Status.INTERNAL)
+    public static void counted(@Nullable Object owner, String field, long seen, long next) {
+        if (owner == null || next != 0L || seen <= 0L) {
+            return;
+        }
+        ThreadClock me = CLOCKS.get();
+        FieldClock clock = fieldClock(me, owner, field);
+        if (!clock.raised) {
+            acquireStamp(me, clock.publishedBy(next, null, false));
+        }
     }
 
     /**
@@ -1219,6 +1275,58 @@ public final class HappensBefore {
     }
 
     /**
+     * {@link #handOff} for a task being submitted. The stamp also names this one submission: it counts
+     * the calling thread one step past its last launch, so who knows of that one does not seem to know
+     * of this (#2262).
+     *
+     * @return the stamp for {@link #taskStarting}
+     */
+    @API(status = Status.INTERNAL)
+    public static Stamp taskSubmitted() {
+        current();
+        return handOff();
+    }
+
+    /**
+     * {@link #receive} for a task that starts to run on the calling thread: {@code submitted} is also
+     * its {@link #launch}, until {@link #taskEnding}.
+     *
+     * @param submitted what {@link #taskSubmitted} returned where the task was submitted
+     * @return the launch of what the thread was running, for {@link #taskEnding}
+     */
+    @API(status = Status.INTERNAL)
+    public static @Nullable Stamp taskStarting(@Nullable Stamp submitted) {
+        ThreadClock me = CLOCKS.get();
+        Stamp outer = me.launch;
+        me.launch = submitted;
+        acquireStamp(me, submitted);
+        return outer;
+    }
+
+    /**
+     * {@link #handOff} for a task that ends on the calling thread. What the thread runs next was not
+     * launched by that task's submission.
+     *
+     * @param outer what {@link #taskStarting} returned for the task
+     * @return everything the task did, for the thread that gets its result
+     */
+    @API(status = Status.INTERNAL)
+    public static Stamp taskEnding(@Nullable Stamp outer) {
+        CLOCKS.get().launch = outer;
+        return handOff();
+    }
+
+    /**
+     * {@return what the thread that launched the calling thread's current work had done by then: started
+     * its thread, or submitted its task} {@code null} when the launch is unknown, as for a runner's
+     * worker or a task unwoven code submitted. One launch has one stamp, by identity, and a stamp that
+     * covers it was taken by a thread that knew of the launch.
+     */
+    static @Nullable Stamp launch() {
+        return CLOCKS.get().launch;
+    }
+
+    /**
      * Declares that {@code child} will start after everything the calling thread did so far, as
      * {@link Thread#start()} guarantees.
      *
@@ -1232,6 +1340,10 @@ public final class HappensBefore {
             return;
         }
         ThreadClock me = CLOCKS.get();
+        if (me.published) {
+            // One launch, one count: who knows of an earlier launch must not seem to know of this (#2262).
+            me.current = me.current.tick(me.thread);
+        }
         FORKS.merge(child, me.current, (earlier, later) -> earlier.join(later, NO_OWNER));
         me.published = true;
     }
@@ -1311,14 +1423,30 @@ public final class HappensBefore {
      */
     @API(status = Status.INTERNAL)
     public static Stamp current() {
-        ThreadClock me = CLOCKS.get();
-        if (me.published) {
-            me.current = me.current.tick(me.thread);
-            me.published = false;
-            // An access after the release: the release can no longer be withdrawn.
-            me.forgetRelease();
-        }
-        return me.current;
+        return CLOCKS.get().stamp();
+    }
+
+    /**
+     * The calling thread's clock, for a caller on that thread that asks at every field access and keeps
+     * this rather than have each question look the thread up again (#1798).
+     *
+     * @since 1.17.0
+     */
+    @API(status = Status.INTERNAL)
+    public interface OfThread {
+
+        /** {@return what {@link HappensBefore#current} answers} */
+        Stamp stamp();
+    }
+
+    /**
+     * {@return the calling thread's clock, to be used on this thread only; a thread keeps one for life}
+     *
+     * @since 1.17.0
+     */
+    @API(status = Status.INTERNAL)
+    public static OfThread ofThread() {
+        return CLOCKS.get();
     }
 
     /**
@@ -1861,6 +1989,9 @@ public final class HappensBefore {
          */
         volatile boolean guarded;
 
+        /** Whether a counter kept here was ever raised, so it is no countdown; set once, never cleared (#1445). */
+        volatile boolean raised;
+
         /**
          * For a guarded field, the last release of each object that has left the window, by the
          * object; {@code null} until the first leaves (#1753).
@@ -2396,6 +2527,7 @@ public final class HappensBefore {
             stamp = stamp.join(forked, id);
         }
         ThreadClock clock = new ThreadClock(id, stamp);
+        clock.launch = forked;
         THREADS.put(me, clock);
         for (Reference<?> gone = ENDED.poll(); gone != null; gone = ENDED.poll()) {
             RUNNING.remove(((ThreadRef) gone).id, gone);
@@ -2426,7 +2558,7 @@ public final class HappensBefore {
     }
 
     /** One thread's clock. Only its own thread writes it; {@link #join} reads it from another. */
-    private static final class ThreadClock {
+    private static final class ThreadClock implements OfThread {
 
         final long thread;
 
@@ -2440,6 +2572,24 @@ public final class HappensBefore {
 
         /** The stamp accesses get; replaced, never mutated. */
         volatile Stamp current;
+
+        @Override
+        public Stamp stamp() {
+            if (published) {
+                current = current.tick(thread);
+                published = false;
+                // An access after the release: the release can no longer be withdrawn.
+                forgetRelease();
+            }
+            return current;
+        }
+
+        /**
+         * What the thread that launched this thread's current work had done by then: the fork of its
+         * thread, or the submission of the task it runs; {@code null} when unknown (#2262). Read and
+         * written by the owning thread only.
+         */
+        @Nullable Stamp launch;
 
         /**
          * Whether {@link #current} has been handed to a synchronization object or a child since the

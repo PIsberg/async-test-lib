@@ -1450,6 +1450,25 @@ final class Corpus {
                             + "pushes a node twice: the head is the node the swap read and its "
                             + "next is what the swap read, so the swap is right (#1325)"),
 
+            new RecordingSubject("agent_abaStack_twoPoppedAfterTheSecondNodeMoved", JDK,
+                    "java.util.concurrent.atomic.AtomicReference",
+                    DetectorType.ABA_PROBLEM, Contract.THREAD_SAFE,
+                    RecordingSubject.Expectation.MUST_FIRE,
+                    "five workers read a stack head and head.next.next, a sixth pops three nodes "
+                            + "and pushes the second and then the first back over the fourth, and "
+                            + "the first of the five to install the node it read puts the popped "
+                            + "third back. The head's own next never differs; the woven get "
+                            + "remembers what the head led to two references deep (#1326)",
+                    IssueSeverity.HIGH),
+
+            new RecordingSubject("agent_abaStack_onePoppedAfterTheSecondNodeMoved", JDK,
+                    "java.util.concurrent.atomic.AtomicReference",
+                    DetectorType.ABA_PROBLEM, Contract.THREAD_SAFE,
+                    RecordingSubject.Expectation.MUST_STAY_SILENT,
+                    "the same pops, push backs and reads, with the swap installing head.next, "
+                            + "which is what it read, so the swap is right whatever changed behind "
+                            + "that node (#1326)"),
+
             new RecordingSubject("agent_synchronized_onALockOneOwnerReassigns", JDK,
                     "java.lang.Object",
                     DetectorType.SYNCHRONIZED_NON_FINAL, Contract.NOT_THREAD_SAFE,
@@ -1488,6 +1507,23 @@ final class Corpus {
                     "the same containsKey and put on the round's key, under the map's own "
                             + "monitor, so the first worker's put is what every later check "
                             + "sees and no value is dropped"),
+
+            new RecordingSubject("agent_cacheMap_putBackOverAnInvalidation", JDK,
+                    "java.util.concurrent.ConcurrentHashMap",
+                    DetectorType.CONCURRENT_MAP_CHECK_THEN_ACT, Contract.THREAD_SAFE,
+                    RecordingSubject.Expectation.MUST_FIRE,
+                    "one worker misses the round's key, the others remove it, finding nothing, or "
+                            + "clear the map, and the first then puts what it loaded before that, "
+                            + "so the invalidation is lost. Nothing is recorded: the hooks order "
+                            + "the miss, the removal and the put (#1945)",
+                    IssueSeverity.MEDIUM),
+
+            new RecordingSubject("agent_cacheMap_loadedAgainAfterAnInvalidation", JDK,
+                    "java.util.concurrent.ConcurrentHashMap",
+                    DetectorType.CONCURRENT_MAP_CHECK_THEN_ACT, Contract.THREAD_SAFE,
+                    RecordingSubject.Expectation.MUST_STAY_SILENT,
+                    "the same calls, and the loader reads the key again after the removals, so the "
+                            + "value it puts was loaded after them (#1945)"),
 
             new RecordingSubject("agent_executor_createdAndLeftRunning", JDK,
                     "java.util.concurrent.Executors",
@@ -5982,18 +6018,18 @@ final class Corpus {
                     "java.util.concurrent.ThreadPoolExecutor",
                     DetectorType.THREAD_STARVATION, Contract.THREAD_SAFE,
                     RecordingSubject.Expectation.MUST_FIRE,
-                    "a task waits behind a 1100 ms blocker on a one-thread pool, and the "
+                    "a task waits behind a 3100 ms blocker on a one-thread pool, and the "
                             + "submission time is taken before the blocker is submitted, so the wait "
-                            + "exceeds the 1000 ms threshold on any machine",
+                            + "exceeds the 3000 ms threshold the pair sets on any machine",
                     IssueSeverity.MEDIUM),
 
             new RecordingSubject("recorded_threadStarvation_taskWithAThreadOfItsOwn", JDK,
                     "java.util.concurrent.ThreadPoolExecutor",
                     DetectorType.THREAD_STARVATION, Contract.THREAD_SAFE,
                     RecordingSubject.Expectation.MUST_STAY_SILENT,
-                    "the same blocker and task on a two-thread pool, so the task starts at "
-                            + "once. Only a stall of a whole second between submitting and starting "
-                            + "could flip it"),
+                    "the same blocker, threshold and task on a two-thread pool, so the task "
+                            + "starts at once. Only a stall of three seconds between submitting and "
+                            + "starting could flip it"),
 
             new RecordingSubject("recorded_platformThreadPerTask_oneShortLivedPlatformThreadPerTask", JDK,
                     "java.lang.Thread",

@@ -108,6 +108,29 @@ left the schedule at any time in the run, since the replay may then interleave d
 `controlledSchedule` a run that completed prints nothing; `runner.config` at DEBUG logs `runSeed=` for
 every run. `runSeed` and `replaySeed` cannot both be set.
 
+#### Is it a race?
+
+A run whose body fails also names the control run that helps answer it:
+
+```
+[AsyncTest] Is it a race? Rerun with -Dasynctest.serialBodies=true, which runs the same bodies one at a time: a failure that goes away each time points to an overlap. To rule out the agent's weaving, rerun without it: take its -javaagent: off the test JVM, or pass -Dasynctest.agent=off where the runner attached it.
+```
+
+With `-Dasynctest.serialBodies=true` (1.17.0+, #1708) every round starts with all its workers as usual, and
+their bodies then take turns, so each check that counts bodies, per round or per run, still holds. A
+failure that stays is an ordinary bug, a race inside one body between threads it starts itself, or a body
+that waits for a peer and gives up. The agent sentence is printed only when the agent is attached. Rerun
+a few times before trusting a pass: a rare failure can also stay away by chance.
+
+- `controlledSchedule`, `perturb` and `injectInterrupts` are left out of such a run, so a failure an
+  injected interrupt causes goes away too, and an enumerated linearizability check sees no interleavings.
+- A body that waits for another worker cannot finish; the timeout says so.
+- `threads` bodies share one round's budget in turn, so a slow body may need a larger `timeoutMs`.
+- A pass prints that nothing overlapped, so a property left on by mistake does not read as a clean run.
+
+Pass it to the test JVM: Maven forwards `-D` from the command line; Gradle needs
+`systemProperty 'asynctest.serialBodies', 'true'` on the test task.
+
 When a test fails, the library provides detailed diagnostics:
 
 ```

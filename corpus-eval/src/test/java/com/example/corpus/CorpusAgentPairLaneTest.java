@@ -1461,6 +1461,63 @@ class CorpusAgentPairLaneTest {
         counted(() -> abaRound(CorpusAgentPairLaneTest::pushAFreshNodeAndPopIt, false));
     }
 
+    private static final AbaNode PAIR_D = new AbaNode("D", null);
+
+    private static final AbaNode PAIR_C = new AbaNode("C", PAIR_D);
+
+    private static final AbaNode PAIR_B = new AbaNode("B", PAIR_C);
+
+    private static final AbaNode PAIR_A = new AbaNode("A", PAIR_B);
+
+    /** The head of the two rows whose second node changes (#1326). */
+    private static final AtomicReference<AbaNode> PAIR_HEAD = new AtomicReference<>(PAIR_A);
+
+    private static final AtomicInteger PAIR_TICKETS = new AtomicInteger();
+
+    /**
+     * One round in which one worker pops A, B and C and pushes B back over D and A back over B,
+     * while the others hold a read of the head. The head and its {@code next} are then what they
+     * were and {@code B.next} is not. {@code popTwo} says whether a swap installs
+     * {@code head.next.next}, as a pop of two nodes does, or {@code head.next}.
+     */
+    private static void secondNodeRound(boolean popTwo) throws InterruptedException {
+        boolean toggler = PAIR_TICKETS.getAndIncrement() % THREADS == 0;
+        everyWorkerIsHere();
+        AbaNode seen = PAIR_HEAD.get();
+        AbaNode update = popTwo ? seen.next.next : seen.next;
+        everyWorkerIsHere();
+        if (toggler) {
+            PAIR_HEAD.compareAndSet(PAIR_A, PAIR_B);
+            PAIR_HEAD.compareAndSet(PAIR_B, PAIR_C);
+            PAIR_HEAD.compareAndSet(PAIR_C, PAIR_D);
+            PAIR_B.next = PAIR_D;
+            PAIR_HEAD.compareAndSet(PAIR_D, PAIR_B);
+            PAIR_HEAD.compareAndSet(PAIR_B, PAIR_A);
+        }
+        everyWorkerIsHere();
+        if (!toggler) {
+            PAIR_HEAD.compareAndSet(seen, update);
+        }
+        everyWorkerIsHere();
+        if (toggler) {
+            PAIR_B.next = PAIR_C;
+            PAIR_HEAD.set(PAIR_A);
+        }
+        everyWorkerIsHere();
+    }
+
+    /** A pop of two nodes whose second no longer leads where it did: the popped C is back (#1326). */
+    @AsyncTest(threads = THREADS, invocations = INVOCATIONS, timeoutMs = 20_000, detectAll = true)
+    void agent_abaStack_twoPoppedAfterTheSecondNodeMoved() {
+        counted(() -> secondNodeRound(true));
+    }
+
+    /** The same history and a pop of one node, whose {@code next} is what the swap read (#1326). */
+    @AsyncTest(threads = THREADS, invocations = INVOCATIONS, timeoutMs = 20_000, detectAll = true)
+    void agent_abaStack_onePoppedAfterTheSecondNodeMoved() {
+        counted(() -> secondNodeRound(false));
+    }
+
     // --- synchronized on a non-final instance field (#793) --------------------------------------
 
     /**
@@ -1566,6 +1623,55 @@ class CorpusAgentPairLaneTest {
     @AsyncTest(threads = THREADS, invocations = INVOCATIONS, timeoutMs = 20_000, detectAll = true)
     void agent_concurrentMap_containsKeyThenPutUnderItsMonitor() {
         counted(() -> fillTheRoundsKey(GUARDED_FILL, GUARDED_FILL_TICKETS, true));
+    }
+
+    // --- a value put back over an invalidation (#1945) ----------------------------------------
+
+    private static final ConcurrentMap<String, Object> STALE_CACHE = new ConcurrentHashMap<>();
+
+    private static final AtomicInteger STALE_CACHE_TICKETS = new AtomicInteger();
+
+    private static final ConcurrentMap<String, Object> RELOADED_CACHE = new ConcurrentHashMap<>();
+
+    private static final AtomicInteger RELOADED_CACHE_TICKETS = new AtomicInteger();
+
+    /**
+     * One worker a round misses the round's key and puts what it loaded, and the other five remove
+     * the key, or clear the map every other round, between the two. When {@code looksAgain} is set
+     * the loader reads the key again after them, so its load is newer than the invalidation.
+     */
+    private static void loadAroundAnInvalidation(ConcurrentMap<String, Object> cache, AtomicInteger tickets,
+                                                 boolean looksAgain) throws InterruptedException {
+        int ticket = tickets.getAndIncrement();
+        boolean loader = ticket % THREADS == 0;
+        int round = ticket / THREADS;
+        String key = "round-" + round;
+        everyWorkerIsHere();
+        boolean missed = loader && cache.get(key) == null;
+        everyWorkerIsHere();
+        if (!loader) {
+            if (round % 2 == 0) {
+                cache.remove(key);
+            } else {
+                cache.clear();
+            }
+        }
+        everyWorkerIsHere();
+        if (missed && (!looksAgain || cache.get(key) == null)) {
+            cache.put(key, new Object());
+        }
+    }
+
+    /** The value loaded before the invalidation is put back after it, as MyBatis did (#1945). */
+    @AsyncTest(threads = THREADS, invocations = INVOCATIONS, timeoutMs = 20_000, detectAll = true)
+    void agent_cacheMap_putBackOverAnInvalidation() {
+        counted(() -> loadAroundAnInvalidation(STALE_CACHE, STALE_CACHE_TICKETS, false));
+    }
+
+    /** The same calls with a second look after the invalidation, so nothing stale goes in (#1945). */
+    @AsyncTest(threads = THREADS, invocations = INVOCATIONS, timeoutMs = 20_000, detectAll = true)
+    void agent_cacheMap_loadedAgainAfterAnInvalidation() {
+        counted(() -> loadAroundAnInvalidation(RELOADED_CACHE, RELOADED_CACHE_TICKETS, true));
     }
 
     // --- An executor the body creates, and a future it discards -------------------------------

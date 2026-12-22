@@ -118,6 +118,13 @@ import org.jspecify.annotations.Nullable;
  * waits for it and only a join with no recheck loses. One that follows its own emptiness check
  * (#2115) loses a confirmed member there as on a {@code ConcurrentMap}.
  *
+ * <p>With the agent attached, a value put back over an invalidation is reported too (#1945): a
+ * thread finds a key absent, another thread removes that key and finds nothing, or clears the map,
+ * and the first thread then puts what it loaded. A load that read before the change leaves the old
+ * value in the cache for good. A removal that found an entry is not counted, since an eviction is
+ * one. The agent cannot see when the value was read, so the finding is a {@code MEDIUM}
+ * {@code PROMPT}, one per map, on any {@code java.util.Map}.
+ *
  * <p>Usage:
  * <pre>{@code
  * var d = new NonAtomicConcurrentMapUpdateDetector();
@@ -611,6 +618,103 @@ public final class NonAtomicConcurrentMapUpdateDetector {
         pending.round = SelfGuard.RoundThreads.roundNow();
     }
 
+    /** What was put back over another thread's invalidation (#1945). */
+    private final StaleWriteBack staleWriteBacks = new StaleWriteBack(unnamedLabels);
+
+    /**
+     * Records that a woven read of any map found {@code key} absent, the start of a stale
+     * write-back (#1945). Unlike {@link #agentCheck}, for maps that do not synchronize themselves
+     * too: a cache behind a lock of its own has the same window.
+     *
+     * @param map the map read, by identity
+     * @param key the key found absent
+     * @since 1.17.0
+     */
+    public void agentMissed(Map<?, ?> map, @Nullable Object key) {
+        staleWriteBacks.missed(map, key);
+    }
+
+    /**
+     * Records that the calling thread read {@code key} and found a value, or let the map compute
+     * one, so its earlier miss of the key says nothing about what it puts next (#1945).
+     *
+     * @param map the map called, by identity
+     * @param key the key called with
+     * @since 1.17.0
+     */
+    public void agentMissSettled(Map<?, ?> map, @Nullable Object key) {
+        staleWriteBacks.settled(map, key);
+    }
+
+    /**
+     * Records a woven {@code size}: the thread's next call, when it is a {@code clear}, bounds the
+     * map and invalidates nothing (#1945).
+     *
+     * @param map the map asked, by identity
+     * @since 1.17.0
+     */
+    public void agentSized(Map<?, ?> map) {
+        staleWriteBacks.sized(map);
+    }
+
+    /**
+     * Records that the calling thread stored a whole map into {@code map}, so none of its earlier
+     * misses there says what it puts next (#1945).
+     *
+     * @param map the map written, by identity
+     * @since 1.17.0
+     */
+    public void agentMissesSettled(Map<?, ?> map) {
+        staleWriteBacks.settled(map);
+    }
+
+    /**
+     * Records a woven {@code put}, or a {@code putIfAbsent} that stored, and judges it against the
+     * calling thread's miss of the key (#1945).
+     *
+     * @param map    the map written, by identity
+     * @param key    the key written
+     * @param before what {@link #agentNow} answered before the map was called
+     * @since 1.17.0
+     */
+    public void agentStored(Map<?, ?> map, @Nullable Object key, long before) {
+        staleWriteBacks.stored(map, key, before);
+    }
+
+    /**
+     * {@return the position the last invalidation of this run took, read before a store calls the
+     * map, for {@link #agentStored}} A read only: every woven put makes it, and an update of one
+     * counter there would order threads the code under test leaves racing.
+     *
+     * @since 1.17.0
+     */
+    public long agentNow() {
+        return staleWriteBacks.now();
+    }
+
+    /**
+     * {@return a new position in the order of this run's invalidations, taken before the map is
+     * called, for {@link #agentInvalidated}}
+     *
+     * @since 1.17.0
+     */
+    public long agentPosition() {
+        return staleWriteBacks.position();
+    }
+
+    /**
+     * Records a woven {@code remove} that found nothing, or a {@code clear}, after it returned (#1945).
+     *
+     * @param map     the map invalidated, by identity
+     * @param key     the key removed; not read for a clear
+     * @param clear   whether the call was a {@code clear}
+     * @param started what {@link #agentPosition} answered before the call
+     * @since 1.17.0
+     */
+    public void agentInvalidated(Map<?, ?> map, @Nullable Object key, boolean clear, long started) {
+        staleWriteBacks.invalidated(map, key, clear, started);
+    }
+
     /**
      * Records a check that names no key, a woven {@code size} or {@code isEmpty} on a map whose own
      * calls are each atomic (#1249).
@@ -630,7 +734,7 @@ public final class NonAtomicConcurrentMapUpdateDetector {
         if (map == null) return;
         KeylessState state = keyless.get(new IdentityKey(map));
         if (state == null) {
-            String label = unnamedLabels.of(map, map.getClass().getSimpleName());
+            String label = unnamedLabels.ofType(map);
             state = keyless.computeIfAbsent(new IdentityKey(map), k -> new KeylessState(label));
         }
         PendingCheck pending = pendingChecks.get();
@@ -749,7 +853,7 @@ public final class NonAtomicConcurrentMapUpdateDetector {
         }
         LostBuilds lost = lostBuilds.get(IdentityKey.lookup(map));
         if (lost == null) {
-            String label = unnamedLabels.of(map, map.getClass().getSimpleName());
+            String label = unnamedLabels.ofType(map);
             String firstUse = SiteCapture.capture()
                     .map(at -> " (first lost at " + at.render() + ")").orElse("");
             lost = lostBuilds.computeIfAbsent(new IdentityKey(map), k -> new LostBuilds(label, firstUse));
@@ -865,7 +969,7 @@ public final class NonAtomicConcurrentMapUpdateDetector {
         Site site = new Site(new IdentityKey(map), key);
         State s = sites.get(site);
         if (s == null) {
-            final String label = unnamedLabels.of(map, map.getClass().getSimpleName());
+            final String label = unnamedLabels.ofType(map);
             final String keyText = unnamedLabels.textOf(key);
             final String op = (operation != null) ? operation : "check-then-act";
             final String firstUse = SiteCapture.capture()
@@ -1167,7 +1271,7 @@ public final class NonAtomicConcurrentMapUpdateDetector {
                 heldDropped.incrementAndGet();
                 return;
             }
-            String label = unnamedLabels.of(map, map.getClass().getSimpleName());
+            String label = unnamedLabels.ofType(map);
             Site site = new Site(new IdentityKey(map), key);
             KeyAdds adds = addsOf(map, key);
             held = heldValues.computeIfAbsent(new IdentityKey.Weak(value, collectedValues), k -> new Held(site, label, adds));
@@ -1571,7 +1675,7 @@ public final class NonAtomicConcurrentMapUpdateDetector {
         }
         boolean judged = !untracked
                 && !(map instanceof java.util.SortedMap<?, ?> sorted && sorted.comparator() != null);
-        ClaimMap fresh = judged ? new ClaimMap(unnamedLabels.of(map, map.getClass().getSimpleName())) : UNTRACKED;
+        ClaimMap fresh = judged ? new ClaimMap(unnamedLabels.ofType(map)) : UNTRACKED;
         ClaimMap held = claims.putIfAbsent(new IdentityKey.Weak(map, collectedClaimMaps), fresh);
         if (held == null) {
             return fresh;
@@ -1828,6 +1932,7 @@ public final class NonAtomicConcurrentMapUpdateDetector {
         addLostMembers(r);
         addUncheckedLostMembers(r);
         addOverClaimedRemovals(r);
+        staleWriteBacks.addTo(r);
         return DetectorFailurePolicy.checkedReport(this, r);
     }
 
@@ -1982,8 +2087,9 @@ public final class NonAtomicConcurrentMapUpdateDetector {
          * put is a {@code PROMPT} (#1249); a value built on a miss that lost its {@code putIfAbsent}
          * is a {@code MEDIUM} {@code PROMPT} (#2008); a member left in a collection another thread
          * unlinked is a {@code HIGH} {@code PROMPT} (#1955), one whose adder never read the key
-         * again a {@code MEDIUM} {@code PROMPT} (#2101), and removals of a key that answered success
-         * more often than there were entries a {@code HIGH} {@code PROMPT} (#2033)}
+         * again a {@code MEDIUM} {@code PROMPT} (#2101), removals of a key that answered success
+         * more often than there were entries a {@code HIGH} {@code PROMPT} (#2033), and a value put
+         * back over an invalidation a {@code MEDIUM} {@code PROMPT} (#1945)}
          *
          * @since 1.14.3
          */
@@ -2006,6 +2112,7 @@ public final class NonAtomicConcurrentMapUpdateDetector {
               .append("    - Replace get-then-put read-modify-write with compute or merge.\n")
               .append("    - Hold one lock across a size or isEmpty check and the put it decides.\n")
               .append("    - Drop an entry whose value is a collection inside computeIfPresent, and add to it inside compute.\n")
+              .append("    - Load a cached value inside computeIfAbsent, or drop it when a version taken before the load moved.\n")
               .append("    - These methods perform the whole compound operation atomically.\n");
             return sb.toString();
         }

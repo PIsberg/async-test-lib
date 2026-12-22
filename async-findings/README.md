@@ -19,7 +19,8 @@ see [the table](../docs/analysis/corpus-eval.md#async-findings-pinned-one-test-e
 
 The heavier ones, which pin a JDK or bring a dependency set corpus-eval cannot take, get an isolated
 build under `regressions/<library>/` instead, run by `.github/workflows/findings-regressions.yml`
-nightly, on demand, and on pull requests that touch them. Each build inherits `versions/pom.xml`,
+nightly, on demand, and, for the builds it touches, on a pull request
+(`.github/scripts/findings_legs.py`; a leg's JDK is the `maven.compiler.release` its pom declares). Each build inherits `versions/pom.xml`,
 where its library is pinned on purpose to the version the report found the defect on; no directory
 Dependabot watches uses those properties, so nothing bumps them. Helpers shared with other builds
 (H2, HikariCP, SLF4J, JUnit) use the reactor's own properties and move with them. A fixed upstream release turns its
@@ -46,8 +47,8 @@ The regression builds are measured on CI, since several start a database, a brok
 hours for every run: dispatch `findings-regressions.yml` with `usefulness-runs` (for example
 `gh workflow run findings-regressions.yml --ref <branch> -f usefulness-runs=3`), and each leg runs
 `usefulness-regressions.sh BUILD RUNS` under four runners (no defaults-with-agent run: the builds do not
-carry the agent) and uploads its rows as `usefulness-<build>`; `usefulness-builds` (comma-separated) limits the measurement
-to the legs a run lost, and the rest only build the library. To merge such a rerun, delete the lost
+carry the agent) and uploads its rows as `usefulness-<build>`; `usefulness-builds` (comma-separated) runs only
+the named legs, for the ones a run lost. To merge such a rerun, delete the lost
 leg's `usefulness-<build>` directory from the first download before adding the rerun's: the page
 refuses two directories for one build rather than sum a lost leg's runs with its rerun. Rows a full
 disk cut short, tests whose class failed before they ran (`ERROR`) and skipped tests are listed
@@ -75,7 +76,8 @@ plugin block (a test source and a test resource root) to its `pom.xml`, and one 
 names its own package in `includes=` (as `lmdbjava` does): the default include, the test class's first
 three package segments (`com.example.regressions`), would also weave `Usefulness`. Each method that pins
 a defect carries `@Tag("async-finding-N")` on the line after its `@Test`, so a runner can tell it from
-its twin; a build may tag several variants of one defect, and `AsyncFindingsUsefulnessTableTest` fails a
+its twin (one that pins a `MISS`, a defect nothing reports, carries `@Tag("recorded-miss")` instead, and
+the comparison leaves it out); a build may tag several variants of one defect, and `AsyncFindingsUsefulnessTableTest` fails a
 caught-by line with no tagged method, a tag with no caught-by line or off a `@Test`, or a test class with
 no untagged twin.
 
@@ -88,6 +90,8 @@ no untagged twin.
 | `regressions/axon/` | 21 | #1893 | `InMemoryEventStorageEngine` keeps calling back a stream after `close()` (twin: streams still open are all called back) |
 | `regressions/moquette/` | 21 | #1911 | on 0.17, a publish after the subscriber reconnects reuses the packet id of an unacknowledged message and replaces it (twin: the publisher waits for the redelivery) |
 | `regressions/milo/` | 21 | #1948 | on Eclipse Milo 1.1.8, the first event after a 300 ms cut of the client's connection arrives about 10 s late (the report measured 20 s), because the server answers it on a Publish request queued by the dropped connection; caught by `AsyncAssert.assertDeliveryRecovers` (twin: a new session after the cut) |
+| `regressions/rsocket/` | 21 | #1953 | on RSocket-Java 1.1.5, a request sent after the client lost its connection and the server did not gets no answer within 20 s, because the resume waits for the server's dead connection; caught by `AsyncAssert.assertDeliveryRecovers` over `LoopbackLink.cutClientSide()` (twin: a cut both sides see) |
+| `regressions/hivemq-client/` | 21 | #1951 | on the HiveMQ MQTT client 1.4.2, one cut while the application holds a full Receive Maximum of messages makes the client disconnect itself on every redelivery, about once a second; caught by `AsyncAssert.assertSettles` over `LoopbackLink.connections()` (twin: messages acknowledged as they come) |
 | `regressions/janusgraph/` | 21 | #1926, #1927 | one interrupted reader leaves the BerkeleyJE environment refusing every later transaction; a multi-threaded transaction with automatic schema throws `SchemaViolationException`, and its commit holds more vertices than calls returned (twins: no interrupt; the schema created first) |
 | `regressions/rdf4j/` | 25 | #1921..#1924 | two `SERIALIZABLE` transactions on `MemoryStore` both claim one name; a `NativeStore` `SNAPSHOT` read sees the old and the new value at once; an `LmdbStore` with the default configuration refuses to reopen (`triple-indexes missing in store.properties`); on Windows, a commit after removals on a second thread never returns (twins: claims under a lock; `SERIALIZABLE` reads; explicit triple indexes; both removals on one thread, every OS) |
 | `regressions/rdf4j-milestone/` | 25 | #1925 | on 6.2.0-M4, `SERIALIZABLE` read-then-write increments are lost on `NativeStore` and `LmdbStore` (twin: increments under a lock) |
@@ -123,6 +127,7 @@ no untagged twin.
 | `regressions/arrow/` | 21 | #2035 | a refused allocation makes other threads' fitting allocations fail with `OutOfMemoryException` (twin: allocations under a lock) |
 | `regressions/jedis/` | 21 | #1988 | concurrent `subscribe` calls on one `JedisPubSub` lose channels, so only part of 400 confirmations arrive, against an in-JVM `jedis-mock` server on loopback (twin: subscribes under the subscription's monitor) |
 | `regressions/neo4j/` | 21 | #1990 | an interrupted `beginTx()` waiting for an unavailable database times out with the interrupt flag cleared (twin: the application's own availability wait, which restores the flag) |
+| `regressions/datasketches/` | 25 | #1884 | a recorded miss: on DataSketches 9.1.0 `compact()` on the shared concurrent theta sketch throws `ArrayIndexOutOfBoundsException` while writers propagate into it, and with the library woven no detector reports it; the corpus pins the same on 7.0.1 (twin: the same readers with no writer left) |
 | `regressions/lmdbjava/` | 21 | #1991 | two racing `Env.close()` calls reach the native `mdb_env_close` twice, counted by a proxy that drops the second call; the agent's controlled schedule makes `Env.closed` a scheduling point (twin: closes under the Env's monitor) |
 | `regressions/coherence/` | 21 | #1994 | concurrent `invokeAll(Filter, EntryProcessor)` on a service with worker threads loses increments (twin: the same calls on a service-thread-only cache) |
 | `regressions/cxf/` | 21 | #1995 | `HttpClientBodyPublisher.contentLength()` racing `close()` throws `NullPointerException`; driven directly by reflection as the report's `PublisherRace` was, no HTTP request, and only that method is kept from the JIT, which otherwise merges its two reads (twin: the method under the publisher's monitor) |

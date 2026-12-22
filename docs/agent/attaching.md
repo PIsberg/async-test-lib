@@ -208,8 +208,11 @@ locks, its ordering clock, the round, any access of the object by another thread
 read to the detectors again, because they would drop it
 ([#1729](https://github.com/PIsberg/async-test-lib/issues/1729)). What is left is the cost of looking.
 Measured on 2026-12-04 (Windows 11, JDK 27): a Spring Security BCrypt hash of strength 6, which
-does little but read fields, took about 1,100 ms in a run before this and takes about 150 ms now;
-without the agent it takes 7 to 9 ms. So a loop that only reads fields is still slowed down a lot.
+does little but read fields, took about 1,100 ms in a run before this and about 150 ms after it;
+without the agent it takes 7 to 9 ms. Looking the thread up once per read instead of three times or more
+([#1798](https://github.com/PIsberg/async-test-lib/issues/1798)) took off about another tenth: medians of
+176 and 161 ms over eight JVMs each, alternated (2026-12-22, same machine). A profile shows no single hot
+spot after that, so a loop that only reads fields is still slowed down a lot.
 
 Code that writes many fields from many threads pays most, because every field event is analysed on
 one thread ([#1973](https://github.com/PIsberg/async-test-lib/issues/1973)). Eight workers each
@@ -220,7 +223,8 @@ run put 39,381 of 61,005 samples in worker threads waiting for room in the event
 slots), while the drain thread that feeds the detectors was busy throughout, spread over many map
 lookups in `AtomicityValidator` with no single hot spot. A budget sized for the plain run then
 ends in a `RoundTimeoutError` that reads like starvation. Give such a run about 20 times its usual
-`timeoutMs`, or keep `fields=true` to your own packages with `includes=`. Making the drain faster is
+`timeoutMs`, or keep `fields=true` to your own packages with `includes=`. Since 1.17.0 the validator
+records an event in about half the time, which the 178 s predate; making the drain faster is
 [#2068](https://github.com/PIsberg/async-test-lib/issues/2068).
 
 With `collections=true` every `launch` and `async` in `includes=` is followed, so a coroutine still
@@ -475,7 +479,7 @@ classes were silent for exactly this reason ([corpus eval](../analysis/corpus-ev
 ```
 
 What is rewritten is an explicit table in `CollectionAccessWeaver`: `Map.put/get/remove/containsKey`,
-`Map.size/isEmpty`, `Map.compute/computeIfPresent/computeIfAbsent/merge`, `Map.replace/putAll` and
+`Map.size/isEmpty/clear`, `Map.compute/computeIfPresent/computeIfAbsent/merge`, `Map.replace/putAll` and
 `Properties.getProperty/setProperty` (#2095),
 `Collection.add/addAll/remove/removeIf/contains/clear`, `List.get/set`,
 `Queue.offer/poll/peek/remove/isEmpty/element`,
@@ -557,6 +561,13 @@ check together. The thread's next `put` or `remove` on the same map in the same 
 and it is reported when another thread's `put` or `remove` on the map landed between the two with
 no lock held from the check through the act, graded `PROMPT`, since the agent cannot see that the
 act depended on the check. Under the map's own monitor it stays silent.
+
+A value put back over an invalidation is reported too, on any `Map` (#1945): a thread's `get` or
+`containsKey` finds a key absent, another thread's `remove` of that key finds nothing, or it calls
+`clear`, and the first thread then `put`s the key, or stores it with `putIfAbsent`, all in one round. A
+removal that found an entry does not count, since an eviction is one, nor does a `clear` after the
+same thread's `size()` with no keyed call between, which bounds the map, nor the loader's own. A loader that has read a value for the
+key since, or let the map compute it, is silent.
 
 A collection held as a map's value is followed through the same hooks (#1955), on a map whose
 `get` has no effect: a JDK `ConcurrentMap`, a `Hashtable`, or a `Collections.synchronizedMap`
@@ -750,7 +761,11 @@ runner thread, and matched against the frame above the library's hooks that made
 A later set by any thread, or a read of `true` by the clearing thread, cancels it. Confirmed
 candidates are reported when the round ends or at analysis (`LostStopWeavingTest`,
 `LostStopBlockedWeavingTest`; the twins in `LostStopKeptWeavingTest` leave the flag alone, or start
-the clearing loop only after the stop). Until any thread of the JVM has set a followed flag, a store of
+the clearing loop only after the stop). A field named like a running loop is followed the other way
+round too (#2262): a `false` stored by a stop-named method while the flag is not set, by a thread that
+knew of the loop's launch (its woven `Thread.start` or submission), and then the loop's own `true`
+with nothing ordering the two, which the loop confirms by reading `true` in the method that stored it
+or one that method calls (`LostStopRunningFlagWeavingTest`). Such a store walks the stack once to find the method. Until any thread of the JVM has set a followed flag, a store of
 `0` and every read return after one volatile read; after that, each pays the lookup of the
 calling thread's run. Both threads must belong to the run: a thread started from code the agent
 does not weave is not followed (with `collections=true` the woven `Thread.start` attributes it),
@@ -1135,7 +1150,7 @@ acquire swap acquires what the store of the reference it read published, won or 
 an `AtomicReferenceArray` element or a `VarHandle` (since #741): their volatile, release and successful
 compare-and-set stores release the slot, and an updater `get`, an array `get` or `getAcquire`, or a
 handle's `getVolatile` or `getAcquire` acquires. Since 1.14.4 (#1336) an array element's `updateAndGet`, `getAndUpdate`, `accumulateAndGet`, `getAndAccumulate`, `compareAndExchange` and `weakCompareAndSetVolatile`, and an updater's four update and accumulate forms, run as that `get` and that `compareAndSet`, as the `AtomicReference` ones do; so do a reference `VarHandle`'s `compareAndExchange` and `weakCompareAndSet` on an instance field, a static field or an array element. The acquire and release flavours on an array element and on a handle order the side they name, as the `AtomicReference` ones do; `weakCompareAndSetPlain` is not woven and orders nothing. An `AtomicStampedReference` is a slot too (#817): its
-`set` and successful swaps release, its `get` and `getReference` acquire. An `AtomicBoolean`, `AtomicInteger` or `AtomicLong` used as a completion flag or counter is modelled the same way (#1315): `set`, `getAndSet`, `compareAndSet` and the increment, decrement and add forms release the atomic, and a `get` acquires what the store whose value it returned published, so a field written before `done.set(true)` is ordered before a read made after `done.get()` returned `true`, and one written after the `set` is not. A `compareAndSet` that loses publishes nothing. Since 1.14.4 (#1317) `lazySet`, `setRelease`, the update and accumulate forms of an `AtomicInteger`, and a won `compareAndExchange`, `compareAndExchangeRelease`, `weakCompareAndSetVolatile` or `weakCompareAndSetRelease` release too, and the previous value a `getAndSet` returns and the witness of a `compareAndExchange` or `compareAndExchangeAcquire` acquire. The value an increment, add, update or accumulate returns acquires nothing, so a counter every thread bumps does not hand every bumper's clock to each of them; read it with `get` to order after what it published. `getAcquire` on all three, and `intValue` and `longValue` on an `AtomicInteger` or `AtomicLong`, acquire like `get` (#1317). An `AtomicLong`'s `getAndSet`, `compareAndExchange` and its acquire and release flavours, acquire and release weak swaps, and update and accumulate forms are modelled as an `AtomicInteger`'s: each releases what it stores (the release flavours and a won swap only), and a returned previous value or witness acquires (the acquire flavour and the volatile forms only). An `AtomicIntegerFieldUpdater` is modelled the same way under its field's own name, so its stores release and its `get` acquires, and an updater store and a direct volatile read of the same field (or the other way round) order each other; an updater whose field cannot be resolved orders nothing (#1317). An `AtomicLongFieldUpdater` is modelled the same way, and so is an `int` or `long` instance-field `VarHandle`: its volatile and release stores and won swaps release, its `getVolatile`, `getAcquire` and the previous value or witness of its volatile and acquire swaps acquire, and its add and bitwise updates run as a releasing compare-and-set loop. An `AtomicIntegerArray` or `AtomicLongArray` element is a slot of its own, modelled as an `AtomicInteger` is, so a store to one element publishes nothing to a read of another. The plain and opaque forms, `weakCompareAndSetPlain`, `getPlain`, `getOpaque`, and a static or array-element primitive `VarHandle` still order nothing (#1317). The slot is the field the updater or handle reaches,
+`set` and successful swaps release, its `get` and `getReference` acquire. An `AtomicBoolean`, `AtomicInteger` or `AtomicLong` used as a completion flag or counter is modelled the same way (#1315): `set`, `getAndSet`, `compareAndSet` and the increment, decrement and add forms release the atomic, and a `get` acquires what the store whose value it returned published, so a field written before `done.set(true)` is ordered before a read made after `done.get()` returned `true`, and one written after the `set` is not. A `compareAndSet` that loses publishes nothing. Since 1.14.4 (#1317) `lazySet`, `setRelease`, the update and accumulate forms of an `AtomicInteger`, and a won `compareAndExchange`, `compareAndExchangeRelease`, `weakCompareAndSetVolatile` or `weakCompareAndSetRelease` release too, and the previous value a `getAndSet` returns and the witness of a `compareAndExchange` or `compareAndExchangeAcquire` acquire. The value an increment, add, update or accumulate returns acquires nothing, so a counter every thread bumps does not order the bodies by who happened to bump first; read it with `get` to order after what it published. The exception is a countdown: a counter that was set and only ever lowered, whose step to zero acquires what the earlier steps published, since the last of N comes after the other N - 1 in every schedule (1.17.0, [#1445](https://github.com/PIsberg/async-test-lib/issues/1445)). One that was ever raised, by an increment or a swap, is a gauge and orders nothing at zero. Two limits: a permit count that starts full looks like a countdown until its first permit comes back, so in that one schedule the taker of the last permit is ordered after the earlier takers; and counting up to N (`done.incrementAndGet() == N`), a countdown armed with a swap, and a reference count with a `retain` still order nothing ([#2266](https://github.com/PIsberg/async-test-lib/issues/2266)). This covers `AtomicInteger`, `AtomicLong` and their field updaters, not array elements or `VarHandle`s. `getAcquire` on all three, and `intValue` and `longValue` on an `AtomicInteger` or `AtomicLong`, acquire like `get` (#1317). An `AtomicLong`'s `getAndSet`, `compareAndExchange` and its acquire and release flavours, acquire and release weak swaps, and update and accumulate forms are modelled as an `AtomicInteger`'s: each releases what it stores (the release flavours and a won swap only), and a returned previous value or witness acquires (the acquire flavour and the volatile forms only). An `AtomicIntegerFieldUpdater` is modelled the same way under its field's own name, so its stores release and its `get` acquires, and an updater store and a direct volatile read of the same field (or the other way round) order each other; an updater whose field cannot be resolved orders nothing (#1317). An `AtomicLongFieldUpdater` is modelled the same way, and so is an `int` or `long` instance-field `VarHandle`: its volatile and release stores and won swaps release, its `getVolatile`, `getAcquire` and the previous value or witness of its volatile and acquire swaps acquire, and its add and bitwise updates run as a releasing compare-and-set loop. An `AtomicIntegerArray` or `AtomicLongArray` element is a slot of its own, modelled as an `AtomicInteger` is, so a store to one element publishes nothing to a read of another. The plain and opaque forms, `weakCompareAndSetPlain`, `getPlain`, `getOpaque`, and a static or array-element primitive `VarHandle` still order nothing (#1317). The slot is the field the updater or handle reaches,
 the same clock a direct access to that field uses, or the element's index. A plain or opaque access
 orders nothing, and an updater's field is named only while `java.util.concurrent.atomic` is open to the
 library, which `fields=true` arranges. The value is compared as a primitive's bits or a

@@ -103,6 +103,10 @@ class AgentCollectionHooksEachAloneTest {
         assertTrue(twoWritersReport(() -> AgentCollectionHooks.mapRemove(conditional, "k", "v")),
                 "and so does the conditional overload, which had no record of its own");
 
+        Map<Object, Object> cleared = new HashMap<>();
+        assertTrue(twoWritersReport(() -> AgentCollectionHooks.mapClear(cleared)),
+                "clear writes the whole table");
+
         List<Object> add = new ArrayList<>();
         assertTrue(twoWritersReport(() -> AgentCollectionHooks.collectionAdd(add, "a")),
                 "add is the collection write");

@@ -69,6 +69,12 @@ class CheckThenActWeavingEndToEndTest {
     private static final AtomicInteger BUILT_TICKETS = new AtomicInteger();
     private static final AtomicInteger ONCE_TICKETS = new AtomicInteger();
 
+    // The load put back over an invalidation (#1945), and the loader that looks again.
+    private static final java.util.Map<String, Object> STALE = new ConcurrentHashMap<>();
+    private static final AtomicInteger STALE_TICKETS = new AtomicInteger();
+    private static final java.util.Map<String, Object> RELOADED = new ConcurrentHashMap<>();
+    private static final AtomicInteger RELOADED_TICKETS = new AtomicInteger();
+
     /** Lines both workers up between the check and the put, the interleaving that loses a value. */
     private static final CyclicBarrier BETWEEN = new CyclicBarrier(THREADS);
 
@@ -142,6 +148,47 @@ class CheckThenActWeavingEndToEndTest {
         MapCheckThenAct.buildOnce(BUILT, "once-" + ONCE_TICKETS.getAndIncrement() / THREADS);
     }
 
+    /** One worker loads, the other invalidates after the miss and before the put (#1945). */
+    @AsyncTest(threads = THREADS, invocations = 10, detectAll = true)
+    void putBackOverAnInvalidation() {
+        int ticket = STALE_TICKETS.getAndIncrement();
+        String key = "stale-" + ticket / THREADS;
+        if (ticket % THREADS == 0) {
+            MapCheckThenAct.loadAndPutBack(STALE, key, () -> {
+                meet();
+                meet();
+            });
+        } else {
+            meet();
+            MapCheckThenAct.invalidate(STALE, key, ticket / THREADS % 2 == 0);
+            meet();
+        }
+    }
+
+    /** The same calls with a second look after the invalidation, before the load (#1945). */
+    @AsyncTest(threads = THREADS, invocations = 10, detectAll = true)
+    void loadedAgainAfterAnInvalidation() {
+        int ticket = RELOADED_TICKETS.getAndIncrement();
+        String key = "reloaded-" + ticket / THREADS;
+        if (ticket % THREADS == 0) {
+            MapCheckThenAct.lookAgainAndPut(RELOADED, key, () -> {
+                meet();
+                meet();
+            });
+        } else {
+            meet();
+            MapCheckThenAct.invalidate(RELOADED, key, ticket / THREADS % 2 == 0);
+            meet();
+        }
+    }
+
+    /** {@return whether a stale write-back was reported for a key starting with {@code prefix}} */
+    private static boolean staleWriteBackReportedForKeyPrefix(String prefix) {
+        return findings.violationsFrom("NonAtomicConcurrentMapUpdate").stream()
+                .map(v -> String.valueOf(v.attributes().get("report")))
+                .anyMatch(report -> report.contains("Stale write-back") && report.contains("'" + prefix));
+    }
+
     /** {@return whether a lost putIfAbsent was reported for a key starting with {@code prefix}} */
     private static boolean lostFillReportedForKeyPrefix(String prefix) {
         return findings.violationsFrom("NonAtomicConcurrentMapUpdate").stream()
@@ -194,6 +241,15 @@ class CheckThenActWeavingEndToEndTest {
             assertFalse(lostFillReportedForKeyPrefix("once-"),
                     "buildOnce uses computeIfAbsent, which builds once; a finding here is a false "
                             + "positive on the fix. Findings were: " + findings.violations());
+            assertTrue(staleWriteBackReportedForKeyPrefix("stale-"),
+                    "one worker missed the key, the other removed it or cleared the map, and the first "
+                            + "then put what it had loaded (#1945). Nothing was reported, so a woven "
+                            + "get, remove, clear or put never reached StaleWriteBack. Findings were: "
+                            + findings.violations());
+            assertFalse(staleWriteBackReportedForKeyPrefix("reloaded-"),
+                    "the loader read the key again after the invalidation, so its value is newer; a "
+                            + "finding here is a false positive on a fix. Findings were: "
+                            + findings.violations());
             assertTrue(sizeThenPutReportedOn("ConcurrentHashMap"),
                     "BoundedAdmissionMapBean.admit makes size then put on a ConcurrentHashMap, and "
                             + "both workers of a round checked before either put, so the second put "

@@ -265,7 +265,15 @@ public final class AgentCollectionHooks {
                                   boolean read) {
         NonAtomicConcurrentMapUpdateDetector detector =
                 AsyncTestContext.currentNonAtomicConcurrentMapUpdateDetector();
-        if (detector != null && selfSynchronized(receiver)) {
+        if (detector == null) {
+            return;
+        }
+        if (absent) {
+            detector.agentMissed(receiver, key);
+        } else {
+            detector.agentMissSettled(receiver, key);
+        }
+        if (selfSynchronized(receiver)) {
             detector.agentCheck(receiver, key, absent, read);
         }
     }
@@ -298,7 +306,13 @@ public final class AgentCollectionHooks {
                                 @Nullable Object value, boolean remove) {
         NonAtomicConcurrentMapUpdateDetector detector =
                 AsyncTestContext.currentNonAtomicConcurrentMapUpdateDetector();
-        if (detector != null && selfSynchronized(receiver)) {
+        if (detector == null) {
+            return;
+        }
+        if (!remove) {
+            detector.agentStored(receiver, key, detector.agentNow());
+        }
+        if (selfSynchronized(receiver)) {
             detector.agentAct(receiver, key, value, remove);
         }
     }
@@ -312,12 +326,21 @@ public final class AgentCollectionHooks {
      * @param key      the key offered
      * @param value    the value offered
      * @param present  what the call returned, {@code null} when it stored {@code value}
+     * @param before   what {@link #invalidationsSoFar} gave before the call
      */
     private static void putIfAbsentHalf(Map<Object, Object> receiver, @Nullable Object key,
-                                        @Nullable Object value, @Nullable Object present) {
+                                        @Nullable Object value, @Nullable Object present, long before) {
         NonAtomicConcurrentMapUpdateDetector detector =
                 AsyncTestContext.currentNonAtomicConcurrentMapUpdateDetector();
-        if (detector != null && selfSynchronized(receiver)) {
+        if (detector == null) {
+            return;
+        }
+        if (present == null) {
+            detector.agentStored(receiver, key, before);
+        } else {
+            detector.agentMissSettled(receiver, key);
+        }
+        if (selfSynchronized(receiver)) {
             detector.agentPutIfAbsent(receiver, key, value, present);
         }
     }
@@ -745,6 +768,9 @@ public final class AgentCollectionHooks {
         Perturbation.key(receiver, key, false); // a check-then-act on the key is a window (#2072)
         record(receiver, "getOrDefault", false);
         Object value = receiver.getOrDefault(key, defaultValue);
+        if (value != defaultValue) { // NOPMD CompareObjectsWithEquals - the same object, not an equal one
+            missSettled(receiver, key);
+        } // the default back may be a miss, or that very value mapped: it says nothing (#1945)
         return value == defaultValue ? value : received(receiver, value); // NOPMD CompareObjectsWithEquals - the same object, not an equal one
     }
 
@@ -775,6 +801,7 @@ public final class AgentCollectionHooks {
         try {
             NonAtomicConcurrentMapUpdateDetector claims = claimsFor(receiver);
             int round = claims != null ? claims.claimRound() : 0;
+            long before = invalidationsSoFar();
             Object present = receiver.putIfAbsent(key, value);
             stored = present == null;
             if (stored && claims != null) {
@@ -785,7 +812,7 @@ public final class AgentCollectionHooks {
             } else {
                 droppedFuture(present, value);
             }
-            putIfAbsentHalf(receiver, key, value, present);
+            putIfAbsentHalf(receiver, key, value, present, before);
             valueSeen(receiver, key, stored ? value : present);
             return received(receiver, present);
         } finally {
@@ -2046,6 +2073,7 @@ public final class AgentCollectionHooks {
             stored = previous != null || !nullFree(receiver);
             if (previous != null) {
                 storedFuture(receiver, key, value);
+                missSettled(receiver, key); // over a value there is, so over no invalidation (#1945)
                 actHalf(receiver, key, value, false);
             }
             return previous;
@@ -2113,6 +2141,11 @@ public final class AgentCollectionHooks {
         ControlledSchedule.point();
         record(receiver, "putAll", true);
         claimsUntracked(receiver);
+        NonAtomicConcurrentMapUpdateDetector detector =
+                AsyncTestContext.currentNonAtomicConcurrentMapUpdateDetector();
+        if (detector != null) {
+            detector.agentMissesSettled(receiver);
+        }
         if (entries == null || !HappensBefore.publishesElements(receiver)) {
             receiver.putAll(entries);
             return;
@@ -2195,6 +2228,22 @@ public final class AgentCollectionHooks {
         }
     }
 
+    /** {@return the last invalidation's position, read before a store calls the map (#1945)} */
+    private static long invalidationsSoFar() {
+        NonAtomicConcurrentMapUpdateDetector detector =
+                AsyncTestContext.currentNonAtomicConcurrentMapUpdateDetector();
+        return detector != null ? detector.agentNow() : 0;
+    }
+
+    /** Tells the check-then-act detector that the map itself computes {@code key}'s value now (#1945). */
+    private static void missSettled(Map<Object, Object> receiver, @Nullable Object key) {
+        NonAtomicConcurrentMapUpdateDetector detector =
+                AsyncTestContext.currentNonAtomicConcurrentMapUpdateDetector();
+        if (detector != null) {
+            detector.agentMissSettled(receiver, key);
+        }
+    }
+
     /** {@return whether {@code map} holds no null value, so a null back from it means absent} */
     private static boolean nullFree(Map<?, ?> map) {
         return map instanceof java.util.concurrent.ConcurrentMap || map instanceof java.util.Hashtable;
@@ -2226,11 +2275,39 @@ public final class AgentCollectionHooks {
         actHalf(receiver, key, null, true);
         NonAtomicConcurrentMapUpdateDetector claims = claimsFor(receiver);
         int round = claims != null ? claims.claimRound() : 0;
+        NonAtomicConcurrentMapUpdateDetector detector =
+                AsyncTestContext.currentNonAtomicConcurrentMapUpdateDetector();
+        long started = detector != null ? detector.agentPosition() : 0;
         Object removed = receiver.remove(key);
         if (removed != null && claims != null) {
             claims.agentClaim(receiver, key, true, round);
         }
+        if (detector != null) {
+            if (removed == null) {
+                detector.agentInvalidated(receiver, key, false, started);
+            } else {
+                detector.agentMissSettled(receiver, key);
+            }
+        }
         return received(receiver, removed);
+    }
+
+    /**
+     * Weaves {@code Map.clear}, a write to the map as {@code Collection.clear} is, and an
+     * invalidation a value loaded before it may be put back over (#1945).
+     *
+     * @param receiver the map
+     */
+    public static void mapClear(Map<Object, Object> receiver) {
+        ControlledSchedule.point();
+        record(receiver, "clear", true);
+        NonAtomicConcurrentMapUpdateDetector detector =
+                AsyncTestContext.currentNonAtomicConcurrentMapUpdateDetector();
+        long started = detector != null ? detector.agentPosition() : 0;
+        receiver.clear();
+        if (detector != null) {
+            detector.agentInvalidated(receiver, null, true, started);
+        }
     }
 
     /**
@@ -2629,6 +2706,11 @@ public final class AgentCollectionHooks {
         ControlledSchedule.point();
         int size = receiver.size();
         keylessCheck(receiver, false);
+        NonAtomicConcurrentMapUpdateDetector detector =
+                AsyncTestContext.currentNonAtomicConcurrentMapUpdateDetector();
+        if (detector != null) {
+            detector.agentSized(receiver);
+        }
         return size;
     }
 
@@ -2667,6 +2749,7 @@ public final class AgentCollectionHooks {
         Perturbation.key(receiver, key, true); // a check-then-act on the key is a window (#2072)
         record(receiver, "compute", true);
         claimsUntracked(receiver);
+        missSettled(receiver, key);
         Object token = AtomicMapUpdateTokens.tokenFor(receiver, key);
         HeldLocks.acquired(token);
         try {
@@ -2691,6 +2774,7 @@ public final class AgentCollectionHooks {
         Perturbation.key(receiver, key, true); // a check-then-act on the key is a window (#2072)
         record(receiver, "computeIfPresent", true);
         claimsUntracked(receiver);
+        missSettled(receiver, key);
         Object token = AtomicMapUpdateTokens.tokenFor(receiver, key);
         HeldLocks.acquired(token);
         try {
@@ -2719,6 +2803,7 @@ public final class AgentCollectionHooks {
         }
         record(receiver, "computeIfAbsent", true);
         claimsUntracked(receiver);
+        missSettled(receiver, key);
         Object token = AtomicMapUpdateTokens.tokenFor(receiver, key);
         HeldLocks.acquired(token);
         try {
@@ -2759,6 +2844,7 @@ public final class AgentCollectionHooks {
         Perturbation.key(receiver, key, true); // a check-then-act on the key is a window (#2072)
         record(receiver, "merge", true);
         claimsUntracked(receiver);
+        missSettled(receiver, key);
         Object token = AtomicMapUpdateTokens.tokenFor(receiver, key);
         HeldLocks.acquired(token);
         try {

@@ -1918,7 +1918,7 @@ as the record of what was believed then.
 | `VIRTUAL_THREAD_CPU_BOUND` | a measured segment against 50 ms | computing longer cannot be undone by a slow machine, and the twin's outcome depends on the thread kind, not a clock | a virtual worker against a platform worker |
 | `VIRTUAL_THREAD_CARRIER_EXHAUSTION` | fires on small runners and not on large ones | true of a row with a fixed count, so the row is sized from `availableProcessors` | as many blocked as carriers against a semaphore of one fewer |
 | `PLATFORM_THREAD_PER_TASK` | a probe against a 200 ms deadline | the churn branch reads no clock | twenty joined platform threads against twenty virtual ones |
-| `THREAD_STARVATION` | elapsed time against 1000 ms | a wait behind a 1100 ms blocker is over the threshold on any machine, with the submission time taken before the blocker | a one-thread pool against a two-thread pool |
+| `THREAD_STARVATION` | elapsed time against 3000 ms | a wait behind a 3100 ms blocker is over the threshold on any machine, with the submission time taken before the blocker | a one-thread pool against a two-thread pool |
 | `COMPLETABLE_FUTURE_OBTRUDE_ABUSE` | every recorded event is a violation | true, and the agent wove the call and told the detector nothing, so it is agent-fed now and the woven `complete` is the twin | `obtrudeValue` over a published value against a second `complete` |
 | `DEPRECATED_THREAD_API` | every recorded event is a violation | a defect: the published `DEPRECATED_APIS` list was never consulted, so any name was reported | `Thread.stop` against `Thread.interrupt` |
 | `EXPLICIT_GC` | a silent row would make no call | the twin's calls are what a weave matching a name or a neighbouring `Runtime` method would report | `System.gc` against a `gc` method of the code's own and `Runtime.freeMemory` |
@@ -1938,7 +1938,7 @@ a detector's judgement. `EXPLICIT_GC` and `COMPLETABLE_FUTURE_OBTRUDE_ABUSE` rep
 receive, so their twins hold the weave to selecting the right call. `DEPRECATED_THREAD_API` is told
 what happened, because `Thread.stop`, `suspend` and `resume` throw from JDK 20 and are gone in JDK 26,
 so its firing row cannot make the call on every JDK this module builds on. `recorded_threadStarvation_taskWithAThreadOfItsOwn`
-is the one row that a stall can still flip, at a whole second between submitting a task and starting
+is the one row that a stall can still flip, at three seconds between submitting a task and starting
 it. And the bar for recording-fed detectors is still that the detector separates what it was told:
 `PairEvidence` holds them below `VERDICT` for that reason, and a pair does not change it.
 

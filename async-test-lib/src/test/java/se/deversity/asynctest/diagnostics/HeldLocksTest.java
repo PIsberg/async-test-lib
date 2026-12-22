@@ -30,6 +30,22 @@ class HeldLocksTest {
     }
 
     @Test
+    void aKeptSetSaysItWasClearedAndHoldsNothing() {
+        Object leaked = new Object();
+        HeldLocks.OfThread kept = HeldLocks.ofThread();
+        assertFalse(HeldLocks.mayHold());
+        HeldLocks.acquired(leaked);
+        assertTrue(HeldLocks.mayHold());
+        assertEquals(HeldLocks.lockFingerprint(false), kept.lockFingerprint(false));
+
+        HeldLocks.clear();
+
+        assertTrue(kept.cleared(), "whoever kept it has to ask again");
+        assertEquals(0L, kept.lockFingerprint(false), "a leaked lock must not guard the next round, nor stay reachable");
+        assertFalse(HeldLocks.ofThread().cleared());
+    }
+
+    @Test
     @DisplayName("a thread of no run past the depth cap keeps the first 64 holds and does not throw (#2065)")
     void anOverflowOnAThreadOfNoRunIsDroppedQuietly() {
         Object[] locks = new Object[HeldLocks.MAX_DEPTH + 1];

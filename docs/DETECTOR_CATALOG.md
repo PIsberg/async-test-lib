@@ -448,13 +448,28 @@ wake-up loop does after clearing its `wakeup` flag and draining the work that se
 made in a method that has returned by the end of the round, such as a `stop()` checking
 `isRunning()` after clearing a flag the loop had not read yet; a clear never read back; an `int`
 field moved between 0 and 1; and a clear in a later round. Missed: a loop that tests a stop flag
-not named like one once and blocks; the opposite polarity, a loop that sets `running = true` as it
-starts over a `stop()`'s `false` (#2262); and a flag read through a method the agent does not
+not named like one once and blocks; and a flag read through a method the agent does not
 weave. A thread outside the run that reads the flag `true` is not seen either, so its read does
 not excuse a later clear. The single-read match is by class and method name, so another activation
 of that method on the stack, or an overload, counts as still inside. The `LostStopServer` fixture in
 the agent module holds the polling clearing loop, Thrift's clear-then-block shape, its twin that
 leaves the flag alone, and the clearing loop started only after the stop.
+
+The opposite polarity (#2262), `run() { running = true; while (running) ... }` over a `stop()` that
+came between the launch and that store, is reported the same way, but a `false` left by a default, a
+constructor or a restart looks the same, so more is asked of it: a field with a whole word such as
+`running`, `run`, `alive`, `active` or `started` in its name; a `false` stored while the flag was not
+set, by a method named like a stop; and a storing thread that knew of the loop's launch (it started
+the thread or submitted the task, or synchronized with whoever did), with nothing ordering its store
+before the loop's `true`. That `true` has to be the first the launch stores there, and the method that
+stored it still running when the flag is first read, so `start() { started = true; }` is no loop. A
+later `false`, a read of `false` by the loop, or a set by another thread cancels it. So a restart is
+silent, and so is a stop on a thread the launch is not known to precede, as when start and stop only
+share a lock. A setter counts as the method of its own class that called it, if that method then tests
+the flag (#2264). Missed for the same care: a setter inherited or called from an inner class, and a loop
+started again under one launch (a reconnect, a periodic task), since a stop between two starts looks
+like one too late for the first. A loop handed to an already running thread under a lock alone, after a stop of its idle server by a thread that knew that thread's start, reads as lost.
+The `RunningFlagServer` fixture holds the shape and its two twins.
 
 `ABAProblemDetector` joined with #817. Recorded by hand, a toggle that ran wholly before a read
 but was recorded after it has the records of a real A-B-A, and nothing in the records can tell
@@ -474,8 +489,11 @@ value leaves nothing stale. A value that can carry state is asked whether it did
 mutable fields are read when a thread reads the value and again when that thread's compare-and-set
 finds it back, and a value that came back holding what it held is not reported. A stack that
 allocates a node per push is therefore silent when a push and a pop above the head bring the head
-back, and one that pushes a popped node back over a different `next` is reported. An array, a JDK
-collection and a value whose final fields reach mutable state cannot be compared and are reported
+back, and one that pushes a popped node back over a different `next` is reported. So is a
+swap to a node the read found two links behind the value when that path no longer leads to it
+(#1326): a pop of two nodes that installs `head.next.next` after the second node was pushed back
+over another. A push, whose new node leads to the expected one, is not judged on where that node's
+links lead. An array, a JDK collection and a value whose final fields reach mutable state cannot be compared and are reported
 as before, and so is a reused stamp of an `AtomicStampedReference`.
 
 `SynchronizedNonFinalDetector` joined with #793. Recorded without the instance that declares the
@@ -514,6 +532,27 @@ threads and how many builds lost. This path has no round-wide same-instance excu
 judged alone, and one of the instance the map already holds, of the key itself (an interner) or of
 a box or an enum constant (a claim) built nothing and is not counted. `computeIfAbsent` builds
 once and stays silent.
+
+A value put back over an invalidation is reported as a stale write-back (#1945). A thread finds a key
+absent, another thread removes that key and finds nothing, or clears the map, and the first thread
+then puts what it loaded. If the load read the data before it changed, the cache serves the old value
+until something invalidates it again. Measured on five stale-cache findings with every detector on, it
+names MyBatis's second-level cache (#1888) and Ebean's bean cache (#1903) at the put, and is silent on
+Cayenne (#1905), OpenJPA (#1897) and DataNucleus (#1906), which go stale another way. A removal of a key
+counts only when it found nothing, because an eviction or an expiry removes an entry there is, and a
+`clear` counts unless its thread called `size()` on the map and no keyed method since, which is how a memo
+bounds itself. A miss is a `get`, a `containsKey` or a `getProperty` that found nothing; a
+`getOrDefault` starts none, and a `WeakHashMap` is left out, since a remembered miss would keep its key.
+The hooks see the order of the calls and not when the value was read, so the finding is a `MEDIUM`
+prompt, one per map, naming the keys and both threads. The false positives to expect are a value that
+does not come from the changed data and a `clear` that frees room or resets the map between uses. It
+covers any `java.util.Map`, including a `HashMap` behind the cache's own lock, but not a cache whose
+entries sit behind calls that are not `Map` calls. Keys are matched by `equals` in a `HashMap`,
+`LinkedHashMap`, `Hashtable` or `ConcurrentHashMap` and for strings, `Integer`, `Long` and `UUID`
+in others; any other key is matched by identity, so its own `equals` is never called for a map that
+would not call it. `computeIfAbsent`, which a removal of the key waits for, and a thread that reads the
+key again after the invalidation stay silent. A removal that did find an entry, the older value of a
+refresh under way, is not told from an eviction and is missed.
 
 A conditional removal that answers success more often than there were entries to remove is
 reported too (#2033). Apache Geode 2.0.4's `Region.remove(key, value)` answered `true` to every

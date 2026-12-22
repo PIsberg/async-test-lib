@@ -6587,6 +6587,7 @@ class CorpusRecordingLaneTest {
     private static void taskBehindABlocker(int poolSize) throws Exception {
         var detector = AsyncTestContext.threadStarvationDetector();
         try (ExecutorService executor = Executors.newFixedThreadPool(poolSize)) {
+            detector.setStarvationThresholdMs(STARVATION_THRESHOLD_MS);
             detector.registerExecutor(executor, "starvation", poolSize);
             long submitted = detector.recordTaskSubmission(executor);
             executor.submit(() -> {
@@ -6743,8 +6744,11 @@ class CorpusRecordingLaneTest {
     private static final TwoPartyRounds<Slot> FRESH_SLOTS = new TwoPartyRounds<>(Slot::new);
     private static final int WRITTEN_VALUE = 1;
 
-    /** Past the detector's default 1000 ms, so waiting behind it is starvation on any machine. */
-    private static final long STARVATION_BLOCKER_MS = 1_100;
+    /** Three times the detector's default, so the silent row survives a stall of the machine (#1183). */
+    private static final long STARVATION_THRESHOLD_MS = 3_000;
+
+    /** Past that threshold, so waiting behind it is starvation on any machine. */
+    private static final long STARVATION_BLOCKER_MS = 3_100;
 
     /** Past the detector's default 50 ms, so computing for it is over the threshold on any machine. */
     private static final long CPU_BOUND_MS = 60;
