@@ -302,9 +302,14 @@ public class LockLeakDetector implements RoundScoped {
                                                 ignored -> new LockState(name, unnamedLabels, LockState.ownerOf(lock)));
         Thread thread = Thread.currentThread();
         state.threads.add(thread);
-        if (state.helperHolds.computeIfAbsent(thread, ignored -> new AtomicInteger()).incrementAndGet() == 1
-                && callSite != null) {
-            state.helperSites.put(thread, callSite);
+        int depth = state.helperHolds.computeIfAbsent(thread, ignored -> new AtomicInteger()).incrementAndGet();
+        // The lock's own count says outermost too, for a thread whose release was never recorded (#1511).
+        if (depth == 1 || (lock instanceof ReentrantLock reentrant && reentrant.getHoldCount() == 1)) {
+            if (callSite == null) {
+                state.helperSites.remove(thread);
+            } else {
+                state.helperSites.put(thread, callSite);
+            }
         }
     }
 
@@ -435,7 +440,7 @@ public class LockLeakDetector implements RoundScoped {
                                     + " %d more held by a thread still running when the round timed out)",
                             state.name, acquires, releases, open, stuck), confirmed);
             report.lockLeaks.add(leak);
-            report.heldSince.put(leak, CallSites.of(openHolds(state, timedOutRound, false)));
+            report.heldSince.put(leak, CallSites.of(openHolds(state, timedOutRound, false, confirmed != null)));
             if (foreign) {
                 report.foreign.add(leak);
             }
@@ -446,7 +451,7 @@ public class LockLeakDetector implements RoundScoped {
             String held = withConfirmation(report, String.format(
                     "%s: lock is currently held (last acquired %dms ago)", state.name, holdTimeMs), confirmed);
             report.heldLocks.add(held);
-            report.heldSince.put(held, CallSites.of(openHolds(state, timedOutRound, true)));
+            report.heldSince.put(held, CallSites.of(openHolds(state, timedOutRound, true, confirmed != null)));
             if (foreign) {
                 report.foreign.add(held);
             }
@@ -507,13 +512,15 @@ public class LockLeakDetector implements RoundScoped {
 
     /**
      * {@return where the holds of {@code state} still open began} The holds a timed-out round's
-     * threads are stuck in are no leak, so they are left out unless {@code stuckToo}.
+     * threads are stuck in are no leak, so they are left out unless {@code stuckToo}. A lock that
+     * named its holder has no other hold, so with {@code holderOnly} a depth another thread's
+     * unrecorded release left open names nothing.
      */
-    private static Set<String> openHolds(LockState state, int timedOut, boolean stuckToo) {
+    private static Set<String> openHolds(LockState state, int timedOut, boolean stuckToo, boolean holderOnly) {
         Set<String> open = new java.util.HashSet<>();
         for (Thread thread : state.threads) {
             Hold hold = state.threadHolds.get(thread.threadId());
-            if (hold == null || hold.depth == 0) {
+            if (hold == null || hold.depth == 0 || (holderOnly && !thread.equals(state.holder))) {
                 continue;
             }
             String began = hold.callSite;
@@ -646,8 +653,12 @@ public class LockLeakDetector implements RoundScoped {
         /** The findings as Violations, at the severity the text resolved to (#801). */
         public final List<Violation> structuredViolations = new ArrayList<>();
         final List<String> heldLocks = new ArrayList<>();
-        /** Where the open holds behind a leak or held-lock finding began, when the agent said (#1828). */
-        final Map<String, List<SiteCapture.Site>> heldSince = new java.util.HashMap<>();
+        /**
+         * Where the open holds behind a leak or held-lock finding began, when the agent said (#1828).
+         * Keyed by the finding's own string object: the agent names a lock by its class, so two
+         * leaked locks of one class make equal lines about different places.
+         */
+        final Map<String, List<SiteCapture.Site>> heldSince = new java.util.IdentityHashMap<>();
         final List<String> excessiveHoldTimes = new ArrayList<>();
         /**
          * One line per lock object, named but not keyed by the name: two locks may

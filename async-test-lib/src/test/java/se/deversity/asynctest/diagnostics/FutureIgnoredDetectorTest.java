@@ -162,4 +162,20 @@ public class FutureIgnoredDetectorTest {
         String text = detector.analyze().toString();
         assertTrue(text.contains("accessed at: submitted Heart.beat(Heart.java:7)"), text);
     }
+
+    @Test
+    void twoEqualFailuresEachNameTheirOwnCall() {
+        FutureIgnoredDetector detector = new FutureIgnoredDetector();
+        for (int line : new int[] {42, 77}) {
+            detector.recordDiscarded(CompletableFuture.failedFuture(new IllegalStateException("lost")),
+                    Thread.currentThread(), "the call", "com.example.Orders#place(Orders.java:" + line + ")");
+        }
+
+        var report = detector.analyze();
+        String text = report.toString();
+        assertTrue(text.contains("(Orders.java:42)") && text.contains("(Orders.java:77)"), text);
+        assertEquals(java.util.Set.of(42, 77), report.structuredViolations.stream()
+                .flatMap(v -> v.sites().stream()).map(SiteCapture.Site::lineNumber)
+                .collect(java.util.stream.Collectors.toSet()), text);
+    }
 }

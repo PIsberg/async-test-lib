@@ -254,7 +254,7 @@ public class FutureIgnoredDetector extends AbstractInstanceDetector<FutureIgnore
                     d.call(), d.threadLabel(), failure.getClass().getName(), failure.getMessage());
             List<SiteCapture.Site> calledAt = CallSites.of(d.callSite());
             r.violations.add(finding);
-            r.calledAt.putIfAbsent(finding, calledAt);
+            r.calledAt.put(finding, calledAt);
             r.structuredViolations.add(new Violation("FutureIgnored", IssueSeverity.HIGH,
                     finding, calledAt, Map.of(
                             "call", d.call(),
@@ -273,7 +273,7 @@ public class FutureIgnoredDetector extends AbstractInstanceDetector<FutureIgnore
                     p.call(), p.threadLabel(), failure.getClass().getName(), failure.getMessage());
             List<SiteCapture.Site> calledAt = CallSites.of(p.callSite());
             r.violations.add(finding);
-            r.calledAt.putIfAbsent(finding, calledAt);
+            r.calledAt.put(finding, calledAt);
             r.structuredViolations.add(new Violation("FutureIgnored", IssueSeverity.HIGH,
                     finding, calledAt, Map.of(
                             "call", p.call(),
@@ -287,8 +287,11 @@ public class FutureIgnoredDetector extends AbstractInstanceDetector<FutureIgnore
     /** Report produced by {@link #analyze()}. */
     public static class FutureIgnoredReport {
         final List<String> violations = new ArrayList<>();
-        /** Where the call that returned a finding's future is, when the agent said (#1828). */
-        final Map<String, List<SiteCapture.Site>> calledAt = new java.util.HashMap<>();
+        /**
+         * Where the call that returned a finding's future is, when the agent said (#1828). Keyed by the finding's own
+         * string object: two calls can fail with equal lines and be made in different places.
+         */
+        final Map<String, List<SiteCapture.Site>> calledAt = new java.util.IdentityHashMap<>();
         /** The findings as Violations, at the severity the text resolved to (#801). */
         public final List<Violation> structuredViolations = new ArrayList<>();
         /** Discarded futures past {@link #MAX_DISCARDED} that were counted and not judged. */

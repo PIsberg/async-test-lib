@@ -252,7 +252,7 @@ public class CompletableFutureExceptionDetector extends AbstractInstanceDetector
                         + "exceptionally with %s: %s — no handler, join or get can ever see it",
                     d.call(), d.threadLabel(), failure.getClass().getName(), failure.getMessage());
                 report.unhandledExceptions.add(finding);
-                report.calledAt.putIfAbsent(finding, CallSites.of(d.callSite()));
+                report.calledAt.put(finding, CallSites.of(d.callSite()));
             }
         }
 
@@ -283,8 +283,11 @@ public class CompletableFutureExceptionDetector extends AbstractInstanceDetector
     public static class CompletableFutureExceptionReport {
         private boolean enabled = true;
         final List<String> unhandledExceptions = new ArrayList<>();
-        /** Where the call that created a dropped future is, when the agent said (#1828). */
-        final Map<String, List<SiteCapture.Site>> calledAt = new java.util.HashMap<>();
+        /**
+         * Where the call that created a dropped future is, when the agent said (#1828). Keyed by the finding's own
+         * string object: two calls can fail with equal lines and be made in different places.
+         */
+        final Map<String, List<SiteCapture.Site>> calledAt = new java.util.IdentityHashMap<>();
         /** The findings as Violations, at the severity the text resolved to (#801). */
         public final List<Violation> structuredViolations = new ArrayList<>();
         final List<String> missingHandlers = new ArrayList<>();

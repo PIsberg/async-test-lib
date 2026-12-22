@@ -341,4 +341,20 @@ public class CompletableFutureExceptionDetectorTest {
         assertEquals(1, text.split("accessed at", -1).length - 1, "the other call gave no place: " + text);
         assertEquals(1, report.structuredViolations.stream().filter(v -> !v.sites().isEmpty()).count(), text);
     }
+
+    @Test
+    void twoEqualFailuresEachNameTheirOwnCall() {
+        CompletableFutureExceptionDetector detector = new CompletableFutureExceptionDetector();
+        for (int line : new int[] {42, 77}) {
+            detector.recordDiscarded(CompletableFuture.failedFuture(new IllegalStateException("lost")),
+                    Thread.currentThread(), "the call", "com.example.Orders#place(Orders.java:" + line + ")");
+        }
+
+        var report = detector.analyze();
+        String text = report.toString();
+        assertTrue(text.contains("(Orders.java:42)") && text.contains("(Orders.java:77)"), text);
+        assertEquals(java.util.Set.of(42, 77), report.structuredViolations.stream()
+                .flatMap(v -> v.sites().stream()).map(SiteCapture.Site::lineNumber)
+                .collect(java.util.stream.Collectors.toSet()), text);
+    }
 }
