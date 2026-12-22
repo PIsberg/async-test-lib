@@ -22,9 +22,11 @@ import se.deversity.asynctest.report.Violation;
  * thrown away without that. Quarkus ArC destroys its shared contexts in this order, and a bean
  * created meanwhile loses its {@code @PreDestroy}.
  *
- * <p>A walk is over once its thread stores, looks a key up or asks the size of the map: what it
- * clears after that, it cleared for a reason of its own. A removal is the walk's own work and ends
- * nothing. An entry another thread takes out again before the clear was not lost.
+ * <p>A walk is over once its thread stores, looks up a key that is not there or asks the size of the
+ * map: what it clears after that, it cleared for a reason of its own. A removal and a lookup that finds
+ * its key are the walk's own work, as in a loop over {@code keySet()} that gets each value, and end
+ * nothing. An entry the walking thread looked up was seen, and one another thread takes out again
+ * before the clear was not lost.
  *
  * <p>A walk begins when the view is taken, since a copy such as {@code new ArrayList<>(map.values())}
  * reads it out of the hooks' sight, and begins again when woven code iterates the view: a view taken
@@ -32,7 +34,8 @@ import se.deversity.asynctest.report.Violation;
  * between the walk and the clear, so no lock both threads take covered the two.
  *
  * <p>A put reads the walks under way before it calls the map, so one that began before the walk
- * never counts, and says so only once it returned, so one the clear may have missed never does.
+ * never counts, and says so only once it returned, so one the clear may have missed never does. Which
+ * entries an iterator handed out is not seen, and that of a concurrent map may reach a late one.
  */
 final class SnapshotThenClear {
 
@@ -99,7 +102,10 @@ final class SnapshotThenClear {
         }
     }
 
-    /** The view a thread took last, and the map it shows; both {@code null} before one and after a clear. */
+    /**
+     * The view a thread took last, and the map it shows; both {@code null} before one and after a clear.
+     * Held strongly, so each thread keeps at most one map until its next view, its clear or its end.
+     */
     private static final class LastView {
         @Nullable Object view;
         @Nullable Map<?, ?> map;
@@ -108,7 +114,7 @@ final class SnapshotThenClear {
     /** The maps walked in one round. Bodies of different rounds never overlapped. */
     private static final class Round {
         final int number;
-        /** By {@link IdentityKey.Weak}, so a map a body made and dropped is not kept by having been walked. */
+        /** By {@link IdentityKey.Weak}, so the maps a body made and dropped are not all kept by having been walked. */
         final Map<Object, Walks> maps = new ConcurrentHashMap<>();
 
         Round(int number) {
@@ -168,13 +174,20 @@ final class SnapshotThenClear {
         walks.begin();
     }
 
-    /** Notes that the calling thread iterates {@code view}: when it is the one it took last, the walk begins here. */
+    /**
+     * Notes what the calling thread took {@code view} for, when it is the one it took last: the walk
+     * begins here when it iterates the view, and there was none when it asks the view for one element.
+     */
     @SuppressWarnings("ReferenceEquality") // the view itself, not an equal collection
-    void iterated(Object view) {
+    void used(Object view, boolean iterates) {
         LastView last = lastView.get();
         Map<?, ?> map = last.map;
         if (map != null && last.view == view) { // NOPMD CompareObjectsWithEquals - the view itself
-            walked(map, null);
+            if (iterates) {
+                walked(map, null);
+            } else {
+                leftOff(map);
+            }
         }
     }
 
@@ -221,11 +234,29 @@ final class SnapshotThenClear {
             return;
         }
         for (Walk walk : walks.underWay) {
-            if (!walk.late.isEmpty()) {
-                Object named = StaleWriteBack.named(map, key);
-                if (named != null) {
-                    walk.late.remove(new Late(named));
-                }
+            forget(walk, map, key);
+        }
+    }
+
+    /** Notes that the calling thread looked {@code key} up and found it: its walk has seen that entry. */
+    void found(Map<?, ?> map, @Nullable Object key) {
+        Walks walks = of(map);
+        if (walks == null) {
+            return;
+        }
+        long me = Thread.currentThread().threadId();
+        for (Walk walk : walks.underWay) {
+            if (walk.threadId == me) {
+                forget(walk, map, key);
+            }
+        }
+    }
+
+    private static void forget(Walk walk, Map<?, ?> map, @Nullable Object key) {
+        if (!walk.late.isEmpty()) {
+            Object named = StaleWriteBack.named(map, key);
+            if (named != null) {
+                walk.late.remove(new Late(named));
             }
         }
     }
@@ -254,13 +285,22 @@ final class SnapshotThenClear {
         if (mine == null || mine.late.isEmpty()) {
             return;
         }
-        if (map.getClass() == ConcurrentHashMap.class) {
-            // An iterator's remove names no key here, so the map is asked whether the entry is still there.
-            mine.late.keySet().removeIf(late -> !holds(map, late.key()));
+        if (answers(map)) {
+            // An iterator's remove or a poll names no key here, so the map is asked whether the entry is
+            // still there. A key held by identity could not be found, and is not asked about.
+            mine.late.keySet().removeIf(late -> !(late.key() instanceof IdentityKey) && !holds(map, late.key()));
         }
         if (!mine.late.isEmpty()) {
             note(map, mine.late);
         }
+    }
+
+    /** {@return whether {@code map} is one of the JDK's, whose {@code containsKey} changes nothing and takes no lock} */
+    private static boolean answers(Map<?, ?> map) {
+        Class<?> type = map.getClass();
+        return type == ConcurrentHashMap.class || type == java.util.HashMap.class
+                || type == java.util.LinkedHashMap.class
+                || type == java.util.concurrent.ConcurrentSkipListMap.class;
     }
 
     /** {@return whether {@code map} has {@code key}, {@code false} when asking fails: a clear asks no key anything} */
@@ -317,7 +357,7 @@ final class SnapshotThenClear {
             String msg = String.format("Cleared after a walk on %s%s: %d time(s) a thread (such as %s) walked the map"
                             + " and then cleared it, and an entry another thread (such as %s) had put in after the walk"
                             + " began, key(s) %s, went with it. If the walk closes, flushes or counts each entry, that"
-                            + " one may have been thrown away without it. Remove each entry as it is handled, with"
+                            + " one may have been thrown away without it, unless the walk still reached it. Remove each entry as it is handled, with"
                             + " remove(key) or the iterator, and go round until the map is empty, or swap in a new map"
                             + " and walk the old one. If the walk and the clear have nothing to do with each other,"
                             + " nothing was lost.",

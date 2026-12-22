@@ -271,7 +271,7 @@ public final class AgentCollectionHooks {
         if (absent) {
             detector.agentMissed(receiver, key);
         } else {
-            detector.agentMissSettled(receiver, key);
+            detector.agentFound(receiver, key);
         }
         if (selfSynchronized(receiver)) {
             detector.agentCheck(receiver, key, absent, read);
@@ -465,7 +465,7 @@ public final class AgentCollectionHooks {
         // modification race, and without this read SharedCollectionDetector saw one writer (#1052).
         // record() skips the types that synchronize themselves, as it does for every other call.
         record(collection, "iterator", false);
-        MapWalkHooks.iterated(collection);
+        MapWalkHooks.used(collection, true);
         if (!synchronizedWrapper(collection)) {
             return;
         }
@@ -3268,6 +3268,7 @@ public final class AgentCollectionHooks {
     public static boolean collectionContains(Collection<Object> receiver, Object element) {
         ControlledSchedule.point();
         record(receiver, "contains", false);
+        MapWalkHooks.used(receiver, false);
         boolean found = receiver.contains(element);
         checkedSynchronizedList(receiver, element, found);
         return found;

@@ -2265,7 +2265,6 @@ class AgentMapCheckThenActHooksTest {
     @DisplayName("a walker that used the map for something else before its clear is silent (#2013)")
     void aWalkThatIsOverIsSilent() throws InterruptedException {
         List<Consumer<Map<Object, Object>>> uses = List.of(
-                map -> AgentCollectionHooks.mapGet(map, "first"),
                 map -> AgentCollectionHooks.mapGet(map, "absent"),
                 AgentCollectionHooks::mapSize,
                 map -> AgentCollectionHooks.mapPut(map, "mine", "open"));
@@ -2279,6 +2278,47 @@ class AgentMapCheckThenActHooksTest {
         assertTrue(clearedAfterAWalk(clearAfterAWalk(removing, VALUES,
                 () -> AgentCollectionHooks.mapPut(removing, "late", "open"),
                 () -> AgentCollectionHooks.mapRemove(removing, "first"))), "a removal is the walk's own work");
+    }
+
+    @Test
+    @DisplayName("a walk over the keys that gets each value is a walk, and an entry it got is not unseen (#2013)")
+    void aWalkThatGetsEachValueIsAWalk() throws InterruptedException {
+        Map<Object, Object> open = open();
+        Consumer<Map<Object, Object>> gets = map ->
+                AgentCollectionHooks.mapKeySet(map).forEach(k -> AgentCollectionHooks.mapGet(map, k));
+        assertTrue(clearedAfterAWalk(clearAfterAWalk(open, gets,
+                () -> AgentCollectionHooks.mapPut(open, "late", "open"),
+                () -> AgentCollectionHooks.mapGet(open, "first"))), "the loop's own get ended its walk");
+        Map<Object, Object> seen = open();
+        assertFalse(clearedAfterAWalk(clearAfterAWalk(seen, gets,
+                () -> AgentCollectionHooks.mapPut(seen, "late", "open"),
+                () -> AgentCollectionHooks.mapGet(seen, "late"))), "the walk reached the late entry");
+    }
+
+    @Test
+    @DisplayName("a view asked for one element, and the view of a WeakHashMap, are no walks (#2013)")
+    void whatIsNoWalkIsSilent() throws InterruptedException {
+        Map<Object, Object> asked = open();
+        assertFalse(clearedAfterAWalk(clearAfterAWalk(asked,
+                map -> AgentCollectionHooks.collectionContains(AgentCollectionHooks.mapKeySet(map), "first"),
+                () -> AgentCollectionHooks.mapPut(asked, "late", "open"), () -> { })), "a lookup through the view");
+        Map<Object, Object> weakKeys = new java.util.WeakHashMap<>(open());
+        assertFalse(clearedAfterAWalk(clearAfterAWalk(weakKeys, VALUES,
+                () -> AgentCollectionHooks.mapPut(weakKeys, "late", "open"), () -> { })), "its keys would be kept alive");
+    }
+
+    @Test
+    @DisplayName("an entry taken out where no hook names its key is no loss, whichever JDK map held it (#2013)")
+    void anEntryTakenThroughAViewOrAPollIsSilent() throws InterruptedException {
+        for (Map<Object, Object> map : List.<Map<Object, Object>>of(new HashMap<>(open()),
+                new java.util.LinkedHashMap<>(open()), new java.util.concurrent.ConcurrentSkipListMap<>(open()))) {
+            assertTrue(clearedAfterAWalk(clearAfterAWalk(map, VALUES,
+                    () -> AgentCollectionHooks.mapPut(map, "late", "open"), () -> { })), "left in " + map.getClass());
+            map.put("first", "open");
+            assertFalse(clearedAfterAWalk(clearAfterAWalk(map, VALUES,
+                    () -> AgentCollectionHooks.mapPut(map, "late", "open"),
+                    () -> map.keySet().remove("late"))), "taken from " + map.getClass());
+        }
     }
 
     @Test

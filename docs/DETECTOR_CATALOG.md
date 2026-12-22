@@ -561,11 +561,16 @@ without it. Quarkus ArC 4.0.1 destroys its shared contexts in this order, and a 
 loses its `@PreDestroy`. A new entry is a `put` that found nothing, a `putIfAbsent` that stored or a
 `computeIfAbsent` that computed, called after the walk began and returned before the clear, and not
 removed since. A walk begins when the view is taken and again when woven code iterates it. It is over
-once its thread stores in the map with `put`, `putIfAbsent` or a compute form, reads a key with `get` or
-`containsKey`, or asks for `size()`; `remove`, `isEmpty` and `replace` do not end it. The hooks cannot
-see what the walk was for, so the finding is a `MEDIUM` prompt, one per place that clears, naming the maps, the keys and both
-threads. The false positives to expect are a walk that only listed the map before an unrelated `clear`,
-and a copy made under a lock of a view taken before it. Missed are an entry the walking thread itself
+once its thread stores in the map with `put`, `putIfAbsent` or a compute form, looks up a key that is not
+there, asks for `size()` or calls `contains` on the view. A lookup that finds its key does not end it, so
+`for (k : map.keySet()) map.get(k).close()` is a walk, and a late entry the walking thread looked up counts
+as seen; `remove`, `isEmpty` and `replace` do not end it either. The hooks cannot see what the walk was
+for, so the finding is a `MEDIUM` prompt, one per place that clears, naming the maps, the keys and both
+threads. The false positives to expect are a walk that only listed the map before an unrelated `clear`, a
+copy made under a lock of a view taken before it, and a `ConcurrentHashMap` iterator that still reached
+the late entry, since the hooks do not see what an iterator hands out. An entry taken out where no hook
+names its key (an iterator's or a view's `remove`, `pollFirstEntry`) is told from a lost one in a
+`ConcurrentHashMap`, `HashMap`, `LinkedHashMap` and `ConcurrentSkipListMap`, not in other maps. Missed are an entry the walking thread itself
 puts in, from a callback in the loop, which also ends the walk; one added with `merge`, `compute` or
 `putAll`; and a `WeakHashMap`.
 

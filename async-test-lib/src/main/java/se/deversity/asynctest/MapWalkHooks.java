@@ -28,11 +28,11 @@ final class MapWalkHooks {
         }
     }
 
-    /** Notes that the calling thread iterates {@code view}, which may be one it took of a map. */
-    static void iterated(Object view) {
+    /** Notes that the calling thread iterates {@code view}, or asks it for one element; it may be one of a map. */
+    static void used(Object view, boolean iterates) {
         NonAtomicConcurrentMapUpdateDetector detector = detector();
         if (detector != null) {
-            detector.agentIterated(view);
+            detector.agentViewUsed(view, iterates);
         }
     }
 

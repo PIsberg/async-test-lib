@@ -3125,7 +3125,7 @@ text { font-family: 'Outfit', 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe
   <text x="4690.0" y="699.0" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">sizeOf(Object): int</text>
   <text x="4690.0" y="714.0" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">recordCheckThenAct(Concurr…</text>
   <text x="4690.0" y="729.0" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">recordCheckThenAct(Concurr…</text>
-  <text x="4690.0" y="744.0" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">…(+53 more)</text>
+  <text x="4690.0" y="744.0" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">…(+54 more)</text>
 </g>
 <g id="SharedDeflaterDetector">
   <title>SharedDeflaterDetector [CLASS]</title>
@@ -5011,12 +5011,12 @@ text { font-family: 'Outfit', 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe
   <text x="5910.0" y="464.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">…(+2 more)</text>
   <line x1="5902.0" y1="478.0" x2="6082.0" y2="478.0" stroke="#374151" stroke-width="0.8" opacity="0.4"/>
   <text x="5910.0" y="491.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">walked(Map&lt;?,?&gt;, Object): …</text>
-  <text x="5910.0" y="506.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">iterated(Object): void</text>
+  <text x="5910.0" y="506.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">used(Object, boolean): void</text>
   <text x="5910.0" y="521.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">of(Map&lt;?,?&gt;): Walks</text>
   <text x="5910.0" y="536.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">storing(Map&lt;?,?&gt;): Object</text>
   <text x="5910.0" y="551.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">late(Object, Map&lt;?,?&gt;, Obj…</text>
   <text x="5910.0" y="566.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">removed(Map&lt;?,?&gt;, Object):…</text>
-  <text x="5910.0" y="581.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">…(+8 more)</text>
+  <text x="5910.0" y="581.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">…(+11 more)</text>
 </g>
 <g id="NotifyAllValidator">
   <title>NotifyAllValidator [CLASS]</title>
@@ -5392,7 +5392,7 @@ text { font-family: 'Outfit', 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe
   <line x1="3168.0" y1="518.0" x2="3348.0" y2="518.0" stroke="#374151" stroke-width="0.8" opacity="0.4"/>
   <text x="3176.0" y="531.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">detector(): NonAtomicConcu…</text>
   <text x="3176.0" y="546.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">walked(Map&lt;?,?&gt;, Object): …</text>
-  <text x="3176.0" y="561.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">iterated(Object): void</text>
+  <text x="3176.0" y="561.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">used(Object, boolean): void</text>
   <text x="3176.0" y="576.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">underWay(Map&lt;?,?&gt;): Object</text>
   <text x="3176.0" y="591.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">added(Object, Map&lt;?,?&gt;, Ob…</text>
   <text x="3176.0" y="606.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">noting(Function&lt;Object,Obj…</text>

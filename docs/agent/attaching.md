@@ -571,7 +571,7 @@ key since, or let the map compute it, is silent.
 
 Reported on any `Map` as well is an entry a `clear` may throw away unseen (#2013): a thread takes `values()`, `entrySet()` or
 `keySet()` of a map, or walks it with `forEach`, another thread adds an entry, and the first thread
-clears the map without having looked a key up, stored or asked the size in between.
+clears the map without having stored, looked up a missing key or asked the size in between.
 
 A collection held as a map's value is followed through the same hooks (#1955), on a map whose
 `get` has no effect: a JDK `ConcurrentMap`, a `Hashtable`, or a `Collections.synchronizedMap`

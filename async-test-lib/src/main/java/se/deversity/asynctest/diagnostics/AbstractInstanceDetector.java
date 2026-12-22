@@ -144,9 +144,11 @@ abstract class AbstractInstanceDetector<S> {
      * @param close clears what the round left in a state
      */
     final void closeRound(Consumer<? super S> close) {
+        // Counted before the round changes: a thread a test left running may go on queueing, and a state
+        // it queues for the new round must wait for that round's close.
+        int queued = used.size();
         roundInProgress.incrementAndGet();
-        // Counted first: a thread a test left running may go on queueing.
-        for (int left = used.size(); left > 0; left--) {
+        for (int left = queued; left > 0; left--) {
             java.lang.ref.WeakReference<S> next = used.poll();
             S state = next == null ? null : next.get();
             if (state != null) {

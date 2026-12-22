@@ -125,6 +125,11 @@ import org.jspecify.annotations.Nullable;
  * one. The agent cannot see when the value was read, so the finding is a {@code MEDIUM}
  * {@code PROMPT}, one per map, on any {@code java.util.Map}.
  *
+ * <p>With the agent attached, an entry a {@code clear} may throw away unseen is reported as well (#2013):
+ * a thread walks a map, another thread puts a new entry in, and the first thread clears the map. The
+ * agent cannot see what the walk was for, so the finding is a {@code MEDIUM} {@code PROMPT}, one per
+ * place that clears. See {@link #agentClearing}.
+ *
  * <p>Usage:
  * <pre>{@code
  * var d = new NonAtomicConcurrentMapUpdateDetector();
@@ -649,6 +654,19 @@ public final class NonAtomicConcurrentMapUpdateDetector {
     }
 
     /**
+     * Records that a woven lookup of {@code key} found a value: it settles a miss as
+     * {@link #agentMissSettled} does (#1945), and is the walk's own work in a loop over the keys (#2013).
+     *
+     * @param map the map read, by identity
+     * @param key the key found
+     * @since 1.17.0
+     */
+    public void agentFound(Map<?, ?> map, @Nullable Object key) {
+        staleWriteBacks.settled(map, key);
+        walks.found(map, key);
+    }
+
+    /**
      * Records a woven {@code size}: the thread's next call, when it is a {@code clear}, bounds the
      * map and invalidates nothing (#1945).
      *
@@ -701,14 +719,15 @@ public final class NonAtomicConcurrentMapUpdateDetector {
     }
 
     /**
-     * Records that the calling thread iterates {@code view}: when it is the view it took last, the
-     * walk of its map begins here (#2013).
+     * Records what the calling thread took {@code view} for: when it is the map view it took last, the
+     * walk of the map begins here if it iterates it, and is none if it asks for one element (#2013).
      *
-     * @param view any collection
+     * @param view     any collection
+     * @param iterates whether the call iterates it, rather than being a {@code contains}
      * @since 1.17.0
      */
-    public void agentIterated(Object view) {
-        walks.iterated(view);
+    public void agentViewUsed(Object view, boolean iterates) {
+        walks.used(view, iterates);
     }
 
     /**
@@ -2178,7 +2197,8 @@ public final class NonAtomicConcurrentMapUpdateDetector {
          * unlinked is a {@code HIGH} {@code PROMPT} (#1955), one whose adder never read the key
          * again a {@code MEDIUM} {@code PROMPT} (#2101), removals of a key that answered success
          * more often than there were entries a {@code HIGH} {@code PROMPT} (#2033), and a value put
-         * back over an invalidation a {@code MEDIUM} {@code PROMPT} (#1945)}
+         * back over an invalidation a {@code MEDIUM} {@code PROMPT} (#1945), and an entry put in between
+         * a walk of the map and the walker's {@code clear} a {@code MEDIUM} {@code PROMPT} (#2013)}
          *
          * @since 1.14.3
          */
