@@ -1,5 +1,6 @@
 package se.deversity.asynctest;
 
+import java.time.Duration;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Collections;
@@ -12,6 +13,7 @@ import java.util.TreeMap;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ConcurrentLinkedQueue;
 import java.util.concurrent.ConcurrentMap;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.LongAdder;
 import java.util.stream.Collectors;
@@ -23,8 +25,8 @@ import se.deversity.vibetags.annotations.AIThreadSafe;
 /**
  * Counts what the workers of an {@code @AsyncTest} run did, and asserts on the totals once the run
  * is over: that a gate ran exactly once, that a lock was won at most once, that every worker
- * handed out a different id, that every call's callback ran exactly once, that a submitted job ran
- * at most once, that what each caller was told matches what a final read finds.
+ * handed out a different id, that every call's callback ran exactly once and none after its cancel, that a submitted
+ * job ran at most once, that what each caller was told matches what a final read finds.
  *
  * <p>Hold one in a static field (or an instance field: the runner drives every round against one
  * test instance), record from the body, and assert in {@code @AfterAll} or {@code @AfterEach}:
@@ -53,7 +55,7 @@ import se.deversity.vibetags.annotations.AIThreadSafe;
  */
 @AIThreadSafe(strategy = AIThreadSafe.Strategy.LOCK_FREE, note = "Counts are LongAdders and values"
         + " sit in a ConcurrentHashMap merge, each call's callbacks in its own"
-        + " ConcurrentLinkedQueue, each submitted id's counts in LongAdders and each effect's"
+        + " ConcurrentLinkedQueue, each cancel's time set once with putIfAbsent, each submitted id's counts in LongAdders and each effect's"
         + " acknowledgements in a ConcurrentLinkedQueue, so concurrent recorders never lose an update; the"
         + " assertions read totals after the run, when no worker is still recording.")
 @API(status = Status.EXPERIMENTAL, since = "1.13.0")
@@ -68,6 +70,8 @@ public final class RunOutcomes {
     private final ConcurrentMap<String, Event> events = new ConcurrentHashMap<>();
     private final ConcurrentMap<Object, Integer> values = new ConcurrentHashMap<>();
     private final ConcurrentMap<Object, Queue<String>> callbacks = new ConcurrentHashMap<>();
+    private final ConcurrentMap<Object, Long> cancelledAt = new ConcurrentHashMap<>();
+    private final ConcurrentMap<Object, Queue<Late>> afterCancel = new ConcurrentHashMap<>();
     private final ConcurrentMap<Object, Submissions> submissions = new ConcurrentHashMap<>();
     private final ConcurrentMap<Object, Queue<Ack>> acks = new ConcurrentHashMap<>();
 
@@ -77,6 +81,9 @@ public final class RunOutcomes {
         final AtomicInteger named = new AtomicInteger();
         final Queue<String> threads = new ConcurrentLinkedQueue<>();
     }
+
+    /** A callback that ran {@code nanos} after the call that cancelled it had returned (#1971). */
+    private record Late(String outcome, long nanos) { }
 
     /** One id's submissions, accepted and refused, and how often its work ran (#1939). */
     private static final class Submissions {
@@ -211,8 +218,66 @@ public final class RunOutcomes {
      */
     public void recordCallback(Object call, String outcome) {
         Objects.requireNonNull(outcome, "outcome");
-        callbacks.computeIfAbsent(Objects.requireNonNull(call, "call"), k -> new ConcurrentLinkedQueue<>())
-                .add(outcome);
+        Long cancelled = cancelledAt.get(Objects.requireNonNull(call, "call"));
+        if (cancelled != null) {
+            afterCancel.computeIfAbsent(call, k -> new ConcurrentLinkedQueue<>())
+                    .add(new Late(outcome, System.nanoTime() - cancelled));
+        }
+        callbacks.computeIfAbsent(call, k -> new ConcurrentLinkedQueue<>()).add(outcome);
+    }
+
+    /**
+     * Records that the call that cancels {@code call} has returned: a future's {@code cancel}, a
+     * subscription's {@code close}, a listener's removal. Call it right after that call. A callback
+     * {@link #recordCallback} records from here on is late, for
+     * {@link #assertNotCalledBackAfterCancel}. Only the first cancel of a call counts.
+     *
+     * @param call the call, compared with {@code equals}, as given to {@link #recordCallback}
+     * @since 1.17.0
+     */
+    public void recordCancelled(Object call) {
+        cancelledAt.putIfAbsent(Objects.requireNonNull(call, "call"), System.nanoTime());
+    }
+
+    /**
+     * Fails if a callback ran more than {@code grace} after the call that cancelled it had returned
+     * (#1971): a retry left armed, a timer never stopped.
+     *
+     * <p>A callback already on its way when the cancel returned is allowed by most libraries, and
+     * it may record a moment later, so {@code grace} says how long after the cancel one is still
+     * that. Pick it well under the retry or timer delay that would show the defect, and
+     * {@link Duration#ZERO} only for a library that promises none after the cancel returns. Keep
+     * the run going long enough for a late callback to come before asserting.
+     *
+     * @param grace how long after the cancel returned a callback may still record
+     * @throws AssertionError listing the calls called back too late, with what each callback was
+     *                        told and how long after the cancel; or when no call was recorded as
+     *                        cancelled, since nothing was checked then
+     * @since 1.17.0
+     */
+    public void assertNotCalledBackAfterCancel(Duration grace) {
+        long allowed = grace.toNanos();
+        if (allowed < 0) {
+            throw new IllegalArgumentException("grace must not be negative: " + grace);
+        }
+        if (cancelledAt.isEmpty()) {
+            throw new AssertionError("no call was recorded as cancelled, so nothing was checked:"
+                    + " call recordCancelled when the cancel has returned");
+        }
+        Map<String, String> late = new TreeMap<>();
+        afterCancel.forEach((call, answers) -> {
+            String told = answers.stream().filter(a -> a.nanos() > allowed)
+                    .map(a -> a.outcome() + " after " + TimeUnit.NANOSECONDS.toMillis(a.nanos()) + " ms")
+                    .collect(Collectors.joining(", "));
+            if (!told.isEmpty()) {
+                late.put(String.valueOf(call), told);
+            }
+        });
+        if (!late.isEmpty()) {
+            throw new AssertionError(late.size() + " of " + cancelledAt.size()
+                    + " cancelled calls were called back after the cancel had returned: "
+                    + listed(late.entrySet().stream().map(c -> c.getKey() + " (" + c.getValue() + ")").toList()));
+        }
     }
 
     /**

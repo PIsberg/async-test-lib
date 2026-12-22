@@ -160,6 +160,8 @@ The tagged tests of the 49 regression builds under `async-findings/regressions/`
 
 Not measured (added since that run): #1951 (hivemq-client), #1953 (rsocket).
 
+#2025 (openfeign) was measured with a hand-written request count, before its test moved to `RunOutcomes.assertNotCalledBackAfterCancel` (#1971).
+
 ### Summary of the regression builds
 
 | Mode | Caught in every run | In some runs | Never | Not run | Twin runs that failed |
@@ -230,7 +232,7 @@ Not measured (added since that run): #1951 (hivemq-client), #1953 (rsocket).
 | #2018 | smallrye-fault-tolerance | INVARIANT | 3/3 | 2/3 | 3/3 | 3/3 |
 | #2019 | smallrye-fault-tolerance | INVARIANT | 3/3 | 3/3 | 3/3 | 3/3 |
 | #2020 | calcite | INVARIANT | 0/3 | 3/3 | 3/3 | 3/3 |
-| #2025 | openfeign | INVARIANT | 3/3 | 3/3 | 3/3 | 3/3 |
+| #2025 | openfeign | SPEC | 3/3 | 3/3 | 3/3 | 3/3 |
 | #2026 | openfeign | INVARIANT | 0/3 | 3/3 | 3/3 | 3/3 |
 | #2027 | angus-mail | INVARIANT | 3/3 | 3/3 | 3/3 | 3/3 |
 | #2029 | jersey | INVARIANT | 3/3 | 3/3 | 3/3 | 3/3 |

@@ -454,6 +454,7 @@ static void check() {
 | `assertCount(event, n)` | it happened exactly `n` times |
 | `recordValue(value)` / `assertDistinct()` | no value was recorded twice (compared with `equals`) |
 | `expectCallback(call)` / `recordCallback(call, outcome)` / `assertCalledBackOnce()` (1.15.2) | every call's callback ran exactly once: not twice (a response and a timeout), and not never |
+| `recordCancelled(call)` / `recordCallback(call, outcome)` / `assertNotCalledBackAfterCancel(grace)` (1.17.0) | no callback of a cancelled call ran more than `grace` after the cancel returned |
 | `recordSubmission(id, accepted)` / `recordRun(id)` / `assertRunAtMostOnce()` (1.15.2) | a job, listener or event ran at most once per id, once when a submission of it was accepted, and not when every submission was refused |
 | `recordAck(effect, Ack.ACKED / FAILED / UNKNOWN)` / `assertAcknowledgedApplied(found)` (1.15.2) | what each caller was told matches a final read: an acknowledged effect is there exactly once, a failed one is not, an unknown one at most once |
 
@@ -462,6 +463,10 @@ values. A callback failure lists each call answered twice with what it was told,
 (`req-7 (response, timeout)`), and each announced call nobody answered. Announce a call with
 `expectCallback` when it is sent, record from the listener, and a timer racing the receiver
 (#1970) or a cancelled request whose handler is never told (#1967) shows up after the run.
+For a call that can be cancelled (#1971), call `recordCancelled` right after `cancel()`, `close()` or
+`removeListener` returned and keep the body waiting past the retry or timer that must no longer fire.
+`grace` covers a callback already on its way at the cancel: pick it well under that retry's delay.
+The check fails when no cancel was recorded, since it then checked nothing.
 For at most once (#1939), record each competing submission with what the caller was told and
 each run from wherever the work runs, the job's step or the listener, on any thread. Two callers
 both told "accepted" for one run pass, since an idempotent submit may answer that way; a check

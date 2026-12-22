@@ -1,5 +1,6 @@
 package se.deversity.asynctest;
 
+import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
@@ -7,6 +8,9 @@ import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.ScheduledExecutorService;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicLong;
 
 import org.junit.jupiter.api.AfterAll;
@@ -182,6 +186,90 @@ class RunOutcomesTest {
     @Test
     void oneAnswerPerCallIsNot() throws Throwable {
         answerEachCallFromTwoThreads(true).assertCalledBackOnce();
+    }
+
+    // --- no callback after its cancel returned (#1971)
+
+    @Test
+    void aCallbackAfterTheCancelReturnedIsNamed() {
+        RunOutcomes outcomes = new RunOutcomes();
+        outcomes.recordCallback("kept", "response");
+        outcomes.recordCallback("retried", "response");
+        outcomes.recordCancelled("kept");
+        outcomes.recordCancelled("retried");
+        outcomes.recordCallback("retried", "timeout");
+        outcomes.recordCallback("never cancelled", "response");
+        AssertionError e = assertThrows(AssertionError.class,
+                () -> outcomes.assertNotCalledBackAfterCancel(Duration.ZERO));
+        assertTrue(e.getMessage().startsWith("1 of 2 cancelled calls"), e.getMessage());
+        assertTrue(e.getMessage().contains("retried (timeout after "), e.getMessage());
+    }
+
+    @Test
+    void aCallbackWithinTheGraceIsAllowed() {
+        RunOutcomes outcomes = new RunOutcomes();
+        outcomes.recordCancelled("a");
+        outcomes.recordCallback("a", "response"); // on its way when the cancel returned
+        assertDoesNotThrow(() -> outcomes.assertNotCalledBackAfterCancel(Duration.ofHours(1)));
+    }
+
+    /** The second cancel of a call must not restart the clock, or it would hide what came between. */
+    @Test
+    void theFirstCancelCounts() throws InterruptedException {
+        RunOutcomes outcomes = new RunOutcomes();
+        outcomes.recordCancelled("a");
+        Thread.sleep(60);
+        outcomes.recordCancelled("a");
+        outcomes.recordCallback("a", "timeout");
+        assertThrows(AssertionError.class, () -> outcomes.assertNotCalledBackAfterCancel(Duration.ofMillis(50)));
+    }
+
+    @Test
+    void aRunThatCancelledNothingIsNotAPass() {
+        RunOutcomes outcomes = new RunOutcomes();
+        outcomes.recordCallback("a", "response");
+        AssertionError e = assertThrows(AssertionError.class,
+                () -> outcomes.assertNotCalledBackAfterCancel(Duration.ZERO));
+        assertTrue(e.getMessage().contains("nothing was checked"), e.getMessage());
+        assertThrows(IllegalArgumentException.class,
+                () -> outcomes.assertNotCalledBackAfterCancel(Duration.ofMillis(-1)));
+        assertThrows(NullPointerException.class, () -> outcomes.recordCancelled(null));
+    }
+
+    /** A request that arms a retry when it is sent; {@code disarm} says whether cancel stops it. */
+    private static RunOutcomes cancelEachRequest(boolean disarm) throws Throwable {
+        RunOutcomes outcomes = new RunOutcomes();
+        AtomicLong bodies = new AtomicLong();
+        ScheduledExecutorService timer = Executors.newScheduledThreadPool(2);
+        try {
+            AsyncTestRunner.run(AsyncTestConfig.builder().threads(4).invocations(3)
+                    .timeoutMs(60_000).licenseMockMode(true).build(), () -> {
+                long call = bodies.getAndIncrement();
+                Future<?> retry = timer.schedule(() -> outcomes.recordCallback(call, "timeout"), 300,
+                        TimeUnit.MILLISECONDS);
+                outcomes.recordCallback(call, "response");
+                if (disarm) {
+                    retry.cancel(false);
+                }
+                outcomes.recordCancelled(call);
+            });
+        } finally {
+            timer.shutdown(); // runs the timers still armed
+            assertTrue(timer.awaitTermination(30, TimeUnit.SECONDS));
+        }
+        return outcomes;
+    }
+
+    @Test
+    void aRetryLeftArmedByTheCancelIsReported() throws Throwable {
+        AssertionError e = assertThrows(AssertionError.class,
+                () -> cancelEachRequest(false).assertNotCalledBackAfterCancel(Duration.ofMillis(20)));
+        assertTrue(e.getMessage().contains("of 12 cancelled calls were called back"), e.getMessage());
+    }
+
+    @Test
+    void aRetryTheCancelStopsIsNot() throws Throwable {
+        cancelEachRequest(true).assertNotCalledBackAfterCancel(Duration.ofMillis(20));
     }
 
     // --- at most once per submission (#1939)

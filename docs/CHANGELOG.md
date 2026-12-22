@@ -10,6 +10,14 @@ Releases 1.13.2 and older are in [CHANGELOG-ARCHIVE.md](CHANGELOG-ARCHIVE.md).
 
 ### Added
 
+- **`RunOutcomes` checks that nothing calls back after a cancel** (#1971). SNMP4J calls its listener
+  again after `Snmp.cancel()` returned, because a retry stays armed, and OpenFeign's async client
+  sends one more request after its future was cancelled; neither had a ready-made check.
+  `recordCancelled(call)` marks the cancel as returned, `recordCallback(call, outcome)` records each
+  callback as before, and `assertNotCalledBackAfterCancel(grace)` names every call called back later
+  than `grace` after it, with what it was told and how late. OpenFeign's pinned defect (#2025) now
+  fails on it instead of a hand-written count.
+
 - **`ABA_PROBLEM` reports a stale swap taken from two references away** (#1326). A pop of two nodes
   installs `head.next.next`; when the head came back over the same `next` but that node was pushed
   back over another, the swap put a popped node back and nothing was reported, because only the
