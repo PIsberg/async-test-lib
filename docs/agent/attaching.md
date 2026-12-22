@@ -1225,7 +1225,7 @@ Three limits worth knowing before switching it on:
   each other's callbacks, a return made again from the same instruction inside its own callback, an
   access more than 64 frames above the call site, a thread whose walk was cut at 64 frames (it
   marks no return until a walk reaches the bottom of its stack), and the rest of a callback that
-  returned something to a pool overriding `borrowObject` or `returnObject` (#2208). Its `returnObject` publishes what the returning
+  returned something to a pool overriding `borrowObject` or `returnObject` (#2208). These limits are accepted: a hook woven after `returnObject` would make them exact, but a weaver adds no exception handler, so a return that throws would leave its mark behind and hand the object on through an edge that never happened, a missed finding where these keep a reported one. Its `returnObject` publishes what the returning
   thread did to the next borrower, through the pool's idle deque or its monitor (#1983). The queue
   and slot takes need `fields=true` or `collections=true`; the pool's two call sites are woven in
   every mode, the default mode included (#2057). A sub-interface of `ObjectPool` is not resolved, and an
