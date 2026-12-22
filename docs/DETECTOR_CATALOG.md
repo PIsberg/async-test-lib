@@ -426,6 +426,36 @@ executor has not run for 2 s since an add found the counter at 0 is, because it 
 drain that ran and took nothing, and so is a correct sender paused on backpressure at the end of a
 test.
 
+With `fields=true` the same detector reports a lost stop (#2046): a `volatile boolean` one thread
+set `true` that another thread then set `false` before any thread but the setter read it `true`,
+with no happens-before from the set to the clear. The clear is confirmed when the clearing thread
+reads the flag back `false` twice; or, for a field whose name says `true` stops something (it
+contains stop, shutdown, close, die, dead, cancel, terminat, quit, exit, abort, kill or halt), when
+it reads it back `false` once and is still inside the method that made that read when its round
+ends (#2261), the shape of a loop that tests its flag once and blocks in `accept` or `take`. A
+later set by any thread, or a read of `true` by the clearing thread, cancels it. That is a run
+loop that clears its stop flag as it starts: Angus Mail's `IdleManager.select` sets `die = false`
+and polls it (#2027), and Thrift's `TThreadPoolServer` clears `stopped_` in `preServe` and tests it
+once in `execute` before blocking in `accept` (#2037), so a `stop()` that ran first is undone and
+the loop never ends. It is reported at `HIGH`, when the round ends or at analysis, and names where
+the flag was cleared and, for a single read, the method that made it. Not reported: a clear ordered
+after the set, which is a restart (the clearing thread was started or joined after the setter, or
+took its value through a latch, a queue or a volatile or atomic read of a later write; a monitor or
+lock alone is no edge in this model); the setter clearing its own flag; a flag a thread other than
+the setter read `true` before the clear, however often it was set again (a flusher's
+`if (dirty)`); a single read back of a flag not named like a stop, which is also what a correct
+wake-up loop does after clearing its `wakeup` flag and draining the work that set it; a single read
+made in a method that has returned by the end of the round, such as a `stop()` checking
+`isRunning()` after clearing a flag the loop had not read yet; a clear never read back; an `int`
+field moved between 0 and 1; and a clear in a later round. Missed: a loop that tests a stop flag
+not named like one once and blocks; the opposite polarity, a loop that sets `running = true` as it
+starts over a `stop()`'s `false` (#2262); and a flag read through a method the agent does not
+weave. A thread outside the run that reads the flag `true` is not seen either, so its read does
+not excuse a later clear. The single-read match is by class and method name, so another activation
+of that method on the stack, or an overload, counts as still inside. The `LostStopServer` fixture in
+the agent module holds the polling clearing loop, Thrift's clear-then-block shape, its twin that
+leaves the flag alone, and the clearing loop started only after the stop.
+
 `ABAProblemDetector` joined with #817. Recorded by hand, a toggle that ran wholly before a read
 but was recorded after it has the records of a real A-B-A, and nothing in the records can tell
 them apart. The agent already substituted every `AtomicReference` `get`, `set` and
@@ -663,7 +693,12 @@ confirms it: it registered right before entering the monitor the waiter still ho
 controlled schedule a worker waiting for its turn on a held lock parks in the schedule, not in the
 lock's queue; with two workers the waiter's wait hands it the round and it queues on the lock, so
 the finding is reported (`WaitHoldingLockControlledScheduleTest`), but a third worker that stays
-runnable can keep it parked past the wait, and then nothing is reported (#2099).
+runnable can keep it parked past the wait, and then nothing is reported (#2099). These limits are
+accepted (#2099): a `synchronized` method could be seen only by a scan of every live thread for
+one `BLOCKED` on each kept monitor at the end of every wait that keeps one, a JVM-wide probe paid by
+correct code too, and even then a virtual worker, the runner's default, has no `ThreadInfo` to name
+its monitor, so an unregistered `BLOCKED` one could be blocked on any monitor; a custom `Lock` or a `Semaphore` cannot be asked who is queued on it; a
+waiter of no run has no run to report to; and none of these was met on a real subject.
 
 `SynchronizedCollectionIterationDetector` hears the woven `iterator()`, the call a for-each loop
 compiles to, and `stream()`. A `Collections.synchronized*` wrapper takes its monitor inside each
@@ -828,7 +863,16 @@ past the round. The publisher's first 8 writes in it count, and a store or swap 
 them, because writes made before a thread's next swap belong to that swap: `next = t;
 state.compareAndSet(..)` run twice is silent. Only volatile fields of an object with an
 `AtomicReference` field (its own or inherited) holding the swapped reference count, and a field in a
-package its module does not open to the library cannot be read, so such an object is not judged. A
+package its module does not open to the library cannot be read, so an object none of whose readable
+`AtomicReference` fields holds the swapped reference is not judged; when such an object also has a
+field that could not be read, the run names the class that declares that field once per test in `runner.telemetry.atomic-holder-unreadable` at INFO,
+with the `opens` it needs (#2100). Not seen, and accepted (#2100): an `AtomicInteger`, `AtomicLong` or
+`AtomicBoolean` state, since a counter publishes on every increment and correct code reads it
+constantly; a field updater, a `VarHandle` or a static `AtomicReference` slot, or one held in a field
+typed as a supertype; a plain companion field, a data race the race detectors judge; `getAndSet`
+then the write, since `getAndSet(null)` and buffer swaps are takes; and a publisher whose next
+step is another store or swap, the withdrawal that keeps the double-run idiom above silent. None
+was met on a real subject. A
 round keeps 4,096 field reads and 4,096 writes after publications. Graded `PROMPT`: whether the reader
 acts on the field is not observed.
 

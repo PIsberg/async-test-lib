@@ -276,6 +276,9 @@ class RunnerAllocationBudgetTest {
             volatile boolean ready;
         }
 
+        /** The identifier the weaver passes for Box.ready, the declaring class's binary name (#2046). */
+        static final String READY = Box.class.getName() + ".ready";
+
         // Fresh for every engine run, so no clock or tracked instance carries over from a warmup.
         final List<Integer> shared = new ArrayList<>();
         final Box box = new Box();
@@ -295,7 +298,7 @@ class RunnerAllocationBudgetTest {
                 // with the value read, then before a plain read it marks as following that read.
                 TelemetryRegistry.recordAccess(box, null, threadId, "Box.ready", false, true,
                         Integer.MIN_VALUE, false, false);
-                TelemetryRegistry.volatileLoad(box, 1, "Box.ready");
+                TelemetryRegistry.volatileLoad(box, 1, READY);
                 TelemetryRegistry.recordAccess(box, null, threadId, "Box.value", false, false,
                         Integer.MIN_VALUE, true, false);
                 races.recordFieldRead(box, "ready");
@@ -310,7 +313,7 @@ class RunnerAllocationBudgetTest {
                 }
                 // The hook the weaver emits after each volatile read: the field-clock lookup and
                 // the acquire of the release whose value the read returned.
-                TelemetryRegistry.volatileLoad(box, 1, "Box.ready");
+                TelemetryRegistry.volatileLoad(box, 1, READY);
             }
             // One publish per execution: a plain write, then the volatile write that releases it,
             // recorded by hand and by the agent's hook, then a release for the next acquirer.
@@ -319,7 +322,7 @@ class RunnerAllocationBudgetTest {
                 races.recordFieldWrite(box, "ready");
                 TelemetryRegistry.recordAccess(box, null, threadId, "Box.ready", true, true,
                         Integer.MIN_VALUE, false, false);
-                TelemetryRegistry.volatileStore(box, 1, "Box.ready");
+                TelemetryRegistry.volatileStore(box, 1, READY);
             }
             HappensBefore.release(handOff);
         }

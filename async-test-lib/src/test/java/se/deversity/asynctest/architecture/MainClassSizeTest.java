@@ -52,7 +52,7 @@ class MainClassSizeTest {
             Map.entry("NonAtomicConcurrentMapUpdateDetector.java", 1_250),
             Map.entry("DetectorRegistry.java", 1_250),
             Map.entry("InterruptHandlerWeaver.java", 1_200),
-            Map.entry("MissedSignalDetector.java", 1_200));
+            Map.entry("MissedSignalDetector.java", 1_500));
 
     @Test
     @DisplayName("no main class outgrows its ceiling, and no ceiling is left far above its class")

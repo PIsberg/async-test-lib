@@ -13,6 +13,7 @@ import se.deversity.asynctest.diagnostics.AtomicNonAtomicUpdateDetector;
 import se.deversity.asynctest.diagnostics.BlockingCleanerActionDetector;
 import se.deversity.asynctest.diagnostics.HappensBefore;
 import se.deversity.asynctest.diagnostics.HeldLocks;
+import se.deversity.asynctest.diagnostics.MissedSignalDetector;
 import se.deversity.asynctest.diagnostics.SelfGuard;
 import org.jspecify.annotations.Nullable;
 
@@ -357,6 +358,9 @@ public final class TelemetryRegistry {
      */
     public static void volatileStore(@Nullable Object owner, int value, String field) {
         AtomicNonAtomicUpdateDetector.volatileWritten(owner, field);
+        if ((value & ~1) == 0) { // a boolean is stored as 0 or 1: perhaps a stop flag (#2046)
+            AgentConcurrencyUtilHooks.flagStored(staticOwner(owner, field), value == 1, field);
+        }
         HappensBefore.releaseVolatile(staticOwner(owner, field), field, value);
         drainFieldWritten(owner, field, value);
     }
@@ -507,6 +511,9 @@ public final class TelemetryRegistry {
     public static void volatileLoad(@Nullable Object owner, int value, String field) {
         HappensBefore.acquireVolatile(staticOwner(owner, field), field, value);
         AtomicNonAtomicUpdateDetector.volatileRead(owner, field);
+        if ((value & ~1) == 0 && MissedSignalDetector.anyFlagSet()) { // perhaps a stop flag (#2046)
+            AgentConcurrencyUtilHooks.flagLoaded(staticOwner(owner, field), value == 1, field);
+        }
     }
 
     /**

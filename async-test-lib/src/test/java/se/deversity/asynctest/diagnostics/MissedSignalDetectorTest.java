@@ -245,4 +245,466 @@ public class MissedSignalDetectorTest {
     private static void waitHere(MissedSignalDetector detector) {
         detector.recordWait("dataReady");
     }
+
+    // ---- #2046: a stop flag overwritten before anyone saw it ----------------------------------
+
+    /** A server whose run loop clears the stop flag on entry, as Thrift's preServe and Angus Mail's select do. */
+    static final class Server {
+        volatile boolean stopped;
+        volatile boolean wakeup;
+        volatile int level;
+    }
+
+    private static final String STOPPED = Server.class.getName() + ".stopped";
+    private static final String LEVEL = Server.class.getName() + ".level";
+    private static final String WAKEUP = Server.class.getName() + ".wakeup";
+
+    /** Runs {@code body} on a fresh thread named {@code name} and waits for it, failures propagated. */
+    private static void on(String name, Runnable body) throws InterruptedException {
+        java.util.concurrent.atomic.AtomicReference<Throwable> failure = new java.util.concurrent.atomic.AtomicReference<>();
+        Thread t = new Thread(() -> {
+            try {
+                body.run();
+            } catch (Throwable e) {
+                failure.set(e);
+            }
+        }, name);
+        t.start();
+        t.join();
+        if (failure.get() != null) {
+            throw new AssertionError(failure.get());
+        }
+    }
+
+    @Test
+    void aStopOverwrittenBeforeAnyoneSawItIsReported() throws InterruptedException {
+        MissedSignalDetector detector = new MissedSignalDetector();
+        Server server = new Server();
+        on("stopper", () -> detector.agentFlagStored(server, true, STOPPED));
+        on("serve", () -> {
+            detector.agentFlagStored(server, false, STOPPED); // preServe: stopped_ = false
+            detector.agentFlagLoaded(server, false, STOPPED); // while (!stopped_)
+            detector.agentFlagLoaded(server, false, STOPPED);
+        });
+
+        MissedSignalDetector.MissedSignalReport report = detector.analyze();
+        assertTrue(report.hasIssues(), report.toString());
+        String text = report.toString();
+        assertTrue(text.contains("Server.stopped") && text.contains("'stopper'") && text.contains("'serve'"), text);
+        assertEquals(1, report.structuredViolations.size(), report.structuredViolations::toString);
+    }
+
+    @Test
+    void aStopTheLoopReadBeforeClearingItIsNotLost() throws InterruptedException {
+        MissedSignalDetector detector = new MissedSignalDetector();
+        Server server = new Server();
+        on("stopper", () -> detector.agentFlagStored(server, true, STOPPED));
+        on("serve", () -> {
+            detector.agentFlagLoaded(server, true, STOPPED);
+            detector.agentFlagStored(server, false, STOPPED);
+            detector.agentFlagLoaded(server, false, STOPPED);
+            detector.agentFlagLoaded(server, false, STOPPED);
+        });
+
+        assertFalse(detector.analyze().hasIssues(), "the loop saw the stop before it cleared the flag");
+    }
+
+    @Test
+    void aThreadClearingItsOwnFlagLosesNothing() throws InterruptedException {
+        MissedSignalDetector detector = new MissedSignalDetector();
+        Server server = new Server();
+        on("toggler", () -> {
+            detector.agentFlagStored(server, true, STOPPED);
+            detector.agentFlagStored(server, false, STOPPED);
+            detector.agentFlagLoaded(server, false, STOPPED);
+            detector.agentFlagLoaded(server, false, STOPPED);
+        });
+
+        assertFalse(detector.analyze().hasIssues());
+    }
+
+    @Test
+    void aResetOrderedAfterTheStopIsARestartNotALostStop() throws InterruptedException {
+        MissedSignalDetector detector = new MissedSignalDetector();
+        Server server = new Server();
+        Object handOff = new Object();
+        on("stopper", () -> {
+            detector.agentFlagStored(server, true, STOPPED);
+            HappensBefore.release(handOff);
+        });
+        on("restart", () -> {
+            HappensBefore.acquire(handOff); // e.g. started or joined after the stopper, or a latch it counted down
+            detector.agentFlagStored(server, false, STOPPED);
+            detector.agentFlagLoaded(server, false, STOPPED);
+            detector.agentFlagLoaded(server, false, STOPPED);
+        });
+
+        assertFalse(detector.analyze().hasIssues(), "the reset knows of the stop: a deliberate restart");
+    }
+
+    @Test
+    void anIntFieldMovedFromOneToZeroIsNoFlag() throws InterruptedException {
+        MissedSignalDetector detector = new MissedSignalDetector();
+        Server server = new Server();
+        on("raise", () -> detector.agentFlagStored(server, true, LEVEL));
+        on("lower", () -> {
+            detector.agentFlagStored(server, false, LEVEL);
+            detector.agentFlagLoaded(server, false, LEVEL);
+            detector.agentFlagLoaded(server, false, LEVEL);
+        });
+
+        assertFalse(detector.analyze().hasIssues(), "only a boolean field is a flag");
+    }
+
+    @Test
+    void aStopFromAnEarlierRoundIsForgotten() throws InterruptedException {
+        MissedSignalDetector detector = new MissedSignalDetector();
+        Server server = new Server();
+        on("stopper", () -> detector.agentFlagStored(server, true, STOPPED));
+        detector.markInvocationStart(); // the harness orders rounds
+        on("serve", () -> {
+            detector.agentFlagStored(server, false, STOPPED);
+            detector.agentFlagLoaded(server, false, STOPPED);
+            detector.agentFlagLoaded(server, false, STOPPED);
+        });
+
+        assertFalse(detector.analyze().hasIssues());
+    }
+
+    @Test
+    void aStopClearingTheRunningFlagTheLoopSetForItselfIsNotLost() throws InterruptedException {
+        MissedSignalDetector detector = new MissedSignalDetector();
+        Server server = new Server();
+        // run() { stopped = true ... } read as "running": the loop thread sets the flag and tests it itself
+        on("loop", () -> {
+            detector.agentFlagStored(server, true, STOPPED);
+            detector.agentFlagLoaded(server, true, STOPPED);
+        });
+        on("stop", () -> detector.agentFlagStored(server, false, STOPPED)); // stop() { running = false; }
+
+        assertFalse(detector.analyze().hasIssues(), "the clearing thread never reads the flag: nothing waits on it");
+    }
+
+    @Test
+    void aStopperCheckingTheFlagOnceAfterClearingItIsNotPolling() throws InterruptedException {
+        MissedSignalDetector detector = new MissedSignalDetector();
+        Server server = new Server();
+        on("start", () -> detector.agentFlagStored(server, true, STOPPED)); // start() { running = true; }
+        on("stop", () -> {
+            detector.agentFlagStored(server, false, STOPPED); // stop() { running = false; } before the loop read it
+            detector.agentFlagLoaded(server, false, STOPPED); // assertFalse(isRunning())
+        });
+
+        assertFalse(detector.analyze().hasIssues(), "one check after a stop is not a loop waiting for the flag");
+    }
+
+    /** A thread that keeps its identity across steps, as a run loop's does. */
+    private static final class Role implements AutoCloseable {
+        private final java.util.concurrent.ExecutorService thread;
+
+        Role(String name) {
+            thread = java.util.concurrent.Executors.newSingleThreadExecutor(r -> new Thread(r, name));
+        }
+
+        void run(Runnable step) throws Exception {
+            thread.submit(step).get();
+        }
+
+        @Override
+        public void close() {
+            thread.shutdownNow();
+        }
+    }
+
+    @Test
+    void aFlusherClearingAFlagItSawSetAgainLosesNothing() throws Exception {
+        MissedSignalDetector detector = new MissedSignalDetector();
+        Server server = new Server();
+        try (Role writer = new Role("writer"); Role flusher = new Role("flusher")) {
+            writer.run(() -> detector.agentFlagStored(server, true, STOPPED)); // dirty = true
+            flusher.run(() -> detector.agentFlagLoaded(server, true, STOPPED)); // if (dirty)
+            writer.run(() -> detector.agentFlagStored(server, true, STOPPED)); // dirty = true, again
+            flusher.run(() -> {
+                detector.agentFlagStored(server, false, STOPPED); // dirty = false; flush();
+                detector.agentFlagLoaded(server, false, STOPPED); // idle polls
+                detector.agentFlagLoaded(server, false, STOPPED);
+            });
+        }
+
+        assertFalse(detector.analyze().hasIssues(), "the flush drains what both sets signalled");
+    }
+
+    @Test
+    void aClearTheClearingThreadSetsAgainIsNoLostStop() throws Exception {
+        MissedSignalDetector detector = new MissedSignalDetector();
+        Server server = new Server();
+        try (Role a = new Role("a"); Role b = new Role("b")) {
+            a.run(() -> detector.agentFlagStored(server, true, STOPPED)); // valid = true
+            b.run(() -> {
+                detector.agentFlagStored(server, false, STOPPED); // invalidate(): valid = false
+                detector.agentFlagLoaded(server, false, STOPPED); // get(): if (!valid)
+                detector.agentFlagLoaded(server, false, STOPPED); // synchronized: if (!valid)
+                detector.agentFlagStored(server, true, STOPPED); // valid = true
+            });
+        }
+
+        assertFalse(detector.analyze().hasIssues(), "a cache invalidated and recomputed lost nothing");
+    }
+
+    @Test
+    void aClearingThreadThatLaterReadsTheFlagSetWasReachedAfterAll() throws Exception {
+        MissedSignalDetector detector = new MissedSignalDetector();
+        Server server = new Server();
+        try (Role stopper = new Role("stopper"); Role serve = new Role("serve")) {
+            stopper.run(() -> detector.agentFlagStored(server, true, STOPPED));
+            serve.run(() -> {
+                detector.agentFlagStored(server, false, STOPPED);
+                detector.agentFlagLoaded(server, false, STOPPED);
+                detector.agentFlagLoaded(server, false, STOPPED);
+                detector.agentFlagLoaded(server, true, STOPPED); // the stop's store landed after its hook
+                detector.agentFlagLoaded(server, false, STOPPED); // whatever it reads after: it was reached
+                detector.agentFlagLoaded(server, false, STOPPED);
+            });
+        }
+
+        assertFalse(detector.analyze().hasIssues(), "the loop saw a stop in the end");
+    }
+
+    @Test
+    void aLostStopIsSettledWhenItsRoundEnds() throws Exception {
+        MissedSignalDetector detector = new MissedSignalDetector();
+        Server server = new Server();
+        try (Role stopper = new Role("stopper"); Role serve = new Role("serve")) {
+            stopper.run(() -> detector.agentFlagStored(server, true, STOPPED));
+            serve.run(() -> {
+                detector.agentFlagStored(server, false, STOPPED);
+                detector.agentFlagLoaded(server, false, STOPPED);
+                detector.agentFlagLoaded(server, false, STOPPED);
+            });
+        }
+        detector.markInvocationStart(); // the next round forgets the flags, not the finding
+
+        assertTrue(detector.analyze().hasIssues());
+    }
+
+    @Test
+    void anOwnerPastTheCapIsNotFollowed() throws InterruptedException {
+        MissedSignalDetector detector = new MissedSignalDetector();
+        for (int i = 0; i < MissedSignalDetector.MAX_FLAG_OWNERS; i++) {
+            detector.agentFlagStored(new Server(), true, STOPPED);
+        }
+        Server late = new Server();
+        on("stopper", () -> detector.agentFlagStored(late, true, STOPPED));
+        on("serve", () -> {
+            detector.agentFlagStored(late, false, STOPPED);
+            detector.agentFlagLoaded(late, false, STOPPED);
+            detector.agentFlagLoaded(late, false, STOPPED);
+        });
+
+        assertFalse(detector.analyze().hasIssues(), "memory is bounded: the 1,025th object is not followed");
+    }
+
+    @Test
+    void aFieldWhoseTypeCannotBeLoadedIsNoFlagAndThrowsNothing() {
+        MissedSignalDetector detector = new MissedSignalDetector();
+        // No such field: the lookup fails, the hook must still return normally.
+        assertDoesNotThrow(() -> detector.agentFlagStored(new Server(), true, Server.class.getName() + ".absent"));
+        assertDoesNotThrow(() -> detector.agentFlagStored(new Server(), true, "noDot"));
+    }
+
+    // ---- #2261: a loop that tests its stop flag once and then blocks -------------------------
+
+    @Test
+    void aLoopThatReadsOnceThenBlocksInsideTheClearingMethodIsReported() throws InterruptedException {
+        MissedSignalDetector detector = new MissedSignalDetector();
+        Server server = new Server();
+        on("stopper", () -> detector.agentFlagStored(server, true, STOPPED));
+        java.util.concurrent.CountDownLatch cleared = new java.util.concurrent.CountDownLatch(1);
+        java.util.concurrent.CountDownLatch release = new java.util.concurrent.CountDownLatch(1);
+        Thread serve = new Thread(() -> serveOnceThenBlock(detector, server, cleared, release), "serve");
+        serve.start();
+        assertTrue(cleared.await(10, java.util.concurrent.TimeUnit.SECONDS));
+        try {
+            detector.markInvocationStart(); // the round ends with serve blocked in its accept()
+        } finally {
+            release.countDown();
+            serve.join();
+        }
+
+        String text = detector.analyze().toString();
+        assertTrue(text.contains("Server.stopped") && text.contains("serveOnceThenBlock"), text);
+    }
+
+    @Test
+    void aClearingThreadBlockedOutsideTheMethodThatClearedIsNotReported() throws InterruptedException {
+        MissedSignalDetector detector = new MissedSignalDetector();
+        Server server = new Server();
+        on("stopper", () -> detector.agentFlagStored(server, true, STOPPED));
+        java.util.concurrent.CountDownLatch cleared = new java.util.concurrent.CountDownLatch(1);
+        java.util.concurrent.CountDownLatch release = new java.util.concurrent.CountDownLatch(1);
+        Thread other = new Thread(() -> {
+            clearAndReadOnce(detector, server); // returned: whatever it waits on next is not that loop
+            cleared.countDown();
+            awaitQuietly(release);
+        }, "other");
+        other.start();
+        assertTrue(cleared.await(10, java.util.concurrent.TimeUnit.SECONDS));
+        try {
+            detector.markInvocationStart();
+        } finally {
+            release.countDown();
+            other.join();
+        }
+
+        assertFalse(detector.analyze().hasIssues(), "the method that cleared the flag had returned");
+    }
+
+    @Test
+    void thriftsPreServeClearingAndExecuteBlockingIsReported() throws InterruptedException {
+        MissedSignalDetector detector = new MissedSignalDetector();
+        Server server = new Server();
+        on("stopper", () -> detector.agentFlagStored(server, true, STOPPED));
+        java.util.concurrent.CountDownLatch tested = new java.util.concurrent.CountDownLatch(1);
+        java.util.concurrent.CountDownLatch release = new java.util.concurrent.CountDownLatch(1);
+        Thread serve = new Thread(() -> {
+            preServe(detector, server); // TThreadPoolServer 0.13+: the clear is in a helper that returns
+            execute(detector, server, tested, release);
+        }, "serve");
+        serve.start();
+        assertTrue(tested.await(10, java.util.concurrent.TimeUnit.SECONDS));
+        try {
+            detector.markInvocationStart();
+        } finally {
+            release.countDown();
+            serve.join();
+        }
+
+        String text = detector.analyze().toString();
+        assertTrue(text.contains("read it false in MissedSignalDetectorTest.execute"), text);
+    }
+
+    @Test
+    void aWakeupFlagClearedTestedOnceAndBlockedOnIsNotAStop() throws InterruptedException {
+        MissedSignalDetector detector = new MissedSignalDetector();
+        Server server = new Server();
+        // for (;;) { wakeup = false; runTasks(); if (!wakeup) select(); } after a submit set it
+        on("submitter", () -> detector.agentFlagStored(server, true, WAKEUP));
+        java.util.concurrent.CountDownLatch tested = new java.util.concurrent.CountDownLatch(1);
+        java.util.concurrent.CountDownLatch release = new java.util.concurrent.CountDownLatch(1);
+        Thread loop = new Thread(() -> clearTestOnceAndBlock(detector, server, WAKEUP, 1, tested, release), "loop");
+        loop.start();
+        assertTrue(tested.await(10, java.util.concurrent.TimeUnit.SECONDS));
+        try {
+            detector.markInvocationStart();
+        } finally {
+            release.countDown();
+            loop.join();
+        }
+
+        assertFalse(detector.analyze().hasIssues(), "the drain handled what the set signalled; one read is no proof");
+    }
+
+    @Test
+    void aClearingThreadBlockedBeforeReadingTheFlagIsNotReported() throws InterruptedException {
+        MissedSignalDetector detector = new MissedSignalDetector();
+        Server server = new Server();
+        on("stopper", () -> detector.agentFlagStored(server, true, STOPPED));
+        java.util.concurrent.CountDownLatch tested = new java.util.concurrent.CountDownLatch(1);
+        java.util.concurrent.CountDownLatch release = new java.util.concurrent.CountDownLatch(1);
+        Thread serve = new Thread(() -> clearTestOnceAndBlock(detector, server, STOPPED, 0, tested, release), "serve");
+        serve.start();
+        assertTrue(tested.await(10, java.util.concurrent.TimeUnit.SECONDS));
+        try {
+            detector.markInvocationStart();
+        } finally {
+            release.countDown();
+            serve.join();
+        }
+
+        assertFalse(detector.analyze().hasIssues(), "it never tested the flag: nothing says it loops on it");
+    }
+
+    @Test
+    void aStopInAClassNamedLikeAMonitorIsJudgedByItsOwnFrame() throws InterruptedException {
+        MissedSignalDetector detector = new MissedSignalDetector();
+        Server server = new Server();
+        on("stopper", () -> detector.agentFlagStored(server, true, STOPPED));
+        java.util.concurrent.CountDownLatch tested = new java.util.concurrent.CountDownLatch(1);
+        java.util.concurrent.CountDownLatch release = new java.util.concurrent.CountDownLatch(1);
+        Thread supervisor = new Thread(() -> supervise(detector, server, tested, release), "supervisor");
+        supervisor.start();
+        assertTrue(tested.await(10, java.util.concurrent.TimeUnit.SECONDS));
+        try {
+            detector.markInvocationStart();
+        } finally {
+            release.countDown();
+            supervisor.join();
+        }
+
+        assertFalse(detector.analyze().hasIssues(),
+                "HealthMonitor.stop() returned; a site that skipped it would name supervise(), still running");
+    }
+
+    /** A long-lived caller of a stop() that checks once, then blocks on other work. */
+    private static void supervise(MissedSignalDetector detector, Server server,
+                                  java.util.concurrent.CountDownLatch tested,
+                                  java.util.concurrent.CountDownLatch release) {
+        HealthMonitor.stop(detector, server);
+        tested.countDown();
+        awaitQuietly(release);
+    }
+
+    /** Named like a monitor, which SiteCapture skips as library code. */
+    static final class HealthMonitor {
+        static void stop(MissedSignalDetector detector, Server server) {
+            detector.agentFlagStored(server, false, STOPPED); // running = false
+            detector.agentFlagLoaded(server, false, STOPPED); // assert !isRunning()
+        }
+    }
+
+    private static void preServe(MissedSignalDetector detector, Server server) {
+        detector.agentFlagStored(server, false, STOPPED);
+    }
+
+    private static void execute(MissedSignalDetector detector, Server server,
+                                java.util.concurrent.CountDownLatch tested,
+                                java.util.concurrent.CountDownLatch release) {
+        detector.agentFlagLoaded(server, false, STOPPED); // while (!stopped_)
+        tested.countDown();
+        awaitQuietly(release); // accept()
+    }
+
+    private static void clearTestOnceAndBlock(MissedSignalDetector detector, Server server, String field, int reads,
+                                              java.util.concurrent.CountDownLatch tested,
+                                              java.util.concurrent.CountDownLatch release) {
+        detector.agentFlagStored(server, false, field);
+        for (int i = 0; i < reads; i++) {
+            detector.agentFlagLoaded(server, false, field);
+        }
+        tested.countDown();
+        awaitQuietly(release);
+    }
+
+    /** Thrift's serve(): stopped_ = false, one test of it, then a blocking accept(). */
+    private static void serveOnceThenBlock(MissedSignalDetector detector, Server server,
+                                           java.util.concurrent.CountDownLatch cleared,
+                                           java.util.concurrent.CountDownLatch release) {
+        detector.agentFlagStored(server, false, STOPPED);
+        detector.agentFlagLoaded(server, false, STOPPED);
+        cleared.countDown();
+        awaitQuietly(release); // accept()
+    }
+
+    private static void clearAndReadOnce(MissedSignalDetector detector, Server server) {
+        detector.agentFlagStored(server, false, STOPPED);
+        detector.agentFlagLoaded(server, false, STOPPED);
+    }
+
+    private static void awaitQuietly(java.util.concurrent.CountDownLatch latch) {
+        try {
+            latch.await();
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+        }
+    }
 }

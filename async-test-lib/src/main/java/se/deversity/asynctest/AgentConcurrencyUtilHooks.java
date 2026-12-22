@@ -10540,6 +10540,41 @@ public final class AgentConcurrencyUtilHooks {
         }
     }
 
+    /**
+     * A woven store of {@code 0} or {@code 1} to a volatile field, which may be a {@code boolean} stop
+     * flag (#2046); see {@link MissedSignalDetector#agentFlagStored}.
+     *
+     * @param owner the object whose field was written, or the declaring class for a static field
+     * @param set   whether the store wrote {@code 1}
+     * @param field the field, {@code declaringClass.name}
+     * @since 1.17.0
+     */
+    public static void flagStored(@Nullable Object owner, boolean set, String field) {
+        if (owner == null || !(set || MissedSignalDetector.anyFlagSet())) {
+            return; // a clear before any run set a flag clears nothing followed
+        }
+        MissedSignalDetector detector = AsyncTestContext.currentMissedSignalDetector();
+        if (detector != null) {
+            detector.agentFlagStored(owner, set, field);
+        }
+    }
+
+    /**
+     * A woven read of {@code 0} or {@code 1} from a volatile field (#2046); see
+     * {@link MissedSignalDetector#agentFlagLoaded}.
+     *
+     * @param owner the object whose field was read, or the declaring class for a static field
+     * @param set   whether the read returned {@code 1}
+     * @param field the field, {@code declaringClass.name}
+     * @since 1.17.0
+     */
+    public static void flagLoaded(@Nullable Object owner, boolean set, String field) {
+        MissedSignalDetector detector = AsyncTestContext.currentMissedSignalDetector();
+        if (detector != null) {
+            detector.agentFlagLoaded(owner, set, field);
+        }
+    }
+
     /** Has the run of the calling thread, if it has one, judge a gated counter at its analysis. */
     private static void watchDrain(Object counter) {
         MissedSignalDetector detector = AsyncTestContext.currentMissedSignalDetector();

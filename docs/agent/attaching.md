@@ -579,8 +579,12 @@ netty-socketio's `join` against a `leave` that drops the room with
 `remove(room, Collections.emptySet())` (`LostRoomMemberWeavingTest`, whose twin reads the room back
 after the removal and retries). A member added before the removal began would have made the
 comparison fail, so an older mark, or a collection swapped in under the key between the read and the
-removal, counts nothing. A `Hashtable`, a synchronized wrapper and a map class outside the JDK are
-not followed, since their `get` may reorder or refresh an entry. Not followed either: a
+removal, counts nothing. The same rule drops an add numbered just before the removal began but stored
+after the map compared: a real loss, missed on purpose (#2104, accepted; 2 of 18 losses measured
+over three runs of the netty-socketio probe), since letting such adds count brought back 120 to 239
+false members per run. A map class outside the JDK and a cache's `asMap()` view stay unfollowed
+(#2103, accepted): the read before a removal could reorder, refresh or create an entry there, which
+would change the program under test, and no real case of either has been met. Not followed either: a
 collection read under a second map or key, `List.addAll(int, c)`, and a `remove(key)` without a
 value. A thread's `addAll` counts as one add of its first element, so of a batch lost whole one
 member is reported. A JDK queue or deque other than `LinkedList` compares by identity, so the only
@@ -723,10 +727,35 @@ field's declaring class. Not followed: a
 counter that only swaps move (a `compareAndSet` loop on the producer side too), a `Callable` or a
 scheduler outside the JDK's interfaces
 (RxJava's `Worker.schedule`), and an add that finds 0 on
-one thread whose schedule is made by another (#2105). A stall shorter than 2 s at analysis is not
+one thread whose schedule is made by another (#2105). These stay, accepted: a swap on a counter
+cannot be told from a swap on a state machine, a flag, a spin lock or a one-shot guard, none of which
+owes a drain, so following swap-only counters would judge those too;
+a disposed RxJava worker drops its task without throwing, so a correctly cancelled drain would read
+as abandoned until a finished drain can be told from an abandoned one (#2157); and no real case of
+an add and its schedule on different threads has been met. A stall shorter than 2 s at analysis is not
 reported.
 Up to 64 counters are followed at once, held weakly; past that the one with the oldest add from 0,
 take or creation is let go, and a counter let go is not judged.
+
+A woven store of `0` or `1` to an `int`-shaped `volatile` field (`int`, `boolean`, `byte`,
+`short`, `char`), and a woven read of one that returns `0` or `1`, also go to `MISSED_SIGNAL` for
+the lost stop (#2046): `TelemetryRegistry.volatileStore` and `volatileLoad` pass them on, and the
+detector keeps only a field declared `boolean` (looked up once per class and field, since the JVM
+stores a `boolean` as an `int`; a field whose lookup fails, a type missing at run time among them,
+is no flag). A set records the setter and its clock; a clear by another thread, before any thread
+but the setter read the flag `true` and with no happens-before from the set, is a candidate, which
+the clearing thread confirms by reading the flag back `false` twice, or, on a field named like a
+stop, once in a method it is still running when the round ends (its stack is read then, on the
+runner thread, and matched against the frame above the library's hooks that made the read, #2261).
+A later set by any thread, or a read of `true` by the clearing thread, cancels it. Confirmed
+candidates are reported when the round ends or at analysis (`LostStopWeavingTest`,
+`LostStopBlockedWeavingTest`; the twins in `LostStopKeptWeavingTest` leave the flag alone, or start
+the clearing loop only after the stop). Until any thread of the JVM has set a followed flag, a store of
+`0` and every read return after one volatile read; after that, each pays the lookup of the
+calling thread's run. Both threads must belong to the run: a thread started from code the agent
+does not weave is not followed (with `collections=true` the woven `Thread.start` attributes it),
+and a read of `true` by a thread outside the run does not count as seen. Each round follows the
+flags of its first 1,024 objects; a set on a further object is not followed.
 
 A queue has the same shape (#1249): `if (!queue.isEmpty()) queue.remove()` on a
 `ConcurrentLinkedQueue` or a `BlockingQueue` throws `NoSuchElementException` when another consumer
@@ -1225,7 +1254,7 @@ Three limits worth knowing before switching it on:
   each other's callbacks, a return made again from the same instruction inside its own callback, an
   access more than 64 frames above the call site, a thread whose walk was cut at 64 frames (it
   marks no return until a walk reaches the bottom of its stack), and the rest of a callback that
-  returned something to a pool overriding `borrowObject` or `returnObject` (#2208). Its `returnObject` publishes what the returning
+  returned something to a pool overriding `borrowObject` or `returnObject` (#2208). These limits are accepted: each keeps a reported write in a factory callback that is in fact handed on, a false positive of the opt-in `fields=true` mode, but only for shapes no real pool has shown. Removing them means replacing the woven `returnObject` call with a hook that makes the call itself and pops its mark in a `finally`, a rework of the return marks to do once such a case is met. Its `returnObject` publishes what the returning
   thread did to the next borrower, through the pool's idle deque or its monitor (#1983). The queue
   and slot takes need `fields=true` or `collections=true`; the pool's two call sites are woven in
   every mode, the default mode included (#2057). A sub-interface of `ObjectPool` is not resolved, and an

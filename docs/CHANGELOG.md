@@ -10,6 +10,19 @@ Releases 1.13.2 and older are in [CHANGELOG-ARCHIVE.md](CHANGELOG-ARCHIVE.md).
 
 ### Added
 
+- **`MISSED_SIGNAL` reports a stop flag the run loop cleared before it saw it** (#2046, #2261).
+  Thrift's `TThreadPoolServer` clears `stopped_` in `preServe` and Angus Mail's `IdleManager.select`
+  sets `die = false`, so a `stop()` that ran first is undone and the loop runs on; the library
+  reported only the symptom (a leaked thread, a latch never released). With `fields=true`, a
+  `volatile boolean` set `true` on one thread and set `false` on another before any thread but the
+  setter read it `true`, with no happens-before between the two, is reported at `HIGH` when the
+  clearing thread read the flag back `false` twice, or, for a field named like a stop (`stopped`,
+  `die`, `shutdown`, ...), once in a method it was still inside when the round ended (Thrift's
+  `execute`, blocked in `accept`). A later set by any thread, or a read of `true` by the clearing
+  thread, cancels it. A restart ordered after the stop, a flusher clearing a flag it read set, a
+  `wakeup` flag cleared and tested once before blocking, and a `stop()` whose single check has
+  returned stay silent.
+
 - **Findings decided at the end of a run name the call behind them** (#1828). `LOCK_LEAKS`,
   `FUTURE_IGNORED`, `COMPLETABLE_FUTURE_EXCEPTIONS` and `THREAD_LOCAL_LEAKS` said that a lock was
   still held, a dropped future had failed or a value was left behind, and not where. The agent now
@@ -217,6 +230,11 @@ Releases 1.13.2 and older are in [CHANGELOG-ARCHIVE.md](CHANGELOG-ARCHIVE.md).
   agent saw, it asks the pool whether the object is back. When the pool cannot be read the use is not
   reported, and the run now says so once, with the pool's class, in `runner.telemetry.pool-unreadable` at
   INFO.
+- **A run names an atomic holder it could not read** (#2100). `ATOMIC_NON_ATOMIC_UPDATE`'s early-publication
+  check reads an object's `AtomicReference` fields to see whether it holds a state just published, and
+  an object whose module does not open its package to the library was skipped without a word, which
+  made the check silently inert there. The run now names the class declaring such a field once per test in
+  `runner.telemetry.atomic-holder-unreadable` at INFO, with the `opens` it needs.
 
 ### Changed
 
