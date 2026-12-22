@@ -543,6 +543,7 @@ public final class AgentCollectionHooks {
      */
     public static Set<Object> mapKeySet(Map<Object, Object> receiver) {
         ControlledSchedule.point();
+        walked(receiver);
         return viewOf(receiver.keySet(), receiver);
     }
 
@@ -555,6 +556,7 @@ public final class AgentCollectionHooks {
      */
     public static Collection<Object> mapValues(Map<Object, Object> receiver) {
         ControlledSchedule.point();
+        walked(receiver);
         return viewOf(receiver.values(), receiver);
     }
 
@@ -567,6 +569,7 @@ public final class AgentCollectionHooks {
      */
     public static Set<Map.Entry<Object, Object>> mapEntrySet(Map<Object, Object> receiver) {
         ControlledSchedule.point();
+        walked(receiver);
         return viewOf(receiver.entrySet(), receiver);
     }
 
@@ -742,6 +745,7 @@ public final class AgentCollectionHooks {
                                   java.util.function.BiConsumer<Object, Object> action) {
         ControlledSchedule.point();
         record(receiver, "forEach", false);
+        walked(receiver);
         if (action == null || !HappensBefore.publishesElements(receiver)) {
             receiver.forEach(action);
             return;
@@ -802,6 +806,7 @@ public final class AgentCollectionHooks {
             NonAtomicConcurrentMapUpdateDetector claims = claimsFor(receiver);
             int round = claims != null ? claims.claimRound() : 0;
             long before = invalidationsSoFar();
+            Object walks = walksUnderWay(receiver);
             Object present = receiver.putIfAbsent(key, value);
             stored = present == null;
             if (stored && claims != null) {
@@ -809,6 +814,7 @@ public final class AgentCollectionHooks {
             }
             if (stored) {
                 storedFuture(receiver, key, value);
+                addedDuring(walks, receiver, key);
             } else {
                 droppedFuture(present, value);
             }
@@ -1907,11 +1913,15 @@ public final class AgentCollectionHooks {
         try {
             NonAtomicConcurrentMapUpdateDetector claims = claimsFor(receiver);
             int round = claims != null ? claims.claimRound() : 0;
+            Object walks = walksUnderWay(receiver);
             Object previous = setProperty
                     ? ((java.util.Properties) receiver).setProperty((String) key, (String) value)
                     : receiver.put(key, value);
             stored = true;
             storedFuture(receiver, key, value);
+            if (previous == null) {
+                addedDuring(walks, receiver, key);
+            }
             if (previous == null && claims != null) {
                 claims.agentClaim(receiver, key, false, round);
             }
@@ -2235,6 +2245,31 @@ public final class AgentCollectionHooks {
         return detector != null ? detector.agentNow() : 0;
     }
 
+    /** Tells the check-then-act detector that the calling thread takes a view of the map (#2013). */
+    private static void walked(Map<?, ?> receiver) {
+        NonAtomicConcurrentMapUpdateDetector detector =
+                AsyncTestContext.currentNonAtomicConcurrentMapUpdateDetector();
+        if (detector != null) {
+            detector.agentWalked(receiver);
+        }
+    }
+
+    /** {@return the walks of the map other threads have under way, {@code null} for none (#2013)} */
+    private static @Nullable Object walksUnderWay(Map<?, ?> receiver) {
+        NonAtomicConcurrentMapUpdateDetector detector =
+                AsyncTestContext.currentNonAtomicConcurrentMapUpdateDetector();
+        return detector != null ? detector.agentStoring(receiver) : null;
+    }
+
+    /** Tells those walks that an entry for {@code key} went in after them (#2013). */
+    private static void addedDuring(@Nullable Object walks, Map<?, ?> receiver, @Nullable Object key) {
+        NonAtomicConcurrentMapUpdateDetector detector =
+                walks == null ? null : AsyncTestContext.currentNonAtomicConcurrentMapUpdateDetector();
+        if (walks != null && detector != null) {
+            detector.agentLate(walks, receiver, key);
+        }
+    }
+
     /** Tells the check-then-act detector that the map itself computes {@code key}'s value now (#1945). */
     private static void missSettled(Map<Object, Object> receiver, @Nullable Object key) {
         NonAtomicConcurrentMapUpdateDetector detector =
@@ -2286,7 +2321,7 @@ public final class AgentCollectionHooks {
             if (removed == null) {
                 detector.agentInvalidated(receiver, key, false, started);
             } else {
-                detector.agentMissSettled(receiver, key);
+                detector.agentRemoved(receiver, key);
             }
         }
         return received(receiver, removed);
@@ -2303,7 +2338,11 @@ public final class AgentCollectionHooks {
         record(receiver, "clear", true);
         NonAtomicConcurrentMapUpdateDetector detector =
                 AsyncTestContext.currentNonAtomicConcurrentMapUpdateDetector();
-        long started = detector != null ? detector.agentPosition() : 0;
+        long started = 0;
+        if (detector != null) {
+            detector.agentClearing(receiver);
+            started = detector.agentPosition();
+        }
         receiver.clear();
         if (detector != null) {
             detector.agentInvalidated(receiver, null, true, started);
@@ -2817,6 +2856,17 @@ public final class AgentCollectionHooks {
                     }
                     HappensBefore.release(stored);
                     return stored;
+                };
+            }
+            Object walks = walksUnderWay(receiver);
+            if (walks != null && mapping != null) {
+                Function<Object, Object> computing = publishing;
+                publishing = absent -> {
+                    Object added = computing.apply(absent);
+                    if (added != null) {
+                        addedDuring(walks, receiver, key);
+                    }
+                    return added;
                 };
             }
             Object current = receiver.computeIfAbsent(key, publishing);

@@ -554,6 +554,19 @@ would not call it. `computeIfAbsent`, which a removal of the key waits for, and 
 key again after the invalidation stay silent. A removal that did find an entry, the older value of a
 refresh under way, is not told from an eviction and is missed.
 
+An entry that a `clear` may throw away unseen is reported as well (#2013). A thread walks a map through
+`values()`, `entrySet()`, `keySet()` or `forEach`, another thread puts a new entry in, and the first
+thread clears the map. If the walk was there to close, flush or count each entry, the late one is gone
+without it. Quarkus ArC 4.0.1 destroys its shared contexts in this order, and a bean created meanwhile
+loses its `@PreDestroy`. A new entry is a `put` that found nothing, a `putIfAbsent` that stored or a
+`computeIfAbsent` that computed, called after the walk began and returned before the clear, and not
+removed since. The walk is over once its thread stores in the map, looks a key up or asks its size;
+removing entries is its own work. The hooks cannot see what the walk was for, so the finding is a
+`MEDIUM` prompt, one per map, naming the keys and both threads. The false positive to expect is a walk
+that only listed the map before an unrelated `clear`. An entry the walking thread itself puts in, from a
+callback in the loop, is not counted, nor is one added with `merge`, `compute` or `putAll`, and a copy
+taken by code the agent did not weave is not seen.
+
 A conditional removal that answers success more often than there were entries to remove is
 reported too (#2033). Apache Geode 2.0.4's `Region.remove(key, value)` answered `true` to every
 thread racing on one present entry, 6,370 times for 1,000 removals, and nothing reported it. The

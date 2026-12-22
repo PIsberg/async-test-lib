@@ -96,6 +96,7 @@ public final class SiteCapture {
             "se.deversity.asynctest.diagnostics.AccessSites",
             "se.deversity.asynctest.diagnostics.LostStopFlags",
             "se.deversity.asynctest.diagnostics.StaleWriteBack",
+            "se.deversity.asynctest.diagnostics.SnapshotThenClear",
     };
 
     private SiteCapture() {}

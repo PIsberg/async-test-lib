@@ -632,6 +632,7 @@ public final class NonAtomicConcurrentMapUpdateDetector {
      */
     public void agentMissed(Map<?, ?> map, @Nullable Object key) {
         staleWriteBacks.missed(map, key);
+        walks.leftOff(map);
     }
 
     /**
@@ -644,6 +645,7 @@ public final class NonAtomicConcurrentMapUpdateDetector {
      */
     public void agentMissSettled(Map<?, ?> map, @Nullable Object key) {
         staleWriteBacks.settled(map, key);
+        walks.leftOff(map);
     }
 
     /**
@@ -655,6 +657,7 @@ public final class NonAtomicConcurrentMapUpdateDetector {
      */
     public void agentSized(Map<?, ?> map) {
         staleWriteBacks.sized(map);
+        walks.leftOff(map);
     }
 
     /**
@@ -666,6 +669,68 @@ public final class NonAtomicConcurrentMapUpdateDetector {
      */
     public void agentMissesSettled(Map<?, ?> map) {
         staleWriteBacks.settled(map);
+        walks.leftOff(map);
+    }
+
+    /**
+     * Records that a woven {@code remove} took an entry out, which settles a miss of the key (#1945)
+     * and is no loss to a clear (#2013).
+     *
+     * @param map the map called, by identity
+     * @param key the key removed
+     * @since 1.17.0
+     */
+    public void agentRemoved(Map<?, ?> map, @Nullable Object key) {
+        staleWriteBacks.settled(map, key);
+        walks.removed(map, key);
+    }
+
+    /** What went with a clear that followed a walk of the map (#2013). */
+    private final SnapshotThenClear walks = new SnapshotThenClear(unnamedLabels);
+
+    /**
+     * Records that the calling thread is about to take a view of {@code map}, the start of a walk
+     * a {@code clear} may end (#2013).
+     *
+     * @param map the map walked, by identity
+     * @since 1.17.0
+     */
+    public void agentWalked(Map<?, ?> map) {
+        walks.walked(map);
+    }
+
+    /**
+     * {@return what a woven store hands {@link #agentLate} when it adds an entry, or {@code null} when
+     * no other thread walks {@code map}} Asked before the map is called.
+     *
+     * @param map the map about to be written, by identity
+     * @since 1.17.0
+     */
+    public @Nullable Object agentStoring(Map<?, ?> map) {
+        return walks.storing(map);
+    }
+
+    /**
+     * Records that a store added an entry while other threads walked the map (#2013).
+     *
+     * @param underWay what {@link #agentStoring} answered before the call
+     * @param map      the map written, by identity
+     * @param key      the key added
+     * @since 1.17.0
+     */
+    public void agentLate(Object underWay, Map<?, ?> map, @Nullable Object key) {
+        walks.late(underWay, map, key);
+    }
+
+    /**
+     * Records that the calling thread is about to clear {@code map}, and judges it against the
+     * thread's walk of it (#2013).
+     *
+     * @param map the map cleared, by identity
+     * @since 1.17.0
+     */
+    public void agentClearing(Map<?, ?> map) {
+        walks.clearing(map);
     }
 
     /**
@@ -1933,6 +1998,7 @@ public final class NonAtomicConcurrentMapUpdateDetector {
         addUncheckedLostMembers(r);
         addOverClaimedRemovals(r);
         staleWriteBacks.addTo(r);
+        walks.addTo(r);
         return DetectorFailurePolicy.checkedReport(this, r);
     }
 

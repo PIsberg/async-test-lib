@@ -88,7 +88,7 @@ final class StaleWriteBack {
      * program's to see.
      */
     @SuppressWarnings("ReferenceEquality") // the same key needs no asking
-    private static boolean same(@Nullable Object a, @Nullable Object b) {
+    static boolean same(@Nullable Object a, @Nullable Object b) {
         if (a == b) { // NOPMD CompareObjectsWithEquals - the same key needs no asking
             return true;
         }
@@ -213,7 +213,7 @@ final class StaleWriteBack {
      * {@code hashCode} itself; else its identity, so a sorted map or an {@code IdentityHashMap} never makes
      * the detector call a key's own {@code equals} or {@code hashCode}.
      */
-    private static @Nullable Object named(Map<?, ?> map, @Nullable Object key) {
+    static @Nullable Object named(Map<?, ?> map, @Nullable Object key) {
         if (key == null) {
             return null;
         }

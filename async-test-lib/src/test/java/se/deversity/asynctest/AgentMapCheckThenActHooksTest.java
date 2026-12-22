@@ -2073,4 +2073,128 @@ class AgentMapCheckThenActHooksTest {
             AsyncTestContext.uninstall();
         }
     }
+
+    /**
+     * A walker takes a view of {@code map} and clears it after {@code other} ran on a second thread and
+     * {@code before} on its own, the order an entry is thrown away unseen by (#2013).
+     */
+    private static NonAtomicConcurrentMapUpdateDetector.Report clearAfterAWalk(
+            Map<Object, Object> map, Consumer<Map<Object, Object>> walk, Runnable other, Runnable before)
+            throws InterruptedException {
+        AsyncTestContext context = newContext();
+        java.util.concurrent.atomic.AtomicInteger roles = new java.util.concurrent.atomic.AtomicInteger();
+        together(context, meet -> {
+            boolean walks = roles.getAndIncrement() == 0;
+            if (walks) {
+                walk.accept(map);
+            }
+            meet.run();
+            if (!walks) {
+                other.run();
+            }
+            meet.run();
+            if (walks) {
+                before.run();
+                AgentCollectionHooks.mapClear(map);
+            }
+        });
+        return reportOf(context);
+    }
+
+    private static boolean clearedAfterAWalk(NonAtomicConcurrentMapUpdateDetector.Report report) {
+        return report.violations.stream().anyMatch(v -> v.startsWith("Cleared after a walk"));
+    }
+
+    private static Map<Object, Object> open() {
+        Map<Object, Object> open = new ConcurrentHashMap<>();
+        open.put("first", "open");
+        return open;
+    }
+
+    private static final Consumer<Map<Object, Object>> VALUES = map -> AgentCollectionHooks.mapValues(map).forEach(v -> { });
+
+    @Test
+    @DisplayName("an entry put in between a walk and the walker's clear is reported, however either is made (#2013)")
+    void anEntryClearedUnseenIsReported() throws InterruptedException {
+        List<Consumer<Map<Object, Object>>> walks = List.of(VALUES,
+                map -> AgentCollectionHooks.mapEntrySet(map).forEach(e -> { }),
+                map -> AgentCollectionHooks.mapKeySet(map).forEach(k -> { }),
+                map -> AgentCollectionHooks.mapForEach(map, (k, v) -> { }));
+        List<Consumer<Map<Object, Object>>> puts = List.of(
+                map -> AgentCollectionHooks.mapPut(map, "late", "open"),
+                map -> AgentCollectionHooks.mapPutIfAbsent(map, "late", "open"),
+                map -> AgentCollectionHooks.mapComputeIfAbsent(map, "late", k -> "open"));
+        for (Consumer<Map<Object, Object>> walk : walks) {
+            for (Consumer<Map<Object, Object>> put : puts) {
+                Map<Object, Object> open = open();
+                NonAtomicConcurrentMapUpdateDetector.Report report =
+                        clearAfterAWalk(open, walk, () -> put.accept(open), () -> { });
+                String found = report.violations.stream().filter(v -> v.startsWith("Cleared after a walk"))
+                        .findFirst().orElse("");
+                assertTrue(found.contains("'late'") && !found.contains("'first'"),
+                        "walk " + walks.indexOf(walk) + ", put " + puts.indexOf(put) + ": " + report);
+                assertEquals(TrustTier.PROMPT, report.grades().get(report.violations.indexOf(found)).tier(),
+                        "the order was seen; what the walk is for was not");
+            }
+        }
+    }
+
+    @Test
+    @DisplayName("a clear that took nothing unseen is silent (#2013)")
+    void aClearThatLostNothingIsSilent() throws InterruptedException {
+        Map<Object, Object> replaced = open();
+        assertFalse(clearedAfterAWalk(clearAfterAWalk(replaced, VALUES,
+                () -> AgentCollectionHooks.mapPut(replaced, "first", "again"), () -> { })), "no new entry");
+        Map<Object, Object> refused = open();
+        assertFalse(clearedAfterAWalk(clearAfterAWalk(refused, VALUES, () -> {
+            AgentCollectionHooks.mapPutIfAbsent(refused, "first", "again");
+            AgentCollectionHooks.mapComputeIfAbsent(refused, "first", k -> "again");
+        }, () -> { })), "nor here");
+        Map<Object, Object> taken = open();
+        assertFalse(clearedAfterAWalk(clearAfterAWalk(taken, VALUES, () -> {
+            AgentCollectionHooks.mapPut(taken, "late", "open");
+            AgentCollectionHooks.mapRemove(taken, "late");
+        }, () -> { })), "taken out again by its owner");
+        Map<Object, Object> drained = open();
+        assertFalse(clearedAfterAWalk(clearAfterAWalk(drained, VALUES,
+                () -> AgentCollectionHooks.mapPut(drained, "late", "open"),
+                () -> drained.entrySet().removeIf(e -> true))), "taken out where no hook sees the key");
+        Map<Object, Object> early = open();
+        assertFalse(clearedAfterAWalk(clearAfterAWalk(early, map -> { },
+                () -> AgentCollectionHooks.mapPut(early, "late", "open"),
+                () -> VALUES.accept(early))), "the walk came after the entry");
+        Map<Object, Object> cache = open();
+        assertFalse(clearedAfterAWalk(clearAfterAWalk(cache, map -> { },
+                () -> AgentCollectionHooks.mapPut(cache, "late", "open"), () -> { })), "an invalidation walks nothing");
+    }
+
+    @Test
+    @DisplayName("a walker that used the map for something else before its clear is silent (#2013)")
+    void aWalkThatIsOverIsSilent() throws InterruptedException {
+        List<Consumer<Map<Object, Object>>> uses = List.of(
+                map -> AgentCollectionHooks.mapGet(map, "first"),
+                map -> AgentCollectionHooks.mapGet(map, "absent"),
+                AgentCollectionHooks::mapSize,
+                map -> AgentCollectionHooks.mapPut(map, "mine", "open"));
+        for (Consumer<Map<Object, Object>> use : uses) {
+            Map<Object, Object> map = open();
+            assertFalse(clearedAfterAWalk(clearAfterAWalk(map, VALUES,
+                    () -> AgentCollectionHooks.mapPut(map, "late", "open"), () -> use.accept(map))),
+                    "use " + uses.indexOf(use));
+        }
+        Map<Object, Object> removing = open();
+        assertTrue(clearedAfterAWalk(clearAfterAWalk(removing, VALUES,
+                () -> AgentCollectionHooks.mapPut(removing, "late", "open"),
+                () -> AgentCollectionHooks.mapRemove(removing, "first"))), "a removal is the walk's own work");
+    }
+
+    @Test
+    @DisplayName("an entry another thread's clear had taken already is no loss of the walker's (#2013)")
+    void anEntryAnotherClearTookIsSilent() throws InterruptedException {
+        Map<Object, Object> map = new HashMap<>(open()); // no question to a map that is not a ConcurrentHashMap
+        assertFalse(clearedAfterAWalk(clearAfterAWalk(map, VALUES, () -> {
+            AgentCollectionHooks.mapPut(map, "late", "open");
+            AgentCollectionHooks.mapClear(map);
+        }, () -> { })));
+    }
 }
