@@ -560,12 +560,14 @@ thread clears the map. If the walk was there to close, flush or count each entry
 without it. Quarkus ArC 4.0.1 destroys its shared contexts in this order, and a bean created meanwhile
 loses its `@PreDestroy`. A new entry is a `put` that found nothing, a `putIfAbsent` that stored or a
 `computeIfAbsent` that computed, called after the walk began and returned before the clear, and not
-removed since. The walk is over once its thread stores in the map, looks a key up or asks its size;
-removing entries is its own work. The hooks cannot see what the walk was for, so the finding is a
-`MEDIUM` prompt, one per map, naming the keys and both threads. The false positive to expect is a walk
-that only listed the map before an unrelated `clear`. An entry the walking thread itself puts in, from a
-callback in the loop, is not counted, nor is one added with `merge`, `compute` or `putAll`, and a copy
-taken by code the agent did not weave is not seen.
+removed since. A walk begins when the view is taken and again when woven code iterates it. It is over
+once its thread stores in the map with `put`, `putIfAbsent` or a compute form, reads a key with `get` or
+`containsKey`, or asks for `size()`; `remove`, `isEmpty` and `replace` do not end it. The hooks cannot
+see what the walk was for, so the finding is a `MEDIUM` prompt, one per map, naming the keys and both
+threads. The false positives to expect are a walk that only listed the map before an unrelated `clear`,
+and a copy made under a lock of a view taken before it. Missed are an entry the walking thread itself
+puts in, from a callback in the loop, which also ends the walk; one added with `merge`, `compute` or
+`putAll`; and a `WeakHashMap`.
 
 A conditional removal that answers success more often than there were entries to remove is
 reported too (#2033). Apache Geode 2.0.4's `Region.remove(key, value)` answered `true` to every

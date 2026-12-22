@@ -2150,11 +2150,15 @@ class AgentMapCheckThenActHooksTest {
             AgentCollectionHooks.mapPutIfAbsent(refused, "first", "again");
             AgentCollectionHooks.mapComputeIfAbsent(refused, "first", k -> "again");
         }, () -> { })), "nor here");
-        Map<Object, Object> taken = open();
-        assertFalse(clearedAfterAWalk(clearAfterAWalk(taken, VALUES, () -> {
-            AgentCollectionHooks.mapPut(taken, "late", "open");
-            AgentCollectionHooks.mapRemove(taken, "late");
-        }, () -> { })), "taken out again by its owner");
+        for (Consumer<Map<Object, Object>> takes : List.<Consumer<Map<Object, Object>>>of(
+                map -> AgentCollectionHooks.mapRemove(map, "late"),
+                map -> AgentCollectionHooks.mapRemove(map, "late", "open"))) {
+            Map<Object, Object> taken = Collections.synchronizedMap(open()); // asked nothing at the clear
+            assertFalse(clearedAfterAWalk(clearAfterAWalk(taken, VALUES, () -> {
+                AgentCollectionHooks.mapPut(taken, "late", "open");
+                takes.accept(taken);
+            }, () -> { })), "taken out again by its owner");
+        }
         Map<Object, Object> drained = open();
         assertFalse(clearedAfterAWalk(clearAfterAWalk(drained, VALUES,
                 () -> AgentCollectionHooks.mapPut(drained, "late", "open"),
@@ -2166,6 +2170,66 @@ class AgentMapCheckThenActHooksTest {
         Map<Object, Object> cache = open();
         assertFalse(clearedAfterAWalk(clearAfterAWalk(cache, map -> { },
                 () -> AgentCollectionHooks.mapPut(cache, "late", "open"), () -> { })), "an invalidation walks nothing");
+    }
+
+    @Test
+    @DisplayName("a view taken before the lock and walked under it with the clear is silent (#2013)")
+    void aWalkAndClearUnderTheLockIsSilent() throws InterruptedException {
+        Map<Object, Object> map = Collections.synchronizedMap(open());
+        AsyncTestContext context = newContext();
+        java.util.concurrent.atomic.AtomicInteger roles = new java.util.concurrent.atomic.AtomicInteger();
+        together(context, meet -> {
+            boolean walks = roles.getAndIncrement() == 0;
+            Iterable<Object> view = walks ? iterable(AgentCollectionHooks.mapValues(map)) : List.of();
+            meet.run();
+            if (!walks) {
+                AgentCollectionHooks.mapPut(map, "late", "open");
+            }
+            meet.run();
+            if (walks) {
+                synchronized (map) {
+                    AgentCollectionHooks.iterableIterator(view).forEachRemaining(v -> { });
+                    AgentCollectionHooks.mapClear(map);
+                }
+            }
+        });
+        assertFalse(clearedAfterAWalk(reportOf(context)), "the walk under the lock saw the late entry");
+    }
+
+    private static Iterable<Object> iterable(java.util.Collection<Object> view) {
+        return view;
+    }
+
+    /** A key whose hash collides with every other's, and whose {@code equals} fails once {@code armed}. */
+    private static final class Fragile {
+        static final java.util.concurrent.atomic.AtomicBoolean ARMED = new java.util.concurrent.atomic.AtomicBoolean();
+
+        @Override
+        public int hashCode() {
+            return 1;
+        }
+
+        @Override
+        public boolean equals(Object o) {
+            if (ARMED.get()) {
+                throw new IllegalStateException("a clear never asks");
+            }
+            return this == o;
+        }
+    }
+
+    @Test
+    @DisplayName("a clear asks no key anything that can reach the caller (#2013)")
+    void aThrowingEqualsDoesNotStopTheClear() throws InterruptedException {
+        Map<Object, Object> map = new ConcurrentHashMap<>();
+        Fragile late = new Fragile();
+        clearAfterAWalk(map, VALUES, () -> {
+            AgentCollectionHooks.mapPut(map, late, "open");
+            AgentCollectionHooks.mapPut(map, new Fragile(), "open");
+            map.remove(late); // where no hook sees it, so the clear is asked about a key it must compare
+        }, () -> Fragile.ARMED.set(true));
+        Fragile.ARMED.set(false);
+        assertTrue(map.isEmpty(), "the clear ran");
     }
 
     @Test

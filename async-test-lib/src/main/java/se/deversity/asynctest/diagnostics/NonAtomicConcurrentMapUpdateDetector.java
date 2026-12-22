@@ -689,14 +689,37 @@ public final class NonAtomicConcurrentMapUpdateDetector {
     private final SnapshotThenClear walks = new SnapshotThenClear(unnamedLabels);
 
     /**
-     * Records that the calling thread is about to take a view of {@code map}, the start of a walk
-     * a {@code clear} may end (#2013).
+     * Records that the calling thread took a view of {@code map} or walks it, the start of a walk a
+     * {@code clear} may end (#2013).
      *
-     * @param map the map walked, by identity
+     * @param map  the map walked, by identity
+     * @param view its {@code keySet}, {@code values} or {@code entrySet}, {@code null} for a {@code forEach}
      * @since 1.17.0
      */
-    public void agentWalked(Map<?, ?> map) {
-        walks.walked(map);
+    public void agentWalked(Map<?, ?> map, @Nullable Object view) {
+        walks.walked(map, view);
+    }
+
+    /**
+     * Records that the calling thread iterates {@code view}: when it is the view it took last, the
+     * walk of its map begins here (#2013).
+     *
+     * @param view any collection
+     * @since 1.17.0
+     */
+    public void agentIterated(Object view) {
+        walks.iterated(view);
+    }
+
+    /**
+     * Records that a conditional removal took an entry out, which is no loss to a clear (#2013).
+     *
+     * @param map the map called, by identity
+     * @param key the key removed
+     * @since 1.17.0
+     */
+    public void agentTaken(Map<?, ?> map, @Nullable Object key) {
+        walks.removed(map, key);
     }
 
     /**

@@ -1,7 +1,8 @@
 package se.deversity.asynctest.diagnostics;
 
+import java.lang.ref.ReferenceQueue;
 import java.time.Instant;
-import java.util.Arrays;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -25,8 +26,10 @@ import se.deversity.asynctest.report.Violation;
  * clears after that, it cleared for a reason of its own. A removal is the walk's own work and ends
  * nothing. An entry another thread takes out again before the clear was not lost.
  *
- * <p>No lock is asked about. The entry went in between the walk and the clear, so no lock both
- * threads take covered the two.
+ * <p>A walk begins when the view is taken, since a copy such as {@code new ArrayList<>(map.values())}
+ * reads it out of the hooks' sight, and begins again when woven code iterates the view: a view taken
+ * before a lock and walked under it is walked from there. No lock is asked about. The entry went in
+ * between the walk and the clear, so no lock both threads take covered the two.
  *
  * <p>A put reads the walks under way before it calls the map, so one that began before the walk
  * never counts, and says so only once it returned, so one the clear may have missed never does.
@@ -59,26 +62,25 @@ final class SnapshotThenClear {
         final Map<Late, String> late = new ConcurrentHashMap<>();
     }
 
-    /** The walks of one map under way, one per thread; the array is replaced, never changed. */
+    /** The walks of one map under way, one per thread; the list is replaced, never changed. */
     private static final class Walks {
-        volatile Walk[] walks = {};
+        volatile List<Walk> underWay = List.of();
 
         /** Starts the calling thread's walk, in place of an earlier one. */
         synchronized void begin() {
             Walk mine = new Walk();
-            Walk[] others = without(mine.threadId);
-            Walk[] all = Arrays.copyOf(others, others.length + 1);
-            all[others.length] = mine;
-            walks = all;
+            List<Walk> all = without(mine.threadId);
+            all.add(mine);
+            underWay = all;
         }
 
         /** {@return the calling thread's walk, which ends here, or {@code null}} */
         @Nullable Walk end() {
             long me = Thread.currentThread().threadId();
-            for (Walk walk : walks) {
+            for (Walk walk : underWay) {
                 if (walk.threadId == me) {
                     synchronized (this) {
-                        walks = without(me);
+                        underWay = without(me);
                     }
                     return walk;
                 }
@@ -86,15 +88,25 @@ final class SnapshotThenClear {
             return null;
         }
 
-        private Walk[] without(long threadId) {
-            return Arrays.stream(walks).filter(walk -> walk.threadId != threadId).toArray(Walk[]::new);
+        private List<Walk> without(long threadId) {
+            List<Walk> others = new ArrayList<>(underWay.size() + 1);
+            for (Walk walk : underWay) {
+                if (walk.threadId != threadId) {
+                    others.add(walk);
+                }
+            }
+            return others;
         }
     }
+
+    /** The view a thread took last, and the map it shows. */
+    private record View(Object view, Map<?, ?> map) { }
 
     /** The maps walked in one round. Bodies of different rounds never overlapped. */
     private static final class Round {
         final int number;
-        final Map<IdentityKey, Walks> maps = new ConcurrentHashMap<>();
+        /** By {@link IdentityKey.Weak}, so a map a body made and dropped is not kept by having been walked. */
+        final Map<Object, Walks> maps = new ConcurrentHashMap<>();
 
         Round(int number) {
             this.number = number;
@@ -118,23 +130,46 @@ final class SnapshotThenClear {
 
     private final UnnamedLabels labels;
     private volatile Round current = new Round(Integer.MIN_VALUE);
+    private final ReferenceQueue<Object> collected = new ReferenceQueue<>();
+    private final ThreadLocal<@Nullable View> lastView = new ThreadLocal<>();
     private final Map<IdentityKey, Site> sites = new ConcurrentHashMap<>();
 
     SnapshotThenClear(UnnamedLabels labels) {
         this.labels = labels;
     }
 
-    /** Notes that the calling thread is about to take a view of {@code map}. */
-    void walked(Map<?, ?> map) {
+    /**
+     * Notes that the calling thread took {@code view} of {@code map}, or walks the map itself when
+     * {@code view} is {@code null}. Not a {@code WeakHashMap}, whose late keys would be kept alive.
+     */
+    void walked(Map<?, ?> map, @Nullable Object view) {
+        if (map instanceof java.util.WeakHashMap) {
+            return;
+        }
+        if (view != null) {
+            lastView.set(new View(view, map));
+        }
         Round round = roundFor(SelfGuard.RoundThreads.roundNow());
-        Walks walks = round.maps.get(new IdentityKey(map));
+        Walks walks = round.maps.get(IdentityKey.lookup(map));
         if (walks == null) {
+            for (Object dead = collected.poll(); dead != null; dead = collected.poll()) {
+                round.maps.remove(dead);
+            }
             if (round.maps.size() >= MAX_MAPS) {
                 return;
             }
-            walks = round.maps.computeIfAbsent(new IdentityKey(map), ignored -> new Walks());
+            walks = round.maps.computeIfAbsent(new IdentityKey.Weak(map, collected), ignored -> new Walks());
         }
         walks.begin();
+    }
+
+    /** Notes that the calling thread iterates {@code view}: when it is the one it took last, the walk begins here. */
+    @SuppressWarnings("ReferenceEquality") // the view itself, not an equal collection
+    void iterated(Object view) {
+        View last = lastView.get();
+        if (last != null && last.view() == view) { // NOPMD CompareObjectsWithEquals - the view itself
+            walked(last.map(), null);
+        }
     }
 
     /** {@return the walks of {@code map} under way in this round, or {@code null}} */
@@ -143,7 +178,7 @@ final class SnapshotThenClear {
         if (round.maps.isEmpty() || round.number != SelfGuard.RoundThreads.roundNow()) {
             return null;
         }
-        return round.maps.get(new IdentityKey(map));
+        return round.maps.get(IdentityKey.lookup(map));
     }
 
     /**
@@ -156,8 +191,8 @@ final class SnapshotThenClear {
             return null;
         }
         walks.end();
-        Walk[] underWay = walks.walks;
-        return underWay.length == 0 ? null : underWay;
+        List<Walk> underWay = walks.underWay;
+        return underWay.isEmpty() ? null : underWay;
     }
 
     /** Notes that the store that was given {@code underWay} added an entry for {@code key}. */
@@ -166,8 +201,8 @@ final class SnapshotThenClear {
         if (named == null) {
             return;
         }
-        for (Walk walk : (Walk[]) underWay) {
-            if (walk.late.size() < MAX_LATE) {
+        for (Object each : (List<?>) underWay) {
+            if (each instanceof Walk walk && walk.late.size() < MAX_LATE) {
                 walk.late.put(new Late(named), Thread.currentThread().getName());
             }
         }
@@ -179,7 +214,7 @@ final class SnapshotThenClear {
         if (walks == null) {
             return;
         }
-        for (Walk walk : walks.walks) {
+        for (Walk walk : walks.underWay) {
             if (!walk.late.isEmpty()) {
                 Object named = StaleWriteBack.named(map, key);
                 if (named != null) {
@@ -204,7 +239,8 @@ final class SnapshotThenClear {
             return;
         }
         Walk mine = walks.end();
-        for (Walk other : walks.walks) {
+        lastView.remove();
+        for (Walk other : walks.underWay) {
             other.late.clear(); // this clear takes them, whatever the other thread does next
         }
         if (mine == null || mine.late.isEmpty()) {
@@ -212,10 +248,19 @@ final class SnapshotThenClear {
         }
         if (map.getClass() == ConcurrentHashMap.class) {
             // An iterator's remove names no key here, so the map is asked whether the entry is still there.
-            mine.late.keySet().removeIf(late -> !(late.key() instanceof IdentityKey) && !map.containsKey(late.key()));
+            mine.late.keySet().removeIf(late -> !holds(map, late.key()));
         }
         if (!mine.late.isEmpty()) {
             note(map, mine.late);
+        }
+    }
+
+    /** {@return whether {@code map} has {@code key}, {@code false} when asking fails: a clear asks no key anything} */
+    private static boolean holds(Map<?, ?> map, Object key) {
+        try {
+            return map.containsKey(key);
+        } catch (RuntimeException | StackOverflowError unanswered) { // NOPMD AvoidCatchingGenericException - a user's equals
+            return false;
         }
     }
 

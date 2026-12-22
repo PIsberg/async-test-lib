@@ -1551,12 +1551,12 @@ final class Corpus {
                             + "(#2013)",
                     IssueSeverity.MEDIUM),
 
-            new RecordingSubject("agent_sessionMap_drainedEntryByEntry", JDK,
+            new RecordingSubject("agent_sessionMap_walkedAndClearedUnderTheLock", JDK,
                     "java.util.concurrent.ConcurrentHashMap",
                     DetectorType.CONCURRENT_MAP_CHECK_THEN_ACT, Contract.THREAD_SAFE,
                     RecordingSubject.Expectation.MUST_STAY_SILENT,
-                    "the same sessions, and the closing worker removes each as it closes it and "
-                            + "never clears, so a late one stays in the map for the next drain (#2013)"),
+                    "the same sessions, walked and cleared under a lock that opening one takes too, so "
+                            + "every session the clear removes was closed first (#2013)"),
 
             new RecordingSubject("agent_executor_createdAndLeftRunning", JDK,
                     "java.util.concurrent.Executors",

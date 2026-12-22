@@ -1732,50 +1732,52 @@ class CorpusAgentPairLaneTest {
 
     private static final AtomicInteger CLEARED_SESSIONS_TICKETS = new AtomicInteger();
 
-    private static final ConcurrentMap<String, AtomicInteger> DRAINED_SESSIONS = new ConcurrentHashMap<>();
+    private static final ConcurrentMap<String, AtomicInteger> LOCKED_SESSIONS = new ConcurrentHashMap<>();
 
-    private static final AtomicInteger DRAINED_SESSIONS_TICKETS = new AtomicInteger();
+    private static final AtomicInteger LOCKED_SESSIONS_TICKETS = new AtomicInteger();
 
-    /**
-     * One worker a round closes the sessions there are, and the other five open one each before it is
-     * done. It then clears the map, or, when {@code drains} is set, has removed each as it closed it.
-     */
-    private static void closeWhileOthersOpen(ConcurrentMap<String, AtomicInteger> sessions, AtomicInteger tickets,
-                                             boolean drains) throws InterruptedException {
-        int ticket = tickets.getAndIncrement();
-        boolean closes = ticket % THREADS == 0;
-        everyWorkerIsHere();
-        if (closes) {
-            for (String id : sessions.keySet()) {
-                AtomicInteger session = drains ? sessions.remove(id) : sessions.get(id);
-                if (session != null) {
-                    session.set(0);
-                }
-            }
-            if (!drains) {
-                sessions.values().forEach(session -> session.set(0));
-            }
-        }
-        everyWorkerIsHere();
-        if (!closes) {
-            sessions.put("session-" + ticket, new AtomicInteger(1));
-        }
-        everyWorkerIsHere();
-        if (closes && !drains) {
-            sessions.clear();
+    private static void closeAll(ConcurrentMap<String, AtomicInteger> sessions) {
+        for (AtomicInteger session : sessions.values()) {
+            session.set(0);
         }
     }
 
     /** The clear takes sessions opened after the walk, as Quarkus ArC's destroy took beans (#2013). */
     @AsyncTest(threads = THREADS, invocations = INVOCATIONS, timeoutMs = 20_000, detectAll = true)
     void agent_sessionMap_walkedThenCleared() {
-        counted(() -> closeWhileOthersOpen(CLEARED_SESSIONS, CLEARED_SESSIONS_TICKETS, false));
+        counted(() -> {
+            int ticket = CLEARED_SESSIONS_TICKETS.getAndIncrement();
+            boolean closes = ticket % THREADS == 0;
+            everyWorkerIsHere();
+            if (closes) {
+                closeAll(CLEARED_SESSIONS);
+            }
+            everyWorkerIsHere();
+            if (!closes) {
+                CLEARED_SESSIONS.put("session-" + ticket, new AtomicInteger(1));
+            }
+            everyWorkerIsHere();
+            if (closes) {
+                CLEARED_SESSIONS.clear();
+            }
+        });
     }
 
-    /** Each session is removed as it is closed, so a late one is still there for the next drain (#2013). */
+    /** Walk and clear are one step to whoever opens a session, so none goes unclosed (#2013). */
     @AsyncTest(threads = THREADS, invocations = INVOCATIONS, timeoutMs = 20_000, detectAll = true)
-    void agent_sessionMap_drainedEntryByEntry() {
-        counted(() -> closeWhileOthersOpen(DRAINED_SESSIONS, DRAINED_SESSIONS_TICKETS, true));
+    void agent_sessionMap_walkedAndClearedUnderTheLock() {
+        counted(() -> {
+            int ticket = LOCKED_SESSIONS_TICKETS.getAndIncrement();
+            everyWorkerIsHere();
+            synchronized (LOCKED_SESSIONS) {
+                if (ticket % THREADS == 0) {
+                    closeAll(LOCKED_SESSIONS);
+                    LOCKED_SESSIONS.clear();
+                } else {
+                    LOCKED_SESSIONS.put("session-" + ticket, new AtomicInteger(1));
+                }
+            }
+        });
     }
 
     // --- An executor the body creates, and a future it discards -------------------------------

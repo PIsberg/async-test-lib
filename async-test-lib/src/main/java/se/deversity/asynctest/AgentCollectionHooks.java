@@ -465,6 +465,7 @@ public final class AgentCollectionHooks {
         // modification race, and without this read SharedCollectionDetector saw one writer (#1052).
         // record() skips the types that synchronize themselves, as it does for every other call.
         record(collection, "iterator", false);
+        MapWalkHooks.iterated(collection);
         if (!synchronizedWrapper(collection)) {
             return;
         }
@@ -475,8 +476,9 @@ public final class AgentCollectionHooks {
         }
     }
 
-    /** Tells the iteration detector that {@code view} came out of the synchronized map {@code owner}. */
+    /** Tells the iteration detector that {@code view} came out of the synchronized map {@code owner}, and any walk of it (#2013). */
     private static <V> V viewOf(V view, Map<Object, Object> owner) {
+        MapWalkHooks.walked(owner, view);
         if (view != null && synchronizedWrapper(owner)) {
             SynchronizedCollectionIterationDetector detector =
                     AsyncTestContext.currentSynchronizedCollectionIterationDetector();
@@ -543,7 +545,6 @@ public final class AgentCollectionHooks {
      */
     public static Set<Object> mapKeySet(Map<Object, Object> receiver) {
         ControlledSchedule.point();
-        walked(receiver);
         return viewOf(receiver.keySet(), receiver);
     }
 
@@ -556,7 +557,6 @@ public final class AgentCollectionHooks {
      */
     public static Collection<Object> mapValues(Map<Object, Object> receiver) {
         ControlledSchedule.point();
-        walked(receiver);
         return viewOf(receiver.values(), receiver);
     }
 
@@ -569,7 +569,6 @@ public final class AgentCollectionHooks {
      */
     public static Set<Map.Entry<Object, Object>> mapEntrySet(Map<Object, Object> receiver) {
         ControlledSchedule.point();
-        walked(receiver);
         return viewOf(receiver.entrySet(), receiver);
     }
 
@@ -745,7 +744,7 @@ public final class AgentCollectionHooks {
                                   java.util.function.BiConsumer<Object, Object> action) {
         ControlledSchedule.point();
         record(receiver, "forEach", false);
-        walked(receiver);
+        MapWalkHooks.walked(receiver, null);
         if (action == null || !HappensBefore.publishesElements(receiver)) {
             receiver.forEach(action);
             return;
@@ -806,7 +805,7 @@ public final class AgentCollectionHooks {
             NonAtomicConcurrentMapUpdateDetector claims = claimsFor(receiver);
             int round = claims != null ? claims.claimRound() : 0;
             long before = invalidationsSoFar();
-            Object walks = walksUnderWay(receiver);
+            Object walks = MapWalkHooks.underWay(receiver);
             Object present = receiver.putIfAbsent(key, value);
             stored = present == null;
             if (stored && claims != null) {
@@ -814,7 +813,7 @@ public final class AgentCollectionHooks {
             }
             if (stored) {
                 storedFuture(receiver, key, value);
-                addedDuring(walks, receiver, key);
+                MapWalkHooks.added(walks, receiver, key);
             } else {
                 droppedFuture(present, value);
             }
@@ -1913,14 +1912,14 @@ public final class AgentCollectionHooks {
         try {
             NonAtomicConcurrentMapUpdateDetector claims = claimsFor(receiver);
             int round = claims != null ? claims.claimRound() : 0;
-            Object walks = walksUnderWay(receiver);
+            Object walks = MapWalkHooks.underWay(receiver);
             Object previous = setProperty
                     ? ((java.util.Properties) receiver).setProperty((String) key, (String) value)
                     : receiver.put(key, value);
             stored = true;
             storedFuture(receiver, key, value);
             if (previous == null) {
-                addedDuring(walks, receiver, key);
+                MapWalkHooks.added(walks, receiver, key);
             }
             if (previous == null && claims != null) {
                 claims.agentClaim(receiver, key, false, round);
@@ -2243,31 +2242,6 @@ public final class AgentCollectionHooks {
         NonAtomicConcurrentMapUpdateDetector detector =
                 AsyncTestContext.currentNonAtomicConcurrentMapUpdateDetector();
         return detector != null ? detector.agentNow() : 0;
-    }
-
-    /** Tells the check-then-act detector that the calling thread takes a view of the map (#2013). */
-    private static void walked(Map<?, ?> receiver) {
-        NonAtomicConcurrentMapUpdateDetector detector =
-                AsyncTestContext.currentNonAtomicConcurrentMapUpdateDetector();
-        if (detector != null) {
-            detector.agentWalked(receiver);
-        }
-    }
-
-    /** {@return the walks of the map other threads have under way, {@code null} for none (#2013)} */
-    private static @Nullable Object walksUnderWay(Map<?, ?> receiver) {
-        NonAtomicConcurrentMapUpdateDetector detector =
-                AsyncTestContext.currentNonAtomicConcurrentMapUpdateDetector();
-        return detector != null ? detector.agentStoring(receiver) : null;
-    }
-
-    /** Tells those walks that an entry for {@code key} went in after them (#2013). */
-    private static void addedDuring(@Nullable Object walks, Map<?, ?> receiver, @Nullable Object key) {
-        NonAtomicConcurrentMapUpdateDetector detector =
-                walks == null ? null : AsyncTestContext.currentNonAtomicConcurrentMapUpdateDetector();
-        if (walks != null && detector != null) {
-            detector.agentLate(walks, receiver, key);
-        }
     }
 
     /** Tells the check-then-act detector that the map itself computes {@code key}'s value now (#1945). */
@@ -2695,6 +2669,9 @@ public final class AgentCollectionHooks {
                 removed = receiver.remove(key, value);
             }
         }
+        if (removed) {
+            MapWalkHooks.taken(receiver, key);
+        }
         if (removed && claims != null) {
             claims.agentClaim(receiver, key, true, round);
         }
@@ -2858,18 +2835,16 @@ public final class AgentCollectionHooks {
                     return stored;
                 };
             }
-            Object walks = walksUnderWay(receiver);
-            if (walks != null && mapping != null) {
-                Function<Object, Object> computing = publishing;
-                publishing = absent -> {
-                    Object added = computing.apply(absent);
-                    if (added != null) {
-                        addedDuring(walks, receiver, key);
-                    }
-                    return added;
-                };
+            Object walks = MapWalkHooks.underWay(receiver);
+            java.util.concurrent.atomic.AtomicBoolean computed =
+                    walks != null && publishing != null ? new java.util.concurrent.atomic.AtomicBoolean() : null;
+            if (computed != null) {
+                publishing = MapWalkHooks.noting(publishing, computed);
             }
             Object current = receiver.computeIfAbsent(key, publishing);
+            if (computed != null && computed.get()) {
+                MapWalkHooks.added(walks, receiver, key);
+            }
             storedFuture(receiver, key, current);
             valueSeen(receiver, key, current);
             return received(receiver, current);
