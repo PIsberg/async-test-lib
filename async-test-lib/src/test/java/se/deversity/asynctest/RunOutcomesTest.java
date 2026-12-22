@@ -321,6 +321,26 @@ class RunOutcomesTest {
                 () -> outcomes.assertLastState("b", Breaker.HALF_OPEN));
         assertTrue(stale.getMessage().contains("b is HALF_OPEN, but its observer was last told OPEN"),
                 stale.getMessage());
+        assertThrows(NullPointerException.class, () -> outcomes.assertLastState("other", null),
+                "a null actual state would match a subject whose observer was told nothing");
+    }
+
+    @Test
+    void subjectsThatPrintAlikeAreCountedApart() {
+        RunOutcomes outcomes = new RunOutcomes();
+        for (int i = 0; i < 3; i++) {
+            Object breaker = new Object() {
+                @Override
+                public String toString() {
+                    return "db";
+                }
+            };
+            outcomes.recordState(breaker, Breaker.OPEN);
+            outcomes.recordState(breaker, Breaker.OPEN);
+        }
+        AssertionError e = assertThrows(AssertionError.class,
+                () -> outcomes.assertStateOrder(Breaker.CLOSED, BREAKER));
+        assertTrue(e.getMessage().contains("3 of 3 subjects"), e.getMessage());
     }
 
     @Test

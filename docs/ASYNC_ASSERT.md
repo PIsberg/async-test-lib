@@ -473,7 +473,10 @@ For an observer of state changes (#2023), call `recordState` as its first statem
 `assertStateOrder` the state before the first change and what may follow each state, such as
 `Map.of(CLOSED, Set.of(OPEN), OPEN, Set.of(HALF_OPEN), HALF_OPEN, Set.of(OPEN, CLOSED))`. A library
 that tells the observer after its compare-and-set, on whichever thread won, can tell it `OPEN` twice.
-Read first whether the library promises an order at all.
+Read first whether the library promises an order at all. A subject made anew each round needs a key of
+its own, the instance or its name and the round, or its first change is judged as following the last
+round's last. `assertLastState` also fails for a subject whose observer was told nothing, so ask it
+only of one that changed state.
 For at most once (#1939), record each competing submission with what the caller was told and
 each run from wherever the work runs, the job's step or the listener, on any thread. Two callers
 both told "accepted" for one run pass, since an idempotent submit may answer that way; a check

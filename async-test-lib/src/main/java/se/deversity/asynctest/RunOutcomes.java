@@ -232,7 +232,10 @@ public final class RunOutcomes {
      * breaker's {@code onStateChange}, a connection listener, a leader election callback. Call it as
      * the observer's first statement, so the recorded order is the order of arrival.
      *
-     * @param subject what changed state, compared with {@code equals}: the breaker, or its name
+     * @param subject what changed state, compared with {@code equals}: the breaker, or its name. One
+     *                made anew each round needs a key of its own, the instance or its name and the
+     *                round: under one name, a round's first change is judged as following the last
+     *                round's last
      * @param state   the state the observer was told
      * @since 1.17.0
      */
@@ -264,7 +267,7 @@ public final class RunOutcomes {
             throw new AssertionError("no state was recorded, so nothing was checked:"
                     + " call recordState from the observer");
         }
-        Map<String, String> impossible = new TreeMap<>();
+        List<String> impossible = new ArrayList<>();
         states.forEach((subject, told) -> {
             Object before = initial;
             int arrivals = 0;
@@ -282,21 +285,22 @@ public final class RunOutcomes {
                 before = state;
             }
             if (wrong > 0) {
-                impossible.put(String.valueOf(subject), "told " + first + ", " + wrong + " of " + arrivals
-                        + " impossible");
+                impossible.add(subject + " (told " + first + ", " + wrong + " of " + arrivals + " impossible)");
             }
         });
         if (!impossible.isEmpty()) {
+            Collections.sort(impossible);
             throw new AssertionError(impossible.size() + " of " + states.size()
                     + " subjects were told state changes in an order they cannot take: "
-                    + listed(impossible.entrySet().stream().map(i -> i.getKey() + " (" + i.getValue() + ")").toList()));
+                    + listed(impossible));
         }
     }
 
     /**
      * Fails if the last state recorded for {@code subject} is not the one it is in (#2023): an
      * observer told the last two changes in the reverse order keeps the wrong one for good. Call
-     * it once the subject is quiet and its last notification has had time to arrive.
+     * it once the subject is quiet and its last notification has had time to arrive, and only for a
+     * subject that changed state: one that never did has told its observer nothing, which fails here.
      *
      * @param subject what changed state, as given to {@link #recordState}
      * @param actual  the state the subject itself reports now
@@ -304,11 +308,12 @@ public final class RunOutcomes {
      * @since 1.17.0
      */
     public void assertLastState(Object subject, Object actual) {
+        Objects.requireNonNull(actual, "actual");
         Object last = null;
         for (Object state : states.getOrDefault(subject, new ConcurrentLinkedQueue<>())) {
             last = state;
         }
-        if (!Objects.equals(last, actual)) {
+        if (!actual.equals(last)) {
             throw new AssertionError(subject + " is " + actual + ", but its observer was "
                     + (last == null ? "never told any state" : "last told " + last));
         }
