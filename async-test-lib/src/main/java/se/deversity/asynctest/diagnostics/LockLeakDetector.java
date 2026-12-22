@@ -658,7 +658,7 @@ public class LockLeakDetector implements RoundScoped {
          * Keyed by the finding's own string object: the agent names a lock by its class, so two
          * leaked locks of one class make equal lines about different places.
          */
-        final Map<String, List<SiteCapture.Site>> heldSince = new java.util.IdentityHashMap<>();
+        final java.util.IdentityHashMap<String, List<SiteCapture.Site>> heldSince = new java.util.IdentityHashMap<>();
         final List<String> excessiveHoldTimes = new ArrayList<>();
         /**
          * One line per lock object, named but not keyed by the name: two locks may

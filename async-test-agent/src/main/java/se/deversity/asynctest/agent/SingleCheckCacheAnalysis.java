@@ -172,7 +172,7 @@ final class SingleCheckCacheAnalysis {
             return Set.of();
         }
         Set<String> caches = new HashSet<>(readAndWritten);
-        caches.removeIf(field -> reads.get(field) != 1);
+        caches.removeIf(field -> !Integer.valueOf(1).equals(reads.get(field)));
         // One field per method: with two, the value returned says nothing about which was cached.
         if (caches.size() != 1 || readAndWritten.size() != 1) {
             return Set.of();
@@ -229,7 +229,7 @@ final class SingleCheckCacheAnalysis {
                 continue;
             }
             if (check != null || !(insn instanceof JumpInsnNode jump)
-                    || operands == 2 && (onTop || !isConstant(insn.getPrevious()))) {
+                    || (operands == 2 && (onTop || !isConstant(insn.getPrevious())))) {
                 return null;
             }
             check = jump;
@@ -243,14 +243,14 @@ final class SingleCheckCacheAnalysis {
         if (opcode >= Opcodes.IF_ICMPEQ && opcode <= Opcodes.IF_ACMPNE) {
             return 2;
         }
-        boolean one = opcode >= Opcodes.IFEQ && opcode <= Opcodes.IFLE
+        boolean one = (opcode >= Opcodes.IFEQ && opcode <= Opcodes.IFLE)
                 || opcode == Opcodes.IFNULL || opcode == Opcodes.IFNONNULL
                 || opcode == Opcodes.TABLESWITCH || opcode == Opcodes.LOOKUPSWITCH;
         return one ? 1 : 0;
     }
 
     private static boolean isConstant(@Nullable AbstractInsnNode insn) {
-        return insn != null && (insn.getOpcode() >= Opcodes.ICONST_M1 && insn.getOpcode() <= Opcodes.ICONST_5
+        return insn != null && ((insn.getOpcode() >= Opcodes.ICONST_M1 && insn.getOpcode() <= Opcodes.ICONST_5)
                 || insn.getOpcode() == Opcodes.BIPUSH || insn.getOpcode() == Opcodes.SIPUSH
                 || insn.getOpcode() == Opcodes.LDC);
     }
@@ -276,7 +276,7 @@ final class SingleCheckCacheAnalysis {
         }
         AbstractInsnNode next = insn.getNext();
         return call.desc.endsWith(")V")
-                || next != null && (next.getOpcode() == Opcodes.POP || next.getOpcode() == Opcodes.POP2);
+                || (next != null && (next.getOpcode() == Opcodes.POP || next.getOpcode() == Opcodes.POP2));
     }
 
     /** {@return the instructions reached from {@code start}}, without going on past {@code barrier} */
@@ -330,8 +330,8 @@ final class SingleCheckCacheAnalysis {
         Set<Integer> locals = Set.of();
         boolean kept = false;
         if (before instanceof VarInsnNode local && (local.getOpcode() == Opcodes.ILOAD
-                || local.getOpcode() == Opcodes.ISTORE && local.getPrevious() != null
-                        && local.getPrevious().getOpcode() == Opcodes.DUP)) {
+                || (local.getOpcode() == Opcodes.ISTORE && local.getPrevious() != null
+                        && local.getPrevious().getOpcode() == Opcodes.DUP))) {
             locals = Set.of(local.var);
         } else if (before != null && before.getOpcode() == Opcodes.DUP_X1) {
             kept = true; // return hash = compute();

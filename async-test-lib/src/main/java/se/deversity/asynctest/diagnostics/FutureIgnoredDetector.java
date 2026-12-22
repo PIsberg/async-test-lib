@@ -291,7 +291,7 @@ public class FutureIgnoredDetector extends AbstractInstanceDetector<FutureIgnore
          * Where the call that returned a finding's future is, when the agent said (#1828). Keyed by the finding's own
          * string object: two calls can fail with equal lines and be made in different places.
          */
-        final Map<String, List<SiteCapture.Site>> calledAt = new java.util.IdentityHashMap<>();
+        final java.util.IdentityHashMap<String, List<SiteCapture.Site>> calledAt = new java.util.IdentityHashMap<>();
         /** The findings as Violations, at the severity the text resolved to (#801). */
         public final List<Violation> structuredViolations = new ArrayList<>();
         /** Discarded futures past {@link #MAX_DISCARDED} that were counted and not judged. */
