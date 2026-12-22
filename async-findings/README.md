@@ -19,7 +19,8 @@ see [the table](../docs/analysis/corpus-eval.md#async-findings-pinned-one-test-e
 
 The heavier ones, which pin a JDK or bring a dependency set corpus-eval cannot take, get an isolated
 build under `regressions/<library>/` instead, run by `.github/workflows/findings-regressions.yml`
-nightly, on demand, and on pull requests that touch them. Each build inherits `versions/pom.xml`,
+nightly, on demand, and, for the builds it touches, on a pull request
+(`.github/scripts/findings_legs.py`; a leg's JDK is the `maven.compiler.release` its pom declares). Each build inherits `versions/pom.xml`,
 where its library is pinned on purpose to the version the report found the defect on; no directory
 Dependabot watches uses those properties, so nothing bumps them. Helpers shared with other builds
 (H2, HikariCP, SLF4J, JUnit) use the reactor's own properties and move with them. A fixed upstream release turns its
@@ -46,8 +47,8 @@ The regression builds are measured on CI, since several start a database, a brok
 hours for every run: dispatch `findings-regressions.yml` with `usefulness-runs` (for example
 `gh workflow run findings-regressions.yml --ref <branch> -f usefulness-runs=3`), and each leg runs
 `usefulness-regressions.sh BUILD RUNS` under four runners (no defaults-with-agent run: the builds do not
-carry the agent) and uploads its rows as `usefulness-<build>`; `usefulness-builds` (comma-separated) limits the measurement
-to the legs a run lost, and the rest only build the library. To merge such a rerun, delete the lost
+carry the agent) and uploads its rows as `usefulness-<build>`; `usefulness-builds` (comma-separated) runs only
+the named legs, for the ones a run lost. To merge such a rerun, delete the lost
 leg's `usefulness-<build>` directory from the first download before adding the rerun's: the page
 refuses two directories for one build rather than sum a lost leg's runs with its rerun. Rows a full
 disk cut short, tests whose class failed before they ran (`ERROR`) and skipped tests are listed
