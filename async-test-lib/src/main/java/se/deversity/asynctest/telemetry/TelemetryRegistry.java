@@ -11,6 +11,7 @@ import se.deversity.asynctest.AsyncTestContext;
 import se.deversity.asynctest.diagnostics.ABAProblemDetector;
 import se.deversity.asynctest.diagnostics.AtomicNonAtomicUpdateDetector;
 import se.deversity.asynctest.diagnostics.BlockingCleanerActionDetector;
+import se.deversity.asynctest.diagnostics.FlagLocks;
 import se.deversity.asynctest.diagnostics.HappensBefore;
 import se.deversity.asynctest.diagnostics.HeldLocks;
 import se.deversity.asynctest.diagnostics.MissedSignalDetector;
@@ -363,6 +364,21 @@ public final class TelemetryRegistry {
         }
         HappensBefore.releaseVolatile(staticOwner(owner, field), field, value);
         drainFieldWritten(owner, field, value);
+    }
+
+    /**
+     * Records that the calling thread is about to store {@code value} in a plain {@code boolean} field,
+     * which may be what lends an object to one thread at a time (#2270). Woven after the store's
+     * {@code recordAccess}, before the store itself.
+     *
+     * @param owner   the object the field belongs to
+     * @param value   what is stored
+     * @param field   combined {@code declaringClass.field} identifier
+     * @param checked whether the method read the field on every path to the store and took no lock since
+     * @since 1.17.0
+     */
+    public static void flagStore(@Nullable Object owner, boolean value, String field, boolean checked) {
+        FlagLocks.storing(owner, value, field, checked);
     }
 
     /**
@@ -8913,6 +8929,7 @@ public final class TelemetryRegistry {
             return;
         }
         WrappedStreams.clear(); // not while another run is in one of them
+        FlagLocks.clear();
         // Re-arm recordAccess before the drain exists: events published in this window
         // are buffered (the pre-start capture behavior), not dropped.
         STOPPED.set(false);

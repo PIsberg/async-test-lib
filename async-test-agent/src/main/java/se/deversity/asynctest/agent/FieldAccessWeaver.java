@@ -803,11 +803,14 @@ final class FieldAccessWeaver {
         private final Set<String> ownersWithVolatileReadInThisMethod =
                 new java.util.HashSet<>();
 
+        /** Plain {@code boolean} fields read on every path here with no lock taken since (#2270). */
+        private final Set<String> flagsLookedAt = new java.util.HashSet<>();
+
         /**
-         * The two publication facts above as they stood at each jump to a label not yet visited, by
+         * The three facts above as they stood at each jump to a label not yet visited, by
          * label, so that a label meets the paths that reach it rather than the instruction listed
          * before it (#1416). Writes meet by union: a volatile write after the join publishes a write
-         * any path made. Volatile reads meet by intersection: a plain read after the join is ordered
+         * any path made. Volatile reads, and flags looked at, meet by intersection: a plain read after the join is ordered
          * only when every path read the volatile.
          */
         private final Map<Label, FlowFacts> factsAtTarget = new java.util.HashMap<>();
@@ -1095,6 +1098,9 @@ final class FieldAccessWeaver {
                 MonitorFieldWeaver.enteringFieldMonitor(mv, monitorOwnerLocal, monitorFieldKey);
             }
             monitorFieldStep = opcode == Opcodes.DUP && monitorFieldStep == 2 ? 3 : 0;
+            if (opcode == Opcodes.MONITORENTER) {
+                flagsLookedAt.clear();
+            }
             if (opcode == Opcodes.MONITORENTER || opcode == Opcodes.MONITOREXIT) {
                 String hook = opcode == Opcodes.MONITORENTER ? "monitorEntered" : "monitorExited";
                 super.visitInsn(Opcodes.DUP);
@@ -1244,6 +1250,9 @@ final class FieldAccessWeaver {
             }
             monitorFieldStep = 0;
             noteConstant(null);
+            if (takesLock(name)) {
+                flagsLookedAt.clear();
+            }
             String boundField = noteAtomicBinding(name);
             String atomicOwner = weaveFieldInstructions
                     ? atomicIntegerOwner(opcode, owner, name, descriptor) : owner;
@@ -2015,8 +2024,8 @@ final class FieldAccessWeaver {
             pendingConstant = constant;
         }
 
-        /** The publication facts as a jump leaves them for its target. */
-        private record FlowFacts(List<String> plainWrites, Set<String> volatileReadOwners) {
+        /** The flow facts as a jump leaves them for its target. */
+        private record FlowFacts(List<String> plainWrites, Set<String> volatileReadOwners, Set<String> flagsLookedAt) {
         }
 
         /** Records the facts the current path carries to {@code target}, met with any already there. */
@@ -2025,7 +2034,7 @@ final class FieldAccessWeaver {
                 return;
             }
             FlowFacts here = new FlowFacts(new java.util.ArrayList<>(plainWritesInThisMethod),
-                    new java.util.HashSet<>(ownersWithVolatileReadInThisMethod));
+                    new java.util.HashSet<>(ownersWithVolatileReadInThisMethod), new java.util.HashSet<>(flagsLookedAt));
             factsAtTarget.merge(target, here, (a, b) -> {
                 for (String write : b.plainWrites()) {
                     if (!a.plainWrites().contains(write)) {
@@ -2033,6 +2042,7 @@ final class FieldAccessWeaver {
                     }
                 }
                 a.volatileReadOwners().retainAll(b.volatileReadOwners());
+                a.flagsLookedAt().retainAll(b.flagsLookedAt());
                 return a;
             });
         }
@@ -2049,9 +2059,11 @@ final class FieldAccessWeaver {
             if (!fallsThrough) {
                 plainWritesInThisMethod.clear();
                 ownersWithVolatileReadInThisMethod.clear();
+                flagsLookedAt.clear();
                 if (jumpedIn != null) {
                     plainWritesInThisMethod.addAll(jumpedIn.plainWrites());
                     ownersWithVolatileReadInThisMethod.addAll(jumpedIn.volatileReadOwners());
+                    flagsLookedAt.addAll(jumpedIn.flagsLookedAt());
                 }
             } else if (jumpedIn != null) {
                 for (String write : jumpedIn.plainWrites()) {
@@ -2060,6 +2072,7 @@ final class FieldAccessWeaver {
                     }
                 }
                 ownersWithVolatileReadInThisMethod.retainAll(jumpedIn.volatileReadOwners());
+                flagsLookedAt.retainAll(jumpedIn.flagsLookedAt());
             }
             fallsThrough = true;
         }
@@ -2142,6 +2155,8 @@ final class FieldAccessWeaver {
                 guardedLoad = !isVolatile && !isWrite && isReference(descriptor);
                 if (isVolatile && isWrite) {
                     emitVolatileStore(hookOwner, isStatic, descriptor, identifier);
+                } else if (isWrite && !isStatic && "Z".equals(descriptor)) {
+                    emitFlagStore(identifier);
                 } else if ((isVolatile || guardedLoad) && !isStatic) {
                     // A copy of the receiver waits under the load, for the call after it (#742).
                     super.visitInsn(Opcodes.DUP);
@@ -2157,6 +2172,9 @@ final class FieldAccessWeaver {
                 emitVolatileStore(owner, false, descriptor, identifier);
             }
             super.visitFieldInsn(opcode, owner, name, descriptor);
+            if (opcode == Opcodes.GETFIELD && "Z".equals(descriptor)) {
+                flagsLookedAt.add(identifier);
+            }
             // The constant belonged to this instruction if to any: what follows stores something
             // else (#1416).
             noteConstant(null);
@@ -2225,6 +2243,24 @@ final class FieldAccessWeaver {
             super.visitMethodInsn(Opcodes.INVOKESTATIC, REGISTRY, "volatileStore",
                     "(Ljava/lang/Object;" + volatileHookValue(descriptor) + "Ljava/lang/String;)V",
                     false);
+        }
+
+        /**
+         * Hands the value of a store to a plain {@code boolean} field to {@code TelemetryRegistry.flagStore}
+         * just before the store, with whether this method read the field on every path here and took no lock
+         * since: a pool's {@code if (!item.inUse) item.inUse = true} takes the item (#2270).
+         */
+        private void emitFlagStore(String identifier) {
+            super.visitInsn(Opcodes.DUP2);                         // obj, v -> obj, v, obj, v
+            super.visitLdcInsn(identifier);
+            super.visitInsn(flagsLookedAt.contains(identifier) ? Opcodes.ICONST_1 : Opcodes.ICONST_0);
+            super.visitMethodInsn(Opcodes.INVOKESTATIC, REGISTRY, "flagStore",
+                    "(Ljava/lang/Object;ZLjava/lang/String;Z)V", false);
+        }
+
+        /** {@return whether a call of {@code name} may take a lock, after which a flag has to be read again} */
+        private static boolean takesLock(String name) {
+            return name.startsWith("lock") || name.startsWith("tryLock") || name.startsWith("writeLock");
         }
 
         /**

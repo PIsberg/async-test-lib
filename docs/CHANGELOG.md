@@ -379,7 +379,14 @@ Releases 1.13.2 and older are in [CHANGELOG-ARCHIVE.md](CHANGELOG-ARCHIVE.md).
   Accesses that go around the lock are still reported, and so is one stream behind a wrapper per thread, once
   two threads were seen inside it at once.
 
-- **`List.sort`, `List.replaceAll` and `Map.replaceAll` count as writes** (#2269). With
+- **What a flag guards is no longer reported** (#2270). A hand-written pool that marks an item `inUse` under
+  its monitor, a busy flag with `wait` and `notifyAll`, and a `start()` that turns a second caller away lend
+  something to one thread at a time with no lock held meanwhile. With `fields=true` a counter in a pooled item
+  was reported, and its `StringBuilder` as a `VERDICT`. The flag now counts as a lock between the store that
+  takes it and the holder's store that gives it back, as long as nothing seen of it says otherwise: a flag
+  that is set without a look at it, cleared by another thread or stored under no common lock guards nothing.
+
+- **`List.sort`, `Collections.sort`, `List.replaceAll` and `Map.replaceAll` count as writes** (#2269). With
   `collections=true` a shared `ArrayList` sorted by several threads was not seen as written.
 
 - **`forEach` and `toArray` on a `Collections.synchronized*` collection are no unsafe iteration** (#2269).

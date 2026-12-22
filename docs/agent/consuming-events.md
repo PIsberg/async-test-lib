@@ -85,6 +85,16 @@ previous one, with nothing changed in between, is not sent again
     `synchronized` method of the stream, shares no lock with them and is reported. The stack does not say
     which wrapper it was: a wrapper per thread around one stream guards nothing, and is reported once two
     threads were inside the stream at the same time in that run.
+  - **A flag that lends an object to one thread counts as a lock** (#2270). A hand-written pool sets
+    `item.inUse = true` under its monitor after finding it `false`, and clears it when the item comes back;
+    a busy flag with `wait` and `notifyAll`, a `Condition`, or a `start()` that returns `false` while running
+    do the same. Between the two stores the thread that set the flag holds a lock of its own on it, whichever
+    of `true` and `false` means taken. The method that sets the flag has to read it first, with no lock taken
+    in between. For the rest of the run the flag counts no more on an object where a store took it while it
+    was taken or without looking, where another thread cleared it, or where its stores share no lock; nor
+    does a field that 32 stores took and nobody ever cleared, which marks something done.
+    A flag checked in one method and set in another, an `int` or a `Thread owner` field used as one, and a
+    volatile flag are not recognised: declare those with `AsyncTestContext.holdingLock`.
 - **`VisibilityMonitor` — not routed.** Its analysis is value-equality based, so an access
   stream with no values carries no signal for it; worse, it rejects `null` values. Should a
   future agent version capture values, a value-aware overload can be added without breaking
