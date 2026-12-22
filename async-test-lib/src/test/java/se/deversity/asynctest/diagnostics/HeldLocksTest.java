@@ -622,6 +622,40 @@ class HeldLocksTest {
         }
     }
 
+    @Test
+    @DisplayName("a woven block that takes the monitor again is a new hold too, though a call in it names the monitor (#2269)")
+    void aSecondWovenBlockIsANewHold() {
+        Object table = new Object();
+        long mark;
+        synchronized (table) {
+            try (var woven = HeldLocks.holding(table)) {
+                HeldLocks.callLocking(table);
+                assertTrue(HeldLocks.lockFingerprint(true) != 0L);
+                mark = HeldLocks.acquisitionMark();
+            }
+        }
+        assertEquals(0, heldSinceIn(table, mark), "free between the two blocks");
+        HeldLocks.callLocking(table);
+        synchronized (table) { // a call that takes it itself
+            assertTrue(HeldLocks.lockFingerprint(true) != 0L);
+            mark = HeldLocks.acquisitionMark();
+        }
+        assertEquals(0, heldSinceIn(table, mark), "free after the call");
+    }
+
+    /** What is held since {@code mark} in a woven block on {@code table}, which is free before it. */
+    private static int heldSinceIn(Object table, long mark) {
+        var woven = HeldLocks.holding(table);
+        synchronized (table) {
+            try {
+                HeldLocks.callLocking(table);
+                return heldSince(mark);
+            } finally {
+                woven.close();
+            }
+        }
+    }
+
     private static int heldSince(long mark) {
         long previous = HeldLocks.countOnlyHeldSince(mark, false);
         try {

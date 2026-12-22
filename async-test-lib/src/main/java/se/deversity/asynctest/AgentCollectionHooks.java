@@ -86,11 +86,16 @@ public final class AgentCollectionHooks {
      * recorded because the list's array is state the weaver will never see. A class that extends a
      * {@code java.util.concurrent} collection inherits state that collection guards itself, so it
      * is not recorded either: gRPC's {@code ThreadlessExecutor} extends
-     * {@code ConcurrentLinkedQueue} and was reported (#1685).
+     * {@code ConcurrentLinkedQueue} and was reported (#1685). The JDK's empty and one-element collections
+     * inherit fields and never change, and one instance serves the whole JVM (#2269).
      */
     private static final ClassValue<Boolean> INHERITS_UNWEAVABLE_STATE = new ClassValue<>() {
         @Override
         protected Boolean computeValue(Class<?> type) {
+            if (type.getName().startsWith("java.util.Collections$Empty")
+                    || type.getName().startsWith("java.util.Collections$Singleton")) {
+                return Boolean.FALSE;
+            }
             for (Class<?> current = type; current != null && current != Object.class;
                     current = current.getSuperclass()) {
                 if (current.getClassLoader() != null) {
@@ -3275,6 +3280,25 @@ public final class AgentCollectionHooks {
         ControlledSchedule.point();
         record(receiver, "sort", true);
         receiver.sort(comparator);
+    }
+
+    /**
+     * Weaves {@code Collections.sort(List)}, which only calls {@code List.sort} (#2269).
+     *
+     * @param list the list
+     */
+    public static void collectionsSort(List<Object> list) {
+        listSort(list, null);
+    }
+
+    /**
+     * Weaves {@code Collections.sort(List, Comparator)}, which only calls {@code List.sort} (#2269).
+     *
+     * @param list       the list
+     * @param comparator the order, or {@code null} for the natural one
+     */
+    public static void collectionsSort(List<Object> list, java.util.@Nullable Comparator<? super Object> comparator) {
+        listSort(list, comparator);
     }
 
     /**

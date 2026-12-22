@@ -613,6 +613,8 @@ final class CollectionAccessWeaver {
             Entry.call(Collection.class, "removeIf", "collectionRemoveIf", Predicate.class),
             // What these call runs under a synchronized wrapper's lock, like forEach (#2269).
             Entry.call(List.class, "sort", "listSort", Comparator.class),
+            Entry.staticCall(Collections.class, "sort", "collectionsSort", List.class),
+            Entry.staticCall(Collections.class, "sort", "collectionsSort", List.class, Comparator.class),
             Entry.call(List.class, "replaceAll", "listReplaceAll", java.util.function.UnaryOperator.class),
             Entry.call(Map.class, "replaceAll", "mapReplaceAll", BiFunction.class),
             Entry.call(Queue.class, "remove", "queueRemove")

@@ -82,6 +82,16 @@ class JdkLockedCallbackWeavingTest {
     }
 
     @AsyncTest(threads = 4, invocations = 40, detectAll = true, useVirtualThreads = false)
+    void collectionsSortOfASynchronizedList() {
+        CODE.sortSyncListStatically();
+    }
+
+    @AsyncTest(threads = 4, invocations = 40, detectAll = true, useVirtualThreads = false)
+    void rewritesOfTheJdksEmptyCollections() {
+        CODE.rewriteEmptyOnes();
+    }
+
+    @AsyncTest(threads = 4, invocations = 40, detectAll = true, useVirtualThreads = false)
     void sortOfASharedList() {
         CODE.sortSharedList();
     }
@@ -129,7 +139,7 @@ class JdkLockedCallbackWeavingTest {
             for (String raced : List.of(".inTwoMaps", ".inConcurrentWalk", ".racedPosition")) {
                 checks.add(() -> assertTrue(found.contains(raced), raced + " has no lock in common: " + found));
             }
-            for (String guarded : List.of(".evictions", ".inSyncMap", ".inHashtable", ".inSyncList", ".inVector", ".inSort",
+            for (String guarded : List.of(".evictions", ".inSyncMap", ".inHashtable", ".inSyncList", ".inVector", ".inSort", ".inStaticSort",
                     ".inReplaceAll", ".inMapReplaceAll", ".inNestedCall", ".bufferedPosition")) {
                 checks.add(() -> assertFalse(found.contains(guarded), guarded + " changes only under the JDK's lock: "
                         + found));
@@ -138,6 +148,7 @@ class JdkLockedCallbackWeavingTest {
             checks.add(() -> assertTrue(walks.equals("[]"), "forEach and toArray hold the mutex for the whole walk: " + walks));
             String shared = findings.violationsFrom("SharedCollectionDetector").toString();
             checks.add(() -> assertTrue(shared.contains("java.util.ArrayList"), "sort writes the list: " + shared));
+            checks.add(() -> assertFalse(shared.contains("java.util.Collections$"), "nothing to write in: " + shared));
             assertAll(checks);
         } finally {
             findings.close();

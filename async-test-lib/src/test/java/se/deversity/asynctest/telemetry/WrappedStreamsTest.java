@@ -441,6 +441,54 @@ class WrappedStreamsTest {
         assertEquals(List.of(true, true), stream.guarded, "one wrapper, and one thread at a time in it");
     }
 
+    @Test
+    @DisplayName("a thread still in an outer stream of the same class is not taken to be in the inner one")
+    void twoStreamsOfOneClass() throws InterruptedException {
+        Asking inner = new Asking();
+        inner.inside = () -> {
+            throw new IllegalStateException("disk full");
+        };
+        PrintStream file = new PrintStream(inner, true, StandardCharsets.UTF_8);
+        Asking outer = new Asking();
+        CountDownLatch failed = new CountDownLatch(1);
+        CountDownLatch checked = new CountDownLatch(1);
+        outer.inside = () -> {
+            assertThrows(IllegalStateException.class, () -> file.write(1));
+            failed.countDown();
+            awaitQuietly(checked);
+        };
+        Thread first = new Thread(() -> new PrintStream(outer, true, StandardCharsets.UTF_8).write(1));
+        first.start();
+        awaitQuietly(failed);
+        inner.inside = () -> { };
+        file.write(2);
+        checked.countDown();
+        first.join();
+        assertEquals(List.of(true, true), inner.guarded, "one PrintStream around it, and one thread at a time in it");
+    }
+
+    @Test
+    @DisplayName("a thread in both of two nested streams of one class is in the inner one")
+    void insideBothStreamsOfOneClass() throws InterruptedException {
+        Asking inner = new Asking();
+        CountDownLatch inside = new CountDownLatch(1);
+        CountDownLatch leave = new CountDownLatch(1);
+        inner.inside = () -> {
+            inside.countDown();
+            awaitQuietly(leave);
+        };
+        Asking outer = new Asking();
+        outer.inside = () -> new PrintStream(inner, true, StandardCharsets.UTF_8).write(1);
+        Thread first = new Thread(() -> new PrintStream(outer, true, StandardCharsets.UTF_8).write(1));
+        first.start();
+        awaitQuietly(inside);
+        inner.inside = () -> { };
+        new PrintStream(inner, true, StandardCharsets.UTF_8).write(2);
+        leave.countDown();
+        first.join();
+        assertEquals(List.of(true, false), inner.guarded, "two wrappers exclude nobody");
+    }
+
     private static void awaitQuietly(CountDownLatch latch) {
         try {
             assertTrue(latch.await(10, java.util.concurrent.TimeUnit.SECONDS), "the other thread did not come");

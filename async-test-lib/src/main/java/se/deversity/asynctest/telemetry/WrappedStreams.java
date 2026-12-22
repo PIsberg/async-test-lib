@@ -222,7 +222,7 @@ final class WrappedStreams {
         /** {@return whether the wrappers still let one thread in at a time, now that this one is in} */
         synchronized boolean admits(Stay entering) {
             Stay other = stay;
-            if (!shared && other != null && isIn(other.thread)) {
+            if (!shared && other != null && isIn(other)) {
                 shared = true;
             }
             if (shared) {
@@ -240,19 +240,30 @@ final class WrappedStreams {
             }
         }
 
-        /** {@return whether {@code other} is still in the stream, rather than out of it by an exception} */
-        private boolean isIn(Thread other) {
+        /**
+         * {@return whether {@code other} is still going on, rather than ended by an exception} The stack names
+         * classes only, so a thread that is in other streams of this class too has to be in one more.
+         */
+        private boolean isIn(Stay other) {
+            int expected = 1;
+            for (Stay around = other.outer; around != null; around = around.outer) {
+                if (isOfStream(around.lock.stream.getName())) {
+                    expected++;
+                }
+            }
+            int entered = 0;
             boolean inStream = false;
-            for (StackTraceElement frame : other.getStackTrace()) {
+            for (StackTraceElement frame : other.thread.getStackTrace()) {
                 if (isOfStream(frame.getClassName())) {
                     inStream = true;
                 } else if (!"java.base".equals(frame.getModuleName())) {
                     inStream = false;
                 } else if (inStream && LOCKING.contains(frame.getClassName())) {
-                    return true;
+                    entered++;
+                    inStream = false;
                 }
             }
-            return false;
+            return entered >= expected;
         }
 
         private boolean isOfStream(String className) {

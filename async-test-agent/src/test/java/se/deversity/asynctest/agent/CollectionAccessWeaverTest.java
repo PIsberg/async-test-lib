@@ -578,6 +578,14 @@ class CollectionAccessWeaverTest {
             receiver.sort(comparator);
         }
 
+        public static void collectionsSort(java.util.List<Object> list) {
+            list.sort(null);
+        }
+
+        public static void collectionsSort(java.util.List<Object> list, java.util.Comparator<? super Object> comparator) {
+            list.sort(comparator);
+        }
+
         public static void listReplaceAll(java.util.List<Object> receiver,
                                           java.util.function.UnaryOperator<Object> operator) {
             receiver.replaceAll(operator);

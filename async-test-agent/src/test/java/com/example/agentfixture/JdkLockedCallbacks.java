@@ -23,6 +23,7 @@ public final class JdkLockedCallbacks {
         private int inVector;
         private int inNestedCall;
         private int inSort;
+        private int inStaticSort;
         private int inReplaceAll;
         private int inMapReplaceAll;
         private int inTwoMaps;
@@ -73,6 +74,7 @@ public final class JdkLockedCallbacks {
     private final Hashtable<String, Counters> table = new Hashtable<>(Map.of("a", counters));
     private final List<Counters> syncList = Collections.synchronizedList(new ArrayList<>(List.of(counters)));
     private final List<Integer> sorted = Collections.synchronizedList(new ArrayList<>(List.of(3, 1, 2)));
+    private final List<Integer> one = Collections.singletonList(1);
     private final List<Integer> shared = new ArrayList<>(List.of(3, 1, 2));
     private final Vector<Counters> vector = new Vector<>(List.of(counters));
     private final java.util.concurrent.ConcurrentHashMap<String, Counters> concurrent =
@@ -120,6 +122,23 @@ public final class JdkLockedCallbacks {
             counters.inSort++;
             return left.compareTo(right);
         });
+    }
+
+    /** The same through the older entry point. */
+    public void sortSyncListStatically() {
+        Collections.sort(sorted, (left, right) -> {
+            counters.inStaticSort++;
+            return left.compareTo(right);
+        });
+    }
+
+    /** What the JDK gives everybody: these calls change nothing. */
+    public void rewriteEmptyOnes() {
+        Collections.<Integer>emptyList().sort(null);
+        Collections.sort(Collections.<Integer>emptyList());
+        Collections.<Integer>emptyList().replaceAll(value -> value);
+        Collections.<Integer, Integer>emptyMap().replaceAll((key, value) -> value);
+        one.sort(null);
     }
 
     /** Sorts a plain list with no lock. */

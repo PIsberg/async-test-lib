@@ -1043,6 +1043,10 @@ public final class HeldLocks {
         private void settleUnseen() {
             for (int i = unseenCount - 1; i >= 0; i--) {
                 boolean held = unseen[i].heldNow();
+                if (held && !unseenHeld[i] && hasHash(unseen[i].identity())) {
+                    unseenMisses[i] = 0; // held by a woven block, whose entry says since when
+                    continue;
+                }
                 if (held != unseenHeld[i]) {
                     unseenHeld[i] = held;
                     acquisitions++;
@@ -1052,6 +1056,28 @@ public final class HeldLocks {
                 unseenMisses[i] = held ? 0 : unseenMisses[i] + 1;
                 if (unseenMisses[i] > MOST_MISSES) {
                     removeUnseenAt(i);
+                }
+            }
+        }
+
+        private boolean hasHash(int hash) {
+            for (int i = 0; i < depth; i++) {
+                if (hashes[i] == hash) {
+                    return true;
+                }
+            }
+            return false;
+        }
+
+        /**
+         * Ends an unseen hold of the lock with {@code hash} that is over when woven code takes that lock, so
+         * the hold that starts now does not pass for the earlier one going on. At the start of a
+         * {@code synchronized} method nothing tells the two apart, and it counts as over.
+         */
+        private void endUnseenBefore(int hash, boolean isMethodMonitor) {
+            for (int i = 0; i < unseenCount; i++) {
+                if (unseenHeld[i] && unseen[i].identity() == hash && (isMethodMonitor || !unseen[i].heldNow())) {
+                    unseenHeld[i] = false;
                 }
             }
         }
@@ -1251,6 +1277,7 @@ public final class HeldLocks {
             }
             locks[depth] = lock;
             hashes[depth] = System.identityHashCode(lock);
+            endUnseenBefore(hashes[depth], isMethodMonitor);
             shared[depth] = isShared;
             ofMethod[depth] = isMethodMonitor;
             acquisitions++;
