@@ -10,6 +10,10 @@ Releases 1.13.2 and older are in [CHANGELOG-ARCHIVE.md](CHANGELOG-ARCHIVE.md).
 
 ### Added
 
+- **The DataSketches miss is also pinned on its current release** (#1711). The corpus runs 7.0.1, the
+  newest its Java 21 leg can load; a JDK 25 regression build now holds the same two facts on 9.1.0:
+  `compact()` throws while writers update, and no detector reports it. Tests only.
+
 - **`RunOutcomes` checks that nothing calls back after a cancel** (#1971). SNMP4J calls its listener
   again after `Snmp.cancel()` returned, because a retry stays armed, and OpenFeign's async client
   sends one more request after its future was cancelled; neither had a ready-made check.
@@ -21,10 +25,10 @@ Releases 1.13.2 and older are in [CHANGELOG-ARCHIVE.md](CHANGELOG-ARCHIVE.md).
 - **`ABA_PROBLEM` reports a stale swap taken from two references away** (#1326). A pop of two nodes
   installs `head.next.next`; when the head came back over the same `next` but that node was pushed
   back over another, the swap put a popped node back and nothing was reported, because only the
-  head's own fields were compared. The woven read now also remembers up to 12 objects two
-  references behind the value, and a compare-and-set that installs one its path no longer leads to
-  is reported. A push is no longer judged on the links of the node it is pushed over, which
-  reported a correct push after the head came back over a different `next`.
+  head's own fields were compared. The woven read now also remembers up to 12 nodes two links
+  behind the value, and a compare-and-set that installs one its path no longer leads to is
+  reported. A push is no longer judged on where the links of the node it is pushed over lead,
+  which reported a correct push after the head came back over a different `next`.
 
 - **`MISSED_SIGNAL` reports a stop flag the run loop cleared before it saw it** (#2046, #2261).
   Thrift's `TThreadPoolServer` clears `stopped_` in `preServe` and Angus Mail's `IdleManager.select`

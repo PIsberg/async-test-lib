@@ -29,11 +29,11 @@ fails a pinned test that has none, and derives the table below and the row table
 | SPEC | 19 | 19 |
 | INVARIANT | 63 | 62 |
 | EXCEPTION | 4 | 4 |
-| MISS | 1 | 1 |
-| all | 98 | 94 |
+| MISS | 2 | 1 |
+| all | 99 | 94 |
 
-Four findings have two tests each, so 98 tests pin 94 findings: #1894 (both `INVARIANT`), #1915 (one
-`INVARIANT`, one `SPEC`), and #1885 and #1886, each pinned both as an agent pair in `Corpus` and as a
+Five findings have two tests each, so 99 tests pin 94 findings: #1884 (both `MISS`, on DataSketches
+7.0.1 and 9.1.0), #1894 (both `INVARIANT`), #1915 (one `INVARIANT`, one `SPEC`), and #1885 and #1886, each pinned both as an agent pair in `Corpus` and as a
 defect test (`AgentPairLibraryDefectTest`) the usefulness comparison runs (#2083). The per-kind
 findings add up to 95 because #1915 counts under both `INVARIANT` and `SPEC`. Read as a whole:
 
@@ -55,7 +55,7 @@ findings add up to 95 because #1915 counts under both `INVARIANT` and `SPEC`. Re
   the product too: the run puts the threads in the window, and the check is a line of the test. It
   is not a detector finding, and the README says so.
 - **One is a recorded miss:** DataSketches' `compact()` throws while writers update and no detector
-  reports it (`LibraryDefectKnownMissTest`).
+  reports it (`LibraryDefectKnownMissTest` on 7.0.1, `CompactWhileWritingTest` on 9.1.0).
 
 Not pinned: #1910 and #1912 (Moquette 0.18, which is not on Maven Central) and #1935 (Cojen Tupl
 online snapshots during compaction, no test yet). All three are open.
@@ -100,6 +100,7 @@ the next candidate.
 | #1882 | corpus-eval | `QuartzLibraryDefectTest` | EXCEPTION | deleteJob throws |
 | #1883 | corpus-eval | `DropwizardMetricsLibraryDefectTest` | EXCEPTION | counter racing remove throws a false type error |
 | #1884 | corpus-eval | `LibraryDefectKnownMissTest` | MISS | compact() throws and no detector reports it |
+| #1884 | regressions/datasketches | `CompactWhileWritingTest` | MISS | compact() throws and no detector reports it |
 | #1885 | corpus-eval | `AgentPairLibraryDefectTest` | DETECTOR | AtomicityValidator |
 | #1885 | corpus-eval | `Corpus` | DETECTOR | ATOMICITY_VIOLATIONS |
 | #1886 | corpus-eval | `AgentPairLibraryDefectTest` | DETECTOR | SharedCharsetCoderDetector |
