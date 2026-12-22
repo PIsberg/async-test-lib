@@ -201,7 +201,7 @@ public class FinalFieldMutationDetector implements RoundScoped {
      */
     public static class FinalFieldMutationReport {
         private final List<String> mutationIssues;
-        /** The findings as Violations, at the severity the text resolved to (#801). */
+        /** The findings as Violations, at the severity this detector states. */
         public final List<Violation> structuredViolations = new ArrayList<>();
 
         /** Adds a Violation per finding (#801); called once by the detector before it returns the report. */
@@ -209,9 +209,8 @@ public class FinalFieldMutationDetector implements RoundScoped {
             if (!hasIssues()) {
                 return;
             }
-            // The severity the failOn gate read from this text before #801: a marker in it,
-            // else the value DetectorDefaultSeverity declared for the detector.
-            IssueSeverity severity = IssueSeverity.markedIn(toString()).orElse(IssueSeverity.HIGH);
+            // Stated here, never read back from the text, which holds names and messages of the test (#2259).
+            IssueSeverity severity = severity();
                 for (String finding : mutationIssues) {
                     structuredViolations.add(new Violation("FinalFieldMutation", severity,
                             finding, List.of(), Map.of(), Instant.now()));
@@ -250,6 +249,12 @@ public class FinalFieldMutationDetector implements RoundScoped {
          */
         public List<String> getConcurrentWriteIssues() { return Collections.unmodifiableList(concurrentWriteIssues); }
 
+        /** {@return how bad the worst finding here is}, for its Violations and the report's label alike */
+        private IssueSeverity severity() {
+            return racingReaderIssues.isEmpty() && concurrentWriteIssues.isEmpty()
+                    ? IssueSeverity.HIGH : IssueSeverity.CRITICAL;
+        }
+
         @Override
         public String toString() {
             if (!hasIssues()) {
@@ -258,10 +263,10 @@ public class FinalFieldMutationDetector implements RoundScoped {
 
             StringBuilder sb = new StringBuilder();
             if (!racingReaderIssues.isEmpty() || !concurrentWriteIssues.isEmpty()) {
-                sb.append(IssueSeverity.CRITICAL.format())
+                sb.append(severity().format())
                   .append(": final field mutated while other threads depend on it\n");
             } else {
-                sb.append(IssueSeverity.HIGH.format())
+                sb.append(severity().format())
                   .append(": reflective final-field mutation (deprecated by JEP 500, breaks JMM guarantees)\n");
             }
 

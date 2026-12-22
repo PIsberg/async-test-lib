@@ -139,6 +139,17 @@ class BlockingCleanerActionDetectorTest {
         assertTrue(entered.await(10, TimeUnit.SECONDS));
     }
 
+    /** {@return whether any thread is blocked entering {@code monitor}} */
+    private static boolean aThreadIsBlockedOn(Object monitor) {
+        for (ThreadInfo info : ManagementFactory.getThreadMXBean().dumpAllThreads(false, false)) {
+            if (info.getThreadState() == Thread.State.BLOCKED && info.getLockInfo() != null
+                    && info.getLockInfo().getIdentityHashCode() == System.identityHashCode(monitor)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
     /** A thread also blocks on monitors of the JDK's, while a class loads, so this names the one. */
     private static boolean isBlockedOn(Object monitor, Thread thread) {
         ThreadInfo info = thread == null ? null : ManagementFactory.getThreadMXBean().getThreadInfo(thread.threadId());
@@ -186,5 +197,182 @@ class BlockingCleanerActionDetectorTest {
 
         assertFalse(detector.analyze().hasIssues());
         assertFalse(detector.analyze().toString().isBlank());
+    }
+
+    /** A holder of the monitor; its {@code synchronized} method is what the Cleaner's action calls. */
+    private static final class Table {
+        synchronized void free() {
+            // nothing: entering is the whole wait
+        }
+    }
+
+    @Test
+    void aWaitToEnterASynchronizedMethodIsSeenFromTheHolder() throws InterruptedException {
+        Table table = new Table();
+        AtomicReference<Thread> cleaner = new AtomicReference<>();
+        CountDownLatch freed = new CountDownLatch(1);
+        synchronized (table) {
+            register(Cleaner.create(), detector.watch(() -> {
+                cleaner.set(Thread.currentThread());
+                table.free();
+                freed.countDown();
+            }));
+            for (int i = 0; i < 1_000 && !isBlockedOn(table, cleaner.get()); i++) {
+                System.gc();
+                TimeUnit.MILLISECONDS.sleep(10);
+            }
+            assertTrue(isBlockedOn(table, cleaner.get()), "premise: the action waits to enter the method");
+            BlockingCleanerActionDetector.wovenMonitorReleasing(new Object()); // another monitor: not this wait
+            assertTrue(findings().isEmpty(), findings()::toString);
+            BlockingCleanerActionDetector.wovenMonitorReleasing(table);
+            BlockingCleanerActionDetector.wovenMonitorReleasing(table); // a second holder of the same wait
+        }
+        assertTrue(freed.await(10, TimeUnit.SECONDS));
+
+        assertEquals(1, findings().size(), findings()::toString);
+        Violation v = findings().get(0);
+        assertEquals(1L, v.attributes().get("calls"), "one wait, however many holders release it");
+        assertEquals("synchronized method BlockingCleanerActionDetectorTest$Table.free (held by another thread)",
+                v.attributes().get("operation"));
+        assertTrue(String.valueOf(v.attributes().get("location")).contains("BlockingCleanerActionDetectorTest"),
+                v::toString);
+    }
+
+    @Test
+    void aReleaseOfNoMonitorOrWithNoActionRunningLooksAtNothing() {
+        BlockingCleanerActionDetector.wovenMonitorReleasing(new Object());
+        BlockingCleanerActionDetector.wovenMonitorReleasing(null);
+        assertTrue(findings().isEmpty(), findings()::toString);
+    }
+
+    /** An action whose own {@code run()} is the {@code synchronized} method, the usual Cleaner state. */
+    private static final class SynchronizedState implements Runnable {
+        final CountDownLatch ran = new CountDownLatch(1);
+
+        @Override
+        public synchronized void run() {
+            ran.countDown();
+        }
+    }
+
+    @Test
+    void aWaitInTheActionsOwnSynchronizedRunIsNeverPlacedInTheLibrary() throws InterruptedException {
+        SynchronizedState state = new SynchronizedState();
+        synchronized (state) {
+            register(Cleaner.create(), detector.watch(state)); // the state is the action, as is usual
+            boolean blocked = false;
+            for (int i = 0; i < 1_000 && !blocked; i++) {
+                System.gc();
+                TimeUnit.MILLISECONDS.sleep(10);
+                blocked = aThreadIsBlockedOn(state);
+            }
+            assertTrue(blocked, "premise: the action waits to enter run()");
+            BlockingCleanerActionDetector.wovenMonitorReleasing(state);
+        }
+        assertTrue(state.ran.await(10, TimeUnit.SECONDS));
+
+        assertEquals(1, findings().size(), findings()::toString);
+        String location = String.valueOf(findings().get(0).attributes().get("location"));
+        assertFalse(location.contains("BlockingCleanerActionDetector."), location);
+        assertFalse(location.contains("CleanerImpl"), location);
+        assertTrue(location.contains("SynchronizedState.run"), "no user frame calls it, so the method itself: " + location);
+    }
+
+    @Test
+    void aJdkSynchronizedMethodIsNamedAsTheOneWaitedFor() throws InterruptedException {
+        java.util.Vector<Object> pages = new java.util.Vector<>();
+        AtomicReference<Thread> cleaner = new AtomicReference<>();
+        synchronized (pages) {
+            register(Cleaner.create(), detector.watch(() -> {
+                cleaner.set(Thread.currentThread());
+                pages.add("freed");
+            }));
+            for (int i = 0; i < 1_000 && !isBlockedOn(pages, cleaner.get()); i++) {
+                System.gc();
+                TimeUnit.MILLISECONDS.sleep(10);
+            }
+            assertTrue(isBlockedOn(pages, cleaner.get()), "premise: the action waits to enter Vector.add");
+            BlockingCleanerActionDetector.wovenMonitorReleasing(pages);
+        }
+        for (int i = 0; i < 1_000 && pages.isEmpty(); i++) {
+            TimeUnit.MILLISECONDS.sleep(10);
+        }
+
+        assertEquals(1, findings().size(), findings()::toString);
+        assertEquals("synchronized method Vector.add (held by another thread)",
+                findings().get(0).attributes().get("operation"));
+        assertTrue(String.valueOf(findings().get(0).attributes().get("location"))
+                .contains("BlockingCleanerActionDetectorTest"), findings()::toString);
+    }
+
+    @Test
+    void aWovenBlocksEntryThatWaitsAfterItsProbeIsNotASynchronizedMethod() throws InterruptedException {
+        Object monitor = new Object();
+        AtomicReference<Thread> cleaner = new AtomicReference<>();
+        CountDownLatch probed = new CountDownLatch(1);
+        CountDownLatch proceed = new CountDownLatch(1);
+        CountDownLatch done = new CountDownLatch(1);
+        register(Cleaner.create(), detector.watch(() -> {
+            cleaner.set(Thread.currentThread());
+            BlockingCleanerActionDetector.wovenMonitorEnter(monitor); // free: the probe does not wait
+            probed.countDown();
+            try {
+                proceed.await();
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+            }
+            synchronized (monitor) { // the block's own entry, after the probe
+                done.countDown();
+            }
+        }));
+        for (int i = 0; i < 1_000 && probed.getCount() > 0; i++) {
+            System.gc();
+            probed.await(10, TimeUnit.MILLISECONDS);
+        }
+        assertEquals(0, probed.getCount(), "premise: the action probed the monitor");
+        synchronized (monitor) {
+            proceed.countDown();
+            for (int i = 0; i < 1_000 && !isBlockedOn(monitor, cleaner.get()); i++) {
+                TimeUnit.MILLISECONDS.sleep(10);
+            }
+            assertTrue(isBlockedOn(monitor, cleaner.get()), "premise: the block's entry waits");
+            BlockingCleanerActionDetector.wovenMonitorReleasing(monitor);
+        }
+        assertTrue(done.await(10, TimeUnit.SECONDS));
+        assertTrue(findings().isEmpty(), "a block's wait is the block's to judge: " + findings());
+    }
+
+    @Test
+    void aWaitTakingItsMonitorBackIsNotASynchronizedMethod() throws InterruptedException {
+        Object lock = new Object();
+        AtomicReference<Thread> cleaner = new AtomicReference<>();
+        CountDownLatch waiting = new CountDownLatch(1);
+        CountDownLatch done = new CountDownLatch(1);
+        register(Cleaner.create(), detector.watch(() -> {
+            cleaner.set(Thread.currentThread());
+            synchronized (lock) {
+                waiting.countDown();
+                try {
+                    lock.wait(50);
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                }
+            }
+            done.countDown();
+        }));
+        for (int i = 0; i < 1_000 && waiting.getCount() > 0; i++) {
+            System.gc();
+            waiting.await(10, TimeUnit.MILLISECONDS);
+        }
+        assertEquals(0, waiting.getCount(), "premise: the action is in its wait");
+        synchronized (lock) {
+            for (int i = 0; i < 1_000 && !isBlockedOn(lock, cleaner.get()); i++) {
+                TimeUnit.MILLISECONDS.sleep(10);
+            }
+            assertTrue(isBlockedOn(lock, cleaner.get()), "premise: the timed-out wait takes its monitor back");
+            BlockingCleanerActionDetector.wovenMonitorReleasing(lock);
+        }
+        assertTrue(done.await(10, TimeUnit.SECONDS));
+        assertTrue(findings().isEmpty(), "the wait is the woven Object.wait's to report: " + findings());
     }
 }

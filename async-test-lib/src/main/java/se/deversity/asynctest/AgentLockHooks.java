@@ -302,24 +302,22 @@ public final class AgentLockHooks {
                 || (!view.shared() && owner.getReadLockCount() > owner.getReadHoldCount());
     }
 
-    private static void noteAcquired(Lock lock) {
-        noteAcquired(lock, true);
-    }
-
     /**
      * @param blocking whether the acquisition could have waited: false for a successful
      *                 {@code tryLock}, which can never be the waiting side of a deadlock (#1242)
+     * @param callSite where the call is, or {@code null} for a method reference (#1828)
      */
-    private static void noteAcquired(Lock lock, boolean blocking) {
+    private static void noteAcquired(Lock lock, boolean blocking,
+                                     @org.jspecify.annotations.Nullable String callSite) {
         View view = viewOf(lock);
         // Read once: the owner is held weakly, and a second read could find it collected.
         Object owner = view == null ? null : view.owner();
         if (view == null || owner == null) {
             HeldLocks.acquired(lock);
-            deliverAcquired(lock, lock, blocking, false);
+            deliverAcquired(lock, lock, blocking, false, callSite);
         } else {
             HeldLocks.acquired(owner, view.shared());
-            deliverAcquired(owner, lock, blocking, view.shared());
+            deliverAcquired(owner, lock, blocking, view.shared(), callSite);
         }
     }
 
@@ -349,6 +347,39 @@ public final class AgentLockHooks {
      * @since 1.15.2
      */
     public static void lockOwnerClosing(Object owner) {
+        ownerClosing(owner);
+        AgentCloseHooks.closing(owner); // a close the call site types as Closeable (#2206)
+    }
+
+    /**
+     * The lock half of {@link #lockOwnerClosing}, for the {@code close()} of a user subclass of a type
+     * another table substitutes: {@code ExecutorService}, {@code ZipFile}, {@code RandomAccessFile},
+     * {@code Deflater} and {@code Inflater} (#2250). A call is substituted once, so the close weaver
+     * never sees that call, and a lock the subclass releases in its {@code close()} stayed held. Those
+     * hooks record the close for the close-race feed themselves, so only the lock half runs here, and
+     * only for a receiver whose runtime class is outside the JDK. That is the receiver's class, not the
+     * type the call site names, which is what the close weaver asks: a close typed
+     * {@code ExecutorService} on a user pool is credited here, where the weaver would credit a close
+     * typed to the pool's own class. Called before the close, as the weaver's call is, so a lock the
+     * close takes is not nested inside the one it releases.
+     *
+     * @param owner the receiver of the substituted {@code close()}, or {@code null}, which the close
+     *              itself then rejects
+     */
+    static void userOwnerClosing(@org.jspecify.annotations.Nullable Object owner) {
+        if (owner != null && !isJdkClass(owner.getClass().getName())) {
+            ownerClosing(owner);
+        }
+    }
+
+    /** {@return whether {@code name} is a JDK class's, the owners the close weaver leaves alone} */
+    private static boolean isJdkClass(String name) {
+        return name.startsWith("java.") || name.startsWith("javax.") || name.startsWith("jdk.")
+                || name.startsWith("sun.") || name.startsWith("com.sun.");
+    }
+
+    /** Ends the calling thread's holds of the locks {@code owner}'s close releases (#1986, #2097). */
+    private static void ownerClosing(Object owner) {
         HeldLocks.ownerClosed(owner);
         LockOrderValidator order = AsyncTestContext.currentLockOrderValidator();
         if (order != null) {
@@ -358,7 +389,6 @@ public final class AgentLockHooks {
         if (leak != null) {
             leak.recordOwnerClosed(owner);
         }
-        AgentCloseHooks.closing(owner); // a close the call site types as Closeable (#2206)
     }
 
     /**
@@ -388,8 +418,10 @@ public final class AgentLockHooks {
      *                 {@code LockOrderValidator} records an edge into it (#1242)
      * @param shared   whether the view is a read lock, which two threads hold at once, so it orders
      *                 nothing between two readers (#1496)
+     * @param callSite where the call is, or {@code null} for a method reference (#1828)
      */
-    private static void deliverAcquired(Object identity, Lock lock, boolean blocking, boolean shared) {
+    private static void deliverAcquired(Object identity, Lock lock, boolean blocking, boolean shared,
+                                        @org.jspecify.annotations.Nullable String callSite) {
         AgentMonitorHooks.synchronizerApiUse(lock);
         if (!(identity instanceof Lock)) { // a view's owner, which is a ReadWriteLock or StampedLock
             AgentMonitorHooks.synchronizerApiUse(identity);
@@ -400,12 +432,12 @@ public final class AgentLockHooks {
         }
         LockLeakDetector leak = AsyncTestContext.currentLockLeakDetector();
         if (leak != null) {
-            leak.recordLockAcquired(lock, lock.getClass().getName());
+            leak.recordLockAcquired(lock, lock.getClass().getName(), callSite);
         } else {
             // A thread the run handed work to (#1339): its hold is kept apart from the workers'.
             leak = AsyncTestContext.helperLockLeakDetector();
             if (leak != null) {
-                leak.recordHelperAcquired(lock, lock.getClass().getName());
+                leak.recordHelperAcquired(lock, lock.getClass().getName(), callSite);
             }
         }
         TryLockMisuseDetector tryLocks = AsyncTestContext.currentTryLockMisuseDetector();
@@ -415,7 +447,7 @@ public final class AgentLockHooks {
     }
 
     /**
-     * The release half of {@link #deliverAcquired(Object, Lock, boolean, boolean)}.
+     * The release half of {@link #deliverAcquired(Object, Lock, boolean, boolean, String)}.
      *
      * @param identity the lockset identity, the owner for a view
      * @param lock     the lock the call site actually named
@@ -494,6 +526,17 @@ public final class AgentLockHooks {
      * @param receiver the lock
      */
     public static void lock(Lock receiver) {
+        lock(receiver, null);
+    }
+
+    /**
+     * Weaves {@code Lock.lock()} with the place of the call, for the report of a lock never released (#1828).
+     *
+     * @param receiver the lock
+     * @param callSite where the call is, as the agent wove it
+     * @since 1.17.0
+     */
+    public static void lock(Lock receiver, @org.jspecify.annotations.Nullable String callSite) {
         noteWriteAttempt(receiver, false);
         beforeBlockingAcquire(receiver);
         if (BlockingCleanerActionDetector.anyActionRuns() && heldByAnother(receiver)) {
@@ -503,7 +546,7 @@ public final class AgentLockHooks {
             LockOrderValidator.blockingOn(orderIdentity(receiver));
         }
         receiver.lock();
-        noteAcquired(receiver);
+        noteAcquired(receiver, true, callSite);
     }
 
     /**
@@ -524,6 +567,19 @@ public final class AgentLockHooks {
      * @throws InterruptedException if interrupted while waiting
      */
     public static void lockInterruptibly(Lock receiver) throws InterruptedException {
+        lockInterruptibly(receiver, null);
+    }
+
+    /**
+     * Weaves {@code Lock.lockInterruptibly()} with the place of the call (#1828).
+     *
+     * @param receiver the lock
+     * @param callSite where the call is, as the agent wove it
+     * @throws InterruptedException if interrupted while waiting
+     * @since 1.17.0
+     */
+    public static void lockInterruptibly(Lock receiver, @org.jspecify.annotations.Nullable String callSite)
+            throws InterruptedException {
         noteWriteAttempt(receiver, false);
         beforeBlockingAcquire(receiver);
         if (BlockingCleanerActionDetector.anyActionRuns() && heldByAnother(receiver)) {
@@ -542,7 +598,7 @@ public final class AgentLockHooks {
             }
             throw e;
         }
-        noteAcquired(receiver);
+        noteAcquired(receiver, true, callSite);
     }
 
     /**
@@ -552,6 +608,18 @@ public final class AgentLockHooks {
      * @return whether the lock was acquired
      */
     public static boolean tryLock(Lock receiver) {
+        return tryLock(receiver, null);
+    }
+
+    /**
+     * Weaves {@code Lock.tryLock()} with the place of the call (#1828).
+     *
+     * @param receiver the lock
+     * @param callSite where the call is, as the agent wove it
+     * @return whether the lock was acquired
+     * @since 1.17.0
+     */
+    public static boolean tryLock(Lock receiver, @org.jspecify.annotations.Nullable String callSite) {
         noteWriteAttempt(receiver, true);
         point();
         boolean acquired = receiver.tryLock();
@@ -559,7 +627,7 @@ public final class AgentLockHooks {
             if (exclusive(receiver)) {
                 ControlledSchedule.acquired(receiver);
             }
-            noteAcquired(receiver, false);
+            noteAcquired(receiver, false, callSite);
         }
         deliverTryLock(receiver, acquired);
         return acquired;
@@ -575,6 +643,22 @@ public final class AgentLockHooks {
      * @throws InterruptedException if interrupted while waiting
      */
     public static boolean tryLock(Lock receiver, long time, TimeUnit unit) throws InterruptedException {
+        return tryLock(receiver, time, unit, null);
+    }
+
+    /**
+     * Weaves {@code Lock.tryLock(long, TimeUnit)} with the place of the call (#1828).
+     *
+     * @param receiver the lock
+     * @param time     how long to wait
+     * @param unit     the unit of {@code time}
+     * @param callSite where the call is, as the agent wove it
+     * @return whether the lock was acquired
+     * @throws InterruptedException if interrupted while waiting
+     * @since 1.17.0
+     */
+    public static boolean tryLock(Lock receiver, long time, TimeUnit unit,
+                                  @org.jspecify.annotations.Nullable String callSite) throws InterruptedException {
         noteWriteAttempt(receiver, true);
         point();
         boolean acquired = receiver.tryLock(time, unit);
@@ -582,7 +666,7 @@ public final class AgentLockHooks {
             if (exclusive(receiver)) {
                 ControlledSchedule.acquired(receiver);
             }
-            noteAcquired(receiver, false);
+            noteAcquired(receiver, false, callSite);
         }
         deliverTryLock(receiver, acquired);
         return acquired;

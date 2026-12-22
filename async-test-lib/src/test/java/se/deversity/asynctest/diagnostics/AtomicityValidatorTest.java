@@ -745,4 +745,54 @@ public class AtomicityValidatorTest {
         assertTrue(validator.analyzeAtomicity().hasIssues(),
                 "a write after the hand-over races the other thread's read, collision or not");
     }
+
+    /** What the agent sends for an access to a field its method caches a computed value in (#1252). */
+    private static final int SINGLE_CHECK_CACHE = Integer.MIN_VALUE + 1;
+
+    private static void cacheAccess(AtomicityValidator validator, Object owner, boolean write, long threadId,
+                                    int value) {
+        validator.recordFieldAccessUnderLocks("Name.hash", null, write, threadId, 0L, 0, 0, false,
+                SINGLE_CHECK_CACHE, System.identityHashCode(owner), write ? value : 0, owner, null, 0L);
+    }
+
+    /** Two threads that both missed: {@code 101} cached {@code 7}, {@code 202} cached {@code second}. */
+    private static AtomicityValidator bothMissedAndCached(Object owner, int second) {
+        AtomicityValidator validator = new AtomicityValidator();
+        validator.markInvocationStart();
+        cacheAccess(validator, owner, false, 101L, 0);
+        cacheAccess(validator, owner, false, 202L, 0);
+        cacheAccess(validator, owner, true, 101L, 7);
+        cacheAccess(validator, owner, true, 202L, second);
+        return validator;
+    }
+
+    @Test
+    void threadsThatCacheTheSameComputedValueLoseNothing() {
+        AtomicityValidator validator = bothMissedAndCached(new Object(), 7);
+        assertFalse(validator.analyzeAtomicity().hasIssues(), "the lost store held the value that stayed");
+        assertEquals(java.util.Map.of("sameComputedValue", 1), validator.verdictCounts("Name.hash"));
+    }
+
+    @Test
+    void threadsThatCacheDifferentValuesAreReported() {
+        assertTrue(bothMissedAndCached(new Object(), 8).analyzeAtomicity().hasIssues(),
+                "the callers hold different answers for good");
+    }
+
+    @Test
+    void oneAccessOutsideTheCachingMethodEndsTheExcuse() {
+        Object owner = new Object();
+        AtomicityValidator validator = bothMissedAndCached(owner, 7);
+        agentAccess(validator, owner, "Name.hash", false, 303L);
+        assertTrue(validator.analyzeAtomicity().hasIssues(), "a plain getter can return 0 after the store");
+    }
+
+    @Test
+    void anAccessWithNoLockInformationEndsTheExcuse() {
+        Object owner = new Object();
+        AtomicityValidator validator = bothMissedAndCached(owner, 7);
+        validator.recordFieldAccessOn(owner, "Name.hash", 9, true);
+        cacheAccess(validator, owner, true, 202L, 7);
+        assertTrue(validator.analyzeAtomicity().hasIssues(), "a store the weaver did not mark is no cache fill");
+    }
 }

@@ -1554,6 +1554,34 @@ class DiscardedOfferWeavingTest {
             // the discard rows this test never reaches but the table resolves
         }
 
+        public static void submitResultDiscarded(java.util.concurrent.Future<?> f, String callSite) {
+            submitResultDiscarded(f);
+        }
+
+        public static java.util.concurrent.ScheduledFuture<?> scheduleAtFixedRate(
+                java.util.concurrent.ScheduledExecutorService x, Runnable t, long d, long p,
+                TimeUnit u, String callSite) {
+            return x.scheduleAtFixedRate(t, d, p, u);
+        }
+
+        public static java.util.concurrent.ScheduledFuture<?> scheduleWithFixedDelay(
+                java.util.concurrent.ScheduledExecutorService x, Runnable t, long d, long p,
+                TimeUnit u, String callSite) {
+            return x.scheduleWithFixedDelay(t, d, p, u);
+        }
+
+        public static void scheduleResultDiscarded(java.util.concurrent.ScheduledFuture<?> f, String callSite) {
+            scheduleResultDiscarded(f);
+        }
+
+        public static void asyncResultDiscarded(java.util.concurrent.CompletableFuture<?> f, String callSite) {
+            asyncResultDiscarded(f);
+        }
+
+        public static void threadLocalSet(ThreadLocal<?> local, Object value, String callSite) {
+            threadLocalSet(local, value);
+        }
+
         public static java.util.concurrent.ScheduledFuture<?> scheduleAtFixedRate(
                 java.util.concurrent.ScheduledExecutorService x, Runnable t, long d, long p,
                 TimeUnit u) {

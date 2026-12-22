@@ -239,12 +239,13 @@ final class CollectionAccessWeaver {
                          @org.jspecify.annotations.Nullable String resultDiscardedHook,
                          @org.jspecify.annotations.Nullable String resultTestedHook,
                          @org.jspecify.annotations.Nullable String loopBackEdgeHook,
+                         boolean namesItsPlace,
                          Class<?>... parameters) {
 
         Entry(Class<?> declaredBy, String method, String hook,
               @org.jspecify.annotations.Nullable Class<?> returning, boolean isStatic,
               Class<?>... parameters) {
-            this(declaredBy, method, hook, returning, isStatic, null, null, null, null, parameters);
+            this(declaredBy, method, hook, returning, isStatic, null, null, null, null, false, parameters);
         }
 
         /** An entry matched by name and arguments alone, whatever the call returns. */
@@ -283,7 +284,7 @@ final class CollectionAccessWeaver {
          */
         Entry whenSynchronized(String hook) {
             return new Entry(declaredBy, method, this.hook, returning, isStatic, hook,
-                    resultDiscardedHook, resultTestedHook, loopBackEdgeHook, parameters);
+                    resultDiscardedHook, resultTestedHook, loopBackEdgeHook, namesItsPlace, parameters);
         }
 
         /**
@@ -300,7 +301,7 @@ final class CollectionAccessWeaver {
          */
         Entry whenResultDiscarded(String hook) {
             return new Entry(declaredBy, method, this.hook, returning, isStatic, synchronizedHook,
-                    hook, resultTestedHook, loopBackEdgeHook, parameters);
+                    hook, resultTestedHook, loopBackEdgeHook, namesItsPlace, parameters);
         }
 
         /**
@@ -320,7 +321,7 @@ final class CollectionAccessWeaver {
          */
         Entry whenResultTested(String hook) {
             return new Entry(declaredBy, method, this.hook, returning, isStatic, synchronizedHook,
-                    resultDiscardedHook, hook, loopBackEdgeHook, parameters);
+                    resultDiscardedHook, hook, loopBackEdgeHook, namesItsPlace, parameters);
         }
 
         /**
@@ -338,7 +339,23 @@ final class CollectionAccessWeaver {
          */
         Entry whenInsideLoop(String hook) {
             return new Entry(declaredBy, method, this.hook, returning, isStatic, synchronizedHook,
-                    resultDiscardedHook, resultTestedHook, hook, parameters);
+                    resultDiscardedHook, resultTestedHook, hook, namesItsPlace, parameters);
+        }
+
+        /**
+         * Hands the hook that records this call where it is in the code (#1828).
+         *
+         * <p>Meaningful where a finding is decided long after the call, so no stack names it any
+         * more: a lock still held, a value left in a thread-local, a dropped future whose task
+         * failed. The place is a constant, {@code com.example.Orders#place(Orders.java:42)}, pushed
+         * as the last argument of an overload of the hook that takes one more {@code String}: of
+         * the discarded-result hook when the entry has one, else of the ordinary hook. One value
+         * deeper and no branch, as for a monitor. A method reference has no line of its own and
+         * keeps the plain hook.
+         */
+        Entry namingItsPlace() {
+            return new Entry(declaredBy, method, this.hook, returning, isStatic, synchronizedHook,
+                    resultDiscardedHook, resultTestedHook, loopBackEdgeHook, true, parameters);
         }
     }
 
@@ -370,6 +387,29 @@ final class CollectionAccessWeaver {
      * failing (a {@code Scanner.hasNext()} the {@code Iterator} row took, #2206).
      */
     static Map<String, Set<String>> wovenCallSitesByTable() {
+        Map<String, Set<String>> byTable = new LinkedHashMap<>();
+        tablesByName().forEach((name, table) -> {
+            Set<String> sites = new LinkedHashSet<>();
+            for (Entry entry : table) {
+                sites.add(siteOf(entry));
+            }
+            byTable.put(name, sites);
+        });
+        return byTable;
+    }
+
+    /**
+     * {@return how many rows each table has, by the names {@link #wovenCallSitesByTable} uses}, so a
+     * test can see a row listed twice, which the set of call sites folds into one (#2250 review)
+     */
+    static Map<String, Integer> rowCountsByTable() {
+        Map<String, Integer> counts = new LinkedHashMap<>();
+        tablesByName().forEach((name, table) -> counts.put(name, table.size()));
+        return counts;
+    }
+
+    /** {@return every substitution table, by its field name, in the order the agent registers them} */
+    private static Map<String, List<Entry>> tablesByName() {
         Map<String, List<Entry>> tables = new LinkedHashMap<>();
         tables.put("ENTRIES", ENTRIES);
         tables.put("LOCK_ENTRIES", LOCK_ENTRIES);
@@ -381,23 +421,20 @@ final class CollectionAccessWeaver {
         tables.put("THREAD_ENTRIES", THREAD_ENTRIES);
         tables.put("IO_ENTRIES", IO_ENTRIES);
         tables.put("CLOSE_ENTRIES", CLOSE_ENTRIES);
-        Map<String, Set<String>> byTable = new LinkedHashMap<>();
-        tables.forEach((name, table) -> {
-            Set<String> sites = new LinkedHashSet<>();
-            for (Entry entry : table) {
-                StringBuilder site = new StringBuilder(entry.declaredBy().getName())
-                        .append('#').append(entry.method()).append('(');
-                for (int i = 0; i < entry.parameters().length; i++) {
-                    if (i > 0) {
-                        site.append(", ");
-                    }
-                    site.append(entry.parameters()[i].getName());
-                }
-                sites.add(site.append(')').toString());
+        return tables;
+    }
+
+    /** {@return {@code entry} as {@code owner#method(parameter, ...)}, the form {@link #wovenCallSites} uses} */
+    private static String siteOf(Entry entry) {
+        StringBuilder site = new StringBuilder(entry.declaredBy().getName())
+                .append('#').append(entry.method()).append('(');
+        for (int i = 0; i < entry.parameters().length; i++) {
+            if (i > 0) {
+                site.append(", ");
             }
-            byTable.put(name, sites);
-        });
-        return byTable;
+            site.append(entry.parameters()[i].getName());
+        }
+        return site.append(')').toString();
     }
 
     private static final List<Entry> ENTRIES = List.of(
@@ -615,10 +652,10 @@ final class CollectionAccessWeaver {
      * only place a lock acquisition can be observed at all.
      */
     private static final List<Entry> LOCK_ENTRIES = List.of(
-            Entry.call(Lock.class, "lock", "lock"),
-            Entry.call(Lock.class, "lockInterruptibly", "lockInterruptibly"),
-            Entry.call(Lock.class, "tryLock", "tryLock"),
-            Entry.call(Lock.class, "tryLock", "tryLock", long.class, TimeUnit.class),
+            Entry.call(Lock.class, "lock", "lock").namingItsPlace(),
+            Entry.call(Lock.class, "lockInterruptibly", "lockInterruptibly").namingItsPlace(),
+            Entry.call(Lock.class, "tryLock", "tryLock").namingItsPlace(),
+            Entry.call(Lock.class, "tryLock", "tryLock", long.class, TimeUnit.class).namingItsPlace(),
             Entry.call(Lock.class, "unlock", "unlock"),
             // Condition.await and signal are in MONITOR_ENTRIES (#1255): a loop around an await
             // needs the back-edge hook, and that table is the only one that carries it.
@@ -677,7 +714,7 @@ final class CollectionAccessWeaver {
      * counter-example, and it is why {@code Random} is not in this table: substituting there would
      * record instances that were safe all along.
      */
-    private static final List<Entry> SHARED_INSTANCE_ENTRIES = List.of(
+    private static final List<Entry> SHARED_INSTANCE_ENTRIES = withZlibClose(List.of(
             Entry.call(SimpleDateFormat.class, "format", "format", Date.class),
             Entry.call(SimpleDateFormat.class, "parse", "parse", String.class),
             Entry.call(SimpleDateFormat.class, "parse", "parse",
@@ -923,8 +960,6 @@ final class CollectionAccessWeaver {
             Entry.call(Deflater.class, "finish", "finish"),
             Entry.call(Deflater.class, "reset", "reset"),
             Entry.call(Deflater.class, "end", "end"),
-            // JDK 25 made both AutoCloseable; close() is end() by spec, so it is the same close (#2200).
-            Entry.call(Deflater.class, "close", "close"),
             Entry.call(Inflater.class, "setInput", "setInput", byte[].class),
             Entry.call(Inflater.class, "setInput", "setInput", byte[].class, int.class, int.class),
             Entry.call(Inflater.class, "setInput", "setInput", ByteBuffer.class),
@@ -933,7 +968,6 @@ final class CollectionAccessWeaver {
             Entry.call(Inflater.class, "inflate", "inflate", ByteBuffer.class),
             Entry.call(Inflater.class, "reset", "reset"),
             Entry.call(Inflater.class, "end", "end"),
-            Entry.call(Inflater.class, "close", "close"),
             // SplittableRandom is final and advances its seed with a plain non-atomic += gamma.
             Entry.call(SplittableRandom.class, "nextInt", "nextInt"),
             Entry.call(SplittableRandom.class, "nextInt", "nextInt", int.class),
@@ -949,7 +983,32 @@ final class CollectionAccessWeaver {
             Entry.call(SplittableRandom.class, "nextBytes", "nextBytes", byte[].class),
             Entry.call(SplittableRandom.class, "split", "split"),
             Entry.call(SplittableRandom.class, "split", "split",
-                    RandomGenerator.SplittableGenerator.class));
+                    RandomGenerator.SplittableGenerator.class)));
+
+    /**
+     * {@code rows} with the {@code Deflater} and {@code Inflater} {@code close()} rows, where those
+     * types declare {@code close()}: JDK 25 made both {@code AutoCloseable}, and their close is
+     * {@code end()} by spec, so it is the same idempotent close (#2200). Before JDK 25 a
+     * {@code close()} on one is a user subclass's own, which the row would replace with {@code end()}
+     * without running it (#2250 review), so it is left alone, to {@code LockOwnerCloseWeaver} like any
+     * user {@code close()}.
+     */
+    private static List<Entry> withZlibClose(List<Entry> rows) {
+        return appendedWhen(AutoCloseable.class.isAssignableFrom(Deflater.class)
+                        && AutoCloseable.class.isAssignableFrom(Inflater.class),
+                rows, List.of(Entry.call(Deflater.class, "close", "close"),
+                        Entry.call(Inflater.class, "close", "close")));
+    }
+
+    /** {@return {@code rows}, followed by {@code extra} when {@code when} holds} */
+    static <T> List<T> appendedWhen(boolean when, List<T> rows, List<T> extra) {
+        if (!when) {
+            return rows;
+        }
+        List<T> all = new ArrayList<>(rows);
+        all.addAll(extra);
+        return List.copyOf(all);
+    }
 
     /**
      * The coordination table: {@code java.util.concurrent} primitives whose protocol can be
@@ -1198,9 +1257,9 @@ final class CollectionAccessWeaver {
             // A root future the caller pops can never be joined or handled, so a failure of its
             // task reaches nobody; the POP becomes asyncResultDiscarded, as after a submit.
             Entry.staticCall(CompletableFuture.class, "supplyAsync", "supplyAsync", Supplier.class)
-                    .whenResultDiscarded("asyncResultDiscarded"),
+                    .whenResultDiscarded("asyncResultDiscarded").namingItsPlace(),
             Entry.staticCall(CompletableFuture.class, "supplyAsync", "supplyAsync", Supplier.class,
-                    Executor.class).whenResultDiscarded("asyncResultDiscarded"),
+                    Executor.class).whenResultDiscarded("asyncResultDiscarded").namingItsPlace(),
             // A join on allOf orders the caller after every child, and nothing else says so.
             Entry.staticCall(CompletableFuture.class, "allOf", "allOf", CompletableFuture[].class),
             // A join on anyOf orders the caller after the children that are done by then, and
@@ -1212,9 +1271,9 @@ final class CollectionAccessWeaver {
             Entry.call(CompletableFuture.class, "completeOnTimeout", "completeOnTimeout", Object.class,
                     long.class, TimeUnit.class),
             Entry.staticCall(CompletableFuture.class, "runAsync", "runAsync", Runnable.class)
-                    .whenResultDiscarded("asyncResultDiscarded"),
+                    .whenResultDiscarded("asyncResultDiscarded").namingItsPlace(),
             Entry.staticCall(CompletableFuture.class, "runAsync", "runAsync", Runnable.class,
-                    Executor.class).whenResultDiscarded("asyncResultDiscarded"),
+                    Executor.class).whenResultDiscarded("asyncResultDiscarded").namingItsPlace(),
             // The action of a Cleaner, marked while it runs (#2233).
             Entry.call(java.lang.ref.Cleaner.class, "register", "cleanerRegister", Object.class, Runnable.class),
             // execute wraps its task only on the JDK executors that never hand it back; the
@@ -1443,26 +1502,27 @@ final class CollectionAccessWeaver {
             // exception reaches nobody; the POP becomes submitResultDiscarded, and a store, a
             // return or a get is left alone.
             Entry.call(ExecutorService.class, "submit", "submit", Callable.class)
-                    .whenResultDiscarded("submitResultDiscarded"),
+                    .whenResultDiscarded("submitResultDiscarded").namingItsPlace(),
             Entry.call(ExecutorService.class, "submit", "submit", Runnable.class)
-                    .whenResultDiscarded("submitResultDiscarded"),
+                    .whenResultDiscarded("submitResultDiscarded").namingItsPlace(),
             Entry.call(ExecutorService.class, "submit", "submit", Runnable.class, Object.class)
-                    .whenResultDiscarded("submitResultDiscarded"),
+                    .whenResultDiscarded("submitResultDiscarded").namingItsPlace(),
             // A one-shot scheduled task is the submit shape: a popped future can never be read, so
             // the POP becomes scheduleResultDiscarded (#1281).
             Entry.call(ScheduledExecutorService.class, "schedule", "schedule",
                     Runnable.class, long.class, TimeUnit.class)
-                    .whenResultDiscarded("scheduleResultDiscarded"),
+                    .whenResultDiscarded("scheduleResultDiscarded").namingItsPlace(),
             Entry.call(ScheduledExecutorService.class, "schedule", "schedule",
                     Callable.class, long.class, TimeUnit.class)
-                    .whenResultDiscarded("scheduleResultDiscarded"),
+                    .whenResultDiscarded("scheduleResultDiscarded").namingItsPlace(),
             // A periodic task that throws is cancelled for good and its exception lands in a
             // future nobody reads; the hooks schedule it unchanged and hand that future to the
             // ignored-future detector (#1254).
             Entry.call(ScheduledExecutorService.class, "scheduleAtFixedRate", "scheduleAtFixedRate",
-                    Runnable.class, long.class, long.class, TimeUnit.class),
+                    Runnable.class, long.class, long.class, TimeUnit.class).namingItsPlace(),
             Entry.call(ScheduledExecutorService.class, "scheduleWithFixedDelay",
-                    "scheduleWithFixedDelay", Runnable.class, long.class, long.class, TimeUnit.class),
+                    "scheduleWithFixedDelay", Runnable.class, long.class, long.class, TimeUnit.class)
+                    .namingItsPlace(),
             // The Executors factories, so a pool the run created is declared as the run's own:
             // ownership is the whole of the shutdown detector's rule, and an executor handed in
             // from outside the run is never declared (#387). Each is a static call, which the
@@ -1534,7 +1594,7 @@ final class CollectionAccessWeaver {
             // recorded with the task, so a value an earlier task left behind is told from the
             // task's own, and a remove clears it. A subclass's own overrides still run.
             Entry.call(ThreadLocal.class, "get", "threadLocalGet"),
-            Entry.call(ThreadLocal.class, "set", "threadLocalSet", Object.class),
+            Entry.call(ThreadLocal.class, "set", "threadLocalSet", Object.class).namingItsPlace(),
             Entry.call(ThreadLocal.class, "remove", "threadLocalRemove"));
 
     /**
@@ -2030,7 +2090,18 @@ final class CollectionAccessWeaver {
                           @org.jspecify.annotations.Nullable String testedHookName,
                           @org.jspecify.annotations.Nullable String testedHookDescriptor,
                           @org.jspecify.annotations.Nullable String loopBackEdgeHookName,
-                          @org.jspecify.annotations.Nullable String waitReturnedHookName) {
+                          @org.jspecify.annotations.Nullable String waitReturnedHookName,
+                          @org.jspecify.annotations.Nullable String placedHookDescriptor) {
+
+        /** {@return whether the ordinary hook takes the place of the call as its last argument (#1828)} */
+        boolean placesTheCall() {
+            return placedHookDescriptor != null && discardHookName == null;
+        }
+
+        /** {@return whether the discarded-result hook takes the place of the call as its last argument (#1828)} */
+        boolean placesTheDiscard() {
+            return placedHookDescriptor != null && discardHookName != null;
+        }
 
         /** {@return whether a loop around this target's call site gets a back-edge hook} */
         boolean hasLoopBackEdgeHook() {
@@ -2084,7 +2155,8 @@ final class CollectionAccessWeaver {
                     entry.resultTestedHook(),
                     testedDescriptorFor(hooks, entry, hook),
                     loopBackEdgeHookFor(hooks, entry),
-                    waitReturnedHookFor(hooks, entry)));
+                    waitReturnedHookFor(hooks, entry),
+                    placedDescriptorFor(hooks, entry, hook)));
         }
         return targets;
     }
@@ -2258,6 +2330,47 @@ final class CollectionAccessWeaver {
                     && java.lang.reflect.Modifier.isStatic(returned.getModifiers()) ? WAIT_RETURNED_HOOK : null;
         } catch (NoSuchMethodException e) {
             return null;
+        }
+    }
+
+    /**
+     * {@return the descriptor of the hook overload that takes the place of the call, or {@code null}}
+     *
+     * <p>The overload is the discarded-result hook's when the entry has one, else the ordinary
+     * hook's, with one {@code String} more. Checked here for the reason the other variants are.
+     *
+     * @param hooks the hooks class the table resolves against
+     * @param entry the entry, which may not ask for a place
+     * @param hook  the entry's ordinary hook
+     */
+    private static @org.jspecify.annotations.Nullable String placedDescriptorFor(
+            Class<?> hooks, Entry entry, Method hook) {
+        if (!entry.namesItsPlace()) {
+            return null;
+        }
+        if (entry.synchronizedHook() != null || entry.loopBackEdgeHook() != null) {
+            // Each of these emits its own shape of call, which has no room for the place.
+            throw new IllegalStateException("namingItsPlace on " + entry.declaredBy().getName() + "."
+                    + entry.method() + " does not go with a synchronized or a loop variant");
+        }
+        String discard = entry.resultDiscardedHook();
+        String name = discard == null ? hook.getName() : discard;
+        Class<?>[] plain = discard == null ? hook.getParameterTypes() : new Class<?>[] {hook.getReturnType()};
+        Class<?>[] signature = java.util.Arrays.copyOf(plain, plain.length + 1);
+        signature[plain.length] = String.class;
+        try {
+            Method placed = hooks.getMethod(name, signature);
+            Class<?> expected = discard == null ? hook.getReturnType() : void.class;
+            if (placed.getReturnType() != expected) {
+                throw new IllegalStateException("placed hook " + hooks.getName() + "." + name
+                        + " must return " + expected.getName() + ", as the hook it stands in for");
+            }
+            return Type.getType(placed).getDescriptor();
+        } catch (NoSuchMethodException e) {
+            throw new IllegalStateException(
+                    "no hook " + hooks.getName() + "." + name + " taking the place of the call for "
+                            + entry.declaredBy().getName() + "." + entry.method()
+                            + "; agent and library versions disagree", e);
         }
     }
 
@@ -3211,6 +3324,14 @@ final class CollectionAccessWeaver {
                                        Map<String, List<Boolean>> pollVerdicts,
                                        Set<String> initializerHelpers) {
             return new ClassVisitor(Opcodes.ASM9, classVisitor) {
+                private @org.jspecify.annotations.Nullable String sourceFile;
+
+                @Override
+                public void visitSource(String source, String debug) {
+                    sourceFile = source;
+                    super.visitSource(source, debug);
+                }
+
                 @Override
                 public MethodVisitor visitMethod(int access, String name, String descriptor,
                                                  String signature, String[] exceptions) {
@@ -3230,7 +3351,8 @@ final class CollectionAccessWeaver {
                     return new SubstitutingMethodVisitor(delegate, targets, typePool, assignable,
                             access, name, descriptor, instrumentedType.getInternalName(),
                             Collections.emptySet(), null)
-                            .withUncheckedPolls(pollVerdicts.getOrDefault(name + descriptor, List.of()));
+                            .withUncheckedPolls(pollVerdicts.getOrDefault(name + descriptor, List.of()))
+                            .from(sourceFile);
                 }
             };
         }
@@ -3693,6 +3815,7 @@ final class CollectionAccessWeaver {
                                   @org.jspecify.annotations.Nullable Target loopHookTarget) {
             super(Opcodes.ASM9, delegate);
             this.targets = targets;
+            this.enclosingName = methodName;
             this.typePool = typePool;
             this.assignable = assignable;
             this.enclosingIsSynchronized = (access & Opcodes.ACC_SYNCHRONIZED) != 0;
@@ -3706,6 +3829,23 @@ final class CollectionAccessWeaver {
 
         /** Per {@code poll()} call of this method, in order, whether its result goes unchecked (#1278). */
         private List<Boolean> uncheckedPolls = List.of();
+
+        /** The name of the method being visited, for {@link #place()}. */
+        private final String enclosingName;
+
+        /** The source file the class names, for {@link #place()}. */
+        private String sourceFile = "Unknown";
+
+        /** The line in force, or {@code -1} before the first. */
+        private int line = -1;
+
+        /** {@return this visitor, for a class compiled from {@code file}} */
+        SubstitutingMethodVisitor from(@org.jspecify.annotations.Nullable String file) {
+            if (file != null) {
+                this.sourceFile = file;
+            }
+            return this;
+        }
 
         /** How many {@code poll()} calls this method has passed, counted as the analysis counts them. */
         private int polls;
@@ -3768,9 +3908,7 @@ final class CollectionAccessWeaver {
                                     target.hookOwnerInternalName(), target.synchronizedHookName() + twin,
                                     target.synchronizedHookDescriptor(), false);
                         } else {
-                            super.visitMethodInsn(Opcodes.INVOKESTATIC,
-                                    target.hookOwnerInternalName(), target.hookMethodName() + twin,
-                                    target.hookDescriptor(), false);
+                            callHook(target, twin);
                         }
                         justSubstituted = target.hasDiscardVariant() || target.hasTestedVariant() ? target : null;
                         if (target.hasLoopBackEdgeHook()) {
@@ -3818,9 +3956,7 @@ final class CollectionAccessWeaver {
                                     target.synchronizedHookDescriptor(), false);
                             return;
                         }
-                        super.visitMethodInsn(Opcodes.INVOKESTATIC,
-                                target.hookOwnerInternalName(), target.hookMethodName(),
-                                target.hookDescriptor(), false);
+                        callHook(target, "");
                         // A static call whose result is the defect when dropped, which today is a
                         // root CompletableFuture, arms the same one-instruction lookahead a
                         // virtual one does.
@@ -3850,6 +3986,26 @@ final class CollectionAccessWeaver {
             if (enclosedHelper != null) {
                 enclosedCallReturned(enclosedHelper);
             }
+        }
+
+        /** Calls the ordinary hook of {@code target}, with the place of the call where it takes one (#1828). */
+        private void callHook(Target target, String twin) {
+            String placed = target.placesTheCall() ? target.placedHookDescriptor() : null;
+            if (placed != null) {
+                super.visitLdcInsn(place());
+            }
+            super.visitMethodInsn(Opcodes.INVOKESTATIC, target.hookOwnerInternalName(),
+                    target.hookMethodName() + twin, placed != null ? placed : target.hookDescriptor(), false);
+        }
+
+        /**
+         * {@return where the call being visited is, in the form the library's {@code CallSites}
+         * reads: {@code com.example.Orders#place(Orders.java:42)}} A class without debug information
+         * gives {@code Unknown} and {@code -1}, as a stack frame of it would.
+         */
+        private String place() {
+            return owningClassInternalName.replace('/', '.') + "#" + enclosingName
+                    + "(" + sourceFile + ":" + line + ")";
         }
 
         /**
@@ -3883,8 +4039,13 @@ final class CollectionAccessWeaver {
                 // discarded the boolean, which is the defect itself (#454). The hook takes the one
                 // category-1 value the POP would have taken and returns nothing, so the frame
                 // after it is the frame after the POP: no branch, no handler, no new frames.
+                String placed = discarded.placesTheDiscard() ? discarded.placedHookDescriptor() : null;
+                if (placed != null) {
+                    super.visitLdcInsn(place());
+                }
                 super.visitMethodInsn(Opcodes.INVOKESTATIC, discarded.hookOwnerInternalName(),
-                        discarded.discardHookName(), discarded.discardHookDescriptor(), false);
+                        discarded.discardHookName(),
+                        placed != null ? placed : discarded.discardHookDescriptor(), false);
                 return;
             }
             super.visitInsn(opcode);
@@ -4573,6 +4734,7 @@ final class CollectionAccessWeaver {
         @Override
         public void visitLineNumber(int line, Label start) {
             justSubstituted = null;
+            this.line = line;
             super.visitLineNumber(line, start);
         }
 

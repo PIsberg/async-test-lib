@@ -1,12 +1,16 @@
 package se.deversity.asynctest.agent;
 
+import com.example.agentfixture.ClosingFile;
 import com.example.agentfixture.ClosingQueryContext;
+import com.example.agentfixture.OwnCloseDeflater;
 import net.bytebuddy.agent.ByteBuddyAgent;
 import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Tag;
 import se.deversity.asynctest.AsyncFindings;
 import se.deversity.asynctest.AsyncTest;
+
+import java.io.IOException;
 
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -48,6 +52,19 @@ class LockOwnerCloseWeavingTest {
         ClosingQueryContext.updateAnEntry();
     }
 
+    /** A {@code RandomAccessFile} subclass's close, which another table substitutes (#2250). */
+    @AsyncTest(threads = 4, invocations = 25, detectAll = true)
+    void recordUpdatedUnderTheFilesLock() throws IOException {
+        ClosingFile.updateARecord();
+    }
+
+    /** A user subclass's own close() runs under the agent, on every JDK (#2250 review). */
+    @org.junit.jupiter.api.Test
+    void aDeflaterSubclassKeepsItsOwnClose() {
+        assertTrue(OwnCloseDeflater.closeRunsItsOwn(),
+                "before JDK 25 Deflater has no close(), so the subclass's is the user's and must run");
+    }
+
     @AsyncTest(threads = 2, invocations = 5, detectAll = true)
     void lockTakenAndItsContextNeverClosed() {
         ClosingQueryContext.Unclosed.takeAndForget();
@@ -59,6 +76,10 @@ class LockOwnerCloseWeavingTest {
             assertFalse(leakReportedOn(ClosingQueryContext.EntryLock.class.getName()),
                     "every hold of the context's lock ended when the context closed; a leak here "
                             + "is the #1986 false positive. Findings were: " + findings.violations());
+            assertFalse(leakReportedOn(ClosingFile.RecordLock.class.getName()),
+                    "the file's close() is substituted by the RandomAccessFile row, whose hook must "
+                            + "credit the release the close weaver never sees (#2250). Findings were: "
+                            + findings.violations());
             assertTrue(leakReportedOn(ClosingQueryContext.Unclosed.EntryLock.class.getName()),
                     "the unclosed context's lock is never released and must still be reported. "
                             + "Findings were: " + findings.violations());

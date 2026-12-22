@@ -37,7 +37,8 @@ import se.deversity.asynctest.diagnostics.ConcurrentCloseRaceDetector;
  * <p>A close the call site types as {@code Closeable} matches no row for a JDK type, so it arrives
  * through {@link AgentLockHooks#lockOwnerClosing} and {@link #closing} instead.
  *
- * <p>Outside a run each hook costs one context lookup and makes the call.
+ * <p>Outside a run each hook costs one context lookup and makes the call; {@code zipClose} and
+ * {@code rafClose} on a receiver of a user subclass also end its locks' holds first (#2250).
  *
  * @since 1.16.0
  */
@@ -212,6 +213,7 @@ public final class AgentCloseHooks {
      * @throws IOException as the call does
      */
     public static void zipClose(ZipFile zip) throws IOException {
+        AgentLockHooks.userOwnerClosing(zip); // the close weaver never sees this call (#2250)
         ConcurrentCloseRaceDetector detector = AsyncTestContext.currentConcurrentCloseRaceDetector();
         if (detector == null || !inheritsZipClose(zip.getClass())) {
             zip.close();
@@ -840,6 +842,7 @@ public final class AgentCloseHooks {
      * @throws IOException as the call does
      */
     public static void rafClose(RandomAccessFile file) throws IOException {
+        AgentLockHooks.userOwnerClosing(file); // the close weaver never sees this call (#2250)
         ConcurrentCloseRaceDetector detector = detectorFor(file);
         if (detector != null) {
             detector.recordIdempotentCloseStart(file);

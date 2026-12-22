@@ -229,6 +229,27 @@ public class ConditionVariableDetectorTest {
                 "the place goes to SARIF too: " + report.structuredViolations);
     }
 
+    // #1583: the severity came from the report's text, where a name can spell one.
+    @Test
+    void aNameSpellingASeverityChangesNeitherTheGateNorTheListeners() {
+        ConditionVariableDetector detector = new ConditionVariableDetector();
+        Condition ready = new ReentrantLock().newCondition();
+        Condition noted = new ReentrantLock().newCondition();
+        detector.registerCondition(noted, "LOW-water");
+        detector.recordAwait(noted, "LOW-water");
+        detector.recordAwaitExit(noted, "LOW-water", false); // a note, not a finding, but in the text
+        detector.recordObservedSignal(ready);
+        awaitHere(detector, ready);
+        detector.recordObservedAwaitExit(ready);
+
+        ConditionVariableDetector.ConditionVariableReport report = detector.analyze();
+        assertTrue(report.toString().contains("LOW-water"), "the name is in the text: " + report);
+        assertEquals(java.util.List.of(IssueSeverity.HIGH), report.grades().stream()
+                .map(GradedFindings.Grade::severity).toList());
+        assertEquals(java.util.List.of(IssueSeverity.HIGH), report.structuredViolations.stream()
+                .map(se.deversity.asynctest.report.Violation::severity).toList());
+    }
+
     private static void awaitHere(ConditionVariableDetector detector, Condition condition) {
         detector.recordObservedAwait(condition);
     }

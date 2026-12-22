@@ -43,7 +43,8 @@ import java.util.Optional;
  *
  * <p><strong>The table is empty.</strong> Since #801 every built-in detector keeps its findings as
  * {@link Violation}s at the severity its text used to resolve to, so none falls back to an entry
- * here; the structured severities are the ones this table, or a marker, gave them. {@link
+ * here; the structured severities are the ones this table, or a marker, gave them, except in the
+ * thread leak, lock leak and blocking queue reports, which state {@code HIGH} since #1583. {@link
  * #of(DetectorType)} stays for callers and yields empty for every type; a detector added without
  * a structured severity of its own still fails {@code DetectorSeverityMarkerTest} unless it marks
  * its text or regains an entry.

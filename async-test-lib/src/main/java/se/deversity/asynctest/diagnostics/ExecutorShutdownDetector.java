@@ -283,7 +283,7 @@ public class ExecutorShutdownDetector {
     /** Report produced by {@link #analyze()}. */
     public static class ExecutorShutdownReport {
         final List<String> notShutDown       = new ArrayList<>();
-        /** The findings as Violations, at the severity the text resolved to (#801). */
+        /** The findings as Violations, at the severity this detector states. */
         public final List<Violation> structuredViolations = new ArrayList<>();
 
         final List<String> noAwaitTermination = new ArrayList<>();
@@ -325,9 +325,8 @@ public class ExecutorShutdownDetector {
             if (!hasIssues()) {
                 return;
             }
-            // The severity the failOn gate read from this text before #801: a marker in it,
-            // else the value DetectorDefaultSeverity declared for the detector.
-            IssueSeverity severity = IssueSeverity.markedIn(toString()).orElse(IssueSeverity.MEDIUM);
+            // Stated here, never read back from the text, which holds names and messages of the test (#2259).
+            IssueSeverity severity = IssueSeverity.MEDIUM;
             for (List<String> findings : List.of(notShutDown, noAwaitTermination, stillRunning)) {
                 for (String finding : findings) {
                     structuredViolations.add(new Violation("ExecutorShutdown", severity,

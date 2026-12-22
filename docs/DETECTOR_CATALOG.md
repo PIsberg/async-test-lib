@@ -28,7 +28,9 @@ The numbered detector entries live in [`detector-catalog/`](detector-catalog/), 
 Every detector states a severity, and the code is where it is stated. The severities a detector
 puts in its structured findings (`Violation`) win; then a marker in its report text; then an entry
 in `DetectorDefaultSeverity`. Since #801 every detector here keeps structured findings, at the
-severity its text or its table entry gave before, so the table is empty. Nothing is inferred any
+severity its text or its table entry gave before, so the table is empty. Three have moved since:
+`LockLeakDetector`, `ThreadLeakDetector` and `BlockingQueueDetector` state `HIGH`, the value the
+`failOn` gate has judged them at since 1.12.4 (#1583). Nothing is inferred any
 more: until #291 a detector that wrote no marker had its severity guessed by
 `IssueSeverity.fromReport`, which returned `HIGH`, and 86 of the 142 wrote none, so `failOn = HIGH`
 failed on a resource left open exactly as it failed on a lost update.
@@ -46,7 +48,8 @@ an argument about a particular detector:
 Seven entries below were changed from `HIGH` to `MEDIUM` when the declarations were written,
 because the catalog had drifted from that definition and from itself: it ranked one resource leak
 `HIGH` and another `MEDIUM`. Leaks are `MEDIUM` by the definition above, so the leak detectors,
-thread-pool health and ForkJoinTask blocking now say so. This is a real change to what a
+thread-pool health and ForkJoinTask blocking say so. A leaked thread is the exception: it is `HIGH`,
+because a build at `failOn = HIGH` has failed on one since 1.12.4 (#1583). This is a real change to what a
 `failOn = HIGH` gate fails on; the changelog carries the upgrade note ([CHANGELOG-ARCHIVE.md](CHANGELOG-ARCHIVE.md) for 1.13.2 and older).
 
 `DetectorSeverityMarkerTest` enforces that every detector states a severity somewhere, that the

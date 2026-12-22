@@ -422,7 +422,7 @@ public class LazyConstantMisuseDetector implements RoundScoped {
         private final List<String> nullValueIssues;
         private final List<String> multipleComputeIssues;
         private final List<String> nonDeterministicIssues;
-        /** The findings as Violations, at the severity the text resolved to (#801). */
+        /** The findings as Violations, at the severity this detector states. */
         public final List<Violation> structuredViolations = new ArrayList<>();
 
         /** Adds a Violation per finding (#801); called once by the detector before it returns the report. */
@@ -430,9 +430,8 @@ public class LazyConstantMisuseDetector implements RoundScoped {
             if (!hasIssues()) {
                 return;
             }
-            // The severity the failOn gate read from this text before #801: a marker in it,
-            // else the value DetectorDefaultSeverity declared for the detector.
-            IssueSeverity severity = IssueSeverity.markedIn(toString()).orElse(IssueSeverity.HIGH);
+            // Stated here, never read back from the text, which holds names and messages of the test (#2259).
+            IssueSeverity severity = severity();
                 for (String finding : reentrantIssues) {
                     structuredViolations.add(new Violation("LazyConstantMisuse", severity,
                             finding, List.of(), Map.of(), Instant.now()));
@@ -511,6 +510,15 @@ public class LazyConstantMisuseDetector implements RoundScoped {
          */
         public int          getTotalComputes()          { return totalComputes; }
 
+        /** {@return how bad the worst finding here is}, for its Violations and the report's label alike */
+        private IssueSeverity severity() {
+            if (!reentrantIssues.isEmpty()) {
+                return IssueSeverity.CRITICAL;
+            }
+            return !nullValueIssues.isEmpty() || !multipleComputeIssues.isEmpty() || !nonDeterministicIssues.isEmpty()
+                    ? IssueSeverity.HIGH : IssueSeverity.LOW;
+        }
+
         @Override
         public String toString() {
             if (!hasIssues() && convoyWarnings.isEmpty()) {
@@ -520,14 +528,14 @@ public class LazyConstantMisuseDetector implements RoundScoped {
             StringBuilder sb = new StringBuilder();
 
             if (!reentrantIssues.isEmpty()) {
-                sb.append(IssueSeverity.CRITICAL.format())
+                sb.append(severity().format())
                   .append(": LazyConstant supplier re-entered itself (IllegalStateException / infinite recursion)\n");
             } else if (!nullValueIssues.isEmpty() || !multipleComputeIssues.isEmpty()
                     || !nonDeterministicIssues.isEmpty()) {
-                sb.append(IssueSeverity.HIGH.format())
+                sb.append(severity().format())
                   .append(": LazyConstant supplier contract violated (null value / repeat computation / non-determinism)\n");
             } else {
-                sb.append(IssueSeverity.LOW.format())
+                sb.append(severity().format())
                   .append(": LazyConstant usage warnings\n");
             }
 

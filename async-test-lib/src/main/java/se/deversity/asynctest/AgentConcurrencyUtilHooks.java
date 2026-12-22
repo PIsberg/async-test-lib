@@ -4397,12 +4397,23 @@ public final class AgentConcurrencyUtilHooks {
      * @since 1.13.2
      */
     public static void asyncResultDiscarded(CompletableFuture<?> future) {
+        asyncResultDiscarded(future, null);
+    }
+
+    /**
+     * Stands in for the {@code POP}, as {@link #asyncResultDiscarded(CompletableFuture)}, with the place of the call (#1828).
+     *
+     * @param future   the future the caller discarded
+     * @param callSite where the call is, as the agent wove it
+     * @since 1.17.0
+     */
+    public static void asyncResultDiscarded(CompletableFuture<?> future, @Nullable String callSite) {
         ControlledSchedule.point();
         CompletableFutureExceptionDetector detector =
                 AsyncTestContext.currentCompletableFutureExceptionDetector();
         if (detector != null) {
             detector.recordDiscarded(future, Thread.currentThread(),
-                    "CompletableFuture.supplyAsync or runAsync");
+                    "CompletableFuture.supplyAsync or runAsync", callSite);
         }
         letGo(future);
     }
@@ -5027,15 +5038,26 @@ public final class AgentConcurrencyUtilHooks {
      * @since 1.13.2
      */
     public static void submitResultDiscarded(Future<?> future) {
-        discarded(future, "ExecutorService.submit");
+        discarded(future, "ExecutorService.submit", null);
+    }
+
+    /**
+     * Stands in for the {@code POP}, as {@link #submitResultDiscarded(Future)}, with the place of the call (#1828).
+     *
+     * @param future   the future the caller discarded
+     * @param callSite where the call is, as the agent wove it
+     * @since 1.17.0
+     */
+    public static void submitResultDiscarded(Future<?> future, @Nullable String callSite) {
+        discarded(future, "ExecutorService.submit", callSite);
     }
 
     /** Hands a future the caller popped after {@code call} to the run's ignored-future detector. */
-    private static void discarded(Future<?> future, String call) {
+    private static void discarded(Future<?> future, String call, @Nullable String callSite) {
         ControlledSchedule.point();
         FutureIgnoredDetector detector = AsyncTestContext.currentFutureIgnoredDetector();
         if (detector != null) {
-            detector.recordDiscarded(future, Thread.currentThread(), call);
+            detector.recordDiscarded(future, Thread.currentThread(), call, callSite);
         }
         letGo(future);
     }
@@ -5135,7 +5157,18 @@ public final class AgentConcurrencyUtilHooks {
      * @since 1.14.4
      */
     public static void scheduleResultDiscarded(ScheduledFuture<?> future) {
-        discarded(future, "ScheduledExecutorService.schedule");
+        discarded(future, "ScheduledExecutorService.schedule", null);
+    }
+
+    /**
+     * Stands in for the {@code POP}, as {@link #scheduleResultDiscarded(ScheduledFuture)}, with the place of the call (#1828).
+     *
+     * @param future   the future the caller discarded
+     * @param callSite where the call is, as the agent wove it
+     * @since 1.17.0
+     */
+    public static void scheduleResultDiscarded(ScheduledFuture<?> future, @Nullable String callSite) {
+        discarded(future, "ScheduledExecutorService.schedule", callSite);
     }
 
     /**
@@ -5154,6 +5187,23 @@ public final class AgentConcurrencyUtilHooks {
      */
     public static ScheduledFuture<?> scheduleAtFixedRate(ScheduledExecutorService receiver,
             Runnable task, long initialDelay, long period, TimeUnit unit) {
+        return scheduleAtFixedRate(receiver, task, initialDelay, period, unit, null);
+    }
+
+    /**
+     * Weaves {@code ScheduledExecutorService.scheduleAtFixedRate} with the place of the call (#1828).
+     *
+     * @param receiver     the scheduler
+     * @param task         the periodic task, scheduled unchanged
+     * @param initialDelay the delay before the first run
+     * @param period       the period between the starts of runs
+     * @param unit         the unit of both
+     * @param callSite     where the call is, as the agent wove it
+     * @return the task's future
+     * @since 1.17.0
+     */
+    public static ScheduledFuture<?> scheduleAtFixedRate(ScheduledExecutorService receiver,
+            Runnable task, long initialDelay, long period, TimeUnit unit, @Nullable String callSite) {
         ControlledSchedule.point();
         MissedSignalDetector.agentScheduleCalling();
         ScheduledFuture<?> future;
@@ -5164,7 +5214,7 @@ public final class AgentConcurrencyUtilHooks {
             throw e;
         }
         answered(future); // a periodic task is no drain (#2105)
-        periodicScheduled(future, "ScheduledExecutorService.scheduleAtFixedRate");
+        periodicScheduled(future, "ScheduledExecutorService.scheduleAtFixedRate", callSite);
         return future;
     }
 
@@ -5182,6 +5232,23 @@ public final class AgentConcurrencyUtilHooks {
      */
     public static ScheduledFuture<?> scheduleWithFixedDelay(ScheduledExecutorService receiver,
             Runnable task, long initialDelay, long delay, TimeUnit unit) {
+        return scheduleWithFixedDelay(receiver, task, initialDelay, delay, unit, null);
+    }
+
+    /**
+     * Weaves {@code ScheduledExecutorService.scheduleWithFixedDelay} with the place of the call (#1828).
+     *
+     * @param receiver     the scheduler
+     * @param task         the periodic task, scheduled unchanged
+     * @param initialDelay the delay before the first run
+     * @param delay        the delay between the end of one run and the start of the next
+     * @param unit         the unit of both
+     * @param callSite     where the call is, as the agent wove it
+     * @return the task's future
+     * @since 1.17.0
+     */
+    public static ScheduledFuture<?> scheduleWithFixedDelay(ScheduledExecutorService receiver,
+            Runnable task, long initialDelay, long delay, TimeUnit unit, @Nullable String callSite) {
         ControlledSchedule.point();
         MissedSignalDetector.agentScheduleCalling();
         ScheduledFuture<?> future;
@@ -5192,15 +5259,16 @@ public final class AgentConcurrencyUtilHooks {
             throw e;
         }
         answered(future); // a periodic task is no drain (#2105)
-        periodicScheduled(future, "ScheduledExecutorService.scheduleWithFixedDelay");
+        periodicScheduled(future, "ScheduledExecutorService.scheduleWithFixedDelay", callSite);
         return future;
     }
 
     /** Hands a periodic task's future to the ignored-future detector of the run, if any. */
-    private static void periodicScheduled(ScheduledFuture<?> future, String call) {
+    private static void periodicScheduled(ScheduledFuture<?> future, String call,
+                                          @Nullable String callSite) {
         FutureIgnoredDetector detector = AsyncTestContext.currentFutureIgnoredDetector();
         if (detector != null) {
-            detector.recordPeriodic(future, Thread.currentThread(), call);
+            detector.recordPeriodic(future, Thread.currentThread(), call, callSite);
         }
     }
 
@@ -9043,6 +9111,7 @@ public final class AgentConcurrencyUtilHooks {
      */
     public static void closeExecutor(ExecutorService receiver) {
         ControlledSchedule.point();
+        AgentLockHooks.userOwnerClosing(receiver); // the close weaver never sees this call (#2250)
         awaited(receiver);
         receiver.close();
         poolTerminated(receiver);
@@ -10181,8 +10250,21 @@ public final class AgentConcurrencyUtilHooks {
      * @param value    the value to set
      * @since 1.13.2
      */
-    @SuppressWarnings("unchecked")
     public static void threadLocalSet(ThreadLocal<?> receiver, @Nullable Object value) {
+        threadLocalSet(receiver, value, null);
+    }
+
+    /**
+     * Weaves {@code ThreadLocal.set(Object)} with the place of the call (#1828).
+     *
+     * @param receiver the thread-local
+     * @param value    the value to set
+     * @param callSite where the call is, as the agent wove it
+     * @since 1.17.0
+     */
+    @SuppressWarnings("unchecked")
+    public static void threadLocalSet(ThreadLocal<?> receiver, @Nullable Object value,
+                                      @Nullable String callSite) {
         ControlledSchedule.point();
         ((ThreadLocal<Object>) receiver).set(value);
         AgentContextHooks.threadLocalWritten(receiver, false); // an inheritable one, for #2187
@@ -10190,7 +10272,7 @@ public final class AgentConcurrencyUtilHooks {
         if (task != 0) {
             ThreadLocalMonitor monitor = AsyncTestContext.currentThreadLocalMonitor();
             if (monitor != null) {
-                monitor.agentTaskSet(receiver, task);
+                monitor.agentTaskSet(receiver, task, callSite);
             }
         }
     }

@@ -13,8 +13,9 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
 /**
- * The correct twins of {@link BlockingCleanerActionWeavingTest}: an action that only frees, and one
- * its owner runs through {@code clean()}.
+ * The correct twins of {@link BlockingCleanerActionWeavingTest}: an action that only frees, one that
+ * enters a {@code synchronized} method nobody holds (#2243), and one its owner runs through
+ * {@code clean()}.
  */
 @Tag("e2e")
 class BlockingCleanerActionSparesAnActionThatOnlyFreesTest {
@@ -41,6 +42,12 @@ class BlockingCleanerActionSparesAnActionThatOnlyFreesTest {
     @AsyncTest(threads = 4, invocations = 1, timeoutMs = 30_000, includes = DetectorType.BLOCKING_CLEANER_ACTION)
     void anActionThatOnlyFrees() throws InterruptedException {
         NativePages.freedAtOnce();
+    }
+
+    /** A {@code synchronized} method nobody else holds, entered by the action (#2243). */
+    @AsyncTest(threads = 4, invocations = 1, timeoutMs = 30_000, includes = DetectorType.BLOCKING_CLEANER_ACTION)
+    void anActionThatEntersAFreeSynchronizedMethod() throws InterruptedException {
+        NativePages.freedThroughAFreeSynchronizedMethod();
     }
 
     @AsyncTest(threads = 2, invocations = 2, includes = DetectorType.BLOCKING_CLEANER_ACTION)

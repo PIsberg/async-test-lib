@@ -223,7 +223,7 @@ Part of the [Detector Catalog](../DETECTOR_CATALOG.md).
 
 ### 20. CompletableFuture Exception Detector
 * **Severity**: `HIGH`
-* **Description**: Monitors `CompletableFuture` chains for exception-handling gaps — futures that complete exceptionally without a registered handler, or that are joined/gotten without any `exceptionally()`/`handle()` in the chain, which can silently swallow failures.
+* **Description**: Monitors `CompletableFuture` chains for exception-handling gaps — futures that complete exceptionally without a registered handler, or that are joined/gotten without any `exceptionally()`/`handle()` in the chain, which can silently swallow failures. With the agent, a `supplyAsync` or `runAsync` whose future the caller dropped is reported when its task failed, with an `accessed at: submitted` line naming the call (#1828).
 * **Buggy Code**:
   ```java
   CompletableFuture.supplyAsync(() -> riskyCall())
