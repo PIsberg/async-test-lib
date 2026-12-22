@@ -1219,40 +1219,55 @@ public final class HappensBefore {
     }
 
     /**
-     * {@link #receive} for a task that starts to run on the calling thread: {@code submitted} is also
-     * its launch, for {@link #launchKnownTo}, until {@link #taskEnding}.
+     * {@link #handOff} for a task being submitted. The stamp also names this one submission: it counts
+     * the calling thread one step past its last launch, so who knows of that one does not seem to know
+     * of this (#2262).
      *
-     * @param submitted what {@link #handOff} returned where the task was submitted
+     * @return the stamp for {@link #taskStarting}
      */
     @API(status = Status.INTERNAL)
-    public static void taskStarting(@Nullable Stamp submitted) {
-        ThreadClock me = CLOCKS.get();
-        me.launch = submitted;
-        acquireStamp(me, submitted);
-    }
-
-    /**
-     * {@link #handOff} for a task that ends on the calling thread. What the thread runs next was not
-     * launched by that task's submission, and has no known launch until {@link #taskStarting} says so.
-     *
-     * @return everything the task did, for the thread that gets its result
-     */
-    @API(status = Status.INTERNAL)
-    public static Stamp taskEnding() {
-        CLOCKS.get().launch = null;
+    public static Stamp taskSubmitted() {
+        current();
         return handOff();
     }
 
     /**
-     * {@return whether whoever took {@code stamp} knew that the calling thread's current work had been
-     * launched: its thread started, or its task submitted} False when the launch is unknown, as for a
-     * runner's worker or a task unwoven code submitted.
+     * {@link #receive} for a task that starts to run on the calling thread: {@code submitted} is also
+     * its {@link #launch}, until {@link #taskEnding}.
      *
-     * @param stamp a stamp another thread took with {@link #current}
+     * @param submitted what {@link #taskSubmitted} returned where the task was submitted
+     * @return the launch of what the thread was running, for {@link #taskEnding}
      */
-    static boolean launchKnownTo(@Nullable Stamp stamp) {
-        Stamp launch = CLOCKS.get().launch;
-        return launch != null && stamp != null && stamp.covers(launch);
+    @API(status = Status.INTERNAL)
+    public static @Nullable Stamp taskStarting(@Nullable Stamp submitted) {
+        ThreadClock me = CLOCKS.get();
+        Stamp outer = me.launch;
+        me.launch = submitted;
+        acquireStamp(me, submitted);
+        return outer;
+    }
+
+    /**
+     * {@link #handOff} for a task that ends on the calling thread. What the thread runs next was not
+     * launched by that task's submission.
+     *
+     * @param outer what {@link #taskStarting} returned for the task
+     * @return everything the task did, for the thread that gets its result
+     */
+    @API(status = Status.INTERNAL)
+    public static Stamp taskEnding(@Nullable Stamp outer) {
+        CLOCKS.get().launch = outer;
+        return handOff();
+    }
+
+    /**
+     * {@return what the thread that launched the calling thread's current work had done by then: started
+     * its thread, or submitted its task} {@code null} when the launch is unknown, as for a runner's
+     * worker or a task unwoven code submitted. One launch has one stamp, by identity, and a stamp that
+     * covers it was taken by a thread that knew of the launch.
+     */
+    static @Nullable Stamp launch() {
+        return CLOCKS.get().launch;
     }
 
     /**
@@ -1269,6 +1284,10 @@ public final class HappensBefore {
             return;
         }
         ThreadClock me = CLOCKS.get();
+        if (me.published) {
+            // One launch, one count: who knows of an earlier launch must not seem to know of this (#2262).
+            me.current = me.current.tick(me.thread);
+        }
         FORKS.merge(child, me.current, (earlier, later) -> earlier.join(later, NO_OWNER));
         me.published = true;
     }

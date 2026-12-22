@@ -879,12 +879,9 @@ public class MissedSignalDetectorTest {
     void aTaskThatHasEndedLaunchesNothing() throws Exception {
         MissedSignalDetector detector = following();
         Server server = new Server();
-        try (Role worker = new Role("worker"); Role other = new Role("other")) {
-            HappensBefore.Stamp submitted = HappensBefore.handOff();
-            worker.run(() -> {
-                HappensBefore.taskStarting(submitted);
-                HappensBefore.taskEnding();
-            });
+        try (Role worker = new Role("worker")) {
+            HappensBefore.Stamp submitted = HappensBefore.taskSubmitted();
+            worker.run(() -> HappensBefore.taskEnding(HappensBefore.taskStarting(submitted)));
             stop(detector, server, RUNNING); // knows that task's launch, not the next one's
             worker.run(() -> runLoop(detector, server, RUNNING)); // a task handed over by unwoven code
         }
@@ -897,16 +894,114 @@ public class MissedSignalDetectorTest {
         MissedSignalDetector detector = following();
         Server server = new Server();
         try (Role worker = new Role("worker")) {
-            HappensBefore.Stamp submitted = HappensBefore.handOff();
+            HappensBefore.Stamp submitted = HappensBefore.taskSubmitted();
             stop(detector, server, RUNNING);
             worker.run(() -> {
-                HappensBefore.taskStarting(submitted);
+                HappensBefore.Stamp outer = HappensBefore.taskStarting(submitted);
                 runLoop(detector, server, RUNNING);
-                HappensBefore.taskEnding();
+                HappensBefore.taskEnding(outer);
             });
         }
 
         assertTrue(detector.analyze().toString().contains("Server.running"), "submitted, stopped, then started");
+    }
+
+    @Test
+    void aTaskRunInsideAnotherLeavesTheOuterLaunchKnown() throws Exception {
+        MissedSignalDetector detector = following();
+        Server server = new Server();
+        try (Role worker = new Role("worker")) {
+            HappensBefore.Stamp submitted = HappensBefore.taskSubmitted();
+            stop(detector, server, RUNNING);
+            worker.run(() -> {
+                HappensBefore.Stamp outer = HappensBefore.taskStarting(submitted);
+                HappensBefore.Stamp inline = HappensBefore.taskSubmitted(); // a direct executor
+                HappensBefore.taskEnding(HappensBefore.taskStarting(inline));
+                runLoop(detector, server, RUNNING);
+                HappensBefore.taskEnding(outer);
+            });
+        }
+
+        assertTrue(detector.analyze().toString().contains("Server.running"), "still the outer task's launch");
+    }
+
+    @Test
+    void aStopByAThreadStartedJustBeforeTheLoopIsNotJudged() throws InterruptedException {
+        MissedSignalDetector detector = following();
+        Server server = new Server();
+        // stopper.start(); loop.start(): the stopper knows its own launch and nothing of the loop's
+        Thread stopper = new Thread(() -> stop(detector, server, RUNNING), "stopper");
+        HappensBefore.fork(stopper);
+        launchThen(() -> {
+            stopper.start();
+            joinQuietly(stopper); // unknown to the model
+        }, () -> runLoop(detector, server, RUNNING));
+
+        assertFalse(detector.analyze().hasIssues(), detector.analyze()::toString);
+    }
+
+    @Test
+    void aStartThatOnlySetsItsFlagRunsNoLoop() throws InterruptedException {
+        MissedSignalDetector detector = following();
+        Server server = new Server();
+        launchThen(() -> stop(detector, server, RUNNING), () -> {
+            open(detector, server); // open(); send(); send(): legal after a close()
+            detector.agentFlagLoaded(server, true, RUNNING);
+            detector.agentFlagLoaded(server, true, RUNNING);
+        });
+
+        assertFalse(detector.analyze().hasIssues(), detector.analyze()::toString);
+    }
+
+    /** {@code void open() { running = true; }}, which returns. */
+    private static void open(MissedSignalDetector detector, Server server) {
+        detector.agentFlagStored(server, true, RUNNING);
+    }
+
+    @Test
+    void aStopBetweenTwoJobsOfOneWorkerIsNotTheSecondOnes() throws InterruptedException {
+        MissedSignalDetector detector = following();
+        Server server = new Server();
+        java.util.concurrent.CountDownLatch firstDone = new java.util.concurrent.CountDownLatch(1);
+        java.util.concurrent.CountDownLatch stopped = new java.util.concurrent.CountDownLatch(1);
+        Thread worker = new Thread(() -> {
+            runLoop(detector, server, RUNNING);
+            initialise(detector, server); // the first job ends by itself
+            firstDone.countDown();
+            awaitQuietly(stopped);
+            runLoop(detector, server, RUNNING);
+        }, "worker");
+        HappensBefore.fork(worker);
+        worker.start();
+        firstDone.await();
+        stop(detector, server, RUNNING); // too late for the first job, which is over
+        stopped.countDown();
+        worker.join();
+
+        assertFalse(detector.analyze().hasIssues(), detector.analyze()::toString);
+    }
+
+    @Test
+    void initialisersTakeNoneOfTheRoundsRoom() throws InterruptedException {
+        MissedSignalDetector detector = following();
+        java.util.List<Server> built = new java.util.ArrayList<>(); // held, or their entries could be dropped
+        for (int i = 0; i < 2 * LostStopFlags.MAX_FLAG_OWNERS; i++) {
+            Server server = new Server();
+            built.add(server);
+            initialise(detector, server);
+        }
+        Server server = new Server();
+        launchThen(() -> stop(detector, server, RUNNING), () -> runLoop(detector, server, RUNNING));
+
+        assertTrue(detector.analyze().toString().contains("Server.running"), built.size() + " objects came first");
+    }
+
+    private static void joinQuietly(Thread thread) {
+        try {
+            thread.join();
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+        }
     }
 
     @Test

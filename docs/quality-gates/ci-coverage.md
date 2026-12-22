@@ -39,9 +39,10 @@ issue template, so since #484 they skip a diff that touches only `docs/**`, `**/
 `copilot-review.yml` and `dependency-review.yml`. `e2e-tests.yml` keeps that filter on `push`
 only: it reports the required `E2E Tests` context, so a docs-only pull request runs it (#910).
 `findings-regressions.yml` is filtered the other way: a pull request runs it only when it touches
-`async-findings/regressions/**`, `versions/pom.xml` or the workflow itself, and then only the builds it
-can change (#2129): `.github/scripts/findings_legs.py` picks a build whose directory changed or whose pom
-reads a changed version, and one build per JDK for a change that reaches them all. Each leg resolves a
+`async-findings/regressions/**`, `async-findings/usefulness-support/**`, `versions/pom.xml`,
+`.github/scripts/findings_legs.py` or the workflow itself, and then only the builds it can change
+(#2129): that script picks a build whose directory changed or whose pom reads a changed version, one
+build per JDK for a change that reaches them all, and one build for a change that reaches none. Each leg resolves a
 third-party project's whole dependency tree, and all of them on every push drew 429s from Maven Central
 that failed required workflows. It is not required; every build also runs nightly and on demand, which
 is where a library change that stops catching a pinned defect shows.

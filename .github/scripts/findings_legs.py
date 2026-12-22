@@ -9,13 +9,14 @@ the builds it can change:
 - a changed property of versions/pom.xml selects the builds whose pom reads it, also through
   another property;
 - a change that reaches most builds (a property more than half of them read, usefulness-support/, the
-  workflow, this script), or one that selects nothing, runs SAMPLE: one build per JDK. The nightly
-  run covers the rest.
+  workflow, this script) runs SAMPLE: one build per JDK. The nightly run covers the rest;
+- a change no build can feel, such as a version none of them reads, runs the first of SAMPLE, so the
+  workflow has a leg to report.
 
 Any other event runs every build, or the builds named by --builds (the usefulness-builds input).
 
 A leg's JDK is the maven.compiler.release its pom declares, so a new build directory is a new leg with
-nothing to register.
+nothing to register, unless it brings a JDK no other build has: SAMPLE then needs a build on it.
 
 Usage: findings_legs.py --event EVENT [--base REV] [--builds a,b]   prints {"include": [...]}
        findings_legs.py --self-test
@@ -87,9 +88,9 @@ def select(poms, changed_files, before, after):
         elif (path.startswith(("async-findings/usefulness-support/", ".github/scripts/"))
               or path == ".github/workflows/findings-regressions.yml"):
             shared = True
-    if shared or not selected:
+    if shared:
         selected |= set(SAMPLE) & poms.keys()
-    return selected
+    return selected or {SAMPLE[0]}
 
 
 def named(poms, wanted):
@@ -147,14 +148,14 @@ def self_test():
           {"solr", "ebean"})
     check("a build and the workflow", ["async-findings/regressions/solr/pom.xml",
                                        ".github/workflows/findings-regressions.yml"], sample | {"solr"})
-    check("a build that was deleted", ["async-findings/regressions/gone/pom.xml"], sample)
-    check("a file beside the builds", ["async-findings/regressions/README.md"], sample)
+    check("a build that was deleted", ["async-findings/regressions/gone/pom.xml"], {"thrift"})
+    check("a file beside the builds", ["async-findings/regressions/README.md"], {"thrift"})
     check("one library's version", [VERSIONS], {"solr"}, solr_version="2")
     check("a version read through another", [VERSIONS], {"ebean", "jberet"}, h2_version="2")
     check("a version every build reads", [VERSIONS], sample, junit="2")
     check("a shared and an own version", [VERSIONS], sample | {"solr"}, junit="2", solr_version="2")
-    check("a version no build reads", [VERSIONS], sample, other="2")
-    check("only a comment in versions", [VERSIONS], sample)
+    check("a version no build reads", [VERSIONS], {"thrift"}, other="2")
+    check("only a comment in versions", [VERSIONS], {"thrift"})
     check("the shared runner switch", ["async-findings/usefulness-support/src/test/java/A.java"], sample)
     assert changed_properties("<!-- <a>1</a> -->", "<!-- <a>2</a> -->") == set(), "a comment is no property"
     assert named(poms, "solr,ebean") == {"solr", "ebean"}

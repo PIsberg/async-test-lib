@@ -97,8 +97,8 @@ jobs:
     # out its round timeout; a normal run keeps the 45 minutes.
     timeout-minutes: ${{ inputs.usefulness-runs > 0 && 330 || 45 }}
 
-    # Each build on the JDK async-findings/README.md lists for it: the report's JDK where the library
-    # needs a newer one, otherwise 21, the oldest async-test-lib supports.
+    # Each build on the report's JDK where the library needs a newer one, otherwise 21, the oldest
+    # async-test-lib supports.
     strategy:
       fail-fast: false
       # 19 to 25 legs resolving their dependency sets at once drew 429 Too Many Requests from Maven

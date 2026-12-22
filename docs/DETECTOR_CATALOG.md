@@ -461,9 +461,12 @@ constructor or a restart looks the same, so more is asked of it: a field with a 
 `running`, `run`, `alive`, `active` or `started` in its name; a `false` stored while the flag was not
 set, by a method named like a stop; and a storing thread that knew of the loop's launch (it started
 the thread or submitted the task, or synchronized with whoever did), with nothing ordering its store
-before the loop's `true`. A later `false`, a read of `false` by the loop, or a set by another thread
-cancels it. So a restart is silent, and so is a stop on a thread the launch is not known to precede,
-as when start and stop only share a lock. A loop handed to an already running thread under a lock
+before the loop's `true`. That `true` has to be the first the launch stores there, and the method that
+stored it still running when the flag is first read, so `start() { started = true; }` is no loop. A
+later `false`, a read of `false` by the loop, or a set by another thread cancels it. So a restart is
+silent, and so is a stop on a thread the launch is not known to precede, as when start and stop only
+share a lock. Missed for the same care: a loop that sets its flag through a setter, one started again
+under one launch (a reconnect, a periodic task), and a stop followed by another thread's. A loop handed to an already running thread under a lock
 alone, after a stop of its idle server by a thread that knew that thread's start, reads as lost.
 The `RunningFlagServer` fixture holds the shape and its two twins.
 

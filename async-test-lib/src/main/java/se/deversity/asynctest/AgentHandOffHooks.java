@@ -175,7 +175,7 @@ final class AgentHandOffHooks {
 
         HandedTask(Object task) {
             this.task = task;
-            this.submitted = HappensBefore.handOff();
+            this.submitted = HappensBefore.taskSubmitted();
             this.token = TOKENS.incrementAndGet();
             this.submittedIn = AsyncTestContext.agentContext();
             // Only a worker's own submission can be one the interrupt injection follows (#2077): a
@@ -307,7 +307,7 @@ final class AgentHandOffHooks {
         public void run() {
             Object scheduled = starting();
             Object paused = Perturbation.taskStarting(perturbed);
-            HappensBefore.taskStarting(submitted);
+            HappensBefore.Stamp outerLaunch = HappensBefore.taskStarting(submitted);
             AsyncTestContext lentBefore = AsyncTestContext.lend(submittedIn);
             TelemetryRegistry.taskStarted(token);
             AgentConcurrencyUtilHooks.mdcAtTaskStart();
@@ -340,7 +340,7 @@ final class AgentHandOffHooks {
                 }
                 leavePool(entered, outer);
                 HappensBefore.release(pool);
-                finished = HappensBefore.taskEnding();
+                finished = HappensBefore.taskEnding(outerLaunch);
                 TelemetryRegistry.taskEnded();
                 AgentConcurrencyUtilHooks.leaveTask(taskBefore);
                 AgentConcurrencyUtilHooks.mdcAtTaskEnd();
@@ -354,7 +354,7 @@ final class AgentHandOffHooks {
         public @Nullable Object call() throws Exception {
             Object scheduled = starting();
             Object paused = Perturbation.taskStarting(perturbed);
-            HappensBefore.taskStarting(submitted);
+            HappensBefore.Stamp outerLaunch = HappensBefore.taskStarting(submitted);
             AsyncTestContext lentBefore = AsyncTestContext.lend(submittedIn);
             TelemetryRegistry.taskStarted(token);
             AgentConcurrencyUtilHooks.mdcAtTaskStart();
@@ -377,7 +377,7 @@ final class AgentHandOffHooks {
                 AgentConcurrencyUtilHooks.RUNNING_HANDED.set(outerRunning);
                 leavePool(entered, outer);
                 HappensBefore.release(pool);
-                finished = HappensBefore.taskEnding();
+                finished = HappensBefore.taskEnding(outerLaunch);
                 TelemetryRegistry.taskEnded();
                 AgentConcurrencyUtilHooks.leaveTask(taskBefore);
                 AgentConcurrencyUtilHooks.mdcAtTaskEnd();
@@ -391,7 +391,7 @@ final class AgentHandOffHooks {
         public @Nullable Object get() {
             Object scheduled = starting();
             Object paused = Perturbation.taskStarting(perturbed);
-            HappensBefore.taskStarting(submitted);
+            HappensBefore.Stamp outerLaunch = HappensBefore.taskStarting(submitted);
             AsyncTestContext lentBefore = AsyncTestContext.lend(submittedIn);
             TelemetryRegistry.taskStarted(token);
             AgentConcurrencyUtilHooks.mdcAtTaskStart();
@@ -414,7 +414,7 @@ final class AgentHandOffHooks {
                 AgentConcurrencyUtilHooks.RUNNING_HANDED.set(outerRunning);
                 leavePool(entered, outer);
                 HappensBefore.release(pool);
-                finished = HappensBefore.taskEnding();
+                finished = HappensBefore.taskEnding(outerLaunch);
                 TelemetryRegistry.taskEnded();
                 AgentConcurrencyUtilHooks.leaveTask(taskBefore);
                 AgentConcurrencyUtilHooks.mdcAtTaskEnd();

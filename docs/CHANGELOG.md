@@ -35,6 +35,11 @@ Releases 1.13.2 and older are in [CHANGELOG-ARCHIVE.md](CHANGELOG-ARCHIVE.md).
   thread that knew of the launch, and nothing orders it before the loop's `true`. A flag set before
   the launch, a restart, and a constructor's `running = false` stay silent.
 
+- **CI: a pull request runs only the findings regression builds it can change** (#2129). All 49 resolved
+  their dependency trees on every push and drew 429s from Maven Central in required workflows. The
+  nightly run still covers every build, and a dispatch with `usefulness-builds` now runs just those,
+  also with `usefulness-runs=0`.
+
 - **Findings decided at the end of a run name the call behind them** (#1828). `LOCK_LEAKS`,
   `FUTURE_IGNORED`, `COMPLETABLE_FUTURE_EXCEPTIONS` and `THREAD_LOCAL_LEAKS` said that a lock was
   still held, a dropped future had failed or a value was left behind, and not where. The agent now
