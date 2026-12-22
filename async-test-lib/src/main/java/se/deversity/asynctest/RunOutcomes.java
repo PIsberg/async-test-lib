@@ -247,7 +247,9 @@ public final class RunOutcomes {
      * it may record a moment later, so {@code grace} says how long after the cancel one is still
      * that. Pick it well under the retry or timer delay that would show the defect, and
      * {@link Duration#ZERO} only for a library that promises none after the cancel returns. Keep
-     * the run going long enough for a late callback to come before asserting.
+     * the run going long enough for a late callback to come before asserting. A cancel and a
+     * callback recorded under keys that are not equal, a future and its request's id, never meet,
+     * so see the check fail once on a call you do not cancel properly.
      *
      * @param grace how long after the cancel returned a callback may still record
      * @throws AssertionError listing the calls called back too late, with what each callback was
@@ -266,7 +268,7 @@ public final class RunOutcomes {
         }
         Map<String, String> late = new TreeMap<>();
         afterCancel.forEach((call, answers) -> {
-            String told = answers.stream().filter(a -> a.nanos() > allowed)
+            String told = answers.stream().filter(a -> allowed == 0 || a.nanos() > allowed)
                     .map(a -> a.outcome() + " after " + TimeUnit.NANOSECONDS.toMillis(a.nanos()) + " ms")
                     .collect(Collectors.joining(", "));
             if (!told.isEmpty()) {

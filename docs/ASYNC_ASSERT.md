@@ -466,7 +466,8 @@ values. A callback failure lists each call answered twice with what it was told,
 For a call that can be cancelled (#1971), call `recordCancelled` right after `cancel()`, `close()` or
 `removeListener` returned and keep the body waiting past the retry or timer that must no longer fire.
 `grace` covers a callback already on its way at the cancel: pick it well under that retry's delay.
-The check fails when no cancel was recorded, since it then checked nothing.
+The check fails when no cancel was recorded, since it then checked nothing. Give both calls an equal
+key: a future on one side and its request id on the other never meet, and the check passes.
 For at most once (#1939), record each competing submission with what the caller was told and
 each run from wherever the work runs, the job's step or the listener, on any thread. Two callers
 both told "accepted" for one run pass, since an idempotent submit may answer that way; a check
