@@ -536,15 +536,19 @@ once and stays silent.
 A value put back over an invalidation is reported as a stale write-back (#1945). A thread finds a key
 absent, another thread removes that key and finds nothing, or clears the map, and the first thread
 then puts what it loaded. If the load read the data before it changed, the cache serves the old value
-until something invalidates it again; the caches of MyBatis, Ebean, Apache Cayenne, OpenJPA and
-DataNucleus each had this order. Only a removal that found nothing counts, because an eviction or an
-expiry always removes an entry there is. The hooks see the order of the calls and not when the value was
-read, so the finding is a `MEDIUM` prompt, one per map, naming the keys and both threads; a `put` of a
-value that does not come from the changed data is the false positive to expect. It covers any
-`java.util.Map`, including a `HashMap` behind the cache's own lock, but not a cache whose entries sit
-behind calls that are not `Map` calls. `computeIfAbsent`, which a removal of the key waits for, and a
-load that reads the map again after the invalidation stay silent. A removal that did find an entry,
-the older value of a refresh under way, is not told from an eviction and is missed.
+until something invalidates it again, as MyBatis's second-level cache does (#1888). A removal of a key
+counts only when it found nothing, because an eviction or an expiry removes an entry there is, and a
+`clear` counts unless its thread had just called `size()` on the map, which is how a memo bounds itself.
+The hooks see the order of the calls and not when the value was read, so the finding is a `MEDIUM`
+prompt, one per map, naming the keys and both threads. The false positives to expect are a value that
+does not come from the changed data and a `clear` that frees room or resets the map between uses. It
+covers any `java.util.Map`, including a `HashMap` behind the cache's own lock, but not a cache whose
+entries sit behind calls that are not `Map` calls. Keys are matched by `equals` in a `HashMap`,
+`LinkedHashMap`, `Hashtable` or `ConcurrentHashMap` and for strings, `Integer`, `Long` and `UUID`
+in others; any other key is matched by identity, so its own `equals` is never called for a map that
+would not call it. `computeIfAbsent`, which a removal of the key waits for, and a thread that reads the
+key again after the invalidation stay silent. A removal that did find an entry, the older value of a
+refresh under way, is not told from an eviction and is missed.
 
 A conditional removal that answers success more often than there were entries to remove is
 reported too (#2033). Apache Geode 2.0.4's `Region.remove(key, value)` answered `true` to every

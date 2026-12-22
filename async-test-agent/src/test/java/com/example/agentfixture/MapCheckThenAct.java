@@ -64,6 +64,16 @@ public final class MapCheckThenAct {
         }
     }
 
+    /** {@link #loadAndPutBack}, reading the key again before it loads: nothing stale goes in (#1945). */
+    public static void lookAgainAndPut(Map<String, Object> map, String key, Runnable between) {
+        if (map.get(key) == null) {
+            between.run();
+            if (map.get(key) == null) {
+                map.put(key, new Object());
+            }
+        }
+    }
+
     /** Drops {@code key}, or everything when {@code all} is set, because the data behind it changed. */
     public static void invalidate(Map<String, Object> map, String key, boolean all) {
         if (all) {

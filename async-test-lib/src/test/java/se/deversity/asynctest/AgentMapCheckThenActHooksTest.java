@@ -1756,6 +1756,132 @@ class AgentMapCheckThenActHooksTest {
     }
 
     @Test
+    @DisplayName("a loader that saw the new value before it put is silent (#1945)")
+    void aPutAfterReadingTheNewValueIsSilent() throws InterruptedException {
+        for (Map<Object, Object> cache : List.of(new ConcurrentHashMap<>(), new HashMap<>())) {
+            Runnable replace = () -> {
+                AgentCollectionHooks.mapClear(cache);
+                AgentCollectionHooks.mapPut(cache, "user-1", "new");
+            };
+            for (Runnable sees : List.<Runnable>of(
+                    () -> AgentCollectionHooks.mapGet(cache, "user-1"),
+                    () -> AgentCollectionHooks.mapContainsKey(cache, "user-1"),
+                    () -> AgentCollectionHooks.mapPutIfAbsent(cache, "user-1", "old"),
+                    () -> AgentCollectionHooks.mapComputeIfAbsent(cache, "user-1", k -> "old"),
+                    () -> AgentCollectionHooks.mapMerge(cache, "user-1", "old", (a, b) -> a))) {
+                cache.clear();
+                assertFalse(staleWriteBack(writeBackAround(cache, replace, () -> {
+                    sees.run();
+                    AgentCollectionHooks.mapPut(cache, "user-1", "newer");
+                })), "the put follows a look at the value the invalidation left: " + cache.getClass());
+            }
+        }
+    }
+
+    @Test
+    @DisplayName("a clear right after size() bounds the map and is silent (#1945)")
+    void aClearThatBoundsTheMapIsSilent() throws InterruptedException {
+        Map<Object, Object> memo = new ConcurrentHashMap<>();
+        assertFalse(staleWriteBack(writeBackAround(memo, () -> {
+            if (AgentCollectionHooks.mapSize(memo) >= 0) {
+                AgentCollectionHooks.mapClear(memo);
+            }
+        }, () -> AgentCollectionHooks.mapPut(memo, "user-1", "pure"))));
+        Map<Object, Object> cache = new ConcurrentHashMap<>();
+        assertTrue(staleWriteBack(writeBackAround(cache, () -> {
+            AgentCollectionHooks.mapSize(cache);
+            AgentCollectionHooks.mapGet(cache, "user-2");
+            AgentCollectionHooks.mapClear(cache);
+        }, () -> AgentCollectionHooks.mapPut(cache, "user-1", "old"))), "a size asked earlier decides nothing");
+    }
+
+    /** A key a sorted map orders by {@code id}, whose own equality must not be asked. */
+    private record Hostile(String id) {
+        @Override
+        public int hashCode() {
+            throw new IllegalStateException("a sorted map never asks");
+        }
+
+        @Override
+        public boolean equals(Object o) {
+            throw new IllegalStateException("a sorted map never asks");
+        }
+    }
+
+    @Test
+    @DisplayName("a key's own equals and hashCode are not called for a map that does not call them (#1945)")
+    void aKeysOwnEqualityIsNotAskedForAMapThatDoesNotAskIt() throws InterruptedException {
+        Hostile key = new Hostile("a");
+        Hostile twin = new Hostile("a");
+        Map<Object, Object> sorted = new java.util.concurrent.ConcurrentSkipListMap<>(
+                java.util.Comparator.comparing(k -> ((Hostile) k).id()));
+        AsyncTestContext context = newContext();
+        java.util.concurrent.atomic.AtomicInteger roles = new java.util.concurrent.atomic.AtomicInteger();
+        together(context, meet -> {
+            boolean loads = roles.getAndIncrement() == 0;
+            if (loads) {
+                AsyncTestContext.nonAtomicConcurrentMapUpdateDetector().agentMissed(sorted, twin);
+                AsyncTestContext.nonAtomicConcurrentMapUpdateDetector().agentMissed(sorted, key);
+            }
+            meet.run();
+            if (!loads) {
+                AgentCollectionHooks.mapRemove(new java.util.TreeMap<>(
+                        java.util.Comparator.comparing(k -> ((Hostile) k).id())), key);
+                AsyncTestContext.nonAtomicConcurrentMapUpdateDetector().agentInvalidated(sorted, key, false,
+                        AsyncTestContext.nonAtomicConcurrentMapUpdateDetector().agentInvalidationStarts());
+            }
+            meet.run();
+            if (loads) {
+                AsyncTestContext.nonAtomicConcurrentMapUpdateDetector().agentStored(sorted, key);
+            }
+        });
+    }
+
+    @Test
+    @DisplayName("an IdentityHashMap of keys that contain each other is walked as before (#1945)")
+    void cyclicKeysOfAnIdentityMapAreNotHashed() {
+        List<Object> p = new ArrayList<>();
+        List<Object> q = new ArrayList<>();
+        p.add(q);
+        q.add(p);
+        AsyncTestContext context = newContext();
+        AsyncTestContext.install(context);
+        try {
+            Map<Object, Object> visited = new java.util.IdentityHashMap<>();
+            assertNull(AgentCollectionHooks.mapGet(visited, p));
+            assertNull(AgentCollectionHooks.mapGet(visited, q));
+            assertNull(AgentCollectionHooks.mapRemove(visited, p));
+            assertNull(AgentCollectionHooks.mapPut(visited, q, "seen"));
+        } finally {
+            AsyncTestContext.uninstall();
+        }
+    }
+
+    @Test
+    @DisplayName("an equal key built anew is the same key of a hashing map (#1945)")
+    void anEqualKeyIsTheSameKeyOfAHashMap() throws InterruptedException {
+        record Id(String table, long row) { }
+        Map<Object, Object> cache = new ConcurrentHashMap<>();
+        AsyncTestContext context = newContext();
+        java.util.concurrent.atomic.AtomicInteger roles = new java.util.concurrent.atomic.AtomicInteger();
+        together(context, meet -> {
+            boolean loads = roles.getAndIncrement() == 0;
+            if (loads) {
+                AgentCollectionHooks.mapGet(cache, new Id("user", 1));
+            }
+            meet.run();
+            if (!loads) {
+                AgentCollectionHooks.mapRemove(cache, new Id("user", 1));
+            }
+            meet.run();
+            if (loads) {
+                AgentCollectionHooks.mapPut(cache, new Id("user", 1), "old");
+            }
+        });
+        assertTrue(staleWriteBack(reportOf(context)));
+    }
+
+    @Test
     @DisplayName("an eviction, another key's removal and the loader's own removal are silent (#1945)")
     void whatInvalidatesNothingUnderWayIsSilent() throws InterruptedException {
         Map<Object, Object> evicting = new ConcurrentHashMap<>();

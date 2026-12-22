@@ -18,11 +18,15 @@ import se.deversity.asynctest.report.Violation;
  * (#1945): a thread finds a key absent, another thread removes that key and finds nothing, or
  * clears the map, and the first thread then puts what it loaded. When the load read the data
  * before the other thread changed it, the cache serves the old value until something invalidates
- * it again. MyBatis, Ebean, Cayenne, OpenJPA and DataNucleus each had this order.
+ * it again. MyBatis's second-level cache has this order (#1888).
  *
- * <p>Only a removal that found nothing counts. An eviction or an expiry removes an entry there is,
- * and a removal of a key somebody has just missed is an invalidation: its caller knows the key's
- * data changed and could not know whether a load was under way.
+ * <p>A removal of a key counts only when it found nothing. An eviction or an expiry removes an
+ * entry there is, and a removal of a key somebody has just missed is an invalidation: its caller
+ * knows the key's data changed and could not know whether a load was under way. A clear counts
+ * unless its thread had just asked the map's size, which is how a cache bounds itself.
+ *
+ * <p>Keys are compared as {@link #named} says, never by a call the map itself would not make: a
+ * key's own {@code equals} or {@code hashCode} may throw, or not end.
  *
  * <p>No lock is asked about. The removal was made between the miss and the put, so no lock both
  * threads take covered the two.
@@ -57,10 +61,11 @@ final class StaleWriteBack {
         }
     }
 
-    /** One miss waiting for its put. Touched only by its thread. */
+    /** One miss waiting for its put, its key as {@link #named} gives it. Touched only by its thread. */
     private static final class Miss {
         @Nullable Object map;
         @Nullable Object key;
+        int hash;
         int round;
         long at;
     }
@@ -69,12 +74,27 @@ final class StaleWriteBack {
     private static final class Misses {
         final @Nullable Miss[] slots = new Miss[REMEMBERED];
         int next;
+        /** The map whose size was this thread's last call here, {@code null} when it was another call. */
+        @Nullable Object sized;
 
-        /** {@return the waiting miss of {@code key} in {@code map}, or {@code null}} */
+        /** {@return whether a miss in {@code map} waits, asked first so a call on another map costs no key} */
         @SuppressWarnings("ReferenceEquality") // one map, by identity
-        @Nullable Miss of(Map<?, ?> map, @Nullable Object key) {
+        boolean waitIn(Map<?, ?> map) {
             for (Miss miss : slots) {
-                if (miss != null && miss.map == map && Objects.equals(miss.key, key)) { // NOPMD CompareObjectsWithEquals - one map
+                if (miss != null && miss.map == map) { // NOPMD CompareObjectsWithEquals - one map
+                    return true;
+                }
+            }
+            return false;
+        }
+
+        /** {@return the waiting miss of the key {@code named} in {@code map}, or {@code null}} */
+        @SuppressWarnings("ReferenceEquality") // one map, by identity
+        @Nullable Miss of(Map<?, ?> map, @Nullable Object named) {
+            int hash = Objects.hashCode(named);
+            for (Miss miss : slots) {
+                if (miss != null && miss.map == map // NOPMD CompareObjectsWithEquals - one map
+                        && miss.hash == hash && Objects.equals(miss.key, named)) {
                     return miss;
                 }
             }
@@ -121,15 +141,59 @@ final class StaleWriteBack {
         this.labels = labels;
     }
 
+    /**
+     * {@return what stands for {@code key} here} The key itself for a JDK value type, which any map
+     * may be asked about, and for any key of a JDK map that hashes its keys, which has just called
+     * the same methods; else its identity, so a sorted map or an {@code IdentityHashMap} never makes
+     * the detector call a key's own {@code equals} or {@code hashCode}.
+     */
+    private static @Nullable Object named(Map<?, ?> map, @Nullable Object key) {
+        if (key == null) {
+            return null;
+        }
+        Class<?> hashed = map.getClass();
+        Class<?> type = key.getClass();
+        boolean comparable = hashed == ConcurrentHashMap.class || hashed == java.util.HashMap.class
+                || hashed == java.util.LinkedHashMap.class || hashed == java.util.Hashtable.class
+                || (!(map instanceof java.util.IdentityHashMap)
+                && (type == String.class || type == Long.class || type == Integer.class || type == java.util.UUID.class));
+        return comparable ? key : new IdentityKey(key);
+    }
+
+    /** Notes that the calling thread's last call was {@code map.size()}: a clear next bounds the map. */
+    void sized(Map<?, ?> map) {
+        misses.get().sized = map;
+    }
+
+    /**
+     * Drops the calling thread's miss of {@code key}: the thread has read the key's value since, or
+     * let the map compute it, so what it puts next does not come from a load before that.
+     */
+    void settled(Map<?, ?> map, @Nullable Object key) {
+        Misses mine = misses.get();
+        mine.sized = null;
+        if (!mine.waitIn(map)) {
+            return;
+        }
+        Miss miss = mine.of(map, named(map, key));
+        if (miss != null) {
+            miss.map = null;
+            miss.key = null;
+        }
+    }
+
     /** Notes that the calling thread's read of {@code key}, which has returned, found it absent. */
     void missed(Map<?, ?> map, @Nullable Object key) {
         Misses mine = misses.get();
-        Miss miss = mine.of(map, key);
+        mine.sized = null;
+        Object named = named(map, key);
+        Miss miss = mine.of(map, named);
         if (miss == null) {
             miss = mine.oldest();
         }
         miss.map = map;
-        miss.key = key;
+        miss.key = named;
+        miss.hash = Objects.hashCode(named);
         miss.round = SelfGuard.RoundThreads.roundNow();
         miss.at = order.get();
     }
@@ -143,7 +207,14 @@ final class StaleWriteBack {
      * Notes that a removal of {@code key} returned and had found nothing, or, when {@code clear} is
      * set, that a clear of {@code map} returned.
      */
+    @SuppressWarnings("ReferenceEquality") // one map, by identity
     void invalidated(Map<?, ?> map, @Nullable Object key, boolean clear, long started) {
+        Misses mine = misses.get();
+        boolean bounding = clear && mine.sized == map; // NOPMD CompareObjectsWithEquals - one map
+        mine.sized = null;
+        if (bounding) {
+            return;
+        }
         Thread me = Thread.currentThread();
         Invalidation made = new Invalidation(started, me.threadId(), me.getName(), clear);
         Round round = roundFor(SelfGuard.RoundThreads.roundNow());
@@ -152,7 +223,7 @@ final class StaleWriteBack {
                 round.clears.put(new IdentityKey(map), made);
             }
         } else if (round.keys.size() < MAX_KEPT) {
-            round.keys.put(new Slot(new IdentityKey(map), key), made);
+            round.keys.put(new Slot(new IdentityKey(map), named(map, key)), made);
         }
     }
 
@@ -171,7 +242,13 @@ final class StaleWriteBack {
 
     /** Judges a put of {@code key} the calling thread is about to make, or has just made, against its miss. */
     void stored(Map<?, ?> map, @Nullable Object key) {
-        Miss miss = misses.get().of(map, key);
+        Misses mine = misses.get();
+        mine.sized = null;
+        if (!mine.waitIn(map)) {
+            return;
+        }
+        Object named = named(map, key);
+        Miss miss = mine.of(map, named);
         if (miss == null) {
             return;
         }
@@ -184,7 +261,7 @@ final class StaleWriteBack {
             return;
         }
         IdentityKey identity = new IdentityKey(map);
-        Invalidation by = overtook(round.keys.get(new Slot(identity, key)), at);
+        Invalidation by = overtook(round.keys.get(new Slot(identity, named)), at);
         if (by == null) {
             by = overtook(round.clears.get(identity), at);
         }
@@ -233,8 +310,8 @@ final class StaleWriteBack {
                             + " absent, another thread then %s (%s), and the first put its value (%s). If that value"
                             + " was read before the data behind the key changed, the map now serves the old one and"
                             + " the invalidation is lost. Load inside computeIfAbsent, which a remove of the key"
-                            + " waits for, or take a version before the load and drop the value when it moved"
-                            + SelfGuard.REPORT_NOTE + ".",
+                            + " waits for, or take a version before the load and drop the value when it moved. A"
+                            + " clear that only frees room invalidates nothing.",
                     site.label, site.firstAt, String.join(", ", keys),
                     count > keys.size() && keys.size() == KEYS_SHOWN ? " and others" : "", count, how,
                     String.join(", ", site.invalidators), String.join(", ", site.writers));

@@ -635,6 +635,29 @@ public final class NonAtomicConcurrentMapUpdateDetector {
     }
 
     /**
+     * Records that the calling thread read {@code key} and found a value, or let the map compute
+     * one, so its earlier miss of the key says nothing about what it puts next (#1945).
+     *
+     * @param map the map called, by identity
+     * @param key the key called with
+     * @since 1.17.0
+     */
+    public void agentMissSettled(Map<?, ?> map, @Nullable Object key) {
+        staleWriteBacks.settled(map, key);
+    }
+
+    /**
+     * Records a woven {@code size}: the thread's next call, when it is a {@code clear}, bounds the
+     * map and invalidates nothing (#1945).
+     *
+     * @param map the map asked, by identity
+     * @since 1.17.0
+     */
+    public void agentSized(Map<?, ?> map) {
+        staleWriteBacks.sized(map);
+    }
+
+    /**
      * Records a woven {@code put}, or a {@code putIfAbsent} that stored, and judges it against the
      * calling thread's miss of the key (#1945).
      *

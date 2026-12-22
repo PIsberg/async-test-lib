@@ -565,7 +565,9 @@ act depended on the check. Under the map's own monitor it stays silent.
 A value put back over an invalidation is reported too, on any `Map` (#1945): a thread's `get` or
 `containsKey` finds a key absent, another thread's `remove` of that key finds nothing, or it calls
 `clear`, and the first thread then `put`s the key, or stores it with `putIfAbsent`, all in one round. A
-removal that found an entry does not count, since an eviction is one, and neither does the loader's own.
+removal that found an entry does not count, since an eviction is one, nor does a `clear` right after the
+same thread's `size()`, which bounds the map, nor the loader's own. A loader that has read a value for the
+key since, or let the map compute it, is silent.
 
 A collection held as a map's value is followed through the same hooks (#1955), on a map whose
 `get` has no effect: a JDK `ConcurrentMap`, a `Hashtable`, or a `Collections.synchronizedMap`

@@ -270,6 +270,8 @@ public final class AgentCollectionHooks {
         }
         if (absent) {
             detector.agentMissed(receiver, key);
+        } else {
+            detector.agentMissSettled(receiver, key);
         }
         if (selfSynchronized(receiver)) {
             detector.agentCheck(receiver, key, absent, read);
@@ -334,6 +336,8 @@ public final class AgentCollectionHooks {
         }
         if (present == null) {
             detector.agentStored(receiver, key);
+        } else {
+            detector.agentMissSettled(receiver, key);
         }
         if (selfSynchronized(receiver)) {
             detector.agentPutIfAbsent(receiver, key, value, present);
@@ -2213,6 +2217,15 @@ public final class AgentCollectionHooks {
         }
     }
 
+    /** Tells the check-then-act detector that the map itself computes {@code key}'s value now (#1945). */
+    private static void missSettled(Map<Object, Object> receiver, @Nullable Object key) {
+        NonAtomicConcurrentMapUpdateDetector detector =
+                AsyncTestContext.currentNonAtomicConcurrentMapUpdateDetector();
+        if (detector != null) {
+            detector.agentMissSettled(receiver, key);
+        }
+    }
+
     /** {@return whether {@code map} holds no null value, so a null back from it means absent} */
     private static boolean nullFree(Map<?, ?> map) {
         return map instanceof java.util.concurrent.ConcurrentMap || map instanceof java.util.Hashtable;
@@ -2671,6 +2684,11 @@ public final class AgentCollectionHooks {
         ControlledSchedule.point();
         int size = receiver.size();
         keylessCheck(receiver, false);
+        NonAtomicConcurrentMapUpdateDetector detector =
+                AsyncTestContext.currentNonAtomicConcurrentMapUpdateDetector();
+        if (detector != null) {
+            detector.agentSized(receiver);
+        }
         return size;
     }
 
@@ -2709,6 +2727,7 @@ public final class AgentCollectionHooks {
         Perturbation.key(receiver, key, true); // a check-then-act on the key is a window (#2072)
         record(receiver, "compute", true);
         claimsUntracked(receiver);
+        missSettled(receiver, key);
         Object token = AtomicMapUpdateTokens.tokenFor(receiver, key);
         HeldLocks.acquired(token);
         try {
@@ -2733,6 +2752,7 @@ public final class AgentCollectionHooks {
         Perturbation.key(receiver, key, true); // a check-then-act on the key is a window (#2072)
         record(receiver, "computeIfPresent", true);
         claimsUntracked(receiver);
+        missSettled(receiver, key);
         Object token = AtomicMapUpdateTokens.tokenFor(receiver, key);
         HeldLocks.acquired(token);
         try {
@@ -2761,6 +2781,7 @@ public final class AgentCollectionHooks {
         }
         record(receiver, "computeIfAbsent", true);
         claimsUntracked(receiver);
+        missSettled(receiver, key);
         Object token = AtomicMapUpdateTokens.tokenFor(receiver, key);
         HeldLocks.acquired(token);
         try {
@@ -2801,6 +2822,7 @@ public final class AgentCollectionHooks {
         Perturbation.key(receiver, key, true); // a check-then-act on the key is a window (#2072)
         record(receiver, "merge", true);
         claimsUntracked(receiver);
+        missSettled(receiver, key);
         Object token = AtomicMapUpdateTokens.tokenFor(receiver, key);
         HeldLocks.acquired(token);
         try {
