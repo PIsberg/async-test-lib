@@ -65,8 +65,7 @@ public final class CachedHashBean {
     public int startAndAnswer(Runnable starting, String running) {
         int s = startedAs;
         if (s == 0) {
-            startedAs = running.length();
-            starting.run();
+            startedAs = hashOf(running, starting);
         }
         return s;
     }
