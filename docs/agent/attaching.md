@@ -579,8 +579,12 @@ netty-socketio's `join` against a `leave` that drops the room with
 `remove(room, Collections.emptySet())` (`LostRoomMemberWeavingTest`, whose twin reads the room back
 after the removal and retries). A member added before the removal began would have made the
 comparison fail, so an older mark, or a collection swapped in under the key between the read and the
-removal, counts nothing. A `Hashtable`, a synchronized wrapper and a map class outside the JDK are
-not followed, since their `get` may reorder or refresh an entry. Not followed either: a
+removal, counts nothing. The same rule drops an add numbered just before the removal began but stored
+after the map compared: a real loss, missed on purpose (#2104, accepted; 2 of 18 losses measured
+over three runs of the netty-socketio probe), since letting such adds count brought back 120 to 239
+false members per run. A map class outside the JDK and a cache's `asMap()` view stay unfollowed
+(#2103, accepted): the read before a removal could reorder, refresh or create an entry there, which
+would change the program under test, and no real case of either has been met. Not followed either: a
 collection read under a second map or key, `List.addAll(int, c)`, and a `remove(key)` without a
 value. A thread's `addAll` counts as one add of its first element, so of a batch lost whole one
 member is reported. A JDK queue or deque other than `LinkedList` compares by identity, so the only
