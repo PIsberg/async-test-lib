@@ -1625,6 +1625,55 @@ class CorpusAgentPairLaneTest {
         counted(() -> fillTheRoundsKey(GUARDED_FILL, GUARDED_FILL_TICKETS, true));
     }
 
+    // --- a value put back over an invalidation (#1945) ----------------------------------------
+
+    private static final ConcurrentMap<String, Object> STALE_CACHE = new ConcurrentHashMap<>();
+
+    private static final AtomicInteger STALE_CACHE_TICKETS = new AtomicInteger();
+
+    private static final ConcurrentMap<String, Object> RELOADED_CACHE = new ConcurrentHashMap<>();
+
+    private static final AtomicInteger RELOADED_CACHE_TICKETS = new AtomicInteger();
+
+    /**
+     * One worker a round misses the round's key and puts what it loaded, and the other five remove
+     * the key, or clear the map every other round, between the two. When {@code looksAgain} is set
+     * the loader reads the key again after them, so its load is newer than the invalidation.
+     */
+    private static void loadAroundAnInvalidation(ConcurrentMap<String, Object> cache, AtomicInteger tickets,
+                                                 boolean looksAgain) throws InterruptedException {
+        int ticket = tickets.getAndIncrement();
+        boolean loader = ticket % THREADS == 0;
+        int round = ticket / THREADS;
+        String key = "round-" + round;
+        everyWorkerIsHere();
+        boolean missed = loader && cache.get(key) == null;
+        everyWorkerIsHere();
+        if (!loader) {
+            if (round % 2 == 0) {
+                cache.remove(key);
+            } else {
+                cache.clear();
+            }
+        }
+        everyWorkerIsHere();
+        if (missed && (!looksAgain || cache.get(key) == null)) {
+            cache.put(key, new Object());
+        }
+    }
+
+    /** The value loaded before the invalidation is put back after it, as MyBatis did (#1945). */
+    @AsyncTest(threads = THREADS, invocations = INVOCATIONS, timeoutMs = 20_000, detectAll = true)
+    void agent_cacheMap_putBackOverAnInvalidation() {
+        counted(() -> loadAroundAnInvalidation(STALE_CACHE, STALE_CACHE_TICKETS, false));
+    }
+
+    /** The same calls with a second look after the invalidation, so nothing stale goes in (#1945). */
+    @AsyncTest(threads = THREADS, invocations = INVOCATIONS, timeoutMs = 20_000, detectAll = true)
+    void agent_cacheMap_loadedAgainAfterAnInvalidation() {
+        counted(() -> loadAroundAnInvalidation(RELOADED_CACHE, RELOADED_CACHE_TICKETS, true));
+    }
+
     // --- An executor the body creates, and a future it discards -------------------------------
 
     /**

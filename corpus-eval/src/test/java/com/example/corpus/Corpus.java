@@ -1508,6 +1508,23 @@ final class Corpus {
                             + "monitor, so the first worker's put is what every later check "
                             + "sees and no value is dropped"),
 
+            new RecordingSubject("agent_cacheMap_putBackOverAnInvalidation", JDK,
+                    "java.util.concurrent.ConcurrentHashMap",
+                    DetectorType.CONCURRENT_MAP_CHECK_THEN_ACT, Contract.THREAD_SAFE,
+                    RecordingSubject.Expectation.MUST_FIRE,
+                    "one worker misses the round's key, the others remove it, finding nothing, or "
+                            + "clear the map, and the first then puts what it loaded before that, "
+                            + "so the invalidation is lost. Nothing is recorded: the hooks order "
+                            + "the miss, the removal and the put (#1945)",
+                    IssueSeverity.MEDIUM),
+
+            new RecordingSubject("agent_cacheMap_loadedAgainAfterAnInvalidation", JDK,
+                    "java.util.concurrent.ConcurrentHashMap",
+                    DetectorType.CONCURRENT_MAP_CHECK_THEN_ACT, Contract.THREAD_SAFE,
+                    RecordingSubject.Expectation.MUST_STAY_SILENT,
+                    "the same calls, and the loader reads the key again after the removals, so the "
+                            + "value it puts was loaded after them (#1945)"),
+
             new RecordingSubject("agent_executor_createdAndLeftRunning", JDK,
                     "java.util.concurrent.Executors",
                     DetectorType.EXECUTOR_SHUTDOWN, Contract.THREAD_SAFE,

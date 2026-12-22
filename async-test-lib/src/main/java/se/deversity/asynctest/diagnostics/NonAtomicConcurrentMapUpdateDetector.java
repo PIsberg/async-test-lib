@@ -118,6 +118,13 @@ import org.jspecify.annotations.Nullable;
  * waits for it and only a join with no recheck loses. One that follows its own emptiness check
  * (#2115) loses a confirmed member there as on a {@code ConcurrentMap}.
  *
+ * <p>With the agent attached, a value put back over an invalidation is reported too (#1945): a
+ * thread finds a key absent, another thread removes that key and finds nothing, or clears the map,
+ * and the first thread then puts what it loaded. A load that read before the change leaves the old
+ * value in the cache for good. A removal that found an entry is not counted, since an eviction is
+ * one. The agent cannot see when the value was read, so the finding is a {@code MEDIUM}
+ * {@code PROMPT}, one per map, on any {@code java.util.Map}.
+ *
  * <p>Usage:
  * <pre>{@code
  * var d = new NonAtomicConcurrentMapUpdateDetector();
@@ -609,6 +616,57 @@ public final class NonAtomicConcurrentMapUpdateDetector {
         pending.read = read;
         pending.absent = absent;
         pending.round = SelfGuard.RoundThreads.roundNow();
+    }
+
+    /** What was put back over another thread's invalidation (#1945). */
+    private final StaleWriteBack staleWriteBacks = new StaleWriteBack(unnamedLabels);
+
+    /**
+     * Records that a woven read of any map found {@code key} absent, the start of a stale
+     * write-back (#1945). Unlike {@link #agentCheck}, for maps that do not synchronize themselves
+     * too: a cache behind a lock of its own has the same window.
+     *
+     * @param map the map read, by identity
+     * @param key the key found absent
+     * @since 1.17.0
+     */
+    public void agentMissed(Map<?, ?> map, @Nullable Object key) {
+        staleWriteBacks.missed(map, key);
+    }
+
+    /**
+     * Records a woven {@code put}, or a {@code putIfAbsent} that stored, and judges it against the
+     * calling thread's miss of the key (#1945).
+     *
+     * @param map the map written, by identity
+     * @param key the key written
+     * @since 1.17.0
+     */
+    public void agentStored(Map<?, ?> map, @Nullable Object key) {
+        staleWriteBacks.stored(map, key);
+    }
+
+    /**
+     * {@return the position of a woven {@code remove} or {@code clear} about to run, for
+     * {@link #agentInvalidated}}
+     *
+     * @since 1.17.0
+     */
+    public long agentInvalidationStarts() {
+        return staleWriteBacks.invalidationStarts();
+    }
+
+    /**
+     * Records a woven {@code remove} that found nothing, or a {@code clear}, after it returned (#1945).
+     *
+     * @param map     the map invalidated, by identity
+     * @param key     the key removed; not read for a clear
+     * @param clear   whether the call was a {@code clear}
+     * @param started what {@link #agentInvalidationStarts} answered before the call
+     * @since 1.17.0
+     */
+    public void agentInvalidated(Map<?, ?> map, @Nullable Object key, boolean clear, long started) {
+        staleWriteBacks.invalidated(map, key, clear, started);
     }
 
     /**
@@ -1828,6 +1886,7 @@ public final class NonAtomicConcurrentMapUpdateDetector {
         addLostMembers(r);
         addUncheckedLostMembers(r);
         addOverClaimedRemovals(r);
+        staleWriteBacks.addTo(r);
         return DetectorFailurePolicy.checkedReport(this, r);
     }
 
@@ -1982,8 +2041,9 @@ public final class NonAtomicConcurrentMapUpdateDetector {
          * put is a {@code PROMPT} (#1249); a value built on a miss that lost its {@code putIfAbsent}
          * is a {@code MEDIUM} {@code PROMPT} (#2008); a member left in a collection another thread
          * unlinked is a {@code HIGH} {@code PROMPT} (#1955), one whose adder never read the key
-         * again a {@code MEDIUM} {@code PROMPT} (#2101), and removals of a key that answered success
-         * more often than there were entries a {@code HIGH} {@code PROMPT} (#2033)}
+         * again a {@code MEDIUM} {@code PROMPT} (#2101), removals of a key that answered success
+         * more often than there were entries a {@code HIGH} {@code PROMPT} (#2033), and a value put
+         * back over an invalidation a {@code MEDIUM} {@code PROMPT} (#1945)}
          *
          * @since 1.14.3
          */
@@ -2006,6 +2066,7 @@ public final class NonAtomicConcurrentMapUpdateDetector {
               .append("    - Replace get-then-put read-modify-write with compute or merge.\n")
               .append("    - Hold one lock across a size or isEmpty check and the put it decides.\n")
               .append("    - Drop an entry whose value is a collection inside computeIfPresent, and add to it inside compute.\n")
+              .append("    - Load a cached value inside computeIfAbsent, or drop it when a version taken before the load moved.\n")
               .append("    - These methods perform the whole compound operation atomically.\n");
             return sb.toString();
         }

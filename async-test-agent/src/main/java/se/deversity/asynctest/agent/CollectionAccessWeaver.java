@@ -446,6 +446,8 @@ final class CollectionAccessWeaver {
             Entry.call(Map.class, "remove", "mapRemove", Object.class),
             // The conditional two-argument removal, which is a mutation like its sibling (#440).
             Entry.call(Map.class, "remove", "mapRemove", Object.class, Object.class),
+            // The whole-map removal, for the values put back over it (#1945).
+            Entry.call(Map.class, "clear", "mapClear"),
             Entry.call(Map.class, "containsKey", "mapContainsKey", Object.class),
             // The keyless checks of a check-then-act, if (map.size() < LIMIT) map.put(k, v) (#1249).
             Entry.call(Map.class, "size", "mapSize"),

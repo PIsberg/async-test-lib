@@ -479,7 +479,7 @@ classes were silent for exactly this reason ([corpus eval](../analysis/corpus-ev
 ```
 
 What is rewritten is an explicit table in `CollectionAccessWeaver`: `Map.put/get/remove/containsKey`,
-`Map.size/isEmpty`, `Map.compute/computeIfPresent/computeIfAbsent/merge`, `Map.replace/putAll` and
+`Map.size/isEmpty/clear`, `Map.compute/computeIfPresent/computeIfAbsent/merge`, `Map.replace/putAll` and
 `Properties.getProperty/setProperty` (#2095),
 `Collection.add/addAll/remove/removeIf/contains/clear`, `List.get/set`,
 `Queue.offer/poll/peek/remove/isEmpty/element`,
@@ -561,6 +561,11 @@ check together. The thread's next `put` or `remove` on the same map in the same 
 and it is reported when another thread's `put` or `remove` on the map landed between the two with
 no lock held from the check through the act, graded `PROMPT`, since the agent cannot see that the
 act depended on the check. Under the map's own monitor it stays silent.
+
+A value put back over an invalidation is reported too, on any `Map` (#1945): a thread's `get` or
+`containsKey` finds a key absent, another thread's `remove` of that key finds nothing, or it calls
+`clear`, and the first thread then `put`s the key, or stores it with `putIfAbsent`, all in one round. A
+removal that found an entry does not count, since an eviction is one, and neither does the loader's own.
 
 A collection held as a map's value is followed through the same hooks (#1955), on a map whose
 `get` has no effect: a JDK `ConcurrentMap`, a `Hashtable`, or a `Collections.synchronizedMap`

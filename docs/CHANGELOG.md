@@ -10,6 +10,13 @@ Releases 1.13.2 and older are in [CHANGELOG-ARCHIVE.md](CHANGELOG-ARCHIVE.md).
 
 ### Added
 
+- **A value put back over an invalidation is reported** (#1945). A thread misses a key, another thread
+  removes that key, finding nothing, or clears the map, and the first then puts what it had loaded:
+  the cache serves the old value and the invalidation is lost, as in MyBatis, Ebean, Cayenne, OpenJPA and
+  DataNucleus. With the agent attached, `CONCURRENT_MAP_CHECK_THEN_ACT` now reports that order as a
+  `MEDIUM` prompt, one per map, on any `Map`. `Map.clear` is woven for it, so two threads that
+  clear a plain `HashMap` are a shared-collection finding too, as with `Collection.clear`.
+
 - **The DataSketches miss is also pinned on its current release** (#1711). The corpus runs 7.0.1, the
   newest its Java 21 leg can load; a JDK 25 regression build now holds the same two facts on 9.1.0:
   `compact()` throws while writers update, and no detector reports it. Tests only.

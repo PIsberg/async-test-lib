@@ -58,6 +58,10 @@ class CollectionAccessWeaverTest {
             return receiver.remove(key, value);
         }
 
+        public static void mapClear(Map<Object, Object> receiver) {
+            receiver.clear();
+        }
+
         public static boolean mapContainsKey(Map<Object, Object> receiver, Object key) {
             return receiver.containsKey(key);
         }

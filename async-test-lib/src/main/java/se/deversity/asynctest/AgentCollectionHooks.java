@@ -265,7 +265,13 @@ public final class AgentCollectionHooks {
                                   boolean read) {
         NonAtomicConcurrentMapUpdateDetector detector =
                 AsyncTestContext.currentNonAtomicConcurrentMapUpdateDetector();
-        if (detector != null && selfSynchronized(receiver)) {
+        if (detector == null) {
+            return;
+        }
+        if (absent) {
+            detector.agentMissed(receiver, key);
+        }
+        if (selfSynchronized(receiver)) {
             detector.agentCheck(receiver, key, absent, read);
         }
     }
@@ -298,7 +304,13 @@ public final class AgentCollectionHooks {
                                 @Nullable Object value, boolean remove) {
         NonAtomicConcurrentMapUpdateDetector detector =
                 AsyncTestContext.currentNonAtomicConcurrentMapUpdateDetector();
-        if (detector != null && selfSynchronized(receiver)) {
+        if (detector == null) {
+            return;
+        }
+        if (!remove) {
+            detector.agentStored(receiver, key);
+        }
+        if (selfSynchronized(receiver)) {
             detector.agentAct(receiver, key, value, remove);
         }
     }
@@ -317,7 +329,13 @@ public final class AgentCollectionHooks {
                                         @Nullable Object value, @Nullable Object present) {
         NonAtomicConcurrentMapUpdateDetector detector =
                 AsyncTestContext.currentNonAtomicConcurrentMapUpdateDetector();
-        if (detector != null && selfSynchronized(receiver)) {
+        if (detector == null) {
+            return;
+        }
+        if (present == null) {
+            detector.agentStored(receiver, key);
+        }
+        if (selfSynchronized(receiver)) {
             detector.agentPutIfAbsent(receiver, key, value, present);
         }
     }
@@ -2226,11 +2244,35 @@ public final class AgentCollectionHooks {
         actHalf(receiver, key, null, true);
         NonAtomicConcurrentMapUpdateDetector claims = claimsFor(receiver);
         int round = claims != null ? claims.claimRound() : 0;
+        NonAtomicConcurrentMapUpdateDetector detector =
+                AsyncTestContext.currentNonAtomicConcurrentMapUpdateDetector();
+        long started = detector != null ? detector.agentInvalidationStarts() : 0;
         Object removed = receiver.remove(key);
         if (removed != null && claims != null) {
             claims.agentClaim(receiver, key, true, round);
         }
+        if (removed == null && detector != null) {
+            detector.agentInvalidated(receiver, key, false, started);
+        }
         return received(receiver, removed);
+    }
+
+    /**
+     * Weaves {@code Map.clear}, a write to the map as {@code Collection.clear} is, and an
+     * invalidation a value loaded before it may be put back over (#1945).
+     *
+     * @param receiver the map
+     */
+    public static void mapClear(Map<Object, Object> receiver) {
+        ControlledSchedule.point();
+        record(receiver, "clear", true);
+        NonAtomicConcurrentMapUpdateDetector detector =
+                AsyncTestContext.currentNonAtomicConcurrentMapUpdateDetector();
+        long started = detector != null ? detector.agentInvalidationStarts() : 0;
+        receiver.clear();
+        if (detector != null) {
+            detector.agentInvalidated(receiver, null, true, started);
+        }
     }
 
     /**

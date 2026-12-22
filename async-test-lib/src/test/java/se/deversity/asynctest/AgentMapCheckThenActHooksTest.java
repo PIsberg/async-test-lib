@@ -1684,6 +1684,95 @@ class AgentMapCheckThenActHooksTest {
         }
     }
 
+    /**
+     * A loader misses {@code key} and stores after {@code other} ran on a second thread, the order a
+     * cache is left stale by (#1945).
+     */
+    private static NonAtomicConcurrentMapUpdateDetector.Report writeBackAround(
+            Map<Object, Object> cache, Runnable other, Runnable afterwards) throws InterruptedException {
+        AsyncTestContext context = newContext();
+        java.util.concurrent.atomic.AtomicInteger roles = new java.util.concurrent.atomic.AtomicInteger();
+        together(context, meet -> {
+            boolean loads = roles.getAndIncrement() == 0;
+            if (loads) {
+                AgentCollectionHooks.mapGet(cache, "user-1");
+            }
+            meet.run();
+            if (!loads) {
+                other.run();
+            }
+            meet.run();
+            if (loads) {
+                afterwards.run();
+            }
+        });
+        return reportOf(context);
+    }
+
+    private static boolean staleWriteBack(NonAtomicConcurrentMapUpdateDetector.Report report) {
+        return report.violations.stream().anyMatch(v -> v.startsWith("Stale write-back"));
+    }
+
+    @Test
+    @DisplayName("a value put back after another thread's remove of the missed key is reported (#1945)")
+    void aPutOverAnInvalidationThatFoundNothingIsReported() throws InterruptedException {
+        for (Map<Object, Object> cache : List.of(new ConcurrentHashMap<>(), new HashMap<>())) {
+            NonAtomicConcurrentMapUpdateDetector.Report report = writeBackAround(cache,
+                    () -> AgentCollectionHooks.mapRemove(cache, "user-1"),
+                    () -> AgentCollectionHooks.mapPut(cache, "user-1", "old"));
+            assertTrue(staleWriteBack(report), "miss, remove by another thread, put: " + report);
+            int at = report.violations.indexOf(report.violations.stream()
+                    .filter(v -> v.startsWith("Stale write-back")).findFirst().orElseThrow());
+            assertTrue(report.violations.get(at).contains("'user-1'"), report.violations.get(at));
+            assertEquals(TrustTier.PROMPT, report.grades().get(at).tier(),
+                    "the order was seen; when the value was read was not");
+        }
+    }
+
+    @Test
+    @DisplayName("a value put back, or offered with putIfAbsent, after another thread's clear is reported (#1945)")
+    void aPutOverAClearIsReported() throws InterruptedException {
+        Map<Object, Object> cache = new ConcurrentHashMap<>();
+        assertTrue(staleWriteBack(writeBackAround(cache, () -> AgentCollectionHooks.mapClear(cache),
+                () -> AgentCollectionHooks.mapPut(cache, "user-1", "old"))), "put after a clear");
+        Map<Object, Object> offered = new ConcurrentHashMap<>();
+        assertTrue(staleWriteBack(writeBackAround(offered, () -> AgentCollectionHooks.mapClear(offered),
+                () -> AgentCollectionHooks.mapPutIfAbsent(offered, "user-1", "old"))),
+                "putIfAbsent stores as well once the map is empty, so it does not help here");
+    }
+
+    @Test
+    @DisplayName("a load that looks again after the invalidation is silent (#1945)")
+    void aLoadStartedAfterTheInvalidationIsSilent() throws InterruptedException {
+        Map<Object, Object> cache = new ConcurrentHashMap<>();
+        assertFalse(staleWriteBack(writeBackAround(cache, () -> AgentCollectionHooks.mapClear(cache), () -> {
+            AgentCollectionHooks.mapGet(cache, "user-1");
+            AgentCollectionHooks.mapPut(cache, "user-1", "new");
+        })), "the value put was loaded after the clear");
+        Map<Object, Object> computed = new ConcurrentHashMap<>();
+        assertFalse(staleWriteBack(writeBackAround(computed, () -> AgentCollectionHooks.mapRemove(computed, "user-1"),
+                () -> AgentCollectionHooks.mapComputeIfAbsent(computed, "user-1", k -> "new"))),
+                "computeIfAbsent loads inside the call, which is the fix");
+    }
+
+    @Test
+    @DisplayName("an eviction, another key's removal and the loader's own removal are silent (#1945)")
+    void whatInvalidatesNothingUnderWayIsSilent() throws InterruptedException {
+        Map<Object, Object> evicting = new ConcurrentHashMap<>();
+        assertFalse(staleWriteBack(writeBackAround(evicting, () -> {
+            AgentCollectionHooks.mapPut(evicting, "user-1", "theirs");
+            AgentCollectionHooks.mapRemove(evicting, "user-1");
+        }, () -> AgentCollectionHooks.mapPut(evicting, "user-1", "mine"))), "the removal found an entry");
+        Map<Object, Object> other = new ConcurrentHashMap<>();
+        assertFalse(staleWriteBack(writeBackAround(other, () -> AgentCollectionHooks.mapRemove(other, "user-2"),
+                () -> AgentCollectionHooks.mapPut(other, "user-1", "mine"))), "another key");
+        Map<Object, Object> own = new ConcurrentHashMap<>();
+        assertFalse(staleWriteBack(writeBackAround(own, () -> { }, () -> {
+            AgentCollectionHooks.mapRemove(own, "user-1");
+            AgentCollectionHooks.mapPut(own, "user-1", "mine");
+        })), "the loader removed the key itself");
+    }
+
     /** A concurrent map outside the JDK that counts its gets. */
     private static final class CountingMap extends ConcurrentHashMap<Object, Object> {
         private static final long serialVersionUID = 1L;
