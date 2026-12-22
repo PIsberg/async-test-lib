@@ -220,6 +220,11 @@ Releases 1.13.2 and older are in [CHANGELOG-ARCHIVE.md](CHANGELOG-ARCHIVE.md).
 
 ### Changed
 
+- **The largest classes have a ceiling** (#2132). `AgentConcurrencyUtilHooks` and
+  `TelemetryRegistry` doubled in five weeks with no single change to blame. `MainClassSizeTest`
+  records a ceiling in lines of code, comments not counted, for each main class over 1,000, and
+  fails when one is passed or left more than 400 lines above its class. Tests only.
+
 - **Main builds the next `-SNAPSHOT` between releases** (#2130). After 1.16.0, main had stayed on
   1.16.0, so a `mvn install` from it wrote a jar under the coordinate Central serves, and that jar
   shadowed the release for every consumer on the machine (during the 1.15.2 release a local 1.15.2
