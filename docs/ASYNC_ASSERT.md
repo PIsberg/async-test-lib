@@ -100,7 +100,11 @@ try (LoopbackLink link = LoopbackLink.to(server.port())) {
 
 `LoopbackLink` forwards every connection made to its loopback port to the target, and `cut()`
 closes all of them, including one the client has made but the link has not yet taken up. The
-client sees its connection closed or reset; a link that goes silent is not simulated.
+client sees its connection closed or reset. `cutClientSide()` (1.17.0) closes only the client's side:
+the server keeps a connection that says nothing more, as after a dropped NAT entry, until it closes it
+itself or the next `cut()` does. A server that makes a returning client wait for the old connection to
+end stalls under it and passes a plain `cut()`; RSocket-Java 1.1.5 does that on resume (#1953). A link that
+goes silent for the client is not simulated.
 `cut(Duration)` also refuses new connections for that long: a connect succeeds and the connection
 is closed at once. Overlapping windows end with the last. A delivery is timed from the start of its
 send until its check returns `true`, polled every 5 ms for up to ten times the bound, so the
@@ -117,6 +121,24 @@ request nobody is listening on. When the delivery before the disruption is alrea
 the check fails without disrupting anything, since the bound would then measure nothing. The bound
 is whole milliseconds, from 1 ms to a day. Each forwarded connection costs two platform daemon
 threads, and a half-closed connection is closed in full.
+
+### Coming to rest after a disruption: `assertSettles` (1.17.0, experimental)
+
+A cut should cost a client one reconnect, or a few. A client that disconnects itself on every
+redelivery reconnects for as long as you look, and each reconnect alone looks fine. `assertSettles`
+reads a count until it has stayed the same for a while, and fails when that does not happen in time:
+
+```java
+link.cut();
+AsyncAssert.assertSettles("reconnects", link::connections,
+        Duration.ofSeconds(5),     // the same for this long: settled
+        Duration.ofSeconds(60));   // or fail
+```
+
+`connections()` is how many connections the link has forwarded. Any count works: redeliveries of one
+message, restarts, retries. Take the quiet time longer than one turn of the loop you look for, since a
+shorter one takes the pause between two turns for the end. This is the HiveMQ MQTT client 1.4.2
+redelivery loop (#1951): one cut led to 227 disconnects in 230 s.
 
 ## Asserting on detector findings: `AsyncFindings` (1.9.0)
 

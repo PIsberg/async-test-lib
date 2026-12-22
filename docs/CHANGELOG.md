@@ -54,6 +54,16 @@ Releases 1.13.2 and older are in [CHANGELOG-ARCHIVE.md](CHANGELOG-ARCHIVE.md).
   `AtomicLong` or a field updater's counter now acquires what the earlier steps published, if the counter
   was only ever lowered. A gauge that is raised and lowered reaches zero by chance and still orders nothing.
 
+- **`LoopbackLink.cutClientSide()` leaves the server a half-open connection** (#1953). A plain cut tells
+  both ends, so a server that makes a resuming client wait until the old connection dies passed it;
+  RSocket-Java 1.1.5 stalls for 99 s that way. Only the client's side is closed now, and the server's
+  stays open and silent until the server, the next `cut()` or `close()` ends it.
+
+- **`AsyncAssert.assertSettles` fails a client that never stops reconnecting** (#1951). It reads a count,
+  such as the new `LoopbackLink.connections()`, until it has stayed the same for a while, and fails when
+  that does not happen in time. The HiveMQ MQTT client 1.4.2 redelivery loop has this shape: every
+  reconnect looks fine, and there is always one more.
+
 - **CI: a pull request runs only the findings regression builds it can change** (#2129). All 49 resolved
   their dependency trees on every push and drew 429s from Maven Central in required workflows. The
   nightly run still covers every build, and a dispatch with `usefulness-builds` now runs just those,

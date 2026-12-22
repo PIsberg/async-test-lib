@@ -18,6 +18,7 @@ import java.util.concurrent.ExecutionException;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.LongSupplier;
 
 /**
  * Utility class providing asynchronous assertions and polling mechanisms.
@@ -476,6 +477,74 @@ public class AsyncAssert {
             } catch (InterruptedException e) {
                 Thread.currentThread().interrupt();
                 throw new AssertionError(label + " was interrupted while waiting", e);
+            }
+        }
+    }
+
+    /**
+     * Fails when a count keeps growing instead of settling: a client that reconnects again and again, a
+     * message that is redelivered without end (#1951). One disruption costs a few reconnects or
+     * redeliveries; a loop costs one more for as long as you look.
+     *
+     * <p>Call it after the disruption. The count is read every 5 ms until it has stayed the same for
+     * {@code quiet}, which passes, or until {@code within} has gone by, which fails and says how often it
+     * changed. Take {@code quiet} longer than one turn of the loop you fear, or the pause between two
+     * turns passes for the end.
+     *
+     * <pre>{@code
+     * link.cut();
+     * AsyncAssert.assertSettles("reconnects", link::connections, Duration.ofSeconds(5), Duration.ofSeconds(60));
+     * }</pre>
+     *
+     * @param what   what is counted, for the failure message, e.g. {@code "reconnects"}
+     * @param count  reads the count so far, quickly and from any thread
+     * @param quiet  how long it must stay the same, from 1 ms
+     * @param within how long it may take to get there, {@code quiet} included, up to 1 day
+     * @return how much the count changed before it settled
+     * @throws IllegalArgumentException if an argument is null, {@code quiet} is under 1 ms or longer than
+     *                                  {@code within}, or {@code within} is over a day
+     * @throws AssertionError           if the count has not settled in time, or the calling thread is
+     *                                  interrupted
+     * @since 1.17.0
+     */
+    @API(status = Status.EXPERIMENTAL, since = "1.17.0")
+    public static long assertSettles(String what, LongSupplier count, Duration quiet, Duration within) {
+        if (what == null) throw new IllegalArgumentException("what must not be null");
+        if (count == null) throw new IllegalArgumentException("count must not be null");
+        if (quiet == null || quiet.compareTo(Duration.ofMillis(1)) < 0) {
+            throw new IllegalArgumentException("quiet must be 1 ms or longer, was " + quiet);
+        }
+        if (within == null || within.compareTo(quiet) < 0 || within.compareTo(MAX_DELIVERY_BOUND) > 0) {
+            throw new IllegalArgumentException("within must be from quiet to " + MAX_DELIVERY_BOUND.toDays()
+                    + " days, was " + within);
+        }
+        long first = count.getAsLong();
+        long latest = first;
+        long start = System.nanoTime();
+        long changedAt = start;
+        long longestQuiet = 0;
+        int changes = 0;
+        while (true) {
+            long seen = count.getAsLong();
+            long now = System.nanoTime();
+            longestQuiet = Math.max(longestQuiet, now - changedAt);
+            if (seen != latest) {
+                latest = seen;
+                changedAt = now;
+                changes++;
+            } else if (now - changedAt >= quiet.toNanos()) {
+                return latest - first;
+            }
+            if (now - start >= within.toNanos()) {
+                throw new AssertionError(what + " did not settle within " + within.toMillis() + " ms: from " + first
+                        + " to " + latest + ", still changing after " + changes + " changes, never the same for "
+                        + quiet.toMillis() + " ms (longest " + longestQuiet / 1_000_000 + " ms)");
+            }
+            try {
+                Thread.sleep(5);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                throw new AssertionError("interrupted while waiting for " + what + " to settle", e);
             }
         }
     }
