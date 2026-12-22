@@ -490,7 +490,7 @@ public class MissedSignalDetectorTest {
     @Test
     void anOwnerPastTheCapIsNotFollowed() throws InterruptedException {
         MissedSignalDetector detector = new MissedSignalDetector();
-        for (int i = 0; i < MissedSignalDetector.MAX_FLAG_OWNERS; i++) {
+        for (int i = 0; i < LostStopFlags.MAX_FLAG_OWNERS; i++) {
             detector.agentFlagStored(new Server(), true, STOPPED);
         }
         Server late = new Server();
