@@ -1,5 +1,6 @@
 package se.deversity.asynctest.diagnostics;
 
+import se.deversity.asynctest.AllocationBudgets;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 
@@ -338,6 +339,7 @@ class AtomicityValidatorRetentionTest {
     @Test
     @DisplayName("an access repeated on a known object costs less than the names it used to join (#2068)")
     void aRepeatedAccessStaysCheap() {
+        AllocationBudgets.assumeMeasurable();
         AtomicityValidator validator = new AtomicityValidator();
         Holder owner = new Holder();
         readTimes(validator, owner, 1000); // the entries it makes once
