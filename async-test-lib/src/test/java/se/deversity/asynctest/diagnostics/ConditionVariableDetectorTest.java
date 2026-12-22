@@ -235,6 +235,7 @@ public class ConditionVariableDetectorTest {
         ConditionVariableDetector detector = new ConditionVariableDetector();
         Condition ready = new ReentrantLock().newCondition();
         Condition noted = new ReentrantLock().newCondition();
+        detector.registerCondition(noted, "LOW-water");
         detector.recordAwait(noted, "LOW-water");
         detector.recordAwaitExit(noted, "LOW-water", false); // a note, not a finding, but in the text
         detector.recordObservedSignal(ready);
