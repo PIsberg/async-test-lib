@@ -89,11 +89,13 @@ previous one, with nothing changed in between, is not sent again
     `item.inUse = true` under its monitor after finding it `false`, and clears it when the item comes back;
     a busy flag with `wait` and `notifyAll`, a `Condition`, or a `start()` that returns `false` while running
     do the same. Between the two stores the thread that set the flag holds a lock of its own on it, whichever
-    of `true` and `false` means taken. The method that sets the flag has to read it first, with no lock taken
-    in between. For the rest of the run the flag counts no more on an object where a store took it while it
+    of `true` and `false` means taken. The store has to be reached only where the method has just found the
+    other value in that object's field: `if (busy) return false;` or `while (busy) wait();`, not a test that
+    goes on either way, and with no lock taken, wait or call outside `java.*` in between. An object the method
+    has just made counts too, for a pool that grows. For the rest of the run the flag counts no more on an object where a store took it while it
     was taken or without looking, where another thread cleared it, or where its stores share no lock; nor
     does a field that 32 stores took and nobody ever cleared, which marks something done.
-    A flag checked in one method and set in another, an `int` or a `Thread owner` field used as one, and a
+    A flag checked in one method and set in another, one a constructor sets, an `int` or a `Thread owner` field used as one, and a
     volatile flag are not recognised: declare those with `AsyncTestContext.holdingLock`.
   - **A mutex written on `AbstractQueuedSynchronizer` counts without implementing `Lock`** (#2271), from
     `acquire`, `acquireInterruptibly` or `tryAcquireNanos` to `release`, and on the `long` twin too. Once two

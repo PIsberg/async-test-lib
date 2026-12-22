@@ -18,6 +18,7 @@ import net.bytebuddy.jar.asm.Type;
 import net.bytebuddy.pool.TypePool;
 import org.jspecify.annotations.Nullable;
 
+import java.util.BitSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -492,6 +493,8 @@ final class FieldAccessWeaver {
     private record ClassLevelWrapper(boolean weaveFieldInstructions,
                                      boolean analyseStores) implements AsmVisitorWrapper {
 
+        private static final BitSet NO_TAKES = new BitSet();
+
         @Override
         public int mergeWriter(int flags) {
             return flags | ClassWriter.COMPUTE_MAXS;
@@ -518,8 +521,9 @@ final class FieldAccessWeaver {
                     .anyMatch(method -> method.isSynchronized() && !method.isStatic());
             boolean scanCaches = weaveFieldInstructions && fields.stream().anyMatch(field ->
                     SingleCheckCacheAnalysis.canBeCache(field.getModifiers(), field.getDescriptor()));
-            if (!analyseStores && !scanLocalZero && !scanCaches) {
-                return weaving(instrumentedType, classVisitor, typePool, false, Map.of(), Set.of(), Map.of());
+            if (!analyseStores && !scanLocalZero && !weaveFieldInstructions) {
+                return weaving(instrumentedType, classVisitor, typePool, false, Map.of(), Set.of(), Map.of(),
+                        Map.of());
             }
             // Buffer the class as handed to us, analyse exactly those bytes, then replay them into
             // the weaving visitor with the reader flags the rest of the chain expects (#1191). A
@@ -534,7 +538,8 @@ final class FieldAccessWeaver {
                             weaving(instrumentedType, classVisitor, typePool, stream,
                                     analyseStores ? storeVerdicts(bytes) : Map.of(),
                                     scanLocalZero ? methodsOverwritingThis(bytes) : Set.of(),
-                                    scanCaches ? singleCheckCaches(bytes) : Map.of()),
+                                    scanCaches ? singleCheckCaches(bytes) : Map.of(),
+                                    weaveFieldInstructions ? flagTakes(bytes) : Map.of()),
                             readerFlags);
                 }
             };
@@ -559,6 +564,15 @@ final class FieldAccessWeaver {
         private static Map<String, Set<String>> singleCheckCaches(byte[] bytes) {
             try {
                 return SingleCheckCacheAnalysis.cachesByMethod(bytes);
+            } catch (RuntimeException | LinkageError e) {
+                return Map.of();
+            }
+        }
+
+        /** {@return per method, the boolean stores that take a flag (#2270); empty when the analysis fails} */
+        private static Map<String, BitSet> flagTakes(byte[] bytes) {
+            try {
+                return FlagTakeAnalysis.takesByMethod(bytes);
             } catch (RuntimeException | LinkageError e) {
                 return Map.of();
             }
@@ -601,7 +615,8 @@ final class FieldAccessWeaver {
         private ClassVisitor weaving(TypeDescription instrumentedType, ClassVisitor classVisitor,
                                      TypePool typePool, boolean stream,
                                      Map<String, List<Boolean>> storeVerdicts,
-                                     Set<String> overwriteThis, Map<String, Set<String>> caches) {
+                                     Set<String> overwriteThis, Map<String, Set<String>> caches,
+                                     Map<String, BitSet> flagTakes) {
             return new ClassVisitor(Opcodes.ASM9, classVisitor) {
 
                 /* The class being woven, and whether its version supports {@code ldc} of a class. */
@@ -650,7 +665,8 @@ final class FieldAccessWeaver {
                             weaveFieldInstructions && !typeInitializer, typePool,
                             "<init>".equals(name), monitorLoadsFromThis, staticMethod,
                             internalName, classConstantsUsable, verdicts,
-                            caches.getOrDefault(name + descriptor, Set.of()));
+                            caches.getOrDefault(name + descriptor, Set.of()),
+                            flagTakes.getOrDefault(name + descriptor, NO_TAKES));
                 }
             };
         }
@@ -772,6 +788,12 @@ final class FieldAccessWeaver {
          */
         private final List<Boolean> storeVerdicts;
 
+        /** Which stores of a boolean instance field take it, by their place in the method (#2270). */
+        private final BitSet flagTakes;
+
+        /** How many stores of a boolean instance field have been visited. */
+        private int booleanStores;
+
         /** Names of this class's fields the method caches a computed value in (#1252). */
         private final Set<String> singleCheckCaches;
 
@@ -803,14 +825,11 @@ final class FieldAccessWeaver {
         private final Set<String> ownersWithVolatileReadInThisMethod =
                 new java.util.HashSet<>();
 
-        /** Plain {@code boolean} fields read on every path here with no lock taken since (#2270). */
-        private final Set<String> flagsLookedAt = new java.util.HashSet<>();
-
         /**
-         * The three facts above as they stood at each jump to a label not yet visited, by
+         * The two publication facts above as they stood at each jump to a label not yet visited, by
          * label, so that a label meets the paths that reach it rather than the instruction listed
          * before it (#1416). Writes meet by union: a volatile write after the join publishes a write
-         * any path made. Volatile reads, and flags looked at, meet by intersection: a plain read after the join is ordered
+         * any path made. Volatile reads meet by intersection: a plain read after the join is ordered
          * only when every path read the volatile.
          */
         private final Map<Label, FlowFacts> factsAtTarget = new java.util.HashMap<>();
@@ -886,9 +905,11 @@ final class FieldAccessWeaver {
                                  TypePool typePool, boolean constructor,
                                  boolean methodSynchronized, boolean methodStatic,
                                  String classInternalName, boolean classConstantsUsable,
-                                 List<Boolean> storeVerdicts, Set<String> singleCheckCaches) {
+                                 List<Boolean> storeVerdicts, Set<String> singleCheckCaches,
+                                 BitSet flagTakes) {
             super(Opcodes.ASM9, delegate);
             this.storeVerdicts = storeVerdicts;
+            this.flagTakes = flagTakes;
             this.singleCheckCaches = singleCheckCaches;
             this.weaveFieldInstructions = weaveFieldInstructions;
             this.typePool = typePool;
@@ -1098,9 +1119,6 @@ final class FieldAccessWeaver {
                 MonitorFieldWeaver.enteringFieldMonitor(mv, monitorOwnerLocal, monitorFieldKey);
             }
             monitorFieldStep = opcode == Opcodes.DUP && monitorFieldStep == 2 ? 3 : 0;
-            if (opcode == Opcodes.MONITORENTER) {
-                flagsLookedAt.clear();
-            }
             if (opcode == Opcodes.MONITORENTER || opcode == Opcodes.MONITOREXIT) {
                 String hook = opcode == Opcodes.MONITORENTER ? "monitorEntered" : "monitorExited";
                 super.visitInsn(Opcodes.DUP);
@@ -1250,9 +1268,6 @@ final class FieldAccessWeaver {
             }
             monitorFieldStep = 0;
             noteConstant(null);
-            if (takesLock(name)) {
-                flagsLookedAt.clear();
-            }
             String boundField = noteAtomicBinding(name);
             String atomicOwner = weaveFieldInstructions
                     ? atomicIntegerOwner(opcode, owner, name, descriptor) : owner;
@@ -2024,8 +2039,8 @@ final class FieldAccessWeaver {
             pendingConstant = constant;
         }
 
-        /** The flow facts as a jump leaves them for its target. */
-        private record FlowFacts(List<String> plainWrites, Set<String> volatileReadOwners, Set<String> flagsLookedAt) {
+        /** The publication facts as a jump leaves them for its target. */
+        private record FlowFacts(List<String> plainWrites, Set<String> volatileReadOwners) {
         }
 
         /** Records the facts the current path carries to {@code target}, met with any already there. */
@@ -2034,7 +2049,7 @@ final class FieldAccessWeaver {
                 return;
             }
             FlowFacts here = new FlowFacts(new java.util.ArrayList<>(plainWritesInThisMethod),
-                    new java.util.HashSet<>(ownersWithVolatileReadInThisMethod), new java.util.HashSet<>(flagsLookedAt));
+                    new java.util.HashSet<>(ownersWithVolatileReadInThisMethod));
             factsAtTarget.merge(target, here, (a, b) -> {
                 for (String write : b.plainWrites()) {
                     if (!a.plainWrites().contains(write)) {
@@ -2042,7 +2057,6 @@ final class FieldAccessWeaver {
                     }
                 }
                 a.volatileReadOwners().retainAll(b.volatileReadOwners());
-                a.flagsLookedAt().retainAll(b.flagsLookedAt());
                 return a;
             });
         }
@@ -2059,11 +2073,9 @@ final class FieldAccessWeaver {
             if (!fallsThrough) {
                 plainWritesInThisMethod.clear();
                 ownersWithVolatileReadInThisMethod.clear();
-                flagsLookedAt.clear();
                 if (jumpedIn != null) {
                     plainWritesInThisMethod.addAll(jumpedIn.plainWrites());
                     ownersWithVolatileReadInThisMethod.addAll(jumpedIn.volatileReadOwners());
-                    flagsLookedAt.addAll(jumpedIn.flagsLookedAt());
                 }
             } else if (jumpedIn != null) {
                 for (String write : jumpedIn.plainWrites()) {
@@ -2072,7 +2084,6 @@ final class FieldAccessWeaver {
                     }
                 }
                 ownersWithVolatileReadInThisMethod.retainAll(jumpedIn.volatileReadOwners());
-                flagsLookedAt.retainAll(jumpedIn.flagsLookedAt());
             }
             fallsThrough = true;
         }
@@ -2102,6 +2113,9 @@ final class FieldAccessWeaver {
                 monitorFieldStep = 0;
             }
             boolean write = opcode == Opcodes.PUTFIELD || opcode == Opcodes.PUTSTATIC;
+            if (FlagTakeAnalysis.isBooleanStore(opcode, descriptor)) {
+                booleanStores++;
+            }
             int tag = constantTag(write, identifier);
             if (!write) {
                 fieldsReadInThisMethod.add(identifier);
@@ -2172,9 +2186,6 @@ final class FieldAccessWeaver {
                 emitVolatileStore(owner, false, descriptor, identifier);
             }
             super.visitFieldInsn(opcode, owner, name, descriptor);
-            if (opcode == Opcodes.GETFIELD && "Z".equals(descriptor)) {
-                flagsLookedAt.add(identifier);
-            }
             // The constant belonged to this instruction if to any: what follows stores something
             // else (#1416).
             noteConstant(null);
@@ -2247,20 +2258,15 @@ final class FieldAccessWeaver {
 
         /**
          * Hands the value of a store to a plain {@code boolean} field to {@code TelemetryRegistry.flagStore}
-         * just before the store, with whether this method read the field on every path here and took no lock
-         * since: a pool's {@code if (!item.inUse) item.inUse = true} takes the item (#2270).
+         * just before the store, with whether {@link FlagTakeAnalysis} found that it takes the flag, as a
+         * pool's {@code if (!item.inUse) item.inUse = true} does (#2270).
          */
         private void emitFlagStore(String identifier) {
             super.visitInsn(Opcodes.DUP2);                         // obj, v -> obj, v, obj, v
             super.visitLdcInsn(identifier);
-            super.visitInsn(flagsLookedAt.contains(identifier) ? Opcodes.ICONST_1 : Opcodes.ICONST_0);
+            super.visitInsn(flagTakes.get(booleanStores - 1) ? Opcodes.ICONST_1 : Opcodes.ICONST_0);
             super.visitMethodInsn(Opcodes.INVOKESTATIC, REGISTRY, "flagStore",
                     "(Ljava/lang/Object;ZLjava/lang/String;Z)V", false);
-        }
-
-        /** {@return whether a call of {@code name} may take a lock, after which a flag has to be read again} */
-        private static boolean takesLock(String name) {
-            return name.startsWith("lock") || name.startsWith("tryLock") || name.startsWith("writeLock");
         }
 
         /**

@@ -1,5 +1,6 @@
 package com.example.agentfixture;
 
+import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.locks.Condition;
 import java.util.concurrent.locks.Lock;
@@ -89,6 +90,52 @@ public final class FlagGuarded {
         }
     }
 
+    /** Makes an item when none is free, which happens under load only. */
+    public static final class GrowingPool {
+        private final List<Grown> items = new ArrayList<>();
+
+        synchronized Grown borrow() {
+            for (Grown item : items) {
+                if (!item.lent) {
+                    item.lent = true;
+                    return item;
+                }
+            }
+            Grown added = new Grown();
+            added.lent = true;
+            items.add(added);
+            return added;
+        }
+
+        synchronized void giveBack(Grown item) {
+            item.lent = false;
+        }
+    }
+
+    /** What {@link GrowingPool} lends. */
+    public static final class Grown {
+        private boolean lent;
+        private int grownCount;
+    }
+
+    /** Looks at the flag, notes that it is set, and goes on all the same. */
+    public static final class LooksAndGoesOn {
+        private boolean entered;
+        private int overlaps;
+        private int goesOnCount;
+
+        synchronized void enter() {
+            if (entered) {
+                overlaps++;
+            }
+            entered = true;
+        }
+
+        synchronized void leave() {
+            entered = false;
+        }
+    }
+
     /** Says that somebody is at work, and keeps nobody out. */
     public static final class Indicator {
         private boolean active;
@@ -144,6 +191,8 @@ public final class FlagGuarded {
     private final Permit permit = new Permit();
     private final OneAtATime single = new OneAtATime();
     private final Indicator indicator = new Indicator();
+    private final GrowingPool growing = new GrowingPool();
+    private final LooksAndGoesOn goesOn = new LooksAndGoesOn();
     private final LooksTooEarly early = new LooksTooEarly();
     private final OneAtATime skipped = new OneAtATime();
     private int skippedCount;
@@ -183,6 +232,18 @@ public final class FlagGuarded {
         indicator.set(false);
     }
 
+    public void useAnItemOfAGrowingPool() {
+        Grown item = growing.borrow();
+        item.grownCount++;
+        growing.giveBack(item);
+    }
+
+    public void lookingAndGoingOn() {
+        goesOn.enter();
+        goesOn.goesOnCount++;
+        goesOn.leave();
+    }
+
     public void lookingTooEarly() {
         if (early.enter()) {
             early.tooEarlyCount++;
@@ -191,15 +252,21 @@ public final class FlagGuarded {
     }
 
     /** Runs {@code inside} after each kind of entry. */
-    public void enterEach(Runnable afterAGoodOne, Runnable afterALookTooEarly) {
+    public void enterEach(Runnable afterAGoodOne, Runnable afterABadOne) {
         OneAtATime good = new OneAtATime();
         good.start();
         afterAGoodOne.run();
         good.end();
+        GrowingPool pool = new GrowingPool();
+        Grown item = pool.borrow();
+        afterAGoodOne.run();
+        pool.giveBack(item);
+        new LooksAndGoesOn().enter();
+        afterABadOne.run();
         new LooksTooEarly().enter();
-        afterALookTooEarly.run();
+        afterABadOne.run();
         new LooksTooEarlyWithALock().enter();
-        afterALookTooEarly.run();
+        afterABadOne.run();
     }
 
     /** Some callers go in without asking. */

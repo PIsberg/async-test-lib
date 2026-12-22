@@ -181,6 +181,38 @@ class FlagLocksTest {
     }
 
     @Test
+    @DisplayName("a flag still taken when a run starts is no lock any more")
+    void takenWhenARunStarts() {
+        take();
+        FlagLocks.clear();
+        assertFalse(guarded(), "its give-back would find nothing to end");
+        giveBack();
+        assertFalse(guarded());
+        take();
+        assertTrue(guarded(), "the new run follows it anew");
+    }
+
+    @Test
+    @DisplayName("a flag of an object nobody has any more is dropped")
+    void theObjectIsGone() throws InterruptedException {
+        take();
+        giveBack();
+        Object item = new Object();
+        java.lang.ref.WeakReference<Object> gone = new java.lang.ref.WeakReference<>(item);
+        try (HeldLocks.Guard held = HeldLocks.holding(pool)) {
+            FlagLocks.storing(item, true, BUSY, true);
+        }
+        assertTrue(guarded());
+        item = null;
+        for (int i = 0; i < 100 && gone.get() != null; i++) {
+            System.gc();
+            Thread.sleep(10);
+        }
+        assertEquals(null, gone.get(), "collected");
+        assertFalse(guarded());
+    }
+
+    @Test
     @DisplayName("only the lockset counts it: a sleep while a flag is set holds up nobody's monitor")
     void itIsNoMonitor() {
         take();

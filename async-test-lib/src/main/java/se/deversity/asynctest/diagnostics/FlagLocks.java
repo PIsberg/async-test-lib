@@ -14,13 +14,14 @@ import java.util.concurrent.atomic.AtomicInteger;
  *
  * <p>A hand-written pool finds an item with {@code !item.inUse} and sets {@code item.inUse = true} under
  * the pool's monitor; until {@code giveBack} clears it, that thread alone uses the item. No lock is held
- * meanwhile, so what the thread does with the item read as unguarded. The flag is the lock: a store that
- * takes it after the same method looked at it under the same hold, and one that gives it back.
+ * meanwhile, so what the thread does with the item read as unguarded. The flag is the lock: one store takes
+ * it, where the method has just found it free, and one gives it back. The agent's {@code FlagTakeAnalysis}
+ * says which stores those are.
  *
  * <p>A flag guards only while everything seen of it agrees with that. It is given up for the rest of the
  * run, for that object, when it is
  * <ul>
- *   <li>taken while taken, or taken by a method that did not look: it keeps nobody out;</li>
+ *   <li>taken while taken, or set to the taken value by a store that did not look: it keeps nobody out;</li>
  *   <li>cleared by a thread other than the one that took it: it is a signal, and what the first thread did
  *       after the clearing is ordered with nothing;</li>
  *   <li>stored under no lock that every store of it had in common.</li>
@@ -29,8 +30,8 @@ import java.util.concurrent.atomic.AtomicInteger;
  * started or done, and counts no more. Each of these loses a guard, which can report an access and never
  * hide one.
  *
- * <p>Not followed: a flag looked at in one method and set in another, an {@code int} or a reference used as
- * one, and a volatile flag, whose stores and loads order the threads already.
+ * <p>Not followed: a flag looked at in one method and set in another, or set after a call to other code, one
+ * an item's constructor sets, an {@code int} or a reference used as one, and a volatile flag, whose stores and loads order the threads already.
  *
  * @since 1.17.0
  */
@@ -58,23 +59,23 @@ public final class FlagLocks {
      * @param owner   the object the field belongs to
      * @param value   what it stores
      * @param field   the field, as {@code declaringClass.field}
-     * @param checked whether the storing method read the field before, and took no lock in between
+     * @param takes   whether the storing method had just found the other value there, or made the object
      */
-    public static void storing(@Nullable Object owner, boolean value, String field, boolean checked) {
+    public static void storing(@Nullable Object owner, boolean value, String field, boolean takes) {
         Use use = USES.get(field);
-        if (owner == null || (use == null && !checked)) {
+        if (owner == null || (use == null && !takes)) {
             return;
         }
         Key key = new Key(System.identityHashCode(owner), field);
         Flag flag = FLAGS.get(key);
         if (flag == null || flag.owner.get() == null) {
-            if (!checked || (use != null && use.isSetOnce())) {
+            if (!takes || (use != null && use.isSetOnce())) {
                 return;
             }
             flag = add(key, flag, owner, value, use == null ? USES.computeIfAbsent(field, name -> new Use()) : use);
         }
         if (flag != null && flag.isOf(owner)) { // two live objects may share an identity hash
-            flag.storing(owner, value, checked);
+            flag.storing(owner, value, takes);
         }
     }
 
@@ -98,6 +99,9 @@ public final class FlagLocks {
 
     /** Forgets every flag, at the start of a run. */
     public static void clear() {
+        for (Flag flag : FLAGS.values()) {
+            flag.noLock = true; // a thread of no run may hold it still, and would for ever
+        }
         FLAGS.clear();
         USES.clear();
         NEXT_SWEEP.set(FIRST_SWEEP);
@@ -140,7 +144,7 @@ public final class FlagLocks {
             return owner.get() == candidate;
         }
 
-        synchronized void storing(Object instance, boolean value, boolean checked) {
+        synchronized void storing(Object instance, boolean value, boolean takes) {
             if (noLock) {
                 return;
             }
@@ -149,7 +153,7 @@ public final class FlagLocks {
             if (locks.length == 0) {
                 noLock = true;
             } else if (value == taken) {
-                if (holder == NOBODY && checked) {
+                if (holder == NOBODY && takes) {
                     use.takes.incrementAndGet();
                     holder = me;
                     HeldLocks.mayHoldUnseen(this);
@@ -172,7 +176,7 @@ public final class FlagLocks {
 
         @Override
         public boolean heldNow() {
-            return holder == Thread.currentThread().threadId() && !noLock && !use.isSetOnce();
+            return holder == Thread.currentThread().threadId() && !noLock && !use.isSetOnce() && owner.get() != null;
         }
     }
 }

@@ -69,6 +69,16 @@ class FlagLockWeavingTest {
     }
 
     @AsyncTest(threads = 4, invocations = 40, detectAll = true, useVirtualThreads = false)
+    void itemsOfAGrowingPool() {
+        CODE.useAnItemOfAGrowingPool();
+    }
+
+    @AsyncTest(threads = 4, invocations = 40, detectAll = true, useVirtualThreads = false)
+    void aLookThatChangesNothing() {
+        CODE.lookingAndGoingOn();
+    }
+
+    @AsyncTest(threads = 4, invocations = 40, detectAll = true, useVirtualThreads = false)
     void aLookTooEarly() {
         CODE.lookingTooEarly();
     }
@@ -83,7 +93,7 @@ class FlagLockWeavingTest {
         List<Boolean> guarded = new ArrayList<>();
         Runnable note = () -> guarded.add(HeldLocks.lockFingerprint(true) != 0L);
         CODE.enterEach(note, note);
-        assertEquals(List.of(true, false, false), guarded);
+        assertEquals(List.of(true, true, false, false, false), guarded);
     }
 
     @AfterAll
@@ -91,10 +101,10 @@ class FlagLockWeavingTest {
         try {
             String found = findings.violationsFrom("AtomicityValidator").toString();
             List<Executable> checks = new ArrayList<>();
-            for (String raced : List.of(".indicatorCount", ".tooEarlyCount", ".skippedCount")) {
+            for (String raced : List.of(".indicatorCount", ".tooEarlyCount", ".skippedCount", ".goesOnCount")) {
                 checks.add(() -> assertTrue(found.contains(raced), raced + " is guarded by no flag: " + found));
             }
-            for (String guarded : List.of(".lentCount", ".permitCount", ".runCount")) {
+            for (String guarded : List.of(".lentCount", ".permitCount", ".runCount", ".grownCount")) {
                 checks.add(() -> assertFalse(found.contains(guarded), guarded + " has one user at a time: " + found));
             }
             String builders = findings.violationsFrom("StringBuilderDetector").toString();

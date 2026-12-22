@@ -374,11 +374,11 @@ public final class TelemetryRegistry {
      * @param owner   the object the field belongs to
      * @param value   what is stored
      * @param field   combined {@code declaringClass.field} identifier
-     * @param checked whether the method read the field on every path to the store and took no lock since
+     * @param takes   whether the store takes the flag, going by what the method found there just before
      * @since 1.17.0
      */
-    public static void flagStore(@Nullable Object owner, boolean value, String field, boolean checked) {
-        FlagLocks.storing(owner, value, field, checked);
+    public static void flagStore(@Nullable Object owner, boolean value, String field, boolean takes) {
+        FlagLocks.storing(owner, value, field, takes);
     }
 
     /**
