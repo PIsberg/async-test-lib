@@ -208,8 +208,11 @@ locks, its ordering clock, the round, any access of the object by another thread
 read to the detectors again, because they would drop it
 ([#1729](https://github.com/PIsberg/async-test-lib/issues/1729)). What is left is the cost of looking.
 Measured on 2026-12-04 (Windows 11, JDK 27): a Spring Security BCrypt hash of strength 6, which
-does little but read fields, took about 1,100 ms in a run before this and takes about 150 ms now;
-without the agent it takes 7 to 9 ms. So a loop that only reads fields is still slowed down a lot.
+does little but read fields, took about 1,100 ms in a run before this and about 150 ms after it;
+without the agent it takes 7 to 9 ms. Looking the thread up once per read instead of three times or more
+([#1798](https://github.com/PIsberg/async-test-lib/issues/1798)) took off about another tenth: medians of
+176 and 161 ms over eight JVMs each, alternated (2026-12-22, same machine). A profile shows no single hot
+spot after that, so a loop that only reads fields is still slowed down a lot.
 
 Code that writes many fields from many threads pays most, because every field event is analysed on
 one thread ([#1973](https://github.com/PIsberg/async-test-lib/issues/1973)). Eight workers each

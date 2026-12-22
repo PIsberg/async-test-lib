@@ -396,6 +396,17 @@ public final class HeldLocks {
     }
 
     /**
+     * {@return whether the calling thread may hold a lock} {@link #anyHeld} without asking each lock
+     * that can go unseen whether it is still held: {@code false} is certain, {@code true} is not (#1798).
+     *
+     * @since 1.17.0
+     */
+    @API(status = Status.INTERNAL)
+    public static boolean mayHold() {
+        return FRAMES.get().depth > 0;
+    }
+
+    /**
      * {@return how many locks the calling thread currently holds by this class's accounting}
      *
      * <p>Package-private, with {@link #heldFromTop(int)} and {@link #sharedFromTop(int)}, so that
@@ -500,7 +511,7 @@ public final class HeldLocks {
      * findings, which is the same hazard the ThreadLocal symmetry rule exists for.
      */
     public static void clear() {
-        FRAMES.get().cleared = true; // for whoever kept it, see ofThread()
+        FRAMES.get().end(); // for whoever kept it, see ofThread()
         FRAMES.remove();
     }
 
@@ -522,9 +533,6 @@ public final class HeldLocks {
          * @param forWrite whether the access being recorded is a write
          */
         long lockFingerprint(boolean forWrite);
-
-        /** {@return what {@link HeldLocks#anyHeld} answers} */
-        boolean anyHeld();
     }
 
     /**
@@ -866,9 +874,17 @@ public final class HeldLocks {
             return confirmed().registeredFingerprint(forWrite);
         }
 
-        @Override
-        public boolean anyHeld() {
-            return confirmed().depth > 0;
+        /** Ends this frame: it holds nothing and keeps no lock or loaded object reachable. */
+        void end() {
+            cleared = true;
+            Arrays.fill(locks, 0, depth, null);
+            depth = 0;
+            revocable = 0;
+            useLocks = null;
+            useOwners = new Object[0];
+            useValues = new Object[0];
+            uses = 0;
+            fingerprintsValid = false;
         }
 
         /** {@return this frame, with any revocable lock its thread no longer holds dropped} */

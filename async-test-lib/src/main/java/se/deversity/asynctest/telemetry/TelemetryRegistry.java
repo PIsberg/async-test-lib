@@ -319,7 +319,7 @@ public final class TelemetryRegistry {
         if (ClassInitHooks.inside()) {
             return;
         }
-        RepeatedReads reads = RepeatedReads.mine(); // the one lookup of the thread, on every access (#1798)
+        RepeatedReads reads = RepeatedReads.mine(); // one lookup of the thread for all three (#1798)
         long locks = reads.held().lockFingerprint(isWrite);
         HappensBefore.Stamp stamp = reads.stamp();
         long round = HappensBefore.round();
@@ -713,7 +713,7 @@ public final class TelemetryRegistry {
      * @since 1.15.0
      */
     public static void guardedLoad(@Nullable Object owner, @Nullable Object value, String field) {
-        if (value == null || !HeldLocks.anyHeld()) {
+        if (value == null || !HeldLocks.mayHold()) {
             return; // most loads: neither half has a lock to go by, and each would look the thread up (#1798)
         }
         Object fieldOwner = staticOwner(owner, field);
