@@ -383,10 +383,8 @@ public class LockDowngradeDetector extends AbstractInstanceDetector<LockDowngrad
             }
         }
         if (report.hasIssues()) {
-            // The severity the failOn gate read from this text before #801: a marker in it,
-            // else the value DetectorDefaultSeverity declared for the detector.
-            IssueSeverity severity = IssueSeverity.markedIn(report.toString())
-                    .orElse(IssueSeverity.HIGH);
+            // Stated here, never read back from the text, which holds names and messages of the test (#2259).
+            IssueSeverity severity = IssueSeverity.HIGH;
             for (String finding : report.upgradeAttempts) {
                 report.structuredViolations.add(new Violation("LockDowngrade", severity,
                         finding, List.of(), Map.of(), Instant.now()));

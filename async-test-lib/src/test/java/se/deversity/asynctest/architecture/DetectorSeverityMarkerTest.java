@@ -116,6 +116,28 @@ class DetectorSeverityMarkerTest {
                         + "into the same bucket as a lost update: " + overclaiming);
     }
 
+    /**
+     * A search for a severity word in a report that writes none finds one only in what the test
+     * supplied: a lock named "LOW-water" or a failure saying "LOW disk space" lowered a HIGH finding
+     * below the gate (#2259). A detector that opens its report with a label may search, because the
+     * label is matched before any bare word.
+     */
+    @Test
+    @DisplayName("a detector that does not mark its report does not read a severity from it")
+    void noDetectorReadsItsSeverityFromTheTestsOwnWords() {
+        List<String> reading = new ArrayList<>();
+        for (DetectorTrust.Row row : DetectorTrust.rows()) {
+            String code = stripComments(read(sourceOf(row.detectorClass())));
+            boolean searches = code.contains(".markedIn(") || code.contains(".fromReport(")
+                    || code.contains("DetectorDefaultSeverity.of(");
+            if (searches && !code.contains(".getLabel()") && !code.contains(".format()")) {
+                reading.add(row.detectorClass());
+            }
+        }
+        assertTrue(reading.isEmpty(), "State the severity as a constant. These search their own report "
+                + "for one, and the only severity word it can hold is the test's: " + reading);
+    }
+
     /** Whether the gate can learn this detector's severity from the detector, without the table. */
     private static boolean statesItsOwnSeverity(String detectorClass) {
         return reportTypes(detectorClass).stream().anyMatch(DetectorSeverityMarkerTest::hasStructuredViolations)
@@ -154,6 +176,11 @@ class DetectorSeverityMarkerTest {
     }
 
     private static boolean hasMarker(String detectorClass) {
+        String code = stripComments(read(sourceOf(detectorClass)));
+        return MARKERS.stream().anyMatch(code::contains);
+    }
+
+    private static Path sourceOf(String detectorClass) {
         Path source = repoRoot().resolve(
                 "async-test-lib/src/main/java/se/deversity/asynctest/diagnostics/" + detectorClass + ".java");
         if (!Files.isRegularFile(source)) {
@@ -162,8 +189,7 @@ class DetectorSeverityMarkerTest {
                             + ". DetectorTrust names the class that produces the report; if a detector "
                             + "moved package, this gate and DetectorTrustCoverageTest both need to know.");
         }
-        String code = stripComments(read(source));
-        return MARKERS.stream().anyMatch(code::contains);
+        return source;
     }
 
     /**

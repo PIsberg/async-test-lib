@@ -160,10 +160,8 @@ public class ResourceLeakDetector extends AbstractInstanceDetector<ResourceLeakD
         }
 
         if (report.hasIssues()) {
-            // The severity the failOn gate read from this text before #801: a marker in it,
-            // else the value DetectorDefaultSeverity declared for the detector.
-            IssueSeverity severity = IssueSeverity.markedIn(report.toString())
-                    .orElse(IssueSeverity.MEDIUM);
+            // Stated here, never read back from the text, which holds names and messages of the test (#2259).
+            IssueSeverity severity = IssueSeverity.MEDIUM;
             for (String finding : report.resourceLeaks) {
                 report.structuredViolations.add(new Violation("ResourceLeaks", severity,
                         finding, List.of(), Map.of(), Instant.now()));

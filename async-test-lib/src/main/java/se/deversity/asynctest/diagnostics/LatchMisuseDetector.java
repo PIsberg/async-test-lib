@@ -214,8 +214,7 @@ public class LatchMisuseDetector extends AbstractInstanceDetector<LatchMisuseDet
         }
 
         if (report.hasIssues()) {
-            // The severity the failOn gate read from this text before #801: a marker in it,
-            // else the value DetectorDefaultSeverity declared for the detector.
+            // Stated here, never read back from the text, which holds names and messages of the test (#2259).
             IssueSeverity severity = report.missingSeverity();
             for (String finding : report.missingCountDowns) {
                 report.structuredViolations.add(new Violation("LatchMisuse", severity,
@@ -241,7 +240,7 @@ public class LatchMisuseDetector extends AbstractInstanceDetector<LatchMisuseDet
         public final Set<String> extraCountDowns = new HashSet<>();
 
         private IssueSeverity missingSeverity() {
-            return IssueSeverity.markedIn(toString()).orElse(IssueSeverity.CRITICAL);
+            return IssueSeverity.CRITICAL;
         }
 
         /**

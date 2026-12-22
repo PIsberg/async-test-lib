@@ -310,12 +310,9 @@ public class ThreadPoolMonitor extends AbstractInstanceDetector<ThreadPoolMonito
                    !longRunningTasks.isEmpty() || !threadStarvation.isEmpty();
         }
         
-        /**
-         * The severity the {@code failOn} gate read from this text before #801: a marker in it,
-         * else the value DetectorDefaultSeverity declared for the detector.
-         */
+        /** {@return the severity of every finding here}, never read back from the text, which names the test's pools (#2259) */
         IssueSeverity severity() {
-            return IssueSeverity.markedIn(toString()).orElse(IssueSeverity.MEDIUM);
+            return IssueSeverity.MEDIUM;
         }
 
         /**

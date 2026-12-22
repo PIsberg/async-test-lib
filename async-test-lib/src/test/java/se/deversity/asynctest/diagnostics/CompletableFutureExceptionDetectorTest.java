@@ -357,4 +357,16 @@ public class CompletableFutureExceptionDetectorTest {
                 .flatMap(v -> v.sites().stream()).map(SiteCapture.Site::lineNumber)
                 .collect(java.util.stream.Collectors.toSet()), text);
     }
+
+    @Test
+    void theFailuresOwnMessageDoesNotLowerTheSeverity() {
+        CompletableFutureExceptionDetector detector = new CompletableFutureExceptionDetector();
+        detector.recordDiscarded(CompletableFuture.failedFuture(new IllegalStateException("LOW disk space")),
+                Thread.currentThread(), "CompletableFuture.runAsync");
+
+        var report = detector.analyze();
+        assertTrue(report.toString().contains("LOW disk space"), "premise: the report quotes the failure");
+        assertEquals(java.util.Optional.of(IssueSeverity.HIGH), DetectorDefaultSeverity.structuredIn(report),
+                "a failOn = HIGH gate must not pass a lost failure because of how its message is worded (#2259)");
+    }
 }
