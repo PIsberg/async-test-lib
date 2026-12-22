@@ -48,6 +48,12 @@ Releases 1.13.2 and older are in [CHANGELOG-ARCHIVE.md](CHANGELOG-ARCHIVE.md).
   loop over the validator alone an event went from 229 to 106 ns with 200 objects and from 631 to 365 ns
   with 20,000 (JDK 21, best of six).
 
+- **The last thread out of an atomic countdown is ordered after the others** (#1445). A task that wrote its
+  part and called `pending.decrementAndGet()`, where whoever reached zero read all the parts, was reported
+  as unordered by `AtomicityValidator` with `fields=true`. The step to zero of an `AtomicInteger`, an
+  `AtomicLong` or a field updater's counter now acquires what the earlier steps published, if the counter
+  was only ever lowered. A gauge that is raised and lowered reaches zero by chance and still orders nothing.
+
 - **CI: a pull request runs only the findings regression builds it can change** (#2129). All 49 resolved
   their dependency trees on every push and drew 429s from Maven Central in required workflows. The
   nightly run still covers every build, and a dispatch with `usefulness-builds` now runs just those,

@@ -112,6 +112,8 @@ import org.jspecify.annotations.Nullable;
  *       a read between a won swap and its release acquires nothing. An arithmetic update
  *       releases the value it is about to store, so one that loses to a concurrent update
  *       and retries has, until its own store, published to a reader of the winner's value.
+ *   <li>Since #1445: the step that brings such a counter to zero, when it was only ever lowered,
+ *       acquires what the earlier steps released ({@link #counted}).
  *   <li>Since #1247, with {@code fields=true}: a plain reference stored into a field under an
  *       exclusive lock, and a load of the same field of the same object under the same lock that
  *       returned that very object ({@link #releaseGuarded}, {@link #acquireGuarded}). The load
@@ -586,6 +588,36 @@ public final class HappensBefore {
         }
         ThreadClock me = CLOCKS.get();
         acquireStamp(me, fieldClock(me, owner, field).publishedBy(value, null, false));
+    }
+
+    /**
+     * A counter kept in {@code field} moved from {@code seen} to {@code next}, called after that store
+     * and its {@link #releaseVolatile(Object, String, long)}. The step that brings a countdown to zero
+     * acquires what every earlier step released (#1445): whoever takes the last of N comes after the
+     * other N - 1 in every schedule, which is why the last one out may read what they all wrote. A
+     * counter that was ever raised is a gauge, and reaches zero by the luck of one schedule; ordering
+     * by that would hide a race the next schedule has, so it acquires nothing.
+     *
+     * @param owner the object the field belongs to; {@code null} is ignored
+     * @param field the field's name, as the release named it
+     * @param seen  the value before the step
+     * @param next  the value after it
+     * @since 1.17.0
+     */
+    @API(status = Status.INTERNAL)
+    public static void counted(@Nullable Object owner, String field, long seen, long next) {
+        if (owner == null || (next < seen && next != 0L)) {
+            return;
+        }
+        ThreadClock me = CLOCKS.get();
+        FieldClock clock = fieldClock(me, owner, field);
+        if (next > seen) {
+            if (!clock.raised) {
+                clock.raised = true;
+            }
+        } else if (next < seen && !clock.raised) {
+            acquireStamp(me, clock.publishedBy(next, null, false));
+        }
     }
 
     /**
@@ -1932,6 +1964,9 @@ public final class HappensBefore {
          * HappensBefore#releaseGuarded}); set once, never cleared.
          */
         volatile boolean guarded;
+
+        /** Whether a counter kept here was ever raised, so it is no countdown; set once, never cleared (#1445). */
+        volatile boolean raised;
 
         /**
          * For a guarded field, the last release of each object that has left the window, by the

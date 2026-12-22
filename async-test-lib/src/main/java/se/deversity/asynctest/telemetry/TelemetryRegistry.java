@@ -1517,6 +1517,7 @@ public final class TelemetryRegistry {
             HappensBefore.releaseVolatile(receiver, field, next);
             if (target.compareAndSet(receiver, seen, next)) {
                 takeSlotFromZero(receiver, field, seen, next);
+                HappensBefore.counted(receiver, field, seen, next);
                 counterFieldAdded(field, receiver, target, seen, delta);
                 AgentConcurrencyUtilHooks.longFieldCounterAdded(receiver, target, seen, delta);
                 return previous ? seen : next;
@@ -1552,6 +1553,7 @@ public final class TelemetryRegistry {
             HappensBefore.releaseVolatile(receiver, field, next);
             if (target.compareAndSet(receiver, seen, next)) {
                 takeSlotFromZero(receiver, field, seen, next);
+                HappensBefore.counted(receiver, field, seen, next);
                 drainLongFieldSwapped(receiver, target, seen, next);
                 return previous ? seen : next;
             }
@@ -2988,6 +2990,7 @@ public final class TelemetryRegistry {
             HappensBefore.releaseVolatile(receiver, field, next);
             if (target.compareAndSet(receiver, seen, next)) {
                 takeSlotFromZero(receiver, field, seen, next);
+                HappensBefore.counted(receiver, field, seen, next);
                 counterFieldAdded(field, receiver, target, seen, delta);
                 AgentConcurrencyUtilHooks.fieldCounterAdded(receiver, target, seen, delta);
                 return previous ? seen : next;
@@ -3024,6 +3027,7 @@ public final class TelemetryRegistry {
             HappensBefore.releaseVolatile(receiver, field, next);
             if (target.compareAndSet(receiver, seen, next)) {
                 takeSlotFromZero(receiver, field, seen, next);
+                HappensBefore.counted(receiver, field, seen, next);
                 drainFieldSwapped(receiver, target, seen, next);
                 return previous ? seen : next;
             }
@@ -3178,6 +3182,7 @@ public final class TelemetryRegistry {
             primitiveSlotStoring(count, next);
             if (count.compareAndSet(seen, next)) {
                 takeOwnershipFromZero(count, seen, delta > 0);
+                HappensBefore.counted(count, SLOT_VALUE, seen, next);
                 return next;
             }
             HappensBefore.withdrawVolatile(count, SLOT_VALUE);
@@ -3248,10 +3253,10 @@ public final class TelemetryRegistry {
      * is released before the swap. The function is re-applied after a lost swap, as the JDK's own
      * loop may re-apply it, so it must be free of side effects either way.
      *
-     * <p>The value read does not acquire, here or in an add. A counter bumped by every thread
-     * collects every bumper's clock in its releases, and a bump that acquired would hand that whole
-     * clock to each bumping thread and to every access it records afterwards: a static counter
-     * bumped once per body execution filled a 2 GB heap within seconds (AtomicCounterClockTest).
+     * <p>The value read does not acquire, here or in an add, unless it brings a countdown to zero
+     * ({@link HappensBefore#counted}). A counter bumped by every thread, an id source or a statistic,
+     * would order every body after the ones that happened to bump it earlier, and hide the races
+     * between them; it would also hand each bumper the clock of all the others (AtomicCounterClockTest).
      * A {@code get} of the counter still acquires.
      *
      * @return the previous value when {@code previous}, else the updated one
@@ -3263,6 +3268,7 @@ public final class TelemetryRegistry {
             int next = function.applyAsInt(seen);
             primitiveSlotStoring(count, next);
             if (count.compareAndSet(seen, next)) {
+                HappensBefore.counted(count, SLOT_VALUE, seen, next);
                 drainSwapped(count, seen, next);
                 return previous ? seen : next;
             }
@@ -3298,6 +3304,7 @@ public final class TelemetryRegistry {
             primitiveSlotStoring(count, next);
             if (count.compareAndSet(seen, next)) {
                 takeOwnershipFromZero(count, seen, delta > 0L);
+                HappensBefore.counted(count, SLOT_VALUE, seen, next);
                 AgentConcurrencyUtilHooks.longCounterAdded(count, seen, delta);
                 return next;
             }
@@ -3358,6 +3365,7 @@ public final class TelemetryRegistry {
         boolean won = count.compareAndSet(expected, update);
         if (won) {
             primitiveSlotStoring(count, update);
+            HappensBefore.counted(count, SLOT_VALUE, expected, update);
             drainSwapped(count, expected, update);
         }
         if (won && expected == 0 && update == 1) {
@@ -3797,6 +3805,7 @@ public final class TelemetryRegistry {
             long next = function.applyAsLong(seen);
             primitiveSlotStoring(count, next);
             if (count.compareAndSet(seen, next)) {
+                HappensBefore.counted(count, SLOT_VALUE, seen, next);
                 drainSwapped(count, seen, next);
                 return previous ? seen : next;
             }
@@ -4001,6 +4010,7 @@ public final class TelemetryRegistry {
         boolean won = count.compareAndSet(expected, update);
         if (won) {
             primitiveSlotStoring(count, update);
+            HappensBefore.counted(count, SLOT_VALUE, expected, update);
             drainSwapped(count, expected, update);
         }
         return won;
