@@ -1031,6 +1031,45 @@ public class MissedSignalDetectorTest {
         assertFalse(detector.analyze().hasIssues(), detector.analyze()::toString);
     }
 
+    @Test
+    void aRestartThatStopsAgainFirstIsNotTheEarlierStopsLoss() throws InterruptedException {
+        MissedSignalDetector detector = following();
+        Server server = new Server();
+        Object ticket = new Object();
+        launchThen(() -> {
+            stop(detector, server, RUNNING); // knows the launch
+            Thread restarter = new Thread(() -> {
+                stop(detector, server, RUNNING);
+                HappensBefore.release(ticket); // hands the loop over
+            }, "restarter");
+            restarter.start();
+            joinQuietly(restarter);
+        }, () -> {
+            HappensBefore.acquire(ticket);
+            runLoop(detector, server, RUNNING);
+        });
+
+        assertFalse(detector.analyze().hasIssues(), detector.analyze()::toString);
+    }
+
+    @Test
+    void enablingAnotherInstanceAndUsingItRunsNoLoop() throws InterruptedException {
+        MissedSignalDetector detector = following();
+        SetterServer server = new SetterServer(detector);
+        launchThen(server::stop, () -> SetterServer.use(server));
+
+        assertFalse(detector.analyze().hasIssues(), detector.analyze()::toString);
+    }
+
+    @Test
+    void aStopThroughASetterNamedLikeOneIsReported() throws InterruptedException {
+        MissedSignalDetector detector = following();
+        SetterServer server = new SetterServer(detector);
+        launchThen(server::onError, server::run);
+
+        assertTrue(detector.analyze().toString().contains("Server.running"), "setStopped() names the stop itself");
+    }
+
     /** Sets and tests its running flag through its own accessors only. */
     private static final class SetterServer {
         private final MissedSignalDetector detector;
@@ -1053,6 +1092,24 @@ public class MissedSignalDetectorTest {
 
         void open() {
             setRunning(true);
+        }
+
+        void setStopped() {
+            detector.agentFlagStored(this, false, RUNNING);
+        }
+
+        void onError() {
+            setStopped();
+        }
+
+        void send() {
+            detector.agentFlagLoaded(this, true, RUNNING); // if (!running) throw ...
+        }
+
+        static void use(SetterServer server) {
+            server.setRunning(true);
+            server.send();
+            server.send();
         }
 
         void run() {

@@ -465,10 +465,10 @@ before the loop's `true`. That `true` has to be the first the launch stores ther
 stored it still running when the flag is first read, so `start() { started = true; }` is no loop. A
 later `false`, a read of `false` by the loop, or a set by another thread cancels it. So a restart is
 silent, and so is a stop on a thread the launch is not known to precede, as when start and stop only
-share a lock. A setter counts as the method of
-its own class that called it (#2264). Missed for the same care: a loop started again under one launch (a
-reconnect, a periodic task), since a stop between two starts looks like one too late for the first. A loop handed to an already running thread under a lock
-alone, after a stop of its idle server by a thread that knew that thread's start, reads as lost.
+share a lock. A setter counts as the method of its own class that called it, if that method then tests
+the flag (#2264). Missed for the same care: a setter inherited or called from an inner class, and a loop
+started again under one launch (a reconnect, a periodic task), since a stop between two starts looks
+like one too late for the first. A loop handed to an already running thread under a lock alone, after a stop of its idle server by a thread that knew that thread's start, reads as lost.
 The `RunningFlagServer` fixture holds the shape and its two twins.
 
 `ABAProblemDetector` joined with #817. Recorded by hand, a toggle that ran wholly before a read

@@ -67,6 +67,8 @@ final class LostStopFlags {
         HappensBefore.@Nullable Stamp startedUnder;
         /** The method that made the candidate's store of {@code true}, which has to be looping; see {@link #storer}. */
         SiteCapture.@Nullable Site startedIn;
+        /** Whether {@link #startedIn} only called the setter that made the store (#2264). */
+        boolean startedThroughSetter;
         /** The thread whose store over a stop nobody saw is a candidate lost stop, 0 when none is. */
         volatile long loopId;
         /** What that thread stored: {@code false} over a stop flag, {@code true} over a running flag's stop. */
@@ -193,10 +195,10 @@ final class LostStopFlags {
      * reads of {@code true}, the first of them made while the method that stored {@code true} still
      * runs, which a {@code start()} that only sets the flag does not; a later store of {@code false}, a
      * read of {@code false} by the loop, or a set by another thread cancels it. A setter
-     * counts as the method of its class that called it (#2264). Missed for that: a loop started again
-     * under the same launch (a reconnect, a periodic task), since a stop between two starts looks just
-     * like one that came too late for the first. A stop
-     * under a lock the start also takes, by a thread the launch does not happen-before, is not judged,
+     * counts as the method of its class that called it (#2264), if that method then tests the flag itself
+     * or through an accessor. Missed for that: a setter inherited or called from an inner class, and a
+     * loop started again under the same launch (a reconnect, a periodic task), since a stop between two
+     * starts looks just like one that came too late for the first. A stop under a lock the start also takes, by a thread the launch does not happen-before, is not judged,
      * since a lock is no edge.
      *
      * @param owner the object whose field was written, or the declaring class for a static field
@@ -239,9 +241,12 @@ final class LostStopFlags {
         if (candidate) { // where the store was made, captured outside the monitor
             SiteCapture.Site site = SiteCapture.capture().orElse(null);
             SiteCapture.Site startedIn = set ? storer() : null;
+            SiteCapture.Site storedIn = set ? hookCaller() : null;
             synchronized (flag) {
                 if (flag.loopId == thread.threadId()) {
                     flag.startedIn = startedIn;
+                    flag.startedThroughSetter = startedIn != null && storedIn != null
+                            && !startedIn.methodName().equals(storedIn.methodName());
                     flag.overwrittenAt = site;
                 }
             }
@@ -272,9 +277,10 @@ final class LostStopFlags {
         EarlyStop lost = null;
         if (launch != null && firstStart) {
             for (EarlyStop stop : flag.earlyStops) {
-                // Not one that was meant for another launch, nor one this start knows of.
-                if (stop.at().covers(launch) && !HappensBefore.ordered(stop.threadId(), stop.at(), me, now)) {
-                    lost = stop;
+                if (HappensBefore.ordered(stop.threadId(), stop.at(), me, now)) {
+                    lost = null; // started knowing of this stop, so over the ones before it as well
+                } else if (stop.at().covers(launch)) {
+                    lost = stop; // meant for this launch, not for an earlier one
                 }
             }
         }
@@ -317,7 +323,10 @@ final class LostStopFlags {
      * finished loop's own store is no request (#2262). Walks the stack, so called without a monitor.
      */
     private static boolean storedByAStop() {
-        SiteCapture.Site by = storer();
+        SiteCapture.Site by = hookCaller();
+        if (by != null && !namesAStop(by.methodName())) {
+            by = storer(); // stop() { setRunning(false); }
+        }
         return by != null && namesAStop(by.methodName());
     }
 
@@ -377,7 +386,7 @@ final class LostStopFlags {
         }
         if (firstRead) { // where the loop tests its flag, for #2261; outside the monitor
             SiteCapture.Site read = hookCaller();
-            boolean looping = !set || running(flag.startedIn);
+            boolean looping = !set || (flag.startedThroughSetter ? testing(flag.startedIn) : running(flag.startedIn));
             synchronized (flag) {
                 if (flag.loopId == me && !looping) {
                     flag.loopId = 0; // start() { started = true; } has returned: no loop runs under it (#2262)
@@ -457,6 +466,24 @@ final class LostStopFlags {
     /** {@return whether the calling thread is still in the method that made {@code site}, by class and name} */
     private static boolean running(SiteCapture.@Nullable Site site) {
         return site != null && HOOK_WALKER.walk(frames -> frames.anyMatch(frame -> isFrame(frame, site)));
+    }
+
+    /**
+     * {@return whether the read being made is a test of the flag in {@code site}'s own method, directly or
+     * through an accessor} The caller of a setter may be any code of the class, and one that enables
+     * another instance and then calls its methods, which check the flag, runs no loop (#2264).
+     */
+    private static boolean testing(SiteCapture.@Nullable Site site) {
+        return site != null && HOOK_WALKER.walk(frames -> {
+            List<StackWalker.StackFrame> top = frames.dropWhile(frame -> isHookFrame(frame.getClassName()))
+                    .limit(2).toList();
+            return !top.isEmpty() && (isFrame(top.get(0), site)
+                    || top.size() == 2 && isAccessor(top.get(0).getMethodName()) && isFrame(top.get(1), site));
+        });
+    }
+
+    private static boolean isAccessor(String method) {
+        return method.startsWith("is") || method.startsWith("get");
     }
 
     private static boolean isFrame(StackWalker.StackFrame frame, SiteCapture.Site site) {
