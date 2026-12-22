@@ -556,6 +556,8 @@ class ABAProblemDetectorTest {
     /** A lock-free stack node: its {@code next} is the state an A-B-A leaves stale. */
     private static final class Node {
         Node next;
+        Node down;
+        int size;
         final String name;
 
         Node(String name) {
@@ -696,6 +698,165 @@ class ABAProblemDetectorTest {
         assertTrue(slot.compareAndSet(head, seen, next), "the swap puts the popped B back on the stack");
         assertTrue(detector.analyzeABA().toString().contains("expected A, set to B"),
             detector.analyzeABA().toString());
+    }
+
+    /** What the three swaps below share: A over B over C over D, and the thread that read A. */
+    private static final class DeepStack {
+        final Node d = new Node("D");
+        final Node c = new Node("C");
+        final Node b = new Node("B");
+        final Node a = new Node("A");
+        final ABAProblemDetector detector = new ABAProblemDetector();
+        final AtomicReference<Object> head;
+        final ABAProblemDetector.AgentSlot slot;
+
+        DeepStack() {
+            c.next = d;
+            b.next = c;
+            a.next = b;
+            head = erased(new AtomicReference<>(a));
+            slot = detector.agentSlot(head);
+        }
+
+        /** Another thread takes the head away, points {@code b} at {@code bNext} and brings A back. */
+        void bringBackOver(Node bNext) throws InterruptedException {
+            onAnotherThread(() -> {
+                slot.compareAndSet(head, a, b);
+                b.next = bNext;
+                slot.compareAndSet(head, b, a);
+            });
+        }
+    }
+
+    /**
+     * #1326: a pop of two nodes installs {@code head.next.next}. A comes back over the same B, so
+     * its own fields are as they were read, but B now leads to D and the swap puts the popped C
+     * back on the stack.
+     */
+    @Test
+    void underTheAgentASwapToWhatTheNextNodeNoLongerLeadsToIsTheABA() throws InterruptedException {
+        DeepStack stack = new DeepStack();
+        Object seen = stack.slot.get(stack.head);
+        Node afterNext = ((Node) seen).next.next;
+        stack.bringBackOver(stack.d);
+        assertTrue(stack.slot.compareAndSet(stack.head, seen, afterNext), "the swap brings the popped C back");
+        assertTrue(stack.detector.analyzeABA().toString().contains("expected A, set to C"),
+            stack.detector.analyzeABA().toString());
+    }
+
+    @Test
+    void underTheAgentASwapToWhatTheNextNodeStillLeadsToIsNotAnABA() throws InterruptedException {
+        DeepStack stack = new DeepStack();
+        Object seen = stack.slot.get(stack.head);
+        Node afterNext = ((Node) seen).next.next;
+        stack.bringBackOver(stack.c);
+        assertTrue(stack.slot.compareAndSet(stack.head, seen, afterNext));
+        assertFalse(stack.detector.analyzeABA().hasIssues(),
+            "A leads to B leads to C, as the swap read: " + stack.detector.analyzeABA());
+    }
+
+    /** The deeper node changed, but the swap took the nearer one, which A still names. */
+    @Test
+    void underTheAgentAPopOfOneNodeIgnoresWhatChangedBehindTheNext() throws InterruptedException {
+        DeepStack stack = new DeepStack();
+        Object seen = stack.slot.get(stack.head);
+        Node next = ((Node) seen).next;
+        stack.bringBackOver(stack.d);
+        assertTrue(stack.slot.compareAndSet(stack.head, seen, next));
+        assertFalse(stack.detector.analyzeABA().hasIssues(),
+            "A.next is still B, so popping A is right: " + stack.detector.analyzeABA());
+    }
+
+    /** B leads to C twice, and one of the two still does. */
+    @Test
+    void underTheAgentASwapWithOnePathLeftIsNotAnABA() throws InterruptedException {
+        DeepStack stack = new DeepStack();
+        Node other = new Node("other");
+        other.next = stack.c;
+        stack.a.down = other;
+        Object seen = stack.slot.get(stack.head);
+        stack.bringBackOver(stack.d);
+        assertTrue(stack.slot.compareAndSet(stack.head, seen, stack.c));
+        assertFalse(stack.detector.analyzeABA().hasIssues(),
+            "A.down.next is still C: " + stack.detector.analyzeABA());
+    }
+
+    /**
+     * A push installs a node that points at the head it read. Nothing below that head matters to
+     * it, so an A that came back over a different next, or whose C it reuses, is no hazard.
+     */
+    @Test
+    void underTheAgentAPushOverAHeadThatCameBackIsNotAnABA() throws InterruptedException {
+        DeepStack relinked = new DeepStack();
+        Object seen = relinked.slot.get(relinked.head);
+        onAnotherThread(() -> {
+            relinked.slot.compareAndSet(relinked.head, relinked.a, relinked.b);
+            relinked.a.next = relinked.d;
+            relinked.slot.compareAndSet(relinked.head, relinked.b, relinked.a);
+        });
+        Node fresh = new Node("fresh");
+        fresh.next = (Node) seen;
+        assertTrue(relinked.slot.compareAndSet(relinked.head, seen, fresh));
+        assertFalse(relinked.detector.analyzeABA().hasIssues(),
+            "a push over A is right whatever A leads to: " + relinked.detector.analyzeABA());
+
+        DeepStack reused = new DeepStack();
+        Object head = reused.slot.get(reused.head);
+        reused.bringBackOver(reused.d);
+        reused.c.next = (Node) head;                                // C, popped by the other thread, pushed again
+        assertTrue(reused.slot.compareAndSet(reused.head, head, reused.c));
+        assertFalse(reused.detector.analyzeABA().hasIssues(),
+            "C is pushed over A, not taken from behind it: " + reused.detector.analyzeABA());
+    }
+
+    /** The next node of a doubly linked list points back at the head; installing it is a pop, not a push. */
+    @Test
+    void underTheAgentAPopToANodeThatPointsBackAtTheHeadIsStillAnABA() throws InterruptedException {
+        DeepStack stack = new DeepStack();
+        stack.b.down = stack.a;                                     // B's link back to A
+        Object seen = stack.slot.get(stack.head);
+        Node next = ((Node) seen).next;
+        onAnotherThread(() -> {
+            stack.slot.compareAndSet(stack.head, stack.a, stack.c);
+            stack.a.next = stack.c;
+            stack.slot.compareAndSet(stack.head, stack.c, stack.a);
+        });
+        assertTrue(stack.slot.compareAndSet(stack.head, seen, next), "the swap brings the popped B back");
+        assertTrue(stack.detector.analyzeABA().toString().contains("expected A, set to B"),
+            stack.detector.analyzeABA().toString());
+    }
+
+    /** A push that carries a size computed from the head's is stale when that size changed. */
+    @Test
+    void underTheAgentAPushOverAHeadWhoseOtherStateChangedIsAnABA() throws InterruptedException {
+        DeepStack stack = new DeepStack();
+        Object seen = stack.slot.get(stack.head);
+        Node fresh = new Node("fresh");
+        fresh.next = (Node) seen;
+        fresh.size = ((Node) seen).size + 1;
+        onAnotherThread(() -> {
+            stack.slot.compareAndSet(stack.head, stack.a, stack.b);
+            stack.a.size = 7;
+            stack.slot.compareAndSet(stack.head, stack.b, stack.a);
+        });
+        assertTrue(stack.slot.compareAndSet(stack.head, seen, fresh));
+        assertTrue(stack.detector.analyzeABA().hasIssues(), "the new size was computed from the old one");
+    }
+
+    /** What an earlier read found behind its value says nothing about a later read of another. */
+    @Test
+    void underTheAgentALaterReadForgetsWhatTheEarlierOneFound() throws InterruptedException {
+        DeepStack stack = new DeepStack();
+        stack.slot.get(stack.head);                                 // A, two behind it C
+        Node lone = new Node("lone");
+        stack.slot.set(stack.head, lone);
+        Object seen = stack.slot.get(stack.head);
+        onAnotherThread(() -> {
+            stack.slot.compareAndSet(stack.head, lone, stack.a);
+            stack.slot.compareAndSet(stack.head, stack.a, lone);
+        });
+        assertTrue(stack.slot.compareAndSet(stack.head, seen, stack.c));
+        assertFalse(stack.detector.analyzeABA().hasIssues(), stack.detector.analyzeABA().toString());
     }
 
     /** A value whose state cannot be compared is judged as before: it may have changed. */

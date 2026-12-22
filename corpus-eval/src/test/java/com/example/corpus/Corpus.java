@@ -1450,6 +1450,25 @@ final class Corpus {
                             + "pushes a node twice: the head is the node the swap read and its "
                             + "next is what the swap read, so the swap is right (#1325)"),
 
+            new RecordingSubject("agent_abaStack_twoPoppedAfterTheSecondNodeMoved", JDK,
+                    "java.util.concurrent.atomic.AtomicReference",
+                    DetectorType.ABA_PROBLEM, Contract.THREAD_SAFE,
+                    RecordingSubject.Expectation.MUST_FIRE,
+                    "five workers read a stack head and head.next.next, a sixth pops three nodes "
+                            + "and pushes the second and then the first back over the fourth, and "
+                            + "the first of the five to install the node it read puts the popped "
+                            + "third back. The head's own next never differs; the woven get "
+                            + "remembers what the head led to two references deep (#1326)",
+                    IssueSeverity.HIGH),
+
+            new RecordingSubject("agent_abaStack_onePoppedAfterTheSecondNodeMoved", JDK,
+                    "java.util.concurrent.atomic.AtomicReference",
+                    DetectorType.ABA_PROBLEM, Contract.THREAD_SAFE,
+                    RecordingSubject.Expectation.MUST_STAY_SILENT,
+                    "the same pops, push backs and reads, with the swap installing head.next, "
+                            + "which is what it read, so the swap is right whatever changed behind "
+                            + "that node (#1326)"),
+
             new RecordingSubject("agent_synchronized_onALockOneOwnerReassigns", JDK,
                     "java.lang.Object",
                     DetectorType.SYNCHRONIZED_NON_FINAL, Contract.NOT_THREAD_SAFE,
