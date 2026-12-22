@@ -386,7 +386,7 @@ public class ThreadLocalMonitor implements RoundScoped {
     public static class ThreadLocalReport {
         /** Thread-locals never removed before the thread was returned to its pool. */
         public final Set<String> uncleanedThreadLocals = new HashSet<>();
-        /** The findings as Violations, at the severity the text resolved to (#801). */
+        /** The findings as Violations, at the severity this detector states. */
         public final List<Violation> structuredViolations = new ArrayList<>();
         /** Thread-locals set by more than one thread in a round and never removed. */
         public final Set<String> likelyLeaks = new HashSet<>();

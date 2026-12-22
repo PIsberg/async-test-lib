@@ -187,7 +187,7 @@ public class VisibilityMonitor implements RoundScoped {
     public static class VisibilityReport {
         /** Fields where two threads observed different values at the same time. */
         public final Set<String> suspectedFields = new HashSet<>();
-        /** The findings as Violations, at the severity the text resolved to (#801). */
+        /** The findings as Violations, at the severity this detector states. */
         public final List<Violation> structuredViolations = new ArrayList<>();
         /** Values each thread observed per field, used to spot stale reads. */
         public final Map<String, Map<Long, Set<Object>>> fieldValueVariations = new HashMap<>();

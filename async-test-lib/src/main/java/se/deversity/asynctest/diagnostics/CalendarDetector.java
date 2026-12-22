@@ -375,7 +375,7 @@ public class CalendarDetector extends AbstractInstanceDetector<CalendarDetector.
 
         int totalCalendars = 0;
         final List<String> sharedCalendars  = new ArrayList<>();
-        /** The findings as Violations, at the severity the text resolved to (#801). */
+        /** The findings as Violations, at the severity this detector states. */
         public final List<Violation> structuredViolations = new ArrayList<>();
         final List<String> calendarErrors   = new ArrayList<>();
         final Map<String, String>   calendarActivity  = new ConcurrentHashMap<>();

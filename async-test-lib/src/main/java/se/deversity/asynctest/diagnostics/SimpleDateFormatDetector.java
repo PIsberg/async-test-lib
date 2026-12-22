@@ -233,7 +233,7 @@ public class SimpleDateFormatDetector extends AbstractInstanceDetector<SimpleDat
         final List<String> sharedFormatters = new ArrayList<>();
         /** Where each formatter was used, by its index in {@link #sharedFormatters}. */
         private final List<AccessSites> sharedSites = new ArrayList<>();
-        /** The findings as Violations, at the severity the text resolved to (#801). */
+        /** The findings as Violations, at the severity this detector states. */
         public final List<Violation> structuredViolations = new ArrayList<>();
         final List<String> formattingErrors = new ArrayList<>();
         final Map<String, String> methodBreakdown = new ConcurrentHashMap<>();

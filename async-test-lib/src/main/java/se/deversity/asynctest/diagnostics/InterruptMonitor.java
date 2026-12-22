@@ -475,7 +475,7 @@ public class InterruptMonitor {
             }
             return List.copyOf(out);
         }
-        /** The findings as Violations, at the severity the text resolved to (#801). */
+        /** The findings as Violations, at the severity this detector states. */
         public final List<Violation> structuredViolations = new ArrayList<>();
         /** Threads that ignored an interrupt more than once. */
         public final Set<String> repeatedIgnoredInterrupts = new HashSet<>();

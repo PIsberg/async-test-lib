@@ -286,7 +286,7 @@ public class CompletableFutureExceptionDetector extends AbstractInstanceDetector
          * string object: two calls can fail with equal lines and be made in different places.
          */
         final java.util.IdentityHashMap<String, List<SiteCapture.Site>> calledAt = new java.util.IdentityHashMap<>();
-        /** The findings as Violations, at the severity the text resolved to (#801). */
+        /** The findings as Violations, at the severity this detector states. */
         public final List<Violation> structuredViolations = new ArrayList<>();
         final List<String> missingHandlers = new ArrayList<>();
         final List<String> swallowedExceptions = new ArrayList<>();

@@ -289,7 +289,7 @@ public class ThreadPoolMonitor extends AbstractInstanceDetector<ThreadPoolMonito
     public static class ThreadPoolReport implements GradedFindings {
         /** Pools that rejected at least one submission. */
         public final Set<String> poolsWithRejections = new HashSet<>();
-        /** The findings as Violations, at the severity the text resolved to (#801). */
+        /** The findings as Violations, at the severity this detector states. */
         public final List<Violation> structuredViolations = new ArrayList<>();
         /** Work queues observed at their capacity. */
         public final Set<String> saturatedQueues = new HashSet<>();

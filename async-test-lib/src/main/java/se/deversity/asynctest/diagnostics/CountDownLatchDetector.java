@@ -152,7 +152,7 @@ public class CountDownLatchDetector {
         private final Map<CountDownLatch, LatchInfo> latchRegistry;
         private final Set<CountDownLatch> timedOutLatches;
         private final Set<CountDownLatch> extraCountDownLatches;
-        /** The findings as Violations, at the severity the text resolved to (#801). */
+        /** The findings as Violations, at the severity this detector states. */
         public final List<Violation> structuredViolations = new ArrayList<>();
         /**
          * Creates a CountDownLatchReport.

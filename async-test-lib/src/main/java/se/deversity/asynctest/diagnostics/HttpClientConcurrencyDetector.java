@@ -284,7 +284,7 @@ public class HttpClientConcurrencyDetector extends AbstractInstanceDetector<Http
     public static class HttpClientConcurrencyReport {
         private boolean enabled = true;
         final List<String> pendingRequests = new ArrayList<>();
-        /** The findings as Violations, at the severity the text resolved to (#801). */
+        /** The findings as Violations, at the severity this detector states. */
         public final List<Violation> structuredViolations = new ArrayList<>();
         final List<String> uncompletedRequests = new ArrayList<>();
         final List<String> poolExhaustionRisk = new ArrayList<>();

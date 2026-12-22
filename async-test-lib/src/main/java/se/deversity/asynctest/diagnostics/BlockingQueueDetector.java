@@ -596,7 +596,7 @@ public class BlockingQueueDetector extends AbstractInstanceDetector<BlockingQueu
         final List<String> saturation = new ArrayList<>();
         /** A check then a remove or element another thread's take overtook (#1249). */
         final List<String> overtakenChecks = new ArrayList<>();
-        /** The findings as Violations, at the severity the text resolved to (#801). */
+        /** The findings as Violations, at the severity this detector states. */
         public final List<Violation> structuredViolations = new ArrayList<>();
         final List<String> producerConsumerImbalance = new ArrayList<>();
         final Map<String, String> queueActivity = new ConcurrentHashMap<>();

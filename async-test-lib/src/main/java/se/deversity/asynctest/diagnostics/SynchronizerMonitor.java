@@ -171,7 +171,7 @@ public class SynchronizerMonitor extends AbstractInstanceDetector<SynchronizerMo
     public static class SynchronizerReport {
         /** Barriers that never had all their parties arrive. */
         public final Set<String> incompleteBarriers = new HashSet<>();
-        /** The findings as Violations, at the severity the text resolved to (#801). */
+        /** The findings as Violations, at the severity this detector states. */
         public final List<Violation> structuredViolations = new ArrayList<>();
         /** Parties that arrived at a synchronizer more than once in a cycle. */
         public final Set<String> duplicateArrivals = new HashSet<>();

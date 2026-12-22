@@ -229,7 +229,7 @@ public class BusyWaitDetector implements RoundScoped {
     public static class BusyWaitReport {
         /** Loops that spun waiting for a condition instead of blocking. */
         public final Set<String> busyWaitLoops = new HashSet<>();
-        /** The findings as Violations, at the severity the text resolved to (#801). */
+        /** The findings as Violations, at the severity this detector states. */
         public final List<Violation> structuredViolations = new ArrayList<>();
         /** Loops that spun with no back-off at all. */
         public final Set<String> tightLoops = new HashSet<>();

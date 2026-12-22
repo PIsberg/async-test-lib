@@ -1183,7 +1183,7 @@ public class LockOrderValidator {
     public static class LockOrderReport implements GradedFindings {
         /** Lock pairs acquired in one order by one thread and the reverse by another. */
         public final Set<String> inconsistentOrderings = new HashSet<>();
-        /** The findings as Violations, at the severity the text resolved to (#801). */
+        /** The findings as Violations, at the severity this detector states. */
         public final List<Violation> structuredViolations = new ArrayList<>();
         /** Cycles in the observed lock-acquisition graph. */
         public final Set<String> potentialDeadlockCycles = new HashSet<>();
@@ -1194,7 +1194,7 @@ public class LockOrderValidator {
          * @since 1.15.2
          */
         public final Set<String> locksHeldThroughWaits = new HashSet<>();
-        /** The severity the findings resolved to, for {@link #grades()}. */
+        /** The severity this detector states, for {@link #grades()}. */
         IssueSeverity severity = IssueSeverity.CRITICAL;
 
         /**

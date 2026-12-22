@@ -169,7 +169,7 @@ public class InheritableThreadLocalMisuseDetector extends AbstractInstanceDetect
     /** Report produced by {@link #analyze()}. */
     public static class InheritableThreadLocalReport {
         final List<String> pooledGetIssues  = new ArrayList<>();
-        /** The findings as Violations, at the severity the text resolved to (#801). */
+        /** The findings as Violations, at the severity this detector states. */
         public final List<Violation> structuredViolations = new ArrayList<>();
         final List<String> pooledSetIssues  = new ArrayList<>();
         /**

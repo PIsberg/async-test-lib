@@ -312,7 +312,7 @@ public class WakeupDetector extends AbstractInstanceDetector<WakeupDetector.Moni
          * went on without waiting again. This is the finding.
          */
         public final Set<String> monitorsWithSpuriousWakeups = new HashSet<>();
-        /** The findings as Violations, at the severity the text resolved to (#801). */
+        /** The findings as Violations, at the severity this detector states. */
         public final List<Violation> structuredViolations = new ArrayList<>();
         /**
          * Monitors notified while no thread was waiting on them. Context only, never a finding on

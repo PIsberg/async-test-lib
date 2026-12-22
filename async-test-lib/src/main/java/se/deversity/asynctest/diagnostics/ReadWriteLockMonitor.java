@@ -258,7 +258,7 @@ public class ReadWriteLockMonitor extends AbstractInstanceDetector<ReadWriteLock
             return !readerDominatedLocks.isEmpty() || !starvedWriters.isEmpty();
         }
         
-        /** The findings as Violations, at the severity the text resolved to (#801). */
+        /** The findings as Violations, at the severity this detector states. */
         public final List<Violation> structuredViolations = new ArrayList<>();
 
         /** Adds a Violation per finding, worded as its text line (#801); called once before the report is returned. */

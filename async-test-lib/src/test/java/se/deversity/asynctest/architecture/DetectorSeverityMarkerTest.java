@@ -117,25 +117,23 @@ class DetectorSeverityMarkerTest {
     }
 
     /**
-     * A search for a severity word in a report that writes none finds one only in what the test
-     * supplied: a lock named "LOW-water" or a failure saying "LOW disk space" lowered a HIGH finding
-     * below the gate (#2259). A detector that opens its report with a label may search, because the
-     * label is matched before any bare word.
+     * A search for a severity word also finds the test's own: a failure saying "LOW disk space"
+     * lowered a HIGH finding below the gate, and a thread named "[HIGH] orders" raised a MEDIUM one,
+     * past the report's own label, since a bracketed word ranks with it (#2259).
      */
     @Test
-    @DisplayName("a detector that does not mark its report does not read a severity from it")
+    @DisplayName("no detector reads its severity back from its report")
     void noDetectorReadsItsSeverityFromTheTestsOwnWords() {
         List<String> reading = new ArrayList<>();
         for (DetectorTrust.Row row : DetectorTrust.rows()) {
             String code = stripComments(read(sourceOf(row.detectorClass())));
-            boolean searches = code.contains(".markedIn(") || code.contains(".fromReport(")
-                    || code.contains("DetectorDefaultSeverity.of(");
-            if (searches && !code.contains(".getLabel()") && !code.contains(".format()")) {
+            if (code.contains(".markedIn(") || code.contains(".fromReport(")
+                    || code.contains("DetectorDefaultSeverity.of(")) {
                 reading.add(row.detectorClass());
             }
         }
-        assertTrue(reading.isEmpty(), "State the severity as a constant. These search their own report "
-                + "for one, and the only severity word it can hold is the test's: " + reading);
+        assertTrue(reading.isEmpty(), "State the severity from what was found. These search their own "
+                + "report for one, and it also holds the names and messages of the test: " + reading);
     }
 
     /** Whether the gate can learn this detector's severity from the detector, without the table. */

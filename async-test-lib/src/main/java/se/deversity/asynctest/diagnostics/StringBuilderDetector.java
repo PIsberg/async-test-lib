@@ -428,7 +428,7 @@ public class StringBuilderDetector extends AbstractInstanceDetector<StringBuilde
         final List<String> sharedBuilderViolations = new ArrayList<>();
         /** Where each builder was used, by its index in {@link #sharedBuilderViolations}. */
         private final List<AccessSites> sharedSites = new ArrayList<>();
-        /** The findings as Violations, at the severity the text resolved to (#801). */
+        /** The findings as Violations, at the severity this detector states. */
         public final List<Violation> structuredViolations = new ArrayList<>();
         final List<String> builderErrors           = new ArrayList<>();
         /**

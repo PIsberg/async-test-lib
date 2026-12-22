@@ -650,7 +650,7 @@ public class LockLeakDetector implements RoundScoped {
     public static class LockLeakReport implements GradedFindings {
         private boolean enabled = true;
         final List<String> lockLeaks = new ArrayList<>();
-        /** The findings as Violations, at the severity the text resolved to (#801). */
+        /** The findings as Violations, at the severity this detector states. */
         public final List<Violation> structuredViolations = new ArrayList<>();
         final List<String> heldLocks = new ArrayList<>();
         /**

@@ -562,7 +562,7 @@ public class CyclicBarrierDetector {
             return "; the break was not recorded: a party timed out, was interrupted, or the barrier action threw";
         }
 
-        /** The findings as Violations, at the severity the text resolved to (#801). */
+        /** The findings as Violations, at the severity this detector states. */
         public final List<Violation> structuredViolations = new ArrayList<>();
 
         /** Adds a Violation per finding, worded as its text line (#801); called once before the report is returned. */

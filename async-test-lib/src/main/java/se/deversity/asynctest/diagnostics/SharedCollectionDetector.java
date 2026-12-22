@@ -428,7 +428,7 @@ public class SharedCollectionDetector extends AbstractInstanceDetector<SharedCol
 
         final List<String> concurrentWriteViolations = new ArrayList<>();
 
-        /** The findings as Violations, at the severity the text resolved to (#801). */
+        /** The findings as Violations, at the severity this detector states. */
 
         public final List<Violation> structuredViolations = new ArrayList<>();
         final List<String> mixedAccessViolations     = new ArrayList<>();

@@ -234,7 +234,7 @@ public class LatchMisuseDetector extends AbstractInstanceDetector<LatchMisuseDet
     public static class LatchMisuseReport implements GradedFindings {
         /** Latches never counted down to zero. */
         public final Set<String> missingCountDowns = new HashSet<>();
-        /** The findings as Violations, at the severity the text resolved to (#801). */
+        /** The findings as Violations, at the severity this detector states. */
         public final List<Violation> structuredViolations = new ArrayList<>();
         /** Latches of two or more counted down more times than they were created for. */
         public final Set<String> extraCountDowns = new HashSet<>();

@@ -146,7 +146,7 @@ public class ForkJoinPoolDetector {
     public static class ForkJoinPoolReport {
         private final Set<String> forkedWithoutJoin;
         private final Set<String> exceptionsInTasks;
-        /** The findings as Violations, at the severity the text resolved to (#801). */
+        /** The findings as Violations, at the severity this detector states. */
         public final List<Violation> structuredViolations = new ArrayList<>();
 
         /** Adds a Violation per finding (#801); called once by the detector before it returns the report. */

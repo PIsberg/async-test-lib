@@ -180,7 +180,7 @@ public class ResourceLeakDetector extends AbstractInstanceDetector<ResourceLeakD
     public static class ResourceLeakReport {
         private boolean enabled = true;
         final List<String> resourceLeaks = new ArrayList<>();
-        /** The findings as Violations, at the severity the text resolved to (#801). */
+        /** The findings as Violations, at the severity this detector states. */
         public final List<Violation> structuredViolations = new ArrayList<>();
         final List<String> openResources = new ArrayList<>();
         /**

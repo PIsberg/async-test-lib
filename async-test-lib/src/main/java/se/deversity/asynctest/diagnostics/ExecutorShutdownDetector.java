@@ -283,7 +283,7 @@ public class ExecutorShutdownDetector {
     /** Report produced by {@link #analyze()}. */
     public static class ExecutorShutdownReport {
         final List<String> notShutDown       = new ArrayList<>();
-        /** The findings as Violations, at the severity the text resolved to (#801). */
+        /** The findings as Violations, at the severity this detector states. */
         public final List<Violation> structuredViolations = new ArrayList<>();
 
         final List<String> noAwaitTermination = new ArrayList<>();

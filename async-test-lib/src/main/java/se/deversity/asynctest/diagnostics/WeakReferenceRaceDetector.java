@@ -135,7 +135,7 @@ public class WeakReferenceRaceDetector extends AbstractInstanceDetector<WeakRefe
     /** Report produced by {@link #analyze()}. */
     public static class WeakReferenceRaceReport {
         final List<String> violations = new ArrayList<>();
-        /** The findings as Violations, at the severity the text resolved to (#801). */
+        /** The findings as Violations, at the severity this detector states. */
         public final List<Violation> structuredViolations = new ArrayList<>();
         final List<String> warnings   = new ArrayList<>();
 

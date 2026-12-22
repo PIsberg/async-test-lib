@@ -337,7 +337,7 @@ public class ConcurrentModificationDetector extends AbstractInstanceDetector<Con
     public static class ConcurrentModificationReport {
         private boolean enabled = true;
         final List<String> concurrentModifications = new ArrayList<>();
-        /** The findings as Violations, at the severity the text resolved to (#801). */
+        /** The findings as Violations, at the severity this detector states. */
         public final List<Violation> structuredViolations = new ArrayList<>();
         final List<String> concurrentIterations = new ArrayList<>();
         final List<String> concurrentMutations = new ArrayList<>();

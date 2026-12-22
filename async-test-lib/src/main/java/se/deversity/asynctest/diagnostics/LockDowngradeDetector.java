@@ -404,7 +404,7 @@ public class LockDowngradeDetector extends AbstractInstanceDetector<LockDowngrad
     /** Report produced by {@link #analyze()}. */
     public static class LockDowngradeReport {
         final List<String> upgradeAttempts = new ArrayList<>();
-        /** The findings as Violations, at the severity the text resolved to (#801). */
+        /** The findings as Violations, at the severity this detector states. */
         public final List<Violation> structuredViolations = new ArrayList<>();
         /** Downgrades whose gap another thread was observed writing inside. */
         final List<String> unsafeDowngrades = new ArrayList<>();

@@ -320,7 +320,7 @@ public class CacheConcurrencyDetector extends AbstractInstanceDetector<CacheConc
     public static class CacheConcurrencyReport {
         private boolean enabled = true;
         final List<String> concurrentReadWrite = new ArrayList<>();
-        /** The findings as Violations, at the severity the text resolved to (#801). */
+        /** The findings as Violations, at the severity this detector states. */
         public final List<Violation> structuredViolations = new ArrayList<>();
         final List<String> iterationDuringModification = new ArrayList<>();
         final List<String> cacheStampede = new ArrayList<>();

@@ -234,7 +234,9 @@ public class ConditionVariableDetectorTest {
     void aNameSpellingASeverityChangesNeitherTheGateNorTheListeners() {
         ConditionVariableDetector detector = new ConditionVariableDetector();
         Condition ready = new ReentrantLock().newCondition();
-        detector.registerCondition(ready, "LOW-water");
+        Condition noted = new ReentrantLock().newCondition();
+        detector.recordAwait(noted, "LOW-water");
+        detector.recordAwaitExit(noted, "LOW-water", false); // a note, not a finding, but in the text
         detector.recordObservedSignal(ready);
         awaitHere(detector, ready);
         detector.recordObservedAwaitExit(ready);

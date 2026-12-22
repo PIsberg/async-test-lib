@@ -254,11 +254,11 @@ Releases 1.13.2 and older are in [CHANGELOG-ARCHIVE.md](CHANGELOG-ARCHIVE.md).
 
 ### Fixed
 
-- **A lock name or an exception message no longer changes a finding's severity** (#2259). 52
-  detectors looked for a severity word in their own report and wrote none, so the only one they could
-  find was the test's: a dropped task that failed with `"LOW disk space"` was filed at `LOW` and
-  passed a `failOn = HIGH` gate, and a lock named `CRITICAL-orders` could fail one. They state
-  their severity as a constant now, the same as before for every report without such a word.
+- **A lock name or an exception message no longer changes a finding's severity** (#2259). 68
+  detectors looked for a severity word in their own report, which also holds the test's words: a
+  dropped task that failed with `"LOW disk space"` was filed at `LOW` and passed a `failOn = HIGH`
+  gate, and a lock named `CRITICAL-orders` could fail one. Each states its severity from what it
+  found, the same as before for every report without such a word.
 
 - **Listeners, JSON and SARIF read the severity the `failOn` gate judges for a leaked thread, a leaked
   lock and a full or lossy queue** (#1583, #1649). The gate judged all three at `HIGH` while the

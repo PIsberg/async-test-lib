@@ -527,7 +527,7 @@ public class SemaphoreMisuseDetector extends AbstractInstanceDetector<SemaphoreM
     public static class SemaphoreMisuseReport {
         private boolean enabled = true;
         final List<String> permitLeaks = new ArrayList<>();
-        /** The findings as Violations, at the severity the text resolved to (#801). */
+        /** The findings as Violations, at the severity this detector states. */
         public final List<Violation> structuredViolations = new ArrayList<>();
         final List<String> overReleases = new ArrayList<>();
         final List<String> unreleasedPermits = new ArrayList<>();

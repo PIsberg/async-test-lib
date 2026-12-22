@@ -360,7 +360,7 @@ public class StampedLockDetector implements RoundScoped {
         private final Set<String> unvalidatedOptimisticReads;
         private final Set<String> stampNotReleased;
         private final Set<String> readHoldsReleasedTwice;
-        /** The findings as Violations, at the severity the text resolved to (#801). */
+        /** The findings as Violations, at the severity this detector states. */
         public final List<Violation> structuredViolations = new ArrayList<>();
 
         /** Adds a Violation per finding (#801); called once by the detector before it returns the report. */
