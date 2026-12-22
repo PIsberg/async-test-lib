@@ -1364,6 +1364,22 @@ final class Corpus {
                             + "again. Two threads still write the one field, the offerer before "
                             + "the offer and the taker after the poll, which is a hand-off"),
 
+            new RecordingSubject("agent_referenceCount_freedOneReleaseEarly", JDK,
+                    "java.util.concurrent.atomic.AtomicInteger",
+                    DetectorType.ATOMICITY_VIOLATIONS, Contract.THREAD_SAFE,
+                    RecordingSubject.Expectation.MUST_FIRE,
+                    "a buffer retained by five workers and written by all six, reset by the one whose "
+                            + "release leaves one reference: the last holder may still be writing "
+                            + "its part, and nothing orders the two (#2266)",
+                    IssueSeverity.HIGH),
+
+            new RecordingSubject("agent_referenceCount_freedByTheLastRelease", JDK,
+                    "java.util.concurrent.atomic.AtomicInteger",
+                    DetectorType.ATOMICITY_VIOLATIONS, Contract.THREAD_SAFE,
+                    RecordingSubject.Expectation.MUST_STAY_SILENT,
+                    "the same buffer reset by the release that leaves none, which comes after every "
+                            + "other holder's in any schedule (#2266)"),
+
             new RecordingSubject("agent_wait_behindAnIf", JDK,
                     "java.lang.Object",
                     DetectorType.MISSED_SIGNAL, Contract.THREAD_SAFE,
@@ -1524,6 +1540,23 @@ final class Corpus {
                     RecordingSubject.Expectation.MUST_STAY_SILENT,
                     "the same calls, and the loader reads the key again after the removals, so the "
                             + "value it puts was loaded after them (#1945)"),
+
+            new RecordingSubject("agent_sessionMap_walkedThenCleared", JDK,
+                    "java.util.concurrent.ConcurrentHashMap",
+                    DetectorType.CONCURRENT_MAP_CHECK_THEN_ACT, Contract.THREAD_SAFE,
+                    RecordingSubject.Expectation.MUST_FIRE,
+                    "one worker closes every session in the map and then clears it, and the others "
+                            + "open one each between the two, which the clear throws away unclosed. "
+                            + "Nothing is recorded: the hooks order the view, the puts and the clear "
+                            + "(#2013)",
+                    IssueSeverity.MEDIUM),
+
+            new RecordingSubject("agent_sessionMap_walkedAndClearedUnderTheLock", JDK,
+                    "java.util.concurrent.ConcurrentHashMap",
+                    DetectorType.CONCURRENT_MAP_CHECK_THEN_ACT, Contract.THREAD_SAFE,
+                    RecordingSubject.Expectation.MUST_STAY_SILENT,
+                    "the same sessions, walked and cleared under a lock that opening one takes too, so "
+                            + "every session the clear removes was closed first (#2013)"),
 
             new RecordingSubject("agent_executor_createdAndLeftRunning", JDK,
                     "java.util.concurrent.Executors",

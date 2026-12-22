@@ -554,6 +554,26 @@ would not call it. `computeIfAbsent`, which a removal of the key waits for, and 
 key again after the invalidation stay silent. A removal that did find an entry, the older value of a
 refresh under way, is not told from an eviction and is missed.
 
+An entry that a `clear` may throw away unseen is reported as well (#2013). A thread walks a map through
+`values()`, `entrySet()`, `keySet()` or `forEach`, another thread puts a new entry in, and the first
+thread clears the map. If the walk was there to close, flush or count each entry, the late one is gone
+without it. Quarkus ArC 4.0.1 destroys its shared contexts in this order, and a bean created meanwhile
+loses its `@PreDestroy`. A new entry is a `put` that found nothing, a `putIfAbsent` that stored or a
+`computeIfAbsent` that computed, called after the walk began and returned before the clear, and not
+removed since. A walk begins when the view is taken and again when woven code iterates it. It is over
+once its thread stores in the map with `put`, `putIfAbsent` or a compute form, looks up a key that is not
+there, asks for `size()` or calls `contains` on the view. A lookup that finds its key does not end it, so
+`for (k : map.keySet()) map.get(k).close()` is a walk, and a late entry the walking thread looked up counts
+as seen; `remove`, `isEmpty` and `replace` do not end it either. The hooks cannot see what the walk was
+for, so the finding is a `MEDIUM` prompt, one per place that clears, naming the maps, the keys and both
+threads. The false positives to expect are a walk that only listed the map before an unrelated `clear`, a
+copy made under a lock of a view taken before it, and a `ConcurrentHashMap` iterator that still reached
+the late entry, since the hooks do not see what an iterator hands out. An entry taken out where no hook
+names its key (an iterator's or a view's `remove`, `pollFirstEntry`) is told from a lost one in a
+`ConcurrentHashMap`, `HashMap`, `LinkedHashMap` and `ConcurrentSkipListMap`, not in other maps. Missed are an entry the walking thread itself
+puts in, from a callback in the loop, which also ends the walk; one added with `merge`, `compute` or
+`putAll`; and a `WeakHashMap`.
+
 A conditional removal that answers success more often than there were entries to remove is
 reported too (#2033). Apache Geode 2.0.4's `Region.remove(key, value)` answered `true` to every
 thread racing on one present entry, 6,370 times for 1,000 removals, and nothing reported it. The

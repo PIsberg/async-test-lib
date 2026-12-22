@@ -101,6 +101,86 @@ class AtomicCountdownOrderTest {
         assertFalse(knows(second, first), "the other order was just as likely");
     }
 
+    /** {@return a reference count of one, kept in {@code count} and in {@code left}} */
+    private static Pending oneReference() {
+        Pending buffer = new Pending();
+        buffer.count.set(1);
+        buffer.left = 1;
+        return buffer;
+    }
+
+    @TestFactory
+    @DisplayName("the last release of a reference count is ordered after every earlier one (#2266)")
+    Stream<DynamicTest> theLastReleaseKnowsTheOthers() {
+        return DynamicTest.stream(Stream.of(
+                Named.of("AtomicInteger", List.<Consumer<Pending>>of(
+                        p -> TelemetryRegistry.incrementAndGetAtomicInteger(p.count),
+                        p -> TelemetryRegistry.decrementAndGetAtomicInteger(p.count))),
+                Named.of("AtomicIntegerFieldUpdater, by swap", List.<Consumer<Pending>>of(
+                        p -> assertTrue(TelemetryRegistry.compareAndSetIntUpdater(Pending.LEFT, p, p.left, p.left + 1)),
+                        p -> TelemetryRegistry.decrementAndGetIntUpdater(Pending.LEFT, p)))), forms -> {
+            Consumer<Pending> retain = forms.get(0);
+            Consumer<Pending> release = forms.get(1);
+            Pending buffer = oneReference();
+            after(() -> retain.accept(buffer));
+            Party first = after(() -> release.accept(buffer));
+            after(() -> retain.accept(buffer));
+            Party second = after(() -> release.accept(buffer));
+            Party last = after(() -> release.accept(buffer));
+
+            assertFalse(knows(second, first), "a release that leaves a reference waited for nobody");
+            assertTrue(knows(last, first), "whoever frees the object comes after every other holder");
+            assertTrue(knows(last, second), "in every schedule");
+        });
+    }
+
+    @Test
+    @DisplayName("a pooled buffer is still a reference count in its second life (#2266)")
+    void aBufferTakenFromAPoolAgainIsStillCounted() throws InterruptedException {
+        AtomicInteger references = new AtomicInteger(1);
+        TelemetryRegistry.decrementAndGetAtomicInteger(references); // its first life, never retained
+        TelemetryRegistry.setAtomicInteger(references, 1);
+        TelemetryRegistry.incrementAndGetAtomicInteger(references);
+        Party first = after(() -> TelemetryRegistry.decrementAndGetAtomicInteger(references));
+        Party last = after(() -> TelemetryRegistry.decrementAndGetAtomicInteger(references));
+
+        assertTrue(knows(last, first), "a last release that left nothing says nothing about the next life");
+    }
+
+    @Test
+    @DisplayName("permits taken and given back are no reference count, whatever they start at (#2266)")
+    void permitsOrderNobody() throws InterruptedException {
+        for (int permits = 1; permits <= 3; permits++) {
+            AtomicInteger free = new AtomicInteger(permits);
+            for (int i = 0; i < permits; i++) { // down to zero or one, then back up: the raise seen from 1 is no retain
+                TelemetryRegistry.decrementAndGetAtomicInteger(free);
+                TelemetryRegistry.incrementAndGetAtomicInteger(free);
+            }
+            Party first = after(() -> TelemetryRegistry.decrementAndGetAtomicInteger(free));
+            after(() -> TelemetryRegistry.incrementAndGetAtomicInteger(free));
+            Party last = first;
+            for (int i = 0; i < permits; i++) {
+                last = after(() -> TelemetryRegistry.decrementAndGetAtomicInteger(free));
+            }
+            assertEquals(0, free.get());
+            assertFalse(knows(last, first), permits + " permits: the last one was taken in this order by chance");
+        }
+    }
+
+    @Test
+    @DisplayName("a reference count raised from zero is a gauge after all (#2266)")
+    void aCountRaisedFromZeroIsAGauge() throws InterruptedException {
+        AtomicInteger users = new AtomicInteger(1);
+        TelemetryRegistry.incrementAndGetAtomicInteger(users);
+        TelemetryRegistry.decrementAndGetAtomicInteger(users);
+        TelemetryRegistry.decrementAndGetAtomicInteger(users);
+        TelemetryRegistry.addAndGetAtomicInteger(users, 2);
+        Party first = after(() -> TelemetryRegistry.decrementAndGetAtomicInteger(users));
+        Party last = after(() -> TelemetryRegistry.decrementAndGetAtomicInteger(users));
+
+        assertFalse(knows(last, first), "an object that came back from zero is not freed once");
+    }
+
     /** Every way to raise a counter by one, with the plain decrement of the same counter. */
     private static Stream<Named<List<Consumer<Pending>>>> raises() {
         Consumer<Pending> count = p -> TelemetryRegistry.decrementAndGetAtomicInteger(p.count);

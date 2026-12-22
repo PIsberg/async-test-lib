@@ -49,9 +49,28 @@ Part of the [Agent Instrumentation Guide](../AGENT.md).
   | `fields=true` off, library woven | 30, 32 | 3, 7 |
   | `fields=true` on the library (default for this probe) | 2, 3 | 0, 0 |
 
-  Most of the effect comes from `fields=true` on the library's own classes. So when a test checks
-  results (a count, an owner, a value), also run it once **without the agent**, or keep `includes=`
-  to your own packages. #1708 proposes doing that rerun for you.
+  Measured again on 1.17.0-SNAPSHOT (#1863), `MemoryStore` only, three to ten runs each:
+
+  | Setup | Names with two owners, 100 rounds | 600 rounds |
+  |---|---|---|
+  | agent off | 42 to 61 | 324 to 349 |
+  | agent off, JVM in interpreter mode (`-Xint`) | 4 to 8 | |
+  | library woven with neither option | 45 to 56 | |
+  | `collections=true` | 24 to 35 | |
+  | `fields=true;collections=true` | 1 to 4 | 1 to 2 |
+  | both, and `perturb = true` | 0 to 5 | |
+  | both, with a field hook that returns at once | 2 to 4 | 11 to 22 |
+
+  `collections=true` alone costs about half of the catches, and `fields=true` most of the rest. Even an
+  empty field hook leaves this race about 19 times rarer than with the agent off, so a cheaper one would
+  help and not restore it. The likely cause is that woven code is slower: an interpreter with no agent
+  hides the race too. More rounds do not restore the rate, but each run of 600 still caught it.
+
+  So when a test checks results (a count, an owner, a value), also run it once **without the agent**, or
+  keep `includes=` to your own packages. Take the `-javaagent:` off the test JVM, or pass
+  `-Dasynctest.agent=off` where the runner attached it. A run whose body fails prints this advice
+  ([results and practices](../usage/results-and-practices.md#is-it-a-race)); a race the agent hid fails
+  nothing, so nothing prints it then.
 - **JDK and framework classes are never instrumented.** Anything under `java.`/`jdk.`/`sun.`/
   `com.sun.`, Byte Buddy, this library, synthetic types other than Kotlin multifile facade parts
   (#1107), and bootstrap-loaded types are excluded by design.

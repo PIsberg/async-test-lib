@@ -80,6 +80,9 @@ public class AtomicNonAtomicUpdateDetector extends AbstractInstanceDetector<Atom
         /** The last successful woven compareAndSet of this slot, or null (#1961). */
         volatile @Nullable Published lastPublished;
 
+        /** The round that last left something to clear here; see {@link #roundInProgress()} (#1658). */
+        volatile int usedIn;
+
         AtomicState(String name) { this.name = name; }
     }
 
@@ -255,6 +258,7 @@ public class AtomicNonAtomicUpdateDetector extends AbstractInstanceDetector<Atom
         AtomicState s = stateFor(atomic, name, "Atomic");
         s.noteAccess(atomic, false);
         s.pendingGetByThread.put(thread.threadId(), 1);
+        used(s);
     }
 
     /**
@@ -317,6 +321,7 @@ public class AtomicNonAtomicUpdateDetector extends AbstractInstanceDetector<Atom
         s.noteAccess(receiver, false);
         s.wovenReads.put(Thread.currentThread().threadId(),
                 new WovenRead(HeldLocks.intersect(null, receiver, true), s.writes.get()));
+        used(s);
     }
 
     /**
@@ -359,6 +364,7 @@ public class AtomicNonAtomicUpdateDetector extends AbstractInstanceDetector<Atom
         int[] commonToPairs = s.roundPairLocks.updateAndGet(common -> common == null
                 ? heldThroughout : Lockset.intersect(common, heldThroughout));
         boolean firstThisRound = s.roundUpdaters.add(thread.threadId());
+        used(s);
         if (s.roundUpdaters.size() < 2 || commonToPairs.length > 0) {
             return;
         }
@@ -485,6 +491,7 @@ public class AtomicNonAtomicUpdateDetector extends AbstractInstanceDetector<Atom
         Published published = new Published(publicationOrder.incrementAndGet(), thread.threadId(),
                 thread.getName(), System.identityHashCode(value), label(value));
         s.lastPublished = published;
+        used(s);
         open(new PublicationWindow(this, slot, s.name, published, true, round.get()));
     }
 
@@ -704,14 +711,23 @@ public class AtomicNonAtomicUpdateDetector extends AbstractInstanceDetector<Atom
      */
     @Override
     public void markInvocationStart() {
-        for (AtomicState s : states()) {
+        closeRound(s -> {
             s.pendingGetByThread.clear();
             s.wovenReads.clear();
             s.roundUpdaters.clear();
             s.roundPairLocks.set(null);
             s.lastPublished = null;
-        }
+        });
         judgePublications();
+    }
+
+    /** Has the next round start clear {@code s}; called once the use is in it. */
+    private void used(AtomicState s) {
+        int round = roundInProgress();
+        if (s.usedIn != round) {
+            s.usedIn = round;
+            usedThisRound(s);
+        }
     }
 
     /**

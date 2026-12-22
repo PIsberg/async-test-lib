@@ -51,6 +51,8 @@ public class SynchronizedCollectionIterationDetector extends AbstractInstanceDet
         final Map<ElementKey, Set<Long>> roundAdders = new ConcurrentHashMap<>();
         /** Per element, the locks every such pair of this round held throughout. */
         final Map<ElementKey, int[]> roundPairLocks = new ConcurrentHashMap<>();
+        /** The round that last left something in the three above; see {@link #roundInProgress()} (#1658). */
+        volatile int usedIn;
         final AtomicInteger checkThenAdds = new AtomicInteger();
         /** Every thread the run saw use this object: iterate it, check it, add to it, or call it (#1608). */
         final Set<Long> threads = ConcurrentHashMap.newKeySet();
@@ -249,6 +251,7 @@ public class SynchronizedCollectionIterationDetector extends AbstractInstanceDet
             state.absentChecks.remove(thread);
         } else {
             state.absentChecks.put(thread, new AbsentCheck(key, HeldLocks.intersect(null, list, true)));
+            used(state);
         }
     }
 
@@ -276,6 +279,7 @@ public class SynchronizedCollectionIterationDetector extends AbstractInstanceDet
         int[] common = state.roundPairLocks.merge(key, held, Lockset::intersect);
         Set<Long> adders = state.roundAdders.computeIfAbsent(key, ignored -> ConcurrentHashMap.newKeySet());
         adders.add(thread);
+        used(state);
         if (adders.size() >= 2 && common.length == 0) {
             state.checkThenAdds.incrementAndGet();
         }
@@ -363,10 +367,19 @@ public class SynchronizedCollectionIterationDetector extends AbstractInstanceDet
      */
     @Override
     public void markInvocationStart() {
-        for (WrapperInfo state : states()) {
+        closeRound(state -> {
             state.absentChecks.clear();
             state.roundAdders.clear();
             state.roundPairLocks.clear();
+        });
+    }
+
+    /** Has the next round start clear {@code state}; called once the use is in its maps. */
+    private void used(WrapperInfo state) {
+        int round = roundInProgress();
+        if (state.usedIn != round) {
+            state.usedIn = round;
+            usedThisRound(state);
         }
     }
 

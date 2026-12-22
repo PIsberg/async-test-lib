@@ -125,6 +125,11 @@ import org.jspecify.annotations.Nullable;
  * one. The agent cannot see when the value was read, so the finding is a {@code MEDIUM}
  * {@code PROMPT}, one per map, on any {@code java.util.Map}.
  *
+ * <p>With the agent attached, an entry a {@code clear} may throw away unseen is reported as well (#2013):
+ * a thread walks a map, another thread puts a new entry in, and the first thread clears the map. The
+ * agent cannot see what the walk was for, so the finding is a {@code MEDIUM} {@code PROMPT}, one per
+ * place that clears. See {@link #agentClearing}.
+ *
  * <p>Usage:
  * <pre>{@code
  * var d = new NonAtomicConcurrentMapUpdateDetector();
@@ -632,6 +637,7 @@ public final class NonAtomicConcurrentMapUpdateDetector {
      */
     public void agentMissed(Map<?, ?> map, @Nullable Object key) {
         staleWriteBacks.missed(map, key);
+        walks.leftOff(map);
     }
 
     /**
@@ -644,6 +650,20 @@ public final class NonAtomicConcurrentMapUpdateDetector {
      */
     public void agentMissSettled(Map<?, ?> map, @Nullable Object key) {
         staleWriteBacks.settled(map, key);
+        walks.leftOff(map);
+    }
+
+    /**
+     * Records that a woven lookup of {@code key} found a value: it settles a miss as
+     * {@link #agentMissSettled} does (#1945), and is the walk's own work in a loop over the keys (#2013).
+     *
+     * @param map the map read, by identity
+     * @param key the key found
+     * @since 1.17.0
+     */
+    public void agentFound(Map<?, ?> map, @Nullable Object key) {
+        staleWriteBacks.settled(map, key);
+        walks.found(map, key);
     }
 
     /**
@@ -655,6 +675,7 @@ public final class NonAtomicConcurrentMapUpdateDetector {
      */
     public void agentSized(Map<?, ?> map) {
         staleWriteBacks.sized(map);
+        walks.leftOff(map);
     }
 
     /**
@@ -666,6 +687,92 @@ public final class NonAtomicConcurrentMapUpdateDetector {
      */
     public void agentMissesSettled(Map<?, ?> map) {
         staleWriteBacks.settled(map);
+        walks.leftOff(map);
+    }
+
+    /**
+     * Records that a woven {@code remove} took an entry out, which settles a miss of the key (#1945)
+     * and is no loss to a clear (#2013).
+     *
+     * @param map the map called, by identity
+     * @param key the key removed
+     * @since 1.17.0
+     */
+    public void agentRemoved(Map<?, ?> map, @Nullable Object key) {
+        staleWriteBacks.settled(map, key);
+        walks.removed(map, key);
+    }
+
+    /** What went with a clear that followed a walk of the map (#2013). */
+    private final SnapshotThenClear walks = new SnapshotThenClear(unnamedLabels);
+
+    /**
+     * Records that the calling thread took a view of {@code map} or walks it, the start of a walk a
+     * {@code clear} may end (#2013).
+     *
+     * @param map  the map walked, by identity
+     * @param view its {@code keySet}, {@code values} or {@code entrySet}, {@code null} for a {@code forEach}
+     * @since 1.17.0
+     */
+    public void agentWalked(Map<?, ?> map, @Nullable Object view) {
+        walks.walked(map, view);
+    }
+
+    /**
+     * Records what the calling thread took {@code view} for: when it is the map view it took last, the
+     * walk of the map begins here if it iterates it, and is none if it asks for one element (#2013).
+     *
+     * @param view     any collection
+     * @param iterates whether the call iterates it, rather than being a {@code contains}
+     * @since 1.17.0
+     */
+    public void agentViewUsed(Object view, boolean iterates) {
+        walks.used(view, iterates);
+    }
+
+    /**
+     * Records that a conditional removal took an entry out, which is no loss to a clear (#2013).
+     *
+     * @param map the map called, by identity
+     * @param key the key removed
+     * @since 1.17.0
+     */
+    public void agentTaken(Map<?, ?> map, @Nullable Object key) {
+        walks.removed(map, key);
+    }
+
+    /**
+     * {@return what a woven store hands {@link #agentLate} when it adds an entry, or {@code null} when
+     * no other thread walks {@code map}} Asked before the map is called.
+     *
+     * @param map the map about to be written, by identity
+     * @since 1.17.0
+     */
+    public @Nullable Object agentStoring(Map<?, ?> map) {
+        return walks.storing(map);
+    }
+
+    /**
+     * Records that a store added an entry while other threads walked the map (#2013).
+     *
+     * @param underWay what {@link #agentStoring} answered before the call
+     * @param map      the map written, by identity
+     * @param key      the key added
+     * @since 1.17.0
+     */
+    public void agentLate(Object underWay, Map<?, ?> map, @Nullable Object key) {
+        walks.late(underWay, map, key);
+    }
+
+    /**
+     * Records that the calling thread is about to clear {@code map}, and judges it against the
+     * thread's walk of it (#2013).
+     *
+     * @param map the map cleared, by identity
+     * @since 1.17.0
+     */
+    public void agentClearing(Map<?, ?> map) {
+        walks.clearing(map);
     }
 
     /**
@@ -1933,6 +2040,7 @@ public final class NonAtomicConcurrentMapUpdateDetector {
         addUncheckedLostMembers(r);
         addOverClaimedRemovals(r);
         staleWriteBacks.addTo(r);
+        walks.addTo(r);
         return DetectorFailurePolicy.checkedReport(this, r);
     }
 
@@ -2089,7 +2197,8 @@ public final class NonAtomicConcurrentMapUpdateDetector {
          * unlinked is a {@code HIGH} {@code PROMPT} (#1955), one whose adder never read the key
          * again a {@code MEDIUM} {@code PROMPT} (#2101), removals of a key that answered success
          * more often than there were entries a {@code HIGH} {@code PROMPT} (#2033), and a value put
-         * back over an invalidation a {@code MEDIUM} {@code PROMPT} (#1945)}
+         * back over an invalidation a {@code MEDIUM} {@code PROMPT} (#1945), and an entry put in between
+         * a walk of the map and the walker's {@code clear} a {@code MEDIUM} {@code PROMPT} (#2013)}
          *
          * @since 1.14.3
          */

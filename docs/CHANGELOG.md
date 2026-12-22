@@ -10,6 +10,12 @@ Releases 1.13.2 and older are in [CHANGELOG-ARCHIVE.md](CHANGELOG-ARCHIVE.md).
 
 ### Added
 
+- **An entry that a `clear` may throw away unseen is reported** (#2013). A thread walks a map to close or
+  flush what is in it, another thread puts a new entry in, and the first then clears the map: the late
+  entry is gone and was never closed. Quarkus ArC loses a bean's `@PreDestroy` that way. With the agent
+  attached, `CONCURRENT_MAP_CHECK_THEN_ACT` reports that order as a `MEDIUM` prompt, one per
+  place that clears. On ArC 4.0.1 it names `ComputingCache.clear`.
+
 - **A value put back over an invalidation is reported** (#1945). A thread misses a key, another thread
   removes that key, finding nothing, or clears the map, and the first then puts what it had loaded:
   the cache serves the old value and the invalidation is lost, as in MyBatis's second-level cache and Ebean's bean cache. With the agent attached, `CONCURRENT_MAP_CHECK_THEN_ACT` now reports that order as a
@@ -76,6 +82,12 @@ Releases 1.13.2 and older are in [CHANGELOG-ARCHIVE.md](CHANGELOG-ARCHIVE.md).
   plus one check for a held lock. A BCrypt hash of strength 6 went from 176 to 161 ms (medians of eight
   JVMs each).
 
+- **A round start no longer walks every collection the run has seen** (#1658). `SharedCollectionDetector`,
+  `SynchronizedCollectionIterationDetector` and `AtomicNonAtomicUpdateDetector` cleared the state of each
+  tracked object before every round, while all workers waited, so a body that makes collections paid the
+  square of its rounds: 2,000 rounds that each make 200 lists and keep them spent 72 s in round starts, now
+  24 ms. They close only the states the round used. The H2 probe of the issue makes few and is no faster.
+
 - **`AtomicityValidator` records a `fields=true` event in about half the time** (#2068). One thread judges
   every field event, and the workers wait for it when it falls behind. The validator joined and hashed a
   `field@object` string twice per event, made a weak reference to look the object up, and read the
@@ -87,6 +99,8 @@ Releases 1.13.2 and older are in [CHANGELOG-ARCHIVE.md](CHANGELOG-ARCHIVE.md).
   as unordered by `AtomicityValidator` with `fields=true`. The step to zero of an `AtomicInteger`, an
   `AtomicLong` or a field updater's counter now acquires what the earlier steps published, if the counter
   was only ever lowered. A gauge that is raised and lowered reaches zero by chance and still orders nothing.
+  The last release of a reference count, a counter raised from 1 first and never from zero, is ordered the
+  same way, so freeing a buffer after `refCnt.decrementAndGet() == 0` is not read as a race (#2266).
 
 - **`LoopbackLink.cutClientSide()` leaves the server a half-open connection** (#1953). A plain cut tells
   both ends, so a server that makes a resuming client wait until the old connection dies passed it;
