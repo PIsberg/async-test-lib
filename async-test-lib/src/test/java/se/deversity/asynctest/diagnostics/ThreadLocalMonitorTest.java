@@ -245,4 +245,31 @@ public class ThreadLocalMonitorTest {
         monitor.agentTaskRead(user, 3);
         assertTrue(monitor.analyze().staleReads.isEmpty(), monitor.analyze().toString());
     }
+
+    @Test
+    void aStaleReadNamesWhereTheValueWasSet() {
+        ThreadLocalMonitor monitor = new ThreadLocalMonitor();
+        ThreadLocal<String> user = new ThreadLocal<>();
+        monitor.agentTaskSet(user, 1, "com.example.Login#first(Login.java:10)");
+        monitor.agentTaskSet(user, 2, "com.example.Login#second(Login.java:20)");
+        monitor.agentTaskRead(user, 3);
+
+        String text = monitor.analyze().toString();
+        assertTrue(text.contains("accessed at: set Login.second(Login.java:20)"), text);
+        assertFalse(text.contains("Login.first"), "the first value was overwritten before anyone read it: " + text);
+    }
+
+    @Test
+    void aNameSpellingASeverityDoesNotRaiseTheFinding() {
+        ThreadLocalMonitor monitor = new ThreadLocalMonitor();
+        ThreadLocal<String> user = new ThreadLocal<>();
+        monitor.recordThreadLocalInit(user, "CRITICAL-section-user");
+        monitor.recordThreadLocalAccess(user);
+
+        ThreadLocalMonitor.ThreadLocalReport report = monitor.analyze();
+        assertTrue(report.toString().contains("CRITICAL-section-user"), "premise: the report names it: " + report);
+        assertTrue(report.structuredViolations.stream().allMatch(v -> v.severity() == IssueSeverity.MEDIUM),
+                "the name is the test's, not the detector's word on how bad this is (#2259): "
+                        + report.structuredViolations);
+    }
 }

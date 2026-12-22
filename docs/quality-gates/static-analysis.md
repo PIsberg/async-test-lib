@@ -205,3 +205,12 @@ the badge measures the promoted set, not the tool's full catalog. Main code comp
 JDK 21 when #2142 closed; CI compiles the same sources on 25, 26 and 27 with the same flags. Maven is the gate for all thirty: the Gradle build promotes
 only NullAway (`build.gradle.kts`) and passes no `-Werror`, so there the other twenty-nine print
 as warnings.
+
+### The size of the largest classes
+
+`MainClassSizeTest` gives each main class over 1,000 lines of code a ceiling, about 5% over its size
+when the ceiling was last set, and refuses any other main class past 1,000 (#2132). It counts lines
+of code, not comments, so nothing is gained by deleting javadoc. A change that passes a ceiling puts
+its code in a class of its own or raises the number in the same diff, with the reason in the PR. A
+class more than 400 lines under its ceiling fails too, so the ceiling follows a split down. The
+woven hook classes can only be split in 2.0 (#1217), since the agent binds each call by owner.

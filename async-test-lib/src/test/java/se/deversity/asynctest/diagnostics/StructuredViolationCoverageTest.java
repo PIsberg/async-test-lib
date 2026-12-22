@@ -1708,8 +1708,7 @@ class StructuredViolationCoverageTest {
      * The severity each detector structured in #801 resolved to from its text before, measured with
      * a probe over the drivers above on the commit that added them: the severity marker in the
      * report's text where it carried one, else its {@code DetectorDefaultSeverity} entry, which the
-     * migration then deleted. The structured findings must state the same, or the change moved what
-     * a {@code failOn} gate fails on.
+     * migration then deleted. An entry that differs says why.
      */
     private static final java.util.Map<String, IssueSeverity> SEVERITY_KEPT_IN_801 = java.util.Map.ofEntries(
             java.util.Map.entry("SynchronizedOnLiteralDetector", IssueSeverity.HIGH),
@@ -1757,9 +1756,12 @@ class StructuredViolationCoverageTest {
             java.util.Map.entry("SynchronizerMonitor", IssueSeverity.CRITICAL),
             java.util.Map.entry("ParallelStreamDetector", IssueSeverity.HIGH),
             java.util.Map.entry("LazyInitRaceDetector", IssueSeverity.HIGH),
-            java.util.Map.entry("LockLeakDetector", IssueSeverity.CRITICAL),
+            // CRITICAL before #801. Its grades have been judged at HIGH since then, and #1583 made the
+            // structured findings say what the gate judges.
+            java.util.Map.entry("LockLeakDetector", IssueSeverity.HIGH),
             java.util.Map.entry("HttpClientConcurrencyDetector", IssueSeverity.HIGH),
-            java.util.Map.entry("BlockingQueueDetector", IssueSeverity.MEDIUM),
+            // MEDIUM before #801, HIGH at the gate since (#1583).
+            java.util.Map.entry("BlockingQueueDetector", IssueSeverity.HIGH),
             java.util.Map.entry("BusyWaitDetector", IssueSeverity.MEDIUM),
             java.util.Map.entry("CacheConcurrencyDetector", IssueSeverity.HIGH),
             java.util.Map.entry("CompletableFutureChainDetector", IssueSeverity.HIGH),
@@ -1792,7 +1794,8 @@ class StructuredViolationCoverageTest {
             java.util.Map.entry("CyclicBarrierDetector", IssueSeverity.CRITICAL),
             java.util.Map.entry("PhaserDetector", IssueSeverity.CRITICAL),
             java.util.Map.entry("WaitTimeoutDetector", IssueSeverity.CRITICAL),
-            java.util.Map.entry("ThreadLeakDetector", IssueSeverity.MEDIUM),
+            // MEDIUM before #801, HIGH at the gate since (#1583).
+            java.util.Map.entry("ThreadLeakDetector", IssueSeverity.HIGH),
             java.util.Map.entry("SleepInLockDetector", IssueSeverity.MEDIUM),
             java.util.Map.entry("UnboundedQueueDetector", IssueSeverity.MEDIUM),
             java.util.Map.entry("VolatileArrayDetector", IssueSeverity.HIGH),
@@ -1922,6 +1925,37 @@ class StructuredViolationCoverageTest {
                         + "so the failOn gate falls back to reading the text for exactly this "
                         + "finding. Add a Violation beside the text line, at the severity the text "
                         + "resolves to:\n  " + String.join("\n  ", textOnly));
+    }
+
+    /**
+     * The gate judges a graded report by its grades, a listener gets the most severe structured
+     * finding, and the JSON and SARIF output with it. Two values for one finding fail a build at
+     * HIGH over something the report calls MEDIUM (#1583).
+     */
+    @Test
+    @DisplayName("a graded report tells listeners the severity the failOn gate judges")
+    void gradesAndStructuredFindingsStateOneSeverity() {
+        List<String> disagreeing = new ArrayList<>();
+        int graded = 0;
+        for (Path path : PATHS) {
+            Object report = drive(path);
+            Optional<IssueSeverity> gate = report instanceof GradedFindings findings
+                    ? findings.grades().stream().map(GradedFindings.Grade::severity).min(java.util.Comparator.naturalOrder())
+                    : Optional.empty();
+            if (gate.isEmpty()) {
+                continue;
+            }
+            graded++;
+            Optional<IssueSeverity> structured = DetectorDefaultSeverity.structuredIn(report);
+            if (!structured.equals(gate)) {
+                disagreeing.add(path + ": the gate judges " + gate.get() + ", listeners read "
+                        + structured.map(Enum::name).orElse("nothing"));
+            }
+        }
+        assertTrue(graded > 0, "no driven report is graded, so this test compared nothing");
+        assertTrue(disagreeing.isEmpty(),
+                "The most severe grade and the most severe structured finding must agree:\n  "
+                        + String.join("\n  ", disagreeing));
     }
 
     @Test

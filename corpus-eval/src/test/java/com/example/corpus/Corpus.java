@@ -1153,7 +1153,7 @@ final class Corpus {
                             + "two, which is the 90% saturation threshold. The bound is nowhere in "
                             + "the body: remainingCapacity() + size() is where it comes from. One "
                             + "thread's own queue, so the peak is arithmetic rather than a race",
-                    IssueSeverity.MEDIUM),
+                    IssueSeverity.HIGH),
 
             new RecordingSubject("agent_blockingQueue_drainedAsItFilled", JDK,
                     "java.util.concurrent.ArrayBlockingQueue",
@@ -1172,7 +1172,7 @@ final class Corpus {
                             + "is gone with nothing in the program knowing. The weaver reads the "
                             + "POP after the call and hands the popped boolean to the detector "
                             + "(#454); the finding is the drop, not the rejection",
-                    IssueSeverity.MEDIUM),
+                    IssueSeverity.HIGH),
 
             new RecordingSubject("agent_blockingQueue_discardedOfferAccepted", JDK,
                     "java.util.concurrent.ArrayBlockingQueue",
@@ -2126,7 +2126,7 @@ final class Corpus {
                     "a service is started and never stopped. Guava's own Thread.start is the woven "
                             + "call that tells ThreadLeakDetector about the thread, and the thread "
                             + "is still alive when the run is analysed (#1056)",
-                    IssueSeverity.MEDIUM),
+                    IssueSeverity.HIGH),
 
             new RecordingSubject("agent_guavaService_stoppedSoItsThreadEnds", GUAVA,
                     "com.google.common.util.concurrent.AbstractExecutionThreadService",
@@ -2192,7 +2192,7 @@ final class Corpus {
                     "lock() with no unlock() leaves acquireCount above releaseCount and the lock "
                             + "held at analysis. This is the bug an early return or a thrown "
                             + "exception writes for you when the unlock is not in a finally",
-                    IssueSeverity.CRITICAL),
+                    IssueSeverity.HIGH),
 
             new RecordingSubject("agent_lock_releasedInFinally", JDK,
                     "java.util.concurrent.locks.ReentrantLock",
@@ -2426,7 +2426,7 @@ final class Corpus {
                     "enter() with no leave(). The Monitor javadoc says a void enter \"should "
                             + "always be followed immediately by a try/finally block\"; without "
                             + "one, the ReentrantLock inside the monitor stays held",
-                    IssueSeverity.CRITICAL),
+                    IssueSeverity.HIGH),
 
             new RecordingSubject("agent_guavaMonitorEnter_leftInFinally", GUAVA,
                     "com.google.common.util.concurrent.Monitor",
@@ -2507,7 +2507,7 @@ final class Corpus {
                     "two putUninterruptibly calls into a queue of two before any take, so the "
                             + "peak Guava's woven put observes reaches the bound. The bound is "
                             + "read off the queue, not written in the body",
-                    IssueSeverity.MEDIUM),
+                    IssueSeverity.HIGH),
 
             new RecordingSubject("agent_guavaQueuePut_drainedAsItFilled", GUAVA,
                     "com.google.common.util.concurrent.Uninterruptibles",
@@ -2838,7 +2838,7 @@ final class Corpus {
                             + "out, so the observed peak reaches the 90% saturation threshold. "
                             + "Nothing drains it, which is what makes the peak monotone and the "
                             + "outcome independent of how the threads interleaved",
-                    IssueSeverity.MEDIUM),
+                    IssueSeverity.HIGH),
 
             new RecordingSubject("recorded_blockingQueue_drainedAsItFilled", JDK,
                     "java.util.concurrent.ArrayBlockingQueue",
@@ -4649,7 +4649,7 @@ final class Corpus {
                             + "when the run is analysed. A test that leaks a thread per "
                             + "execution leaks them by the hundred, and each one holds "
                             + "everything it referenced",
-                    IssueSeverity.MEDIUM),
+                    IssueSeverity.HIGH),
 
             new RecordingSubject("recorded_thread_startedAndJoined", JDK,
                     "java.lang.Thread",
@@ -6724,6 +6724,22 @@ final class Corpus {
                             + "objects, and a reader has no edge to the writer",
                     IssueSeverity.HIGH),
 
+            new RecordingSubject("idiom_cachedHash_ofFinalState", JDK,
+                    IDIOM_LANE + "CachedHash",
+                    DetectorType.ATOMICITY_VIOLATIONS, Contract.THREAD_SAFE,
+                    RecordingSubject.Expectation.MUST_STAY_SILENT,
+                    "String.hashCode()'s racy single-check cache: each thread returns the hash it "
+                            + "read or the one it computed from final state, all the same int, so a "
+                            + "lost store costs one recomputation (#1252)"),
+
+            new RecordingSubject("idiom_cachedHash_ofTheCaller", JDK,
+                    IDIOM_LANE + "CachedHash",
+                    DetectorType.ATOMICITY_VIOLATIONS, Contract.NOT_THREAD_SAFE,
+                    RecordingSubject.Expectation.MUST_FIRE,
+                    "the same cache of a value that depends on the caller: racing threads return "
+                            + "different answers and the last store decides which one stays",
+                    IssueSeverity.HIGH),
+
             new RecordingSubject("idiom_doubleCheckedLocking_volatileField", JDK,
                     IDIOM_LANE + "VolatileLazySettings",
                     DetectorType.ATOMICITY_VIOLATIONS, Contract.THREAD_SAFE,
@@ -7655,7 +7671,7 @@ final class Corpus {
                     RecordingSubject.Expectation.MUST_FIRE,
                     "the same helper thread ending with the lock held: the lock names a "
                             + "holder that has finished, so nothing can ever release it",
-                    IssueSeverity.CRITICAL),
+                    IssueSeverity.HIGH),
 
             new RecordingSubject("idiom_helperThread_waitsInALoop", JDK,
                     "java.lang.Object",

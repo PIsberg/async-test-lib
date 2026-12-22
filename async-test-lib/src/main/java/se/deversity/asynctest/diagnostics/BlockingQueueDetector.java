@@ -564,10 +564,8 @@ public class BlockingQueueDetector extends AbstractInstanceDetector<BlockingQueu
         }
 
         if (report.hasIssues()) {
-            // The severity the failOn gate read from this text before #801: a marker in it,
-            // else the value DetectorDefaultSeverity declared for the detector.
-            IssueSeverity severity = IssueSeverity.markedIn(report.toString())
-                    .orElse(IssueSeverity.MEDIUM);
+            // HIGH, as grades() states it for the failOn gate, whatever a name in the text spells (#1583).
+            IssueSeverity severity = IssueSeverity.HIGH;
             for (String finding : report.saturation) {
                 report.structuredViolations.add(new Violation("BlockingQueue", severity,
                         finding, List.of(), Map.of(), Instant.now()));
@@ -598,7 +596,7 @@ public class BlockingQueueDetector extends AbstractInstanceDetector<BlockingQueu
         final List<String> saturation = new ArrayList<>();
         /** A check then a remove or element another thread's take overtook (#1249). */
         final List<String> overtakenChecks = new ArrayList<>();
-        /** The findings as Violations, at the severity the text resolved to (#801). */
+        /** The findings as Violations, at the severity this detector states. */
         public final List<Violation> structuredViolations = new ArrayList<>();
         final List<String> producerConsumerImbalance = new ArrayList<>();
         final Map<String, String> queueActivity = new ConcurrentHashMap<>();
@@ -644,15 +642,15 @@ public class BlockingQueueDetector extends AbstractInstanceDetector<BlockingQueu
          * {@link DetectorTrust.Evidence#ASSERTED} evidence rather than a verdict. Saturation is 90%
          * of capacity, a threshold, and a full bounded queue is backpressure working, so it stays a
          * {@link TrustTier#PROMPT}; before this the whole detector was rated by it. The activity
-         * counts are context, not findings, and are not graded. Every grade keeps the severity the
-         * gate has always read for this report.
+         * counts are context, not findings, and are not graded. Every grade is
+         * {@code HIGH}, as the structured findings are (#1583).
          */
         @Override
         public List<GradedFindings.Grade> grades() {
             if (!hasIssues()) {
                 return List.of();
             }
-            IssueSeverity severity = DetectorDefaultSeverity.of(BlockingQueueDetector.class.getSimpleName(), toString());
+            IssueSeverity severity = IssueSeverity.HIGH;
             List<GradedFindings.Grade> out = new ArrayList<>();
             for (String dropped : droppedElements) {
                 out.add(new GradedFindings.Grade(severity, TrustTier.FACT, dropped, DetectorTrust.Evidence.ASSERTED));

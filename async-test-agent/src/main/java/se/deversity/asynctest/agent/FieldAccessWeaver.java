@@ -424,6 +424,13 @@ final class FieldAccessWeaver {
     /** Tag meaning "this write did not put a knowable constant in the field". */
     static final int NOT_A_CONSTANT_WRITE = Integer.MIN_VALUE;
 
+    /**
+     * The tag of an access to a field its method caches a computed value in
+     * ({@link SingleCheckCacheAnalysis}); a store with it carries the value in the stored-identity
+     * slot (#1252). {@code AtomicityValidator} and {@code TelemetryEventBuffer} read the same number.
+     */
+    static final int SINGLE_CHECK_CACHE = Integer.MIN_VALUE + 1;
+
     private FieldAccessWeaver() {}
 
     /**
@@ -508,8 +515,10 @@ final class FieldAccessWeaver {
             // with one needs reading for a store there before it is woven (#1416).
             boolean scanLocalZero = methods.stream()
                     .anyMatch(method -> method.isSynchronized() && !method.isStatic());
-            if (!analyseStores && !scanLocalZero) {
-                return weaving(instrumentedType, classVisitor, typePool, Map.of(), Set.of());
+            boolean scanCaches = weaveFieldInstructions && fields.stream().anyMatch(field ->
+                    SingleCheckCacheAnalysis.canBeCache(field.getModifiers(), field.getDescriptor()));
+            if (!analyseStores && !scanLocalZero && !scanCaches) {
+                return weaving(instrumentedType, classVisitor, typePool, Map.of(), Set.of(), Map.of());
             }
             // Buffer the class as handed to us, analyse exactly those bytes, then replay them into
             // the weaving visitor with the reader flags the rest of the chain expects (#1191). A
@@ -523,7 +532,8 @@ final class FieldAccessWeaver {
                     new ClassReader(bytes).accept(
                             weaving(instrumentedType, classVisitor, typePool,
                                     analyseStores ? storeVerdicts(bytes) : Map.of(),
-                                    scanLocalZero ? synchronizedMethodsOverwritingThis(bytes) : Set.of()),
+                                    scanLocalZero ? synchronizedMethodsOverwritingThis(bytes) : Set.of(),
+                                    scanCaches ? singleCheckCaches(bytes) : Map.of()),
                             readerFlags);
                 }
             };
@@ -536,6 +546,18 @@ final class FieldAccessWeaver {
         private static Map<String, List<Boolean>> storeVerdicts(byte[] bytes) {
             try {
                 return AtomicStoreTaintAnalysis.derivedByMethod(bytes);
+            } catch (RuntimeException | LinkageError e) {
+                return Map.of();
+            }
+        }
+
+        /**
+         * {@return per method, the fields it caches a computed value in (#1252); empty when the
+         * analysis fails, which keeps every finding on them}
+         */
+        private static Map<String, Set<String>> singleCheckCaches(byte[] bytes) {
+            try {
+                return SingleCheckCacheAnalysis.cachesByMethod(bytes);
             } catch (RuntimeException | LinkageError e) {
                 return Map.of();
             }
@@ -577,7 +599,7 @@ final class FieldAccessWeaver {
 
         private ClassVisitor weaving(TypeDescription instrumentedType, ClassVisitor classVisitor,
                                      TypePool typePool, Map<String, List<Boolean>> storeVerdicts,
-                                     Set<String> overwriteThis) {
+                                     Set<String> overwriteThis, Map<String, Set<String>> caches) {
             return new ClassVisitor(Opcodes.ASM9, classVisitor) {
 
                 /* The class being woven, and whether its version supports {@code ldc} of a class. */
@@ -622,7 +644,8 @@ final class FieldAccessWeaver {
                     return new FieldAccessMethodVisitor(delegate,
                             weaveFieldInstructions && !typeInitializer, typePool,
                             "<init>".equals(name), monitorLoadsFromThis, staticMethod,
-                            internalName, classConstantsUsable, verdicts);
+                            internalName, classConstantsUsable, verdicts,
+                            caches.getOrDefault(name + descriptor, Set.of()));
                 }
             };
         }
@@ -744,6 +767,9 @@ final class FieldAccessWeaver {
          */
         private final List<Boolean> storeVerdicts;
 
+        /** Names of this class's fields the method caches a computed value in (#1252). */
+        private final Set<String> singleCheckCaches;
+
         /** How many atomic stores this method has visited so far: the ordinal of the next one. */
         private int atomicStores;
 
@@ -852,9 +878,10 @@ final class FieldAccessWeaver {
                                  TypePool typePool, boolean constructor,
                                  boolean methodSynchronized, boolean methodStatic,
                                  String classInternalName, boolean classConstantsUsable,
-                                 List<Boolean> storeVerdicts) {
+                                 List<Boolean> storeVerdicts, Set<String> singleCheckCaches) {
             super(Opcodes.ASM9, delegate);
             this.storeVerdicts = storeVerdicts;
+            this.singleCheckCaches = singleCheckCaches;
             this.weaveFieldInstructions = weaveFieldInstructions;
             this.typePool = typePool;
             this.thisIsUninitialised = constructor;
@@ -2039,7 +2066,8 @@ final class FieldAccessWeaver {
          * this method has not read the field, in which case the constant itself is the tag.
          */
         private int constantTag(boolean isWrite, String identifier) {
-            if (!isWrite || pendingConstant == null || fieldsReadInThisMethod.contains(identifier)) {
+            if (!isWrite || pendingConstant == null || pendingConstant == SINGLE_CHECK_CACHE
+                    || fieldsReadInThisMethod.contains(identifier)) {
                 return NOT_A_CONSTANT_WRITE;
             }
             return pendingConstant;
@@ -2077,8 +2105,12 @@ final class FieldAccessWeaver {
                 boolean isWrite = write;
                 boolean isStatic = isStaticAccess;
                 boolean isVolatile = isVolatile(owner, name);
+                boolean cached = !isStatic && singleCheckCaches.contains(name)
+                        && owner.equals(classInternalName);
                 if (isStatic) {
                     liftStaticReceiver(hookOwner, isWrite, descriptor);
+                } else if (cached && isWrite) {
+                    super.visitInsn(Opcodes.DUP2);            // obj, v -> obj, v, obj, v
                 } else {
                     liftReceiver(isWrite, descriptor);
                 }
@@ -2089,13 +2121,13 @@ final class FieldAccessWeaver {
                 super.visitLdcInsn(identifier);
                 super.visitInsn(isWrite ? Opcodes.ICONST_1 : Opcodes.ICONST_0);
                 super.visitInsn(isVolatile ? Opcodes.ICONST_1 : Opcodes.ICONST_0);
-                super.visitLdcInsn(tag);
+                super.visitLdcInsn(cached ? SINGLE_CHECK_CACHE : tag);
                 super.visitInsn(ownersWithVolatileReadInThisMethod.contains(owner)
                         ? Opcodes.ICONST_1 : Opcodes.ICONST_0);
                 super.visitInsn(isStatic ? Opcodes.ICONST_1 : Opcodes.ICONST_0);
                 super.visitMethodInsn(Opcodes.INVOKESTATIC, REGISTRY, "recordAccess",
-                        "(Ljava/lang/Object;Ljava/lang/Object;Ljava/lang/Object;"
-                                + "JLjava/lang/String;ZZIZZ)V", false);
+                        "(Ljava/lang/Object;" + (cached && isWrite ? "I" : "Ljava/lang/Object;")
+                                + "Ljava/lang/Object;JLjava/lang/String;ZZIZZ)V", false);
                 if (isWrite && !isStatic) {
                     restoreReceiverBelowValue(descriptor);
                 }

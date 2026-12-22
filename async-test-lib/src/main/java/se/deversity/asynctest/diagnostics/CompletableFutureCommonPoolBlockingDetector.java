@@ -143,7 +143,7 @@ public class CompletableFutureCommonPoolBlockingDetector
     /** Report produced by {@link #analyze()}. */
     public static class CompletableFutureCommonPoolBlockingReport {
         final List<String> violations = new ArrayList<>();
-        /** The findings as Violations, at the severity the text resolved to (#801). */
+        /** The findings as Violations, at the severity this detector states. */
         public final List<Violation> structuredViolations = new ArrayList<>();
         /** Distinct findings refused because {@link #MAX_DISTINCT_FINDINGS} was already reached. */
         int droppedDistinctFindings;

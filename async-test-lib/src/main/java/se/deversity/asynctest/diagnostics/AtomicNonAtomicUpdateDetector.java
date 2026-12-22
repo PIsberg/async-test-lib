@@ -807,7 +807,7 @@ public class AtomicNonAtomicUpdateDetector extends AbstractInstanceDetector<Atom
         /** Where each finding's atomic was updated, by its index in {@link #violations}. */
         private final List<AccessSites> sites = new ArrayList<>();
         final List<GradedFindings.Grade> grades = new ArrayList<>();
-        /** The findings as Violations, at the severity the text resolved to (#801). */
+        /** The findings as Violations, at the severity this detector states. */
         public final List<Violation> structuredViolations = new ArrayList<>();
         final List<String> details    = new ArrayList<>();
         /** Whether a finding is a state published before its field (#1961), for the fix text. */

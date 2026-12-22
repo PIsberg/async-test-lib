@@ -212,6 +212,16 @@ public class AtomicityValidator implements RoundScoped {
         private final java.util.concurrent.atomic.AtomicInteger writeConstant =
                 new java.util.concurrent.atomic.AtomicInteger(NO_CONSTANT_YET);
 
+        private static final java.util.concurrent.atomic.AtomicLongFieldUpdater<FieldGuard> CACHED_VALUE =
+                java.util.concurrent.atomic.AtomicLongFieldUpdater.newUpdater(FieldGuard.class, "cachedValue");
+
+        /**
+         * The one value every store cached, {@link #NO_CACHED_VALUE_YET} before the first, and
+         * {@link #NOT_A_CACHE} once an access was no part of a single-check cache or a store cached
+         * another value. A plain {@code long} per object and field, not an atomic of its own.
+         */
+        private volatile long cachedValue = NO_CACHED_VALUE_YET;
+
         /** Concrete only so it can carry the shared lockset implementation. */
         private static final class Locks extends SelfGuard.TrackedInstance {
         }
@@ -222,6 +232,42 @@ public class AtomicityValidator implements RoundScoped {
          */
         void noteOwner(@Nullable Object owner, boolean isWrite) {
             objectLocks.noteAccess(owner, isWrite);
+            cachedValue = NOT_A_CACHE;
+        }
+
+        /**
+         * Notes whether an agent-fed access is part of a racy single-check cache, and what a store
+         * cached (#1252).
+         *
+         * @param singleCheck whether the weaver marked the access as one
+         * @param isWrite     whether it is the store
+         * @param stored      the value it stores; read only for a marked store
+         */
+        void noteSingleCheck(boolean singleCheck, boolean isWrite, int stored) {
+            if (cachedValue == NOT_A_CACHE) {
+                return;
+            }
+            if (!singleCheck) {
+                cachedValue = NOT_A_CACHE;
+            } else if (isWrite && !CACHED_VALUE.compareAndSet(this, NO_CACHED_VALUE_YET, stored)
+                    && cachedValue != stored) {
+                cachedValue = NOT_A_CACHE;
+            }
+        }
+
+        /**
+         * {@return whether every access checks this field in a method that caches a computed value in
+         * it, and every store cached the same one}
+         *
+         * <p>{@code String.hashCode()}'s shape. Each thread returns the value it read or the one it
+         * computed, all computed the same, and an {@code int} cannot tear, so a lost store loses
+         * nothing. The weaver rules out a value built from the field, where racing threads that all
+         * store 1 are the lost update itself. One access outside such a method, a getter that
+         * returns 0 before it sees the store, ends the excuse.
+         */
+        boolean cachesOneValue() {
+            long value = cachedValue;
+            return value != NO_CACHED_VALUE_YET && value != NOT_A_CACHE;
         }
 
         void noteWriteConstant(int tag) {
@@ -317,6 +363,7 @@ public class AtomicityValidator implements RoundScoped {
 
         void noteUnmodelled() {
             sawUnmodelledAccess = true;
+            cachedValue = NOT_A_CACHE;
         }
 
         boolean sawUnguardedAccess() {
@@ -662,7 +709,7 @@ public class AtomicityValidator implements RoundScoped {
      * rounds. A group is one round's accesses to one object. The keys: {@code reported};
      * {@code oneThread} and {@code noWrite}, groups no rule had to judge; {@code lockset},
      * {@code lockCoveredTheRound}, {@code safePublication} and {@code oneConstant}, the lockset's
-     * own answers; {@code postShareLock}, {@code hintReadsConfirmed}, {@code settledCache} and
+     * own answers; {@code sameComputedValue}, a single-check cache whose stores agreed (#1252); {@code postShareLock}, {@code hintReadsConfirmed}, {@code settledCache} and
      * {@code ownershipGenerationsAgree}, the per-instance excuses; {@code happensBefore} and
      * {@code orderedOrLocked}, the ordering rules; {@code volatileSingleWriter}; and {@code volatileBlindWrites}, a
      * volatile field the round only wrote (#1296). One key counts
@@ -739,6 +786,19 @@ public class AtomicityValidator implements RoundScoped {
 
     /** Tag meaning no write has been recorded yet. Distinct from a real constant. */
     private static final int NO_CONSTANT_YET = Integer.MAX_VALUE;
+
+    /**
+     * Tag of an access to a field its method caches a computed value in; a write with it carries that
+     * value where a stored reference's identity would be (#1252). The agent's
+     * {@code FieldAccessWeaver.SINGLE_CHECK_CACHE}.
+     */
+    private static final int SINGLE_CHECK_CACHE = Integer.MIN_VALUE + 1;
+
+    /** No store has cached a value yet. Outside the range of an {@code int}, like {@link #NOT_A_CACHE}. */
+    private static final long NO_CACHED_VALUE_YET = Long.MIN_VALUE;
+
+    /** The field is no single-check cache of one value. */
+    private static final long NOT_A_CACHE = Long.MIN_VALUE + 1;
 
     private final Map<String, CompoundOperation> activeOperations = new ConcurrentHashMap<>();
     private final Map<String, List<FieldAccessRecord>> fieldHistory = new ConcurrentHashMap<>();
@@ -1114,13 +1174,15 @@ public class AtomicityValidator implements RoundScoped {
      * @param volatileField   whether the field is declared {@code volatile}
      * @param constantTag     the constant this write stored
      * @param identity        identity hash of the owner, 0 for statics
+     * @param storedValue     the value a store cached, when {@code constantTag} marks one
      * @param instance        the owner's {@link #instanceOf} number, 0 when no owner was handed over
      * @param threadId        the accessing thread
      * @return whether the receiver was still exclusive to the thread building it
      */
     private boolean noteGuard(String fieldName, boolean isWrite, long lockFingerprint,
                               int ownMonitor, int methodMonitor, boolean volatileField,
-                              int constantTag, int identity, int instance, long threadId) {
+                              int constantTag, int identity, int storedValue, int instance,
+                              long threadId) {
         if (fieldName == null || fieldName.isBlank()) {
             return false;
         }
@@ -1141,8 +1203,9 @@ public class AtomicityValidator implements RoundScoped {
             }
         }
         if (isWrite) {
-            guard.noteWriteConstant(constantTag);
+            guard.noteWriteConstant(constantTag == SINGLE_CHECK_CACHE ? NOT_A_CONSTANT : constantTag);
         }
+        guard.noteSingleCheck(constantTag == SINGLE_CHECK_CACHE, isWrite, storedValue);
         guard.noteAccess(lockFingerprint, ownMonitor, methodMonitor, isWrite);
         return exclusive;
     }
@@ -1194,7 +1257,9 @@ public class AtomicityValidator implements RoundScoped {
      * @param constantTag     the constant this write stored, {@code Integer.MIN_VALUE} for none
      * @param identity        {@code System.identityHashCode} of the owner, 0 for statics
      * @param storedIdentity  {@code System.identityHashCode} of the reference this write stored,
-     *                        0 when it stored no reference or the weaver could not reach it
+     *                        0 when it stored no reference or the weaver could not reach it; the
+     *                        stored {@code int} itself when {@code constantTag} is
+     *                        {@code Integer.MIN_VALUE + 1} (#1252)
      * @param receiver        the owner itself, {@code null} for a static field or when unknown
      * @param stamp           the accessing thread's {@link HappensBefore} clock at the access,
      *                        {@code null} when none was taken; when {@code threadId} is the
@@ -1217,11 +1282,12 @@ public class AtomicityValidator implements RoundScoped {
         }
         int instance = identity == 0 ? 0 : instanceOf(receiver);
         boolean exclusive = noteGuard(fieldName, isWrite, lockFingerprint, ownMonitor,
-                methodMonitor, volatileField, constantTag, identity, instance, threadId);
+                methodMonitor, volatileField, constantTag, identity, storedIdentity, instance, threadId);
         // An object with a state of its own has seen no take, so it is still in generation 0.
         int generation = collidedState(instance) == null ? generationOf(identity) : 0;
         record(fieldName, value, isWrite, threadId, null, false, lockFingerprint, identity,
-                ownMonitor, methodMonitor, exclusive, storedIdentity, generation, instance,
+                ownMonitor, methodMonitor, exclusive,
+                constantTag == SINGLE_CHECK_CACHE ? 0 : storedIdentity, generation, instance,
                 stamp != null ? stamp : stampIfOwn(threadId), epochOf(round));
     }
 
@@ -1992,6 +2058,9 @@ public class AtomicityValidator implements RoundScoped {
             }
             if (locks.writesOnlyOneConstant()) {
                 return "oneConstant";
+            }
+            if (locks.cachesOneValue()) {
+                return "sameComputedValue";
             }
             return null;
         }

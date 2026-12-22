@@ -23,6 +23,13 @@ Releases 1.13.2 and older are in [CHANGELOG-ARCHIVE.md](CHANGELOG-ARCHIVE.md).
   `wakeup` flag cleared and tested once before blocking, and a `stop()` whose single check has
   returned stay silent.
 
+- **Findings decided at the end of a run name the call behind them** (#1828). `LOCK_LEAKS`,
+  `FUTURE_IGNORED`, `COMPLETABLE_FUTURE_EXCEPTIONS` and `THREAD_LOCAL_LEAKS` said that a lock was
+  still held, a dropped future had failed or a value was left behind, and not where. The agent now
+  weaves the place in as a constant, so with it attached the report has a line such as
+  `accessed at: held since Orders.place(Orders.java:42)` and the `Violation` carries the site.
+  No stack is read. A call made through a method reference (`lock::lock`) still has no place.
+
 - **`CONCURRENT_MAP_CHECK_THEN_ACT` reports a conditional removal that succeeds more often than
   there were entries** (#2033). Apache Geode 2.0.4's `Region.remove(key, value)` answered `true` to
   every thread racing on one present entry (6,370 for 1,000 removals), and no configuration reported
@@ -231,6 +238,11 @@ Releases 1.13.2 and older are in [CHANGELOG-ARCHIVE.md](CHANGELOG-ARCHIVE.md).
 
 ### Changed
 
+- **The largest classes have a ceiling** (#2132). `AgentConcurrencyUtilHooks` and
+  `TelemetryRegistry` doubled in five weeks, in steps of up to 970 lines. `MainClassSizeTest`
+  records a ceiling in lines of code, comments not counted, for each main class over 1,000, and
+  fails when one is passed or left more than 400 lines above its class. Tests only.
+
 - **Main builds the next `-SNAPSHOT` between releases** (#2130). After 1.16.0, main had stayed on
   1.16.0, so a `mvn install` from it wrote a jar under the coordinate Central serves, and that jar
   shadowed the release for every consumer on the machine (during the 1.15.2 release a local 1.15.2
@@ -259,6 +271,32 @@ Releases 1.13.2 and older are in [CHANGELOG-ARCHIVE.md](CHANGELOG-ARCHIVE.md).
   release script, the gates that exempt history and the 1.13.0 migration note know both files.
 
 ### Fixed
+
+- **A lock name or an exception message no longer changes a finding's severity** (#2259). 68
+  detectors looked for a severity word in their own report, which also holds the test's words: a
+  dropped task that failed with `"LOW disk space"` was filed at `LOW` and passed a `failOn = HIGH`
+  gate, and a lock named `CRITICAL-orders` could fail one. Each states its severity from what it
+  found, the same as before for every report without such a word.
+
+- **Listeners, JSON and SARIF read the severity the `failOn` gate judges for a leaked thread, a leaked
+  lock and a full or lossy queue** (#1583, #1649). The gate judged all three at `HIGH` while the
+  reports said `MEDIUM` for `ThreadLeakDetector` and `BlockingQueueDetector` and `CRITICAL` for
+  `LockLeakDetector`, so a build could fail at `HIGH` over a finding SARIF showed as a `warning`. All
+  now say `HIGH`. No build passes or fails differently at `failOn`; a listener or an assertion that
+  matched the old severities does. The two values parted in 1.12.4, when the table that gave the gate
+  `MEDIUM`, `MEDIUM` and `CRITICAL` was emptied (#801). `StructuredViolationCoverageTest` now compares
+  the two for every graded report it drives.
+
+- **A racy single-check cache of a primitive is no longer reported as a lost update** (#1252). With
+  `fields=true`, `int h = hash; if (h == 0) { h = text.hashCode(); hash = h; } return h;`, the shape of
+  `String.hashCode()`, drew a `HIGH` `PROMPT` from `AtomicityValidator` whenever two threads missed in
+  one of the last two rounds, although each stored the same value and lost nothing. The weaver now
+  recognises the shape from the method's bytecode (`SingleCheckCacheAnalysis`) and passes the stored
+  value, and the finding goes only when every access to the field comes from such a method and every store
+  held the same value. Threads that all store `count + 1` also agree on a value and are still reported, as
+  are a value that differs per caller (once two threads miss together: one store disagrees with nobody),
+  a start-once check, a field read twice and a cache a plain getter reads.
+  What it cannot see is an effect inside the computing call: `port = server.bind()` run twice reads as a cache.
 
 - **A lock a user subclass of `ExecutorService`, `ZipFile`, `RandomAccessFile`, `Deflater` or
   `Inflater` releases in its own `close()` is credited** (#2250). The lock-owner release of #1986

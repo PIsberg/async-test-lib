@@ -605,6 +605,45 @@ public final class TelemetryRegistry {
                                     long threadId, String qualifiedName, boolean isWrite,
                                     boolean volatileField, int constantTag,
                                     boolean afterVolatileRead, boolean staticField) {
+        recordAccess(owner, stored, stored == null ? 0 : System.identityHashCode(stored), methodMonitor,
+                threadId, qualifiedName, isWrite, volatileField, constantTag, afterVolatileRead, staticField);
+    }
+
+    /**
+     * Records the store of a computed {@code int} into a field its method caches it in, with the
+     * value in hand (#1252).
+     *
+     * <p>Woven for the store half of {@code int h = hash; if (h == 0) { h = compute(); hash = h; }
+     * return h;} and for nothing else. Racing threads that stored the same value lost nothing, and
+     * only the value says whether they did. It travels where a reference's identity hash would, and
+     * {@code constantTag} says so.
+     *
+     * @param owner             the object the field belongs to
+     * @param stored            the value about to be stored
+     * @param methodMonitor     the monitor of the enclosing {@code synchronized} method, else
+     *                          {@code null}
+     * @param threadId          {@code Thread.currentThread().threadId()}
+     * @param qualifiedName     combined {@code declaringClass.field} identifier
+     * @param isWrite           {@code true}: only a store carries a value
+     * @param volatileField     whether the field is declared {@code volatile}
+     * @param constantTag       {@code Integer.MIN_VALUE + 1}, the single-check cache tag
+     * @param afterVolatileRead whether a volatile field of the owner was read first
+     * @param staticField       {@code false}: only an instance field is followed
+     * @since 1.17.0
+     */
+    public static void recordAccess(@Nullable Object owner, int stored, @Nullable Object methodMonitor,
+                                    long threadId, String qualifiedName, boolean isWrite,
+                                    boolean volatileField, int constantTag,
+                                    boolean afterVolatileRead, boolean staticField) {
+        recordAccess(owner, null, stored, methodMonitor, threadId, qualifiedName, isWrite, volatileField,
+                constantTag, afterVolatileRead, staticField);
+    }
+
+    private static void recordAccess(@Nullable Object owner, @Nullable Object stored, int storedIdentity,
+                                     @Nullable Object methodMonitor,
+                                     long threadId, String qualifiedName, boolean isWrite,
+                                     boolean volatileField, int constantTag,
+                                     boolean afterVolatileRead, boolean staticField) {
         // Before the scheduling point: a perturbed round may pause here, inside a read-then-write.
         Perturbation.field(owner, qualifiedName, isWrite);
         ControlledSchedule.point();
@@ -633,7 +672,6 @@ public final class TelemetryRegistry {
         int ownMonitor = receiver != null && Thread.holdsLock(receiver)
                 ? System.identityHashCode(receiver) : 0;
         int method = methodMonitor == null ? 0 : System.identityHashCode(methodMonitor);
-        int storedIdentity = stored == null ? 0 : System.identityHashCode(stored);
         // The receiver rides along so the drain side can tell apart two objects whose identity
         // hashes collide; the ring lends it for one callback and then clears the slot.
         publishField(receiver, identity, threadId, qualifiedName, isWrite, volatileField, constantTag,

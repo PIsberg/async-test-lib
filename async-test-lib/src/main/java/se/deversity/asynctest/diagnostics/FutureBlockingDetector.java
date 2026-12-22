@@ -204,7 +204,7 @@ public class FutureBlockingDetector extends AbstractInstanceDetector<FutureBlock
     public static class FutureBlockingReport {
         /** Blocking calls made from a pool thread, which can exhaust the pool. */
         public final Set<String> starvationRisks = new HashSet<>();
-        /** The findings as Violations, at the severity the text resolved to (#801). */
+        /** The findings as Violations, at the severity this detector states. */
         public final List<Violation> structuredViolations = new ArrayList<>();
 
         /**
