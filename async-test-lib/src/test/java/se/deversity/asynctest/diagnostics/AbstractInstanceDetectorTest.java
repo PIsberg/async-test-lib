@@ -124,13 +124,31 @@ class AbstractInstanceDetectorTest {
             ((RoundScoped) detector).markInvocationStart();
             assertEquals(0, closed(detector), name + ": the round start closed all twenty");
         }
-        collections.recordWrite(kept.get(0), "list 0", "add");
+        collections.recordRead(kept.get(0), "list 0", "size"); // a read is a use as a write is
         wrappers.agentContains(kept.get(1), "x", false);
         atomics.recordGet(kept.get(2), "atomic 0", Thread.currentThread());
         for (AbstractInstanceDetector<?> detector : java.util.List.of(collections, wrappers, atomics)) {
             assertEquals(1, closed(detector), detector.getClass().getSimpleName()
                     + ": a round that used one of twenty closes one, and the use after a close counts again (#1658)");
         }
+    }
+
+    @Test
+    void aStateLetGoDuringTheRoundIsNotKeptForItsClose() throws InterruptedException {
+        SharedCollectionDetector detector = new SharedCollectionDetector();
+        WeakReference<Object> state = recordOnceAndDrop(detector);
+        // A first sighting lets go of the states of collected instances.
+        for (int i = 0; i < 100 && state.get() != null; i++) {
+            System.gc();
+            Thread.sleep(20);
+            detector.recordWrite(new java.util.ArrayList<>(), null, "add");
+        }
+        assertNull(state.get(), "a body that makes and drops lists kept every state until the round ended (#1658)");
+    }
+
+    private static WeakReference<Object> recordOnceAndDrop(SharedCollectionDetector detector) {
+        detector.recordWrite(new java.util.ArrayList<>(), null, "add");
+        return new WeakReference<>(detector.states().iterator().next());
     }
 
     /** {@return how many states the next round start would visit} It visits them. */

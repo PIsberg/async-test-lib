@@ -84,7 +84,8 @@ Releases 1.13.2 and older are in [CHANGELOG-ARCHIVE.md](CHANGELOG-ARCHIVE.md).
 - **A round start no longer walks every collection the run has seen** (#1658). `SharedCollectionDetector`,
   `SynchronizedCollectionIterationDetector` and `AtomicNonAtomicUpdateDetector` cleared the state of each
   tracked object before every round, while all workers waited, so a body that makes collections paid the
-  square of its rounds. They now close only the states the round used.
+  square of its rounds: 2,000 rounds that each make 200 lists and keep them spent 72 s in round starts, now
+  24 ms. They close only the states the round used. The H2 probe of the issue makes few and is no faster.
 
 - **`AtomicityValidator` records a `fields=true` event in about half the time** (#2068). One thread judges
   every field event, and the workers wait for it when it falls behind. The validator joined and hashed a

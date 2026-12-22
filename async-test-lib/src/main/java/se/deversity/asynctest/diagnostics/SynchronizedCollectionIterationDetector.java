@@ -51,8 +51,8 @@ public class SynchronizedCollectionIterationDetector extends AbstractInstanceDet
         final Map<ElementKey, Set<Long>> roundAdders = new ConcurrentHashMap<>();
         /** Per element, the locks every such pair of this round held throughout. */
         final Map<ElementKey, int[]> roundPairLocks = new ConcurrentHashMap<>();
-        /** Whether the round in progress left something in the three above, which the next start clears (#1658). */
-        volatile boolean usedThisRound;
+        /** The round that last left something in the three above; see {@link #roundInProgress()} (#1658). */
+        volatile int usedIn;
         final AtomicInteger checkThenAdds = new AtomicInteger();
         /** Every thread the run saw use this object: iterate it, check it, add to it, or call it (#1608). */
         final Set<Long> threads = ConcurrentHashMap.newKeySet();
@@ -368,7 +368,6 @@ public class SynchronizedCollectionIterationDetector extends AbstractInstanceDet
     @Override
     public void markInvocationStart() {
         closeRound(state -> {
-            state.usedThisRound = false;
             state.absentChecks.clear();
             state.roundAdders.clear();
             state.roundPairLocks.clear();
@@ -377,8 +376,9 @@ public class SynchronizedCollectionIterationDetector extends AbstractInstanceDet
 
     /** Has the next round start clear {@code state}; called once the use is in its maps. */
     private void used(WrapperInfo state) {
-        if (!state.usedThisRound) {
-            state.usedThisRound = true;
+        int round = roundInProgress();
+        if (state.usedIn != round) {
+            state.usedIn = round;
             usedThisRound(state);
         }
     }

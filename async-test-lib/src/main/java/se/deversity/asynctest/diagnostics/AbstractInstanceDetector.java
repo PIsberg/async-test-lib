@@ -112,36 +112,48 @@ abstract class AbstractInstanceDetector<S> {
     }
 
     /**
-     * States with something to close at the next round start, each queued by the first use that set its
-     * mark. A round start stops every worker, and one that walked every state cost the square of the
-     * run's length on a body that makes collections (#1658).
+     * States with something to close at the next round start, queued by their first use in the round. A
+     * round start stops every worker, and one that walked every state cost the square of the run's
+     * length on a body that makes collections (#1658). Held weakly: {@link #states} keeps a state that
+     * matters, and one let go in {@link #releaseCollected} must not live on here.
      */
-    private final java.util.Queue<S> used = new java.util.concurrent.ConcurrentLinkedQueue<>();
+    private final java.util.Queue<java.lang.ref.WeakReference<S>> used = new java.util.concurrent.ConcurrentLinkedQueue<>();
+
+    /** Counts the {@link #closeRound} calls, from 1, so a state never used is in no round. */
+    private volatile int roundInProgress = 1;
 
     /**
-     * Queues {@code state} for the next {@link #closeRound}. The caller keeps a volatile mark in the
-     * state, asks and sets it <em>after</em> it wrote what the round must close, and calls this only when the
-     * mark was clear: a use the round start overlaps is then closed by it or queued for the next.
-     *
-     * @param state a state used in the round in progress
+     * {@return the number of the round in progress} A state keeps the number of the round that last used
+     * it, and a use that finds another one there stores this and calls {@link #usedThisRound}. It asks
+     * <em>after</em> it wrote what the round must close: a use that a round start overlaps is then
+     * closed by it, or is the first of the next round.
      */
+    final int roundInProgress() {
+        return roundInProgress;
+    }
+
+    /** Queues {@code state}, which the round in progress has not used before, for the next {@link #closeRound}. */
     final void usedThisRound(S state) {
-        used.add(state);
+        used.add(new java.lang.ref.WeakReference<>(state));
     }
 
     /**
-     * Closes the round for each state used in it, and leaves the others alone.
+     * Starts the next round, closes the last one for each state used in it, and leaves the others alone.
      *
-     * @param close clears the state's mark first, then what the round left in it
+     * @param close clears what the round left in a state
      */
+    @SuppressWarnings("NonAtomicVolatileUpdate") // the runner thread alone starts rounds
+    @edu.umd.cs.findbugs.annotations.SuppressFBWarnings(value = "VO_VOLATILE_INCREMENT",
+            justification = "the runner thread alone starts rounds")
     final void closeRound(Consumer<? super S> close) {
+        roundInProgress++;
         // Counted first: a thread a test left running may go on queueing.
         for (int left = used.size(); left > 0; left--) {
-            S state = used.poll();
-            if (state == null) {
-                return;
+            java.lang.ref.WeakReference<S> next = used.poll();
+            S state = next == null ? null : next.get();
+            if (state != null) {
+                close.accept(state);
             }
-            close.accept(state);
         }
     }
 

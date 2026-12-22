@@ -80,8 +80,8 @@ public class AtomicNonAtomicUpdateDetector extends AbstractInstanceDetector<Atom
         /** The last successful woven compareAndSet of this slot, or null (#1961). */
         volatile @Nullable Published lastPublished;
 
-        /** Whether the round in progress left something for the next round's start to clear (#1658). */
-        volatile boolean usedThisRound;
+        /** The round that last left something to clear here; see {@link #roundInProgress()} (#1658). */
+        volatile int usedIn;
 
         AtomicState(String name) { this.name = name; }
     }
@@ -712,7 +712,6 @@ public class AtomicNonAtomicUpdateDetector extends AbstractInstanceDetector<Atom
     @Override
     public void markInvocationStart() {
         closeRound(s -> {
-            s.usedThisRound = false;
             s.pendingGetByThread.clear();
             s.wovenReads.clear();
             s.roundUpdaters.clear();
@@ -724,8 +723,9 @@ public class AtomicNonAtomicUpdateDetector extends AbstractInstanceDetector<Atom
 
     /** Has the next round start clear {@code s}; called once the use is in it. */
     private void used(AtomicState s) {
-        if (!s.usedThisRound) {
-            s.usedThisRound = true;
+        int round = roundInProgress();
+        if (s.usedIn != round) {
+            s.usedIn = round;
             usedThisRound(s);
         }
     }

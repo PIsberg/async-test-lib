@@ -99,8 +99,11 @@ final class SnapshotThenClear {
         }
     }
 
-    /** The view a thread took last, and the map it shows. */
-    private record View(Object view, Map<?, ?> map) { }
+    /** The view a thread took last, and the map it shows; both {@code null} before one and after a clear. */
+    private static final class LastView {
+        @Nullable Object view;
+        @Nullable Map<?, ?> map;
+    }
 
     /** The maps walked in one round. Bodies of different rounds never overlapped. */
     private static final class Round {
@@ -131,7 +134,7 @@ final class SnapshotThenClear {
     private final UnnamedLabels labels;
     private volatile Round current = new Round(Integer.MIN_VALUE);
     private final ReferenceQueue<Object> collected = new ReferenceQueue<>();
-    private final ThreadLocal<@Nullable View> lastView = new ThreadLocal<>();
+    private final ThreadLocal<LastView> lastView = ThreadLocal.withInitial(LastView::new);
     private final Map<IdentityKey, Site> sites = new ConcurrentHashMap<>();
 
     SnapshotThenClear(UnnamedLabels labels) {
@@ -147,7 +150,9 @@ final class SnapshotThenClear {
             return;
         }
         if (view != null) {
-            lastView.set(new View(view, map));
+            LastView last = lastView.get();
+            last.view = view;
+            last.map = map;
         }
         Round round = roundFor(SelfGuard.RoundThreads.roundNow());
         Walks walks = round.maps.get(IdentityKey.lookup(map));
@@ -166,9 +171,10 @@ final class SnapshotThenClear {
     /** Notes that the calling thread iterates {@code view}: when it is the one it took last, the walk begins here. */
     @SuppressWarnings("ReferenceEquality") // the view itself, not an equal collection
     void iterated(Object view) {
-        View last = lastView.get();
-        if (last != null && last.view() == view) { // NOPMD CompareObjectsWithEquals - the view itself
-            walked(last.map(), null);
+        LastView last = lastView.get();
+        Map<?, ?> map = last.map;
+        if (map != null && last.view == view) { // NOPMD CompareObjectsWithEquals - the view itself
+            walked(map, null);
         }
     }
 
@@ -239,7 +245,9 @@ final class SnapshotThenClear {
             return;
         }
         Walk mine = walks.end();
-        lastView.remove();
+        LastView last = lastView.get();
+        last.view = null;
+        last.map = null;
         for (Walk other : walks.underWay) {
             other.late.clear(); // this clear takes them, whatever the other thread does next
         }
