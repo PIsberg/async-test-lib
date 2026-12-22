@@ -120,7 +120,8 @@ abstract class AbstractInstanceDetector<S> {
     private final java.util.Queue<java.lang.ref.WeakReference<S>> used = new java.util.concurrent.ConcurrentLinkedQueue<>();
 
     /** Counts the {@link #closeRound} calls, from 1, so a state never used is in no round. */
-    private volatile int roundInProgress = 1;
+    private final java.util.concurrent.atomic.AtomicInteger roundInProgress =
+            new java.util.concurrent.atomic.AtomicInteger(1);
 
     /**
      * {@return the number of the round in progress} A state keeps the number of the round that last used
@@ -129,7 +130,7 @@ abstract class AbstractInstanceDetector<S> {
      * closed by it, or is the first of the next round.
      */
     final int roundInProgress() {
-        return roundInProgress;
+        return roundInProgress.get();
     }
 
     /** Queues {@code state}, which the round in progress has not used before, for the next {@link #closeRound}. */
@@ -142,11 +143,8 @@ abstract class AbstractInstanceDetector<S> {
      *
      * @param close clears what the round left in a state
      */
-    @SuppressWarnings("NonAtomicVolatileUpdate") // the runner thread alone starts rounds
-    @edu.umd.cs.findbugs.annotations.SuppressFBWarnings(value = "VO_VOLATILE_INCREMENT",
-            justification = "the runner thread alone starts rounds")
     final void closeRound(Consumer<? super S> close) {
-        roundInProgress++;
+        roundInProgress.incrementAndGet();
         // Counted first: a thread a test left running may go on queueing.
         for (int left = used.size(); left > 0; left--) {
             java.lang.ref.WeakReference<S> next = used.poll();

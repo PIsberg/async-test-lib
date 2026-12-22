@@ -36,7 +36,7 @@ import se.deversity.asynctest.report.Violation;
  */
 final class SnapshotThenClear {
 
-    /** Maps walked in one round, and maps with a finding in a run; past it a new one is not kept. */
+    /** Maps walked in one round, and places with a finding in a run; past it a new one is not kept. */
     private static final int MAX_MAPS = 4096;
     /** How many late entries one walk keeps; the count in the report stops there. */
     private static final int MAX_LATE = 64;
@@ -116,18 +116,17 @@ final class SnapshotThenClear {
         }
     }
 
-    /** One map that was cleared over late entries. */
+    /** One place that cleared maps over late entries; a container may make a new map for each round. */
     private static final class Site {
-        final String label;
-        final String firstAt;
+        final String at;
+        final Set<String> maps = ConcurrentHashMap.newKeySet();
         final AtomicInteger count = new AtomicInteger();
         final Set<String> keys = ConcurrentHashMap.newKeySet();
         final Set<String> clearers = ConcurrentHashMap.newKeySet();
         final Set<String> writers = ConcurrentHashMap.newKeySet();
 
-        Site(String label, String firstAt) {
-            this.label = label;
-            this.firstAt = firstAt;
+        Site(String at) {
+            this.at = at;
         }
     }
 
@@ -135,7 +134,8 @@ final class SnapshotThenClear {
     private volatile Round current = new Round(Integer.MIN_VALUE);
     private final ReferenceQueue<Object> collected = new ReferenceQueue<>();
     private final ThreadLocal<LastView> lastView = ThreadLocal.withInitial(LastView::new);
-    private final Map<IdentityKey, Site> sites = new ConcurrentHashMap<>();
+    /** By the place of the clear, or by the map's label where no place is known. */
+    private final Map<String, Site> sites = new ConcurrentHashMap<>();
 
     SnapshotThenClear(UnnamedLabels labels) {
         this.labels = labels;
@@ -285,22 +285,20 @@ final class SnapshotThenClear {
     }
 
     private void note(Map<?, ?> map, Map<Late, String> late) {
-        IdentityKey identity = new IdentityKey(map);
-        Site site = sites.get(identity);
-        if (site == null) {
-            if (sites.size() >= MAX_MAPS) {
-                return;
-            }
-            String label = labels.ofType(map);
-            String firstAt = SiteCapture.capture().map(where -> " (first cleared at " + where.render() + ")").orElse("");
-            site = sites.computeIfAbsent(identity, k -> new Site(label, firstAt));
+        String label = labels.ofType(map);
+        String at = SiteCapture.capture().map(where -> " (cleared at " + where.render() + ")").orElse("");
+        String key = at.isEmpty() ? label : at;
+        if (sites.size() >= MAX_MAPS && !sites.containsKey(key)) {
+            return;
         }
+        Site site = sites.computeIfAbsent(key, k -> new Site(at));
         site.count.incrementAndGet();
+        add(site.maps, label);
         add(site.clearers, Thread.currentThread().getName());
         for (Map.Entry<Late, String> entry : late.entrySet()) {
             add(site.writers, entry.getValue());
-            Object key = entry.getKey().key();
-            add(site.keys, labels.textOf(key instanceof IdentityKey identified ? identified.referent() : key));
+            Object lost = entry.getKey().key();
+            add(site.keys, labels.textOf(lost instanceof IdentityKey identified ? identified.referent() : lost));
         }
     }
 
@@ -310,10 +308,11 @@ final class SnapshotThenClear {
         }
     }
 
-    /** Adds one finding per map to {@code report}. */
+    /** Adds one finding per place to {@code report}. */
     void addTo(NonAtomicConcurrentMapUpdateDetector.Report report) {
         for (Site site : sites.values()) {
             List<String> keys = site.keys.stream().sorted().map(k -> "'" + k + "'").toList();
+            List<String> maps = site.maps.stream().sorted().toList();
             int count = site.count.get();
             String msg = String.format("Cleared after a walk on %s%s: %d time(s) a thread (such as %s) walked the map"
                             + " and then cleared it, and an entry another thread (such as %s) had put in after the walk"
@@ -322,11 +321,11 @@ final class SnapshotThenClear {
                             + " remove(key) or the iterator, and go round until the map is empty, or swap in a new map"
                             + " and walk the old one. If the walk and the clear have nothing to do with each other,"
                             + " nothing was lost.",
-                    site.label, site.firstAt, count, String.join(", ", site.clearers),
+                    String.join(", ", maps), site.at, count, String.join(", ", site.clearers),
                     String.join(", ", site.writers), String.join(", ", keys));
             report.violations.add(msg);
             report.structuredViolations.add(new Violation("NonAtomicConcurrentMapUpdate", IssueSeverity.MEDIUM, msg,
-                    List.of(), Map.of("map", site.label, "operation", "walk-then-clear", "count", count),
+                    List.of(), Map.of("map", String.join(", ", maps), "operation", "walk-then-clear", "count", count),
                     Instant.now()));
             // The order was seen; whether the walk was there to handle each entry was not (#2013).
             report.grades.add(new GradedFindings.Grade(IssueSeverity.MEDIUM, TrustTier.PROMPT, msg,

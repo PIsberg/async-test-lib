@@ -2140,6 +2140,35 @@ class AgentMapCheckThenActHooksTest {
     }
 
     @Test
+    @DisplayName("one place that clears a new map each time is one finding (#2013)")
+    void onePlaceIsOneFinding() throws InterruptedException {
+        AsyncTestContext context = newContext();
+        java.util.concurrent.atomic.AtomicInteger roles = new java.util.concurrent.atomic.AtomicInteger();
+        List<Map<Object, Object>> maps = List.of(open(), open(), open());
+        together(context, meet -> {
+            boolean walks = roles.getAndIncrement() == 0;
+            for (Map<Object, Object> map : maps) {
+                if (walks) {
+                    VALUES.accept(map);
+                }
+                meet.run();
+                if (!walks) {
+                    AgentCollectionHooks.mapPut(map, "late", "open");
+                }
+                meet.run();
+                if (walks) {
+                    AgentCollectionHooks.mapClear(map);
+                }
+            }
+        });
+        List<String> found = reportOf(context).violations.stream()
+                .filter(v -> v.startsWith("Cleared after a walk")).toList();
+        assertEquals(1, found.size(), found.toString());
+        assertTrue(found.get(0).contains("3 time(s)") && found.get(0).contains("AgentMapCheckThenActHooksTest"),
+                found.get(0));
+    }
+
+    @Test
     @DisplayName("a clear that took nothing unseen is silent (#2013)")
     void aClearThatLostNothingIsSilent() throws InterruptedException {
         Map<Object, Object> replaced = open();
