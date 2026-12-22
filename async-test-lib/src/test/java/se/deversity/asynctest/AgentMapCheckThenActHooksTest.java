@@ -1742,6 +1742,46 @@ class AgentMapCheckThenActHooksTest {
     }
 
     @Test
+    @DisplayName("an anonymous map is named by its class and a few threads stand for many (#1945)")
+    void aLongRunReadsWell() throws Exception {
+        Map<Object, Object> lru = new java.util.LinkedHashMap<>(16, 0.75f, true) {
+            private static final long serialVersionUID = 1L;
+
+            @Override
+            protected boolean removeEldestEntry(Map.Entry<Object, Object> eldest) {
+                return size() > 100;
+            }
+        };
+        AsyncTestContext context = newContext();
+        for (int i = 0; i < 8; i++) {
+            String key = "user-" + i;
+            try (Role loader = new Role("loader-" + i, context); Role clearer = new Role("clearer-" + i, context)) {
+                loader.run(() -> AgentCollectionHooks.mapGet(lru, key));
+                clearer.run(() -> AgentCollectionHooks.mapClear(lru));
+                loader.run(() -> AgentCollectionHooks.mapPut(lru, key, "old"));
+            }
+        }
+        String finding = reportOf(context).violations.stream()
+                .filter(v -> v.startsWith("Stale write-back")).findFirst().orElseThrow();
+        assertTrue(finding.startsWith("Stale write-back on LinkedHashMap@"), finding);
+        assertTrue(finding.contains("8 time(s)"), finding);
+        assertEquals(5, finding.split("loader-", -1).length - 1, finding);
+        assertEquals(5, finding.split("clearer-", -1).length - 1, finding);
+    }
+
+    @Test
+    @DisplayName("misses in other maps during the load do not make the detector forget the first (#1945)")
+    void missesInOtherMapsDuringTheLoadChangeNothing() throws InterruptedException {
+        Map<Object, Object> cache = new ConcurrentHashMap<>();
+        assertTrue(staleWriteBack(writeBackAround(cache, () -> AgentCollectionHooks.mapClear(cache), () -> {
+            for (int i = 0; i < 50; i++) { // a query looks in many maps of its own: MyBatis's does
+                AgentCollectionHooks.mapGet(new HashMap<>(), "setting-" + i);
+            }
+            AgentCollectionHooks.mapPut(cache, "user-1", "old");
+        })));
+    }
+
+    @Test
     @DisplayName("a load that looks again after the invalidation is silent (#1945)")
     void aLoadStartedAfterTheInvalidationIsSilent() throws InterruptedException {
         Map<Object, Object> cache = new ConcurrentHashMap<>();

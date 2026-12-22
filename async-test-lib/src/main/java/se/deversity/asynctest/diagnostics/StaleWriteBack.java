@@ -1,6 +1,7 @@
 package se.deversity.asynctest.diagnostics;
 
 import java.time.Instant;
+import java.util.IdentityHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -37,11 +38,13 @@ import se.deversity.asynctest.report.Violation;
  */
 final class StaleWriteBack {
 
-    /** How many misses a thread keeps waiting for their put; a load may miss other keys on its way. */
+    /** How many misses in one map a thread keeps waiting for their put; a load may miss other keys on its way. */
     private static final int REMEMBERED = 4;
+    /** How many maps one thread keeps misses of in one round. */
+    private static final int MAX_MAPS = 256;
     /** Invalidations kept per round, and maps with a finding kept per run; past it a new one is not. */
     private static final int MAX_KEPT = 4096;
-    /** How many keys a finding names. */
+    /** How many keys, and how many threads on each side, a finding names. */
     private static final int KEYS_SHOWN = 5;
 
     /** One key of one map, by the map's identity. */
@@ -61,40 +64,24 @@ final class StaleWriteBack {
         }
     }
 
-    /** One miss waiting for its put, its key as {@link #named} gives it. Touched only by its thread. */
+    /** One miss waiting for its put, its key as {@link #named} gives it. */
     private static final class Miss {
-        @Nullable Object map;
+        boolean waiting;
         @Nullable Object key;
         int hash;
-        int round;
         long at;
     }
 
-    /** A thread's last {@link #REMEMBERED} misses. */
-    private static final class Misses {
+    /** One thread's last {@link #REMEMBERED} misses in one map. */
+    private static final class MapMisses {
         final @Nullable Miss[] slots = new Miss[REMEMBERED];
         int next;
-        /** The map whose size was this thread's last call here, {@code null} when it was another call. */
-        @Nullable Object sized;
 
-        /** {@return whether a miss in {@code map} waits, asked first so a call on another map costs no key} */
-        @SuppressWarnings("ReferenceEquality") // one map, by identity
-        boolean waitIn(Map<?, ?> map) {
-            for (Miss miss : slots) {
-                if (miss != null && miss.map == map) { // NOPMD CompareObjectsWithEquals - one map
-                    return true;
-                }
-            }
-            return false;
-        }
-
-        /** {@return the waiting miss of the key {@code named} in {@code map}, or {@code null}} */
-        @SuppressWarnings("ReferenceEquality") // one map, by identity
-        @Nullable Miss of(Map<?, ?> map, @Nullable Object named) {
+        /** {@return the waiting miss of the key {@code named}, or {@code null}} */
+        @Nullable Miss of(@Nullable Object named) {
             int hash = Objects.hashCode(named);
             for (Miss miss : slots) {
-                if (miss != null && miss.map == map // NOPMD CompareObjectsWithEquals - one map
-                        && miss.hash == hash && Objects.equals(miss.key, named)) {
+                if (miss != null && miss.waiting && miss.hash == hash && Objects.equals(miss.key, named)) {
                     return miss;
                 }
             }
@@ -110,6 +97,43 @@ final class StaleWriteBack {
             }
             next = (next + 1) % REMEMBERED;
             return miss;
+        }
+    }
+
+    /**
+     * What one thread looked for in vain this round, per map: a load looks in many maps of its own
+     * before it stores, so a few slots for all of them would forget the one that matters. Touched
+     * only by its thread, and emptied when the thread's next round begins.
+     */
+    private static final class Misses {
+        /** The map whose size was this thread's last call here, {@code null} when it was another call. */
+        @Nullable Object sized;
+        private int round = Integer.MIN_VALUE;
+        private @Nullable IdentityHashMap<Object, MapMisses> perMap; // NOPMD LooseCoupling - identity is the point
+
+        /** {@return this round's misses in {@code map}, or {@code null} when it has none} */
+        @Nullable MapMisses in(Map<?, ?> map) {
+            IdentityHashMap<Object, MapMisses> maps = perMap; // NOPMD LooseCoupling
+            return maps == null || round != SelfGuard.RoundThreads.roundNow() ? null : maps.get(map);
+        }
+
+        /** {@return where a miss in {@code map} goes, or {@code null} when too many maps are kept} */
+        @Nullable MapMisses make(Map<?, ?> map) {
+            int now = SelfGuard.RoundThreads.roundNow();
+            IdentityHashMap<Object, MapMisses> maps = perMap; // NOPMD LooseCoupling
+            if (maps == null) {
+                maps = new IdentityHashMap<>(8);
+                perMap = maps;
+            } else if (round != now) {
+                maps.clear();
+            }
+            round = now;
+            MapMisses found = maps.get(map);
+            if (found == null && maps.size() < MAX_MAPS) {
+                found = new MapMisses();
+                maps.put(map, found);
+            }
+            return found;
         }
     }
 
@@ -155,7 +179,7 @@ final class StaleWriteBack {
         Class<?> type = key.getClass();
         boolean comparable = hashed == ConcurrentHashMap.class || hashed == java.util.HashMap.class
                 || hashed == java.util.LinkedHashMap.class || hashed == java.util.Hashtable.class
-                || (!(map instanceof java.util.IdentityHashMap)
+                || (!(map instanceof IdentityHashMap)
                 && (type == String.class || type == Long.class || type == Integer.class || type == java.util.UUID.class));
         return comparable ? key : new IdentityKey(key);
     }
@@ -172,12 +196,10 @@ final class StaleWriteBack {
     void settled(Map<?, ?> map, @Nullable Object key) {
         Misses mine = misses.get();
         mine.sized = null;
-        if (!mine.waitIn(map)) {
-            return;
-        }
-        Miss miss = mine.of(map, named(map, key));
+        MapMisses inMap = mine.in(map);
+        Miss miss = inMap == null ? null : inMap.of(named(map, key));
         if (miss != null) {
-            miss.map = null;
+            miss.waiting = false;
             miss.key = null;
         }
     }
@@ -186,15 +208,18 @@ final class StaleWriteBack {
     void missed(Map<?, ?> map, @Nullable Object key) {
         Misses mine = misses.get();
         mine.sized = null;
-        Object named = named(map, key);
-        Miss miss = mine.of(map, named);
-        if (miss == null) {
-            miss = mine.oldest();
+        MapMisses inMap = mine.make(map);
+        if (inMap == null) {
+            return;
         }
-        miss.map = map;
+        Object named = named(map, key);
+        Miss miss = inMap.of(named);
+        if (miss == null) {
+            miss = inMap.oldest();
+        }
+        miss.waiting = true;
         miss.key = named;
         miss.hash = Objects.hashCode(named);
-        miss.round = SelfGuard.RoundThreads.roundNow();
         miss.at = order.get();
     }
 
@@ -246,20 +271,20 @@ final class StaleWriteBack {
     void stored(Map<?, ?> map, @Nullable Object key) {
         Misses mine = misses.get();
         mine.sized = null;
-        if (!mine.waitIn(map)) {
+        MapMisses inMap = mine.in(map);
+        if (inMap == null) {
             return;
         }
         Object named = named(map, key);
-        Miss miss = mine.of(map, named);
+        Miss miss = inMap.of(named);
         if (miss == null) {
             return;
         }
-        int number = miss.round;
         long at = miss.at;
-        miss.map = null;
+        miss.waiting = false;
         miss.key = null;
         Round round = current;
-        if (number != SelfGuard.RoundThreads.roundNow() || round.number != number) {
+        if (round.number != mine.round) {
             return;
         }
         IdentityKey identity = new IdentityKey(map);
@@ -284,7 +309,9 @@ final class StaleWriteBack {
             if (sites.size() >= MAX_KEPT) {
                 return;
             }
-            String label = labels.of(map, map.getClass().getSimpleName());
+            Class<?> type = map.getClass();
+            // An anonymous subclass, such as an LRU LinkedHashMap, has no name of its own.
+            String label = labels.of(map, (type.isAnonymousClass() ? type.getSuperclass() : type).getSimpleName());
             String firstAt = SiteCapture.capture().map(where -> " (first put back at " + where.render() + ")").orElse("");
             site = sites.computeIfAbsent(identity, k -> new Site(label, firstAt));
         }
@@ -292,8 +319,12 @@ final class StaleWriteBack {
         if (site.keys.size() < KEYS_SHOWN) {
             site.keys.add(labels.textOf(key));
         }
-        site.writers.add(Thread.currentThread().getName());
-        site.invalidators.add(by.threadName());
+        if (site.writers.size() < KEYS_SHOWN) {
+            site.writers.add(Thread.currentThread().getName());
+        }
+        if (site.invalidators.size() < KEYS_SHOWN) {
+            site.invalidators.add(by.threadName());
+        }
         if (by.clear()) {
             site.cleared = true;
         } else {
@@ -309,7 +340,7 @@ final class StaleWriteBack {
             String how = site.removed && site.cleared ? "removed the key, finding nothing, or cleared the map"
                     : site.cleared ? "cleared the map" : "removed the key, finding nothing";
             String msg = String.format("Stale write-back on %s%s for key(s) %s%s: %d time(s) a thread found the key"
-                            + " absent, another thread then %s (%s), and the first put its value (%s). If that value"
+                            + " absent, another thread then %s (such as %s), and the first put its value (such as %s). If that value"
                             + " was read before the data behind the key changed, the map now serves the old one and"
                             + " the invalidation is lost. Load inside computeIfAbsent, which a remove of the key"
                             + " waits for, or take a version before the load and drop the value when it moved. A"
