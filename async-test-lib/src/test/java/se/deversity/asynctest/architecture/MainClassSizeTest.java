@@ -19,9 +19,10 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * Makes the growth of a large main class a decision instead of a drift (#2132).
  *
  * <p>Between 2026-11-07 and 2026-12-12 {@code AgentConcurrencyUtilHooks} went from 4,227 lines back
- * to 9,219 and {@code TelemetryRegistry} from 4,127 to 8,062, a few dozen at a time, and no single
- * change was the one to stop. So each class over {@link #UNLISTED} lines of code has a ceiling here,
- * and a change that passes it has to raise the number in its own diff or put the code elsewhere.
+ * to 9,219 and {@code TelemetryRegistry} from 4,127 to 8,062, in steps of up to 970 lines, and
+ * nothing asked at any of them whether the code belonged there. So each class over {@link #UNLISTED}
+ * lines of code has a ceiling here, and a change that passes it has to raise the number in its own
+ * diff or put the code elsewhere.
  *
  * <p>Lines of code are counted, not lines: nearly half of these files is javadoc, and a ceiling on
  * all of it would be met by deleting documentation.
@@ -106,7 +107,7 @@ class MainClassSizeTest {
         for (String module : List.of("async-test-lib", "async-test-agent", "async-test-analysis")) {
             try (Stream<Path> files = Files.walk(repoRoot().resolve(Path.of(module, "src", "main", "java")))) {
                 for (Path file : files.filter(p -> p.toString().endsWith(".java")).toList()) {
-                    // Two files of one name (package-info, the two DetectorRegistry): the larger speaks.
+                    // Two files of one name (the two DetectorRegistry): the larger speaks.
                     sizes.merge(file.getFileName().toString(), linesOfCode(Files.readAllLines(file)), Math::max);
                 }
             }

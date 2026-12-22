@@ -221,7 +221,7 @@ Releases 1.13.2 and older are in [CHANGELOG-ARCHIVE.md](CHANGELOG-ARCHIVE.md).
 ### Changed
 
 - **The largest classes have a ceiling** (#2132). `AgentConcurrencyUtilHooks` and
-  `TelemetryRegistry` doubled in five weeks with no single change to blame. `MainClassSizeTest`
+  `TelemetryRegistry` doubled in five weeks, in steps of up to 970 lines. `MainClassSizeTest`
   records a ceiling in lines of code, comments not counted, for each main class over 1,000, and
   fails when one is passed or left more than 400 lines above its class. Tests only.
 
