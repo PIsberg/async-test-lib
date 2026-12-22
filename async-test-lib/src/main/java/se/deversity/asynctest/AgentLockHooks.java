@@ -6,6 +6,8 @@ import java.util.Date;
 import java.util.Map;
 import java.util.WeakHashMap;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.locks.AbstractQueuedLongSynchronizer;
+import java.util.concurrent.locks.AbstractQueuedSynchronizer;
 import java.util.concurrent.locks.Condition;
 import java.util.concurrent.locks.Lock;
 import java.util.concurrent.locks.ReadWriteLock;
@@ -18,6 +20,7 @@ import org.apiguardian.api.API.Status;
 
 import se.deversity.asynctest.diagnostics.BlockingCleanerActionDetector;
 import se.deversity.asynctest.diagnostics.HeldLocks;
+import se.deversity.asynctest.diagnostics.SynchronizerLocks;
 import se.deversity.asynctest.diagnostics.LockLeakDetector;
 import se.deversity.asynctest.diagnostics.LockUpgradeDeadlockDetector;
 import se.deversity.asynctest.diagnostics.LockOrderValidator;
@@ -1112,5 +1115,113 @@ public final class AgentLockHooks {
         Lock view = receiver.asWriteLock();
         remember(view, receiver, false);
         return view;
+    }
+
+    /**
+     * Weaves {@code AbstractQueuedSynchronizer.acquire}, an exclusive acquire (#2271).
+     *
+     * @param receiver the synchronizer
+     * @param arg      what its {@code tryAcquire} is given
+     */
+    public static void synchronizerAcquire(AbstractQueuedSynchronizer receiver, int arg) {
+        receiver.acquire(arg);
+        SynchronizerLocks.acquired(receiver);
+    }
+
+    /**
+     * Weaves {@code AbstractQueuedSynchronizer.acquireInterruptibly}.
+     *
+     * @param receiver the synchronizer
+     * @param arg      what its {@code tryAcquire} is given
+     * @throws InterruptedException when interrupted before it was acquired
+     */
+    public static void synchronizerAcquireInterruptibly(AbstractQueuedSynchronizer receiver, int arg)
+            throws InterruptedException {
+        receiver.acquireInterruptibly(arg);
+        SynchronizerLocks.acquired(receiver);
+    }
+
+    /**
+     * Weaves {@code AbstractQueuedSynchronizer.tryAcquireNanos}.
+     *
+     * @param receiver     the synchronizer
+     * @param arg          what its {@code tryAcquire} is given
+     * @param nanosTimeout how long to wait
+     * @return whether it was acquired
+     * @throws InterruptedException when interrupted before it was acquired
+     */
+    public static boolean synchronizerTryAcquireNanos(AbstractQueuedSynchronizer receiver, int arg,
+                                                      long nanosTimeout) throws InterruptedException {
+        boolean acquired = receiver.tryAcquireNanos(arg, nanosTimeout);
+        if (acquired) {
+            SynchronizerLocks.acquired(receiver);
+        }
+        return acquired;
+    }
+
+    /**
+     * Weaves {@code AbstractQueuedSynchronizer.release}.
+     *
+     * @param receiver the synchronizer
+     * @param arg      what its {@code tryRelease} is given
+     * @return what the release returned
+     */
+    public static boolean synchronizerRelease(AbstractQueuedSynchronizer receiver, int arg) {
+        SynchronizerLocks.releasing(receiver);
+        return receiver.release(arg);
+    }
+
+    /**
+     * Weaves {@code AbstractQueuedLongSynchronizer.acquire}, an exclusive acquire (#2271).
+     *
+     * @param receiver the synchronizer
+     * @param arg      what its {@code tryAcquire} is given
+     */
+    public static void synchronizerAcquire(AbstractQueuedLongSynchronizer receiver, long arg) {
+        receiver.acquire(arg);
+        SynchronizerLocks.acquired(receiver);
+    }
+
+    /**
+     * Weaves {@code AbstractQueuedLongSynchronizer.acquireInterruptibly}.
+     *
+     * @param receiver the synchronizer
+     * @param arg      what its {@code tryAcquire} is given
+     * @throws InterruptedException when interrupted before it was acquired
+     */
+    public static void synchronizerAcquireInterruptibly(AbstractQueuedLongSynchronizer receiver, long arg)
+            throws InterruptedException {
+        receiver.acquireInterruptibly(arg);
+        SynchronizerLocks.acquired(receiver);
+    }
+
+    /**
+     * Weaves {@code AbstractQueuedLongSynchronizer.tryAcquireNanos}.
+     *
+     * @param receiver     the synchronizer
+     * @param arg          what its {@code tryAcquire} is given
+     * @param nanosTimeout how long to wait
+     * @return whether it was acquired
+     * @throws InterruptedException when interrupted before it was acquired
+     */
+    public static boolean synchronizerTryAcquireNanos(AbstractQueuedLongSynchronizer receiver, long arg,
+                                                      long nanosTimeout) throws InterruptedException {
+        boolean acquired = receiver.tryAcquireNanos(arg, nanosTimeout);
+        if (acquired) {
+            SynchronizerLocks.acquired(receiver);
+        }
+        return acquired;
+    }
+
+    /**
+     * Weaves {@code AbstractQueuedLongSynchronizer.release}.
+     *
+     * @param receiver the synchronizer
+     * @param arg      what its {@code tryRelease} is given
+     * @return what the release returned
+     */
+    public static boolean synchronizerRelease(AbstractQueuedLongSynchronizer receiver, long arg) {
+        SynchronizerLocks.releasing(receiver);
+        return receiver.release(arg);
     }
 }

@@ -100,6 +100,8 @@ import java.util.concurrent.Semaphore;
 import java.util.concurrent.ThreadFactory;
 import java.util.concurrent.FutureTask;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.locks.AbstractQueuedLongSynchronizer;
+import java.util.concurrent.locks.AbstractQueuedSynchronizer;
 import java.util.concurrent.locks.Condition;
 import java.util.concurrent.locks.Lock;
 import java.util.concurrent.locks.ReadWriteLock;
@@ -665,6 +667,16 @@ final class CollectionAccessWeaver {
             Entry.call(Lock.class, "tryLock", "tryLock").namingItsPlace(),
             Entry.call(Lock.class, "tryLock", "tryLock", long.class, TimeUnit.class).namingItsPlace(),
             Entry.call(Lock.class, "unlock", "unlock"),
+            // A mutex of the user's own on the JDK's synchronizer need not be a Lock (#2271). The shared
+            // methods guard nothing and stay out.
+            Entry.call(AbstractQueuedSynchronizer.class, "acquire", "synchronizerAcquire", int.class),
+            Entry.call(AbstractQueuedSynchronizer.class, "acquireInterruptibly", "synchronizerAcquireInterruptibly", int.class),
+            Entry.call(AbstractQueuedSynchronizer.class, "tryAcquireNanos", "synchronizerTryAcquireNanos", int.class, long.class),
+            Entry.call(AbstractQueuedSynchronizer.class, "release", "synchronizerRelease", int.class),
+            Entry.call(AbstractQueuedLongSynchronizer.class, "acquire", "synchronizerAcquire", long.class),
+            Entry.call(AbstractQueuedLongSynchronizer.class, "acquireInterruptibly", "synchronizerAcquireInterruptibly", long.class),
+            Entry.call(AbstractQueuedLongSynchronizer.class, "tryAcquireNanos", "synchronizerTryAcquireNanos", long.class, long.class),
+            Entry.call(AbstractQueuedLongSynchronizer.class, "release", "synchronizerRelease", long.class),
             // Condition.await and signal are in MONITOR_ENTRIES (#1255): a loop around an await
             // needs the back-edge hook, and that table is the only one that carries it.
             // The views. Resolving readLock()/writeLock() at the call site is the only place the

@@ -386,6 +386,9 @@ Releases 1.13.2 and older are in [CHANGELOG-ARCHIVE.md](CHANGELOG-ARCHIVE.md).
   takes it and the holder's store that gives it back, as long as nothing seen of it says otherwise: a flag
   that is set without a look at it, cleared by another thread or stored under no common lock guards nothing.
 
+- **A mutex written on `AbstractQueuedSynchronizer` counts as a lock** (#2271), as a class that implements
+  `Lock` always did. What it guards was reported with `fields=true`.
+
 - **`List.sort`, `Collections.sort`, `List.replaceAll` and `Map.replaceAll` count as writes** (#2269). With
   `collections=true` a shared `ArrayList` sorted by several threads was not seen as written.
 

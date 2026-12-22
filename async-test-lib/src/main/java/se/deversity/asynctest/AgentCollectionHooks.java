@@ -1,7 +1,6 @@
 package se.deversity.asynctest;
 
 import java.lang.reflect.Field;
-import java.lang.reflect.Modifier;
 import java.util.AbstractMap;
 import java.util.AbstractQueue;
 import java.util.AbstractSet;
@@ -70,49 +69,6 @@ import se.deversity.vibetags.annotations.AIContract;
 @API(status = Status.INTERNAL)
 @AIContract(reason = "Called from bytecode the agent rewrites, not from source: the method names and erased signatures are matched by CollectionAccessWeaver and cannot change independently of it. Every hook must end by performing the original operation and must never throw on the recording path - it runs inside the user's code, so an exception here surfaces as a failure in their test. Recording is best-effort by design: no context, a disabled detector, or a type the library knows is thread-safe all mean record nothing and delegate. A queue offer or take hook with a trailing Object parameter is the variant the weaver calls with the enclosing method's own monitor: this in an instance method, the class in a static synchronized one. A synchronized method holds it with no instruction to say so (#796), and a helper that method calls holds it too (#751), so the hook counts it among the held locks exactly when Thread.holdsLock says so, and the two-argument form delegates with null.")
 public final class AgentCollectionHooks {
-
-    /**
-     * Whether a receiver's class inherits instance state from a class the weaver cannot see.
-     *
-     * <p>These hooks exist to stand in for fields inside {@code java.util}, where nothing is
-     * woven. A receiver whose state lives entirely in weavable classes is already watched field by
-     * field, so recording it here adds nothing when it is correct and invents a corruption risk
-     * when it has no state at all: Guava's cache hands a stateless no-op {@code AbstractQueue} to
-     * every lock-free read, and the corpus eval reported that as "write operations from 240
-     * threads" on a class whose javadoc says it is safe for concurrent use. The walk stops at the
-     * first bootstrap-loaded class, since that is where the weaver stops; {@code AbstractQueue},
-     * {@code AbstractCollection} and {@code AbstractSet} declare no instance fields, so a subclass
-     * of one of those is judged by its own fields, while {@code extends ArrayList} keeps being
-     * recorded because the list's array is state the weaver will never see. A class that extends a
-     * {@code java.util.concurrent} collection inherits state that collection guards itself, so it
-     * is not recorded either: gRPC's {@code ThreadlessExecutor} extends
-     * {@code ConcurrentLinkedQueue} and was reported (#1685). The JDK's empty and one-element collections
-     * inherit fields and never change, and one instance serves the whole JVM (#2269).
-     */
-    private static final ClassValue<Boolean> INHERITS_UNWEAVABLE_STATE = new ClassValue<>() {
-        @Override
-        protected Boolean computeValue(Class<?> type) {
-            if (type.getName().startsWith("java.util.Collections$Empty")
-                    || type.getName().startsWith("java.util.Collections$Singleton")) {
-                return Boolean.FALSE;
-            }
-            for (Class<?> current = type; current != null && current != Object.class;
-                    current = current.getSuperclass()) {
-                if (current.getClassLoader() != null) {
-                    continue;
-                }
-                if (current.getName().startsWith("java.util.concurrent.")) {
-                    return Boolean.FALSE;
-                }
-                for (Field field : current.getDeclaredFields()) {
-                    if (!Modifier.isStatic(field.getModifiers())) {
-                        return Boolean.TRUE;
-                    }
-                }
-            }
-            return Boolean.FALSE;
-        }
-    };
 
     /**
      * Whether a queue's {@code addAll} is the one {@link AbstractQueue} declares, a loop over its
@@ -193,7 +149,7 @@ public final class AgentCollectionHooks {
         if (type.endsWith("SetFromMap") && isSetOverASafeMap(receiver)) {
             return;
         }
-        if (!INHERITS_UNWEAVABLE_STATE.get(receiver.getClass())) {
+        if (!UnweavableState.isInheritedBy(receiver.getClass())) {
             return;
         }
         SharedCollectionDetector detector = AsyncTestContext.currentSharedCollectionDetector();

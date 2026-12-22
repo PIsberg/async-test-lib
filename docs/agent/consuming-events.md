@@ -95,6 +95,11 @@ previous one, with nothing changed in between, is not sent again
     does a field that 32 stores took and nobody ever cleared, which marks something done.
     A flag checked in one method and set in another, an `int` or a `Thread owner` field used as one, and a
     volatile flag are not recognised: declare those with `AsyncTestContext.holdingLock`.
+  - **A mutex written on `AbstractQueuedSynchronizer` counts without implementing `Lock`** (#2271), from
+    `acquire`, `acquireInterruptibly` or `tryAcquireNanos` to `release`, and on the `long` twin too. Once two
+    threads were in it at the same time, or one released what another had acquired, it counts no more, so one
+    that threads wait on through its own `Condition` is not recognised. Only the lockset counts it: a sleep
+    under such a mutex is not reported.
 - **`VisibilityMonitor` — not routed.** Its analysis is value-equality based, so an access
   stream with no values carries no signal for it; worse, it rejects `null` values. Should a
   future agent version capture values, a value-aware overload can be added without breaking

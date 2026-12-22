@@ -1,0 +1,69 @@
+package se.deversity.asynctest.agent;
+
+import com.example.agentfixture.OwnSynchronizers;
+import net.bytebuddy.agent.ByteBuddyAgent;
+import org.junit.jupiter.api.AfterAll;
+import org.junit.jupiter.api.BeforeAll;
+import org.junit.jupiter.api.Tag;
+import se.deversity.asynctest.AsyncFindings;
+import se.deversity.asynctest.AsyncTest;
+
+import static org.junit.jupiter.api.Assertions.assertAll;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.junit.jupiter.api.Assumptions.assumeTrue;
+
+/**
+ * A mutex written on {@code AbstractQueuedSynchronizer} guards what runs between its {@code acquire} and its
+ * {@code release}, though it is no {@code Lock}; one that lets two threads in guards nothing (#2271).
+ */
+@Tag("e2e")
+class OwnSynchronizerWeavingTest {
+
+    private static AsyncFindings findings;
+    private static final OwnSynchronizers CODE = new OwnSynchronizers();
+
+    @BeforeAll
+    static void attach() {
+        boolean supported;
+        try {
+            ByteBuddyAgent.install();
+            supported = true;
+        } catch (Throwable t) { // NOPMD - broad by design: any attach failure means "unsupported"
+            supported = false;
+        }
+        assumeTrue(supported,
+                "self-attach not permitted (run with -Djdk.attach.allowAttachSelf=true)");
+
+        AsyncTestAgent.selfAttach("includes=com.example.agentfixture,fields=true,collections=true");
+        findings = AsyncFindings.collect();
+    }
+
+    @AsyncTest(threads = 4, invocations = 40, detectAll = true, useVirtualThreads = false)
+    void aMutex() throws InterruptedException {
+        CODE.underAMutex();
+    }
+
+    @AsyncTest(threads = 4, invocations = 40, detectAll = true, useVirtualThreads = false)
+    void aLongMutex() {
+        CODE.underALongMutex();
+    }
+
+    @AsyncTest(threads = 4, invocations = 40, detectAll = true, useVirtualThreads = false)
+    void twoAtATime() {
+        CODE.twoAtATime();
+    }
+
+    @AfterAll
+    static void verdict() {
+        try {
+            String found = findings.violationsFrom("AtomicityValidator").toString();
+            assertAll(
+                    () -> assertTrue(found.contains(".pairCount"), "two threads are in at once: " + found),
+                    () -> assertFalse(found.contains(".mutexCount"), "one at a time: " + found),
+                    () -> assertFalse(found.contains(".longMutexCount"), "one at a time: " + found));
+        } finally {
+            findings.close();
+        }
+    }
+}
