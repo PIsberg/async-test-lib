@@ -996,6 +996,87 @@ public class MissedSignalDetectorTest {
         assertTrue(detector.analyze().toString().contains("Server.running"), built.size() + " objects came first");
     }
 
+    @Test
+    void aLoopThatSetsItsFlagThroughItsOwnSetterIsReported() throws InterruptedException {
+        MissedSignalDetector detector = following();
+        SetterServer server = new SetterServer(detector);
+        launchThen(server::stop, server::run);
+
+        assertTrue(detector.analyze().toString().contains("Server.running"), "the setter returned, its caller loops");
+    }
+
+    @Test
+    void aStartThroughASetterRunsNoLoop() throws InterruptedException {
+        MissedSignalDetector detector = following();
+        SetterServer server = new SetterServer(detector);
+        launchThen(server::stop, () -> {
+            server.open(); // open() { setRunning(true); } has returned
+            server.isRunning();
+            server.isRunning();
+        });
+
+        assertFalse(detector.analyze().hasIssues(), detector.analyze()::toString);
+    }
+
+    @Test
+    void aSetterCalledFromOutsideTheObjectRunsNoLoop() throws InterruptedException {
+        MissedSignalDetector detector = following();
+        SetterServer server = new SetterServer(detector);
+        launchThen(server::stop, () -> {
+            server.setRunning(true); // a caller that enables it, then uses it
+            server.isRunning();
+            server.isRunning();
+        });
+
+        assertFalse(detector.analyze().hasIssues(), detector.analyze()::toString);
+    }
+
+    /** Sets and tests its running flag through its own accessors only. */
+    private static final class SetterServer {
+        private final MissedSignalDetector detector;
+
+        SetterServer(MissedSignalDetector detector) {
+            this.detector = detector;
+        }
+
+        void setRunning(boolean running) {
+            detector.agentFlagStored(this, running, RUNNING);
+        }
+
+        void isRunning() {
+            detector.agentFlagLoaded(this, true, RUNNING);
+        }
+
+        void stop() {
+            setRunning(false);
+        }
+
+        void open() {
+            setRunning(true);
+        }
+
+        void run() {
+            setRunning(true);
+            isRunning();
+            isRunning();
+        }
+    }
+
+    @Test
+    void aStopFollowedByAnUnrelatedThreadsStopIsStillReported() throws InterruptedException {
+        MissedSignalDetector detector = following();
+        Server server = new Server();
+        launchThen(() -> {
+            stop(detector, server, RUNNING); // knows the launch
+            Thread cleaner = new Thread(() -> stop(detector, server, RUNNING), "cleaner"); // knows nothing
+            cleaner.start();
+            joinQuietly(cleaner);
+        }, () -> runLoop(detector, server, RUNNING));
+
+        String text = detector.analyze().toString();
+        assertTrue(text.contains("Server.running set false by thread '" + Thread.currentThread().getName() + "'"), text);
+    }
+
     private static void joinQuietly(Thread thread) {
         try {
             thread.join();

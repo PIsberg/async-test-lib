@@ -33,7 +33,9 @@ Releases 1.13.2 and older are in [CHANGELOG-ARCHIVE.md](CHANGELOG-ARCHIVE.md).
   is undone just as a cleared stop flag is. With `fields=true` and `collections=true` it is reported
   when the flag is named like a running loop, the `false` came from a method named like a stop on a
   thread that knew of the launch, and nothing orders it before the loop's `true`. A flag set before
-  the launch, a restart, and a constructor's `running = false` stay silent.
+  the launch, a restart, and a constructor's `running = false` stay silent. A class that sets the flag
+  through its own setter is followed too, and an unrelated thread's later stop does not hide the lost one
+  (#2264).
 
 - **A woven field read costs about a tenth less under `fields=true`** (#1798). Each read looked its thread
   up three times, and a reference load twice more for a hand-off that needs a held lock. It is once now,

@@ -1,5 +1,6 @@
 package se.deversity.asynctest.diagnostics;
 
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -60,13 +61,11 @@ final class LostStopFlags {
         HappensBefore.@Nullable Stamp setAt;
         /** Whether a thread other than the setter read it {@code true} since the outstanding set began. */
         volatile boolean seen;
-        /** The thread whose latest stop found no set to clear, 0 when none did or a set followed (#2262). */
-        long earlyStopperId;
-        String earlyStopperName = "";
-        HappensBefore.@Nullable Stamp earlyStopAt;
+        /** The stops that found no set to clear, the latest of each thread; empty once a set followed (#2262). */
+        final List<EarlyStop> earlyStops = new ArrayList<>(1);
         /** The launch of the work that set it last: a stop is meant for a launch's first start (#2262). */
         HappensBefore.@Nullable Stamp startedUnder;
-        /** The method that made the candidate's store of {@code true}, which has to be looping. */
+        /** The method that made the candidate's store of {@code true}, which has to be looping; see {@link #storer}. */
         SiteCapture.@Nullable Site startedIn;
         /** The thread whose store over a stop nobody saw is a candidate lost stop, 0 when none is. */
         volatile long loopId;
@@ -82,6 +81,16 @@ final class LostStopFlags {
         SiteCapture.@Nullable Site readAt;
         /** Where that thread made its store. */
         SiteCapture.@Nullable Site overwrittenAt;
+
+        /** Keeps {@code thread}'s stop in place of its last one; holding its monitor. */
+        void stoppedEarly(Thread thread) {
+            long id = thread.threadId();
+            earlyStops.removeIf(stop -> stop.threadId() == id);
+            if (earlyStops.size() == MAX_EARLY_STOPS) {
+                earlyStops.remove(0);
+            }
+            earlyStops.add(new EarlyStop(id, thread.getName(), HappensBefore.current()));
+        }
 
         /** Makes {@code thread}'s store of {@code wrote} the candidate; holding its monitor. */
         @SuppressFBWarnings(value = "AT_STALE_THREAD_WRITE_OF_PRIMITIVE",
@@ -183,9 +192,10 @@ final class LostStopFlags {
      * stores there; and nothing orders the stop before it. The loop's thread confirms it as above, with
      * reads of {@code true}, the first of them made while the method that stored {@code true} still
      * runs, which a {@code start()} that only sets the flag does not; a later store of {@code false}, a
-     * read of {@code false} by the loop, or a set by another thread cancels it. Missed for that: a loop
-     * that sets its flag through a setter, one started again under the same launch (a reconnect, a
-     * periodic task), and a stop followed by another thread's, of which only the last is kept. A stop
+     * read of {@code false} by the loop, or a set by another thread cancels it. A setter
+     * counts as the method of its class that called it (#2264). Missed for that: a loop started again
+     * under the same launch (a reconnect, a periodic task), since a stop between two starts looks just
+     * like one that came too late for the first. A stop
      * under a lock the start also takes, by a thread the launch does not happen-before, is not judged,
      * since a lock is no edge.
      *
@@ -219,9 +229,7 @@ final class LostStopFlags {
                 early &= flag.setterId == 0; // unless somebody set it meanwhile
                 candidate = clearUnlessSeen(flag, thread);
                 if (early) {
-                    flag.earlyStopperId = thread.threadId();
-                    flag.earlyStopperName = thread.getName();
-                    flag.earlyStopAt = HappensBefore.current();
+                    flag.stoppedEarly(thread);
                 }
             }
         }
@@ -230,7 +238,7 @@ final class LostStopFlags {
         }
         if (candidate) { // where the store was made, captured outside the monitor
             SiteCapture.Site site = SiteCapture.capture().orElse(null);
-            SiteCapture.Site startedIn = set ? hookCaller() : null;
+            SiteCapture.Site startedIn = set ? storer() : null;
             synchronized (flag) {
                 if (flag.loopId == thread.threadId()) {
                     flag.startedIn = startedIn;
@@ -258,18 +266,50 @@ final class LostStopFlags {
         flag.setterName = thread.getName();
         flag.setAt = now;
         flag.seen = false;
-        long stopper = flag.earlyStopperId;
-        HappensBefore.Stamp stop = flag.earlyStopAt;
         HappensBefore.Stamp launch = HappensBefore.launch();
-        boolean known = launch != null && launch != flag.startedUnder // NOPMD CompareObjectsWithEquals - one launch, one stamp
-                && stop != null && stop.covers(launch);
-        flag.earlyStopperId = 0;
+        boolean firstStart = launch != flag.startedUnder; // NOPMD CompareObjectsWithEquals - one launch, one stamp
         flag.startedUnder = launch;
-        if (stopper == 0 || !known || HappensBefore.ordered(stopper, stop, me, now)) {
-            return false; // no stop, one that was not meant for this launch, or one it was started after
+        EarlyStop lost = null;
+        if (launch != null && firstStart) {
+            for (EarlyStop stop : flag.earlyStops) {
+                // Not one that was meant for another launch, nor one this start knows of.
+                if (stop.at().covers(launch) && !HappensBefore.ordered(stop.threadId(), stop.at(), me, now)) {
+                    lost = stop;
+                }
+            }
         }
-        flag.overwrote(true, flag.earlyStopperName, thread);
+        flag.earlyStops.clear();
+        if (lost == null) {
+            return false;
+        }
+        flag.overwrote(true, lost.threadName(), thread);
         return true;
+    }
+
+    /** A stop of a running flag that was not set, the thread it came from and that thread's clock then. */
+    private record EarlyStop(long threadId, String threadName, HappensBefore.Stamp at) {
+    }
+
+    /** How many threads' stops one flag remembers until the loop starts. */
+    private static final int MAX_EARLY_STOPS = 4;
+
+    /**
+     * {@return the method that decided on the woven store being made} The one that made it, or, when that
+     * is a setter, the method of the same class that called it (#2264). A setter called from another
+     * class stays the setter: what its caller does says nothing about this object's loop.
+     */
+    private static SiteCapture.@Nullable Site storer() {
+        SiteCapture.Site store = hookCaller();
+        if (store == null || !store.methodName().startsWith("set")) {
+            return store;
+        }
+        return HOOK_WALKER.walk(frames -> frames
+                .dropWhile(frame -> !isFrame(frame, store))
+                .dropWhile(frame -> isFrame(frame, store))
+                .findFirst()
+                .filter(frame -> frame.getClassName().equals(store.className()))
+                .map(SiteCapture.Site::of)
+                .orElse(store));
     }
 
     /**
@@ -277,7 +317,7 @@ final class LostStopFlags {
      * finished loop's own store is no request (#2262). Walks the stack, so called without a monitor.
      */
     private static boolean storedByAStop() {
-        SiteCapture.Site by = hookCaller();
+        SiteCapture.Site by = storer();
         return by != null && namesAStop(by.methodName());
     }
 
@@ -416,9 +456,11 @@ final class LostStopFlags {
 
     /** {@return whether the calling thread is still in the method that made {@code site}, by class and name} */
     private static boolean running(SiteCapture.@Nullable Site site) {
-        return site != null && HOOK_WALKER.walk(frames -> frames.anyMatch(
-                frame -> frame.getClassName().equals(site.className())
-                        && frame.getMethodName().equals(site.methodName())));
+        return site != null && HOOK_WALKER.walk(frames -> frames.anyMatch(frame -> isFrame(frame, site)));
+    }
+
+    private static boolean isFrame(StackWalker.StackFrame frame, SiteCapture.Site site) {
+        return frame.getClassName().equals(site.className()) && frame.getMethodName().equals(site.methodName());
     }
 
     /** {@return whether {@code className} is one of the classes a woven read passes through to get here} */
