@@ -8,7 +8,6 @@ import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
-import java.util.concurrent.atomic.AtomicReference;
 
 import org.jspecify.annotations.Nullable;
 
@@ -114,7 +113,7 @@ final class StaleWriteBack {
     private final UnnamedLabels labels;
     /** The position the last invalidation took. */
     private final AtomicLong order = new AtomicLong();
-    private final AtomicReference<Round> current = new AtomicReference<>(new Round(Integer.MIN_VALUE));
+    private volatile Round current = new Round(Integer.MIN_VALUE);
     private final ThreadLocal<Misses> misses = ThreadLocal.withInitial(Misses::new);
     private final Map<IdentityKey, Site> sites = new ConcurrentHashMap<>();
 
@@ -158,15 +157,16 @@ final class StaleWriteBack {
     }
 
     private Round roundFor(int number) {
-        Round round = current.get();
-        while (round.number < number) {
-            Round next = new Round(number);
-            if (current.compareAndSet(round, next)) {
-                return next;
-            }
-            round = current.get();
+        Round round = current;
+        if (round.number >= number) {
+            return round;
         }
-        return round;
+        synchronized (order) {
+            if (current.number < number) {
+                current = new Round(number);
+            }
+            return current;
+        }
     }
 
     /** Judges a put of {@code key} the calling thread is about to make, or has just made, against its miss. */
@@ -179,7 +179,7 @@ final class StaleWriteBack {
         long at = miss.at;
         miss.map = null;
         miss.key = null;
-        Round round = current.get();
+        Round round = current;
         if (number != SelfGuard.RoundThreads.roundNow() || round.number != number) {
             return;
         }
