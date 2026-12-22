@@ -135,6 +135,19 @@ class AtomicCountdownOrderTest {
     }
 
     @Test
+    @DisplayName("a pooled buffer is still a reference count in its second life (#2266)")
+    void aBufferTakenFromAPoolAgainIsStillCounted() throws InterruptedException {
+        AtomicInteger references = new AtomicInteger(1);
+        TelemetryRegistry.decrementAndGetAtomicInteger(references); // its first life, never retained
+        TelemetryRegistry.setAtomicInteger(references, 1);
+        TelemetryRegistry.incrementAndGetAtomicInteger(references);
+        Party first = after(() -> TelemetryRegistry.decrementAndGetAtomicInteger(references));
+        Party last = after(() -> TelemetryRegistry.decrementAndGetAtomicInteger(references));
+
+        assertTrue(knows(last, first), "a last release that left nothing says nothing about the next life");
+    }
+
+    @Test
     @DisplayName("permits taken and given back are no reference count, whatever they start at (#2266)")
     void permitsOrderNobody() throws InterruptedException {
         for (int permits = 1; permits <= 3; permits++) {

@@ -10,6 +10,11 @@ Releases 1.13.2 and older are in [CHANGELOG-ARCHIVE.md](CHANGELOG-ARCHIVE.md).
 
 ### Added
 
+- **An entry that a `clear` may throw away unseen is reported** (#2013). A thread walks a map to close or
+  flush what is in it, another thread puts a new entry in, and the first then clears the map: the late
+  entry is gone and was never closed. Quarkus ArC loses a bean's `@PreDestroy` that way. With the agent
+  attached, `CONCURRENT_MAP_CHECK_THEN_ACT` reports that order as a `MEDIUM` prompt, one per map.
+
 - **A value put back over an invalidation is reported** (#1945). A thread misses a key, another thread
   removes that key, finding nothing, or clears the map, and the first then puts what it had loaded:
   the cache serves the old value and the invalidation is lost, as in MyBatis's second-level cache and Ebean's bean cache. With the agent attached, `CONCURRENT_MAP_CHECK_THEN_ACT` now reports that order as a
@@ -87,7 +92,7 @@ Releases 1.13.2 and older are in [CHANGELOG-ARCHIVE.md](CHANGELOG-ARCHIVE.md).
   as unordered by `AtomicityValidator` with `fields=true`. The step to zero of an `AtomicInteger`, an
   `AtomicLong` or a field updater's counter now acquires what the earlier steps published, if the counter
   was only ever lowered. A gauge that is raised and lowered reaches zero by chance and still orders nothing.
-  The last release of a reference count, a counter first raised from 1 and never from zero, is ordered the
+  The last release of a reference count, a counter raised from 1 first and never from zero, is ordered the
   same way, so freeing a buffer after `refCnt.decrementAndGet() == 0` is not read as a race (#2266).
 
 - **`LoopbackLink.cutClientSide()` leaves the server a half-open connection** (#1953). A plain cut tells

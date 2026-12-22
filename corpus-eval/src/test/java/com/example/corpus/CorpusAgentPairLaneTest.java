@@ -1193,6 +1193,58 @@ class CorpusAgentPairLaneTest {
         counted(() -> handOver(false));
     }
 
+    // --- A reference count that frees what its holders wrote (#2266) ---------------------------
+
+    /** A buffer its first holder made, with one part for each worker of the round. */
+    private static final class CountedBuffer {
+        final AtomicInteger references = new AtomicInteger(1);
+        final HandedOver[] parts = new HandedOver[THREADS];
+
+        CountedBuffer() {
+            for (int i = 0; i < THREADS; i++) {
+                parts[i] = new HandedOver();
+            }
+        }
+    }
+
+    private static final ConcurrentMap<Integer, CountedBuffer> COUNTED_BUFFERS = new ConcurrentHashMap<>();
+
+    private static final AtomicInteger COUNTED_BUFFER_TICKETS = new AtomicInteger();
+
+    private static final ConcurrentMap<Integer, CountedBuffer> EARLY_FREED_BUFFERS = new ConcurrentHashMap<>();
+
+    private static final AtomicInteger EARLY_FREED_BUFFER_TICKETS = new AtomicInteger();
+
+    /** Five workers retain the round's buffer, all write a part and release, and one resets every part. */
+    private static void freeWhatTheHoldersWrote(ConcurrentMap<Integer, CountedBuffer> buffers, AtomicInteger tickets,
+                                                int freedAt) throws InterruptedException {
+        int ticket = tickets.getAndIncrement();
+        CountedBuffer buffer = buffers.computeIfAbsent(ticket / THREADS, round -> new CountedBuffer());
+        everyWorkerIsHere();
+        if (ticket % THREADS != 0) {
+            buffer.references.incrementAndGet();
+        }
+        everyWorkerIsHere();
+        buffer.parts[ticket % THREADS].touched++;
+        if (buffer.references.decrementAndGet() == freedAt) {
+            for (HandedOver part : buffer.parts) {
+                part.touched++;
+            }
+        }
+    }
+
+    /** The buffer is reset with one holder left, which may still be writing its part. */
+    @AsyncTest(threads = THREADS, invocations = INVOCATIONS, timeoutMs = 20_000, detectAll = true)
+    void agent_referenceCount_freedOneReleaseEarly() {
+        counted(() -> freeWhatTheHoldersWrote(EARLY_FREED_BUFFERS, EARLY_FREED_BUFFER_TICKETS, 1));
+    }
+
+    /** The last release resets the buffer, after every other holder in any schedule. */
+    @AsyncTest(threads = THREADS, invocations = INVOCATIONS, timeoutMs = 20_000, detectAll = true)
+    void agent_referenceCount_freedByTheLastRelease() {
+        counted(() -> freeWhatTheHoldersWrote(COUNTED_BUFFERS, COUNTED_BUFFER_TICKETS, 0));
+    }
+
     // --- Object.wait and notifyAll -----------------------------------------------------------
 
     /** The monitor both wait rows signal and wait on. */
@@ -1672,6 +1724,58 @@ class CorpusAgentPairLaneTest {
     @AsyncTest(threads = THREADS, invocations = INVOCATIONS, timeoutMs = 20_000, detectAll = true)
     void agent_cacheMap_loadedAgainAfterAnInvalidation() {
         counted(() -> loadAroundAnInvalidation(RELOADED_CACHE, RELOADED_CACHE_TICKETS, true));
+    }
+
+    // --- an entry a clear throws away unseen (#2013) ------------------------------------------
+
+    private static final ConcurrentMap<String, AtomicInteger> CLEARED_SESSIONS = new ConcurrentHashMap<>();
+
+    private static final AtomicInteger CLEARED_SESSIONS_TICKETS = new AtomicInteger();
+
+    private static final ConcurrentMap<String, AtomicInteger> DRAINED_SESSIONS = new ConcurrentHashMap<>();
+
+    private static final AtomicInteger DRAINED_SESSIONS_TICKETS = new AtomicInteger();
+
+    /**
+     * One worker a round closes the sessions there are, and the other five open one each before it is
+     * done. It then clears the map, or, when {@code drains} is set, has removed each as it closed it.
+     */
+    private static void closeWhileOthersOpen(ConcurrentMap<String, AtomicInteger> sessions, AtomicInteger tickets,
+                                             boolean drains) throws InterruptedException {
+        int ticket = tickets.getAndIncrement();
+        boolean closes = ticket % THREADS == 0;
+        everyWorkerIsHere();
+        if (closes) {
+            for (String id : sessions.keySet()) {
+                AtomicInteger session = drains ? sessions.remove(id) : sessions.get(id);
+                if (session != null) {
+                    session.set(0);
+                }
+            }
+            if (!drains) {
+                sessions.values().forEach(session -> session.set(0));
+            }
+        }
+        everyWorkerIsHere();
+        if (!closes) {
+            sessions.put("session-" + ticket, new AtomicInteger(1));
+        }
+        everyWorkerIsHere();
+        if (closes && !drains) {
+            sessions.clear();
+        }
+    }
+
+    /** The clear takes sessions opened after the walk, as Quarkus ArC's destroy took beans (#2013). */
+    @AsyncTest(threads = THREADS, invocations = INVOCATIONS, timeoutMs = 20_000, detectAll = true)
+    void agent_sessionMap_walkedThenCleared() {
+        counted(() -> closeWhileOthersOpen(CLEARED_SESSIONS, CLEARED_SESSIONS_TICKETS, false));
+    }
+
+    /** Each session is removed as it is closed, so a late one is still there for the next drain (#2013). */
+    @AsyncTest(threads = THREADS, invocations = INVOCATIONS, timeoutMs = 20_000, detectAll = true)
+    void agent_sessionMap_drainedEntryByEntry() {
+        counted(() -> closeWhileOthersOpen(DRAINED_SESSIONS, DRAINED_SESSIONS_TICKETS, true));
     }
 
     // --- An executor the body creates, and a future it discards -------------------------------

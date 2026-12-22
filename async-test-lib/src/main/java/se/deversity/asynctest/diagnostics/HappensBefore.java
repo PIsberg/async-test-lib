@@ -112,8 +112,8 @@ import org.jspecify.annotations.Nullable;
  *       a read between a won swap and its release acquires nothing. An arithmetic update
  *       releases the value it is about to store, so one that loses to a concurrent update
  *       and retries has, until its own store, published to a reader of the winner's value.
- *   <li>Since #1445: the step that brings such a counter to zero, when it was only ever lowered,
- *       acquires what the earlier steps released ({@link #counted}).
+ *   <li>Since #1445: the step that brings such a counter to zero, when it was only ever lowered
+ *       or is a reference count (#2266), acquires what the earlier steps released ({@link #counted}).
  *   <li>Since #1247, with {@code fields=true}: a plain reference stored into a field under an
  *       exclusive lock, and a load of the same field of the same object under the same lock that
  *       returned that very object ({@link #releaseGuarded}, {@link #acquireGuarded}). The load
@@ -593,9 +593,10 @@ public final class HappensBefore {
     /**
      * A counter kept in {@code field} is about to move from {@code seen} to {@code next}: when that raises
      * it, it is a gauge and no countdown for {@link #counted}, unless it is a reference count (#2266):
-     * one whose first step raised it from 1, and that is never raised from zero. A permit count of any
-     * size is lowered first. Called before the store, so a thread that then takes the raise back finds
-     * the mark; an attempt that loses leaves it, which can only add a finding.
+     * one raised from 1 before any step left something of it, and never raised from zero. A permit count
+     * is lowered first, or goes to zero and is raised from there. Called before the store, so a thread
+     * that then takes the raise back finds the mark; an attempt that loses leaves it, which adds a finding
+     * unless it was a swap that expected a 1 the counter never held.
      *
      * @param owner the object the field belongs to; {@code null} is ignored
      * @param field the field's name, as its releases name it; {@code null} is ignored
@@ -613,7 +614,7 @@ public final class HappensBefore {
             return;
         }
         if (next < seen) {
-            if (!clock.lowered) {
+            if (next > 0L && !clock.lowered) {
                 clock.lowered = true;
             }
         } else if (seen == 1L && !clock.lowered) {
@@ -633,8 +634,9 @@ public final class HappensBefore {
      *
      * <p>A gauge that starts full, a permit count of N, looks like a countdown until its first permit
      * comes back, and one raised through a plain {@code set} or a {@code VarHandle} swap looks like one
-     * for good. Taking its last permit then orders the taker after the earlier takers' writes from before
-     * their takes, in that schedule only.
+     * for good. A gauge that starts at 1 and is raised first, a pool's size, looks like a reference count
+     * until it is raised from zero. Taking its last permit then orders the taker after the earlier takers'
+     * writes from before their takes, in that schedule only.
      *
      * @param owner the object the field belongs to; {@code null} is ignored
      * @param field the field's name, as the release named it
