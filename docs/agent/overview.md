@@ -43,14 +43,14 @@ A hook you forget to add is a bug you will never see. Coverage depends on discip
   classes load; your source stays clean and framework-free.
 - **Inlined `@Advice` → JIT-friendly, no stack-trace pollution (answers b).** The prologue is
   inlined at the call site, not invoked reflectively, so it does not appear in stack traces
-  and folds into negligible overhead after JIT compilation.
+  and costs little per access after JIT compilation.
 - **Compile-time origin identifiers → allocation-free producer (answers b).** Getters are
   woven with `ReadAccessAdvice` and setters with `WriteAccessAdvice`. The read/write decision
   is bound at instrumentation time (a hardcoded `isWrite` flag), and the identifier is a
   single `@Advice.Origin("#t.#m")` constant baked into the woven class's constant pool. The
   prologue therefore does **no string concatenation and allocates nothing per call**.
 - **MPSC lock-free pre-allocated ring buffer → minimal observer effect (answers b).**
-  `TelemetryEventBuffer` claims a slot with one `AtomicLong.getAndIncrement()`, writes the
+  `TelemetryEventBuffer` claims a slot with one compare-and-set, writes the
   pre-allocated slot's fields, and publishes via a `VarHandle` release fence. No locks, no
   allocation on the producer path.
 - **1 ms asynchronous drain → analysis off the hot path (answers b).** All the expensive
@@ -67,6 +67,9 @@ lost to overflow. For typical `@AsyncTest` invocation sizes the buffer is never 
 spin path is never taken.
 
 ### Honest overhead notes
+- The cost per access is low, not zero. With `fields=true` or `collections=true` on a library's own
+  classes it was enough to hide a race the test's own checks catch without the agent
+  ([limitations](limitations.md)).
 - Every getter/setter of an instrumented class gains an inlined call. After JIT compilation
   this is very cheap, but it is not literally free.
 - Startup cost scales with the number of classes woven. Weaving the entire classpath (the
