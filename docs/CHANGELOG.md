@@ -368,12 +368,19 @@ Releases 1.13.2 and older are in [CHANGELOG-ARCHIVE.md](CHANGELOG-ARCHIVE.md).
 
 ### Fixed
 
-- **A stream of your own behind a `PrintStream` or a `BufferedWriter` is no longer reported as unguarded**
-  (#1982). The wrapper locks around each call, in JDK code the agent does not weave, so a capture that
-  counts, or collects into a list or a `StringBuilder`, was reported with `fields=true` or
-  `collections=true`, the `StringBuilder` as a `VERDICT`. The woven stream now asks its caller. Writes that
-  go around the wrapper are still reported, and so is one stream behind a wrapper per thread, once two
-  threads were seen inside it at once.
+- **Correct code is no longer reported when the lock is one the JDK takes around it** (#1982, #2269).
+  Nothing in `java.base` is woven, so with `fields=true` or `collections=true` these counted as
+  unguarded, a `StringBuilder` in the first as a `VERDICT`:
+  - a stream or reader of your own behind a `PrintStream`, `BufferedWriter`, `BufferedOutputStream`,
+    `BufferedInputStream` and the like;
+  - what `compute`, `forEach` and the other calls on a `Collections.synchronized*` wrapper, a `Hashtable`
+    or a `Vector` run, such as an LRU cache that counts in `removeEldestEntry`.
+
+  Accesses that go around the lock are still reported, and so is one stream behind a wrapper per thread, once
+  two threads were seen inside it at once.
+
+- **`forEach` and `toArray` on a `Collections.synchronized*` collection are no unsafe iteration** (#2269).
+  The wrapper holds its mutex for the whole walk; only `iterator` and `stream` need `synchronized`.
 
 - **A lock name or an exception message no longer changes a finding's severity** (#2259). 68
   detectors looked for a severity word in their own report, which also holds the test's words: a

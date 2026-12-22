@@ -950,11 +950,11 @@ public final class TelemetryRegistry {
     }
 
     /**
-     * Records that the calling thread is at the start of a method of {@code stream}, an
-     * {@code OutputStream} or a {@code Writer} of the woven code's own, that a JDK wrapper may call under
-     * its lock (#1982).
+     * Records that the calling thread is at the start of a method of {@code stream}, a
+     * stream, a reader or a writer of the woven code's own, that a JDK wrapper may call under its lock
+     * (#1982, #2269).
      *
-     * @param stream the stream or writer
+     * @param stream the stream, reader or writer
      * @since 1.17.0
      */
     public static void wrappedStreamEntered(Object stream) {
@@ -965,7 +965,7 @@ public final class TelemetryRegistry {
      * Records that the calling thread is about to return from a method {@link #wrappedStreamEntered}
      * was called in. An exception leaving the method calls nothing, as for {@link #methodMonitorExited}.
      *
-     * @param stream the stream or writer
+     * @param stream the stream, reader or writer
      * @since 1.17.0
      */
     public static void wrappedStreamExited(Object stream) {

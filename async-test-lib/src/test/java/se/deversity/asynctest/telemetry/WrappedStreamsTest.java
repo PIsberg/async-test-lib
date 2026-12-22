@@ -21,6 +21,7 @@ import java.util.concurrent.CountDownLatch;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -105,6 +106,147 @@ class WrappedStreamsTest {
         assertFalse(guardedFirst(s -> s.write(1)), "direct");
         assertFalse(guardedFirst(s -> s.write(new byte[] {1})), "through the stream's own base class");
         assertFalse(guardedFirst(s -> new java.io.DataOutputStream(s).writeInt(1)), "DataOutputStream.writeInt");
+    }
+
+    @Test
+    @DisplayName("a Writer whose own write(String, int, int) is called with no lock is not guarded")
+    void aWriterThatOverridesTheLockedWrite() throws IOException {
+        List<Boolean> guarded = new ArrayList<>();
+        Writer writer = new Writer() {
+            @Override
+            public void write(String text, int offset, int length) {
+                TelemetryRegistry.wrappedStreamEntered(this);
+                guarded.add(HeldLocks.lockFingerprint(true) != 0);
+                TelemetryRegistry.wrappedStreamExited(this);
+            }
+
+            @Override
+            public void write(char[] text, int offset, int length) { }
+
+            @Override
+            public void flush() { }
+
+            @Override
+            public void close() { }
+        };
+        writer.write("x");
+        new java.io.BufferedWriter(writer).append("x").flush();
+        assertEquals(List.of(false), guarded, "Writer.write(String) only calls the three-argument one");
+    }
+
+    @Test
+    @DisplayName("the wrapper's lock is not the stream's own monitor")
+    void theStreamsMonitorIsAnotherLock() throws IOException {
+        Asking stream = new Asking();
+        List<long[]> seen = new ArrayList<>();
+        stream.inside = () -> seen.add(new long[] {HeldLocks.lockFingerprint(true)});
+        new PrintStream(stream, true, StandardCharsets.UTF_8).write(1);
+        synchronized (stream) {
+            assertNotEquals(HeldLocks.lockFingerprint(stream, true), seen.get(0)[0],
+                    "a synchronized reset() excludes no println");
+        }
+    }
+
+    @Test
+    @DisplayName("a long write through a wrapper does not cover the direct write after it")
+    void aLongWriteThenADirectOne() throws IOException {
+        Asking stream = new Asking();
+        new PrintStream(stream, true, StandardCharsets.UTF_8).print("x".repeat(200));
+        stream.write(1);
+        assertEquals(201, stream.guarded.size());
+        assertFalse(stream.guarded.get(200), "the direct write");
+        assertFalse(stream.guarded.subList(0, 200).contains(false), "every wrapped one");
+    }
+
+    @Test
+    @DisplayName("an exception the wrapper swallows ends the hold with it")
+    void aSwallowedExceptionEndsTheHold() {
+        OutputStream full = new OutputStream() {
+            @Override
+            public void write(int b) throws IOException {
+                TelemetryRegistry.wrappedStreamEntered(this);
+                assertNotEquals(0, HeldLocks.lockFingerprint(true));
+                throw new IOException("disk full");
+            }
+        };
+        new PrintStream(full, true, StandardCharsets.UTF_8).print("x");
+        assertEquals(0, HeldLocks.lockFingerprint(true), "println returned, and its lock with it");
+    }
+
+    @Test
+    @DisplayName("after calls that ended, a swallowed exception leaves the hold for a few reads at most")
+    void aSwallowedExceptionAfterCallsThatEnded() {
+        boolean[] full = new boolean[1];
+        OutputStream disk = new OutputStream() {
+            @Override
+            public void write(int b) throws IOException {
+                TelemetryRegistry.wrappedStreamEntered(this);
+                for (int i = 0; i < 100; i++) {
+                    assertNotEquals(0, HeldLocks.lockFingerprint(true), "read " + i);
+                }
+                if (full[0]) {
+                    throw new IOException("disk full");
+                }
+                TelemetryRegistry.wrappedStreamExited(this);
+            }
+        };
+        PrintStream print = new PrintStream(disk, true, StandardCharsets.UTF_8);
+        print.write(1);
+        full[0] = true;
+        print.write(2);
+        int stale = 0;
+        while (HeldLocks.lockFingerprint(true) != 0) {
+            stale++;
+            assertTrue(stale < 64, "the call that threw is long over");
+        }
+    }
+
+    @Test
+    @DisplayName("a call back into the stream through a helper keeps the hold")
+    void aHelperCallsTheStreamBack() {
+        Asking stream = new Asking();
+        List<Boolean> after = new ArrayList<>();
+        stream.inside = () -> {
+            stream.inside = () -> { };
+            Helper.emit(stream);
+            after.add(HeldLocks.lockFingerprint(true) != 0);
+        };
+        new PrintStream(stream, true, StandardCharsets.UTF_8).write(1);
+        assertEquals(List.of(true, true), stream.guarded, "the write and the one inside it");
+        assertEquals(List.of(true), after, "the println is still going on");
+        assertEquals(0, HeldLocks.lockFingerprint(true));
+    }
+
+    /** Code of the user's own between two writes. */
+    private static final class Helper {
+        static void emit(Asking stream) {
+            stream.write(2);
+        }
+    }
+
+    @Test
+    @DisplayName("an InputStream is guarded behind the wrappers that lock, except when BufferedInputStream closes it")
+    void inputStreams() throws IOException {
+        List<Boolean> guarded = new ArrayList<>();
+        java.util.function.Supplier<java.io.InputStream> source = () -> new java.io.InputStream() {
+            @Override
+            public int read() {
+                TelemetryRegistry.wrappedStreamEntered(this);
+                guarded.add(HeldLocks.lockFingerprint(true) != 0);
+                TelemetryRegistry.wrappedStreamExited(this);
+                return 'x';
+            }
+
+            @Override
+            public void close() {
+                read();
+            }
+        };
+        source.get().read();
+        new java.io.BufferedInputStream(source.get(), 1).read();
+        new java.io.InputStreamReader(source.get(), StandardCharsets.UTF_8).close();
+        new java.io.BufferedInputStream(source.get(), 1).close();
+        assertEquals(List.of(false, true, true, false), guarded);
     }
 
     @Test

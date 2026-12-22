@@ -71,15 +71,20 @@ previous one, with nothing changed in between, is not sent again
     outright. A field guarded by its owner's synchronized methods is not reported, and neither is
     one guarded by *another* object's synchronized method that every access runs under, in a
     helper, a static method or a lambda body it calls.
+  - **A lock the JDK takes around a call into your code counts too**, though no woven instruction takes
+    it (#1982, #2269). A call on a `Collections.synchronized*` wrapper, a `Hashtable` or a `Vector` names
+    the monitor it will lock before it is made, and while `Thread.holdsLock` confirms it, what the call runs
+    is guarded: the function given to `compute`, the action given to `forEach`, the
+    `removeEldestEntry` of an LRU map. A walk of a `ConcurrentHashMap` holds nothing and guards nothing.
   - **A stream of your own behind a JDK wrapper counts the wrapper's lock.** `new PrintStream(capture)`
-    takes a lock for each `println` and calls `capture.write` under it, in JDK code nothing weaves. The
-    `write`, `append`, `flush` and `close` methods of a woven `OutputStream` or `Writer` ask the call
-    stack whether they were called through a `PrintStream`, `PrintWriter`, `BufferedWriter`,
-    `BufferedOutputStream`, `OutputStreamWriter` or a locking `write` of `Writer` itself, and then
-    everything they touch, a counter, a list, a `StringBuilder`, counts as guarded (#1982). A thread that
-    writes the stream directly shares no lock with them and is reported. The stack does not say which
-    wrapper it was: a wrapper per thread around one stream guards nothing, and is reported once two threads
-    were inside the stream at the same time in that run.
+    takes a lock for each `println` and calls `capture.write` under it. The methods of a woven
+    `OutputStream`, `Writer`, `InputStream` or `Reader` that a wrapper calls ask the call stack whether a
+    `PrintStream`, `PrintWriter`, `BufferedWriter`, `BufferedOutputStream`, `OutputStreamWriter`,
+    `BufferedInputStream` or `InputStreamReader` called them, and then everything they touch, a counter, a
+    list, a `StringBuilder`, counts as guarded. A thread that writes the stream directly, or resets it in a
+    `synchronized` method of the stream, shares no lock with them and is reported. The stack does not say
+    which wrapper it was: a wrapper per thread around one stream guards nothing, and is reported once two
+    threads were inside the stream at the same time in that run.
 - **`VisibilityMonitor` — not routed.** Its analysis is value-equality based, so an access
   stream with no values carries no signal for it; worse, it rejects `null` values. Should a
   future agent version capture values, a value-aware overload can be added without breaking

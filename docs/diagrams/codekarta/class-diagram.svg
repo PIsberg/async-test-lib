@@ -182,8 +182,8 @@ text { font-family: 'Outfit', 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe
 <text class="edge-label" data-source="AsyncTestContext" data-target="ThreadStarvationDetector" data-type="HAS" x="4095.6" y="6133.8" text-anchor="middle" font-family="sans-serif" font-size="10" fill="#374151" font-style="italic">threadStarvationDetector</text>
 <path class="edge-line" data-source="AsyncTestContext" data-target="CalendarDetector" data-type="HAS" d="M3458.0 844.0 Q4076.4 5153.3 4772.0 9450.8" fill="none" stroke="#374151" stroke-width="1.6" marker-end="url(#marker-open-374151)"/>
 <text class="edge-label" data-source="AsyncTestContext" data-target="CalendarDetector" data-type="HAS" x="4095.7" y="5144.4" text-anchor="middle" font-family="sans-serif" font-size="10" fill="#374151" font-style="italic">calendarDetector</text>
-<path class="edge-line" data-source="AsyncTestContext" data-target="SharedCollectionDetector" data-type="HAS" d="M3458.0 844.0 Q4079.9 2550.5 4772.0 4229.8" fill="none" stroke="#374151" stroke-width="1.6" marker-end="url(#marker-open-374151)"/>
-<text class="edge-label" data-source="AsyncTestContext" data-target="SharedCollectionDetector" data-type="HAS" x="4097.5" y="2537.7" text-anchor="middle" font-family="sans-serif" font-size="10" fill="#374151" font-style="italic">sharedCollectionDetector</text>
+<path class="edge-line" data-source="AsyncTestContext" data-target="SharedCollectionDetector" data-type="HAS" d="M3458.0 844.0 Q4079.7 2550.6 4772.0 4229.8" fill="none" stroke="#374151" stroke-width="1.6" marker-end="url(#marker-open-374151)"/>
+<text class="edge-label" data-source="AsyncTestContext" data-target="SharedCollectionDetector" data-type="HAS" x="4097.4" y="2537.8" text-anchor="middle" font-family="sans-serif" font-size="10" fill="#374151" font-style="italic">sharedCollectionDetector</text>
 <path class="edge-line" data-source="AsyncTestContext" data-target="TimerDetector" data-type="HAS" d="M3458.0 844.0 Q4076.7 4748.9 4772.0 8640.8" fill="none" stroke="#374151" stroke-width="1.6" marker-end="url(#marker-open-374151)"/>
 <text class="edge-label" data-source="AsyncTestContext" data-target="TimerDetector" data-type="HAS" x="4095.9" y="4739.6" text-anchor="middle" font-family="sans-serif" font-size="10" fill="#374151" font-style="italic">timerDetector</text>
 <path class="edge-line" data-source="AsyncTestContext" data-target="CopyOnWriteCollectionDetector" data-type="HAS" d="M3458.0 844.0 Q4076.5 5108.4 4772.0 9360.8" fill="none" stroke="#374151" stroke-width="1.6" marker-end="url(#marker-open-374151)"/>
@@ -534,8 +534,8 @@ text { font-family: 'Outfit', 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe
 <text class="edge-label" data-source="DetectorRegistry" data-target="ThreadStarvationDetector" data-type="HAS" x="2536.7" y="5868.7" text-anchor="middle" font-family="sans-serif" font-size="10" fill="#374151" font-style="italic">threadStarvationDetector</text>
 <path class="edge-line" data-source="DetectorRegistry" data-target="CalendarDetector" data-type="HAS" d="M338.0 304.0 Q2519.6 4894.6 4772.0 9450.8" fill="none" stroke="#374151" stroke-width="1.6" marker-end="url(#marker-open-374151)"/>
 <text class="edge-label" data-source="DetectorRegistry" data-target="CalendarDetector" data-type="HAS" x="2537.3" y="4880.0" text-anchor="middle" font-family="sans-serif" font-size="10" fill="#374151" font-style="italic">calendarDetector</text>
-<path class="edge-line" data-source="DetectorRegistry" data-target="SharedCollectionDetector" data-type="HAS" d="M428.0 209.0 Q2527.8 2298.8 4682.0 4332.3" fill="none" stroke="#374151" stroke-width="1.6" marker-end="url(#marker-open-374151)"/>
-<text class="edge-label" data-source="DetectorRegistry" data-target="SharedCollectionDetector" data-type="HAS" x="2541.4" y="2278.7" text-anchor="middle" font-family="sans-serif" font-size="10" fill="#374151" font-style="italic">sharedCollectionDetector</text>
+<path class="edge-line" data-source="DetectorRegistry" data-target="SharedCollectionDetector" data-type="HAS" d="M428.0 209.0 Q2527.8 2288.1 4682.0 4310.8" fill="none" stroke="#374151" stroke-width="1.6" marker-end="url(#marker-open-374151)"/>
+<text class="edge-label" data-source="DetectorRegistry" data-target="SharedCollectionDetector" data-type="HAS" x="2541.4" y="2268.0" text-anchor="middle" font-family="sans-serif" font-size="10" fill="#374151" font-style="italic">sharedCollectionDetector</text>
 <path class="edge-line" data-source="DetectorRegistry" data-target="TimerDetector" data-type="HAS" d="M338.0 304.0 Q2520.4 4490.8 4772.0 8640.8" fill="none" stroke="#374151" stroke-width="1.6" marker-end="url(#marker-open-374151)"/>
 <text class="edge-label" data-source="DetectorRegistry" data-target="TimerDetector" data-type="HAS" x="2537.7" y="4475.6" text-anchor="middle" font-family="sans-serif" font-size="10" fill="#374151" font-style="italic">timerDetector</text>
 <path class="edge-line" data-source="DetectorRegistry" data-target="CopyOnWriteCollectionDetector" data-type="HAS" d="M338.0 304.0 Q2519.7 4849.7 4772.0 9360.8" fill="none" stroke="#374151" stroke-width="1.6" marker-end="url(#marker-open-374151)"/>
@@ -1026,10 +1026,10 @@ text { font-family: 'Outfit', 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe
 <text class="edge-label" data-source="SharedCharsetCoderDetector" data-target="AbstractInstanceDetector" data-type="EXTENDS" x="5394.6" y="5516.4" text-anchor="middle" font-family="sans-serif" font-size="10" fill="#374151" font-style="italic">extends</text>
 <path class="edge-line" data-source="SharedChecksumDetector" data-target="AbstractInstanceDetector" data-type="EXTENDS" d="M4772.0 8910.8 Q5418.4 7043.0 5992.0 5151.5" fill="none" stroke="#374151" stroke-width="1.6" marker-end="url(#marker-hollow-374151)"/>
 <text class="edge-label" data-source="SharedChecksumDetector" data-target="AbstractInstanceDetector" data-type="EXTENDS" x="5400.2" y="7031.1" text-anchor="middle" font-family="sans-serif" font-size="10" fill="#374151" font-style="italic">extends</text>
-<path class="edge-line" data-source="SharedCollectionDetector" data-target="AbstractInstanceDetector" data-type="EXTENDS" d="M4862.0 4332.3 Q5362.5 4701.7 5902.0 5011.5" fill="none" stroke="#374151" stroke-width="1.6" marker-end="url(#marker-hollow-374151)"/>
-<text class="edge-label" data-source="SharedCollectionDetector" data-target="AbstractInstanceDetector" data-type="EXTENDS" x="5372.3" y="4680.8" text-anchor="middle" font-family="sans-serif" font-size="10" fill="#374151" font-style="italic">extends</text>
-<path class="edge-line" data-source="SharedCollectionDetector" data-target="RoundScoped" data-type="IMPLEMENTS" d="M4772.0 4229.8 Q5407.8 3685.5 5992.0 3086.1" fill="none" stroke="#1d4ed8" stroke-width="1.6" stroke-dasharray="8,4" marker-end="url(#marker-hollow-1d4ed8)"/>
-<text class="edge-label" data-source="SharedCollectionDetector" data-target="RoundScoped" data-type="IMPLEMENTS" x="5394.9" y="3665.7" text-anchor="middle" font-family="sans-serif" font-size="10" fill="#1d4ed8" font-style="italic">implements</text>
+<path class="edge-line" data-source="SharedCollectionDetector" data-target="AbstractInstanceDetector" data-type="EXTENDS" d="M4862.0 4310.8 Q5362.1 4690.7 5902.0 5011.5" fill="none" stroke="#374151" stroke-width="1.6" marker-end="url(#marker-hollow-374151)"/>
+<text class="edge-label" data-source="SharedCollectionDetector" data-target="AbstractInstanceDetector" data-type="EXTENDS" x="5372.0" y="4670.0" text-anchor="middle" font-family="sans-serif" font-size="10" fill="#374151" font-style="italic">extends</text>
+<path class="edge-line" data-source="SharedCollectionDetector" data-target="RoundScoped" data-type="IMPLEMENTS" d="M4772.0 4229.8 Q5408.0 3685.7 5992.0 3086.1" fill="none" stroke="#1d4ed8" stroke-width="1.6" stroke-dasharray="8,4" marker-end="url(#marker-hollow-1d4ed8)"/>
+<text class="edge-label" data-source="SharedCollectionDetector" data-target="RoundScoped" data-type="IMPLEMENTS" x="5395.0" y="3665.8" text-anchor="middle" font-family="sans-serif" font-size="10" fill="#1d4ed8" font-style="italic">implements</text>
 <path class="edge-line" data-source="SharedDecimalFormatDetector" data-target="AbstractInstanceDetector" data-type="EXTENDS" d="M4772.0 7200.8 Q5414.1 6195.3 5992.0 5151.5" fill="none" stroke="#374151" stroke-width="1.6" marker-end="url(#marker-hollow-374151)"/>
 <text class="edge-label" data-source="SharedDecimalFormatDetector" data-target="AbstractInstanceDetector" data-type="EXTENDS" x="5398.1" y="6179.7" text-anchor="middle" font-family="sans-serif" font-size="10" fill="#374151" font-style="italic">extends</text>
 <path class="edge-line" data-source="SharedDeflaterDetector" data-target="AbstractInstanceDetector" data-type="EXTENDS" d="M4772.0 10170.8 Q5419.4 7670.3 5992.0 5151.5" fill="none" stroke="#374151" stroke-width="1.6" marker-end="url(#marker-hollow-374151)"/>
@@ -1186,8 +1186,8 @@ text { font-family: 'Outfit', 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe
 <text class="edge-label" data-source="TelemetryBridge" data-target="AtomicityValidator" data-type="HAS" x="3069.8" y="1325.7" text-anchor="middle" font-family="sans-serif" font-size="10" fill="#374151" font-style="italic">atomicityValidator</text>
 <path class="edge-line" data-source="TelemetryRegistry" data-target="TelemetryEventBuffer" data-type="HAS" d="M1476.0 524.0 Q1486.0 527.6 1496.0 524.0" fill="none" stroke="#374151" stroke-width="1.6" marker-end="url(#marker-open-374151)"/>
 <text class="edge-label" data-source="TelemetryRegistry" data-target="TelemetryEventBuffer" data-type="HAS" x="1486.0" y="519.8" text-anchor="middle" font-family="sans-serif" font-size="10" fill="#374151" font-style="italic">BUFFER</text>
-<path class="edge-line" data-source="WrappedStreams" data-target="WrappedStreams" data-type="HAS" d="M1586.0 294.0 Q1538.3 426.5 1586.0 559.0" fill="none" stroke="#374151" stroke-width="1.6" marker-end="url(#marker-open-374151)"/>
-<text class="edge-label" data-source="WrappedStreams" data-target="WrappedStreams" data-type="HAS" x="1562.2" y="420.5" text-anchor="middle" font-family="sans-serif" font-size="10" fill="#374151" font-style="italic">MINE</text>
+<path class="edge-line" data-source="WrappedStreams" data-target="WrappedStreams" data-type="HAS" d="M1586.0 294.0 Q1535.6 434.0 1586.0 574.0" fill="none" stroke="#374151" stroke-width="1.6" marker-end="url(#marker-open-374151)"/>
+<text class="edge-label" data-source="WrappedStreams" data-target="WrappedStreams" data-type="HAS" x="1560.8" y="428.0" text-anchor="middle" font-family="sans-serif" font-size="10" fill="#374151" font-style="italic">MINE</text>
 <g id="AfterEachInvocation">
   <title>AfterEachInvocation [CLASS]</title>
   <rect class="node-rect" x="3168.0" y="24.0" width="180.0" height="86.0" rx="6.0" fill="url(#grad-CLASS)" stroke="#374151" stroke-width="1.8" filter="url(#nodeShadow)"/>
@@ -2400,19 +2400,16 @@ text { font-family: 'Outfit', 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe
 </g>
 <g id="SharedCollectionDetector">
   <title>SharedCollectionDetector [CLASS]</title>
-  <rect class="node-rect" x="4682.0" y="4229.8" width="180.0" height="205.0" rx="6.0" fill="url(#grad-CLASS)" stroke="#374151" stroke-width="1.8" filter="url(#nodeShadow)"/>
+  <rect class="node-rect" x="4682.0" y="4229.8" width="180.0" height="162.0" rx="6.0" fill="url(#grad-CLASS)" stroke="#374151" stroke-width="1.8" filter="url(#nodeShadow)"/>
   <text class="node-label" x="4772.0" y="4251.8" text-anchor="middle" dominant-baseline="central" font-family="sans-serif" font-size="11.3" font-weight="bold" fill="#1f2937">SharedCollectionDetector</text>
   <line x1="4682.0" y1="4273.8" x2="4862.0" y2="4273.8" stroke="#374151" stroke-width="0.8" opacity="0.4"/>
-  <text x="4690.0" y="4287.3" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">WRAPPER_MUTEX: ThreadLocal…</text>
-  <text x="4690.0" y="4302.3" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">anyWrapperSeen: boolean</text>
-  <line x1="4682.0" y1="4315.8" x2="4862.0" y2="4315.8" stroke="#374151" stroke-width="0.8" opacity="0.4"/>
-  <text x="4690.0" y="4329.3" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">newState(Object, String): …</text>
-  <text x="4690.0" y="4344.3" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">registerCollection(Object,…</text>
-  <text x="4690.0" y="4359.3" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">recordRead(Object, String,…</text>
-  <text x="4690.0" y="4374.3" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">read(Object, String, Strin…</text>
-  <text x="4690.0" y="4389.3" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">recordWrite(Object, String…</text>
-  <text x="4690.0" y="4404.3" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">write(Object, String): void</text>
-  <text x="4690.0" y="4419.3" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">…(+7 more)</text>
+  <text x="4690.0" y="4287.3" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">newState(Object, String): …</text>
+  <text x="4690.0" y="4302.3" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">registerCollection(Object,…</text>
+  <text x="4690.0" y="4317.3" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">recordRead(Object, String,…</text>
+  <text x="4690.0" y="4332.3" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">recordWrite(Object, String…</text>
+  <text x="4690.0" y="4347.3" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">wrapperCallStarting(Object…</text>
+  <text x="4690.0" y="4362.3" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">resolveState(Object, Strin…</text>
+  <text x="4690.0" y="4377.3" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">…(+4 more)</text>
 </g>
 <g id="TimerDetector">
   <title>TimerDetector [CLASS]</title>
@@ -4801,7 +4798,7 @@ text { font-family: 'Outfit', 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe
   <text x="5600.0" y="303.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">acquired(Object, boolean):…</text>
   <text x="5600.0" y="318.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">ownerClosed(Object): void</text>
   <text x="5600.0" y="333.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">closable(Object): boolean</text>
-  <text x="5600.0" y="348.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">…(+36 more)</text>
+  <text x="5600.0" y="348.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">…(+37 more)</text>
 </g>
 <g id="IdentityKey">
   <title>IdentityKey [CLASS]</title>
@@ -6030,23 +6027,24 @@ text { font-family: 'Outfit', 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe
 </g>
 <g id="WrappedStreams">
   <title>WrappedStreams [CLASS]</title>
-  <rect class="node-rect" x="1496.0" y="294.0" width="180.0" height="265.0" rx="6.0" fill="url(#grad-CLASS)" stroke="#374151" stroke-width="1.8" filter="url(#nodeShadow)"/>
+  <rect class="node-rect" x="1496.0" y="294.0" width="180.0" height="280.0" rx="6.0" fill="url(#grad-CLASS)" stroke="#374151" stroke-width="1.8" filter="url(#nodeShadow)"/>
   <text class="node-label" x="1586.0" y="316.0" text-anchor="middle" dominant-baseline="central" font-family="sans-serif" font-size="13.0" font-weight="bold" fill="#1f2937">WrappedStreams</text>
   <line x1="1496.0" y1="338.0" x2="1676.0" y2="338.0" stroke="#374151" stroke-width="0.8" opacity="0.4"/>
   <text x="1504.0" y="351.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">LOCKING: Set&lt;String&gt;</text>
-  <text x="1504.0" y="366.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">MOST_WALKS: int</text>
-  <text x="1504.0" y="381.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">SLOTS: int</text>
-  <text x="1504.0" y="396.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">WALKER: StackWalker</text>
-  <text x="1504.0" y="411.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">MINE: ThreadLocal&lt;WrappedS…</text>
-  <text x="1504.0" y="426.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">INSIDE: Map&lt;Integer,Inside&gt;</text>
-  <text x="1504.0" y="441.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">…(+4 more)</text>
+  <text x="1504.0" y="366.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">MOST_DIRECT: int</text>
+  <text x="1504.0" y="381.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">MOST_TRUSTED: int</text>
+  <text x="1504.0" y="396.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">READS_ASKED: int</text>
+  <text x="1504.0" y="411.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">THEN_ONE_IN: int</text>
+  <text x="1504.0" y="426.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">SLOTS: int</text>
+  <text x="1504.0" y="441.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">…(+6 more)</text>
   <line x1="1496.0" y1="455.0" x2="1676.0" y2="455.0" stroke="#374151" stroke-width="0.8" opacity="0.4"/>
   <text x="1504.0" y="468.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">entered(Object): void</text>
   <text x="1504.0" y="483.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">exited(Object): void</text>
   <text x="1504.0" y="498.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">clear(): void</text>
-  <text x="1504.0" y="513.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">throughAWrapper(Object, in…</text>
-  <text x="1504.0" y="528.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">throughAWrapper(Iterator&lt;S…</text>
-  <text x="1504.0" y="543.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">locksInWriter(StackWalker.…</text>
+  <text x="1504.0" y="513.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">comesThroughAWrapper(Class…</text>
+  <text x="1504.0" y="528.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">isInWrapped(Class&lt;?&gt;, bool…</text>
+  <text x="1504.0" y="543.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">isInWrapped(Iterator&lt;Stack…</text>
+  <text x="1504.0" y="558.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">…(+1 more)</text>
 </g>
 <g id="UnwrappingTaskQueue">
   <title>UnwrappingTaskQueue [CLASS]</title>

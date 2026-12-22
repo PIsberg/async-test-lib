@@ -151,17 +151,18 @@ public final class AgentCollectionHooks {
             // Ahead of the type checks below: a late put into a ConcurrentHashMap is still late (#2186).
             AgentDeadlineHooks.written(receiver, false, operation);
         }
-        if (receiver instanceof java.util.Hashtable || synchronizedWrapper(receiver)) {
+        boolean locking = receiver instanceof java.util.Hashtable || synchronizedWrapper(receiver);
+        if (locking || receiver instanceof java.util.Vector) {
+            // What the call runs in woven code runs under a monitor java.util enters unseen (#1610, #2269).
+            SharedCollectionDetector.wrapperCallStarting(receiver);
+        }
+        if (locking) {
             // Which threads use a wrapper, or the map its views lock, decides whether an
             // iteration of it without the lock had anyone to race with (#1608).
             SynchronizedCollectionIterationDetector iterations =
                     AsyncTestContext.currentSynchronizedCollectionIterationDetector();
             if (iterations != null) {
                 iterations.agentTouched(receiver);
-            }
-            // What the wrapper forwards to runs under its mutex, which java.util enters unseen (#1610).
-            if (synchronizedWrapper(receiver)) {
-                SharedCollectionDetector.wrapperCallStarting(receiver);
             }
         }
         // What the receiver's own type promises. A ConcurrentMap or a BlockingQueue is a contract
@@ -459,14 +460,20 @@ public final class AgentCollectionHooks {
         }
     }
 
-    /** Hands an iteration of a synchronized wrapper to its detector, which knows its monitor. */
-    private static void iterated(Object collection) {
+    /**
+     * Hands an iteration of a synchronized wrapper to its detector, which knows its monitor.
+     *
+     * @param collection what is iterated
+     * @param wholly     whether one call does the whole walk, which the wrapper then makes under its
+     *                   monitor: {@code forEach} and {@code toArray}, unlike {@code iterator} and {@code stream} (#2269)
+     */
+    private static void iterated(Object collection, boolean wholly) {
         // Walking a collection reads all of it: beside another thread's add, that is the concurrent
         // modification race, and without this read SharedCollectionDetector saw one writer (#1052).
         // record() skips the types that synchronize themselves, as it does for every other call.
         record(collection, "iterator", false);
         MapWalkHooks.used(collection, true);
-        if (!synchronizedWrapper(collection)) {
+        if (wholly || !synchronizedWrapper(collection)) {
             return;
         }
         SynchronizedCollectionIterationDetector detector =
@@ -504,7 +511,7 @@ public final class AgentCollectionHooks {
      */
     public static Iterator<Object> iterableIterator(Iterable<Object> receiver) {
         ControlledSchedule.point();
-        iterated(receiver);
+        iterated(receiver, false);
         AgentSharedInstanceHooks.loaderWalked(receiver, "iterator");
         Iterator<Object> elements = receiver.iterator();
         // Each element is received as the loop reaches it (#1294). A container that orders
@@ -528,7 +535,7 @@ public final class AgentCollectionHooks {
      */
     public static java.util.stream.Stream<Object> collectionStream(Collection<Object> receiver) {
         ControlledSchedule.point();
-        iterated(receiver);
+        iterated(receiver, false);
         java.util.stream.Stream<Object> elements = receiver.stream();
         // Each element is received as the pipeline reaches it, on the thread that does (#1294).
         return elements != null && HappensBefore.publishesElements(receiver)
@@ -583,7 +590,7 @@ public final class AgentCollectionHooks {
     public static void iterableForEach(Iterable<Object> receiver,
                                        java.util.function.Consumer<Object> action) {
         ControlledSchedule.point();
-        iterated(receiver);
+        iterated(receiver, true);
         AgentSharedInstanceHooks.loaderWalked(receiver, "forEach");
         if (action == null || !HappensBefore.publishesElements(receiver)) {
             receiver.forEach(action);
@@ -1088,7 +1095,7 @@ public final class AgentCollectionHooks {
      */
     public static Iterator<Object> dequeDescendingIterator(Deque<Object> receiver) {
         ControlledSchedule.point();
-        iterated(receiver);
+        iterated(receiver, false);
         Iterator<Object> elements = receiver.descendingIterator();
         return elements != null && HappensBefore.publishesElements(receiver)
                 ? new ReceivingIterator(elements) : elements;
@@ -1103,7 +1110,7 @@ public final class AgentCollectionHooks {
      */
     public static java.util.stream.Stream<Object> collectionParallelStream(Collection<Object> receiver) {
         ControlledSchedule.point();
-        iterated(receiver);
+        iterated(receiver, false);
         java.util.stream.Stream<Object> elements = receiver.parallelStream();
         return elements != null && HappensBefore.publishesElements(receiver)
                 ? elements.peek(AgentCollectionHooks::receive) : elements;
@@ -1119,7 +1126,7 @@ public final class AgentCollectionHooks {
      */
     public static java.util.ListIterator<Object> listListIterator(List<Object> receiver) {
         ControlledSchedule.point();
-        iterated(receiver);
+        iterated(receiver, false);
         return receivingListIterator(receiver, receiver.listIterator());
     }
 
@@ -1132,7 +1139,7 @@ public final class AgentCollectionHooks {
      */
     public static java.util.ListIterator<Object> listListIterator(List<Object> receiver, int index) {
         ControlledSchedule.point();
-        iterated(receiver);
+        iterated(receiver, false);
         return receivingListIterator(receiver, receiver.listIterator(index));
     }
 
@@ -1434,7 +1441,7 @@ public final class AgentCollectionHooks {
      */
     public static Object[] collectionToArray(Collection<Object> receiver) {
         ControlledSchedule.point();
-        iterated(receiver);
+        iterated(receiver, true);
         Object[] elements = receiver.toArray();
         if (elements != null && HappensBefore.publishesElements(receiver)) {
             for (Object element : elements) {
@@ -1456,7 +1463,7 @@ public final class AgentCollectionHooks {
     @SuppressWarnings("ReferenceEquality") // the array handed in, or another
     public static Object[] collectionToArray(Collection<Object> receiver, Object[] into) {
         ControlledSchedule.point();
-        iterated(receiver);
+        iterated(receiver, true);
         Object[] elements = receiver.toArray(into);
         if (elements != null && HappensBefore.publishesElements(receiver)) {
             boolean reused = elements == into; // NOPMD CompareObjectsWithEquals - identity is the point
@@ -1480,7 +1487,7 @@ public final class AgentCollectionHooks {
     public static Object[] collectionToArray(Collection<Object> receiver,
                                              java.util.function.IntFunction<Object[]> generator) {
         ControlledSchedule.point();
-        iterated(receiver);
+        iterated(receiver, true);
         Object[] elements = receiver.toArray(generator);
         if (elements != null && HappensBefore.publishesElements(receiver)) {
             for (Object element : elements) {

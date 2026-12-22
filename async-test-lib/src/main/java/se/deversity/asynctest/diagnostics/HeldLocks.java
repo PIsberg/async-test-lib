@@ -369,29 +369,78 @@ public final class HeldLocks {
     }
 
     /**
-     * Declares that the calling thread entered {@code stream} through a JDK wrapper that holds its own
-     * lock around the call, such as a {@code PrintStream} (#1982). Nobody can name that lock, so the
-     * stream stands for it in this thread's lockset. It is no monitor the thread holds: only the lockset
-     * counts it, not {@link #anyHeld()}, {@link #holds(Object)} or the lock order.
+     * A lock taken in JDK code, where nothing is woven, so nothing reports when it is taken or let go
+     * (#1982, #2269). It counts in the lockset exactly while {@link #heldNow()} says so, asked whenever
+     * the calling thread's set is read. Only the lockset has it, not {@link #anyHeld()},
+     * {@link #holds(Object)} or the lock order.
      *
-     * @param stream the stream entered
      * @since 1.17.0
      */
     @API(status = Status.INTERNAL)
-    public static void wrappedStreamEntered(Object stream) {
-        FRAMES.get().enterStream(System.identityHashCode(stream));
+    public interface UnseenLock {
+        /** {@return what stands for the lock in a lockset, as an identity hash does for a monitor} */
+        int identity();
+
+        /** {@return whether the calling thread holds the lock} Called on every read; must not call back into this class. */
+        boolean heldNow();
     }
 
     /**
-     * Ends the innermost {@link #wrappedStreamEntered} for {@code stream}; one with no match is ignored.
+     * Declares that the calling thread is about to hold {@code lock}, or may already.
      *
-     * @param stream     the stream being left
-     * @param entirely whether to end all of them, which an exception may have left behind
+     * @param lock the lock; one already declared on this thread is not added again
      * @since 1.17.0
      */
     @API(status = Status.INTERNAL)
-    public static void wrappedStreamLeft(Object stream, boolean entirely) {
-        FRAMES.get().leaveStream(System.identityHashCode(stream), entirely);
+    public static void mayHoldUnseen(UnseenLock lock) {
+        FRAMES.get().addUnseen(lock);
+    }
+
+    /**
+     * Ends {@link #mayHoldUnseen} for {@code lock}; one never declared is ignored.
+     *
+     * @param lock the lock
+     * @since 1.17.0
+     */
+    @API(status = Status.INTERNAL)
+    public static void unseenReleased(UnseenLock lock) {
+        FRAMES.get().removeUnseen(lock);
+    }
+
+    /**
+     * Declares that the calling thread is about to call JDK code that synchronizes on {@code monitor}: a
+     * method of a {@code Collections.synchronized*} wrapper, a {@code Hashtable} or a {@code Vector}.
+     * What that call runs, a function, an {@code equals} or a backing collection of the caller's own,
+     * then counts as guarded by it (#2269). Held weakly.
+     *
+     * @param monitor the object the call locks
+     * @since 1.17.0
+     */
+    @API(status = Status.INTERNAL)
+    public static void callLocking(Object monitor) {
+        FRAMES.get().callLocking(monitor);
+    }
+
+    /** The monitor of a JDK call: held while {@link Thread#holdsLock} says so. */
+    private static final class CalledMonitor implements UnseenLock {
+        private final java.lang.ref.WeakReference<Object> monitor;
+        private final int identity;
+
+        CalledMonitor(Object monitor) {
+            this.monitor = new java.lang.ref.WeakReference<>(monitor);
+            this.identity = System.identityHashCode(monitor);
+        }
+
+        @Override
+        public int identity() {
+            return identity;
+        }
+
+        @Override
+        public boolean heldNow() {
+            Object known = monitor.get();
+            return known != null && Thread.holdsLock(known);
+        }
     }
 
     /**
@@ -910,64 +959,119 @@ public final class HeldLocks {
             useOwners = new Object[0];
             useValues = new Object[0];
             uses = 0;
-            streams = 0;
+            Arrays.fill(unseen, 0, unseenCount, null);
+            unseenCount = 0;
             fingerprintsValid = false;
         }
 
-        /** The streams this thread is in through a wrapper (#1982): identity, when entered, how often. */
-        private int[] streamHashes = NONE;
-        private long[] streamAt = new long[0];
-        private int[] streamEntries = NONE;
-        private int streams;
+        /** How many reads in a row may find an unseen lock not held before it is forgotten. */
+        private static final int MOST_MISSES = 16;
 
-        void enterStream(int hash) {
-            int at = indexOfStream(hash);
-            if (at >= 0) {
-                streamEntries[at]++;
-                return;
-            }
-            if (streams == streamHashes.length) {
-                int size = Math.max(2, streams * 2);
-                streamHashes = Arrays.copyOf(streamHashes, size);
-                streamAt = Arrays.copyOf(streamAt, size);
-                streamEntries = Arrays.copyOf(streamEntries, size);
-            }
-            acquisitions++;
-            streamHashes[streams] = hash;
-            streamAt[streams] = acquisitions;
-            streamEntries[streams] = 1;
-            streams++;
-            fingerprintsValid = false;
-        }
+        /** The unseen locks this thread may hold: whether it does, since when, and reads that said no. */
+        private UnseenLock[] unseen = new UnseenLock[0];
+        private boolean[] unseenHeld = new boolean[0];
+        private long[] unseenAt = new long[0];
+        private int[] unseenMisses = new int[0];
+        private int unseenCount;
 
-        void leaveStream(int hash, boolean entirely) {
-            int at = indexOfStream(hash);
-            if (at < 0) {
-                return;
-            }
-            streamEntries[at]--;
-            if (entirely || streamEntries[at] == 0) {
-                streams--;
-                streamHashes[at] = streamHashes[streams];
-                streamAt[at] = streamAt[streams];
-                streamEntries[at] = streamEntries[streams];
-                fingerprintsValid = false;
-            }
-        }
-
-        private int indexOfStream(int hash) {
-            for (int i = 0; i < streams; i++) {
-                if (streamHashes[i] == hash) {
-                    return i;
+        @SuppressWarnings({"ReferenceEquality", "PMD.CompareObjectsWithEquals"}) // identity, as for locks
+        void addUnseen(UnseenLock lock) {
+            for (int i = 0; i < unseenCount; i++) {
+                if (unseen[i] == lock) {
+                    unseenMisses[i] = 0;
+                    return;
                 }
             }
-            return -1;
+            if (unseenCount == unseen.length) {
+                int size = Math.max(2, unseenCount * 2);
+                unseen = Arrays.copyOf(unseen, size);
+                unseenHeld = Arrays.copyOf(unseenHeld, size);
+                unseenAt = Arrays.copyOf(unseenAt, size);
+                unseenMisses = Arrays.copyOf(unseenMisses, size);
+            }
+            unseen[unseenCount] = lock;
+            unseenHeld[unseenCount] = false;
+            unseenMisses[unseenCount] = 0;
+            unseenCount++;
+        }
+
+        @SuppressWarnings({"ReferenceEquality", "PMD.CompareObjectsWithEquals"}) // identity, as for locks
+        void removeUnseen(UnseenLock lock) {
+            for (int i = 0; i < unseenCount; i++) {
+                if (unseen[i] == lock) {
+                    removeUnseenAt(i);
+                    return;
+                }
+            }
+        }
+
+        private void removeUnseenAt(int at) {
+            if (unseenHeld[at]) {
+                fingerprintsValid = false;
+            }
+            unseenCount--;
+            unseen[at] = unseen[unseenCount];
+            unseenHeld[at] = unseenHeld[unseenCount];
+            unseenAt[at] = unseenAt[unseenCount];
+            unseenMisses[at] = unseenMisses[unseenCount];
+            unseen[unseenCount] = null;
+        }
+
+        /** Adds {@code monitor}, and forgets the monitors of earlier calls that have returned. */
+        @SuppressWarnings({"ReferenceEquality", "PMD.CompareObjectsWithEquals"}) // the monitor, by identity
+        void callLocking(Object monitor) {
+            for (int i = unseenCount - 1; i >= 0; i--) {
+                if (unseen[i] instanceof CalledMonitor called) {
+                    boolean held = called.heldNow();
+                    if (called.monitor.get() == monitor) {
+                        unseenMisses[i] = 0;
+                        if (!held && unseenHeld[i]) {
+                            unseenHeld[i] = false; // the call before let go: the next hold is a new one
+                            fingerprintsValid = false;
+                        }
+                        return;
+                    }
+                    if (!held) {
+                        removeUnseenAt(i);
+                    }
+                }
+            }
+            addUnseen(new CalledMonitor(monitor));
+        }
+
+        /** Asks each unseen lock whether it is held now; one the frame has as a lock already counts there. */
+        private void settleUnseen() {
+            for (int i = unseenCount - 1; i >= 0; i--) {
+                boolean held = unseen[i].heldNow() && !hasLockWithHash(unseen[i].identity());
+                if (held != unseenHeld[i]) {
+                    unseenHeld[i] = held;
+                    acquisitions++;
+                    unseenAt[i] = acquisitions;
+                    fingerprintsValid = false;
+                }
+                unseenMisses[i] = held ? 0 : unseenMisses[i] + 1;
+                if (unseenMisses[i] > MOST_MISSES) {
+                    removeUnseenAt(i);
+                }
+            }
+        }
+
+        private boolean hasLockWithHash(int hash) {
+            for (int i = 0; i < depth; i++) {
+                if (hashes[i] == hash) {
+                    return true;
+                }
+            }
+            return false;
         }
 
         /** {@return this frame, with any revocable lock its thread no longer holds dropped} */
         Frame confirmed() {
             if (revocable > 0) {
                 dropRevoked();
+            }
+            if (unseenCount > 0) {
+                settleUnseen();
             }
             return this;
         }
@@ -1288,10 +1392,12 @@ public final class HeldLocks {
                 xor ^= hashes[i];
                 size++;
             }
-            for (int i = 0; i < streams; i++) {
-                sum += streamHashes[i];
-                xor ^= streamHashes[i];
-                size++;
+            for (int i = 0; i < unseenCount; i++) {
+                if (unseenHeld[i]) {
+                    sum += unseen[i].identity();
+                    xor ^= unseen[i].identity();
+                    size++;
+                }
             }
             if (size == 0) {
                 return 0L;
@@ -1351,8 +1457,12 @@ public final class HeldLocks {
                     return true;
                 }
             }
-            int stream = indexOfStream(hash);
-            return stream >= 0 && streamAt[stream] <= since;
+            for (int i = 0; i < unseenCount; i++) {
+                if (unseenHeld[i] && unseen[i].identity() == hash && unseenAt[i] <= since) {
+                    return true;
+                }
+            }
+            return false;
         }
 
         /**
@@ -1390,8 +1500,8 @@ public final class HeldLocks {
                     size++;
                 }
             }
-            for (int i = 0; i < streams; i++) {
-                if (streamAt[i] <= since) {
+            for (int i = 0; i < unseenCount; i++) {
+                if (unseenHeld[i] && unseenAt[i] <= since) {
                     size++;
                 }
             }
@@ -1406,9 +1516,9 @@ public final class HeldLocks {
                     at++;
                 }
             }
-            for (int i = 0; i < streams; i++) {
-                if (streamAt[i] <= since) {
-                    out[at] = streamHashes[i];
+            for (int i = 0; i < unseenCount; i++) {
+                if (unseenHeld[i] && unseenAt[i] <= since) {
+                    out[at] = unseen[i].identity();
                     at++;
                 }
             }
