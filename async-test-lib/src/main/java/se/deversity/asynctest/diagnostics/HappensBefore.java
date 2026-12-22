@@ -1219,6 +1219,43 @@ public final class HappensBefore {
     }
 
     /**
+     * {@link #receive} for a task that starts to run on the calling thread: {@code submitted} is also
+     * its launch, for {@link #launchKnownTo}, until {@link #taskEnding}.
+     *
+     * @param submitted what {@link #handOff} returned where the task was submitted
+     */
+    @API(status = Status.INTERNAL)
+    public static void taskStarting(@Nullable Stamp submitted) {
+        ThreadClock me = CLOCKS.get();
+        me.launch = submitted;
+        acquireStamp(me, submitted);
+    }
+
+    /**
+     * {@link #handOff} for a task that ends on the calling thread. What the thread runs next was not
+     * launched by that task's submission, and has no known launch until {@link #taskStarting} says so.
+     *
+     * @return everything the task did, for the thread that gets its result
+     */
+    @API(status = Status.INTERNAL)
+    public static Stamp taskEnding() {
+        CLOCKS.get().launch = null;
+        return handOff();
+    }
+
+    /**
+     * {@return whether whoever took {@code stamp} knew that the calling thread's current work had been
+     * launched: its thread started, or its task submitted} False when the launch is unknown, as for a
+     * runner's worker or a task unwoven code submitted.
+     *
+     * @param stamp a stamp another thread took with {@link #current}
+     */
+    static boolean launchKnownTo(@Nullable Stamp stamp) {
+        Stamp launch = CLOCKS.get().launch;
+        return launch != null && stamp != null && stamp.covers(launch);
+    }
+
+    /**
      * Declares that {@code child} will start after everything the calling thread did so far, as
      * {@link Thread#start()} guarantees.
      *
@@ -2396,6 +2433,7 @@ public final class HappensBefore {
             stamp = stamp.join(forked, id);
         }
         ThreadClock clock = new ThreadClock(id, stamp);
+        clock.launch = forked;
         THREADS.put(me, clock);
         for (Reference<?> gone = ENDED.poll(); gone != null; gone = ENDED.poll()) {
             RUNNING.remove(((ThreadRef) gone).id, gone);
@@ -2440,6 +2478,13 @@ public final class HappensBefore {
 
         /** The stamp accesses get; replaced, never mutated. */
         volatile Stamp current;
+
+        /**
+         * What the thread that launched this thread's current work had done by then: the fork of its
+         * thread, or the submission of the task it runs; {@code null} when unknown (#2262). Read and
+         * written by the owning thread only.
+         */
+        @Nullable Stamp launch;
 
         /**
          * Whether {@link #current} has been handed to a synchronization object or a child since the

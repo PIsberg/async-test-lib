@@ -567,7 +567,8 @@ public class MissedSignalDetector implements RoundScoped {
      * A woven store of {@code 0} or {@code 1} to a volatile field of {@code owner} (#2046). A stop flag
      * set {@code true} and set {@code false} by another thread, before any thread but the setter read
      * it and with nothing ordering the two, is reported when the clearing thread goes on reading it
-     * {@code false}; {@code LostStopFlags.stored} has the rule and what cancels it.
+     * {@code false}, and so is a running flag a loop sets {@code true} over a stop that followed its
+     * launch (#2262); {@code LostStopFlags.stored} has the rule and what cancels it.
      *
      * @param owner the object whose field was written, or the declaring class for a static field
      * @param set   whether the store wrote {@code true}
@@ -1981,7 +1982,7 @@ public class MissedSignalDetector implements RoundScoped {
                 }
             }
         }
-        lostStops.describeInto(report.lostFlags, report.clearedAt);
+        lostStops.describeInto(report.lostFlags, report.overwrittenAt);
         report.fillStructuredViolations();
         return DetectorFailurePolicy.checkedReport(this, report);
     }
@@ -2039,10 +2040,10 @@ public class MissedSignalDetector implements RoundScoped {
         final List<String> reArmingDrains = new ArrayList<>();
         /** Where each abandoned or re-arming drain was first scheduled from. */
         final Map<String, SiteCapture.Site> scheduledAt = new HashMap<>();
-        /** Stop flags another thread cleared before any thread read them set (#2046). */
+        /** Stops another thread overwrote before its loop saw them (#2046, #2262). */
         final List<String> lostFlags = new ArrayList<>();
-        /** Where each lost flag was cleared. */
-        final Map<String, SiteCapture.Site> clearedAt = new HashMap<>();
+        /** Where each lost flag was overwritten. */
+        final Map<String, SiteCapture.Site> overwrittenAt = new HashMap<>();
 
         /**
          * Returns {@code true} when at least one condition suffered a missed signal.
@@ -2075,7 +2076,7 @@ public class MissedSignalDetector implements RoundScoped {
                         entry, site == null ? List.of() : List.of(site), Map.of(), Instant.now()));
             }
             for (String entry : lostFlags) { // a loop that never sees its stop hangs or spins: HIGH
-                SiteCapture.Site site = clearedAt.get(entry);
+                SiteCapture.Site site = overwrittenAt.get(entry);
                 structuredViolations.add(new Violation("MissedSignal", IssueSeverity.HIGH,
                         entry, site == null ? List.of() : List.of(site), Map.of(), Instant.now()));
             }
@@ -2104,21 +2105,22 @@ public class MissedSignalDetector implements RoundScoped {
                 sb.append("  No missed signals detected.\n");
             }
             if (!lostFlags.isEmpty()) {
-                sb.append("  Stop flags cleared before anyone saw them set:\n");
+                sb.append("  Stop flags overwritten before the loop saw the stop:\n");
                 for (String entry : lostFlags) {
                     sb.append("    - ").append(entry).append("\n");
-                    SiteCapture.Site site = clearedAt.get(entry);
+                    SiteCapture.Site site = overwrittenAt.get(entry);
                     if (site != null) {
-                        sb.append("      ").append(SiteCapture.REPORT_LINE).append("cleared ")
+                        sb.append("      ").append(SiteCapture.REPORT_LINE).append("overwritten ")
                                 .append(site.render()).append('\n');
                     }
                 }
                 sb.append("""
-  Why: A stop() that sets a flag before the loop it stops has started is undone when the loop clears the
-     flag as it starts. Nothing read the flag in between, so the stop is lost, and the loop runs on (or a
-     latch the stop should release never is).
+  Why: A stop() that sets a flag before the loop it stops has started is undone when the loop writes the
+     flag as it starts (stopped = false, or running = true). Nothing read the flag in between, so the stop
+     is lost, and the loop runs on (or a latch the stop should release never is).
   Fix:
-    - Do not reset the stop flag on the loop's start path; set it false once, at construction
+    - Do not write the flag on the loop's start path: set a stop flag false once, at construction, and a
+      running flag true in start(), before the loop's thread is started
     - Or make start and stop one state machine: compareAndSet(NEW, RUNNING) to start, and have stop() move
       any state to STOPPED, so a start that finds STOPPED does not run
 """);

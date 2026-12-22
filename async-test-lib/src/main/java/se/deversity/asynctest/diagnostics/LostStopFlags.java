@@ -3,13 +3,15 @@ package se.deversity.asynctest.diagnostics;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.regex.Pattern;
 
 import org.jspecify.annotations.Nullable;
 
 /**
  * The stop flags {@link MissedSignalDetector} follows: a {@code volatile boolean} one thread set and
- * another overwrote before anyone saw it (#2046, #2261). It shares no state with that detector's
+ * another overwrote before anyone saw it (#2046, #2261, #2262). It shares no state with that detector's
  * condition and drain rules, which is why it is a class of its own (#2263).
  */
 final class LostStopFlags {
@@ -26,10 +28,20 @@ final class LostStopFlags {
     /** Set once any thread of any run set a followed flag, so a read before that costs one volatile read. */
     private static volatile boolean anyFlagSet;
 
-    /** Whether each {@code declaringClass.field} of a class is a {@code boolean}, read once by reflection. */
-    private static final ClassValue<Map<String, Boolean>> BOOLEAN_FIELDS = new ClassValue<>() {
+    /** What a field can be to this rule. */
+    private enum Kind {
+        /** Not a {@code boolean}, or one no lookup finds. */
+        OTHER,
+        /** A {@code boolean}. */
+        FLAG,
+        /** A {@code boolean} whose {@code true} says that a loop is running ({@link #namesARun}). */
+        RUNNING
+    }
+
+    /** What each {@code declaringClass.field} of a class is, read once by reflection. */
+    private static final ClassValue<Map<String, Kind>> KINDS = new ClassValue<>() {
         @Override
-        protected Map<String, Boolean> computeValue(Class<?> type) {
+        protected Map<String, Kind> computeValue(Class<?> type) {
             return new ConcurrentHashMap<>();
         }
     };
@@ -47,54 +59,80 @@ final class LostStopFlags {
         HappensBefore.@Nullable Stamp setAt;
         /** Whether a thread other than the setter read it {@code true} since the outstanding set began. */
         volatile boolean seen;
-        /** The thread whose clear of an unseen set is a candidate lost stop, 0 when none is. */
-        volatile long clearerId;
-        /** How often that thread read the flag back {@code false} since the clear. */
-        int clearerReads;
-        String clearerName = "";
+        /** The thread whose latest stop found no set to clear, 0 when none did or a set followed (#2262). */
+        long earlyStopperId;
+        String earlyStopperName = "";
+        HappensBefore.@Nullable Stamp earlyStopAt;
+        /** The thread whose store over a stop nobody saw is a candidate lost stop, 0 when none is. */
+        volatile long loopId;
+        /** What that thread stored: {@code false} over a stop flag, {@code true} over a running flag's stop. */
+        boolean loopWrote;
+        /** How often that thread read back what it stored. */
+        int loopReads;
+        String loopName = "";
+        String stopperName = "";
         /** That thread, for its stack when the round ends (#2261); dropped with the round's flags. */
-        @Nullable Thread clearer;
-        /** The method that made that thread's first read back of {@code false}, the frame above the hooks (#2261). */
+        @Nullable Thread loop;
+        /** The method that made that thread's first read back, the frame above the hooks (#2261). */
         SiteCapture.@Nullable Site readAt;
-        SiteCapture.@Nullable Site clearedAt;
+        /** Where that thread made its store. */
+        SiteCapture.@Nullable Site overwrittenAt;
 
-        /** {@return the finding this flag's candidate clear makes, or {@code null}}; holding its monitor. */
+        /** Makes {@code thread}'s store of {@code wrote} the candidate; holding its monitor. */
+        void overwrote(boolean wrote, String stopper, Thread thread) {
+            loopId = thread.threadId();
+            loopWrote = wrote;
+            loopReads = 0;
+            loopName = thread.getName();
+            stopperName = stopper;
+            loop = thread;
+            readAt = null;
+            overwrittenAt = null;
+        }
+
+        /** {@return what was overwritten by whom, the start of both findings}; holding its monitor. */
+        private String overwritten(String field) {
+            return String.format(Locale.ROOT, loopWrote
+                            ? "%s set false by thread '%s' was set true by thread '%s' as its loop started, the"
+                                    + " loop launched before that stop and nothing ordering the two, and "
+                            : "%s set true by thread '%s' was set false by thread '%s' before any other thread"
+                                    + " read it, with nothing ordering the two, and ",
+                    shortField(field), stopperName, loopName);
+        }
+
+        /** {@return the finding this flag's candidate makes, or {@code null}}; holding its monitor. */
         @Nullable String lostStop(String field) {
-            if (clearerId == 0 || clearerReads < POLLED) {
+            if (loopId == 0 || loopReads < POLLED) {
                 return null;
             }
-            return String.format(Locale.ROOT,
-                    "%s set true by thread '%s' was set false by thread '%s' before any other thread read it,"
-                            + " with nothing ordering the two, and '%s' then kept reading it false: the stop was lost",
-                    shortField(field), setterName, clearerName, clearerName);
+            return overwritten(field) + String.format(Locale.ROOT,
+                    "'%s' then kept reading it %s: the stop was lost", loopName, loopWrote);
         }
 
         /**
-         * {@return the clearing thread when the candidate rests on a single read of a stop-named field,
-         * so its stack decides it (#2261), or {@code null}}; holding its monitor
+         * {@return the overwriting thread when the candidate rests on a single read of a field named
+         * like a stop or a running loop, so its stack decides it (#2261), or {@code null}}; holding its
+         * monitor
          */
         @Nullable Thread readOnce(String field) {
-            return clearerId != 0 && clearerReads < POLLED && readAt != null
-                    && namesAStop(field) ? clearer : null;
+            return loopId != 0 && loopReads < POLLED && readAt != null
+                    && (loopWrote || namesAStop(field)) ? loop : null;
         }
 
         /** {@return the finding for a single read whose method is still running}; holding its monitor. */
         String blockedStop(String field, SiteCapture.Site read) {
-            return String.format(Locale.ROOT,
-                    "%s set true by thread '%s' was set false by thread '%s' before any other thread read it,"
-                            + " with nothing ordering the two, and '%s' read it false in %s.%s and was still"
-                            + " inside it when its round ended: the stop was lost",
-                    shortField(field), setterName, clearerName, clearerName, simpleName(read.className()),
-                    read.methodName());
+            return overwritten(field) + String.format(Locale.ROOT,
+                    "'%s' read it %s in %s.%s and was still inside it when its round ended: the stop was lost",
+                    loopName, loopWrote, simpleName(read.className()), read.methodName());
         }
     }
 
-    /** Flags set this round, by owner and then by field. */
+    /** Flags set this round, and running flags stopped, by owner and then by field. */
     private final Map<IdentityKey, Map<String, Flag>> flags = new ConcurrentHashMap<>();
     /** One finding per field, keyed by {@code declaringClass.name}, in the order found. */
     private final Map<String, String> lostFlags = new ConcurrentHashMap<>();
-    /** Where each lost flag was cleared, keyed as {@link #lostFlags}. */
-    private final Map<String, SiteCapture.Site> clearedAt = new ConcurrentHashMap<>();
+    /** Where each lost flag was overwritten, keyed as {@link #lostFlags}. */
+    private final Map<String, SiteCapture.Site> overwrittenAt = new ConcurrentHashMap<>();
 
     /** Opens the gate the clear and read hooks check first; static, like {@code MissedSignalDetector.followDrains()}. */
     private static void followFlags() {
@@ -128,71 +166,128 @@ final class LostStopFlags {
      * {@code stop()} checking {@code isRunning()} after clearing a flag the loop never read; and a
      * clear in a later round.
      *
+     * <p>The opposite polarity (#2262) is a loop that sets {@code running = true} as it starts over a
+     * {@code stop()}'s {@code false}. A field's default, a constructor and a restart leave the same
+     * {@code false} behind, so this is judged only where the program itself says a stop was meant for
+     * that loop: the field is named like a running loop ({@link #namesARun}); the {@code false} was
+     * stored while no set was outstanding, by a method named like a stop; the storing thread knew the
+     * loop had been launched ({@link HappensBefore#launchKnownTo}); and nothing orders that store before
+     * the loop's {@code true}. The loop's thread confirms it as above, with reads of {@code true}; a
+     * later store of {@code false}, a read of {@code false} by the loop, or a set by another thread
+     * cancels it. A stop under a lock the start also takes, by a thread the launch does not
+     * happen-before, is not judged, since a lock is no edge.
+     *
      * @param owner the object whose field was written, or the declaring class for a static field
      * @param set   whether the store wrote {@code true}
      * @param field the field, {@code declaringClass.name}
      */
     void stored(@Nullable Object owner, boolean set, String field) {
-        if (owner == null || field == null || (!set && (!anyFlagSet || flags.isEmpty()))
-                || !isBooleanField(owner, field)) {
+        if (owner == null || field == null || (!set && !anyFlagSet)) {
             return;
         }
-        Flag flag = flag(owner, field, set);
+        Kind kind = kindOf(owner, field);
+        if (kind == Kind.OTHER || (!set && kind == Kind.FLAG && flags.isEmpty())) {
+            return;
+        }
+        Flag flag = flag(owner, field, set || kind == Kind.RUNNING);
         if (flag == null) {
             return;
         }
         Thread thread = Thread.currentThread();
         boolean candidate;
+        boolean early = false;
         synchronized (flag) {
-            candidate = set ? setOutstanding(flag, thread) : clearUnlessSeen(flag, thread);
+            if (set) {
+                candidate = setOutstanding(flag, thread);
+            } else {
+                early = kind == Kind.RUNNING && flag.setterId == 0;
+                candidate = clearUnlessSeen(flag, thread);
+            }
+        }
+        if (early) {
+            stoppedEarly(flag, thread);
         }
         if (set && !anyFlagSet) {
             followFlags();
         }
-        if (candidate) { // where the clear was made, captured outside the monitor
+        if (candidate) { // where the store was made, captured outside the monitor
             SiteCapture.Site site = SiteCapture.capture().orElse(null);
             synchronized (flag) {
-                if (flag.clearerId == thread.threadId()) {
-                    flag.clearedAt = site;
+                if (flag.loopId == thread.threadId()) {
+                    flag.overwrittenAt = site;
                 }
             }
         }
     }
 
-    /** Records a set of {@code flag} by {@code thread}; holding its monitor. {@return false} */
+    /**
+     * Records a set of {@code flag} by {@code thread}; holding its monitor.
+     *
+     * @return whether it is a loop's start over a stop meant for it, a candidate lost stop (#2262)
+     */
     private static boolean setOutstanding(Flag flag, Thread thread) {
-        flag.clearerId = 0; // any candidate clear is cancelled: this stop may yet reach the loop
-        if (flag.setterId == 0) { // a fresh signal; a set while one is outstanding keeps it, seen or not
-            flag.setterId = thread.threadId();
-            flag.setterName = thread.getName();
-            flag.setAt = HappensBefore.current();
-            flag.seen = false;
+        long me = thread.threadId();
+        if (!flag.loopWrote || flag.loopId != me) {
+            flag.loopId = 0; // any candidate is cancelled: this stop may yet reach the loop, or it is started anew
         }
-        return false;
+        if (flag.setterId != 0) {
+            return false; // a set while one is outstanding keeps it, seen or not
+        }
+        HappensBefore.Stamp now = HappensBefore.current();
+        flag.setterId = me;
+        flag.setterName = thread.getName();
+        flag.setAt = now;
+        flag.seen = false;
+        long stopper = flag.earlyStopperId;
+        flag.earlyStopperId = 0;
+        if (stopper == 0 || !HappensBefore.launchKnownTo(flag.earlyStopAt)
+                || HappensBefore.ordered(stopper, flag.earlyStopAt, me, now)) {
+            return false; // no stop, one that was not meant for this launch, or one it was started after
+        }
+        flag.overwrote(true, flag.earlyStopperName, thread);
+        return true;
+    }
+
+    /**
+     * Notes that {@code thread} stopped a loop whose running flag was not set, when the method that
+     * stored {@code false} is named like a stop: a constructor's or a finished loop's own store is no
+     * request (#2262). Called without the monitor, since it walks the stack.
+     */
+    private static void stoppedEarly(Flag flag, Thread thread) {
+        SiteCapture.Site by = hookCaller();
+        if (by == null || !namesAStop(by.methodName())) {
+            return;
+        }
+        HappensBefore.Stamp now = HappensBefore.current();
+        synchronized (flag) {
+            if (flag.setterId == 0) { // nobody set it meanwhile
+                flag.earlyStopperId = thread.threadId();
+                flag.earlyStopperName = thread.getName();
+                flag.earlyStopAt = now;
+            }
+        }
     }
 
     /** {@return whether {@code thread}'s clear of {@code flag} is a candidate lost stop}; holding its monitor. */
     private static boolean clearUnlessSeen(Flag flag, Thread thread) {
         long setter = flag.setterId;
         flag.setterId = 0;
+        if (flag.loopWrote) {
+            flag.loopId = 0; // the running flag's stop came again, or its loop ended
+        }
         if (setter == 0 || flag.seen
                 || HappensBefore.ordered(setter, flag.setAt, thread.threadId(), HappensBefore.current())) {
             return false; // nothing outstanding, seen, the setter's own clear, or a restart that knows of it
         }
-        flag.clearerId = thread.threadId();
-        flag.clearerReads = 0;
-        flag.clearerName = thread.getName();
-        flag.clearer = thread;
-        flag.readAt = null;
-        flag.clearedAt = null;
+        flag.overwrote(false, flag.setterName, thread);
         return true;
     }
 
     /**
      * A woven read of a volatile {@code boolean} field (#2046). A thread other than the setter
-     * reading {@code true} saw the flag, so a later clear loses nothing. The thread whose clear is a
-     * candidate counts its reads of {@code false}; its read of {@code true} cancels the candidate,
-     * since a stop reached it after all.
+     * reading {@code true} saw the flag, so a later clear loses nothing. The thread whose store is a
+     * candidate counts its reads of what it stored; its read of the other value cancels the
+     * candidate, since a stop reached it after all.
      *
      * @param owner the object whose field was read, or the declaring class for a static field
      * @param set   whether the read returned {@code true}
@@ -210,7 +305,7 @@ final class LostStopFlags {
         long me = Thread.currentThread().threadId();
         // Without the monitor first: most reads concern no outstanding set and no candidate.
         boolean seeing = set && !flag.seen && flag.setterId != 0 && flag.setterId != me;
-        if (!seeing && flag.clearerId != me) {
+        if (!seeing && flag.loopId != me) {
             return;
         }
         boolean firstRead = false;
@@ -218,19 +313,19 @@ final class LostStopFlags {
             if (set && flag.setterId != 0 && flag.setterId != me) {
                 flag.seen = true;
             }
-            if (flag.clearerId == me) {
-                if (set) {
-                    flag.clearerId = 0;
+            if (flag.loopId == me) {
+                if (set != flag.loopWrote) {
+                    flag.loopId = 0;
                 } else {
-                    flag.clearerReads++;
-                    firstRead = flag.clearerReads == 1;
+                    flag.loopReads++;
+                    firstRead = flag.loopReads == 1 && (set || namesAStop(field));
                 }
             }
         }
-        if (firstRead && namesAStop(field)) { // where the loop tests its flag, for #2261; outside the monitor
+        if (firstRead) { // where the loop tests its flag, for #2261; outside the monitor
             SiteCapture.Site read = hookCaller();
             synchronized (flag) {
-                if (flag.clearerId == me && flag.readAt == null) {
+                if (flag.loopId == me && flag.readAt == null) {
                     flag.readAt = read;
                 }
             }
@@ -243,7 +338,7 @@ final class LostStopFlags {
     };
 
     /**
-     * {@return whether the simple name of {@code field} says that {@code true} stops something}
+     * {@return whether the simple name of {@code field}, or a method's name, says that it stops something}
      * A single read before blocking is also what a correct wake-up loop does after clearing its
      * {@code wakeup} or {@code dirty} flag and draining the work that set it, so only a field named
      * like a stop is confirmed on one read; two reads confirm any {@code boolean} (#2261).
@@ -256,6 +351,33 @@ final class LostStopFlags {
             }
         }
         return false;
+    }
+
+    /** The words of a field name that say {@code true} means a loop is running (#2262). */
+    private static final Set<String> RUN_WORDS = Set.of(
+            "run", "running", "runs", "alive", "active", "listen", "listening", "started", "polling", "looping");
+
+    /** Where a field name has a word boundary: before a capital, and at an underscore. */
+    private static final Pattern WORDS = Pattern.compile("(?<=[a-z0-9])(?=[A-Z])|_");
+
+    /**
+     * {@return whether a whole word of {@code field}'s simple name says that {@code true} means a loop
+     * is running} {@code keepRunning} does, {@code pruned}, {@code notRunning} and {@code stopRunning}
+     * do not.
+     */
+    static boolean namesARun(String field) {
+        if (namesAStop(field)) {
+            return false;
+        }
+        boolean run = false;
+        for (String word : WORDS.split(field.substring(field.lastIndexOf('.') + 1))) {
+            String lower = word.toLowerCase(Locale.ROOT);
+            if ("not".equals(lower)) {
+                return false;
+            }
+            run |= RUN_WORDS.contains(lower);
+        }
+        return run;
     }
 
     /** Walks the calling thread's stack for {@link #hookCaller()}. */
@@ -302,13 +424,13 @@ final class LostStopFlags {
     /**
      * Adds the finding of each lost flag to {@code findings}, the open round's included.
      *
-     * @param sites receives, for each finding, where its flag was cleared
+     * @param sites receives, for each finding, where its flag was overwritten
      */
     void describeInto(List<String> findings, Map<String, SiteCapture.Site> sites) {
         settle();
         for (Map.Entry<String, String> lost : lostFlags.entrySet()) {
             findings.add(lost.getValue());
-            SiteCapture.Site site = clearedAt.get(lost.getKey());
+            SiteCapture.Site site = overwrittenAt.get(lost.getKey());
             if (site != null) {
                 sites.put(lost.getValue(), site);
             }
@@ -326,7 +448,7 @@ final class LostStopFlags {
                 SiteCapture.Site read;
                 synchronized (flag) {
                     finding = flag.lostStop(entry.getKey());
-                    site = flag.clearedAt;
+                    site = flag.overwrittenAt;
                     readOnce = finding == null ? flag.readOnce(entry.getKey()) : null;
                     read = flag.readAt;
                 }
@@ -339,7 +461,7 @@ final class LostStopFlags {
                     }
                 }
                 if (finding != null && lostFlags.putIfAbsent(entry.getKey(), finding) == null && site != null) {
-                    clearedAt.put(entry.getKey(), site);
+                    overwrittenAt.put(entry.getKey(), site);
                 }
             }
         }
@@ -376,17 +498,17 @@ final class LostStopFlags {
         return className.substring(className.lastIndexOf('.') + 1);
     }
 
-    /** {@return the state of {@code owner}'s {@code field}, created only for a set, never past the cap} */
-    private @Nullable Flag flag(Object owner, String field, boolean set) {
+    /** {@return the state of {@code owner}'s {@code field}, created only when asked, never past the cap} */
+    private @Nullable Flag flag(Object owner, String field, boolean create) {
         Map<String, Flag> fields = flags.get(IdentityKey.lookup(owner));
         if (fields == null) {
-            if (!set || flags.size() >= MAX_FLAG_OWNERS) {
+            if (!create || flags.size() >= MAX_FLAG_OWNERS) {
                 return null;
             }
             fields = flags.computeIfAbsent(new IdentityKey(owner), k -> new ConcurrentHashMap<>(2));
         }
         Flag flag = fields.get(field);
-        return flag != null || !set ? flag : fields.computeIfAbsent(field, f -> new Flag());
+        return flag != null || !create ? flag : fields.computeIfAbsent(field, f -> new Flag());
     }
 
     /** {@return {@code declaringClass.name} with the class's simple name} */
@@ -399,15 +521,16 @@ final class LostStopFlags {
     }
 
     /**
-     * {@return whether {@code field} of {@code owner}'s class, or of the class itself for a static
-     * field, is declared {@code boolean}} The JVM stores a {@code boolean} as an {@code int}, so the
-     * woven hook cannot tell; the answer is cached per class and field.
+     * {@return what {@code field} of {@code owner}'s class, or of the class itself for a static field,
+     * is to this rule} The JVM stores a {@code boolean} as an {@code int}, so the woven hook cannot
+     * tell; the answer is cached per class and field.
      */
-    private static boolean isBooleanField(Object owner, String field) {
+    private static Kind kindOf(Object owner, String field) {
         Class<?> type = owner instanceof Class<?> c ? c : owner.getClass();
-        Map<String, Boolean> known = BOOLEAN_FIELDS.get(type);
-        Boolean answer = known.get(field); // the hit path allocates nothing
-        return answer != null ? answer : known.computeIfAbsent(field, name -> declaredBoolean(type, name));
+        Map<String, Kind> known = KINDS.get(type);
+        Kind answer = known.get(field); // the hit path allocates nothing
+        return answer != null ? answer : known.computeIfAbsent(field, name -> !declaredBoolean(type, name)
+                ? Kind.OTHER : namesARun(name) ? Kind.RUNNING : Kind.FLAG);
     }
 
     private static boolean declaredBoolean(Class<?> type, String field) {

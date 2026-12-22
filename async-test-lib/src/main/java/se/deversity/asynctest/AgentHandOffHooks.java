@@ -307,7 +307,7 @@ final class AgentHandOffHooks {
         public void run() {
             Object scheduled = starting();
             Object paused = Perturbation.taskStarting(perturbed);
-            HappensBefore.receive(submitted);
+            HappensBefore.taskStarting(submitted);
             AsyncTestContext lentBefore = AsyncTestContext.lend(submittedIn);
             TelemetryRegistry.taskStarted(token);
             AgentConcurrencyUtilHooks.mdcAtTaskStart();
@@ -340,7 +340,7 @@ final class AgentHandOffHooks {
                 }
                 leavePool(entered, outer);
                 HappensBefore.release(pool);
-                finished = HappensBefore.handOff();
+                finished = HappensBefore.taskEnding();
                 TelemetryRegistry.taskEnded();
                 AgentConcurrencyUtilHooks.leaveTask(taskBefore);
                 AgentConcurrencyUtilHooks.mdcAtTaskEnd();
@@ -354,7 +354,7 @@ final class AgentHandOffHooks {
         public @Nullable Object call() throws Exception {
             Object scheduled = starting();
             Object paused = Perturbation.taskStarting(perturbed);
-            HappensBefore.receive(submitted);
+            HappensBefore.taskStarting(submitted);
             AsyncTestContext lentBefore = AsyncTestContext.lend(submittedIn);
             TelemetryRegistry.taskStarted(token);
             AgentConcurrencyUtilHooks.mdcAtTaskStart();
@@ -377,7 +377,7 @@ final class AgentHandOffHooks {
                 AgentConcurrencyUtilHooks.RUNNING_HANDED.set(outerRunning);
                 leavePool(entered, outer);
                 HappensBefore.release(pool);
-                finished = HappensBefore.handOff();
+                finished = HappensBefore.taskEnding();
                 TelemetryRegistry.taskEnded();
                 AgentConcurrencyUtilHooks.leaveTask(taskBefore);
                 AgentConcurrencyUtilHooks.mdcAtTaskEnd();
@@ -391,7 +391,7 @@ final class AgentHandOffHooks {
         public @Nullable Object get() {
             Object scheduled = starting();
             Object paused = Perturbation.taskStarting(perturbed);
-            HappensBefore.receive(submitted);
+            HappensBefore.taskStarting(submitted);
             AsyncTestContext lentBefore = AsyncTestContext.lend(submittedIn);
             TelemetryRegistry.taskStarted(token);
             AgentConcurrencyUtilHooks.mdcAtTaskStart();
@@ -414,7 +414,7 @@ final class AgentHandOffHooks {
                 AgentConcurrencyUtilHooks.RUNNING_HANDED.set(outerRunning);
                 leavePool(entered, outer);
                 HappensBefore.release(pool);
-                finished = HappensBefore.handOff();
+                finished = HappensBefore.taskEnding();
                 TelemetryRegistry.taskEnded();
                 AgentConcurrencyUtilHooks.leaveTask(taskBefore);
                 AgentConcurrencyUtilHooks.mdcAtTaskEnd();

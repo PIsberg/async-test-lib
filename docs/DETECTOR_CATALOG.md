@@ -448,13 +448,24 @@ wake-up loop does after clearing its `wakeup` flag and draining the work that se
 made in a method that has returned by the end of the round, such as a `stop()` checking
 `isRunning()` after clearing a flag the loop had not read yet; a clear never read back; an `int`
 field moved between 0 and 1; and a clear in a later round. Missed: a loop that tests a stop flag
-not named like one once and blocks; the opposite polarity, a loop that sets `running = true` as it
-starts over a `stop()`'s `false` (#2262); and a flag read through a method the agent does not
+not named like one once and blocks; and a flag read through a method the agent does not
 weave. A thread outside the run that reads the flag `true` is not seen either, so its read does
 not excuse a later clear. The single-read match is by class and method name, so another activation
 of that method on the stack, or an overload, counts as still inside. The `LostStopServer` fixture in
 the agent module holds the polling clearing loop, Thrift's clear-then-block shape, its twin that
 leaves the flag alone, and the clearing loop started only after the stop.
+
+The opposite polarity (#2262), `run() { running = true; while (running) ... }` over a `stop()` that
+came between the launch and that store, is reported the same way, but a `false` left by a default, a
+constructor or a restart looks the same, so more is asked of it: a field with a whole word such as
+`running`, `run`, `alive`, `active` or `started` in its name; a `false` stored while the flag was not
+set, by a method named like a stop; and a storing thread that knew of the loop's launch (it started
+the thread or submitted the task, or synchronized with whoever did), with nothing ordering its store
+before the loop's `true`. A later `false`, a read of `false` by the loop, or a set by another thread
+cancels it. So a restart is silent, and so is a stop on a thread the launch is not known to precede,
+as when start and stop only share a lock. A loop handed to an already running thread under a lock
+alone, after a stop of its idle server by a thread that knew that thread's start, reads as lost.
+The `RunningFlagServer` fixture holds the shape and its two twins.
 
 `ABAProblemDetector` joined with #817. Recorded by hand, a toggle that ran wholly before a read
 but was recorded after it has the records of a real A-B-A, and nothing in the records can tell

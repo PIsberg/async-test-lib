@@ -750,7 +750,11 @@ runner thread, and matched against the frame above the library's hooks that made
 A later set by any thread, or a read of `true` by the clearing thread, cancels it. Confirmed
 candidates are reported when the round ends or at analysis (`LostStopWeavingTest`,
 `LostStopBlockedWeavingTest`; the twins in `LostStopKeptWeavingTest` leave the flag alone, or start
-the clearing loop only after the stop). Until any thread of the JVM has set a followed flag, a store of
+the clearing loop only after the stop). A field named like a running loop is followed the other way
+round too (#2262): a `false` stored by a stop-named method while the flag is not set, by a thread that
+knew of the loop's launch (its woven `Thread.start` or submission), and then the loop's own `true`
+with nothing ordering the two, which the loop confirms by reading `true`
+(`LostStopRunningFlagWeavingTest`). Such a store walks the stack once to find the method. Until any thread of the JVM has set a followed flag, a store of
 `0` and every read return after one volatile read; after that, each pays the lookup of the
 calling thread's run. Both threads must belong to the run: a thread started from code the agent
 does not weave is not followed (with `collections=true` the woven `Thread.start` attributes it),

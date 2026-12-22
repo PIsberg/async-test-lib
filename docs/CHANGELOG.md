@@ -23,6 +23,13 @@ Releases 1.13.2 and older are in [CHANGELOG-ARCHIVE.md](CHANGELOG-ARCHIVE.md).
   `wakeup` flag cleared and tested once before blocking, and a `stop()` whose single check has
   returned stay silent.
 
+- **`MISSED_SIGNAL` reports a stop a loop overwrote with its own `running = true`** (#2262). A
+  `stop()` between the launch of `run() { running = true; while (running) ... }` and that first store
+  is undone just as a cleared stop flag is. With `fields=true` and `collections=true` it is reported
+  when the flag is named like a running loop, the `false` came from a method named like a stop on a
+  thread that knew of the launch, and nothing orders it before the loop's `true`. A flag set before
+  the launch, a restart, and a constructor's `running = false` stay silent.
+
 - **Findings decided at the end of a run name the call behind them** (#1828). `LOCK_LEAKS`,
   `FUTURE_IGNORED`, `COMPLETABLE_FUTURE_EXCEPTIONS` and `THREAD_LOCAL_LEAKS` said that a lock was
   still held, a dropped future had failed or a value was left behind, and not where. The agent now

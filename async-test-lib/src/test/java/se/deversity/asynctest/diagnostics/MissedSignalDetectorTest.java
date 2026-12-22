@@ -252,12 +252,14 @@ public class MissedSignalDetectorTest {
     static final class Server {
         volatile boolean stopped;
         volatile boolean wakeup;
+        volatile boolean running;
         volatile int level;
     }
 
     private static final String STOPPED = Server.class.getName() + ".stopped";
     private static final String LEVEL = Server.class.getName() + ".level";
     private static final String WAKEUP = Server.class.getName() + ".wakeup";
+    private static final String RUNNING = Server.class.getName() + ".running";
 
     /** Runs {@code body} on a fresh thread named {@code name} and waits for it, failures propagated. */
     private static void on(String name, Runnable body) throws InterruptedException {
@@ -291,6 +293,8 @@ public class MissedSignalDetectorTest {
         assertTrue(report.hasIssues(), report.toString());
         String text = report.toString();
         assertTrue(text.contains("Server.stopped") && text.contains("'stopper'") && text.contains("'serve'"), text);
+        assertTrue(text.contains("overwritten " + MissedSignalDetectorTest.class.getSimpleName() + "."),
+                "the user's line, not the library's (#2263): " + text);
         assertEquals(1, report.structuredViolations.size(), report.structuredViolations::toString);
     }
 
@@ -698,6 +702,221 @@ public class MissedSignalDetectorTest {
     private static void clearAndReadOnce(MissedSignalDetector detector, Server server) {
         detector.agentFlagStored(server, false, STOPPED);
         detector.agentFlagLoaded(server, false, STOPPED);
+    }
+
+    // ---- #2262: a loop that sets running = true over a stop's false ------------------------------
+
+    /**
+     * Launches a loop thread the model orders after the calling thread, has {@code beforeTheLoop} run on
+     * the calling thread once it is launched, then runs {@code loop} on it and waits for it.
+     */
+    private static void launchThen(Runnable beforeTheLoop, Runnable loop) throws InterruptedException {
+        java.util.concurrent.CountDownLatch go = new java.util.concurrent.CountDownLatch(1);
+        Thread thread = new Thread(() -> {
+            awaitQuietly(go); // nothing the model knows of: the program orders nothing here
+            loop.run();
+        }, "loop");
+        HappensBefore.fork(thread);
+        thread.start();
+        beforeTheLoop.run();
+        go.countDown();
+        thread.join();
+    }
+
+    /** A detector whose flag gate an unrelated set opened, as any earlier loop start of the JVM does. */
+    private static MissedSignalDetector following() {
+        MissedSignalDetector detector = new MissedSignalDetector();
+        detector.agentFlagStored(new Server(), true, STOPPED);
+        return detector;
+    }
+
+    /** {@code void stop() { running = false; }}; the method name is what marks the store as a request. */
+    private static void stop(MissedSignalDetector detector, Server server, String field) {
+        detector.agentFlagStored(server, false, field);
+    }
+
+    /** {@code run() { running = true; while (running) ... }}, two passes. */
+    private static void runLoop(MissedSignalDetector detector, Server server, String field) {
+        detector.agentFlagStored(server, true, field);
+        detector.agentFlagLoaded(server, true, field);
+        detector.agentFlagLoaded(server, true, field);
+    }
+
+    @Test
+    void aStopTheLoopSetsItsRunningFlagOverIsReported() throws InterruptedException {
+        MissedSignalDetector detector = following();
+        Server server = new Server();
+        launchThen(() -> stop(detector, server, RUNNING), () -> runLoop(detector, server, RUNNING));
+
+        MissedSignalDetector.MissedSignalReport report = detector.analyze();
+        String text = report.toString();
+        assertTrue(text.contains("Server.running set false by thread '" + Thread.currentThread().getName() + "'")
+                && text.contains("set true by thread 'loop'") && text.contains("kept reading it true"), text);
+        assertEquals(1, report.structuredViolations.size(), report.structuredViolations::toString);
+        assertEquals("runLoop", report.structuredViolations.get(0).sites().get(0).methodName());
+    }
+
+    @Test
+    void aLoopBlockedAfterOneTestOfItsRunningFlagIsReported() throws InterruptedException {
+        MissedSignalDetector detector = following();
+        Server server = new Server();
+        java.util.concurrent.CountDownLatch tested = new java.util.concurrent.CountDownLatch(1);
+        java.util.concurrent.CountDownLatch release = new java.util.concurrent.CountDownLatch(1);
+        java.util.concurrent.CountDownLatch go = new java.util.concurrent.CountDownLatch(1);
+        Thread loop = new Thread(() -> {
+            awaitQuietly(go);
+            acceptOnce(detector, server, tested, release);
+        }, "loop");
+        HappensBefore.fork(loop);
+        loop.start();
+        try {
+            stop(detector, server, RUNNING);
+            go.countDown();
+            tested.await();
+            String text = detector.analyze().toString();
+            assertTrue(text.contains("Server.running") && text.contains("read it true in")
+                    && text.contains("acceptOnce and was still inside it"), text);
+        } finally {
+            release.countDown();
+            loop.join();
+        }
+    }
+
+    private static void acceptOnce(MissedSignalDetector detector, Server server,
+                                   java.util.concurrent.CountDownLatch tested,
+                                   java.util.concurrent.CountDownLatch release) {
+        detector.agentFlagStored(server, true, RUNNING);
+        detector.agentFlagLoaded(server, true, RUNNING); // while (running)
+        tested.countDown();
+        awaitQuietly(release); // accept()
+    }
+
+    @Test
+    void aStopBeforeTheLoopIsLaunchedIsARestart() throws InterruptedException {
+        MissedSignalDetector detector = following();
+        Server server = new Server();
+        stop(detector, server, RUNNING); // close() of the last life, then start()
+        launchThen(() -> { }, () -> runLoop(detector, server, RUNNING));
+
+        assertFalse(detector.analyze().hasIssues(), "the launch orders the loop after the stop");
+    }
+
+    @Test
+    void aStopByAThreadThatNeverSawTheLaunchIsNotJudged() throws InterruptedException {
+        MissedSignalDetector detector = following();
+        Server server = new Server();
+        // synchronized stop() on one thread, then synchronized start() on another: the lock orders
+        // them, and the model has no lock edges, so only a stop known to follow the launch counts.
+        on("other", () -> stop(detector, server, RUNNING));
+        launchThen(() -> { }, () -> runLoop(detector, server, RUNNING));
+
+        assertFalse(detector.analyze().hasIssues(), detector.analyze()::toString);
+    }
+
+    private static void initialise(MissedSignalDetector detector, Server server) {
+        detector.agentFlagStored(server, false, RUNNING);
+    }
+
+    @Test
+    void anInitialisationToFalseIsNoStop() throws InterruptedException {
+        MissedSignalDetector detector = following();
+        Server server = new Server();
+        // a server built after its loop thread was launched and handed over under a lock
+        launchThen(() -> initialise(detector, server), () -> runLoop(detector, server, RUNNING));
+
+        assertFalse(detector.analyze().hasIssues(), "the storing method is not named like a stop");
+    }
+
+    @Test
+    void aStopThatComesAgainReachesTheRunningLoop() throws InterruptedException {
+        MissedSignalDetector detector = following();
+        Server server = new Server();
+        launchThen(() -> stop(detector, server, RUNNING), () -> runLoop(detector, server, RUNNING));
+        stop(detector, server, RUNNING);
+
+        assertFalse(detector.analyze().hasIssues(), "the second stop is not overwritten");
+    }
+
+    @Test
+    void aLoopThatReadsItsStopAfterAllLostNothing() throws InterruptedException {
+        MissedSignalDetector detector = following();
+        Server server = new Server();
+        launchThen(() -> stop(detector, server, RUNNING), () -> {
+            runLoop(detector, server, RUNNING);
+            detector.agentFlagLoaded(server, false, RUNNING); // the stop's store landed after its hook
+            detector.agentFlagLoaded(server, true, RUNNING);
+            detector.agentFlagLoaded(server, true, RUNNING);
+        });
+
+        assertFalse(detector.analyze().hasIssues(), "the loop saw the stop");
+    }
+
+    @Test
+    void aStopTheStarterOverwritesBeforeItLaunchesTheNextLoopIsARestart() throws InterruptedException {
+        MissedSignalDetector detector = following();
+        Server server = new Server();
+        launchThen(() -> {
+            stop(detector, server, RUNNING);
+            detector.agentFlagStored(server, true, RUNNING); // start() { running = true; ... }
+        }, () -> {
+            detector.agentFlagLoaded(server, true, RUNNING);
+            detector.agentFlagLoaded(server, true, RUNNING);
+        });
+
+        assertFalse(detector.analyze().hasIssues(), "one thread stopped and started it, in that order");
+    }
+
+    @Test
+    void aFlagNotNamedLikeARunningLoopIsNotJudged() throws InterruptedException {
+        MissedSignalDetector detector = following();
+        Server server = new Server();
+        launchThen(() -> stop(detector, server, WAKEUP), () -> runLoop(detector, server, WAKEUP));
+
+        assertFalse(detector.analyze().hasIssues(), "wakeup = true is a signal, not a loop that starts");
+    }
+
+    @Test
+    void aTaskThatHasEndedLaunchesNothing() throws Exception {
+        MissedSignalDetector detector = following();
+        Server server = new Server();
+        try (Role worker = new Role("worker"); Role other = new Role("other")) {
+            HappensBefore.Stamp submitted = HappensBefore.handOff();
+            worker.run(() -> {
+                HappensBefore.taskStarting(submitted);
+                HappensBefore.taskEnding();
+            });
+            stop(detector, server, RUNNING); // knows that task's launch, not the next one's
+            worker.run(() -> runLoop(detector, server, RUNNING)); // a task handed over by unwoven code
+        }
+
+        assertFalse(detector.analyze().hasIssues(), "the loop's own launch is unknown");
+    }
+
+    @Test
+    void aTaskHandedToAPoolIsLaunchedWhereItWasSubmitted() throws Exception {
+        MissedSignalDetector detector = following();
+        Server server = new Server();
+        try (Role worker = new Role("worker")) {
+            HappensBefore.Stamp submitted = HappensBefore.handOff();
+            stop(detector, server, RUNNING);
+            worker.run(() -> {
+                HappensBefore.taskStarting(submitted);
+                runLoop(detector, server, RUNNING);
+                HappensBefore.taskEnding();
+            });
+        }
+
+        assertTrue(detector.analyze().toString().contains("Server.running"), "submitted, stopped, then started");
+    }
+
+    @Test
+    void onlyAWholeWordNamesARunningLoop() {
+        for (String name : new String[] {"running", "run", "keepRunning", "running_", "is_running", "active"}) {
+            assertTrue(LostStopFlags.namesARun("com.example.Server." + name), name);
+        }
+        for (String name : new String[] {"pruned", "truncated", "notRunning", "stopRunning", "ready", "inactive"}) {
+            assertFalse(LostStopFlags.namesARun("com.example.Server." + name), name);
+        }
     }
 
     private static void awaitQuietly(java.util.concurrent.CountDownLatch latch) {
