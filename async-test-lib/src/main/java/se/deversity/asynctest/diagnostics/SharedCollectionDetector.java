@@ -75,6 +75,8 @@ public class SharedCollectionDetector extends AbstractInstanceDetector<SharedCol
         /** Threads that touched the instance in the round in progress; folded at each round start. */
         final Set<Long> readThreads    = ConcurrentHashMap.newKeySet();
         final Set<Long> writeThreads   = ConcurrentHashMap.newKeySet();
+        /** Whether the round in progress used it, so its start must fold it (#1658). */
+        volatile boolean usedThisRound;
         /** The widest single round seen so far, which is what a finding reports. */
         volatile int maxRoundWriters;
         volatile int maxRoundReaders;
@@ -240,6 +242,7 @@ public class SharedCollectionDetector extends AbstractInstanceDetector<SharedCol
             SelfGuard.addThreadId(state.readThreads, Thread.currentThread().threadId());
             state.readCount.incrementAndGet();
         }
+        used(state);
         state.noteSite(relinks);
     }
 
@@ -268,6 +271,7 @@ public class SharedCollectionDetector extends AbstractInstanceDetector<SharedCol
         state.noteWriteLocks(collection);
         SelfGuard.addThreadId(state.writeThreads, Thread.currentThread().threadId());
         state.writeCount.incrementAndGet();
+        used(state);
         state.noteSite(true);
     }
 
@@ -352,8 +356,17 @@ public class SharedCollectionDetector extends AbstractInstanceDetector<SharedCol
      */
     @Override
     public void markInvocationStart() {
-        for (CollectionState state : states()) {
+        closeRound(state -> {
+            state.usedThisRound = false;
             state.foldRound();
+        });
+    }
+
+    /** Has the next round start fold {@code state}; called once the use is in the round's thread sets. */
+    private void used(CollectionState state) {
+        if (!state.usedThisRound) {
+            state.usedThisRound = true;
+            usedThisRound(state);
         }
     }
 

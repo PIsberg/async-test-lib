@@ -103,6 +103,44 @@ class AbstractInstanceDetectorTest {
     }
 
     @Test
+    void aRoundStartVisitsOnlyWhatTheRoundUsed() {
+        SharedCollectionDetector collections = new SharedCollectionDetector();
+        SynchronizedCollectionIterationDetector wrappers = new SynchronizedCollectionIterationDetector();
+        AtomicNonAtomicUpdateDetector atomics = new AtomicNonAtomicUpdateDetector();
+        java.util.List<Object> kept = new java.util.ArrayList<>(); // alive, so none is let go as collected
+        for (int i = 0; i < 20; i++) {
+            java.util.List<Object> list = new java.util.ArrayList<>();
+            java.util.List<Object> wrapper = Collections.synchronizedList(new java.util.ArrayList<>());
+            java.util.concurrent.atomic.AtomicInteger atomic = new java.util.concurrent.atomic.AtomicInteger();
+            Collections.addAll(kept, list, wrapper, atomic);
+            collections.recordWrite(list, "list " + i, "add");
+            collections.recordWrite(list, "list " + i, "add");
+            wrappers.agentContains(wrapper, "x", false);
+            atomics.recordGet(atomic, "atomic " + i, Thread.currentThread());
+        }
+        for (AbstractInstanceDetector<?> detector : java.util.List.of(collections, wrappers, atomics)) {
+            String name = detector.getClass().getSimpleName();
+            assertEquals(20, detector.states().size(), name);
+            ((RoundScoped) detector).markInvocationStart();
+            assertEquals(0, closed(detector), name + ": the round start closed all twenty");
+        }
+        collections.recordWrite(kept.get(0), "list 0", "add");
+        wrappers.agentContains(kept.get(1), "x", false);
+        atomics.recordGet(kept.get(2), "atomic 0", Thread.currentThread());
+        for (AbstractInstanceDetector<?> detector : java.util.List.of(collections, wrappers, atomics)) {
+            assertEquals(1, closed(detector), detector.getClass().getSimpleName()
+                    + ": a round that used one of twenty closes one, and the use after a close counts again (#1658)");
+        }
+    }
+
+    /** {@return how many states the next round start would visit} It visits them. */
+    private static int closed(AbstractInstanceDetector<?> detector) {
+        java.util.concurrent.atomic.AtomicInteger visited = new java.util.concurrent.atomic.AtomicInteger();
+        detector.closeRound(state -> visited.incrementAndGet());
+        return visited.get();
+    }
+
+    @Test
     void aLookupDoesNotRegister() {
         Probe probe = new Probe();
         Object subject = new Object();

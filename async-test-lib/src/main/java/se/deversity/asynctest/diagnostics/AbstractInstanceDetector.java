@@ -111,9 +111,44 @@ abstract class AbstractInstanceDetector<S> {
         return states.get(IdentityKey.lookup(instance));
     }
 
+    /**
+     * States with something to close at the next round start, each queued by the first use that set its
+     * mark. A round start stops every worker, and one that walked every state cost the square of the
+     * run's length on a body that makes collections (#1658).
+     */
+    private final java.util.Queue<S> used = new java.util.concurrent.ConcurrentLinkedQueue<>();
+
+    /**
+     * Queues {@code state} for the next {@link #closeRound}. The caller keeps a volatile mark in the
+     * state, asks and sets it <em>after</em> it wrote what the round must close, and calls this only when the
+     * mark was clear: a use the round start overlaps is then closed by it or queued for the next.
+     *
+     * @param state a state used in the round in progress
+     */
+    final void usedThisRound(S state) {
+        used.add(state);
+    }
+
+    /**
+     * Closes the round for each state used in it, and leaves the others alone.
+     *
+     * @param close clears the state's mark first, then what the round left in it
+     */
+    final void closeRound(Consumer<? super S> close) {
+        // Counted first: a thread a test left running may go on queueing.
+        for (int left = used.size(); left > 0; left--) {
+            S state = used.poll();
+            if (state == null) {
+                return;
+            }
+            close.accept(state);
+        }
+    }
+
     /** Forgets every registered state, for a detector's {@code reset()}. */
     final void clearStates() {
         states.clear();
+        used.clear();
         released.set(0);
     }
 

@@ -81,6 +81,11 @@ Releases 1.13.2 and older are in [CHANGELOG-ARCHIVE.md](CHANGELOG-ARCHIVE.md).
   plus one check for a held lock. A BCrypt hash of strength 6 went from 176 to 161 ms (medians of eight
   JVMs each).
 
+- **A round start no longer walks every collection the run has seen** (#1658). `SharedCollectionDetector`,
+  `SynchronizedCollectionIterationDetector` and `AtomicNonAtomicUpdateDetector` cleared the state of each
+  tracked object before every round, while all workers waited, so a body that makes collections paid the
+  square of its rounds. They now close only the states the round used.
+
 - **`AtomicityValidator` records a `fields=true` event in about half the time** (#2068). One thread judges
   every field event, and the workers wait for it when it falls behind. The validator joined and hashed a
   `field@object` string twice per event, made a weak reference to look the object up, and read the
