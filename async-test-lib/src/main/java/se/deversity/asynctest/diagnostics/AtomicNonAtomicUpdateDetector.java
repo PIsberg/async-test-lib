@@ -174,11 +174,12 @@ public class AtomicNonAtomicUpdateDetector extends AbstractInstanceDetector<Atom
      */
     private static final class ReferenceFields {
         private final Field[] readable;
-        private final boolean closed;
+        /** The class declaring the first field that could not be opened, or {@code null}: the package to open. */
+        private final @Nullable String closedIn;
 
-        ReferenceFields(Field[] readable, boolean closed) {
+        ReferenceFields(Field[] readable, @Nullable String closedIn) {
             this.readable = readable;
-            this.closed = closed;
+            this.closedIn = closedIn;
         }
     }
 
@@ -187,30 +188,31 @@ public class AtomicNonAtomicUpdateDetector extends AbstractInstanceDetector<Atom
         @Override
         protected ReferenceFields computeValue(Class<?> type) {
             List<Field> found = new ArrayList<>();
-            boolean closed = false;
+            String closedIn = null;
             for (Class<?> c = type; c != null && c != Object.class; c = c.getSuperclass()) {
                 for (Field f : c.getDeclaredFields()) {
                     if (!Modifier.isStatic(f.getModifiers()) && AtomicReference.class.isAssignableFrom(f.getType())) {
                         if (f.trySetAccessible()) {
                             found.add(f);
-                        } else {
-                            closed = true;
+                        } else if (closedIn == null) {
+                            closedIn = c.getName();
                         }
                     }
                 }
             }
-            return new ReferenceFields(found.toArray(new Field[0]), closed);
+            return new ReferenceFields(found.toArray(new Field[0]), closedIn);
         }
     };
 
-    /** The class of a holder whose {@code AtomicReference} fields could not be read; any one will do (#2100). */
+    /** The class declaring an {@code AtomicReference} field of a holder that could not be read; any one will do (#2100). */
     private volatile @Nullable String unreadableHolder;
 
     /**
-     * {@return the class name of an object written or read inside a publication window whose
-     * {@code AtomicReference} fields the library could not open, or {@code null} when every such
-     * object could be read} Such an object may hold the published slot unseen, so its fields are
-     * not judged (#2100).
+     * {@return the name of the class declaring an {@code AtomicReference} field the library could not
+     * open, of an object written or read inside a publication window that no readable field showed
+     * to hold the published slot, or {@code null} when there was none} Such an object may hold the
+     * slot unseen, so its fields are not judged; the declaring class names the package to open
+     * (#2100).
      *
      * @since 1.17.0
      */
@@ -649,10 +651,10 @@ public class AtomicNonAtomicUpdateDetector extends AbstractInstanceDetector<Atom
                 // unreadable: not known to hold the slot, so the next field is tried
             }
         }
-        if (fields.closed) {
+        if (fields.closedIn != null) {
             AtomicNonAtomicUpdateDetector d = window.detector.get();
             if (d != null && d.unreadableHolder == null) {
-                d.unreadableHolder = owner.getClass().getName(); // said once per test by the runner (#2100)
+                d.unreadableHolder = fields.closedIn; // the package to open; said once per test by the runner (#2100)
             }
         }
         return false;

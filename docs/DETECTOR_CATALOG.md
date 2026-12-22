@@ -661,10 +661,10 @@ controlled schedule a worker waiting for its turn on a held lock parks in the sc
 lock's queue; with two workers the waiter's wait hands it the round and it queues on the lock, so
 the finding is reported (`WaitHoldingLockControlledScheduleTest`), but a third worker that stays
 runnable can keep it parked past the wait, and then nothing is reported (#2099). These limits are
-accepted (#2099): a `synchronized` method could be seen only by scanning every thread for one
-`BLOCKED` on each kept monitor when a wait ends, which `ThreadMXBean` cannot do for the runner's
-virtual workers and which an unregistered `BLOCKED` virtual thread cannot confirm, since it may be
-blocked on any monitor; a custom `Lock` or a `Semaphore` cannot be asked who is queued on it; a
+accepted (#2099): a `synchronized` method could be seen only by a scan of every live thread for
+one `BLOCKED` on each kept monitor at the end of every wait that keeps one, a JVM-wide probe paid by
+correct code too, and even then a virtual worker, the runner's default, has no `ThreadInfo` to name
+its monitor, so an unregistered `BLOCKED` one could be blocked on any monitor; a custom `Lock` or a `Semaphore` cannot be asked who is queued on it; a
 waiter of no run has no run to report to; and none of these was met on a real subject.
 
 `SynchronizedCollectionIterationDetector` hears the woven `iterator()`, the call a for-each loop
@@ -830,8 +830,9 @@ past the round. The publisher's first 8 writes in it count, and a store or swap 
 them, because writes made before a thread's next swap belong to that swap: `next = t;
 state.compareAndSet(..)` run twice is silent. Only volatile fields of an object with an
 `AtomicReference` field (its own or inherited) holding the swapped reference count, and a field in a
-package its module does not open to the library cannot be read, so such an object is not judged; the
-run then names one such class once per test in `runner.telemetry.atomic-holder-unreadable` at INFO,
+package its module does not open to the library cannot be read, so an object none of whose readable
+`AtomicReference` fields holds the swapped reference is not judged; when such an object also has a
+field that could not be read, the run names the class that declares that field once per test in `runner.telemetry.atomic-holder-unreadable` at INFO,
 with the `opens` it needs (#2100). Not seen, and accepted (#2100): an `AtomicInteger`, `AtomicLong` or
 `AtomicBoolean` state, since a counter publishes on every increment and correct code reads it
 constantly; a field updater, a `VarHandle` or a static `AtomicReference` slot, or one held in a field

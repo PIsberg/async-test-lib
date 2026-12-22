@@ -1012,6 +1012,37 @@ public class AtomicNonAtomicUpdateDetectorTest {
     }
 
     @Test
+    void aHolderIsJudgedByItsReadableFieldBeforeItsClosedOnesCount() throws InterruptedException {
+        var d = new AtomicNonAtomicUpdateDetector();
+        PhaserBreaker b = new PhaserBreaker();
+        on("publisher", () -> {
+            swap(d, b.state, "CLOSED", "OPEN");
+            AtomicNonAtomicUpdateDetector.volatileWritten(b, NEXT_RETRY);
+        });
+        on("reader", () -> readStateThenField(d, b.state, b));
+        assertNull(d.unreadableHolder(), "its own readable field holds the slot, so its closed ones do not matter");
+    }
+
+    @Test
+    void aClosedFieldIsNamedByTheClassThatDeclaresIt() throws InterruptedException {
+        var d = new AtomicNonAtomicUpdateDetector();
+        Breaker b = new Breaker();
+        on("publisher", () -> {
+            swap(d, b.state, "CLOSED", "OPEN");
+            AtomicNonAtomicUpdateDetector.volatileWritten(new PhaserBreaker(), NEXT_RETRY);
+        });
+        assertEquals("java.util.concurrent.Phaser", d.unreadableHolder(),
+                "the package to open is Phaser's, not the subclass's");
+    }
+
+    /** Readable state of its own, over the {@code AtomicReference} fields java.base keeps closed. */
+    static final class PhaserBreaker extends java.util.concurrent.Phaser {
+        final java.util.concurrent.atomic.AtomicReference<String> state =
+                new java.util.concurrent.atomic.AtomicReference<>("CLOSED");
+        volatile long nextRetry;
+    }
+
+    @Test
     void aHolderTheLibraryCanReadIsNotNamed() throws InterruptedException {
         var d = new AtomicNonAtomicUpdateDetector();
         Breaker b = new Breaker();

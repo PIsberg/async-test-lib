@@ -727,8 +727,9 @@ field's declaring class. Not followed: a
 counter that only swaps move (a `compareAndSet` loop on the producer side too), a `Callable` or a
 scheduler outside the JDK's interfaces
 (RxJava's `Worker.schedule`), and an add that finds 0 on
-one thread whose schedule is made by another (#2105). These stay, accepted: a counter only swaps
-move is a flag, not a count, so a gate that asks whether work is still counted has nothing to ask;
+one thread whose schedule is made by another (#2105). These stay, accepted: a swap on a counter
+cannot be told from a swap on a state machine, a flag, a spin lock or a one-shot guard, none of which
+owes a drain, so following swap-only counters would judge those too;
 a disposed RxJava worker drops its task without throwing, so a correctly cancelled drain would read
 as abandoned until a finished drain can be told from an abandoned one (#2157); and no real case of
 an add and its schedule on different threads has been met. A stall shorter than 2 s at analysis is not
@@ -1233,7 +1234,7 @@ Three limits worth knowing before switching it on:
   each other's callbacks, a return made again from the same instruction inside its own callback, an
   access more than 64 frames above the call site, a thread whose walk was cut at 64 frames (it
   marks no return until a walk reaches the bottom of its stack), and the rest of a callback that
-  returned something to a pool overriding `borrowObject` or `returnObject` (#2208). These limits are accepted: a hook woven after `returnObject` would make them exact, but a weaver adds no exception handler, so a return that throws would leave its mark behind and hand the object on through an edge that never happened, a missed finding where these keep a reported one. Its `returnObject` publishes what the returning
+  returned something to a pool overriding `borrowObject` or `returnObject` (#2208). These limits are accepted: each keeps a reported write in a factory callback that is in fact handed on, a false positive of the opt-in `fields=true` mode, but only for shapes no real pool has shown. Removing them means replacing the woven `returnObject` call with a hook that makes the call itself and pops its mark in a `finally`, a rework of the return marks to do once such a case is met. Its `returnObject` publishes what the returning
   thread did to the next borrower, through the pool's idle deque or its monitor (#1983). The queue
   and slot takes need `fields=true` or `collections=true`; the pool's two call sites are woven in
   every mode, the default mode included (#2057). A sub-interface of `ObjectPool` is not resolved, and an

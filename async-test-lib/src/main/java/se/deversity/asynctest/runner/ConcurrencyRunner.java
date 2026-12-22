@@ -2479,7 +2479,7 @@ public class ConcurrencyRunner {
      * test, like {@code runner.telemetry.pool-unreadable}, because it is about this body.
      */
     private static void announceUnreadableAtomicHolder(@Nullable String holder, String testName) {
-        if (holder != null) {
+        if (holder != null) { // the class declaring the unreadable field, whose package is the one to open
             log.info("runner.telemetry.atomic-holder-unreadable test={} holder={} "
                     + "reason=\"its AtomicReference fields could not be opened, so ATOMIC_NON_ATOMIC_UPDATE"
                     + " cannot see whether it holds a state published by compareAndSet, and judges none of its"
