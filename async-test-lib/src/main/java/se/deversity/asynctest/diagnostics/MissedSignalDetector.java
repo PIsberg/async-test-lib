@@ -554,6 +554,268 @@ public class MissedSignalDetector implements RoundScoped {
     /** Bumped at the start of every invocation round; read on the recording threads. */
     private final AtomicLong invocationEpoch = new AtomicLong();
 
+    // ---- #2046: a stop flag overwritten before any other thread saw it ----------------------
+
+    /** The most objects whose flags a round follows; past it a new object's flags are not followed. */
+    static final int MAX_FLAG_OWNERS = 1024;
+    /**
+     * How often the clearing thread must read the flag back {@code false} before the clear counts as
+     * a lost stop: twice is a loop waiting for the flag to change, once is a check such as
+     * {@code isRunning()} after a {@code stop()} that cleared a flag before the loop it stops read it.
+     */
+    private static final int POLLED = 2;
+
+    /** Set once any thread of any run set a followed flag, so a read before that costs one volatile read. */
+    private static volatile boolean anyFlagSet;
+
+    /** Whether each {@code declaringClass.field} of a class is a {@code boolean}, read once by reflection. */
+    private static final ClassValue<Map<String, Boolean>> BOOLEAN_FIELDS = new ClassValue<>() {
+        @Override
+        protected Map<String, Boolean> computeValue(Class<?> type) {
+            return new ConcurrentHashMap<>();
+        }
+    };
+
+    /**
+     * One followed {@code boolean} field of one object. Changed under its own monitor; the three
+     * volatile fields are also read without it, so a read that concerns no outstanding set or
+     * candidate clear returns without locking.
+     */
+    private static final class Flag {
+        /** The thread whose set is outstanding (not yet cleared), 0 when none is. */
+        volatile long setterId;
+        String setterName = "";
+        /** The clock of the outstanding set's first store: a clear whose clock knows it is a restart. */
+        HappensBefore.@Nullable Stamp setAt;
+        /** Whether a thread other than the setter read it {@code true} since the outstanding set began. */
+        volatile boolean seen;
+        /** The thread whose clear of an unseen set is a candidate lost stop, 0 when none is. */
+        volatile long clearerId;
+        /** How often that thread read the flag back {@code false} since the clear. */
+        int clearerReads;
+        String clearerName = "";
+        SiteCapture.@Nullable Site clearedAt;
+
+        /** {@return the finding this flag's candidate clear makes, or {@code null}}; holding its monitor. */
+        @Nullable String lostStop(String field) {
+            if (clearerId == 0 || clearerReads < POLLED) {
+                return null;
+            }
+            return String.format(Locale.ROOT,
+                    "%s set true by thread '%s' was set false by thread '%s' before any other thread read it,"
+                            + " with nothing ordering the two, and '%s' then kept reading it false: the stop was lost",
+                    shortField(field), setterName, clearerName, clearerName);
+        }
+    }
+
+    /** Flags set this round, by owner and then by field. */
+    private final Map<IdentityKey, Map<String, Flag>> flags = new ConcurrentHashMap<>();
+    /** One finding per field, keyed by {@code declaringClass.name}, in the order found. */
+    private final Map<String, String> lostFlags = new ConcurrentHashMap<>();
+    /** Where each lost flag was cleared, keyed as {@link #lostFlags}. */
+    private final Map<String, SiteCapture.Site> clearedAt = new ConcurrentHashMap<>();
+
+    /** Opens the gate the clear and read hooks check first; static, like {@link #followDrains()}. */
+    private static void followFlags() {
+        anyFlagSet = true;
+    }
+
+    /** {@return whether some thread set a followed flag}; the guard a woven volatile read checks first. */
+    public static boolean anyFlagSet() {
+        return anyFlagSet;
+    }
+
+    /**
+     * A woven store of {@code 0} or {@code 1} to a volatile field of {@code owner} (#2046).
+     *
+     * <p>On a {@code boolean} field, a store of {@code true} starts an outstanding set, remembering the
+     * setter and its clock; a further set while one is outstanding keeps it, and whether it was seen.
+     * A store of {@code false} by another thread, before any thread but the setter read {@code true}
+     * and with no happens-before from the set, overwrote a signal nobody received: it becomes a
+     * candidate. A candidate whose clearing thread reads the flag back {@code false} at least twice
+     * (its run loop testing its stop flag, {@link #agentFlagLoaded}), and that no later set or read of
+     * {@code true} by that thread cancels, is reported when the round ends or at analysis. That is the
+     * run loop that clears its stop flag as it starts: Thrift's {@code preServe} sets
+     * {@code stopped_ = false} and Angus Mail's {@code IdleManager.select} sets {@code die = false}, so
+     * a {@code stop()} that ran first is undone and the loop never ends. Not reported: a clear ordered
+     * after the set (the clearing thread was started or joined after it, or took the set's value
+     * through a latch, a queue or a volatile or atomic read of a later write; a monitor or lock alone
+     * is no edge), which is a restart; the setter's own clear; a clear whose thread reads the flag back
+     * at most once, such as a {@code stop()} checking {@code isRunning()} after clearing a flag the
+     * loop never read; and a clear in a later round.
+     *
+     * @param owner the object whose field was written, or the declaring class for a static field
+     * @param set   whether the store wrote {@code true}
+     * @param field the field, {@code declaringClass.name}
+     * @since 1.17.0
+     */
+    public void agentFlagStored(@Nullable Object owner, boolean set, String field) {
+        if (owner == null || field == null || (!set && (!anyFlagSet || flags.isEmpty()))
+                || !isBooleanField(owner, field)) {
+            return;
+        }
+        Flag flag = flag(owner, field, set);
+        if (flag == null) {
+            return;
+        }
+        Thread thread = Thread.currentThread();
+        boolean candidate;
+        synchronized (flag) {
+            candidate = set ? setOutstanding(flag, thread) : clearUnlessSeen(flag, thread);
+        }
+        if (set && !anyFlagSet) {
+            followFlags();
+        }
+        if (candidate) { // where the clear was made, captured outside the monitor
+            SiteCapture.Site site = SiteCapture.capture().orElse(null);
+            synchronized (flag) {
+                if (flag.clearerId == thread.threadId()) {
+                    flag.clearedAt = site;
+                }
+            }
+        }
+    }
+
+    /** Records a set of {@code flag} by {@code thread}; holding its monitor. {@return false} */
+    private static boolean setOutstanding(Flag flag, Thread thread) {
+        flag.clearerId = 0; // any candidate clear is cancelled: this stop may yet reach the loop
+        if (flag.setterId == 0) { // a fresh signal; a set while one is outstanding keeps it, seen or not
+            flag.setterId = thread.threadId();
+            flag.setterName = thread.getName();
+            flag.setAt = HappensBefore.current();
+            flag.seen = false;
+        }
+        return false;
+    }
+
+    /** {@return whether {@code thread}'s clear of {@code flag} is a candidate lost stop}; holding its monitor. */
+    private static boolean clearUnlessSeen(Flag flag, Thread thread) {
+        long setter = flag.setterId;
+        flag.setterId = 0;
+        if (setter == 0 || flag.seen
+                || HappensBefore.ordered(setter, flag.setAt, thread.threadId(), HappensBefore.current())) {
+            return false; // nothing outstanding, seen, the setter's own clear, or a restart that knows of it
+        }
+        flag.clearerId = thread.threadId();
+        flag.clearerReads = 0;
+        flag.clearerName = thread.getName();
+        flag.clearedAt = null;
+        return true;
+    }
+
+    /**
+     * A woven read of a volatile {@code boolean} field (#2046). A thread other than the setter
+     * reading {@code true} saw the flag, so a later clear loses nothing. The thread whose clear is a
+     * candidate counts its reads of {@code false}; its read of {@code true} cancels the candidate,
+     * since a stop reached it after all.
+     *
+     * @param owner the object whose field was read, or the declaring class for a static field
+     * @param set   whether the read returned {@code true}
+     * @param field the field, {@code declaringClass.name}
+     * @since 1.17.0
+     */
+    public void agentFlagLoaded(@Nullable Object owner, boolean set, String field) {
+        if (!anyFlagSet || owner == null || field == null || flags.isEmpty()) {
+            return;
+        }
+        Map<String, Flag> fields = flags.get(IdentityKey.lookup(owner));
+        Flag flag = fields == null ? null : fields.get(field);
+        if (flag == null) {
+            return;
+        }
+        long me = Thread.currentThread().threadId();
+        // Without the monitor first: most reads concern no outstanding set and no candidate.
+        boolean seeing = set && !flag.seen && flag.setterId != 0 && flag.setterId != me;
+        if (!seeing && flag.clearerId != me) {
+            return;
+        }
+        synchronized (flag) {
+            if (set && flag.setterId != 0 && flag.setterId != me) {
+                flag.seen = true;
+            }
+            if (flag.clearerId == me) {
+                if (set) {
+                    flag.clearerId = 0;
+                } else {
+                    flag.clearerReads++;
+                }
+            }
+        }
+    }
+
+    /** Moves every confirmed candidate of the round into the findings; on the runner thread or at analysis. */
+    private void settleFlags() {
+        for (Map<String, Flag> fields : flags.values()) {
+            for (Map.Entry<String, Flag> entry : fields.entrySet()) {
+                Flag flag = entry.getValue();
+                String finding;
+                SiteCapture.Site site;
+                synchronized (flag) {
+                    finding = flag.lostStop(entry.getKey());
+                    site = flag.clearedAt;
+                }
+                if (finding != null && lostFlags.putIfAbsent(entry.getKey(), finding) == null && site != null) {
+                    clearedAt.put(entry.getKey(), site);
+                }
+            }
+        }
+    }
+
+    /** {@return the state of {@code owner}'s {@code field}, created only for a set, never past the cap} */
+    private @Nullable Flag flag(Object owner, String field, boolean set) {
+        Map<String, Flag> fields = flags.get(IdentityKey.lookup(owner));
+        if (fields == null) {
+            if (!set || flags.size() >= MAX_FLAG_OWNERS) {
+                return null;
+            }
+            fields = flags.computeIfAbsent(new IdentityKey(owner), k -> new ConcurrentHashMap<>(2));
+        }
+        Flag flag = fields.get(field);
+        return flag != null || !set ? flag : fields.computeIfAbsent(field, f -> new Flag());
+    }
+
+    /** {@return {@code declaringClass.name} with the class's simple name} */
+    private static String shortField(String field) {
+        int dot = field.lastIndexOf('.');
+        int start = field.lastIndexOf('.', dot - 1) + 1;
+        String simple = field.substring(start);
+        int nested = simple.lastIndexOf('$', simple.indexOf('.'));
+        return nested < 0 ? simple : simple.substring(nested + 1);
+    }
+
+    /**
+     * {@return whether {@code field} of {@code owner}'s class, or of the class itself for a static
+     * field, is declared {@code boolean}} The JVM stores a {@code boolean} as an {@code int}, so the
+     * woven hook cannot tell; the answer is cached per class and field.
+     */
+    private static boolean isBooleanField(Object owner, String field) {
+        Class<?> type = owner instanceof Class<?> c ? c : owner.getClass();
+        Map<String, Boolean> known = BOOLEAN_FIELDS.get(type);
+        Boolean answer = known.get(field); // the hit path allocates nothing
+        return answer != null ? answer : known.computeIfAbsent(field, name -> declaredBoolean(type, name));
+    }
+
+    private static boolean declaredBoolean(Class<?> type, String field) {
+        int dot = field.lastIndexOf('.');
+        if (dot <= 0) {
+            return false;
+        }
+        String declaring = field.substring(0, dot);
+        String name = field.substring(dot + 1);
+        for (Class<?> c = type; c != null; c = c.getSuperclass()) {
+            if (c.getName().equals(declaring)) {
+                try {
+                    return c.getDeclaredField(name).getType() == boolean.class;
+                } catch (NoSuchFieldException | RuntimeException | LinkageError e) { // NOPMD - no flag we can name
+                    // A field typed with a class missing at run time fails the lookup with a
+                    // NoClassDefFoundError; the hook runs inside the user's store and must not throw.
+                    return false;
+                }
+            }
+        }
+        return false;
+    }
+
     // ---- Public API --------------------------------------------------------
 
     /**
@@ -567,6 +829,10 @@ public class MissedSignalDetector implements RoundScoped {
     @Override
     public void markInvocationStart() {
         long epoch = invocationEpoch.incrementAndGet();
+        if (!flags.isEmpty()) {
+            settleFlags(); // the round's workers have finished: its candidates are final (#2046)
+            flags.clear(); // and the harness orders rounds: a later round's clear is a restart
+        }
         if (conditions.isEmpty()) {
             return;
         }
@@ -1944,6 +2210,14 @@ public class MissedSignalDetector implements RoundScoped {
                 }
             }
         }
+        settleFlags();
+        for (Map.Entry<String, String> lost : lostFlags.entrySet()) {
+            report.lostFlags.add(lost.getValue());
+            SiteCapture.Site site = clearedAt.get(lost.getKey());
+            if (site != null) {
+                report.clearedAt.put(lost.getValue(), site);
+            }
+        }
         report.fillStructuredViolations();
         return DetectorFailurePolicy.checkedReport(this, report);
     }
@@ -2001,6 +2275,10 @@ public class MissedSignalDetector implements RoundScoped {
         final List<String> reArmingDrains = new ArrayList<>();
         /** Where each abandoned or re-arming drain was first scheduled from. */
         final Map<String, SiteCapture.Site> scheduledAt = new HashMap<>();
+        /** Stop flags another thread cleared before any thread read them set (#2046). */
+        final List<String> lostFlags = new ArrayList<>();
+        /** Where each lost flag was cleared. */
+        final Map<String, SiteCapture.Site> clearedAt = new HashMap<>();
 
         /**
          * Returns {@code true} when at least one condition suffered a missed signal.
@@ -2008,7 +2286,8 @@ public class MissedSignalDetector implements RoundScoped {
          * @return {@code true} when this detector recorded something worth reporting
          */
         public boolean hasIssues() {
-            return !missedConditions.isEmpty() || !abandonedDrains.isEmpty() || !reArmingDrains.isEmpty();
+            return !missedConditions.isEmpty() || !abandonedDrains.isEmpty() || !reArmingDrains.isEmpty()
+                    || !lostFlags.isEmpty();
         }
 
         /** The findings as Violations, at the severity the text resolved to (#801). */
@@ -2032,6 +2311,11 @@ public class MissedSignalDetector implements RoundScoped {
                 structuredViolations.add(new Violation("MissedSignal", severity,
                         entry, site == null ? List.of() : List.of(site), Map.of(), Instant.now()));
             }
+            for (String entry : lostFlags) { // a loop that never sees its stop hangs or spins: HIGH
+                SiteCapture.Site site = clearedAt.get(entry);
+                structuredViolations.add(new Violation("MissedSignal", IssueSeverity.HIGH,
+                        entry, site == null ? List.of() : List.of(site), Map.of(), Instant.now()));
+            }
             for (String entry : reArmingDrains) { // a back-off may be correct: never ranked as a lost wake-up
                 SiteCapture.Site site = scheduledAt.get(entry);
                 structuredViolations.add(new Violation("MissedSignal", IssueSeverity.MEDIUM,
@@ -2053,8 +2337,28 @@ public class MissedSignalDetector implements RoundScoped {
                                 .append(site.render()).append('\n');
                     }
                 }
-            } else if (abandonedDrains.isEmpty() && reArmingDrains.isEmpty()) {
+            } else if (abandonedDrains.isEmpty() && reArmingDrains.isEmpty() && lostFlags.isEmpty()) {
                 sb.append("  No missed signals detected.\n");
+            }
+            if (!lostFlags.isEmpty()) {
+                sb.append("  Stop flags cleared before anyone saw them set:\n");
+                for (String entry : lostFlags) {
+                    sb.append("    - ").append(entry).append("\n");
+                    SiteCapture.Site site = clearedAt.get(entry);
+                    if (site != null) {
+                        sb.append("      ").append(SiteCapture.REPORT_LINE).append("cleared ")
+                                .append(site.render()).append('\n');
+                    }
+                }
+                sb.append("""
+  Why: A stop() that sets a flag before the loop it stops has started is undone when the loop clears the
+     flag as it starts. Nothing read the flag in between, so the stop is lost, and the loop runs on (or a
+     latch the stop should release never is).
+  Fix:
+    - Do not reset the stop flag on the loop's start path; set it false once, at construction
+    - Or make start and stop one state machine: compareAndSet(NEW, RUNNING) to start, and have stop() move
+      any state to STOPPED, so a start that finds STOPPED does not run
+""");
             }
             if (!abandonedDrains.isEmpty()) {
                 sb.append("  Drains that returned with work still counted:\n");
@@ -2101,7 +2405,8 @@ public class MissedSignalDetector implements RoundScoped {
       or schedule the drain again before returning with work still counted
 """);
             }
-            if (missedConditions.isEmpty() && (!abandonedDrains.isEmpty() || !reArmingDrains.isEmpty())) {
+            if (missedConditions.isEmpty()
+                    && (!abandonedDrains.isEmpty() || !reArmingDrains.isEmpty() || !lostFlags.isEmpty())) {
                 return sb.toString();
             }
 

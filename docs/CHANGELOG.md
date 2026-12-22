@@ -10,6 +10,17 @@ Releases 1.13.2 and older are in [CHANGELOG-ARCHIVE.md](CHANGELOG-ARCHIVE.md).
 
 ### Added
 
+- **`MISSED_SIGNAL` reports a stop flag the run loop cleared before it saw it** (#2046). Thrift's
+  `TThreadPoolServer.preServe` sets `stopped_ = false` and Angus Mail's `IdleManager.select` sets
+  `die = false`, so a `stop()` that ran first is undone and the loop spins on; the library reported
+  only the symptom (a leaked thread, a latch never released). With `fields=true`, a
+  `volatile boolean` set `true` on one thread and set `false` on another before any thread but the
+  setter read it `true`, with no happens-before between the two, is reported at `HIGH` when the
+  clearing thread read the flag back `false` twice and neither set it again nor read it `true`
+  before the round ended. A restart ordered after the stop, a flusher clearing a flag it read set, and
+  a single check after the clear stay silent; a loop that reads the flag once and then blocks is
+  missed.
+
 - **`CONCURRENT_MAP_CHECK_THEN_ACT` reports a conditional removal that succeeds more often than
   there were entries** (#2033). Apache Geode 2.0.4's `Region.remove(key, value)` answered `true` to
   every thread racing on one present entry (6,370 for 1,000 removals), and no configuration reported

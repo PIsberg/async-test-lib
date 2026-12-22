@@ -737,6 +737,23 @@ reported.
 Up to 64 counters are followed at once, held weakly; past that the one with the oldest add from 0,
 take or creation is let go, and a counter let go is not judged.
 
+A woven store of `0` or `1` to an `int`-shaped `volatile` field (`int`, `boolean`, `byte`,
+`short`, `char`), and a woven read of one that returns `0` or `1`, also go to `MISSED_SIGNAL` for
+the lost stop (#2046): `TelemetryRegistry.volatileStore` and `volatileLoad` pass them on, and the
+detector keeps only a field declared `boolean` (looked up once per class and field, since the JVM
+stores a `boolean` as an `int`; a field whose lookup fails, a type missing at run time among them,
+is no flag). A set records the setter and its clock; a clear by another thread, before any thread
+but the setter read the flag `true` and with no happens-before from the set, is a candidate, which
+the clearing thread confirms by reading the flag back `false` twice and cancels by setting it or
+reading it `true`; confirmed candidates are reported when the round ends or at analysis
+(`LostStopWeavingTest`; its twins in `LostStopKeptWeavingTest` leave the flag alone, or start the
+clearing loop only after the stop). Until any thread of the JVM has set a followed flag, a store of
+`0` and every read return after one volatile read; after that, each pays the lookup of the
+calling thread's run. Both threads must belong to the run: a thread started from code the agent
+does not weave is not followed (with `collections=true` the woven `Thread.start` attributes it),
+and a read of `true` by a thread outside the run does not count as seen. Each round follows the
+flags of its first 1,024 objects; a set on a further object is not followed.
+
 A queue has the same shape (#1249): `if (!queue.isEmpty()) queue.remove()` on a
 `ConcurrentLinkedQueue` or a `BlockingQueue` throws `NoSuchElementException` when another consumer
 takes the last element between the two, and with elements to spare it takes one the check never

@@ -423,6 +423,27 @@ executor has not run for 2 s since an add found the counter at 0 is, because it 
 drain that ran and took nothing, and so is a correct sender paused on backpressure at the end of a
 test.
 
+With `fields=true` the same detector reports a lost stop (#2046): a `volatile boolean` one thread
+set `true` that another thread then set `false` before any thread but the setter read it `true`,
+with no happens-before from the set to the clear, after which the clearing thread read the flag
+back `false` at least twice, and neither set it again nor read it `true` before its round ended.
+That is a run loop that clears its stop flag as it starts: Thrift's `TThreadPoolServer.preServe`
+sets `stopped_ = false` (#2037) and Angus Mail's `IdleManager.select` sets `die = false` (#2027),
+so a `stop()` that ran first is undone and the loop never ends. It is reported at `HIGH`, when the
+round ends or at analysis, and names where the flag was cleared. Not reported: a clear ordered after
+the set, which is a restart (the clearing thread was started or joined after the setter, or took its
+value through a latch, a queue or a volatile or atomic read of a later write; a monitor or lock
+alone is no edge in this model); the setter clearing its own flag; a flag a thread other than the
+setter read `true` before the clear, however often it was set again (a flusher's `if (dirty)`); a
+clear whose thread reads the flag back at most once, such as a `stop()` checking `isRunning()`
+after clearing a flag the loop had not read yet; an `int` field moved between 0 and 1; and a clear
+in a later round. Missed: a loop that reads the flag once and then blocks (`while (!stopped)
+queue.take()`); the opposite polarity, a loop that sets `running = true` as it starts over a
+`stop()`'s `false`; and a flag read through a method the agent does not weave. A thread outside the
+run that reads the flag `true` is not seen either, so its read does not excuse a later clear. The
+`LostStopServer` fixture in the agent module holds the clearing loop, its twin that leaves the flag
+alone, and the clearing loop started only after the stop.
+
 `ABAProblemDetector` joined with #817. Recorded by hand, a toggle that ran wholly before a read
 but was recorded after it has the records of a real A-B-A, and nothing in the records can tell
 them apart. The agent already substituted every `AtomicReference` `get`, `set` and
