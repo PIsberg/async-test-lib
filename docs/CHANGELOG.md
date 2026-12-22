@@ -87,6 +87,8 @@ Releases 1.13.2 and older are in [CHANGELOG-ARCHIVE.md](CHANGELOG-ARCHIVE.md).
   as unordered by `AtomicityValidator` with `fields=true`. The step to zero of an `AtomicInteger`, an
   `AtomicLong` or a field updater's counter now acquires what the earlier steps published, if the counter
   was only ever lowered. A gauge that is raised and lowered reaches zero by chance and still orders nothing.
+  The last release of a reference count, a counter first raised from 1 and never from zero, is ordered the
+  same way, so freeing a buffer after `refCnt.decrementAndGet() == 0` is not read as a race (#2266).
 
 - **`LoopbackLink.cutClientSide()` leaves the server a half-open connection** (#1953). A plain cut tells
   both ends, so a server that makes a resuming client wait until the old connection dies passed it;

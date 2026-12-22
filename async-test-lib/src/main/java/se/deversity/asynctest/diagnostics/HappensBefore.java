@@ -592,9 +592,10 @@ public final class HappensBefore {
 
     /**
      * A counter kept in {@code field} is about to move from {@code seen} to {@code next}: when that raises
-     * it, it is a gauge and no countdown for {@link #counted}. Called before the store, so a thread that
-     * then takes the raise back finds the mark; an attempt that loses leaves it, which can only add a
-     * finding.
+     * it, it is a gauge and no countdown for {@link #counted}, unless it is a reference count (#2266):
+     * one whose first step raised it from 1, and that is never raised from zero. A permit count of any
+     * size is lowered first. Called before the store, so a thread that then takes the raise back finds
+     * the mark; an attempt that loses leaves it, which can only add a finding.
      *
      * @param owner the object the field belongs to; {@code null} is ignored
      * @param field the field's name, as its releases name it; {@code null} is ignored
@@ -604,11 +605,20 @@ public final class HappensBefore {
      */
     @API(status = Status.INTERNAL)
     public static void raising(@Nullable Object owner, @Nullable String field, long seen, long next) {
-        if (owner == null || field == null || next <= seen) {
+        if (owner == null || field == null || next == seen) {
             return;
         }
         FieldClock clock = fieldClock(CLOCKS.get(), owner, field);
-        if (!clock.raised) {
+        if (clock.raised) {
+            return;
+        }
+        if (next < seen) {
+            if (!clock.lowered) {
+                clock.lowered = true;
+            }
+        } else if (seen == 1L && !clock.lowered) {
+            clock.references = true;
+        } else if (seen <= 0L || !clock.references) {
             clock.raised = true;
         }
     }
@@ -618,7 +628,7 @@ public final class HappensBefore {
      * and its {@link #releaseVolatile(Object, String, long)}. The step that brings a countdown to zero
      * acquires what every earlier step released (#1445): whoever takes the last of N comes after the
      * other N - 1 in every schedule, which is why the last one out may read what they all wrote. A
-     * counter that was ever raised ({@link #raising}) is a gauge, and reaches zero by the luck of one
+     * counter that was raised ({@link #raising}) and is no reference count is a gauge, and reaches zero by the luck of one
      * schedule; ordering by that would hide a race the next schedule has, so it acquires nothing.
      *
      * <p>A gauge that starts full, a permit count of N, looks like a countdown until its first permit
@@ -1989,8 +1999,14 @@ public final class HappensBefore {
          */
         volatile boolean guarded;
 
-        /** Whether a counter kept here was ever raised, so it is no countdown; set once, never cleared (#1445). */
+        /** Whether a counter kept here is a gauge, so no countdown; set once, never cleared (#1445). */
         volatile boolean raised;
+
+        /** Whether a counter kept here was ever lowered; set once, never cleared (#2266). */
+        volatile boolean lowered;
+
+        /** Whether the first step of a counter kept here raised it from 1, a retain (#2266). */
+        volatile boolean references;
 
         /**
          * For a guarded field, the last release of each object that has left the window, by the
