@@ -49,9 +49,25 @@ Part of the [Agent Instrumentation Guide](../AGENT.md).
   | `fields=true` off, library woven | 30, 32 | 3, 7 |
   | `fields=true` on the library (default for this probe) | 2, 3 | 0, 0 |
 
-  Most of the effect comes from `fields=true` on the library's own classes. So when a test checks
-  results (a count, an owner, a value), also run it once **without the agent**, or keep `includes=`
-  to your own packages. #1708 proposes doing that rerun for you.
+  Most of the effect comes from `fields=true` on the library's own classes. It is the time woven code
+  takes, not one part of the hook (#1863). Measured again on 1.17.0-SNAPSHOT, `MemoryStore` only, three
+  or four runs each:
+
+  | Setup | Names with two owners |
+  |---|---|
+  | agent off | 42 to 61 of 100 |
+  | agent off, JVM in interpreter mode (`-Xint`) | 4 to 8 of 100 |
+  | `fields=true` on the library | 0 to 2 of 100 |
+  | the same, with a field hook that returns at once | 0 to 4 of 100 |
+  | the same, with `perturb = true` | 0 to 5 of 100 |
+  | agent off, 600 rounds | 324 to 349 of 600 |
+  | `fields=true`, 600 rounds | 1 or 2 of 600 |
+  | the same, with a field hook that returns at once | 11 to 22 of 600 |
+
+  A cheaper hook would not bring the race back, and neither do more rounds or `perturb = true`. So when
+  a test checks results (a count, an owner, a value), also run it once **without the agent**, or keep
+  `includes=` to your own packages. A run whose body fails says how to do that, and how to tell a race
+  from an ordinary bug ([results and practices](../usage/results-and-practices.md#is-it-a-race)).
 - **JDK and framework classes are never instrumented.** Anything under `java.`/`jdk.`/`sun.`/
   `com.sun.`, Byte Buddy, this library, synthetic types other than Kotlin multifile facade parts
   (#1107), and bootstrap-loaded types are excluded by design.
