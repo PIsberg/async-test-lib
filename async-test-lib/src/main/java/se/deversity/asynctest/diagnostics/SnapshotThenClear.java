@@ -312,6 +312,20 @@ final class SnapshotThenClear {
         }
     }
 
+    /** {@return those of {@code keys} that {@code map} lacks, none when it cannot be asked} */
+    static List<Object> lacks(Map<?, ?> map, List<Object> keys) {
+        if (!answers(map)) {
+            return List.of();
+        }
+        List<Object> lacking = new ArrayList<>();
+        for (Object key : keys) {
+            if (key != null && lacking.size() < MAX_LATE && !holds(map, key)) {
+                lacking.add(key);
+            }
+        }
+        return lacking;
+    }
+
     private Round roundFor(int number) {
         Round round = current;
         return round.number >= number ? round : newRound(number);

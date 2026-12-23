@@ -35,7 +35,8 @@ Releases 1.13.2 and older are in [CHANGELOG-ARCHIVE.md](CHANGELOG-ARCHIVE.md).
   flush what is in it, another thread puts a new entry in, and the first then clears the map: the late
   entry is gone and was never closed. Quarkus ArC loses a bean's `@PreDestroy` that way. With the agent
   attached, `CONCURRENT_MAP_CHECK_THEN_ACT` reports that order as a `MEDIUM` prompt, one per
-  place that clears. On ArC 4.0.1 it names `ComputingCache.clear`.
+  place that clears. On ArC 4.0.1 it names `ComputingCache.clear`. An entry added with `merge`,
+  `compute` or `putAll` counts as well as one that is `put`.
 
 - **A value put back over an invalidation is reported** (#1945). A thread misses a key, another thread
   removes that key, finding nothing, or clears the map, and the first then puts what it had loaded:

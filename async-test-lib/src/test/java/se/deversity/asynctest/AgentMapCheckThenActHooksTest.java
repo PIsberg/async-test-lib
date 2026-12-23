@@ -2123,7 +2123,10 @@ class AgentMapCheckThenActHooksTest {
         List<Consumer<Map<Object, Object>>> puts = List.of(
                 map -> AgentCollectionHooks.mapPut(map, "late", "open"),
                 map -> AgentCollectionHooks.mapPutIfAbsent(map, "late", "open"),
-                map -> AgentCollectionHooks.mapComputeIfAbsent(map, "late", k -> "open"));
+                map -> AgentCollectionHooks.mapComputeIfAbsent(map, "late", k -> "open"),
+                map -> AgentCollectionHooks.mapCompute(map, "late", (k, held) -> "open"),
+                map -> AgentCollectionHooks.mapMerge(map, "late", "open", (held, more) -> more),
+                map -> AgentCollectionHooks.mapPutAll(map, Map.of("late", "open", "first", "again")));
         for (Consumer<Map<Object, Object>> walk : walks) {
             for (Consumer<Map<Object, Object>> put : puts) {
                 Map<Object, Object> open = open();
@@ -2178,7 +2181,18 @@ class AgentMapCheckThenActHooksTest {
         assertFalse(clearedAfterAWalk(clearAfterAWalk(refused, VALUES, () -> {
             AgentCollectionHooks.mapPutIfAbsent(refused, "first", "again");
             AgentCollectionHooks.mapComputeIfAbsent(refused, "first", k -> "again");
+            AgentCollectionHooks.mapCompute(refused, "first", (k, held) -> "again");
+            AgentCollectionHooks.mapCompute(refused, "late", (k, held) -> null);
+            AgentCollectionHooks.mapMerge(refused, "first", "again", (held, more) -> more);
+            AgentCollectionHooks.mapPutAll(refused, Map.of("first", "again"));
         }, () -> { })), "nor here");
+        Map<Object, Object> unasked = Collections.synchronizedMap(open()); // the clear cannot ask it either
+        assertFalse(clearedAfterAWalk(clearAfterAWalk(unasked, VALUES, () -> {
+            AgentCollectionHooks.mapCompute(unasked, "first", (k, held) -> "again");
+            AgentCollectionHooks.mapCompute(unasked, "late", (k, held) -> null);
+            AgentCollectionHooks.mapMerge(unasked, "first", "again", (held, more) -> more);
+            AgentCollectionHooks.mapPutAll(unasked, Map.of("first", "again"));
+        }, () -> { })), "nor on a wrapper, where the hook alone decides");
         for (Consumer<Map<Object, Object>> takes : List.<Consumer<Map<Object, Object>>>of(
                 map -> AgentCollectionHooks.mapRemove(map, "late"),
                 map -> AgentCollectionHooks.mapRemove(map, "late", "open"))) {

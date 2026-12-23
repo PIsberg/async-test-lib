@@ -1,7 +1,9 @@
 package se.deversity.asynctest;
 
+import java.util.List;
 import java.util.Map;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.function.BiFunction;
 import java.util.function.Function;
 
 import org.jspecify.annotations.Nullable;
@@ -57,6 +59,38 @@ final class MapWalkHooks {
             computed.set(value != null);
             return value;
         };
+    }
+
+    /** {@return {@code remapping}, setting {@code computed} when it gives a key the map lacks a value to add} */
+    static BiFunction<Object, Object, Object> noting(BiFunction<Object, Object, Object> remapping,
+                                                     AtomicBoolean computed) {
+        return (key, held) -> {
+            Object value = remapping.apply(key, held);
+            computed.set(held == null && value != null);
+            return value;
+        };
+    }
+
+    /**
+     * {@return {@code remapping} of a {@code merge}, clearing {@code computed} when it is called: the map
+     * calls it for a key it holds, and stores the value itself for one it lacks}
+     */
+    static BiFunction<Object, Object, Object> notingMerge(BiFunction<Object, Object, Object> remapping,
+                                                          AtomicBoolean computed) {
+        return (held, more) -> {
+            computed.set(false);
+            return remapping.apply(held, more);
+        };
+    }
+
+    /**
+     * {@return those of {@code keys} that {@code receiver} lacks, for {@link #added} once a
+     * {@code putAll} returned} Empty when nobody walks the map, and for one that is not the JDK's own,
+     * which may do anything when it is asked.
+     */
+    static List<Object> lacking(@Nullable Object walks, Map<?, ?> receiver, List<Object> keys) {
+        NonAtomicConcurrentMapUpdateDetector detector = walks == null ? null : detector();
+        return detector == null ? List.of() : detector.agentLacks(receiver, keys);
     }
 
     /** Notes that a conditional removal took {@code key} out. */

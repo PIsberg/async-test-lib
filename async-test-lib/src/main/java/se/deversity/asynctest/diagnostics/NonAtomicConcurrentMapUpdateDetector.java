@@ -753,6 +753,18 @@ public final class NonAtomicConcurrentMapUpdateDetector {
     }
 
     /**
+     * {@return those of {@code keys} that {@code map} lacks, which a {@code putAll} is about to add (#2013)}
+     * Empty for a map that cannot be asked without side effects.
+     *
+     * @param map  the map about to be written, by identity
+     * @param keys the keys of the entries copied
+     * @since 1.17.0
+     */
+    public List<Object> agentLacks(Map<?, ?> map, List<Object> keys) {
+        return SnapshotThenClear.lacks(map, keys);
+    }
+
+    /**
      * Records that a store added an entry while other threads walked the map (#2013).
      *
      * @param underWay what {@link #agentStoring} answered before the call

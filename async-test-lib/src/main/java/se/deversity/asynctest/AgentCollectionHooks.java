@@ -2143,10 +2143,16 @@ public final class AgentCollectionHooks {
         } catch (RuntimeException unreadable) { // NOPMD AvoidCatchingGenericException - putAll below reports it
             // nothing published past here
         }
+        Object walks = MapWalkHooks.underWay(receiver);
+        List<Object> added = walks == null ? List.of()
+                : MapWalkHooks.lacking(walks, receiver, released.stream().map(entry -> entry[0]).toList());
         boolean completed = false;
         try {
             receiver.putAll(source);
             completed = true;
+            for (Object key : added) {
+                MapWalkHooks.added(walks, receiver, key);
+            }
         } finally {
             if (!completed) {
                 withdrawWhatPutAllDidNotStore(receiver, released);
@@ -2738,7 +2744,18 @@ public final class AgentCollectionHooks {
         HeldLocks.acquired(token);
         try {
             publishingKey(receiver, key);
-            return received(receiver, receiver.compute(key, publishing(receiver, remapping, token)));
+            BiFunction<Object, Object, Object> publishing = publishing(receiver, remapping, token);
+            Object walks = MapWalkHooks.underWay(receiver);
+            java.util.concurrent.atomic.AtomicBoolean computed =
+                    walks != null && publishing != null ? new java.util.concurrent.atomic.AtomicBoolean() : null;
+            if (computed != null) {
+                publishing = MapWalkHooks.noting(publishing, computed);
+            }
+            Object current = receiver.compute(key, publishing);
+            if (computed != null && computed.get()) {
+                MapWalkHooks.added(walks, receiver, key);
+            }
+            return received(receiver, current);
         } finally {
             HeldLocks.released(token);
         }
@@ -2850,9 +2867,19 @@ public final class AgentCollectionHooks {
             boolean published = publishing(receiver, value);
             boolean completed = false;
             Object merged = null;
+            BiFunction<Object, Object, Object> publishing = publishing(receiver, remapping, token);
+            Object walks = MapWalkHooks.underWay(receiver);
+            java.util.concurrent.atomic.AtomicBoolean absent =
+                    walks != null && publishing != null ? new java.util.concurrent.atomic.AtomicBoolean(true) : null;
+            if (absent != null) {
+                publishing = MapWalkHooks.notingMerge(publishing, absent);
+            }
             try {
-                merged = receiver.merge(key, value, publishing(receiver, remapping, token));
+                merged = receiver.merge(key, value, publishing);
                 completed = true;
+                if (absent != null && absent.get()) {
+                    MapWalkHooks.added(walks, receiver, key);
+                }
             } finally {
                 // A merge that threw, from the map or the function, stored nothing (#1418).
                 if (!completed) {
