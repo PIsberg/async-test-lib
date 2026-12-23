@@ -29,20 +29,38 @@ public final class CarriedLocks {
         this.holders = holders;
     }
 
-    /** {@return the locks of both, {@code null} when neither has any} */
+    /**
+     * {@return the locks of both, {@code null} when neither has any} Each hold is there once: work that hands
+     * over work, which hands over work, names the same ones again every time.
+     */
     static @Nullable CarriedLocks both(@Nullable CarriedLocks one, @Nullable CarriedLocks other) {
         if (one == null || other == null) {
             return one == null ? other : one;
         }
-        int first = one.locks.length;
-        int all = first + other.locks.length;
-        IdentityKey[] locks = Arrays.copyOf(one.locks, all);
-        boolean[] shared = Arrays.copyOf(one.shared, all);
-        long[] holders = Arrays.copyOf(one.holders, all);
-        System.arraycopy(other.locks, 0, locks, first, all - first);
-        System.arraycopy(other.shared, 0, shared, first, all - first);
-        System.arraycopy(other.holders, 0, holders, first, all - first);
-        return new CarriedLocks(locks, shared, holders);
+        int kept = one.locks.length;
+        IdentityKey[] locks = Arrays.copyOf(one.locks, kept + other.locks.length);
+        boolean[] shared = Arrays.copyOf(one.shared, locks.length);
+        long[] holders = Arrays.copyOf(one.holders, locks.length);
+        for (int i = 0; i < other.locks.length; i++) {
+            if (!one.names(other.locks[i].referent(), other.holders[i], other.shared[i])) {
+                locks[kept] = other.locks[i];
+                shared[kept] = other.shared[i];
+                holders[kept] = other.holders[i];
+                kept++;
+            }
+        }
+        return kept == one.locks.length ? one : new CarriedLocks(Arrays.copyOf(locks, kept),
+                Arrays.copyOf(shared, kept), Arrays.copyOf(holders, kept));
+    }
+
+    @SuppressWarnings({"ReferenceEquality", "PMD.CompareObjectsWithEquals"}) // locks are told apart by identity
+    private boolean names(@Nullable Object lock, long holder, boolean sharedThere) {
+        for (int i = 0; i < locks.length; i++) {
+            if (holders[i] == holder && shared[i] == sharedThere && locks[i].referent() == lock) {
+                return true;
+            }
+        }
+        return false;
     }
 
     /** {@return whether both name the same holds} A new one is made at each hand-off. */

@@ -212,6 +212,7 @@ class StartJoinFeedsLockOrderTest {
     void aParallelStreamIsHeard() throws InterruptedException {
         assertReported(StartJoinOrderBean::aParallelStream);
         assertSilent(StartJoinOrderBean::oneParallelStreamAfterAnother);
+        assertSilent(StartJoinOrderBean::eitherSideOfASort);
     }
 
     @Test

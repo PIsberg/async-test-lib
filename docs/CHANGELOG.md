@@ -30,6 +30,13 @@ Releases 1.13.2 and older are in [CHANGELOG-ARCHIVE.md](CHANGELOG-ARCHIVE.md).
   code that shares a future between threads was reported as a race on what the task wrote, and by
   `LOCK_ORDER` when the getter then nested the same locks the other way round.
 
+- **A cancelled task's writes are no longer taken as seen by whoever finds its future done** (#2278). The same
+  goes for a future that a timeout or a `complete` finished while its task still ran. That hid a race between
+  such a task and the thread that went on without it.
+
+- **What a parallel stream runs after a `sorted` comes after all it ran before it**, so a plain field that one
+  side writes and the other reads is no longer reported.
+
 - **A count in an `AtomicLong` orders whoever completes it** (#2266), as one in an `AtomicInteger` does:
   with `fields=true`, the thread that finds `bytes.incrementAndGet() == total` comes after the others, so what
   it then reads of theirs is no longer reported. So does an `int` count compared with a `long`.

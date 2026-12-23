@@ -1243,6 +1243,25 @@ class LockOrderValidatorTest {
                 "nothing says the second thread knows of the signal");
     }
 
+    /** Each stage of a recursion that completes at once runs inside the one before it, under the same lock (#2279 review). */
+    @Test
+    void aChainOfStagesCarriesEachHoldOnce() {
+        LockOrderValidator validator = new LockOrderValidator();
+        ReentrantLock lock = new ReentrantLock();
+        validator.markInvocationStart();
+        lock.lock();
+        validator.recordLockAcquisition(lock);
+        CarriedLocks carried = validator.handingOver();
+        for (int i = 0; i < 20; i++) {
+            LockOrderValidator.stageStarting(validator, carried);
+            carried = validator.handingOver();
+        }
+        LockOrderValidator.taskEnded(null);
+        validator.recordLockRelease(lock);
+        lock.unlock();
+        assertEquals(1, carried == null ? 0 : carried.locks.length);
+    }
+
     /** Past the hand-offs one round keeps, the round is not judged: a prompt that may be wrong is worse than none. */
     @Test
     void aRoundWithTooManySignalsIsNotJudged() throws InterruptedException {

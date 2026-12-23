@@ -99,12 +99,12 @@ abstract class CounterKind {
             returned = before ? from : to;
         }
 
-        /** The value of the step {@code comparedAt} was compared with a number equal to it. */
-        void met(long value, int comparedAt) {
-            met = site == comparedAt && value == returned;
+        /** The step {@code comparedAt} was compared, with {@code one} and {@code other} on the two sides. */
+        void meets(long one, long other, int comparedAt) {
+            met = one == other && site == comparedAt && one == returned;
         }
 
-        /** {@return {@link #completed} for the comparison {@link #met} was told of, {@code null} for any other} */
+        /** {@return {@link #completed} when the comparison {@link #meets} was last told of was met, else {@code null}} */
         HappensBefore.@Nullable Stamp found(int comparedAt) {
             if (!met) {
                 return null;

@@ -130,6 +130,17 @@ class CountedUpWeavingTest {
     }
 
     @Test
+    @DisplayName("a limit that is just met does not make the next look at the count a finder's")
+    void aLimitJustMetSaysNothingToTheNextLook() throws InterruptedException {
+        CountedUp counter = new CountedUp(2);
+        Party first = after(CountedUp::aLimitAndThenAnotherLook, counter);
+        Party last = after(CountedUp::aLimitAndThenAnotherLook, counter);
+
+        assertEquals(List.of(true, false), List.of(first.said(), last.said()));
+        assertFalse(knows(last, first), "two of two were let in, and neither waited for the other");
+    }
+
+    @Test
     @DisplayName("a long gauge orders nobody, nor does one beside a long counter that only goes up")
     void aLongGaugeOrdersNobody() throws InterruptedException {
         for (Predicate<CountedUp> enter : List.<Predicate<CountedUp>>of(

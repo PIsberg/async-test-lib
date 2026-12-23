@@ -741,7 +741,8 @@ by that work too, while its holder has it; a holder that gave it back and took i
 apart, and a timer task carries none. Not every ordering is seen: a flag polled under a
 lock nobody signals under, or a volatile flag without `fields=true`
 is not, so code that relies on one of them can still be reported. A signal is credited to this detector
-alone, and a round with more than 512 such hand-offs is not judged. A function a `CompletableFuture` stage
+alone, and a round with more than 512 such hand-offs, or one that comes after 16,384 in the run, is not judged for
+such threads. What runs before and after a `sorted` in one parallel stream is ordered. A function a `CompletableFuture` stage
 or a parallel stream runs is recorded as a task is (#2279); a coroutine records nothing. Two workers are judged without that rule: an order this run took is no
 proof that every run does (#1257).
 

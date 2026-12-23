@@ -11,6 +11,7 @@ import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionStage;
 import java.util.concurrent.ForkJoinPool;
 import java.util.concurrent.ForkJoinWorkerThread;
+import java.util.concurrent.Future;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.atomic.AtomicReferenceArray;
 import java.util.function.BiConsumer;
@@ -114,10 +115,18 @@ final class AgentHandOffHooks {
             return finished;
         }
 
-        /** Publishes the stamp the work finished with, before its future completes. */
+        /**
+         * Publishes the stamp the work finished with, before its future completes. When the future is done
+         * already, a {@code cancel}, a timeout or a {@code complete} did that, and whoever sees it done knows
+         * nothing of what this work did.
+         */
         final void finishedWith(HappensBefore.Stamp stamp) {
-            finished = stamp;
             Outcome known = outcome;
+            if (known != null && known.isDone()) {
+                return;
+            }
+            finished = stamp;
+            known = outcome;
             if (known != null) {
                 known.finished = stamp;
             }
@@ -143,6 +152,10 @@ final class AgentHandOffHooks {
 
         Outcome(Object future) {
             super(future);
+        }
+
+        boolean isDone() {
+            return get() instanceof Future<?> future && future.isDone();
         }
     }
 

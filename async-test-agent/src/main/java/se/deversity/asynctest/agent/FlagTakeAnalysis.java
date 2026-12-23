@@ -72,9 +72,10 @@ final class FlagTakeAnalysis {
 
     /**
      * The stores of one method that take a flag, each by its place among the method's {@code PUTFIELD}s of a
-     * boolean.
+     * boolean or a {@code Thread}.
      *
-     * @param looked those that store the opposite of what the method found
+     * @param looked those that store the opposite of what the method found, or the current thread where it found
+     *               that no other has the object
      * @param ofNew  those to an object the method made, which take the flag if they change it
      */
     record Takes(BitSet looked, BitSet ofNew) {
@@ -432,6 +433,8 @@ final class FlagTakeAnalysis {
         private String numbersSince = "";
         /** The flag the branch being executed tests. */
         private @Nullable String tested;
+        /** What was known of it before that branch, one frame serving both ways. */
+        private @Nullable Integer foundBefore;
         private final int id;
         private final Symbols symbols;
         /** The last instruction executed on this frame and the way its branch went, else {@code null}. */
@@ -518,6 +521,7 @@ final class FlagTakeAnalysis {
                 // compared with the current thread, or written as a comparison with null
                 tested = other.constant >= 0 ? ownerIn(one) : one.constant >= 0 ? ownerIn(other) : null;
             }
+            foundBefore = tested == null ? null : found.get(tested);
             String constructed = null;
             if (insn instanceof MethodInsnNode call) {
                 if ("<init>".equals(call.name)) {
@@ -574,9 +578,13 @@ final class FlagTakeAnalysis {
                 case Opcodes.IFNE, Opcodes.IFNONNULL -> found.put(tested, jumps ? 1 : 0);
                 default -> {
                     // The current thread's, or nobody's: no other thread has it either way. Not the current
-                    // one's says nothing that was not known.
+                    // one's says nothing that was not known, and this frame may come from the other way.
                     if (jumps == (opcode == Opcodes.IF_ACMPEQ)) {
                         found.put(tested, 0);
+                    } else if (foundBefore == null) {
+                        found.remove(tested);
+                    } else {
+                        found.put(tested, foundBefore);
                     }
                 }
             }

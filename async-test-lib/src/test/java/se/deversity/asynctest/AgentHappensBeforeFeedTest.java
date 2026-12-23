@@ -28,6 +28,7 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.concurrent.LinkedBlockingQueue;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
@@ -2658,6 +2659,82 @@ class AgentHappensBeforeFeedTest {
         }
         assertTrue(observedElsewhereReported(Elsewhere.READ_FIRST), "read before the woven get");
         assertTrue(observedElsewhereReported(Elsewhere.GET_ANOTHER), "the result of another task says nothing");
+    }
+
+    /**
+     * A future that is done although its task still runs, by {@code finish}, and that a thread sees done after
+     * the task has written its output all the same (#2278 review).
+     */
+    private static boolean outputOfAnAbandonedTaskReported(boolean completable, boolean bySubmitter,
+                                                           java.util.function.Consumer<Future<Object>> finish)
+            throws Exception {
+        RaceConditionDetector detector = new RaceConditionDetector();
+        Box output = new Box();
+        ExecutorService writers = Executors.newSingleThreadExecutor();
+        CountDownLatch started = new CountDownLatch(1);
+        CountDownLatch abandoned = new CountDownLatch(1);
+        AtomicReference<Throwable> failed = new AtomicReference<>();
+        AtomicReference<Future<Object>> shared = new AtomicReference<>();
+        Runnable write = () -> {
+            started.countDown();
+            try {
+                abandoned.await(); // unwoven, as every latch here: the model sees none of this order
+            } catch (InterruptedException e) {
+                failed.set(e);
+            }
+            output.value = 1;
+            detector.recordFieldWrite(output, "value");
+        };
+        Runnable observe = () -> {
+            assertTrue(AgentConcurrencyUtilHooks.isDone(shared.get()));
+            detector.recordFieldRead(output, "value");
+        };
+        Thread submitter = new Thread(() -> {
+            try {
+                shared.set((Future<Object>) (Object) (completable
+                        ? AgentConcurrencyUtilHooks.runAsync(write, writers)
+                        : AgentConcurrencyUtilHooks.submit(writers, write)));
+                started.await();
+                finish.accept(shared.get());
+                abandoned.countDown();
+                writers.shutdown();
+                assertTrue(writers.awaitTermination(30, TimeUnit.SECONDS));
+                if (bySubmitter) {
+                    observe.run();
+                }
+            } catch (Throwable thrown) { // NOPMD AvoidCatchingThrowable - asserted on the test thread
+                failed.set(thrown);
+            }
+        });
+        submitter.start();
+        submitter.join();
+        if (!bySubmitter) {
+            Thread observer = new Thread(() -> {
+                try {
+                    observe.run();
+                } catch (Throwable thrown) { // NOPMD AvoidCatchingThrowable - asserted on the test thread
+                    failed.set(thrown);
+                }
+            });
+            observer.start();
+            observer.join();
+        }
+        assertNull(failed.get(), "the set-up failed");
+        return detector.analyzeRaceConditions().hasIssues();
+    }
+
+    @Test
+    @DisplayName("a future done by a cancel, a timeout or a complete says nothing of what its task did (#2278)")
+    void aFutureItsTaskDidNotCompletePublishesNothing() throws Exception {
+        for (boolean bySubmitter : new boolean[] {true, false}) {
+            assertTrue(outputOfAnAbandonedTaskReported(false, bySubmitter, future -> future.cancel(false)),
+                    "a cancelled FutureTask, seen by its submitter: " + bySubmitter);
+            assertTrue(outputOfAnAbandonedTaskReported(true, bySubmitter, future -> future.cancel(false)),
+                    "a cancelled CompletableFuture, seen by its submitter: " + bySubmitter);
+            assertTrue(outputOfAnAbandonedTaskReported(true, bySubmitter,
+                    future -> ((CompletableFuture<Object>) future).complete(null)),
+                    "a value of somebody else's, seen by its submitter: " + bySubmitter);
+        }
     }
 
     /**

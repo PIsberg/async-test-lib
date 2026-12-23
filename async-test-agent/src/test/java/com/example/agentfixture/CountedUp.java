@@ -132,6 +132,15 @@ public class CountedUp {
         return bytes.incrementAndGet() > parties.length;
     }
 
+    /** {@return whether the count is one, asked after a limit check that the count just met} */
+    public boolean aLimitAndThenAnotherLook() {
+        long count = bytes.incrementAndGet();
+        if (count > parties.length) {
+            return false;
+        }
+        return count == 1L;
+    }
+
     public boolean theLongLimitUnder() {
         return parties.length < bytes.incrementAndGet();
     }

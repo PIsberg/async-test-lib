@@ -252,7 +252,7 @@ public class LockOrderValidator implements RoundScoped {
     }
 
     /**
-     * {@link #taskStarting} for a function a {@code CompletableFuture} stage or a parallel stream runs, which may run inside
+     * {@link #taskStarting} for a function a {@code CompletableFuture} stage runs, which may run inside
      * work the thread does already: what that came with keeps guarding it (#2279).
      *
      * @param validator       the validator of the run that registered it, {@code null} for none

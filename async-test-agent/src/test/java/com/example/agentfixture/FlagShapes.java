@@ -233,6 +233,28 @@ public class FlagShapes {
         }
     }
 
+    synchronized void notWhenItOnlyKnowsItIsAnother() {
+        Thread me = Thread.currentThread();
+        if (owner == me) {
+            holds++;
+            return;
+        }
+        owner = me;
+        holds = 1;
+    }
+
+    synchronized void notWhenAnotherOwnedItAndItSaysSo() {
+        Thread me = Thread.currentThread();
+        if (owner != null) {
+            if (owner == me) {
+                holds++;
+                return;
+            }
+            warnings++;
+        }
+        owner = me;
+    }
+
     synchronized void notAsOwnerWithoutALook() {
         owner = Thread.currentThread();
     }

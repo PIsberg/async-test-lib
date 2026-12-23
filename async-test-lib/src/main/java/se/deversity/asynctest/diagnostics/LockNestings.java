@@ -251,24 +251,18 @@ final class LockNestings {
         /** {@return the locks this thread holds and those its own work came with, {@code null} for none} */
         @Nullable CarriedLocks handOver(@Nullable CarriedLocks carried) {
             dropStaleHolds();
-            int more = carried == null ? 0 : carried.locks.length;
-            if (size + more == 0) {
-                return null;
+            if (size == 0) {
+                return carried;
             }
-            IdentityKey[] locks = new IdentityKey[size + more];
-            boolean[] modes = new boolean[size + more];
-            long[] holders = new long[size + more];
+            IdentityKey[] locks = new IdentityKey[size];
+            boolean[] modes = new boolean[size];
+            long[] holders = new long[size];
             for (int i = 0; i < size; i++) {
                 locks[i] = keyAt(i);
                 modes[i] = shared[i];
                 holders[i] = threadId;
             }
-            if (carried != null) {
-                System.arraycopy(carried.locks, 0, locks, size, more);
-                System.arraycopy(carried.shared, 0, modes, size, more);
-                System.arraycopy(carried.holders, 0, holders, size, more);
-            }
-            return new CarriedLocks(locks, modes, holders);
+            return CarriedLocks.both(new CarriedLocks(locks, modes, holders), carried);
         }
 
         /** {@return whether {@link #heldByCurrentThread} can tell for {@code lock}} */

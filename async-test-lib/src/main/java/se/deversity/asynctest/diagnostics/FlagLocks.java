@@ -21,7 +21,7 @@ import java.util.concurrent.atomic.AtomicInteger;
  * <p>A flag guards only while everything seen of it agrees with that. It is given up for the rest of the
  * run, for that object, when it is
  * <ul>
- *   <li>taken while taken, or set to the taken value by a store that did not look: it keeps nobody out;</li>
+ *   <li>taken while taken, unless the thread that has it stores itself as the owner again, or set to the taken value by a store that did not look: it keeps nobody out;</li>
  *   <li>cleared by a thread other than the one that took it: it is a signal, and what the first thread did
  *       after the clearing is ordered with nothing;</li>
  *   <li>stored under no lock that every store of it had in common.</li>

@@ -3365,11 +3365,8 @@ public final class TelemetryRegistry {
      * @since 1.17.0
      */
     public static int compareCount(long one, long other, int site) {
-        if (one == other) {
-            HappensBefore.countMet(one, site);
-            return 0;
-        }
-        return one < other ? -1 : 1;
+        HappensBefore.countMeets(one, other, site);
+        return Long.compare(one, other);
     }
 
     /**
@@ -3384,7 +3381,7 @@ public final class TelemetryRegistry {
     }
 
     /**
-     * Weaves what follows an {@code AtomicInteger} increment whose value the method may compare
+     * Weaves what follows an increment of an atomic counter whose value the method may compare
      * (#2266): see {@link HappensBefore#countMade}.
      *
      * @param site the number of the increment in the woven code, never 0

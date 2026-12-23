@@ -193,7 +193,7 @@ import org.jspecify.annotations.Nullable;
  *       taker after both givers.
  *   <li>A function a dependent {@code CompletableFuture} stage runs ({@code thenApply} and the
  *       rest) is ordered after the registering thread and the completions it waits for, and a
- *       join of its stage on the registering thread after it; an {@code Either} stage carries
+ *       join of its stage after it; an {@code Either} stage carries
  *       only the registering thread's clock (#741).
  *   <li>A {@code CyclicBarrier}'s barrier action is ordered after every party's arrival and
  *       before every party's return (#1267). A barrier whose fields cannot be read, because
@@ -673,20 +673,22 @@ public final class HappensBefore {
 
     /**
      * The first half of {@link #countReached} where the comparison and the jump on it are two instructions
-     * (#2266): {@code value} met the number it was compared with.
+     * (#2266): whether the count met the number it was compared with. An unequal comparison is told as well, or
+     * the jump after it would take the one before, a limit check's, for its own.
      *
-     * @param value the count
+     * @param one   one side of the comparison
+     * @param other the other side
      * @param site  the raise the count came from
      * @since 1.17.0
      */
     @API(status = Status.INTERNAL)
-    public static void countMet(long value, int site) {
-        CLOCKS.get().lastCount.met(value, site);
+    public static void countMeets(long one, long other, int site) {
+        CLOCKS.get().lastCount.meets(one, other, site);
     }
 
     /**
      * The other half: the code jumps on that comparison as whoever completes a count does. Does what
-     * {@link #countReached} does when the comparison just made was {@link #countMet}, and nothing otherwise.
+     * {@link #countReached} does when the comparison just made found the count equal ({@link #countMeets}), and nothing otherwise.
      *
      * @param site the raise the count came from
      * @since 1.17.0

@@ -569,7 +569,7 @@ final class FieldAccessWeaver {
             }
         }
 
-        /** {@return per method, the boolean stores that take a flag (#2270); empty when the analysis fails} */
+        /** {@return per method, the flag stores that take a flag (#2270, #2273); empty when the analysis fails} */
         private static Map<String, FlagTakeAnalysis.Takes> flagTakes(byte[] bytes) {
             try {
                 return FlagTakeAnalysis.takesByMethod(bytes);

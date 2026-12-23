@@ -374,6 +374,16 @@ public class StartJoinOrderBean {
         forward();
     }
 
+    /** One parallel stream, whose {@code sorted} takes in every element before it hands on the first. */
+    public void eitherSideOfASort() {
+        CyclicBarrier bothRunning = new CyclicBarrier(2);
+        IntStream.range(0, 2).parallel().map(i -> {
+            meet(bothRunning);
+            forward();
+            return i;
+        }).sorted().forEach(i -> reverse());
+    }
+
     // --- not kept apart --------------------------------------------------------------------------
 
     /** Two children, neither waiting for the other. */
