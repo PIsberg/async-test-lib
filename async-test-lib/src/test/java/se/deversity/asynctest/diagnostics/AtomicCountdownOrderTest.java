@@ -244,14 +244,14 @@ class AtomicCountdownOrderTest {
         AtomicInteger done = new AtomicInteger();
         Party first = after(() -> TelemetryRegistry.incrementAndGetAtomicInteger(done));
         Party unequal = after(() -> TelemetryRegistry.countCompared(
-                TelemetryRegistry.incrementAndGetAtomicInteger(done), 9));
+                TelemetryRegistry.incrementAndGetAtomicInteger(done), 9, false));
         Party another = after(() -> {
             TelemetryRegistry.incrementAndGetAtomicInteger(done);
-            TelemetryRegistry.countCompared(9, 9); // two other numbers, equal
+            TelemetryRegistry.countCompared(9, 9, false); // two other numbers, equal
         });
         Party last = after(() -> TelemetryRegistry.countCompared(
-                4, TelemetryRegistry.incrementAndGetAtomicInteger(done)));
-        Party stranger = after(() -> TelemetryRegistry.countCompared(4, 4));
+                4, TelemetryRegistry.incrementAndGetAtomicInteger(done), false));
+        Party stranger = after(() -> TelemetryRegistry.countCompared(4, 4, false));
 
         assertFalse(knows(unequal, first), "nothing was complete");
         assertFalse(knows(another, first), "the count was not what was compared");

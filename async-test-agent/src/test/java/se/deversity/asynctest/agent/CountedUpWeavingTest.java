@@ -57,7 +57,8 @@ class CountedUpWeavingTest {
                 Named.of("(count = done.incrementAndGet()) == n", CountedUp::assignedInTheTest),
                 Named.of("done.getAndIncrement() == n - 1", CountedUp::theOneBefore),
                 Named.of("done.addAndGet(1) == max(n, 1)", CountedUp::added),
-                Named.of("updater.incrementAndGet(this) == n", CountedUp::throughAnUpdater));
+                Named.of("updater.incrementAndGet(this) == n", CountedUp::throughAnUpdater),
+                Named.of("done.incrementAndGet() == numbers[0]", CountedUp::amongTheParties));
     }
 
     @TestFactory
@@ -81,7 +82,9 @@ class CountedUpWeavingTest {
     Stream<DynamicTest> aLimitOrdersNobody() {
         return DynamicTest.stream(Stream.<Named<Predicate<CountedUp>>>of(
                 Named.of("done.incrementAndGet() > n", CountedUp::overTheLimit),
-                Named.of("n < done.incrementAndGet()", CountedUp::theLimitUnder)), enter -> {
+                Named.of("n < done.incrementAndGet()", CountedUp::theLimitUnder),
+                Named.of("done.getAndIncrement() >= n", CountedUp::noSlotLeft),
+                Named.of("(slot = done.getAndIncrement()) < n", CountedUp::slotTaken)), enter -> {
             CountedUp counter = new CountedUp(2);
             Party first = after(enter, counter);
             Party second = after(enter, counter);
@@ -107,6 +110,38 @@ class CountedUpWeavingTest {
         Party last = after(CountedUp::equalToTheNumber, counter);
 
         assertTrue(last.said(), "three are in");
+        assertFalse(knows(last, first), "but the first may have come later");
+    }
+
+    @TestFactory
+    @DisplayName("a gauge beside a counter that only goes up is still a gauge")
+    Stream<DynamicTest> aGaugeBesideACounterOrdersNobody() {
+        return DynamicTest.stream(Stream.<Named<Predicate<CountedUp>>>of(
+                Named.of("total.incrementAndGet() in between", CountedUp::whileAnotherGoesUp),
+                Named.of("a method that counts in between", CountedUp::whileAnotherIsMarked)), enter -> {
+            CountedUp counter = new CountedUp(2);
+            after(c -> {
+                c.equalToTheNumber();
+                c.leave();
+                return false;
+            }, counter);
+            Party first = after(enter, counter);
+            Party last = after(enter, counter);
+
+            assertTrue(last.said(), "two are in, and the total passes two as well");
+            assertFalse(knows(last, first), "but the first may have come later");
+        });
+    }
+
+    @Test
+    @DisplayName("a gauge lowered to a number another counter has just reached orders nobody")
+    void aLoweredGaugeOrdersNobody() throws InterruptedException {
+        CountedUp counter = new CountedUp(1);
+        Party first = after(CountedUp::loweredToTheNumber, counter);
+        after(c -> c.overTheLimit() | c.overTheLimit() | c.overTheLimit(), counter);
+        Party last = after(CountedUp::loweredToTheNumber, counter);
+
+        assertTrue(last.said(), "one is left");
         assertFalse(knows(last, first), "but the first may have come later");
     }
 

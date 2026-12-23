@@ -16,15 +16,17 @@ import org.jspecify.annotations.Nullable;
  * <p>Whoever brings a count to N comes after the other N - 1 in every schedule, but the increment's hook
  * sees only the values, and a statistic passes N as well. So the comparison is marked instead. Before an
  * {@code int} comparison one of whose operands is a count, both operands are copied and handed to
- * {@code TelemetryRegistry.countCompared}, which looks whether they are equal. {@code >=}, and
- * {@code <} for its other branch, are followed too; {@code >} and {@code <=} are not, since a limit
- * that is met exactly has let everybody in and says nothing about who is done.
+ * {@code TelemetryRegistry.countCompared}, which looks whether they are equal. For a count that includes
+ * the caller, {@code >=}, and {@code <} for its other branch, are followed too; {@code >} and {@code <=}
+ * are not, since a limit that is met exactly has let everybody in and says nothing about who is done.
+ * {@code getAndIncrement() >= n} is that limit once more, so what a counter held before is followed into
+ * {@code ==} and {@code !=} only.
  *
- * <p>Insert-only and branch-free: {@code DUP2} and a {@code void} call, so the frames stay valid and only
- * {@code maxStack} grows. Where the count is on the stack is followed through one straight run of
- * instructions, and through the one local it was last stored in. What the walk cannot follow is forgotten,
- * which leaves the comparison unmarked. A mistake the other way costs little: the hook also checks that
- * the number is what this thread's last increment returned.
+ * <p>Insert-only and branch-free: {@code DUP2}, a constant and a {@code void} call, so the frames stay
+ * valid and only {@code maxStack} grows. Where the count is on the stack is followed through one straight
+ * run of instructions, and through the one local it was last stored in, up to a call that may count
+ * something else: the hook knows only what this thread counted last. What the walk cannot follow is
+ * forgotten, which leaves the comparison unmarked.
  */
 final class CountedUpWeaver extends MethodVisitor {
 
@@ -49,6 +51,9 @@ final class CountedUpWeaver extends MethodVisitor {
     /** Whether the slot just above the count is a copy of it, as in {@code (n = count()) == all}. */
     private boolean copied;
 
+    /** Whether the count is what the counter held before the caller's own step. */
+    private boolean before;
+
     CountedUpWeaver(MethodVisitor delegate) {
         super(Opcodes.ASM9, delegate);
     }
@@ -69,9 +74,13 @@ final class CountedUpWeaver extends MethodVisitor {
         super.visitMethodInsn(opcode, owner, name, descriptor, isInterface);
         int sizes = Type.getArgumentsAndReturnSizes(descriptor);
         moved((sizes >> 2) - (opcode == Opcodes.INVOKESTATIC ? 1 : 0), sizes & 3);
+        if (!owner.startsWith("java/") || owner.startsWith("java/util/concurrent/atomic/")) {
+            local = NOWHERE; // may have counted something else, which the hook would take for this count
+        }
         if (opcode == Opcodes.INVOKEVIRTUAL && (ATOMIC.equals(owner) || UPDATER.equals(owner))
                 && COUNTS.contains(name)) {
             above = 0;
+            before = name.startsWith("getAnd");
         }
     }
 
@@ -79,13 +88,14 @@ final class CountedUpWeaver extends MethodVisitor {
     public void visitJumpInsn(int opcode, Label label) {
         boolean complete = switch (opcode) {
             case Opcodes.IF_ICMPEQ, Opcodes.IF_ICMPNE -> above == 0 || above == 1;
-            case Opcodes.IF_ICMPLT, Opcodes.IF_ICMPGE -> above == 1; // count >= n, count < n
-            case Opcodes.IF_ICMPGT, Opcodes.IF_ICMPLE -> above == 0; // n <= count, n > count
+            case Opcodes.IF_ICMPLT, Opcodes.IF_ICMPGE -> above == 1 && !before; // count >= n, count < n
+            case Opcodes.IF_ICMPGT, Opcodes.IF_ICMPLE -> above == 0 && !before; // n <= count, n > count
             default -> false;
         };
         if (complete) {
             super.visitInsn(Opcodes.DUP2);
-            super.visitMethodInsn(Opcodes.INVOKESTATIC, REGISTRY, "countCompared", "(II)V", false);
+            super.visitInsn(before ? Opcodes.ICONST_1 : Opcodes.ICONST_0);
+            super.visitMethodInsn(Opcodes.INVOKESTATIC, REGISTRY, "countCompared", "(IIZ)V", false);
         }
         lost();
         super.visitJumpInsn(opcode, label);
@@ -99,7 +109,7 @@ final class CountedUpWeaver extends MethodVisitor {
             above = 1;
             copied = true;
         } else if (opcode == Opcodes.IADD || opcode == Opcodes.ISUB || opcode == Opcodes.IMUL
-                || opcode == Opcodes.IDIV) {
+                || opcode == Opcodes.IDIV || opcode == Opcodes.IALOAD) {
             moved(2, 1);
         } else if (opcode == Opcodes.ARRAYLENGTH) {
             moved(1, 1);

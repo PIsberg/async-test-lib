@@ -1,5 +1,7 @@
 package se.deversity.asynctest.diagnostics;
 
+import org.jspecify.annotations.Nullable;
+
 /**
  * What the steps of an atomic counter have shown it to be: a countdown, a reference count, a count up
  * to some N, or a gauge, which passes any value by the luck of one schedule ({@link
@@ -47,5 +49,46 @@ abstract class CounterKind {
     /** {@return whether nobody ever lowered the counter, so its Nth raise comes after N - 1 others} */
     final boolean onlyWentUp() {
         return !fell;
+    }
+
+    /**
+     * The step one thread made last of any counter, until it compared the count: what the comparison may
+     * be about. Read and written by that thread only.
+     */
+    static final class LastStep {
+
+        /** The counter, or {@code null} when the step lowered it or the count was compared. */
+        private @Nullable CounterKind counter;
+
+        /** What the step released, with what every earlier step had. */
+        private HappensBefore.@Nullable Stamp released;
+
+        private long from;
+
+        private long to;
+
+        void moving(CounterKind moved, HappensBefore.@Nullable Stamp release, long seen, long next) {
+            counter = next > seen ? moved : null;
+            released = next > seen ? release : null;
+            from = seen;
+            to = next;
+        }
+
+        /**
+         * {@return what whoever finds {@code value} in the counter comes after, or {@code null} when it is
+         * not what the step returned, or was lowered and says nothing}
+         *
+         * @param before whether the step returned what the counter held before it
+         */
+        HappensBefore.@Nullable Stamp completed(long value, boolean before) {
+            CounterKind counted = counter;
+            if (counted == null || value != (before ? from : to)) {
+                return null;
+            }
+            HappensBefore.Stamp all = released;
+            counter = null;
+            released = null;
+            return counted.onlyWentUp() ? all : null;
+        }
     }
 }

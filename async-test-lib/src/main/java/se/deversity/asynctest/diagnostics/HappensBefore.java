@@ -613,11 +613,8 @@ public final class HappensBefore {
         }
         ThreadClock me = CLOCKS.get();
         FieldClock clock = fieldClock(me, owner, field);
-        if (next > seen) {
-            me.counting = clock;
-            me.countedFrom = seen;
-            me.countedTo = next;
-        }
+        Release released = me.lastVolatileClock == clock ? me.lastVolatileRelease : null; // NOPMD CompareObjectsWithEquals - the same clock
+        me.lastCount.moving(clock, released == null ? null : released.stamp, seen, next);
         clock.moving(seen, next);
     }
 
@@ -658,24 +655,19 @@ public final class HappensBefore {
      * equal: {@code if (done.incrementAndGet() == parties)} (#2266). When nobody ever lowered the counter
      * ({@link #raising}), whoever finds that acquires what every earlier step released, since the one that
      * brings a count to N comes after the other N - 1 in every schedule. A counter that was lowered is a
-     * gauge and passes N by the luck of one schedule. So does one more parties count on than N: those
-     * that come later are ordered before nobody, and one that came earlier in this schedule is.
+     * gauge and passes N by the luck of one schedule. Where more parties count than N, who came before the
+     * Nth is luck as well, and the finder is ordered after those that did; after one that came later too,
+     * if that one lost a race for an earlier value (#1316).
      *
-     * @param value the number the count was compared with; anything but what this thread's last raise
-     *              started from or stored is ignored
+     * @param value  the number the count was compared with; one this thread's last raise did not return is
+     *               ignored
+     * @param before whether that raise returned what the counter held before it
      * @since 1.17.0
      */
     @API(status = Status.INTERNAL)
-    public static void countReached(long value) {
+    public static void countReached(long value, boolean before) {
         ThreadClock me = CLOCKS.get();
-        FieldClock clock = me.counting;
-        if (clock == null || (value != me.countedFrom && value != me.countedTo)) {
-            return;
-        }
-        me.counting = null;
-        if (clock.onlyWentUp()) {
-            acquireStamp(me, clock.publishedBy(me.countedTo, null, false));
-        }
+        acquireStamp(me, me.lastCount.completed(value, before));
     }
 
     /**
@@ -2648,16 +2640,8 @@ public final class HappensBefore {
 
         @Nullable Release lastVolatileRelease;
 
-        /**
-         * The counter this thread raised last, until it compared the count ({@link
-         * HappensBefore#countReached}), and that raise's two values (#2266). Read and written by the
-         * owning thread only.
-         */
-        @Nullable FieldClock counting;
-
-        long countedFrom;
-
-        long countedTo;
+        /** This thread's last step of a counter, for {@link HappensBefore#countReached} (#2266). */
+        final CounterKind.LastStep lastCount = new CounterKind.LastStep();
 
         /**
          * The volatile field clocks this thread used last, a lookup cache for

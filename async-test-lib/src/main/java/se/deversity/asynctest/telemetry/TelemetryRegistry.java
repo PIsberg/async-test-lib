@@ -3330,11 +3330,12 @@ public final class TelemetryRegistry {
      *
      * @param one one side of the comparison
      * @param other the other side
+     * @param before whether the increment returned what the counter held before it
      * @since 1.17.0
      */
-    public static void countCompared(int one, int other) {
+    public static void countCompared(int one, int other, boolean before) {
         if (one == other) {
-            HappensBefore.countReached(one);
+            HappensBefore.countReached(one, before);
         }
     }
 
