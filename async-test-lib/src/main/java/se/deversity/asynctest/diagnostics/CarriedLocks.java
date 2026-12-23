@@ -29,6 +29,22 @@ public final class CarriedLocks {
         this.holders = holders;
     }
 
+    /** {@return the locks of both, {@code null} when neither has any} */
+    static @Nullable CarriedLocks both(@Nullable CarriedLocks one, @Nullable CarriedLocks other) {
+        if (one == null || other == null) {
+            return one == null ? other : one;
+        }
+        int first = one.locks.length;
+        int all = first + other.locks.length;
+        IdentityKey[] locks = Arrays.copyOf(one.locks, all);
+        boolean[] shared = Arrays.copyOf(one.shared, all);
+        long[] holders = Arrays.copyOf(one.holders, all);
+        System.arraycopy(other.locks, 0, locks, first, all - first);
+        System.arraycopy(other.shared, 0, shared, first, all - first);
+        System.arraycopy(other.holders, 0, holders, first, all - first);
+        return new CarriedLocks(locks, shared, holders);
+    }
+
     /** {@return whether both name the same holds} A new one is made at each hand-off. */
     static boolean same(@Nullable CarriedLocks one, @Nullable CarriedLocks other) {
         if (one == null || other == null) {

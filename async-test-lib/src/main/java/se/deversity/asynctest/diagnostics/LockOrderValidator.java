@@ -58,11 +58,14 @@ import java.util.concurrent.locks.ReentrantReadWriteLock;
  * submitted record their nestings too (#2276). They are kept apart by joins, latches and results far more
  * often than workers are, so a pair or a cycle that needs one of them counts only when the two
  * nestings were made in one round and {@link HappensBefore} orders neither before the other, and it is
- * a prompt, not a verdict: the model does not see every hand-off, not one through a flag read under a
- * lock, a {@code wait} or a {@code Condition}, nor one made in code the agent did not weave. A lock the
+ * a prompt, not a verdict: the model does not see every hand-off, not one through a flag polled under a
+ * lock nobody signals under, nor one made in code the agent did not weave. A {@code notify} or a
+ * {@code signal} orders what its thread did before it with whoever holds that lock later, for this
+ * detector alone ({@link SignalHandOffs}, #2278). A lock the
  * thread held when it started the other, or submitted the task, guards that work too ({@link CarriedLocks}),
- * as if it always waited for it. Work that reaches a thread another way, a stage function, a stream's
- * lambda or a coroutine, records nothing, since what orders it is not known here.
+ * as if it always waited for it. A function a {@code CompletableFuture} stage runs, or a parallel
+ * stream's lambda, is such work too (#2279). A coroutine records nothing, since what orders its steps is
+ * not known here.
  *
  * <p>What it cannot see, and therefore may still report: two workers whose opposite nestings are
  * ordered by something other than a common lock, a latch or a hand-off (#1257). Those cannot
@@ -122,6 +125,9 @@ public class LockOrderValidator implements RoundScoped {
     /** The round in progress, counted up at each {@link #markInvocationStart}. */
     private final AtomicInteger rounds = new AtomicInteger();
 
+    /** What a signal under a lock puts in order, for the pairs a thread the body started takes part in. */
+    private final SignalHandOffs signals = new SignalHandOffs();
+
     /** A thread started under a lock, to tell when it has ended, and what the one that started it held. */
     private record Started(WeakReference<Thread> thread, CarriedLocks carried) {
         boolean hasEnded() {
@@ -140,7 +146,7 @@ public class LockOrderValidator implements RoundScoped {
      */
     @Override
     public void markInvocationStart() {
-        rounds.incrementAndGet();
+        signals.roundStarting(rounds.getAndIncrement());
         threadLockOrders.values().removeIf(LockSequence::isSpent);
         startedUnder.values().removeIf(Started::hasEnded);
     }
@@ -246,6 +252,25 @@ public class LockOrderValidator implements RoundScoped {
     }
 
     /**
+     * {@link #taskStarting} for a function a {@code CompletableFuture} stage or a parallel stream runs, which may run inside
+     * work the thread does already: what that came with keeps guarding it (#2279).
+     *
+     * @param validator       the validator of the run that registered it, {@code null} for none
+     * @param registeredUnder what {@link #handingOver} returned where it was registered
+     * @return what the thread was running, for {@link #taskEnded}
+     * @since 1.17.0
+     */
+    @API(status = Status.INTERNAL, since = "1.17.0")
+    public static @Nullable Object stageStarting(@Nullable LockOrderValidator validator,
+                                                 @Nullable CarriedLocks registeredUnder) {
+        TaskScope outer = TASK.get();
+        if (validator != null) {
+            TASK.set(new TaskScope(validator, CarriedLocks.both(validator.broughtAlong(), registeredUnder)));
+        }
+        return outer;
+    }
+
+    /**
      * Ends what {@link #taskStarting} began.
      *
      * @param outer what it returned
@@ -261,8 +286,8 @@ public class LockOrderValidator implements RoundScoped {
     }
 
     /**
-     * {@return this validator, to record on as a helper, when the calling thread runs a task that was
-     * submitted in this run, or {@code null}}: a thread lent to the run in another way records nothing.
+     * {@return this validator, to record on as a helper, when the calling thread runs a task or a stage
+     * function that was handed over in this run, or {@code null}}: a thread lent to the run in another way records nothing.
      *
      * @since 1.17.0
      */
@@ -355,7 +380,7 @@ public class LockOrderValidator implements RoundScoped {
         }
         LockSequence sequence = sequence();
         synchronized (sequence) {
-            sequence.acquire(lock, blocking, false, shared, rounds.get());
+            sequence.acquire(lock, blocking, false, shared, rounds.get(), signals);
         }
     }
 
@@ -371,7 +396,7 @@ public class LockOrderValidator implements RoundScoped {
         if (!enabled || monitor == null) return;
         LockSequence sequence = sequence();
         synchronized (sequence) {
-            sequence.acquire(monitor, true, true, false, rounds.get());
+            sequence.acquire(monitor, true, true, false, rounds.get(), signals);
         }
     }
 
@@ -386,6 +411,7 @@ public class LockOrderValidator implements RoundScoped {
         LockSequence sequence = existingSequence();
         if (sequence != null) {
             synchronized (sequence) {
+                beforeRelease(sequence, lock);
                 sequence.release(lock);
             }
         }
@@ -427,8 +453,31 @@ public class LockOrderValidator implements RoundScoped {
         LockSequence sequence = existingSequence();
         if (sequence != null) {
             synchronized (sequence) {
+                beforeRelease(sequence, lock);
                 sequence.release(lock, shared);
             }
+        }
+    }
+
+    /** The last point at which the calling thread surely holds {@code lock}: a monitor's entry is recorded before it. */
+    private void beforeRelease(LockSequence sequence, Object lock) {
+        if (signals.any() && sequence.indexOf(lock) >= 0) {
+            signals.holding(lock, rounds.get());
+        }
+    }
+
+    /**
+     * Record that the calling thread, holding {@code lock}, is about to {@code notify} on it or to signal
+     * one of its conditions (#2278): whoever holds the lock after it comes after what this thread has done.
+     * Only a pair of nestings that needs a thread the body started is judged by it.
+     *
+     * @param lock the monitor notified, or the lock the condition belongs to
+     * @since 1.17.0
+     */
+    @API(status = Status.INTERNAL, since = "1.17.0")
+    public void recordSignal(@Nullable Object lock) {
+        if (enabled && lock != null) {
+            signals.signalling(lock, rounds.get());
         }
     }
 
@@ -447,6 +496,7 @@ public class LockOrderValidator implements RoundScoped {
             return 0;
         }
         synchronized (sequence) {
+            beforeRelease(sequence, monitor);
             return sequence.releaseAll(monitor);
         }
     }
@@ -506,7 +556,7 @@ public class LockOrderValidator implements RoundScoped {
         if (!enabled || monitor == null || holds <= 0) return;
         LockSequence sequence = sequence();
         synchronized (sequence) {
-            sequence.acquire(monitor, true, true, false, rounds.get());
+            sequence.acquire(monitor, true, true, false, rounds.get(), signals);
             sequence.setHolds(monitor, holds);
         }
     }
@@ -832,7 +882,7 @@ public class LockOrderValidator implements RoundScoped {
                         List<EdgeRecord> list = records.computeIfAbsent(
                                 new LockEdge(out.getKey(), edge.to), k -> new ArrayList<>());
                         for (Guarded guarded : edge.guards) {
-                            list.add(new EdgeRecord(sequence.threadId, sequence.helper, guarded));
+                            list.add(new EdgeRecord(sequence.threadId, sequence.helper, guarded, signals));
                         }
                     }
                 }
@@ -1046,6 +1096,7 @@ public class LockOrderValidator implements RoundScoped {
     public void reset() {
         threadLockOrders.clear();
         labels.clear();
+        signals.clear();
         HELD_THROUGH_WAITS.values().removeIf(this::owns);
         lockedOutBehindWaits.clear();
     }
@@ -1178,8 +1229,9 @@ public class LockOrderValidator implements RoundScoped {
                 sb.append("""
 
                         Nothing the agent saw keeps these apart. It sees starts, joins, latches and results,
-                        not every hand-off: a flag read under a lock, a wait or a Condition is not seen, nor
-                        a volatile flag without fields=true. If one of those does, the order is safe.
+                        waits that were signalled, not every hand-off: a flag polled under a lock nobody
+                        signals under is not seen, nor a volatile flag without fields=true. If one of those
+                        does, the order is safe.
                         Fix: Take the locks in one order on every thread
                         """);
             }

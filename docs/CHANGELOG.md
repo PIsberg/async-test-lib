@@ -16,6 +16,24 @@ Releases 1.13.2 and older are in [CHANGELOG-ARCHIVE.md](CHANGELOG-ARCHIVE.md).
   now, as a `HIGH` prompt, and only when both nestings fell in one round and no start, join, result,
   latch, hand-off or terminated pool the agent saw orders them. An inversion between two workers is judged as before.
 
+- **`LOCK_ORDER` hears `CompletableFuture` stage functions and the lambdas of a parallel stream** (#2279).
+  Two of them that can run at once and nest two locks the opposite way round are reported as two tasks are; a stage that follows the
+  other, or runs while its registrar waits under a common lock, is not.
+
+- **A `notify` or a `Condition.signal` keeps two nestings apart in `LOCK_ORDER`** (#2278). Code where one
+  thread nests, changes a flag under a lock and signals, and another waits for that flag before it
+  nests the other way round, was reported as a possible deadlock. It counts for a thread that found the flag
+  changed already too. Only this detector credits it, and only where a thread the body started takes part.
+
+- **A `Future` got by a thread that did not submit it orders that thread after the task** (#2278).
+  `get`, `join`, a true `isDone` and a stage registered on it were seen on the submitting thread alone, so
+  code that shares a future between threads was reported as a race on what the task wrote, and by
+  `LOCK_ORDER` when the getter then nested the same locks the other way round.
+
+- **A count in an `AtomicLong` orders whoever completes it** (#2266), as one in an `AtomicInteger` does:
+  with `fields=true`, the thread that finds `bytes.incrementAndGet() == total` comes after the others, so what
+  it then reads of theirs is no longer reported. So does an `int` count compared with a `long`.
+
 - **Four more detectors hear the threads the body starts** (#2277). A thread left running, a queue
   element dropped because nobody read what `offer` returned, and a value swapped out and back were
   reported only when a worker did it. With the agent and `collections=true` they are now reported on a

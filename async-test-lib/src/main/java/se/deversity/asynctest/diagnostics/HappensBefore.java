@@ -187,8 +187,8 @@ import org.jspecify.annotations.Nullable;
  *       is a thread a body started through a woven {@code Thread.start}, once it has ended
  *       (#1861); one still running keeps its entry.
  *   <li>A submitted task's end is found by the future its submitter was handed, among the last
- *       16 that thread submitted and has not got yet; a get on another thread, or of an older
- *       future, receives nothing. An object handed through an {@code Exchanger} is released by
+ *       1,024 that thread submitted and has not got yet, or, by any thread, in a table of 4,096
+ *       futures where a later one may have taken its place (#2278). An object handed through an {@code Exchanger} is released by
  *       identity like a queue element, so one object two pairs exchange at once orders each
  *       taker after both givers.
  *   <li>A function a dependent {@code CompletableFuture} stage runs ({@code thenApply} and the

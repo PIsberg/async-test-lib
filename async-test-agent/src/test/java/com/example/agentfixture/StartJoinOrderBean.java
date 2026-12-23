@@ -2,8 +2,10 @@ package com.example.agentfixture;
 
 import java.util.Timer;
 import java.util.TimerTask;
+import java.util.concurrent.BrokenBarrierException;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.CyclicBarrier;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -11,10 +13,14 @@ import java.util.concurrent.Future;
 import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.locks.Condition;
+import java.util.concurrent.locks.ReentrantLock;
+import java.util.stream.IntStream;
 
 /**
  * Two monitors nested both ways round by a thread and one it starts, or by two tasks it submits. In
- * the first group a start, a join, a result or a latch keeps the nestings apart. In the second
+ * the first group a start, a join, a result, a latch or a signal keeps the nestings apart. In the second
  * nothing does: they only happen not to overlap, because the body waits for a thread or a pool by
  * asking for its state, which orders nothing the agent sees and keeps the fixture from deadlocking.
  */
@@ -135,6 +141,237 @@ public class StartJoinOrderBean {
         } finally {
             pool.shutdown();
         }
+    }
+
+    private final Object gate = new Object();
+    private final ReentrantLock gateLock = new ReentrantLock();
+    private final Condition opened = gateLock.newCondition();
+    private boolean open;
+
+    private void nestsThenNotifies() {
+        forward();
+        synchronized (gate) {
+            open = true;
+            gate.notifyAll();
+        }
+    }
+
+    private void waitsThenNests() {
+        synchronized (gate) {
+            waitUntilOpen();
+        }
+        reverse();
+    }
+
+    private void waitsAndNestsInside() {
+        synchronized (gate) {
+            waitUntilOpen();
+            reverse();
+        }
+    }
+
+    private void waitUntilOpen() {
+        while (!open) {
+            try {
+                gate.wait();
+            } catch (InterruptedException e) {
+                throw new IllegalStateException(e);
+            }
+        }
+    }
+
+    private void nestsThenSignals() {
+        forward();
+        gateLock.lock();
+        try {
+            open = true;
+            opened.signalAll();
+        } finally {
+            gateLock.unlock();
+        }
+    }
+
+    private void awaitsThenNests() {
+        gateLock.lock();
+        try {
+            while (!open) {
+                opened.await();
+            }
+        } catch (InterruptedException e) {
+            throw new IllegalStateException(e);
+        } finally {
+            gateLock.unlock();
+        }
+        reverse();
+    }
+
+    /** The second thread waits on a monitor until the first has nested and notified. */
+    public void aNotifyBetween() throws InterruptedException {
+        waiterFirst(this::nestsThenNotifies, this::waitsThenNests);
+    }
+
+    /** The same two threads, where the second comes late, finds the gate open and never waits. */
+    public void aNotifyNobodyWaitedFor() throws InterruptedException {
+        waiterLast(this::nestsThenNotifies, this::waitsThenNests);
+    }
+
+    /** The second nests while it still holds the monitor it waited on. */
+    public void aNotifyAndANestingInside() throws InterruptedException {
+        waiterFirst(this::nestsThenNotifies, this::waitsAndNestsInside);
+    }
+
+    /** {@link #aNotifyBetween()} with a condition of a lock. */
+    public void aSignalBetween() throws InterruptedException {
+        waiterFirst(this::nestsThenSignals, this::awaitsThenNests);
+    }
+
+    /** {@link #aNotifyNobodyWaitedFor()} with a condition of a lock. */
+    public void aSignalNobodyWaitedFor() throws InterruptedException {
+        waiterLast(this::nestsThenSignals, this::awaitsThenNests);
+    }
+
+    /** The one that waited hands on to a thread it starts, which nests in its place. */
+    public void aNotifyAndThenAStart() throws InterruptedException {
+        waiterFirst(this::nestsThenNotifies, () -> {
+            synchronized (gate) {
+                waitUntilOpen();
+            }
+            startAndJoin(this::reverse);
+        });
+    }
+
+    private static void waiterFirst(Runnable signals, Runnable waits) throws InterruptedException {
+        Thread waiter = new Thread(waits);
+        waiter.start();
+        while (waiter.getState() != Thread.State.WAITING) {
+            Thread.sleep(1);
+        }
+        Thread signaller = new Thread(signals);
+        signaller.start();
+        signaller.join();
+        waiter.join();
+    }
+
+    private static void waiterLast(Runnable signals, Runnable waits) throws InterruptedException {
+        Thread signaller = new Thread(signals);
+        Thread waiter = new Thread(waits);
+        signaller.start();
+        awaitEnd(signaller);
+        waiter.start();
+        signaller.join();
+        waiter.join();
+    }
+
+    private volatile Future<?> handed;
+
+    /** A child waits for the task its parent submitted, and nests after it. */
+    public void aResultGotByAnotherThread() throws InterruptedException {
+        ExecutorService pool = Executors.newFixedThreadPool(1);
+        try {
+            Thread child = new Thread(() -> {
+                Future<?> task = handed;
+                while (task == null) {
+                    Thread.onSpinWait();
+                    task = handed;
+                }
+                try {
+                    task.get();
+                } catch (InterruptedException | ExecutionException e) {
+                    throw new IllegalStateException(e);
+                }
+                reverse();
+            });
+            child.start();
+            handed = pool.submit(this::forward);
+            child.join();
+        } finally {
+            pool.shutdown();
+        }
+    }
+
+    /** Each stage follows the one before it, on a pool where every task may get a thread of its own. */
+    public void chainedStages() {
+        ExecutorService pool = Executors.newFixedThreadPool(3);
+        try {
+            CompletableFuture.runAsync(this::forward, pool)
+                    .thenRunAsync(this::reverse, pool)
+                    .thenComposeAsync(nothing -> CompletableFuture.runAsync(this::forward, pool), pool)
+                    .handleAsync((nothing, failed) -> {
+                        reverse();
+                        return null;
+                    }, pool)
+                    .join();
+            forward();
+        } finally {
+            pool.shutdown();
+        }
+    }
+
+    /** A child registers a function on the future of a task its parent submitted. */
+    public void aStageRegisteredByAnotherThread() throws InterruptedException {
+        ExecutorService pool = Executors.newFixedThreadPool(2);
+        try {
+            CompletableFuture<Void> nested = CompletableFuture.runAsync(this::forward, pool);
+            Thread child = new Thread(() -> nested.thenRunAsync(this::reverse, pool).join());
+            child.start();
+            child.join();
+        } finally {
+            pool.shutdown();
+        }
+    }
+
+    /** A stage function nests one way while the thread that registered it waits under a lock every caller takes. */
+    public void aStageUnderTheCallersLockForward() {
+        joinAStageUnderTheLock(this::forward);
+    }
+
+    /** The other way round, as another caller would. */
+    public void aStageUnderTheCallersLockReverse() {
+        joinAStageUnderTheLock(this::reverse);
+    }
+
+    private void joinAStageUnderTheLock(Runnable nesting) {
+        ExecutorService pool = Executors.newFixedThreadPool(1);
+        try {
+            synchronized (this) {
+                CompletableFuture.completedFuture(null).thenRunAsync(nesting, pool).join();
+            }
+        } finally {
+            pool.shutdown();
+        }
+    }
+
+    /**
+     * As {@link #aStageUnderTheCallersLockForward}, with the function run inside a task the caller waits
+     * for, by the task that completes the future it follows.
+     */
+    public void aStageInsideATaskUnderTheCallersLockForward() throws InterruptedException, ExecutionException {
+        waitUnderTheLock(completing(this::forward));
+    }
+
+    /** The other way round, as another caller would. */
+    public void aStageInsideATaskUnderTheCallersLockReverse() throws InterruptedException, ExecutionException {
+        waitUnderTheLock(completing(this::reverse));
+    }
+
+    private static Runnable completing(Runnable nesting) {
+        CompletableFuture<Object> source = new CompletableFuture<>();
+        source.thenRun(nesting);
+        return () -> source.complete(null);
+    }
+
+    /** One parallel stream after another, each nesting one way, and the caller last. */
+    public void oneParallelStreamAfterAnother() {
+        CyclicBarrier bothRunning = new CyclicBarrier(2);
+        IntStream.range(0, 2).parallel().forEach(i -> {
+            meet(bothRunning);
+            forward();
+        });
+        IntStream.range(0, 2).parallel().forEach(i -> {
+            meet(bothRunning);
+            reverse();
+        });
+        forward();
     }
 
     // --- not kept apart --------------------------------------------------------------------------
@@ -323,6 +560,48 @@ public class StartJoinOrderBean {
             }
         } finally {
             pool.shutdown();
+        }
+    }
+
+    /** Two children, the first of which notifies under a monitor the second never takes. */
+    public void aNotifyTheOtherNeverHears() throws InterruptedException {
+        waiterLast(this::nestsThenNotifies, this::reverse);
+    }
+
+    /** The first notifies before it nests, so what the second learns under the monitor says nothing of that. */
+    public void aNotifyBeforeTheNesting() throws InterruptedException {
+        waiterLast(() -> {
+            synchronized (gate) {
+                open = true;
+                gate.notifyAll();
+            }
+            forward();
+        }, this::waitsThenNests);
+    }
+
+    /** Two elements of a parallel stream, on two threads, which only a plain look at a flag keeps from deadlocking. */
+    public void aParallelStream() {
+        CyclicBarrier bothRunning = new CyclicBarrier(2);
+        AtomicBoolean nested = new AtomicBoolean();
+        IntStream.range(0, 2).parallel().forEach(i -> {
+            meet(bothRunning);
+            if (i == 0) {
+                forward();
+                nested.setOpaque(true);
+            } else {
+                while (!nested.getOpaque()) {
+                    Thread.onSpinWait();
+                }
+                reverse();
+            }
+        });
+    }
+
+    private static void meet(CyclicBarrier barrier) {
+        try {
+            barrier.await(30, TimeUnit.SECONDS);
+        } catch (InterruptedException | BrokenBarrierException | TimeoutException e) {
+            throw new IllegalStateException(e);
         }
     }
 

@@ -1199,6 +1199,57 @@ class LockOrderValidatorTest {
         assertFalse(report.hasIssues(), "each child ran between two nestings of its parent: " + report);
     }
 
+    /** Nests both ways on two started threads, with {@code signals} signals under one lock handed over between them. */
+    private static LockOrderValidator.LockOrderReport signalledBetween(int signals, boolean taken)
+            throws InterruptedException {
+        LockOrderValidator validator = new LockOrderValidator();
+        ReentrantLock a = new ReentrantLock();
+        ReentrantLock b = new ReentrantLock();
+        ReentrantLock gate = new ReentrantLock();
+        validator.markInvocationStart();
+        onNewThread(() -> {
+            nestHeld(validator.onStartedThread(), a, b);
+            gate.lock();
+            validator.recordLockAcquisition(gate);
+            validator.recordSignal(gate);
+            validator.recordLockRelease(gate);
+            gate.unlock();
+        });
+        onNewThread(() -> {
+            validator.onStartedThread();
+            if (taken) {
+                gate.lock();
+                validator.recordLockAcquisition(gate);
+                validator.recordLockRelease(gate);
+                gate.unlock();
+            }
+            nestHeld(validator, b, a);
+        });
+        for (int i = 1; i < signals; i++) {
+            onNewThread(() -> {
+                validator.onStartedThread().recordLockAcquisition(gate);
+                validator.recordSignal(gate);
+                validator.recordLockRelease(gate);
+            });
+        }
+        return validator.validateLockOrder();
+    }
+
+    /** What a thread did before it signalled under a lock comes before what the lock's next holder does (#2278). */
+    @Test
+    void aSignalUnderALockOrdersItsNextHolder() throws InterruptedException {
+        assertFalse(signalledBetween(1, true).hasIssues(), "the second thread took the lock after the signal");
+        assertEquals(1, signalledBetween(1, false).orderingsOnStartedThreads.size(),
+                "nothing says the second thread knows of the signal");
+    }
+
+    /** Past the hand-offs one round keeps, the round is not judged: a prompt that may be wrong is worse than none. */
+    @Test
+    void aRoundWithTooManySignalsIsNotJudged() throws InterruptedException {
+        assertEquals(1, signalledBetween(3, false).orderingsOnStartedThreads.size(), "a few are kept");
+        assertFalse(signalledBetween(SignalHandOffs.MAX_PER_ROUND + 2, false).hasIssues(), "too many to know the order");
+    }
+
     private static void joined(Thread child) {
         try {
             child.join();

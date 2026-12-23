@@ -116,6 +116,7 @@ import org.jspecify.annotations.Nullable;
 
 import se.deversity.asynctest.diagnostics.AlienCallUnderLockDetector;
 import se.deversity.asynctest.diagnostics.BlockingCleanerActionDetector;
+import se.deversity.asynctest.diagnostics.CarriedLocks;
 import se.deversity.asynctest.diagnostics.CompletableFutureObtrudeDetector;
 import se.deversity.asynctest.diagnostics.MissedSignalDetector;
 import se.deversity.asynctest.diagnostics.ThreadPoolMonitor;
@@ -130,6 +131,7 @@ import se.deversity.asynctest.diagnostics.ExecutorShutdownDetector;
 import se.deversity.asynctest.diagnostics.FutureIgnoredDetector;
 import se.deversity.asynctest.diagnostics.HappensBefore;
 import se.deversity.asynctest.diagnostics.LatchMisuseDetector;
+import se.deversity.asynctest.diagnostics.LockOrderValidator;
 import se.deversity.asynctest.diagnostics.BlockingOnNonBlockingThreadDetector;
 import se.deversity.asynctest.diagnostics.AtomicNonAtomicUpdateDetector;
 import se.deversity.asynctest.diagnostics.DiscardedTaskFutureDetector;
@@ -5664,6 +5666,9 @@ public final class AgentConcurrencyUtilHooks {
         private final HappensBefore.Stamp started = HappensBefore.handOff();
         private final long token = TOKENS.incrementAndGet();
         private final @Nullable AsyncTestContext startedIn = AsyncTestContext.agentContext();
+        /** The run's lock-order validator, and the locks the caller holds while it waits for the helpers (#2279). */
+        private final @Nullable LockOrderValidator order = startedIn == null ? null : startedIn.lockOrderValidator;
+        private final @Nullable CarriedLocks startedUnder = order == null ? null : order.handingOver();
         private final Map<Long, HappensBefore.Stamp> helpers = new ConcurrentHashMap<>();
 
         ParallelForEach() {
@@ -5681,6 +5686,7 @@ public final class AgentConcurrencyUtilHooks {
             }
             HappensBefore.receive(started);
             AsyncTestContext lentBefore = AsyncTestContext.lend(startedIn);
+            Object orderBefore = LockOrderValidator.stageStarting(order, startedUnder);
             TelemetryRegistry.taskStarted(token);
             long taskBefore = enterTask();
             try {
@@ -5689,6 +5695,7 @@ public final class AgentConcurrencyUtilHooks {
                 helpers.put(thread.threadId(), HappensBefore.handOff());
                 TelemetryRegistry.taskEnded();
                 leaveTask(taskBefore);
+                LockOrderValidator.taskEnded(orderBefore);
                 AsyncTestContext.restoreLent(lentBefore);
             }
         }
@@ -10215,9 +10222,8 @@ public final class AgentConcurrencyUtilHooks {
         if (handed instanceof HandedAll all) {
             all.observed();
         }
-        if (handed != null) {
-            HappensBefore.receive(handed.finished());
-        }
+        // A thread that did not submit the work finds only how it finished (#2278).
+        HappensBefore.receive(handed != null ? handed.finished() : Submissions.finishedElsewhere(future));
         // A composed stage completes when the stage its function returned does, so what was
         // released to that one (#741), and what the work behind it did, is observed too.
         HandedStage.followComposed(handed);

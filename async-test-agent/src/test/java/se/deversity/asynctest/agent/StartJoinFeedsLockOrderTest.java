@@ -179,10 +179,53 @@ class StartJoinFeedsLockOrderTest {
         assertReported(StartJoinOrderBean::siblingsOfOneHolder);
     }
 
-    /** What orders a stage function is not known here, so its nestings are not recorded. */
+    /** A notify or a signal keeps them apart, whether the other thread waited for it or came late (#2278). */
     @Test
-    void stageFunctionsRecordNothing() throws InterruptedException {
-        assertSilent(StartJoinOrderBean::twoStages);
+    void aSignalUnderALockKeepsThemApart() throws InterruptedException {
+        assertSilent(StartJoinOrderBean::aNotifyBetween);
+        assertSilent(StartJoinOrderBean::aNotifyNobodyWaitedFor);
+        assertSilent(StartJoinOrderBean::aNotifyAndANestingInside);
+        assertSilent(StartJoinOrderBean::aSignalBetween);
+        assertSilent(StartJoinOrderBean::aSignalNobodyWaitedFor);
+        assertSilent(StartJoinOrderBean::aNotifyAndThenAStart);
+    }
+
+    @Test
+    void aSignalThatSaysNothingOfTheNestingIsReported() throws InterruptedException {
+        assertReported(StartJoinOrderBean::aNotifyTheOtherNeverHears);
+        assertReported(StartJoinOrderBean::aNotifyBeforeTheNesting);
+    }
+
+    @Test
+    void aResultGotByAnotherThreadKeepsThemApart() throws InterruptedException {
+        assertSilent(StartJoinOrderBean::aResultGotByAnotherThread);
+    }
+
+    /** Two functions of one completed future can run at once (#2279). */
+    @Test
+    void twoStageFunctionsAreReported() throws InterruptedException {
+        assertReported(StartJoinOrderBean::twoStages);
+    }
+
+    /** Two elements of one parallel stream can run at once; two streams in turn cannot (#2279). */
+    @Test
+    void aParallelStreamIsHeard() throws InterruptedException {
+        assertReported(StartJoinOrderBean::aParallelStream);
+        assertSilent(StartJoinOrderBean::oneParallelStreamAfterAnother);
+    }
+
+    @Test
+    void stagesThatFollowEachOtherAreKeptApart() throws InterruptedException {
+        assertSilent(StartJoinOrderBean::chainedStages);
+        assertSilent(StartJoinOrderBean::aStageRegisteredByAnotherThread);
+    }
+
+    @Test
+    void aStageWaitedForUnderTheCallersLockIsKeptApart() throws InterruptedException {
+        assertSilent(StartJoinOrderBean::aStageUnderTheCallersLockForward,
+                StartJoinOrderBean::aStageUnderTheCallersLockReverse);
+        assertSilent(StartJoinOrderBean::aStageInsideATaskUnderTheCallersLockForward,
+                StartJoinOrderBean::aStageInsideATaskUnderTheCallersLockReverse);
     }
 
     @Test

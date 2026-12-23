@@ -91,8 +91,10 @@ final class LockNestings {
         final @Nullable CarriedLocks carried;
         private final HappensBefore.Stamp[] stamps;
         private final int[] rounds;
+        private final SignalHandOffs signals;
 
-        EdgeRecord(long threadId, boolean helper, Guarded guarded) {
+        EdgeRecord(long threadId, boolean helper, Guarded guarded, SignalHandOffs signals) {
+            this.signals = signals;
             this.threadId = threadId;
             this.helper = helper;
             this.guard = guarded.guard;
@@ -125,7 +127,9 @@ final class LockNestings {
                 for (int j = 0; j < other.stamps.length; j++) {
                     if (rounds[i] == other.rounds[j]
                             && !HappensBefore.ordered(threadId, stamps[i], other.threadId, other.stamps[j])
-                            && !HappensBefore.ordered(other.threadId, other.stamps[j], threadId, stamps[i])) {
+                            && !HappensBefore.ordered(other.threadId, other.stamps[j], threadId, stamps[i])
+                            && !signals.ordered(threadId, stamps[i], other.stamps[j], rounds[i])
+                            && !signals.ordered(other.threadId, other.stamps[j], stamps[i], rounds[i])) {
                         return true;
                     }
                 }
@@ -324,7 +328,8 @@ final class LockNestings {
             return Thread.holdsLock(lock);
         }
 
-        void acquire(Object lock, boolean blocking, boolean unseenExit, boolean sharedHold, int round) {
+        void acquire(Object lock, boolean blocking, boolean unseenExit, boolean sharedHold, int round,
+                     SignalHandOffs signals) {
             dropStaleHolds();
             boolean confirmHold = unseenExit || (helper && answers(lock));
             int index = indexOf(lock);
@@ -339,6 +344,9 @@ final class LockNestings {
                 shared[index] = exclusiveCounts[index] == 0;
                 return;
             }
+            for (int held = 0; signals.any() && held < size; held++) {
+                signals.holding(heldLocks[held], round); // before the edges: they come after what was signalled
+            }
             IdentityKey key = null;
             if (blocking) {
                 // Every lock still held is nested by the one we are taking now: "while holding
@@ -347,6 +355,9 @@ final class LockNestings {
                 for (int held = 0; held < size; held++) {
                     if (!helper || answers(heldLocks[held])) {
                         key = recordEdge(held, lock, key, round);
+                        if (helper) {
+                            signals.helperNested();
+                        }
                     }
                 }
             }

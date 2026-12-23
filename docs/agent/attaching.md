@@ -1090,19 +1090,21 @@ that phase, #1499), and `Thread.start` and a `Thread.join` that returned with th
 `complete`, `completeExceptionally` or an `obtrude` call and a `join` or `get` that observed it, where a
 `complete` the future refused publishes nothing; a task handed to `ExecutorService.submit` or
 `CompletableFuture.supplyAsync`/`runAsync`, which starts ordered after the call and is ordered before
-a `get` or `join` of its future on the thread that submitted it; and each side of an
+a `get` or `join` of its future on any thread (#2278); and each side of an
 `Exchanger.exchange`, ordered before its partner's return. A `FutureTask` whose `run()` a woven class
 calls itself, the Memoizer idiom, is ordered before a woven `get` of it on any thread (#1307). A
 `Future.isDone()` that answered `true` orders its caller as a returned `get` would, and one that
 answered `false` orders nothing; a `join` of a `CompletableFuture.copy()` observes the future
 copied, and a `join` of an `anyOf` observes the children that are done when it returns. The submitted task runs wrapped, which only
-the JDK's own executors get, since only there nothing a caller can reach returns the task; a get on
-another thread, or of one of more than 16 futures a thread submitted without getting, orders nothing.
+the JDK's own executors get, since only there nothing a caller can reach returns the task. A get on
+a thread that did not submit it finds only the end of the task or stage function: not what an `allOf` waited
+for, nor what completed the stage a composing function returned. It finds nothing once a later future took
+its place in a table of 4,096.
 A function registered on a `CompletableFuture` with `thenApply`, `thenAccept`, `thenRun`,
 `thenCombine`, `thenAcceptBoth`, `runAfterBoth`, `thenCompose`, `whenComplete`, `handle`,
 `exceptionally` or `exceptionallyCompose`, or their `Async` forms, runs wrapped as well: the thread
 that runs it is ordered after the registering thread and after the completion of each stage it
-waits for, and a `join` or `get` of the stage it returned, on the registering thread, is ordered
+waits for, and a `join` or `get` of the stage it returned, on any thread, is ordered
 after it. A `thenCompose` or `exceptionallyCompose` stage completes when the stage its function
 returned does, so its join, and a stage registered on it, is also ordered after what a woven
 `complete` of that stage released and after the task or stage behind it, when the function's own

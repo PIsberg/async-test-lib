@@ -223,6 +223,7 @@ public final class AgentMonitorHooks {
         if (detector != null) {
             detector.recordObservedNotify(receiver);
         }
+        signallingUnder(receiver);
         receiver.notify(); // NOPMD - the hook makes the call it replaced, not a better one
     }
 
@@ -237,6 +238,7 @@ public final class AgentMonitorHooks {
         if (detector != null) {
             detector.recordObservedNotify(receiver);
         }
+        signallingUnder(receiver);
         receiver.notifyAll();
     }
 
@@ -433,6 +435,10 @@ public final class AgentMonitorHooks {
         if (conditions != null) {
             conditions.recordObservedSignal(receiver);
         }
+        LockOrderValidator order = AsyncTestContext.currentLockOrderValidator();
+        if (order != null) {
+            order.recordSignal(order.heldLockOf(receiver));
+        }
         receiver.signal();
     }
 
@@ -446,6 +452,10 @@ public final class AgentMonitorHooks {
         ConditionVariableDetector conditions = AsyncTestContext.currentConditionVariableDetector();
         if (conditions != null) {
             conditions.recordObservedSignal(receiver);
+        }
+        LockOrderValidator order = AsyncTestContext.currentLockOrderValidator();
+        if (order != null) {
+            order.recordSignal(order.heldLockOf(receiver));
         }
         receiver.signalAll();
     }
@@ -687,6 +697,14 @@ public final class AgentMonitorHooks {
         LockOrderValidator order = AsyncTestContext.currentLockOrderValidator();
         if (order != null) {
             order.recordLockRelease(monitor);
+        }
+    }
+
+    /** A notify orders what this thread nested before it for {@link LockOrderValidator} (#2278); one made without the monitor throws. */
+    private static void signallingUnder(Object receiver) {
+        LockOrderValidator order = AsyncTestContext.currentLockOrderValidator();
+        if (order != null && Thread.holdsLock(receiver)) {
+            order.recordSignal(receiver);
         }
     }
 

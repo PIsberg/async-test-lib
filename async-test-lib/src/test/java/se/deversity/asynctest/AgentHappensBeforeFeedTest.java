@@ -2566,6 +2566,100 @@ class AgentHappensBeforeFeedTest {
                 "the unwoven twin: nothing told the model");
     }
 
+    /** What the thread that did not submit does with the future it was given. */
+    private enum Elsewhere {
+        GET, POLL_IS_DONE, JOIN, STAGE, GET_AFTER_THE_SUBMITTER, READ_FIRST, GET_ANOTHER
+    }
+
+    /**
+     * One thread submits a task that writes an output, and another, which got the future through a
+     * plain field, waits for it and reads the output (#2278). Nothing else orders the two.
+     */
+    @SuppressWarnings("unchecked")
+    private static boolean observedElsewhereReported(Elsewhere how) throws Exception {
+        RaceConditionDetector detector = new RaceConditionDetector();
+        Box output = new Box();
+        ExecutorService writers = Executors.newSingleThreadExecutor();
+        ExecutorService others = Executors.newSingleThreadExecutor();
+        AtomicReference<Future<Object>> shared = new AtomicReference<>();
+        AtomicReference<Future<Object>> unrelated = new AtomicReference<>();
+        AtomicReference<Throwable> failed = new AtomicReference<>();
+        try {
+            Runnable write = () -> {
+                output.value = 1;
+                detector.recordFieldWrite(output, "value");
+            };
+            Thread submitter = new Thread(() -> {
+                Object future = how == Elsewhere.JOIN || how == Elsewhere.STAGE
+                        ? AgentConcurrencyUtilHooks.runAsync(write, writers)
+                        : AgentConcurrencyUtilHooks.submit(writers, write);
+                shared.set((Future<Object>) future);
+                unrelated.set((Future<Object>) AgentConcurrencyUtilHooks.submit(others, () -> { }));
+                if (how == Elsewhere.GET_AFTER_THE_SUBMITTER) {
+                    try {
+                        AgentConcurrencyUtilHooks.get(shared.get());
+                    } catch (InterruptedException | ExecutionException e) {
+                        failed.set(e);
+                    }
+                }
+            });
+            submitter.start();
+            submitter.join(); // unwoven, as the reference is: it orders nothing here
+            Thread observer = new Thread(() -> {
+                try {
+                    Future<Object> future = shared.get();
+                    switch (how) {
+                        case GET, GET_AFTER_THE_SUBMITTER -> AgentConcurrencyUtilHooks.get(future);
+                        case POLL_IS_DONE -> {
+                            while (!AgentConcurrencyUtilHooks.isDone(future)) {
+                                Thread.onSpinWait();
+                            }
+                        }
+                        case JOIN -> AgentConcurrencyUtilHooks.join((CompletableFuture<Object>) future);
+                        case STAGE -> {
+                            future.get(); // unwoven: only so that the stage runs on this thread
+                            AgentConcurrencyUtilHooks.thenRun((CompletableFuture<Object>) future,
+                                    () -> detector.recordFieldRead(output, "value"));
+                        }
+                        case READ_FIRST -> {
+                            future.get();
+                            detector.recordFieldRead(output, "value");
+                            AgentConcurrencyUtilHooks.get(future);
+                        }
+                        case GET_ANOTHER -> {
+                            future.get();
+                            AgentConcurrencyUtilHooks.get(unrelated.get());
+                        }
+                        default -> throw new AssertionError(how);
+                    }
+                    if (how != Elsewhere.STAGE && how != Elsewhere.READ_FIRST) {
+                        detector.recordFieldRead(output, "value");
+                    }
+                } catch (Throwable thrown) { // NOPMD AvoidCatchingThrowable - asserted on the test thread
+                    failed.set(thrown);
+                }
+            });
+            observer.start();
+            observer.join();
+        } finally {
+            writers.shutdownNow();
+            others.shutdownNow();
+        }
+        assertNull(failed.get(), "the set-up failed");
+        return detector.analyzeRaceConditions().hasIssues();
+    }
+
+    @Test
+    @DisplayName("a future observed on a thread that did not submit it orders that thread after the task (#2278)")
+    void aFutureGotByAnotherThreadPublishes() throws Exception {
+        for (Elsewhere how : List.of(Elsewhere.GET, Elsewhere.POLL_IS_DONE, Elsewhere.JOIN, Elsewhere.STAGE,
+                Elsewhere.GET_AFTER_THE_SUBMITTER)) {
+            assertFalse(observedElsewhereReported(how), how + ": the task had ended when the future said so");
+        }
+        assertTrue(observedElsewhereReported(Elsewhere.READ_FIRST), "read before the woven get");
+        assertTrue(observedElsewhereReported(Elsewhere.GET_ANOTHER), "the result of another task says nothing");
+    }
+
     /**
      * Two threads each write a box of their own, exchange it and read the one they got. With
      * {@code lateWrite} each also writes its own box again after the exchange, where the partner
