@@ -247,7 +247,8 @@ public final class AgentThreadHooks {
      * runner made it one, which nobody decided. A thread of the run that is no worker may be a daemon of
      * its own accord, by a woven decision or as a virtual thread and a fork-join worker always are; it is
      * one outside the test too, and so is what it constructs (#2277). One made in unwoven code may have
-     * its flag from a worker, so it says nothing.
+     * its flag from a worker, so it says nothing, also when a factory or a {@code Timer} did decide it: a
+     * thread left by a task on such a daemon pool is reported.
      */
     private static void constructedHere(Thread thread) {
         Thread parent = Thread.currentThread();

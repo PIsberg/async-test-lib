@@ -130,6 +130,13 @@ class StartedThreadsFeedDetectorsTest {
     }
 
     @Test
+    void aCheckAndItsActPairWithinOneStageFunctionOnly() throws InterruptedException {
+        assertTrue(answer(StartedThreadWorkBean::aStageActsOnAnOvertakenCheck, StartedThreadsFeedDetectorsTest::queues));
+        assertFalse(answer(StartedThreadWorkBean::aStageActsAfterAnothersCheck, StartedThreadsFeedDetectorsTest::queues),
+                "the later function relied on no check");
+    }
+
+    @Test
     void aValueAStartedThreadSwappedOutAndBackIsReported() throws InterruptedException {
         assertTrue(answer(StartedThreadWorkBean::aThreadSwapsOutAndBack, StartedThreadsFeedDetectorsTest::aba));
         assertFalse(answer(StartedThreadWorkBean::aThreadSwapsBeforeTheRead, StartedThreadsFeedDetectorsTest::aba));

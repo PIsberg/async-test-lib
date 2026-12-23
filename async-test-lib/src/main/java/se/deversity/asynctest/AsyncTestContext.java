@@ -1241,6 +1241,9 @@ public final class AsyncTestContext {
         }
     }
 
+    /** The number of the calling thread's latest loan, counted down so that it is no task's id (#2277). */
+    private static final ThreadLocal<long[]> LOANS = ThreadLocal.withInitial(() -> new long[1]);
+
     /**
      * Lends {@code context} to the calling pool thread for one handed task, unless it is a worker
      * with a context of its own. Pair with {@link #restoreLent} in a {@code finally} (#834).
@@ -1252,6 +1255,7 @@ public final class AsyncTestContext {
         AsyncTestContext before = LENT.get();
         if (context != null && !context.analysed && CURRENT.get() == null) {
             LENT.set(context);
+            LOANS.get()[0]--;
             SelfGuard.Scope.lend(context.sharingScope);
         }
         return before;
@@ -3172,12 +3176,13 @@ public final class AsyncTestContext {
     }
 
     /**
-     * {@return the id of the handed task the calling thread runs, 0 on a started thread, or -1 when the
-     * thread was lent to the run for work that has no id, a stage function or a timer task}
+     * {@return what tells the work the calling thread does now from other work on it: the id of the handed
+     * task it runs, 0 on a started thread, and the number of the loan for a stage function, a timer task
+     * or a coroutine step, which have no id}
      */
-    private static long taskAtHand() {
+    private static long workAtHand() {
         long task = AgentConcurrencyUtilHooks.runningTask();
-        return task == 0L && LENT.get() != null ? -1L : task;
+        return task == 0L && LENT.get() != null ? LOANS.get()[0] : task;
     }
 
     /**
@@ -3189,7 +3194,7 @@ public final class AsyncTestContext {
         AsyncTestContext context = ownedContext();
         BlockingQueueDetector queues = context == null ? null : context.blockingQueueDetector;
         return queues == null || !notAWorker() ? queues
-                : queues.onHelperThread(taskAtHand());
+                : queues.onHelperThread(workAtHand());
     }
 
     /**

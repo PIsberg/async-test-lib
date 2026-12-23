@@ -1,7 +1,11 @@
 package com.example.agentfixture;
 
+import java.util.List;
+import java.util.Queue;
 import java.util.concurrent.ArrayBlockingQueue;
 import java.util.concurrent.BlockingQueue;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.ConcurrentLinkedQueue;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.ExecutorService;
@@ -122,6 +126,49 @@ public class StartedThreadWorkBean {
                 Thread.currentThread().interrupt();
             }
         });
+    }
+
+    /** One stage function checks the queue and relies on it after another thread took the head. */
+    public void aStageActsOnAnOvertakenCheck() throws InterruptedException, ExecutionException {
+        Queue<String> queue = new ConcurrentLinkedQueue<>(List.of("first", "second"));
+        ExecutorService pool = Executors.newFixedThreadPool(1);
+        try {
+            CompletableFuture.completedFuture(queue).thenAcceptAsync(q -> {
+                if (!q.isEmpty()) {
+                    takeOnAnotherThread(q);
+                    q.remove();
+                }
+            }, pool).get();
+        } finally {
+            pool.shutdown();
+        }
+    }
+
+    /** One stage function looks at the queue, and a later one on the same thread takes what is there. */
+    public void aStageActsAfterAnothersCheck() throws InterruptedException, ExecutionException {
+        Queue<String> queue = new ConcurrentLinkedQueue<>(List.of("first", "second"));
+        ExecutorService pool = Executors.newFixedThreadPool(1);
+        try {
+            CompletableFuture<Queue<String>> ready = CompletableFuture.completedFuture(queue);
+            ready.thenApplyAsync(Queue::isEmpty, pool).get();
+            ready.thenAcceptAsync(q -> {
+                if (!q.isEmpty()) {
+                    return;
+                }
+            }, pool).get();
+            takeOnAnotherThread(queue);
+            ready.thenAcceptAsync(Queue::remove, pool).get();
+        } finally {
+            pool.shutdown();
+        }
+    }
+
+    private static void takeOnAnotherThread(Queue<String> queue) {
+        try {
+            onAThread(queue::poll);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+        }
     }
 
     /** A full queue refuses the element, and nobody looks. */
