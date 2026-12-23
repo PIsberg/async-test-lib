@@ -67,27 +67,47 @@ abstract class CounterKind {
 
         private long to;
 
+        /** The step in the woven code, or 0 for one no comparison can name. */
+        private int site;
+
+        /** What the step returned. */
+        private long returned;
+
         void moving(CounterKind moved, HappensBefore.@Nullable Stamp release, long seen, long next) {
             counter = next > seen ? moved : null;
             released = next > seen ? release : null;
             from = seen;
             to = next;
+            site = 0;
+        }
+
+        /** The thread's last step was none that counts anything up. */
+        void forget() {
+            counter = null;
+            released = null;
+            site = 0;
+        }
+
+        /** The step just made is {@code madeAt}, and returned what the counter held before or after it. */
+        void made(int madeAt, boolean before) {
+            site = madeAt;
+            returned = before ? from : to;
         }
 
         /**
          * {@return what whoever finds {@code value} in the counter comes after, or {@code null} when it is
-         * not what the step returned, or was lowered and says nothing}
+         * not what the step returned, when the counter was lowered and says nothing, or when the step was
+         * the first and nobody came before it}
          *
-         * @param before whether the step returned what the counter held before it
+         * @param comparedAt the step whose value was compared, as {@link #made} was given it
          */
-        HappensBefore.@Nullable Stamp completed(long value, boolean before) {
+        HappensBefore.@Nullable Stamp completed(long value, int comparedAt) {
             CounterKind counted = counter;
-            if (counted == null || value != (before ? from : to)) {
+            if (counted == null || site != comparedAt || value != returned) {
                 return null;
             }
-            HappensBefore.Stamp all = released;
-            counter = null;
-            released = null;
+            HappensBefore.Stamp all = from == 0L ? null : released;
+            forget();
             return counted.onlyWentUp() ? all : null;
         }
     }

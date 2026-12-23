@@ -243,20 +243,56 @@ class AtomicCountdownOrderTest {
     void aCompleteCountOrdersItsFinder() throws InterruptedException {
         AtomicInteger done = new AtomicInteger();
         Party first = after(() -> TelemetryRegistry.incrementAndGetAtomicInteger(done));
-        Party unequal = after(() -> TelemetryRegistry.countCompared(
-                TelemetryRegistry.incrementAndGetAtomicInteger(done), 9, false));
+        Party unequal = after(() -> TelemetryRegistry.countCompared(counted(done, 7), 9, 7));
         Party another = after(() -> {
-            TelemetryRegistry.incrementAndGetAtomicInteger(done);
-            TelemetryRegistry.countCompared(9, 9, false); // two other numbers, equal
+            counted(done, 7);
+            TelemetryRegistry.countCompared(9, 9, 7); // two other numbers, equal
         });
-        Party last = after(() -> TelemetryRegistry.countCompared(
-                4, TelemetryRegistry.incrementAndGetAtomicInteger(done), false));
-        Party stranger = after(() -> TelemetryRegistry.countCompared(4, 4, false));
+        Party elsewhere = after(() -> TelemetryRegistry.countCompared(4, counted(done, 7), 8));
+        Party last = after(() -> TelemetryRegistry.countCompared(5, counted(done, 7), 7));
+        Party stranger = after(() -> TelemetryRegistry.countCompared(5, 5, 7));
 
         assertFalse(knows(unequal, first), "nothing was complete");
         assertFalse(knows(another, first), "the count was not what was compared");
-        assertTrue(knows(last, first), "all four had arrived");
+        assertFalse(knows(elsewhere, first), "the comparison was about another count");
+        assertTrue(knows(last, first), "all five had arrived");
         assertFalse(knows(stranger, first), "a thread that counted nothing knows nothing");
+    }
+
+    @Test
+    @DisplayName("a step that counts nothing up leaves no earlier count to be compared (#2266)")
+    void aStepThatCountsNothingIsForgotten() throws InterruptedException {
+        AtomicIntegerFieldUpdater<Pending> unnamed = AtomicIntegerFieldUpdater.newUpdater(Pending.class, "left");
+        for (Consumer<Pending> look : List.<Consumer<Pending>>of(
+                p -> TelemetryRegistry.addAndGetAtomicInteger(p.count, 0),
+                p -> TelemetryRegistry.incrementAndGetIntUpdater(unnamed, p))) {
+            AtomicInteger done = new AtomicInteger();
+            Party first = after(() -> counted(done, 7));
+            Party last = after(() -> {
+                counted(done, 7);
+                look.accept(new Pending());
+                TelemetryRegistry.countMade(8, false);
+                TelemetryRegistry.countCompared(2, 2, 8);
+            });
+
+            assertFalse(knows(last, first), "what reached 2 is not what was looked at");
+        }
+    }
+
+    @Test
+    @DisplayName("the first to arrive comes after nobody, also when another had tried before it (#2266)")
+    void theFirstToArriveComesAfterNobody() throws InterruptedException {
+        AtomicInteger started = new AtomicInteger();
+        Party loser = after(() -> HappensBefore.releaseVolatile(started, "value", 1)); // before its lost attempt
+        Party winner = after(() -> TelemetryRegistry.countCompared(counted(started, 7), 1, 7));
+
+        assertFalse(knows(winner, loser), "nobody had been counted");
+    }
+
+    private static int counted(AtomicInteger counter, int site) {
+        int count = TelemetryRegistry.incrementAndGetAtomicInteger(counter);
+        TelemetryRegistry.countMade(site, false);
+        return count;
     }
 
     /** One thread, its clock at what it wrote before {@code step}, and its clock after it. */

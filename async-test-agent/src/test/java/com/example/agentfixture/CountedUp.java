@@ -1,5 +1,6 @@
 package com.example.agentfixture;
 
+import java.util.List;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicIntegerFieldUpdater;
 
@@ -109,6 +110,59 @@ public class CountedUp {
 
     private void mark() {
         total.incrementAndGet();
+    }
+
+    /** The same, where the other counter goes up in a callback the JDK runs. */
+    public boolean whileACallbackCounts() {
+        int now = done.incrementAndGet();
+        List.of(total).forEach(other -> other.incrementAndGet()); // a method reference would not be woven
+        return now == parties.length;
+    }
+
+    /** The same, where the number itself is counted. */
+    public boolean whileTheNumberIsCounted() {
+        return done.incrementAndGet() == countedParties();
+    }
+
+    private int countedParties() {
+        total.incrementAndGet();
+        return parties.length;
+    }
+
+    /** The same, where the other counter goes up further down in a loop. */
+    public boolean whileALoopCounts() {
+        boolean last = false;
+        int now = done.incrementAndGet();
+        for (int i = 0; i < 2; i++) {
+            last = i == 1 && now == parties.length;
+            if (i == 0) {
+                total.incrementAndGet();
+            }
+        }
+        return last;
+    }
+
+    /** Counts something, then only looks at a gauge, by adding nothing. */
+    public boolean lookedAt() {
+        total.incrementAndGet();
+        return done.addAndGet(0) == parties.length;
+    }
+
+    /** Counts itself in, does something that counts nothing, and only then looks. */
+    public boolean afterACallOfItsOwn() {
+        int now = done.incrementAndGet();
+        parties();
+        return now == parties.length;
+    }
+
+    /** Counts itself in and looks, unless something went wrong. */
+    public boolean unlessItFailed() {
+        int now = done.incrementAndGet();
+        if (parties.length > 99) {
+            mark();
+            return false;
+        }
+        return now == parties.length;
     }
 
     /** Counts something, then compares a gauge it has lowered. */

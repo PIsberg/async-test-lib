@@ -58,7 +58,10 @@ class CountedUpWeavingTest {
                 Named.of("done.getAndIncrement() == n - 1", CountedUp::theOneBefore),
                 Named.of("done.addAndGet(1) == max(n, 1)", CountedUp::added),
                 Named.of("updater.incrementAndGet(this) == n", CountedUp::throughAnUpdater),
-                Named.of("done.incrementAndGet() == numbers[0]", CountedUp::amongTheParties));
+                Named.of("done.incrementAndGet() == numbers[0]", CountedUp::amongTheParties),
+                Named.of("count = done.incrementAndGet(); call(); count == n", CountedUp::afterACallOfItsOwn),
+                Named.of("count = done.incrementAndGet(); if (failed) ...; count == n",
+                        CountedUp::unlessItFailed));
     }
 
     @TestFactory
@@ -118,7 +121,10 @@ class CountedUpWeavingTest {
     Stream<DynamicTest> aGaugeBesideACounterOrdersNobody() {
         return DynamicTest.stream(Stream.<Named<Predicate<CountedUp>>>of(
                 Named.of("total.incrementAndGet() in between", CountedUp::whileAnotherGoesUp),
-                Named.of("a method that counts in between", CountedUp::whileAnotherIsMarked)), enter -> {
+                Named.of("a method that counts in between", CountedUp::whileAnotherIsMarked),
+                Named.of("a callback that counts in between", CountedUp::whileACallbackCounts),
+                Named.of("a number that is counted itself", CountedUp::whileTheNumberIsCounted),
+                Named.of("a loop that counts after the look", CountedUp::whileALoopCounts)), enter -> {
             CountedUp counter = new CountedUp(2);
             after(c -> {
                 c.equalToTheNumber();
@@ -142,6 +148,23 @@ class CountedUpWeavingTest {
         Party last = after(CountedUp::loweredToTheNumber, counter);
 
         assertTrue(last.said(), "one is left");
+        assertFalse(knows(last, first), "but the first may have come later");
+    }
+
+    @Test
+    @DisplayName("a gauge only looked at, by adding nothing, orders nobody either")
+    void aGaugeLookedAtOrdersNobody() throws InterruptedException {
+        CountedUp counter = new CountedUp(2);
+        after(c -> {
+            c.equalToTheNumber();
+            c.leave();
+            return false;
+        }, counter);
+        Party first = after(c -> c.equalToTheNumber() | c.lookedAt(), counter);
+        after(CountedUp::equalToTheNumber, counter);
+        Party last = after(CountedUp::lookedAt, counter);
+
+        assertTrue(last.said(), "two are in, and the total has reached two as well");
         assertFalse(knows(last, first), "but the first may have come later");
     }
 

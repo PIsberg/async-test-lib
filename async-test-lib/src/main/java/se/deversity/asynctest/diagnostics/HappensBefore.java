@@ -608,10 +608,11 @@ public final class HappensBefore {
      */
     @API(status = Status.INTERNAL)
     public static void raising(@Nullable Object owner, @Nullable String field, long seen, long next) {
+        ThreadClock me = CLOCKS.get();
         if (owner == null || field == null || next == seen) {
+            me.lastCount.forget();
             return;
         }
-        ThreadClock me = CLOCKS.get();
         FieldClock clock = fieldClock(me, owner, field);
         Release released = me.lastVolatileClock == clock ? me.lastVolatileRelease : null; // NOPMD CompareObjectsWithEquals - the same clock
         me.lastCount.moving(clock, released == null ? null : released.stamp, seen, next);
@@ -659,15 +660,29 @@ public final class HappensBefore {
      * Nth is luck as well, and the finder is ordered after those that did; after one that came later too,
      * if that one lost a race for an earlier value (#1316).
      *
-     * @param value  the number the count was compared with; one this thread's last raise did not return is
-     *               ignored
-     * @param before whether that raise returned what the counter held before it
+     * @param value the number the count was compared with; one this thread's last raise did not return is
+     *              ignored
+     * @param site  the raise the count came from ({@link #countMade}); any but the thread's last is ignored
      * @since 1.17.0
      */
     @API(status = Status.INTERNAL)
-    public static void countReached(long value, boolean before) {
+    public static void countReached(long value, int site) {
         ThreadClock me = CLOCKS.get();
-        acquireStamp(me, me.lastCount.completed(value, before));
+        acquireStamp(me, me.lastCount.completed(value, site));
+    }
+
+    /**
+     * This thread's last raise of a counter was the one the woven code calls {@code site}, so a later
+     * {@link #countReached} can say which count it compared (#2266). Another counter that the thread
+     * raises in between, in a callback or further down in a loop, takes that name away.
+     *
+     * @param site   the number of the raise in the woven code, never 0
+     * @param before whether the raise returned what the counter held before it
+     * @since 1.17.0
+     */
+    @API(status = Status.INTERNAL)
+    public static void countMade(int site, boolean before) {
+        CLOCKS.get().lastCount.made(site, before);
     }
 
     /**

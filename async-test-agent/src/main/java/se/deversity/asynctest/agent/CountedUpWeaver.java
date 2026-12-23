@@ -1,6 +1,7 @@
 package se.deversity.asynctest.agent;
 
 import java.util.Set;
+import java.util.concurrent.atomic.AtomicInteger;
 
 import net.bytebuddy.jar.asm.Handle;
 import net.bytebuddy.jar.asm.Label;
@@ -24,9 +25,13 @@ import org.jspecify.annotations.Nullable;
  *
  * <p>Insert-only and branch-free: {@code DUP2}, a constant and a {@code void} call, so the frames stay
  * valid and only {@code maxStack} grows. Where the count is on the stack is followed through one straight
- * run of instructions, and through the one local it was last stored in, up to a call that may count
- * something else: the hook knows only what this thread counted last. What the walk cannot follow is
+ * run of instructions, and through the one local it was last stored in. What the walk cannot follow is
  * forgotten, which leaves the comparison unmarked.
+ *
+ * <p>The walk reads the code as it is written, not as it runs, and a call or a loop may count something
+ * else before the comparison. So every count is given a number of its own, handed to {@code countMade}
+ * right after it, and the comparison names the count it is about: the library knows whether that is still
+ * the last thing the thread counted.
  */
 final class CountedUpWeaver extends MethodVisitor {
 
@@ -54,6 +59,9 @@ final class CountedUpWeaver extends MethodVisitor {
     /** Whether the count is what the counter held before the caller's own step. */
     private boolean before;
 
+    /** The number of the count that is followed, unique among all woven classes. */
+    private int site;
+
     CountedUpWeaver(MethodVisitor delegate) {
         super(Opcodes.ASM9, delegate);
     }
@@ -74,13 +82,15 @@ final class CountedUpWeaver extends MethodVisitor {
         super.visitMethodInsn(opcode, owner, name, descriptor, isInterface);
         int sizes = Type.getArgumentsAndReturnSizes(descriptor);
         moved((sizes >> 2) - (opcode == Opcodes.INVOKESTATIC ? 1 : 0), sizes & 3);
-        if (!owner.startsWith("java/") || owner.startsWith("java/util/concurrent/atomic/")) {
-            local = NOWHERE; // may have counted something else, which the hook would take for this count
-        }
         if (opcode == Opcodes.INVOKEVIRTUAL && (ATOMIC.equals(owner) || UPDATER.equals(owner))
                 && COUNTS.contains(name)) {
             above = 0;
+            local = NOWHERE; // one count is followed at a time
             before = name.startsWith("getAnd");
+            site = Sites.next();
+            super.visitLdcInsn(site);
+            super.visitInsn(before ? Opcodes.ICONST_1 : Opcodes.ICONST_0);
+            super.visitMethodInsn(Opcodes.INVOKESTATIC, REGISTRY, "countMade", "(IZ)V", false);
         }
     }
 
@@ -94,8 +104,8 @@ final class CountedUpWeaver extends MethodVisitor {
         };
         if (complete) {
             super.visitInsn(Opcodes.DUP2);
-            super.visitInsn(before ? Opcodes.ICONST_1 : Opcodes.ICONST_0);
-            super.visitMethodInsn(Opcodes.INVOKESTATIC, REGISTRY, "countCompared", "(IIZ)V", false);
+            super.visitLdcInsn(site);
+            super.visitMethodInsn(Opcodes.INVOKESTATIC, REGISTRY, "countCompared", "(III)V", false);
         }
         lost();
         super.visitJumpInsn(opcode, label);
@@ -228,5 +238,15 @@ final class CountedUpWeaver extends MethodVisitor {
     public void visitLookupSwitchInsn(Label dflt, int @Nullable [] keys, Label[] labels) {
         lost();
         super.visitLookupSwitchInsn(dflt, keys, labels);
+    }
+
+    /** Numbers the counts of all woven classes, which several threads may be loading. */
+    private static final class Sites {
+
+        private static final AtomicInteger LAST = new AtomicInteger();
+
+        static int next() {
+            return LAST.incrementAndGet();
+        }
     }
 }
