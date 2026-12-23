@@ -83,8 +83,9 @@ class StartJoinFeedsLockOrderTest {
         assertNull(failed.get(), "the body failed");
     }
 
-    private static void assertSilent(ThrowingConsumer<StartJoinOrderBean> body) throws InterruptedException {
-        LockOrderValidator.LockOrderReport report = run(body);
+    @SafeVarargs
+    private static void assertSilent(ThrowingConsumer<StartJoinOrderBean>... bodies) throws InterruptedException {
+        LockOrderValidator.LockOrderReport report = run(bodies);
         assertFalse(report.hasIssues(), "something keeps the two nestings apart: " + report);
     }
 
@@ -140,6 +141,27 @@ class StartJoinFeedsLockOrderTest {
     @Test
     void siblingsUnderOneGateAreKeptApart() throws InterruptedException {
         assertSilent(StartJoinOrderBean::siblingsUnderOneGate);
+    }
+
+    /** The caller waits for the work under the lock, so another caller's work cannot run beside it. */
+    @Test
+    void workWaitedForUnderTheCallersLockIsKeptApart() throws InterruptedException {
+        assertSilent(StartJoinOrderBean::aTaskUnderTheCallersLockForward,
+                StartJoinOrderBean::aTaskUnderTheCallersLockReverse);
+        assertSilent(StartJoinOrderBean::aChildUnderTheCallersLockForward,
+                StartJoinOrderBean::aChildUnderTheCallersLockReverse);
+    }
+
+    /** One hold covers both children, so it does not keep them from each other. */
+    @Test
+    void childrenOfOneHolderAreReported() throws InterruptedException {
+        assertReported(StartJoinOrderBean::siblingsOfOneHolder);
+    }
+
+    /** What orders a stage function is not known here, so its nestings are not recorded. */
+    @Test
+    void stageFunctionsRecordNothing() throws InterruptedException {
+        assertSilent(StartJoinOrderBean::twoStages);
     }
 
     @Test

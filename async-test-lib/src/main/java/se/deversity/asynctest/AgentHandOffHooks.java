@@ -22,6 +22,7 @@ import org.jspecify.annotations.Nullable;
 import se.deversity.asynctest.diagnostics.CompletableFutureBlockingCallbackDetector;
 import se.deversity.asynctest.diagnostics.CompletableFutureCommonPoolBlockingDetector;
 import se.deversity.asynctest.diagnostics.HappensBefore;
+import se.deversity.asynctest.diagnostics.LockOrderValidator;
 import se.deversity.asynctest.diagnostics.MissedSignalDetector;
 import se.deversity.asynctest.telemetry.ControlledSchedule;
 import se.deversity.asynctest.telemetry.Perturbation;
@@ -129,6 +130,10 @@ final class AgentHandOffHooks {
         private final long token;
         private final @Nullable AsyncTestContext submittedIn;
 
+        /** The submitting run's lock-order validator, and the locks this task was submitted under (#2276). */
+        private final @Nullable LockOrderValidator order;
+        private final LockOrderValidator.@Nullable Carried submittedUnder;
+
         /** The thread that handed this task over, when it did so in a run; for injectInterrupts (#2077). */
         private final @Nullable Thread submittedBy;
 
@@ -178,6 +183,8 @@ final class AgentHandOffHooks {
             this.submitted = HappensBefore.taskSubmitted();
             this.token = TOKENS.incrementAndGet();
             this.submittedIn = AsyncTestContext.agentContext();
+            this.order = submittedIn == null ? null : submittedIn.lockOrderValidator;
+            this.submittedUnder = order == null ? null : order.handingOver();
             // Only a worker's own submission can be one the interrupt injection follows (#2077): a
             // thread the run merely took on (#2253) must not switch its rounds to tasks.
             this.submittedBy = submittedIn == null || !AsyncTestContext.isWorkerOf(submittedIn)
@@ -309,6 +316,7 @@ final class AgentHandOffHooks {
             Object paused = Perturbation.taskStarting(perturbed);
             HappensBefore.Stamp outerLaunch = HappensBefore.taskStarting(submitted);
             AsyncTestContext lentBefore = AsyncTestContext.lend(submittedIn);
+            Object orderBefore = LockOrderValidator.taskStarting(order, submittedUnder);
             TelemetryRegistry.taskStarted(token);
             AgentConcurrencyUtilHooks.mdcAtTaskStart();
             long taskBefore = AgentConcurrencyUtilHooks.enterTask();
@@ -344,6 +352,7 @@ final class AgentHandOffHooks {
                 TelemetryRegistry.taskEnded();
                 AgentConcurrencyUtilHooks.leaveTask(taskBefore);
                 AgentConcurrencyUtilHooks.mdcAtTaskEnd();
+                LockOrderValidator.taskEnded(orderBefore);
                 AsyncTestContext.restoreLent(lentBefore);
                 ControlledSchedule.taskEnded(scheduled);
                 Perturbation.taskEnded(paused);
@@ -356,6 +365,7 @@ final class AgentHandOffHooks {
             Object paused = Perturbation.taskStarting(perturbed);
             HappensBefore.Stamp outerLaunch = HappensBefore.taskStarting(submitted);
             AsyncTestContext lentBefore = AsyncTestContext.lend(submittedIn);
+            Object orderBefore = LockOrderValidator.taskStarting(order, submittedUnder);
             TelemetryRegistry.taskStarted(token);
             AgentConcurrencyUtilHooks.mdcAtTaskStart();
             long taskBefore = AgentConcurrencyUtilHooks.enterTask();
@@ -381,6 +391,7 @@ final class AgentHandOffHooks {
                 TelemetryRegistry.taskEnded();
                 AgentConcurrencyUtilHooks.leaveTask(taskBefore);
                 AgentConcurrencyUtilHooks.mdcAtTaskEnd();
+                LockOrderValidator.taskEnded(orderBefore);
                 AsyncTestContext.restoreLent(lentBefore);
                 ControlledSchedule.taskEnded(scheduled);
                 Perturbation.taskEnded(paused);
@@ -393,6 +404,7 @@ final class AgentHandOffHooks {
             Object paused = Perturbation.taskStarting(perturbed);
             HappensBefore.Stamp outerLaunch = HappensBefore.taskStarting(submitted);
             AsyncTestContext lentBefore = AsyncTestContext.lend(submittedIn);
+            Object orderBefore = LockOrderValidator.taskStarting(order, submittedUnder);
             TelemetryRegistry.taskStarted(token);
             AgentConcurrencyUtilHooks.mdcAtTaskStart();
             long taskBefore = AgentConcurrencyUtilHooks.enterTask();
@@ -418,6 +430,7 @@ final class AgentHandOffHooks {
                 TelemetryRegistry.taskEnded();
                 AgentConcurrencyUtilHooks.leaveTask(taskBefore);
                 AgentConcurrencyUtilHooks.mdcAtTaskEnd();
+                LockOrderValidator.taskEnded(orderBefore);
                 AsyncTestContext.restoreLent(lentBefore);
                 ControlledSchedule.taskEnded(scheduled);
                 Perturbation.taskEnded(paused);

@@ -1,0 +1,137 @@
+package com.example.agentfixture;
+
+import java.util.concurrent.ArrayBlockingQueue;
+import java.util.concurrent.BlockingQueue;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.atomic.AtomicReference;
+
+/**
+ * Work done by a thread the body starts, or by a task it submits, that is a defect wherever it runs:
+ * a thread left running, a queued element dropped unseen, a node swapped out and back.
+ */
+public class StartedThreadWorkBean {
+
+    /** Holds back every thread this bean leaves running, until the test lets them go. */
+    private final CountDownLatch release = new CountDownLatch(1);
+    private volatile Thread left;
+
+    private void hold() {
+        try {
+            release.await();
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+        }
+    }
+
+    public void letGo() throws InterruptedException {
+        release.countDown();
+        if (left != null) {
+            left.join();
+        }
+    }
+
+    private static void onAThread(Runnable work) throws InterruptedException {
+        Thread helper = new Thread(work);
+        helper.start();
+        helper.join();
+    }
+
+    private static void onAPool(Runnable work) throws InterruptedException, ExecutionException {
+        ExecutorService pool = Executors.newFixedThreadPool(1);
+        try {
+            pool.submit(work).get();
+        } finally {
+            pool.shutdown();
+        }
+    }
+
+    /** A thread the body starts leaves one of its own running. */
+    public void aThreadLeavesAThread() throws InterruptedException {
+        onAThread(this::startOne);
+    }
+
+    /** A task the body submits leaves a thread running. */
+    public void aTaskLeavesAThread() throws InterruptedException, ExecutionException {
+        onAPool(this::startOne);
+    }
+
+    private void startOne() {
+        Thread leaked = new Thread(this::hold);
+        left = leaked;
+        leaked.start();
+    }
+
+    /** As {@link #aThreadLeavesAThread}, but the thread that started it waits for its end. */
+    public void aThreadJoinsAThread() throws InterruptedException {
+        onAThread(() -> {
+            Thread child = new Thread(() -> { });
+            child.start();
+            try {
+                child.join();
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+            }
+        });
+    }
+
+    /** As {@link #aThreadLeavesAThread}, but the thread left is a daemon by decision. */
+    public void aThreadLeavesADaemon() throws InterruptedException {
+        onAThread(() -> {
+            Thread daemon = new Thread(this::hold);
+            daemon.setDaemon(true);
+            left = daemon;
+            daemon.start();
+        });
+    }
+
+    /** A full queue refuses the element, and nobody looks. */
+    public void aThreadDropsAnElement() throws InterruptedException {
+        BlockingQueue<String> queue = new ArrayBlockingQueue<>(1);
+        queue.add("first");
+        onAThread(() -> {
+            queue.offer("second");
+        });
+    }
+
+    /** A queue with room takes the element, and the thread looks. */
+    public boolean aThreadChecksItsOffer() throws InterruptedException {
+        BlockingQueue<String> queue = new ArrayBlockingQueue<>(64);
+        AtomicReference<Boolean> taken = new AtomicReference<>();
+        onAThread(() -> {
+            if (queue.offer("first")) {
+                taken.set(Boolean.TRUE);
+            }
+        });
+        return Boolean.TRUE.equals(taken.get());
+    }
+
+    /** The body's swap wins although another thread took the node out and put it back over another. */
+    public boolean aThreadSwapsOutAndBack() throws InterruptedException {
+        AbaStackBean.Node a = new AbaStackBean.Node("A");
+        AbaStackBean.Node b = new AbaStackBean.Node("B");
+        AbaStackBean stack = new AbaStackBean(a);
+        AbaStackBean.Node seen = stack.read();
+        onAThread(() -> {
+            stack.swap(a, b);
+            a.pushOver(b);
+            stack.swap(b, a);
+        });
+        return stack.swap(seen, new AbaStackBean.Node("C"));
+    }
+
+    /** The body reads after the other thread put the node back. */
+    public boolean aThreadSwapsBeforeTheRead() throws InterruptedException {
+        AbaStackBean.Node a = new AbaStackBean.Node("A");
+        AbaStackBean.Node b = new AbaStackBean.Node("B");
+        AbaStackBean stack = new AbaStackBean(a);
+        onAThread(() -> {
+            stack.swap(a, b);
+            a.pushOver(b);
+            stack.swap(b, a);
+        });
+        return stack.swap(stack.read(), new AbaStackBean.Node("C"));
+    }
+}

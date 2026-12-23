@@ -1,5 +1,6 @@
 package com.example.agentfixture;
 
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.ExecutorService;
@@ -179,6 +180,70 @@ public class StartJoinOrderBean {
         second.start();
         first.join();
         second.join();
+    }
+
+    /** A task nests one way while its submitter waits for it under a lock every caller takes. */
+    public void aTaskUnderTheCallersLockForward() throws InterruptedException, ExecutionException {
+        waitUnderTheLock(this::forward);
+    }
+
+    /** The other way round, as another caller would. */
+    public void aTaskUnderTheCallersLockReverse() throws InterruptedException, ExecutionException {
+        waitUnderTheLock(this::reverse);
+    }
+
+    private void waitUnderTheLock(Runnable nesting) throws InterruptedException, ExecutionException {
+        ExecutorService pool = Executors.newFixedThreadPool(1);
+        try {
+            synchronized (this) {
+                pool.submit(nesting).get();
+            }
+        } finally {
+            pool.shutdown();
+        }
+    }
+
+    /** As {@link #aTaskUnderTheCallersLockForward}, with a thread started and joined. */
+    public void aChildUnderTheCallersLockForward() throws InterruptedException {
+        joinUnderTheLock(this::forward);
+    }
+
+    /** The other way round, as another caller would. */
+    public void aChildUnderTheCallersLockReverse() throws InterruptedException {
+        joinUnderTheLock(this::reverse);
+    }
+
+    private void joinUnderTheLock(Runnable nesting) throws InterruptedException {
+        synchronized (this) {
+            Thread child = new Thread(nesting);
+            child.start();
+            child.join();
+        }
+    }
+
+    /** {@link #siblings()} started under one hold of a lock, which keeps neither from the other. */
+    public void siblingsOfOneHolder() throws InterruptedException {
+        synchronized (this) {
+            siblings();
+        }
+    }
+
+    /** Two stage functions, which reach the pool inside the JDK. */
+    public void twoStages() throws InterruptedException {
+        ThreadPoolExecutor pool = (ThreadPoolExecutor) Executors.newFixedThreadPool(2);
+        try {
+            CompletableFuture<Void> done = CompletableFuture.completedFuture(null);
+            done.thenRunAsync(this::forward, pool);
+            while (pool.getCompletedTaskCount() < 1) {
+                Thread.sleep(1);
+            }
+            done.thenRunAsync(this::reverse, pool);
+            while (pool.getCompletedTaskCount() < 2) {
+                Thread.sleep(1);
+            }
+        } finally {
+            pool.shutdown();
+        }
     }
 
     private static void await(CountDownLatch latch) {

@@ -734,9 +734,12 @@ With `collections=true`, `LOCK_ORDER` also sees the locks nested by a thread the
 pool thread while it runs a task the body submitted (#2276). Such an inversion is a PROMPT at HIGH
 severity, where one between two workers is a CRITICAL verdict, and it is reported only when both
 nestings happened in one round and nothing the agent saw orders them: a start, a join, a result, a
-latch, a hand-off. A `wait`/`notify` hand-off is not seen, nor is a volatile flag without
-`fields=true`, so code that relies on one of them can still be reported. Two workers are judged without that rule:
-an order this run took is no proof that every run does (#1257).
+latch, a queue hand-off. A lock held where the thread was started or the task submitted counts as held
+by that work too, as if its holder waited for it. Not every ordering is seen: a flag read under a
+lock, a `wait` or a `Condition`, a poll of `isTerminated()`, or a volatile flag without `fields=true`
+is not, so code that relies on one of them can still be reported. A stage function, a stream's lambda
+and a coroutine record nothing. Two workers are judged without that rule: an order this run took is no
+proof that every run does (#1257).
 
 With `collections=true`, `LOCK_ORDER` also reports a lock held through a wait that another thread
 blocked on (#1972). A thread that waits on a condition or a monitor while it still holds another

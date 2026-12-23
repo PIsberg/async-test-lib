@@ -147,7 +147,10 @@ or `lock::lock` compiles to an `invokedynamic`, and the JVM makes the call from 
   stage function while it runs it (#834). So do the hooks of the detectors that judge one event on
   the thread it happens on: `System.gc()`, a sleep under a lock, an unlock after a failed `tryLock`,
   a read-to-write lock upgrade, `obtrudeValue` or `obtrudeException`, and a reassigned monitor field
-  (#1339), and a `CountDownLatch.await` that timed out. Two detectors that judge what a thread left
+  (#1339), and a `CountDownLatch.await` that timed out. A thread started and left running, an `offer`
+  whose `false` nobody read, and a value swapped out and back (`THREAD_LEAKS`,
+  `DAEMON_THREAD_HYGIENE`, `BLOCKING_QUEUE`, `ABA_PROBLEM`) count on such a thread too (#2277), and so do
+  nested locks, which `LOCK_ORDER` judges by what orders the two threads (#2276). Two detectors that judge what a thread left
   behind follow it with a condition, because a started thread may outlive the run: a
   `ReentrantLock` such a thread still holds is reported only when the lock itself names a holder
   that has ended or idles in its pool, and a `wait` that returned without reaching its loop's

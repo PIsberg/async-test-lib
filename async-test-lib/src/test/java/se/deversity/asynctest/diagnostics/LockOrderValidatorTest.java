@@ -1113,7 +1113,7 @@ class LockOrderValidatorTest {
     /** Nests on a thread of its own that works for the run without being a worker. */
     private static void nestOnAStartedThread(LockOrderValidator validator, ReentrantLock... locks)
             throws InterruptedException {
-        onNewThread(() -> nestHeld(validator.onHelperThread(), locks));
+        onNewThread(() -> nestHeld(validator.onStartedThread(), locks));
     }
 
     /** As {@link #nest}, really holding each lock: a hold on a started thread is asked about. */
@@ -1188,7 +1188,7 @@ class LockOrderValidatorTest {
         onNewThread(() -> {
             for (int i = 0; i < 3 * LockOrderValidator.MAX_MOMENTS; i++) {
                 nestHeld(validator, a, b);
-                Thread child = new Thread(() -> nestHeld(validator.onHelperThread(), b, a));
+                Thread child = new Thread(() -> nestHeld(validator.onStartedThread(), b, a));
                 HappensBefore.fork(child);
                 child.start();
                 joined(child);
@@ -1214,7 +1214,7 @@ class LockOrderValidatorTest {
         ReentrantLock stale = new ReentrantLock();
         ReentrantLock b = new ReentrantLock();
         onNewThread(() -> {
-            LockOrderValidator onHelper = validator.onHelperThread();
+            LockOrderValidator onHelper = validator.onStartedThread();
             onHelper.recordLockAcquisition(stale); // released where the agent does not see it
             nestHeld(onHelper, b);
         });
@@ -1231,18 +1231,18 @@ class LockOrderValidatorTest {
         ReentrantLock a = new ReentrantLock();
         ReentrantLock b = new ReentrantLock();
         onNewThread(() -> {
-            validator.onHelperThread().recordLockAcquisition(gate);
+            validator.onStartedThread().recordLockAcquisition(gate);
             nestHeld(validator, a, b);
             validator.recordLockRelease(gate);
         });
         onNewThread(() -> {
-            validator.onHelperThread().recordLockAcquisition(gate);
+            validator.onStartedThread().recordLockAcquisition(gate);
             nestHeld(validator, b, a);
             validator.recordLockRelease(gate);
         });
         onNewThread(() -> {
             a.lock();
-            validator.onHelperThread().recordLockAcquisition(a);
+            validator.onStartedThread().recordLockAcquisition(a);
             validator.recordLockAcquisition(gate);
             validator.recordLockRelease(gate);
             validator.recordLockRelease(a);
@@ -1263,14 +1263,14 @@ class LockOrderValidatorTest {
             gates[i] = new ReentrantLock();
         }
         onNewThread(() -> {
-            LockOrderValidator onHelper = validator.onHelperThread();
+            LockOrderValidator onHelper = validator.onStartedThread();
             for (ReentrantLock gate : gates) {
                 nestHeld(onHelper, gate, a, b);
             }
         });
         // Every gate at once, taken in the same order, so each of the edges above is kept apart.
         onNewThread(() -> {
-            LockOrderValidator onHelper = validator.onHelperThread();
+            LockOrderValidator onHelper = validator.onStartedThread();
             ReentrantLock[] all = java.util.Arrays.copyOf(gates, gates.length + 2);
             all[gates.length] = b;
             all[gates.length + 1] = a;

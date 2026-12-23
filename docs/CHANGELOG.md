@@ -16,6 +16,12 @@ Releases 1.13.2 and older are in [CHANGELOG-ARCHIVE.md](CHANGELOG-ARCHIVE.md).
   now, as a `HIGH` prompt, and only when both nestings fell in one round and no start, join, result,
   latch or hand-off the agent saw orders them. An inversion between two workers is judged as before.
 
+- **Four more detectors hear the threads the body starts** (#2277). A thread left running, a queue
+  element dropped because nobody read what `offer` returned, and a value swapped out and back were
+  reported only when a worker did it. With the agent and `collections=true` they are now reported on a
+  thread the body starts and in a task it submits: `THREAD_LEAKS`, `DAEMON_THREAD_HYGIENE`,
+  `BLOCKING_QUEUE` and, with `fields=true`, `ABA_PROBLEM`.
+
 - **The usefulness comparison is measured again, with every finding in it** (#2210, #2216). Ten runs of
   the 24 corpus-eval defects and three of the 52 regression builds, which now include #1951, #1953, #2019
   and #2025. The pinned tests catch all 69 regression findings in every run, a plain threaded test 54:
