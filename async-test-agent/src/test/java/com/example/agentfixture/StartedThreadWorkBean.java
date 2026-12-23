@@ -11,6 +11,9 @@ import java.util.concurrent.ExecutionException;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
+import java.util.concurrent.SynchronousQueue;
+import java.util.concurrent.ThreadPoolExecutor;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
 
 /**
@@ -248,6 +251,72 @@ public class StartedThreadWorkBean {
             return swapped.get();
         } finally {
             pool.shutdown();
+        }
+    }
+
+    /** One stage function reads, runs another inline, and swaps what it read after it left and came back. */
+    public boolean aStageSwapsWhatItRead() throws InterruptedException, ExecutionException {
+        AbaStackBean stack = new AbaStackBean(new AbaStackBean.Node("A"));
+        ExecutorService pool = Executors.newFixedThreadPool(1);
+        try {
+            return CompletableFuture.completedFuture(stack).thenApplyAsync(s -> {
+                AbaStackBean.Node seen = s.read();
+                CompletableFuture<String> inline = new CompletableFuture<>();
+                inline.thenAccept(seen::equals);
+                inline.complete("done");
+                swapOutAndBackElsewhere(s, seen);
+                return s.swap(seen, new AbaStackBean.Node("C"));
+            }, pool).get();
+        } finally {
+            pool.shutdown();
+        }
+    }
+
+    /** One stage function reads and never swaps; a later one on its thread swaps what the body read afterwards. */
+    public boolean aStageSwapsWhatTheBodyRead() throws InterruptedException, ExecutionException {
+        AbaStackBean.Node a = new AbaStackBean.Node("A");
+        CompletableFuture<AbaStackBean> stack = CompletableFuture.completedFuture(new AbaStackBean(a));
+        ExecutorService pool = Executors.newFixedThreadPool(1);
+        try {
+            stack.thenApplyAsync(AbaStackBean::read, pool).get();
+            swapOutAndBackElsewhere(stack.get(), a);
+            AbaStackBean.Node now = stack.get().read();
+            return stack.thenApplyAsync(s -> s.swap(now, new AbaStackBean.Node("C")), pool).get();
+        } finally {
+            pool.shutdown();
+        }
+    }
+
+    /** The body reads, and a task the full pool hands back to its caller swaps on the body's own thread. */
+    public boolean aCallerRunTaskSwapsWhatTheBodyRead() throws InterruptedException, ExecutionException {
+        AbaStackBean stack = new AbaStackBean(new AbaStackBean.Node("A"));
+        CountDownLatch busy = new CountDownLatch(1);
+        ExecutorService pool = new ThreadPoolExecutor(1, 1, 0, TimeUnit.SECONDS, new SynchronousQueue<>(),
+                new ThreadPoolExecutor.CallerRunsPolicy());
+        try {
+            pool.submit(() -> {
+                busy.await();
+                return true;
+            });
+            AbaStackBean.Node seen = stack.read();
+            swapOutAndBackElsewhere(stack, seen);
+            return pool.submit(() -> stack.swap(seen, new AbaStackBean.Node("C"))).get();
+        } finally {
+            busy.countDown();
+            pool.shutdown();
+        }
+    }
+
+    private static void swapOutAndBackElsewhere(AbaStackBean stack, AbaStackBean.Node a) {
+        AbaStackBean.Node b = new AbaStackBean.Node("B");
+        try {
+            onAThread(() -> {
+                stack.swap(a, b);
+                a.pushOver(b);
+                stack.swap(b, a);
+            });
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
         }
     }
 

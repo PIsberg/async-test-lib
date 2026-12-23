@@ -148,4 +148,18 @@ class StartedThreadsFeedDetectorsTest {
         assertFalse(answer(StartedThreadWorkBean::aTaskSwapsWhatTheBodyRead, StartedThreadsFeedDetectorsTest::aba),
                 "the value it swapped was read after it came back, on another thread");
     }
+
+    /** A stage function has no task id, so its loan tells it from the next one (#2280). */
+    @Test
+    void aStageIsJudgedByItsOwnReadOnly() throws InterruptedException {
+        assertTrue(answer(StartedThreadWorkBean::aStageSwapsWhatItRead, StartedThreadsFeedDetectorsTest::aba),
+                "a function that ran inline in between does not make it other work");
+        assertFalse(answer(StartedThreadWorkBean::aStageSwapsWhatTheBodyRead, StartedThreadsFeedDetectorsTest::aba),
+                "the value it swapped was read after it came back, on another thread");
+    }
+
+    @Test
+    void aTaskRunOnTheWorkerItselfIsPartOfTheBody() throws InterruptedException {
+        assertTrue(answer(StartedThreadWorkBean::aCallerRunTaskSwapsWhatTheBodyRead, StartedThreadsFeedDetectorsTest::aba));
+    }
 }

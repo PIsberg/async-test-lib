@@ -31,8 +31,8 @@ Releases 1.13.2 and older are in [CHANGELOG-ARCHIVE.md](CHANGELOG-ARCHIVE.md).
 
 - **`ABA_PROBLEM` judges a pool task by its own read only** (#2280). Two tasks on one pool thread shared
   the last value read, so a task that swapped what its submitter had just read was reported for a change
-  made after an earlier task's read. A value one stage function reads and the next one swaps is no
-  longer judged for the same reason.
+  made after an earlier task's read. For the same reason a value one stage function, one run of a
+  periodic task or one step of a coroutine reads and the next one swaps is no longer judged.
 
 - **The usefulness comparison is measured again, with every finding in it** (#2210, #2216). Ten runs of
   the 24 corpus-eval defects and three of the 52 regression builds, which now include #1951, #1953, #2019

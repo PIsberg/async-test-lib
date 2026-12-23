@@ -9113,8 +9113,8 @@ public final class AgentConcurrencyUtilHooks {
         // A point: a loop polling this under a controlled schedule has to let the tasks run.
         ControlledSchedule.point();
         boolean terminated = receiver.isTerminated();
-        if (terminated) {
-            poolTerminated(receiver);
+        if (terminated && ranWrappedTasks(receiver)) {
+            HappensBefore.acquire(receiver);
         }
         return terminated;
     }
@@ -9158,11 +9158,15 @@ public final class AgentConcurrencyUtilHooks {
      * which only waits for quiet, acquire nothing.
      */
     private static void poolTerminated(ExecutorService pool) {
-        if ((pool instanceof ThreadPoolExecutor
-                || pool.getClass().getName().startsWith("java.util.concurrent."))
-                && pool.isTerminated()) {
+        if (ranWrappedTasks(pool) && pool.isTerminated()) {
             HappensBefore.acquire(pool);
         }
+    }
+
+    /** {@return whether {@code pool} is of a kind whose tasks are wrapped, and release into it as they end} */
+    private static boolean ranWrappedTasks(ExecutorService pool) {
+        return pool instanceof ThreadPoolExecutor
+                || pool.getClass().getName().startsWith("java.util.concurrent.");
     }
 
     /**
