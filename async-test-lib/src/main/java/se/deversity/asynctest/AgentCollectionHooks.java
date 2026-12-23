@@ -2754,6 +2754,8 @@ public final class AgentCollectionHooks {
             Object current = receiver.compute(key, publishing);
             if (computed != null && computed.get()) {
                 MapWalkHooks.added(walks, receiver, key);
+            } else if (current == null) {
+                MapWalkHooks.taken(receiver, key);
             }
             return received(receiver, current);
         } finally {
@@ -2779,7 +2781,11 @@ public final class AgentCollectionHooks {
         Object token = AtomicMapUpdateTokens.tokenFor(receiver, key);
         HeldLocks.acquired(token);
         try {
-            return received(receiver, receiver.computeIfPresent(key, publishing(receiver, remapping, token)));
+            Object current = receiver.computeIfPresent(key, publishing(receiver, remapping, token));
+            if (current == null) {
+                MapWalkHooks.taken(receiver, key);
+            }
+            return received(receiver, current);
         } finally {
             HeldLocks.released(token);
         }
@@ -2877,7 +2883,9 @@ public final class AgentCollectionHooks {
             try {
                 merged = receiver.merge(key, value, publishing);
                 completed = true;
-                if (absent != null && absent.get()) {
+                if (merged == null) {
+                    MapWalkHooks.taken(receiver, key);
+                } else if (absent != null && absent.get()) {
                     MapWalkHooks.added(walks, receiver, key);
                 }
             } finally {

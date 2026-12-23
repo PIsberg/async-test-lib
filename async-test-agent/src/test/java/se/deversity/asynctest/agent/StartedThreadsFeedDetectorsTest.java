@@ -106,12 +106,18 @@ class StartedThreadsFeedDetectorsTest {
         assertFalse(answer(StartedThreadWorkBean::aThreadJoinsAThread, StartedThreadsFeedDetectorsTest::undecided));
         assertFalse(answer(StartedThreadWorkBean::aThreadLeavesADaemon, StartedThreadsFeedDetectorsTest::undecided),
                 "somebody decided it is a daemon");
+        assertFalse(answer(StartedThreadWorkBean::aDaemonLeavesAThread, StartedThreadsFeedDetectorsTest::undecided),
+                "its parent is a daemon outside the test as well, so it is one there too");
+        assertTrue(answer(StartedThreadWorkBean::aDaemonLeavesAThread, StartedThreadsFeedDetectorsTest::leaks),
+                "but it was left running");
     }
 
     @Test
     void anElementAStartedThreadDroppedIsReported() throws InterruptedException {
         assertTrue(answer(StartedThreadWorkBean::aThreadDropsAnElement, StartedThreadsFeedDetectorsTest::queues));
         assertFalse(answer(StartedThreadWorkBean::aThreadChecksItsOffer, StartedThreadsFeedDetectorsTest::queues));
+        assertFalse(answer(StartedThreadWorkBean::aThreadFillsAQueue, StartedThreadsFeedDetectorsTest::queues),
+                "a full bounded queue is backpressure");
     }
 
     @Test

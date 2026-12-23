@@ -10214,6 +10214,11 @@ public final class AgentConcurrencyUtilHooks {
         return before;
     }
 
+    /** {@return the id of the handed task running on this thread, or 0 outside one} */
+    static long runningTask() {
+        return RUNNING_TASK.get()[0];
+    }
+
     /** Restores the task id {@link #enterTask()} replaced. */
     static void leaveTask(long before) {
         RUNNING_TASK.get()[0] = before;

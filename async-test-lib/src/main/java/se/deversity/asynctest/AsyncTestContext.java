@@ -3178,7 +3178,9 @@ public final class AsyncTestContext {
      */
     static @Nullable BlockingQueueDetector currentBlockingQueueDetector() {
         AsyncTestContext context = ownedContext();
-        return context == null ? null : context.blockingQueueDetector;
+        BlockingQueueDetector queues = context == null ? null : context.blockingQueueDetector;
+        return queues == null || !notAWorker() ? queues
+                : queues.onHelperThread(AgentConcurrencyUtilHooks.runningTask());
     }
 
     /**

@@ -140,8 +140,8 @@ public class LockOrderValidator implements RoundScoped {
      * The locks held by the thread that handed work over, and by the one that had handed work to it,
      * at that moment: while such a thread waits for the work, as {@code pool.submit(task).get()} under a
      * lock does, its lock keeps out other holders for the work as well. It does not keep apart what one
-     * holder handed over, nor the work from the holder itself. A holder that does not wait makes this a
-     * missed inversion, never an invented one. Opaque outside this class; the agent's hooks carry it.
+     * holder handed over, nor the work from the holder itself. Once the holder has given a lock back
+     * it guards nothing ({@link #stillHeld}). Opaque outside this class; the agent's hooks carry it.
      *
      * @since 1.17.0
      */
@@ -159,7 +159,7 @@ public class LockOrderValidator implements RoundScoped {
         }
 
         /** {@return whether both name the same holds} A new one is made at each hand-off. */
-        private static boolean same(@Nullable Carried one, @Nullable Carried other) {
+        static boolean same(@Nullable Carried one, @Nullable Carried other) {
             if (one == null || other == null) {
                 return one == null && other == null;
             }
@@ -358,7 +358,7 @@ public class LockOrderValidator implements RoundScoped {
         }
 
         /** {@return the locks this thread holds and those its own work came with, {@code null} for none} */
-        @Nullable Carried handOver() {
+        @Nullable Carried handOver(@Nullable Carried carried) {
             dropStaleHolds();
             int more = carried == null ? 0 : carried.locks.length;
             if (size + more == 0) {
@@ -398,6 +398,11 @@ public class LockOrderValidator implements RoundScoped {
                 }
             }
             return -1;
+        }
+
+        /** {@return whether the thread of this record holds {@code lock}, asked from another thread} */
+        synchronized boolean holds(Object lock) {
+            return indexOf(lock) >= 0;
         }
 
         IdentityKey keyAt(int index) {
@@ -694,8 +699,16 @@ public class LockOrderValidator implements RoundScoped {
     /** The round in progress, counted up at each {@link #markInvocationStart}. */
     private final AtomicInteger rounds = new AtomicInteger();
 
-    /** What the thread that started it held, for each thread started under a lock, by thread id. */
-    private final Map<Long, Carried> startedUnder = new ConcurrentHashMap<>();
+    /** A thread started under a lock, to tell when it has ended, and what the one that started it held. */
+    private record Started(WeakReference<Thread> thread, Carried carried) {
+        boolean hasEnded() {
+            Thread child = thread.get();
+            return child == null || child.getState() == Thread.State.TERMINATED;
+        }
+    }
+
+    /** The threads started under a lock, by thread id. */
+    private final Map<Long, Started> startedUnder = new ConcurrentHashMap<>();
 
     /**
      * Rounds never overlap, so nestings on a thread the body started pair within one round only. What
@@ -705,13 +718,8 @@ public class LockOrderValidator implements RoundScoped {
     @Override
     public void markInvocationStart() {
         rounds.incrementAndGet();
-        threadLockOrders.entrySet().removeIf(entry -> {
-            boolean spent = entry.getValue().isSpent();
-            if (spent) {
-                startedUnder.remove(entry.getKey());
-            }
-            return spent;
-        });
+        threadLockOrders.values().removeIf(LockSequence::isSpent);
+        startedUnder.values().removeIf(Started::hasEnded);
     }
 
     /** The task a pool thread runs for a run, and what its submitter held. */
@@ -728,13 +736,57 @@ public class LockOrderValidator implements RoundScoped {
      */
     @API(status = Status.INTERNAL, since = "1.17.0")
     public @Nullable Carried handingOver() {
-        LockSequence sequence = enabled ? existingSequence() : null;
-        if (sequence == null) {
+        if (!enabled) {
             return null;
         }
-        synchronized (sequence) {
-            return sequence.handOver();
+        Carried carried = stillHeld(broughtAlong());
+        LockSequence sequence = existingSequence();
+        if (sequence == null) {
+            return carried;
         }
+        synchronized (sequence) {
+            return sequence.handOver(carried);
+        }
+    }
+
+    /** {@return what the calling thread's present work was handed over under, {@code null} for nothing} */
+    @SuppressWarnings({"ReferenceEquality", "PMD.CompareObjectsWithEquals"}) // a validator per run, by identity
+    private @Nullable Carried broughtAlong() {
+        TaskScope scope = TASK.get();
+        if (scope != null && scope.validator == this) {
+            return scope.carried;
+        }
+        Started started = startedUnder.isEmpty() ? null : startedUnder.get(Thread.currentThread().threadId());
+        return started == null ? null : started.carried;
+    }
+
+    /**
+     * {@return {@code carried} without the locks their holder has given back} A lock taken only to start
+     * the work, as a synchronized {@code start()} does, keeps nobody out once that method has returned.
+     * Called without the monitor of any sequence, since it takes each holder's.
+     */
+    private @Nullable Carried stillHeld(@Nullable Carried carried) {
+        if (carried == null) {
+            return null;
+        }
+        int count = carried.locks.length;
+        IdentityKey[] locks = new IdentityKey[count];
+        boolean[] modes = new boolean[count];
+        long[] holders = new long[count];
+        int kept = 0;
+        for (int i = 0; i < count; i++) {
+            LockSequence holder = threadLockOrders.get(carried.holders[i]);
+            if (holder != null && holder.holds(carried.locks[i].referent())) {
+                locks[kept] = carried.locks[i];
+                modes[kept] = carried.shared[i];
+                holders[kept++] = carried.holders[i];
+            }
+        }
+        if (kept == count) {
+            return carried;
+        }
+        return kept == 0 ? null : new Carried(java.util.Arrays.copyOf(locks, kept),
+                java.util.Arrays.copyOf(modes, kept), java.util.Arrays.copyOf(holders, kept));
     }
 
     /**
@@ -747,7 +799,7 @@ public class LockOrderValidator implements RoundScoped {
     public void threadStarting(Thread child) {
         Carried carried = handingOver();
         if (carried != null) {
-            startedUnder.put(child.threadId(), carried);
+            startedUnder.put(child.threadId(), new Started(new WeakReference<>(child), carried));
         }
     }
 
@@ -795,7 +847,7 @@ public class LockOrderValidator implements RoundScoped {
     @SuppressWarnings({"ReferenceEquality", "PMD.CompareObjectsWithEquals"}) // a validator per run, by identity
     public @Nullable LockOrderValidator inTask() {
         TaskScope scope = TASK.get();
-        return scope == null || scope.validator != this ? null : onHelperThread(scope.carried);
+        return scope == null || scope.validator != this ? null : onHelperThread();
     }
 
     /**
@@ -805,12 +857,13 @@ public class LockOrderValidator implements RoundScoped {
      */
     @API(status = Status.INTERNAL, since = "1.17.0")
     public LockOrderValidator onStartedThread() {
-        return onHelperThread(startedUnder.isEmpty() ? null : startedUnder.get(Thread.currentThread().threadId()));
+        return onHelperThread();
     }
 
     /** Declares that the calling thread works for this run without being one of its workers. */
-    private LockOrderValidator onHelperThread(@Nullable Carried carried) {
+    private LockOrderValidator onHelperThread() {
         if (enabled) {
+            Carried carried = stillHeld(broughtAlong());
             LockSequence sequence = existingSequence();
             if (sequence == null) {
                 sequence = threadLockOrders.computeIfAbsent(Thread.currentThread().threadId(),

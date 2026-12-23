@@ -2195,7 +2195,10 @@ class AgentMapCheckThenActHooksTest {
         }, () -> { })), "nor on a wrapper, where the hook alone decides");
         for (Consumer<Map<Object, Object>> takes : List.<Consumer<Map<Object, Object>>>of(
                 map -> AgentCollectionHooks.mapRemove(map, "late"),
-                map -> AgentCollectionHooks.mapRemove(map, "late", "open"))) {
+                map -> AgentCollectionHooks.mapRemove(map, "late", "open"),
+                map -> AgentCollectionHooks.mapCompute(map, "late", (k, held) -> null),
+                map -> AgentCollectionHooks.mapComputeIfPresent(map, "late", (k, held) -> null),
+                map -> AgentCollectionHooks.mapMerge(map, "late", "open", (held, more) -> null))) {
             Map<Object, Object> taken = Collections.synchronizedMap(open()); // asked nothing at the clear
             assertFalse(clearedAfterAWalk(clearAfterAWalk(taken, VALUES, () -> {
                 AgentCollectionHooks.mapPut(taken, "late", "open");

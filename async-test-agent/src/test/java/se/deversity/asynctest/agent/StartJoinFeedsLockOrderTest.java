@@ -89,8 +89,9 @@ class StartJoinFeedsLockOrderTest {
         assertFalse(report.hasIssues(), "something keeps the two nestings apart: " + report);
     }
 
-    private static void assertReported(ThrowingConsumer<StartJoinOrderBean> body) throws InterruptedException {
-        LockOrderValidator.LockOrderReport report = run(body);
+    @SafeVarargs
+    private static void assertReported(ThrowingConsumer<StartJoinOrderBean>... bodies) throws InterruptedException {
+        LockOrderValidator.LockOrderReport report = run(bodies);
         assertEquals(1, report.orderingsOnStartedThreads.size(),
                 "nothing keeps the two nestings apart: " + report);
         assertTrue(report.inconsistentOrderings.isEmpty(), "no two workers took part: " + report);
@@ -150,6 +151,20 @@ class StartJoinFeedsLockOrderTest {
                 StartJoinOrderBean::aTaskUnderTheCallersLockReverse);
         assertSilent(StartJoinOrderBean::aChildUnderTheCallersLockForward,
                 StartJoinOrderBean::aChildUnderTheCallersLockReverse);
+        assertSilent(StartJoinOrderBean::aGrandchildUnderTheCallersLockForward,
+                StartJoinOrderBean::aGrandchildUnderTheCallersLockReverse);
+    }
+
+    /** The lock was given back before either child nested, so it keeps nobody out. */
+    @Test
+    void workStartedUnderALockLongGoneIsReported() throws InterruptedException {
+        assertReported(StartJoinOrderBean::startedUnderALockLongGoneForward,
+                StartJoinOrderBean::startedUnderALockLongGoneReverse);
+    }
+
+    @Test
+    void timerTasksOfTwoTimersAreReported() throws InterruptedException {
+        assertReported(StartJoinOrderBean::aTimerTaskForward, StartJoinOrderBean::aTimerTaskReverse);
     }
 
     /** One hold covers both children, so it does not keep them from each other. */

@@ -792,6 +792,8 @@ final class AgentHandOffHooks {
     static final class ScheduledTimerTask {
         final HappensBefore.Stamp submitted;
         final @Nullable AsyncTestContext submittedIn;
+        final @Nullable LockOrderValidator order;
+        final LockOrderValidator.@Nullable Carried submittedUnder;
         final boolean periodic;
         /** The token of the run to come; a periodic task gets a fresh one at the end of each run. */
         volatile long token;
@@ -799,6 +801,8 @@ final class AgentHandOffHooks {
         ScheduledTimerTask(boolean periodic) {
             this.submitted = HappensBefore.handOff();
             this.submittedIn = AsyncTestContext.agentContext();
+            this.order = submittedIn == null ? null : submittedIn.lockOrderValidator;
+            this.submittedUnder = order == null ? null : order.handingOver();
             this.periodic = periodic;
             this.token = Handed.TOKENS.incrementAndGet();
         }
@@ -813,7 +817,7 @@ final class AgentHandOffHooks {
             Collections.synchronizedMap(new WeakHashMap<>());
 
     /** The scheduled task the calling timer thread is running, and the run it lent the thread. */
-    private record RunningTimerTask(TimerTask task, @Nullable AsyncTestContext lentBefore) {
+    private record RunningTimerTask(TimerTask task, @Nullable AsyncTestContext lentBefore, @Nullable Object orderBefore) {
     }
 
     private static final ThreadLocal<RunningTimerTask> RUNNING_TIMER_TASK = new ThreadLocal<>();
@@ -856,7 +860,8 @@ final class AgentHandOffHooks {
             return;
         }
         HappensBefore.receive(scheduled.submitted);
-        RUNNING_TIMER_TASK.set(new RunningTimerTask(task, AsyncTestContext.lend(scheduled.submittedIn)));
+        RUNNING_TIMER_TASK.set(new RunningTimerTask(task, AsyncTestContext.lend(scheduled.submittedIn),
+                LockOrderValidator.taskStarting(scheduled.order, scheduled.submittedUnder)));
         TelemetryRegistry.taskStarted(scheduled.token);
     }
 
@@ -881,6 +886,7 @@ final class AgentHandOffHooks {
             TelemetryRegistry.taskSubmitted(scheduled.token);
         }
         TelemetryRegistry.taskEnded();
+        LockOrderValidator.taskEnded(running.orderBefore());
         AsyncTestContext.restoreLent(running.lentBefore());
     }
 }

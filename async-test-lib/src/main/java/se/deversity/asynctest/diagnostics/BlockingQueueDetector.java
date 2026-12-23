@@ -321,7 +321,31 @@ public class BlockingQueueDetector extends AbstractInstanceDetector<BlockingQueu
         }
     }
 
+    /**
+     * Declares that the calling thread works for this run without being one of its workers: the body
+     * started it, or it runs a task the body submitted (#2277). A bounded queue such a thread fills is
+     * backpressure at work, so its calls do not raise the high-water mark, and a check made in one task
+     * says nothing about the next one on the same thread.
+     *
+     * @param task the id of the task the thread runs, 0 for none
+     * @return this detector, to record on
+     * @since 1.17.0
+     */
+    @org.apiguardian.api.API(status = org.apiguardian.api.API.Status.INTERNAL, since = "1.17.0")
+    public BlockingQueueDetector onHelperThread(long task) {
+        HeadCheck check = headChecks.get();
+        check.helper = true;
+        if (check.task != task) {
+            check.task = task;
+            check.clear();
+        }
+        return this;
+    }
+
     private void updateSizeState(QueueState state) {
+        if (headChecks.get().helper) {
+            return;
+        }
         int size = state.queue.size();
         state.maxObservedSize.accumulateAndGet(size, Math::max);
         state.minObservedSize.accumulateAndGet(size, Math::min);
@@ -335,6 +359,9 @@ public class BlockingQueueDetector extends AbstractInstanceDetector<BlockingQueu
         @Nullable Object head;
         boolean peek;
         int round;
+        /** Whether the thread is no worker of the run, and which task it ran at its last call. */
+        boolean helper;
+        long task;
 
         void clear() {
             queue = null;

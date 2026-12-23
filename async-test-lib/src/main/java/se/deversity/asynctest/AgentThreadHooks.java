@@ -85,6 +85,10 @@ public final class AgentThreadHooks {
     private static final Map<Thread, Boolean> EXPLICIT_DAEMON =
             Collections.synchronizedMap(new WeakHashMap<>());
 
+    /** Threads that inherited the daemon flag from one that is a daemon outside the test as well (#2277). */
+    private static final Map<Thread, Boolean> DAEMON_BY_DESCENT =
+            Collections.synchronizedMap(new WeakHashMap<>());
+
     /**
      * Platform builders a woven call site gave a {@code daemon} decision, by builder identity;
      * copied to each thread the builder then makes, as the builder itself applies it to them.
@@ -192,14 +196,15 @@ public final class AgentThreadHooks {
      * {@link DaemonThreadHygieneDetector}: one constructed where nothing is woven may have been
      * given {@code setDaemon(true)} there, so it is recorded the way a hand recording is, and its
      * flag speaks for it (#737). So is one whose flag is no longer the one it inherited with no
-     * woven decision seen, since something unwoven decided it (#856).
+     * woven decision seen, since something unwoven decided it (#856), and one that inherited the flag
+     * from a thread that is a daemon outside the test too.
      *
      * @param receiver the thread to start
      */
     public static void threadStart(Thread receiver) {
         DaemonThreadHygieneDetector detector = AsyncTestContext.currentDaemonThreadHygieneDetector();
         if (detector != null) {
-            if (observedUndecidedOrDecided(receiver)) {
+            if (observedUndecidedOrDecided(receiver) && !DAEMON_BY_DESCENT.containsKey(receiver)) {
                 detector.recordObservedStart(receiver);
             } else {
                 detector.recordThread(receiver, null);
@@ -229,12 +234,29 @@ public final class AgentThreadHooks {
      *               the reference the constructor initialised
      */
     public static void threadConstructed(Thread thread) {
-        CONSTRUCTED_IN_WOVEN_CODE.put(thread, Thread.currentThread().isDaemon());
+        constructedHere(thread);
         Object task = PENDING_TARGET.get();
         if (task != null) {
             PENDING_TARGET.remove();
             willRun(task, thread);
         }
+    }
+
+    /**
+     * Notes the flag {@code thread} inherited from the calling thread. A worker is a daemon because the
+     * runner made it one, which nobody decided. A thread of the run that is no worker may be a daemon of
+     * its own accord, by a woven decision or made where nothing is woven, as a virtual thread and a
+     * fork-join worker are; it is one outside the test too, and so is what it constructs (#2277).
+     */
+    private static void constructedHere(Thread thread) {
+        Thread parent = Thread.currentThread();
+        boolean daemon = parent.isDaemon();
+        if (daemon && AsyncTestContext.notAWorker() && AsyncTestContext.currentDaemonThreadHygieneDetector() != null
+                && (EXPLICIT_DAEMON.containsKey(parent) || DAEMON_BY_DESCENT.containsKey(parent)
+                    || !CONSTRUCTED_IN_WOVEN_CODE.containsKey(parent))) {
+            DAEMON_BY_DESCENT.put(thread, Boolean.TRUE);
+        }
+        CONSTRUCTED_IN_WOVEN_CODE.put(thread, daemon);
     }
 
     /** Notes that {@code thread} will run {@code task} when that is a {@code FutureTask} (#1350). */
@@ -390,7 +412,7 @@ public final class AgentThreadHooks {
         if (daemon != null) {
             EXPLICIT_DAEMON.put(thread, daemon);
         }
-        CONSTRUCTED_IN_WOVEN_CODE.put(thread, Thread.currentThread().isDaemon());
+        constructedHere(thread);
     }
 
     /**

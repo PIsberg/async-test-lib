@@ -20,7 +20,9 @@ Releases 1.13.2 and older are in [CHANGELOG-ARCHIVE.md](CHANGELOG-ARCHIVE.md).
   element dropped because nobody read what `offer` returned, and a value swapped out and back were
   reported only when a worker did it. With the agent and `collections=true` they are now reported on a
   thread the body starts and in a task it submits: `THREAD_LEAKS`, `DAEMON_THREAD_HYGIENE`,
-  `BLOCKING_QUEUE` and, with `fields=true`, `ABA_PROBLEM`.
+  `BLOCKING_QUEUE` and, with `fields=true`, `ABA_PROBLEM`. A bounded queue such a thread fills is not
+  reported as saturated, and a thread started by one that is a daemon outside the test too is no hygiene
+  finding.
 
 - **The usefulness comparison is measured again, with every finding in it** (#2210, #2216). Ten runs of
   the 24 corpus-eval defects and three of the 52 regression builds, which now include #1951, #1953, #2019
@@ -35,8 +37,8 @@ Releases 1.13.2 and older are in [CHANGELOG-ARCHIVE.md](CHANGELOG-ARCHIVE.md).
   flush what is in it, another thread puts a new entry in, and the first then clears the map: the late
   entry is gone and was never closed. Quarkus ArC loses a bean's `@PreDestroy` that way. With the agent
   attached, `CONCURRENT_MAP_CHECK_THEN_ACT` reports that order as a `MEDIUM` prompt, one per
-  place that clears. On ArC 4.0.1 it names `ComputingCache.clear`. An entry added with `merge`,
-  `compute` or `putAll` counts as well as one that is `put`.
+  place that clears. On ArC 4.0.1 it names `ComputingCache.clear`. An entry added with `merge` or
+  `compute`, or with `putAll` on a concurrent map of the JDK, counts as well as one that is `put`.
 
 - **A value put back over an invalidation is reported** (#1945). A thread misses a key, another thread
   removes that key, finding nothing, or clears the map, and the first then puts what it had loaded:

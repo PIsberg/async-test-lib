@@ -73,7 +73,8 @@ final class MapWalkHooks {
 
     /**
      * {@return {@code remapping} of a {@code merge}, clearing {@code computed} when it is called: the map
-     * calls it for a key it holds, and stores the value itself for one it lacks}
+     * calls it for a key it holds, and stores the value itself for one it lacks} A map that retries after
+     * the key was removed under it adds an entry although the function was called; that one is missed.
      */
     static BiFunction<Object, Object, Object> notingMerge(BiFunction<Object, Object, Object> remapping,
                                                           AtomicBoolean computed) {
@@ -86,14 +87,14 @@ final class MapWalkHooks {
     /**
      * {@return those of {@code keys} that {@code receiver} lacks, for {@link #added} once a
      * {@code putAll} returned} Empty when nobody walks the map, and for one that is not the JDK's own,
-     * which may do anything when it is asked.
+     * which may do anything when it is asked. A few keys at most are looked up, each once.
      */
     static List<Object> lacking(@Nullable Object walks, Map<?, ?> receiver, List<Object> keys) {
         NonAtomicConcurrentMapUpdateDetector detector = walks == null ? null : detector();
         return detector == null ? List.of() : detector.agentLacks(receiver, keys);
     }
 
-    /** Notes that a conditional removal took {@code key} out. */
+    /** Notes that a conditional removal, or a function that answered {@code null}, took {@code key} out. */
     static void taken(Map<?, ?> receiver, @Nullable Object key) {
         NonAtomicConcurrentMapUpdateDetector detector = detector();
         if (detector != null) {

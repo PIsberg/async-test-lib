@@ -87,6 +87,26 @@ public class StartedThreadWorkBean {
         });
     }
 
+    /** The thread left inherited its flag from one that is a daemon by decision, in a test or not. */
+    public void aDaemonLeavesAThread() throws InterruptedException {
+        Thread daemon = new Thread(this::startOne);
+        daemon.setDaemon(true);
+        daemon.start();
+        daemon.join();
+    }
+
+    /** A producer that puts faster than anybody takes fills a bounded queue, which is what bounds it. */
+    public void aThreadFillsAQueue() throws InterruptedException {
+        BlockingQueue<String> queue = new ArrayBlockingQueue<>(1);
+        onAThread(() -> {
+            try {
+                queue.put("first");
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+            }
+        });
+    }
+
     /** A full queue refuses the element, and nobody looks. */
     public void aThreadDropsAnElement() throws InterruptedException {
         BlockingQueue<String> queue = new ArrayBlockingQueue<>(1);

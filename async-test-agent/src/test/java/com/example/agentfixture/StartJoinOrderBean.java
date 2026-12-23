@@ -1,5 +1,7 @@
 package com.example.agentfixture;
 
+import java.util.Timer;
+import java.util.TimerTask;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutionException;
@@ -219,6 +221,73 @@ public class StartJoinOrderBean {
             child.start();
             child.join();
         }
+    }
+
+    /** As {@link #aTaskUnderTheCallersLockForward}, with the nesting in a thread the task starts and joins. */
+    public void aGrandchildUnderTheCallersLockForward() throws InterruptedException, ExecutionException {
+        waitUnderTheLock(() -> startAndJoin(this::forward));
+    }
+
+    /** The other way round, as another caller would. */
+    public void aGrandchildUnderTheCallersLockReverse() throws InterruptedException, ExecutionException {
+        waitUnderTheLock(() -> startAndJoin(this::reverse));
+    }
+
+    private static void startAndJoin(Runnable nesting) {
+        Thread child = new Thread(nesting);
+        child.start();
+        try {
+            child.join();
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+        }
+    }
+
+    /** Started under a lock that is given back before the child nests, so it guards nothing. */
+    public void startedUnderALockLongGoneForward() throws InterruptedException {
+        startUnderTheLock(this::forward);
+    }
+
+    /** The other way round, as another caller would. */
+    public void startedUnderALockLongGoneReverse() throws InterruptedException {
+        startUnderTheLock(this::reverse);
+    }
+
+    private void startUnderTheLock(Runnable nesting) throws InterruptedException {
+        CountDownLatch released = new CountDownLatch(1);
+        Thread child = new Thread(() -> {
+            await(released);
+            nesting.run();
+        });
+        synchronized (this) {
+            child.start();
+        }
+        released.countDown();
+        child.join();
+    }
+
+    /** A nesting on the thread of a timer of its own. */
+    public void aTimerTaskForward() throws InterruptedException {
+        onATimer(this::forward);
+    }
+
+    /** The other way round, on another timer. */
+    public void aTimerTaskReverse() throws InterruptedException {
+        onATimer(this::reverse);
+    }
+
+    private static void onATimer(Runnable nesting) throws InterruptedException {
+        CountDownLatch done = new CountDownLatch(1);
+        Timer timer = new Timer(true);
+        timer.schedule(new TimerTask() {
+            @Override
+            public void run() {
+                nesting.run();
+                done.countDown();
+            }
+        }, 0);
+        done.await();
+        timer.cancel();
     }
 
     /** {@link #siblings()} started under one hold of a lock, which keeps neither from the other. */
