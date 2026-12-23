@@ -93,6 +93,47 @@ final class MapWalkHooks {
         };
     }
 
+    /** {@return what {@code receiver.compute} answers}, noting an entry it added or took out. */
+    static @Nullable Object compute(Map<Object, Object> receiver, Object key,
+                                    @Nullable BiFunction<Object, Object, Object> remapping) {
+        Object walks = underWay(receiver);
+        AtomicBoolean added = new AtomicBoolean();
+        AtomicBoolean removed = new AtomicBoolean();
+        Object current = receiver.compute(key, noting(remapping, added, removed));
+        if (added.get()) {
+            added(walks, receiver, key);
+        } else if (removed.get()) {
+            taken(receiver, key);
+        }
+        return current;
+    }
+
+    /** {@return what {@code receiver.computeIfPresent} answers}, noting an entry it took out. */
+    static @Nullable Object computeIfPresent(Map<Object, Object> receiver, Object key,
+                                             @Nullable BiFunction<Object, Object, Object> remapping) {
+        AtomicBoolean removed = new AtomicBoolean();
+        Object current = receiver.computeIfPresent(key, noting(remapping, new AtomicBoolean(), removed));
+        if (removed.get()) {
+            taken(receiver, key);
+        }
+        return current;
+    }
+
+    /** {@return what {@code receiver.merge} answers}, noting an entry it added or took out. */
+    static @Nullable Object merge(Map<Object, Object> receiver, Object key, Object value,
+                                  @Nullable BiFunction<Object, Object, Object> remapping) {
+        Object walks = underWay(receiver);
+        AtomicBoolean absent = new AtomicBoolean(true);
+        Object merged = receiver.merge(key, value,
+                walks == null || remapping == null ? remapping : notingMerge(remapping, absent));
+        if (merged == null) {
+            taken(receiver, key);
+        } else if (absent.get()) {
+            added(walks, receiver, key);
+        }
+        return merged;
+    }
+
     /**
      * {@return those of {@code keys} that {@code receiver} lacks, for {@link #added} once a
      * {@code putAll} returned} Empty when nobody walks the map, and for one that is not the JDK's own,

@@ -1186,7 +1186,7 @@ class LockOrderValidatorTest {
         ReentrantLock a = new ReentrantLock();
         ReentrantLock b = new ReentrantLock();
         onNewThread(() -> {
-            for (int i = 0; i < 3 * LockOrderValidator.MAX_MOMENTS; i++) {
+            for (int i = 0; i < 3 * LockNestings.MAX_MOMENTS; i++) {
                 nestHeld(validator, a, b);
                 Thread child = new Thread(() -> nestHeld(validator.onStartedThread(), b, a));
                 HappensBefore.fork(child);
@@ -1258,7 +1258,7 @@ class LockOrderValidatorTest {
         LockOrderValidator validator = new LockOrderValidator();
         ReentrantLock a = new ReentrantLock();
         ReentrantLock b = new ReentrantLock();
-        ReentrantLock[] gates = new ReentrantLock[LockOrderValidator.MAX_GUARDS_PER_EDGE + 1];
+        ReentrantLock[] gates = new ReentrantLock[LockNestings.MAX_GUARDS_PER_EDGE + 1];
         for (int i = 0; i < gates.length; i++) {
             gates[i] = new ReentrantLock();
         }

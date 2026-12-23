@@ -19,6 +19,7 @@ import java.util.function.Supplier;
 
 import org.jspecify.annotations.Nullable;
 
+import se.deversity.asynctest.diagnostics.CarriedLocks;
 import se.deversity.asynctest.diagnostics.CompletableFutureBlockingCallbackDetector;
 import se.deversity.asynctest.diagnostics.CompletableFutureCommonPoolBlockingDetector;
 import se.deversity.asynctest.diagnostics.HappensBefore;
@@ -132,7 +133,7 @@ final class AgentHandOffHooks {
 
         /** The submitting run's lock-order validator, and the locks this task was submitted under (#2276). */
         private final @Nullable LockOrderValidator order;
-        private final LockOrderValidator.@Nullable Carried submittedUnder;
+        private final @Nullable CarriedLocks submittedUnder;
 
         /** The thread that handed this task over, when it did so in a run; for injectInterrupts (#2077). */
         private final @Nullable Thread submittedBy;
