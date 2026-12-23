@@ -1,14 +1,13 @@
 package se.deversity.asynctest.telemetry;
 
 import java.util.Iterator;
-import java.util.Map;
 import java.util.Set;
-import java.util.concurrent.ConcurrentHashMap;
 
 import org.jspecify.annotations.Nullable;
 
 import se.deversity.asynctest.diagnostics.HappensBefore;
 import se.deversity.asynctest.diagnostics.HeldLocks;
+import se.deversity.asynctest.diagnostics.WeakInstances;
 
 /**
  * Counts the lock a JDK wrapper holds while it calls a stream of the user's own (#1982, #2269).
@@ -45,7 +44,7 @@ final class WrappedStreams {
 
     private static final StackWalker WALKER = StackWalker.getInstance(StackWalker.Option.RETAIN_CLASS_REFERENCE);
     private static final ThreadLocal<WrappedStreams> MINE = ThreadLocal.withInitial(WrappedStreams::new);
-    private static final Map<Integer, Wrapper> WRAPPERS = new ConcurrentHashMap<>();
+    private static final WeakInstances<Wrapper> WRAPPERS = new WeakInstances<>();
 
     /** Which part of the stack {@link #isInWrapped} asks about. */
     private enum Part {
@@ -79,7 +78,7 @@ final class WrappedStreams {
             HeldLocks.callLocking(stream);
         }
         if (mine.comesThroughAWrapper(stream.getClass(), identity)) {
-            Wrapper lock = WRAPPERS.computeIfAbsent(identity, key -> new Wrapper(stream.getClass(), ~identity));
+            Wrapper lock = WRAPPERS.computeIfAbsent(stream, () -> new Wrapper(stream.getClass(), ~identity));
             Stay stay = new Stay(lock, mine.open);
             if (lock.admits(stay)) {
                 mine.open = stay;

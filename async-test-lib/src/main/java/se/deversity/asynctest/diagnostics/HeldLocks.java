@@ -399,7 +399,7 @@ public final class HeldLocks {
     /**
      * Ends {@link #mayHoldUnseen} for {@code lock}; one never declared is ignored.
      *
-     * @param lock the lock
+     * @param lock what {@link #mayHoldUnseen} was given, compared by reference
      * @since 1.17.0
      */
     @API(status = Status.INTERNAL)
@@ -981,6 +981,9 @@ public final class HeldLocks {
                     unseenMisses[i] = 0;
                     return;
                 }
+            }
+            if (unseenCount == MAX_DEPTH) {
+                return; // locks taken and never released; one lost reports an access and hides none
             }
             if (unseenCount == unseen.length) {
                 int size = Math.max(2, unseenCount * 2);

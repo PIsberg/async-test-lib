@@ -12,6 +12,7 @@ import se.deversity.asynctest.diagnostics.ABAProblemDetector;
 import se.deversity.asynctest.diagnostics.AtomicNonAtomicUpdateDetector;
 import se.deversity.asynctest.diagnostics.BlockingCleanerActionDetector;
 import se.deversity.asynctest.diagnostics.FlagLocks;
+import se.deversity.asynctest.diagnostics.SynchronizerLocks;
 import se.deversity.asynctest.diagnostics.HappensBefore;
 import se.deversity.asynctest.diagnostics.HeldLocks;
 import se.deversity.asynctest.diagnostics.MissedSignalDetector;
@@ -8930,6 +8931,7 @@ public final class TelemetryRegistry {
         }
         WrappedStreams.clear(); // not while another run is in one of them
         FlagLocks.clear();
+        SynchronizerLocks.clear();
         // Re-arm recordAccess before the drain exists: events published in this window
         // are buffered (the pre-start capture behavior), not dropped.
         STOPPED.set(false);

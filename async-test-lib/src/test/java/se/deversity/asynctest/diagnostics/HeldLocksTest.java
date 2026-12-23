@@ -664,4 +664,32 @@ class HeldLocksTest {
             HeldLocks.countOnlyHeldSince(previous);
         }
     }
+
+    @Test
+    @DisplayName("locks declared and never released stop at the depth a set keeps")
+    void unseenLocksAreBounded() {
+        HeldLocks.clear();
+        int[] asked = new int[1];
+        for (int i = 0; i < 1000; i++) {
+            int identity = -1 - i;
+            HeldLocks.mayHoldUnseen(new HeldLocks.UnseenLock() {
+                @Override
+                public int identity() {
+                    return identity;
+                }
+
+                @Override
+                public boolean heldNow() {
+                    asked[0]++;
+                    return true;
+                }
+            });
+        }
+        try {
+            HeldLocks.lockFingerprint(true);
+            assertTrue(asked[0] >= 1 && asked[0] <= HeldLocks.MAX_DEPTH, "asked " + asked[0]);
+        } finally {
+            HeldLocks.clear();
+        }
+    }
 }

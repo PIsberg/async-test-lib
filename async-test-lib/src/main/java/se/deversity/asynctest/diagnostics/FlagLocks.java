@@ -31,7 +31,8 @@ import java.util.concurrent.atomic.AtomicInteger;
  * hide one.
  *
  * <p>Not followed: a flag looked at in one method and set in another, or set after a call to other code, one
- * an item's constructor sets, an {@code int} or a reference used as one, and a volatile flag, whose stores and loads order the threads already.
+ * an item's constructor sets, an {@code int} or a reference used as one, and a volatile flag, whose stores and
+ * loads order the threads already.
  *
  * @since 1.17.0
  */
@@ -41,15 +42,10 @@ public final class FlagLocks {
     /** How many takes of a field with none given back by its holder make it no lock. */
     static final int SET_ONCE_AFTER = 32;
 
-    /** The number of flags at which those of collected objects are first dropped. */
-    private static final int FIRST_SWEEP = 4096;
-
-    private static final Map<Key, Flag> FLAGS = new ConcurrentHashMap<>();
+    /** The flags of each object, by their field. */
+    private static final WeakInstances<Map<String, Flag>> FLAGS = new WeakInstances<>();
     /** How each field is used, by its name; a field is here once a store has taken it. */
     private static final Map<String, Use> USES = new ConcurrentHashMap<>();
-    private static final AtomicInteger NEXT_SWEEP = new AtomicInteger(FIRST_SWEEP);
-
-    private record Key(int owner, String field) { }
 
     private FlagLocks() { }
 
@@ -66,45 +62,28 @@ public final class FlagLocks {
         if (owner == null || (use == null && !takes)) {
             return;
         }
-        Key key = new Key(System.identityHashCode(owner), field);
-        Flag flag = FLAGS.get(key);
-        if (flag == null || flag.owner.get() == null) {
+        Map<String, Flag> flags = FLAGS.get(owner);
+        Flag flag = flags == null ? null : flags.get(field);
+        if (flag == null) {
             if (!takes || (use != null && use.isSetOnce())) {
                 return;
             }
-            flag = add(key, flag, owner, value, use == null ? USES.computeIfAbsent(field, name -> new Use()) : use);
+            Use used = USES.computeIfAbsent(field, name -> new Use());
+            flag = FLAGS.computeIfAbsent(owner, () -> new ConcurrentHashMap<>(2))
+                    .computeIfAbsent(field, name -> new Flag(owner, name, value, used));
         }
-        if (flag != null && flag.isOf(owner)) { // two live objects may share an identity hash
-            flag.storing(owner, value, takes);
-        }
-    }
-
-    /** {@return the flag now under {@code key}, which replaces {@code gone}, one of a collected object} */
-    private static @Nullable Flag add(Key key, @Nullable Flag gone, Object owner, boolean taken, Use use) {
-        Flag fresh = new Flag(owner, key, taken, use);
-        if (gone != null) {
-            return FLAGS.replace(key, gone, fresh) ? fresh : FLAGS.get(key);
-        }
-        Flag raced = FLAGS.putIfAbsent(key, fresh);
-        if (raced != null) {
-            return raced;
-        }
-        int threshold = NEXT_SWEEP.get();
-        if (FLAGS.size() >= threshold && NEXT_SWEEP.compareAndSet(threshold, Integer.MAX_VALUE)) {
-            FLAGS.values().removeIf(flag -> flag.owner.get() == null);
-            NEXT_SWEEP.set(Math.max(FIRST_SWEEP, FLAGS.size() * 2));
-        }
-        return fresh;
+        flag.storing(owner, value, takes);
     }
 
     /** Forgets every flag, at the start of a run. */
     public static void clear() {
-        for (Flag flag : FLAGS.values()) {
-            flag.noLock = true; // a thread of no run may hold it still, and would for ever
+        for (Map<String, Flag> flags : FLAGS.values()) {
+            for (Flag flag : flags.values()) {
+                flag.noLock = true; // a thread of no run may hold it still, and would for ever
+            }
         }
         FLAGS.clear();
         USES.clear();
-        NEXT_SWEEP.set(FIRST_SWEEP);
     }
 
     /** What is known of a field on every object that has it. */
@@ -131,17 +110,12 @@ public final class FlagLocks {
         /** The locks common to every store so far, {@code null} before the first. */
         private int @Nullable [] locks;
 
-        Flag(Object owner, Key key, boolean taken, Use use) {
+        Flag(Object owner, String field, boolean taken, Use use) {
             this.owner = new WeakReference<>(owner);
             // Negative, so that it is no object's identity hash and hence no monitor's.
-            this.identity = (31 * key.owner() + key.field().hashCode()) | Integer.MIN_VALUE;
+            this.identity = (31 * System.identityHashCode(owner) + field.hashCode()) | Integer.MIN_VALUE;
             this.taken = taken;
             this.use = use;
-        }
-
-        @SuppressWarnings({"ReferenceEquality", "PMD.CompareObjectsWithEquals"}) // the one object, by identity
-        boolean isOf(Object candidate) {
-            return owner.get() == candidate;
         }
 
         synchronized void storing(Object instance, boolean value, boolean takes) {

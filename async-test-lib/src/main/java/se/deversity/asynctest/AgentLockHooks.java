@@ -1125,7 +1125,7 @@ public final class AgentLockHooks {
      */
     public static void synchronizerAcquire(AbstractQueuedSynchronizer receiver, int arg) {
         receiver.acquire(arg);
-        SynchronizerLocks.acquired(receiver);
+        SynchronizerLocks.acquired(receiver, arg);
     }
 
     /**
@@ -1138,7 +1138,7 @@ public final class AgentLockHooks {
     public static void synchronizerAcquireInterruptibly(AbstractQueuedSynchronizer receiver, int arg)
             throws InterruptedException {
         receiver.acquireInterruptibly(arg);
-        SynchronizerLocks.acquired(receiver);
+        SynchronizerLocks.acquired(receiver, arg);
     }
 
     /**
@@ -1154,7 +1154,7 @@ public final class AgentLockHooks {
                                                       long nanosTimeout) throws InterruptedException {
         boolean acquired = receiver.tryAcquireNanos(arg, nanosTimeout);
         if (acquired) {
-            SynchronizerLocks.acquired(receiver);
+            SynchronizerLocks.acquired(receiver, arg);
         }
         return acquired;
     }
@@ -1167,7 +1167,7 @@ public final class AgentLockHooks {
      * @return what the release returned
      */
     public static boolean synchronizerRelease(AbstractQueuedSynchronizer receiver, int arg) {
-        SynchronizerLocks.releasing(receiver);
+        SynchronizerLocks.releasing(receiver, arg);
         return receiver.release(arg);
     }
 
@@ -1179,7 +1179,7 @@ public final class AgentLockHooks {
      */
     public static void synchronizerAcquire(AbstractQueuedLongSynchronizer receiver, long arg) {
         receiver.acquire(arg);
-        SynchronizerLocks.acquired(receiver);
+        SynchronizerLocks.acquired(receiver, arg);
     }
 
     /**
@@ -1192,7 +1192,7 @@ public final class AgentLockHooks {
     public static void synchronizerAcquireInterruptibly(AbstractQueuedLongSynchronizer receiver, long arg)
             throws InterruptedException {
         receiver.acquireInterruptibly(arg);
-        SynchronizerLocks.acquired(receiver);
+        SynchronizerLocks.acquired(receiver, arg);
     }
 
     /**
@@ -1208,7 +1208,7 @@ public final class AgentLockHooks {
                                                       long nanosTimeout) throws InterruptedException {
         boolean acquired = receiver.tryAcquireNanos(arg, nanosTimeout);
         if (acquired) {
-            SynchronizerLocks.acquired(receiver);
+            SynchronizerLocks.acquired(receiver, arg);
         }
         return acquired;
     }
@@ -1221,7 +1221,7 @@ public final class AgentLockHooks {
      * @return what the release returned
      */
     public static boolean synchronizerRelease(AbstractQueuedLongSynchronizer receiver, long arg) {
-        SynchronizerLocks.releasing(receiver);
+        SynchronizerLocks.releasing(receiver, arg);
         return receiver.release(arg);
     }
 }

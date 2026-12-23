@@ -3241,7 +3241,7 @@ public final class AgentCollectionHooks {
     /**
      * Weaves {@code Collections.sort(List)}, which only calls {@code List.sort} (#2269).
      *
-     * @param list the list
+     * @param list sorted in place, by its elements' own order
      */
     public static void collectionsSort(List<Object> list) {
         listSort(list, null);
@@ -3250,7 +3250,7 @@ public final class AgentCollectionHooks {
     /**
      * Weaves {@code Collections.sort(List, Comparator)}, which only calls {@code List.sort} (#2269).
      *
-     * @param list       the list
+     * @param list       sorted in place
      * @param comparator the order, or {@code null} for the natural one
      */
     public static void collectionsSort(List<Object> list, java.util.@Nullable Comparator<? super Object> comparator) {
