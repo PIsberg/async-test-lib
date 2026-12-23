@@ -368,6 +368,34 @@ Releases 1.13.2 and older are in [CHANGELOG-ARCHIVE.md](CHANGELOG-ARCHIVE.md).
 
 ### Fixed
 
+- **Correct code is no longer reported when the lock is one the JDK takes around it** (#1982, #2269).
+  Nothing in `java.base` is woven, so with `fields=true` or `collections=true` these counted as
+  unguarded, a `StringBuilder` in the first as a `VERDICT`:
+  - a stream or reader of your own behind a `PrintStream`, `BufferedWriter`, `BufferedOutputStream`,
+    `BufferedInputStream` and the like;
+  - what `compute`, `forEach`, `sort`, `replaceAll` and the like on a `Collections.synchronized*` wrapper, a `Hashtable`
+    or a `Vector` run, such as an LRU cache that counts in `removeEldestEntry`.
+
+  Accesses that go around the lock are still reported, and so is one stream behind a wrapper per thread, once
+  two threads were seen inside it at once.
+
+- **What a flag guards is no longer reported** (#2270). A hand-written pool that marks an item `inUse` under
+  its monitor, a busy flag with `wait` and `notifyAll`, and a `start()` that turns a second caller away lend
+  something to one thread at a time with no lock held meanwhile. With `fields=true` a counter in a pooled item
+  was reported, and its `StringBuilder` as a `VERDICT`. The flag now counts as a lock between the store that
+  takes it and the holder's store that gives it back, as long as nothing seen of it says otherwise: a flag
+  that is set without a look at it, cleared by another thread or stored under no common lock guards nothing.
+
+- **A mutex written on `AbstractQueuedSynchronizer` counts as a lock** (#2271, #2272), as a class that
+  implements `Lock` always did: through `acquire`, through a `tryLock` that calls `tryAcquire`, and around a
+  wait on its condition. What it guards was reported with `fields=true`.
+
+- **`List.sort`, `Collections.sort`, `List.replaceAll` and `Map.replaceAll` count as writes** (#2269). With
+  `collections=true` a shared `ArrayList` sorted by several threads was not seen as written.
+
+- **`forEach` and `toArray` on a `Collections.synchronized*` collection are no unsafe iteration** (#2269).
+  The wrapper holds its mutex for the whole walk; only `iterator` and `stream` need `synchronized`.
+
 - **A lock name or an exception message no longer changes a finding's severity** (#2259). 68
   detectors looked for a severity word in their own report, which also holds the test's words: a
   dropped task that failed with `"LOW disk space"` was filed at `LOW` and passed a `failOn = HIGH`

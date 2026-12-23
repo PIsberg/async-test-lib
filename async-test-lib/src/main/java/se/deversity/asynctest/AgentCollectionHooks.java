@@ -1,7 +1,6 @@
 package se.deversity.asynctest;
 
 import java.lang.reflect.Field;
-import java.lang.reflect.Modifier;
 import java.util.AbstractMap;
 import java.util.AbstractQueue;
 import java.util.AbstractSet;
@@ -72,44 +71,6 @@ import se.deversity.vibetags.annotations.AIContract;
 public final class AgentCollectionHooks {
 
     /**
-     * Whether a receiver's class inherits instance state from a class the weaver cannot see.
-     *
-     * <p>These hooks exist to stand in for fields inside {@code java.util}, where nothing is
-     * woven. A receiver whose state lives entirely in weavable classes is already watched field by
-     * field, so recording it here adds nothing when it is correct and invents a corruption risk
-     * when it has no state at all: Guava's cache hands a stateless no-op {@code AbstractQueue} to
-     * every lock-free read, and the corpus eval reported that as "write operations from 240
-     * threads" on a class whose javadoc says it is safe for concurrent use. The walk stops at the
-     * first bootstrap-loaded class, since that is where the weaver stops; {@code AbstractQueue},
-     * {@code AbstractCollection} and {@code AbstractSet} declare no instance fields, so a subclass
-     * of one of those is judged by its own fields, while {@code extends ArrayList} keeps being
-     * recorded because the list's array is state the weaver will never see. A class that extends a
-     * {@code java.util.concurrent} collection inherits state that collection guards itself, so it
-     * is not recorded either: gRPC's {@code ThreadlessExecutor} extends
-     * {@code ConcurrentLinkedQueue} and was reported (#1685).
-     */
-    private static final ClassValue<Boolean> INHERITS_UNWEAVABLE_STATE = new ClassValue<>() {
-        @Override
-        protected Boolean computeValue(Class<?> type) {
-            for (Class<?> current = type; current != null && current != Object.class;
-                    current = current.getSuperclass()) {
-                if (current.getClassLoader() != null) {
-                    continue;
-                }
-                if (current.getName().startsWith("java.util.concurrent.")) {
-                    return Boolean.FALSE;
-                }
-                for (Field field : current.getDeclaredFields()) {
-                    if (!Modifier.isStatic(field.getModifiers())) {
-                        return Boolean.TRUE;
-                    }
-                }
-            }
-            return Boolean.FALSE;
-        }
-    };
-
-    /**
      * Whether a queue's {@code addAll} is the one {@link AbstractQueue} declares, a loop over its
      * own {@code add}, which {@link #addEach} can run in its place with the same calls (#806).
      *
@@ -151,17 +112,18 @@ public final class AgentCollectionHooks {
             // Ahead of the type checks below: a late put into a ConcurrentHashMap is still late (#2186).
             AgentDeadlineHooks.written(receiver, false, operation);
         }
-        if (receiver instanceof java.util.Hashtable || synchronizedWrapper(receiver)) {
+        boolean locking = receiver instanceof java.util.Hashtable || synchronizedWrapper(receiver);
+        if (locking || receiver instanceof java.util.Vector) {
+            // What the call runs in woven code runs under a monitor java.util enters unseen (#1610, #2269).
+            SharedCollectionDetector.wrapperCallStarting(receiver);
+        }
+        if (locking) {
             // Which threads use a wrapper, or the map its views lock, decides whether an
             // iteration of it without the lock had anyone to race with (#1608).
             SynchronizedCollectionIterationDetector iterations =
                     AsyncTestContext.currentSynchronizedCollectionIterationDetector();
             if (iterations != null) {
                 iterations.agentTouched(receiver);
-            }
-            // What the wrapper forwards to runs under its mutex, which java.util enters unseen (#1610).
-            if (synchronizedWrapper(receiver)) {
-                SharedCollectionDetector.wrapperCallStarting(receiver);
             }
         }
         // What the receiver's own type promises. A ConcurrentMap or a BlockingQueue is a contract
@@ -187,7 +149,7 @@ public final class AgentCollectionHooks {
         if (type.endsWith("SetFromMap") && isSetOverASafeMap(receiver)) {
             return;
         }
-        if (!INHERITS_UNWEAVABLE_STATE.get(receiver.getClass())) {
+        if (!UnweavableState.isInheritedBy(receiver.getClass())) {
             return;
         }
         SharedCollectionDetector detector = AsyncTestContext.currentSharedCollectionDetector();
@@ -459,14 +421,20 @@ public final class AgentCollectionHooks {
         }
     }
 
-    /** Hands an iteration of a synchronized wrapper to its detector, which knows its monitor. */
-    private static void iterated(Object collection) {
+    /**
+     * Hands an iteration of a synchronized wrapper to its detector, which knows its monitor.
+     *
+     * @param collection what is iterated
+     * @param wholly     whether one call does the whole walk, which the wrapper then makes under its
+     *                   monitor: {@code forEach} and {@code toArray}, unlike {@code iterator} and {@code stream} (#2269)
+     */
+    private static void iterated(Object collection, boolean wholly) {
         // Walking a collection reads all of it: beside another thread's add, that is the concurrent
         // modification race, and without this read SharedCollectionDetector saw one writer (#1052).
         // record() skips the types that synchronize themselves, as it does for every other call.
         record(collection, "iterator", false);
         MapWalkHooks.used(collection, true);
-        if (!synchronizedWrapper(collection)) {
+        if (wholly || !synchronizedWrapper(collection)) {
             return;
         }
         SynchronizedCollectionIterationDetector detector =
@@ -504,7 +472,7 @@ public final class AgentCollectionHooks {
      */
     public static Iterator<Object> iterableIterator(Iterable<Object> receiver) {
         ControlledSchedule.point();
-        iterated(receiver);
+        iterated(receiver, false);
         AgentSharedInstanceHooks.loaderWalked(receiver, "iterator");
         Iterator<Object> elements = receiver.iterator();
         // Each element is received as the loop reaches it (#1294). A container that orders
@@ -528,7 +496,7 @@ public final class AgentCollectionHooks {
      */
     public static java.util.stream.Stream<Object> collectionStream(Collection<Object> receiver) {
         ControlledSchedule.point();
-        iterated(receiver);
+        iterated(receiver, false);
         java.util.stream.Stream<Object> elements = receiver.stream();
         // Each element is received as the pipeline reaches it, on the thread that does (#1294).
         return elements != null && HappensBefore.publishesElements(receiver)
@@ -583,7 +551,7 @@ public final class AgentCollectionHooks {
     public static void iterableForEach(Iterable<Object> receiver,
                                        java.util.function.Consumer<Object> action) {
         ControlledSchedule.point();
-        iterated(receiver);
+        iterated(receiver, true);
         AgentSharedInstanceHooks.loaderWalked(receiver, "forEach");
         if (action == null || !HappensBefore.publishesElements(receiver)) {
             receiver.forEach(action);
@@ -1088,7 +1056,7 @@ public final class AgentCollectionHooks {
      */
     public static Iterator<Object> dequeDescendingIterator(Deque<Object> receiver) {
         ControlledSchedule.point();
-        iterated(receiver);
+        iterated(receiver, false);
         Iterator<Object> elements = receiver.descendingIterator();
         return elements != null && HappensBefore.publishesElements(receiver)
                 ? new ReceivingIterator(elements) : elements;
@@ -1103,7 +1071,7 @@ public final class AgentCollectionHooks {
      */
     public static java.util.stream.Stream<Object> collectionParallelStream(Collection<Object> receiver) {
         ControlledSchedule.point();
-        iterated(receiver);
+        iterated(receiver, false);
         java.util.stream.Stream<Object> elements = receiver.parallelStream();
         return elements != null && HappensBefore.publishesElements(receiver)
                 ? elements.peek(AgentCollectionHooks::receive) : elements;
@@ -1119,7 +1087,7 @@ public final class AgentCollectionHooks {
      */
     public static java.util.ListIterator<Object> listListIterator(List<Object> receiver) {
         ControlledSchedule.point();
-        iterated(receiver);
+        iterated(receiver, false);
         return receivingListIterator(receiver, receiver.listIterator());
     }
 
@@ -1132,7 +1100,7 @@ public final class AgentCollectionHooks {
      */
     public static java.util.ListIterator<Object> listListIterator(List<Object> receiver, int index) {
         ControlledSchedule.point();
-        iterated(receiver);
+        iterated(receiver, false);
         return receivingListIterator(receiver, receiver.listIterator(index));
     }
 
@@ -1434,7 +1402,7 @@ public final class AgentCollectionHooks {
      */
     public static Object[] collectionToArray(Collection<Object> receiver) {
         ControlledSchedule.point();
-        iterated(receiver);
+        iterated(receiver, true);
         Object[] elements = receiver.toArray();
         if (elements != null && HappensBefore.publishesElements(receiver)) {
             for (Object element : elements) {
@@ -1456,7 +1424,7 @@ public final class AgentCollectionHooks {
     @SuppressWarnings("ReferenceEquality") // the array handed in, or another
     public static Object[] collectionToArray(Collection<Object> receiver, Object[] into) {
         ControlledSchedule.point();
-        iterated(receiver);
+        iterated(receiver, true);
         Object[] elements = receiver.toArray(into);
         if (elements != null && HappensBefore.publishesElements(receiver)) {
             boolean reused = elements == into; // NOPMD CompareObjectsWithEquals - identity is the point
@@ -1480,7 +1448,7 @@ public final class AgentCollectionHooks {
     public static Object[] collectionToArray(Collection<Object> receiver,
                                              java.util.function.IntFunction<Object[]> generator) {
         ControlledSchedule.point();
-        iterated(receiver);
+        iterated(receiver, true);
         Object[] elements = receiver.toArray(generator);
         if (elements != null && HappensBefore.publishesElements(receiver)) {
             for (Object element : elements) {
@@ -3256,6 +3224,62 @@ public final class AgentCollectionHooks {
             TelemetryRegistry.ownershipDrained(receiver);
         }
         return removed;
+    }
+
+    /**
+     * Weaves {@code List.sort}, a write whose comparator a synchronized wrapper calls under its lock (#2269).
+     *
+     * @param receiver   the list
+     * @param comparator the order, or {@code null} for the natural one
+     */
+    public static void listSort(List<Object> receiver, java.util.@Nullable Comparator<? super Object> comparator) {
+        ControlledSchedule.point();
+        record(receiver, "sort", true);
+        receiver.sort(comparator);
+    }
+
+    /**
+     * Weaves {@code Collections.sort(List)}, which only calls {@code List.sort} (#2269).
+     *
+     * @param list sorted in place, by its elements' own order
+     */
+    public static void collectionsSort(List<Object> list) {
+        listSort(list, null);
+    }
+
+    /**
+     * Weaves {@code Collections.sort(List, Comparator)}, which only calls {@code List.sort} (#2269).
+     *
+     * @param list       sorted in place
+     * @param comparator the order, or {@code null} for the natural one
+     */
+    public static void collectionsSort(List<Object> list, java.util.@Nullable Comparator<? super Object> comparator) {
+        listSort(list, comparator);
+    }
+
+    /**
+     * Weaves {@code List.replaceAll}, a write like {@link #listSort} (#2269).
+     *
+     * @param receiver the list
+     * @param operator what computes each new element
+     */
+    public static void listReplaceAll(List<Object> receiver, java.util.function.UnaryOperator<Object> operator) {
+        ControlledSchedule.point();
+        record(receiver, "replaceAll", true);
+        receiver.replaceAll(operator);
+    }
+
+    /**
+     * Weaves {@code Map.replaceAll}, a write like {@link #listSort} (#2269).
+     *
+     * @param receiver the map
+     * @param function what computes each new value
+     */
+    public static void mapReplaceAll(Map<Object, Object> receiver,
+                                     BiFunction<? super Object, ? super Object, ?> function) {
+        ControlledSchedule.point();
+        record(receiver, "replaceAll", true);
+        receiver.replaceAll(function);
     }
 
     /**

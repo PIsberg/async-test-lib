@@ -574,6 +574,28 @@ class CollectionAccessWeaverTest {
             return receiver.removeIf(filter);
         }
 
+        public static void listSort(java.util.List<Object> receiver, java.util.Comparator<? super Object> comparator) {
+            receiver.sort(comparator);
+        }
+
+        public static void collectionsSort(java.util.List<Object> list) {
+            list.sort(null);
+        }
+
+        public static void collectionsSort(java.util.List<Object> list, java.util.Comparator<? super Object> comparator) {
+            list.sort(comparator);
+        }
+
+        public static void listReplaceAll(java.util.List<Object> receiver,
+                                          java.util.function.UnaryOperator<Object> operator) {
+            receiver.replaceAll(operator);
+        }
+
+        public static void mapReplaceAll(java.util.Map<Object, Object> receiver,
+                                         java.util.function.BiFunction<? super Object, ? super Object, ?> function) {
+            receiver.replaceAll(function);
+        }
+
         public static Object queueRemove(Queue<Object> receiver) {
             return receiver.remove();
         }

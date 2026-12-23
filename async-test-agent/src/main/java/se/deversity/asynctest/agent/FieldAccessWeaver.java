@@ -492,6 +492,8 @@ final class FieldAccessWeaver {
     private record ClassLevelWrapper(boolean weaveFieldInstructions,
                                      boolean analyseStores) implements AsmVisitorWrapper {
 
+        private static final FlagTakeAnalysis.Takes NO_TAKES = new FlagTakeAnalysis.Takes();
+
         @Override
         public int mergeWriter(int flags) {
             return flags | ClassWriter.COMPUTE_MAXS;
@@ -511,14 +513,17 @@ final class FieldAccessWeaver {
                                  MethodList<?> methods,
                                  int writerFlags,
                                  int readerFlags) {
-            // Only a synchronized instance method loads its monitor from local 0, so only a class
-            // with one needs reading for a store there before it is woven (#1416).
-            boolean scanLocalZero = methods.stream()
+            // Only a synchronized instance method, a stream's (#1982) and a synchronizer's (#2271) load
+            // local 0, so only a class with one needs reading for a store there before it is woven (#1416).
+            boolean stream = WrappedStreamBracket.isStream(instrumentedType);
+            boolean synchronizer = SynchronizerBracket.isSynchronizer(instrumentedType);
+            boolean scanLocalZero = stream || synchronizer || methods.stream()
                     .anyMatch(method -> method.isSynchronized() && !method.isStatic());
             boolean scanCaches = weaveFieldInstructions && fields.stream().anyMatch(field ->
                     SingleCheckCacheAnalysis.canBeCache(field.getModifiers(), field.getDescriptor()));
-            if (!analyseStores && !scanLocalZero && !scanCaches) {
-                return weaving(instrumentedType, classVisitor, typePool, Map.of(), Set.of(), Map.of());
+            if (!analyseStores && !scanLocalZero && !weaveFieldInstructions) {
+                return weaving(instrumentedType, classVisitor, typePool, false, false, Map.of(), Set.of(), Map.of(),
+                        Map.of());
             }
             // Buffer the class as handed to us, analyse exactly those bytes, then replay them into
             // the weaving visitor with the reader flags the rest of the chain expects (#1191). A
@@ -530,10 +535,11 @@ final class FieldAccessWeaver {
                     super.visitEnd();
                     byte[] bytes = buffer.toByteArray();
                     new ClassReader(bytes).accept(
-                            weaving(instrumentedType, classVisitor, typePool,
+                            weaving(instrumentedType, classVisitor, typePool, stream, synchronizer,
                                     analyseStores ? storeVerdicts(bytes) : Map.of(),
-                                    scanLocalZero ? synchronizedMethodsOverwritingThis(bytes) : Set.of(),
-                                    scanCaches ? singleCheckCaches(bytes) : Map.of()),
+                                    scanLocalZero ? methodsOverwritingThis(bytes) : Set.of(),
+                                    scanCaches ? singleCheckCaches(bytes) : Map.of(),
+                                    weaveFieldInstructions ? flagTakes(bytes) : Map.of()),
                             readerFlags);
                 }
             };
@@ -563,18 +569,27 @@ final class FieldAccessWeaver {
             }
         }
 
+        /** {@return per method, the boolean stores that take a flag (#2270); empty when the analysis fails} */
+        private static Map<String, FlagTakeAnalysis.Takes> flagTakes(byte[] bytes) {
+            try {
+                return FlagTakeAnalysis.takesByMethod(bytes);
+            } catch (RuntimeException | LinkageError e) {
+                return Map.of();
+            }
+        }
+
         /**
-         * {@return name plus descriptor of each synchronized instance method that stores into
+         * {@return name plus descriptor of each instance method that stores into
          * local 0, where {@code this} arrives}
          */
-        private static Set<String> synchronizedMethodsOverwritingThis(byte[] bytes) {
+        private static Set<String> methodsOverwritingThis(byte[] bytes) {
             Set<String> overwriting = new java.util.HashSet<>();
             new ClassReader(bytes).accept(new ClassVisitor(Opcodes.ASM9) {
                 @Override
                 public @Nullable MethodVisitor visitMethod(int access, String name, String descriptor,
                                                            @Nullable String signature,
                                                            String @Nullable [] exceptions) {
-                    if ((access & Opcodes.ACC_SYNCHRONIZED) == 0 || (access & Opcodes.ACC_STATIC) != 0) {
+                    if ((access & Opcodes.ACC_STATIC) != 0) {
                         return null;
                     }
                     return new MethodVisitor(Opcodes.ASM9) {
@@ -598,8 +613,10 @@ final class FieldAccessWeaver {
         }
 
         private ClassVisitor weaving(TypeDescription instrumentedType, ClassVisitor classVisitor,
-                                     TypePool typePool, Map<String, List<Boolean>> storeVerdicts,
-                                     Set<String> overwriteThis, Map<String, Set<String>> caches) {
+                                     TypePool typePool, boolean stream, boolean synchronizer,
+                                     Map<String, List<Boolean>> storeVerdicts,
+                                     Set<String> overwriteThis, Map<String, Set<String>> caches,
+                                     Map<String, FlagTakeAnalysis.Takes> flagTakes) {
             return new ClassVisitor(Opcodes.ASM9, classVisitor) {
 
                 /* The class being woven, and whether its version supports {@code ldc} of a class. */
@@ -641,11 +658,18 @@ final class FieldAccessWeaver {
                     delegate = PoolHandOffWeaver.borrowOverride(delegate, staticMethod, superClass, name,
                             descriptor, typePool); // (#2209)
                     delegate = PoolHandOffWeaver.borrowStarts(delegate, access); // (#2209 review)
+                    if (stream && !overwriteThis.contains(name + descriptor)) {
+                        delegate = WrappedStreamBracket.around(delegate, access, name);
+                    }
+                    if (synchronizer && !overwriteThis.contains(name + descriptor)) {
+                        delegate = SynchronizerBracket.around(delegate, access, name, descriptor);
+                    }
                     return new FieldAccessMethodVisitor(delegate,
                             weaveFieldInstructions && !typeInitializer, typePool,
                             "<init>".equals(name), monitorLoadsFromThis, staticMethod,
                             internalName, classConstantsUsable, verdicts,
-                            caches.getOrDefault(name + descriptor, Set.of()));
+                            caches.getOrDefault(name + descriptor, Set.of()),
+                            flagTakes.getOrDefault(name + descriptor, NO_TAKES));
                 }
             };
         }
@@ -767,6 +791,12 @@ final class FieldAccessWeaver {
          */
         private final List<Boolean> storeVerdicts;
 
+        /** Which stores of a boolean instance field take it, by their place in the method (#2270). */
+        private final FlagTakeAnalysis.Takes flagTakes;
+
+        /** How many stores of a boolean instance field have been visited. */
+        private int booleanStores;
+
         /** Names of this class's fields the method caches a computed value in (#1252). */
         private final Set<String> singleCheckCaches;
 
@@ -878,9 +908,11 @@ final class FieldAccessWeaver {
                                  TypePool typePool, boolean constructor,
                                  boolean methodSynchronized, boolean methodStatic,
                                  String classInternalName, boolean classConstantsUsable,
-                                 List<Boolean> storeVerdicts, Set<String> singleCheckCaches) {
+                                 List<Boolean> storeVerdicts, Set<String> singleCheckCaches,
+                                 FlagTakeAnalysis.Takes flagTakes) {
             super(Opcodes.ASM9, delegate);
             this.storeVerdicts = storeVerdicts;
+            this.flagTakes = flagTakes;
             this.singleCheckCaches = singleCheckCaches;
             this.weaveFieldInstructions = weaveFieldInstructions;
             this.typePool = typePool;
@@ -2084,6 +2116,9 @@ final class FieldAccessWeaver {
                 monitorFieldStep = 0;
             }
             boolean write = opcode == Opcodes.PUTFIELD || opcode == Opcodes.PUTSTATIC;
+            if (FlagTakeAnalysis.isBooleanStore(opcode, descriptor)) {
+                booleanStores++;
+            }
             int tag = constantTag(write, identifier);
             if (!write) {
                 fieldsReadInThisMethod.add(identifier);
@@ -2137,6 +2172,8 @@ final class FieldAccessWeaver {
                 guardedLoad = !isVolatile && !isWrite && isReference(descriptor);
                 if (isVolatile && isWrite) {
                     emitVolatileStore(hookOwner, isStatic, descriptor, identifier);
+                } else if (isWrite && !isStatic && "Z".equals(descriptor)) {
+                    emitFlagStore(owner, name, identifier);
                 } else if ((isVolatile || guardedLoad) && !isStatic) {
                     // A copy of the receiver waits under the load, for the call after it (#742).
                     super.visitInsn(Opcodes.DUP);
@@ -2220,6 +2257,29 @@ final class FieldAccessWeaver {
             super.visitMethodInsn(Opcodes.INVOKESTATIC, REGISTRY, "volatileStore",
                     "(Ljava/lang/Object;" + volatileHookValue(descriptor) + "Ljava/lang/String;)V",
                     false);
+        }
+
+        /**
+         * Hands the value of a store to a plain {@code boolean} field to {@code TelemetryRegistry.flagStore}
+         * just before the store, with whether {@link FlagTakeAnalysis} found that it takes the flag, as a
+         * pool's {@code if (!item.inUse) item.inUse = true} does (#2270). A store to an object the method made
+         * takes it only when it changes the field, which nobody else has seen: the hook gets what is there.
+         */
+        private void emitFlagStore(String owner, String name, String identifier) {
+            super.visitInsn(Opcodes.DUP2);                         // obj, v -> obj, v, obj, v
+            if (flagTakes.ofNew().get(booleanStores - 1)) {
+                super.visitInsn(Opcodes.SWAP);
+                super.visitInsn(Opcodes.DUP_X1);                   //        -> obj, v, obj, v, obj
+                super.visitFieldInsn(Opcodes.GETFIELD, owner, name, "Z");
+                super.visitLdcInsn(identifier);
+                super.visitMethodInsn(Opcodes.INVOKESTATIC, REGISTRY, "flagStoreToNew",
+                        "(Ljava/lang/Object;ZZLjava/lang/String;)V", false);
+                return;
+            }
+            super.visitLdcInsn(identifier);
+            super.visitInsn(flagTakes.looked().get(booleanStores - 1) ? Opcodes.ICONST_1 : Opcodes.ICONST_0);
+            super.visitMethodInsn(Opcodes.INVOKESTATIC, REGISTRY, "flagStore",
+                    "(Ljava/lang/Object;ZLjava/lang/String;Z)V", false);
         }
 
         /**

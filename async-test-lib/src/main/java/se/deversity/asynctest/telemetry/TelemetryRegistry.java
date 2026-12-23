@@ -11,6 +11,8 @@ import se.deversity.asynctest.AsyncTestContext;
 import se.deversity.asynctest.diagnostics.ABAProblemDetector;
 import se.deversity.asynctest.diagnostics.AtomicNonAtomicUpdateDetector;
 import se.deversity.asynctest.diagnostics.BlockingCleanerActionDetector;
+import se.deversity.asynctest.diagnostics.FlagLocks;
+import se.deversity.asynctest.diagnostics.SynchronizerLocks;
 import se.deversity.asynctest.diagnostics.HappensBefore;
 import se.deversity.asynctest.diagnostics.HeldLocks;
 import se.deversity.asynctest.diagnostics.MissedSignalDetector;
@@ -363,6 +365,35 @@ public final class TelemetryRegistry {
         }
         HappensBefore.releaseVolatile(staticOwner(owner, field), field, value);
         drainFieldWritten(owner, field, value);
+    }
+
+    /**
+     * Records that the calling thread is about to store {@code value} in a plain {@code boolean} field,
+     * which may be what lends an object to one thread at a time (#2270). Woven after the store's
+     * {@code recordAccess}, before the store itself.
+     *
+     * @param owner   the object the field belongs to
+     * @param value   what is stored
+     * @param field   combined {@code declaringClass.field} identifier
+     * @param takes   whether the store takes the flag, going by what the method found there just before
+     * @since 1.17.0
+     */
+    public static void flagStore(@Nullable Object owner, boolean value, String field, boolean takes) {
+        FlagLocks.storing(owner, value, field, takes);
+    }
+
+    /**
+     * {@link #flagStore} where the storing method made {@code owner} itself, as a pool that grows does: the
+     * store takes the flag when it changes it (#2270).
+     *
+     * @param owner the object the field belongs to
+     * @param value what is stored
+     * @param found what the field holds before the store
+     * @param field combined {@code declaringClass.field} identifier
+     * @since 1.17.0
+     */
+    public static void flagStoreToNew(Object owner, boolean value, boolean found, String field) {
+        FlagLocks.storing(owner, value, field, value != found);
     }
 
     /**
@@ -947,6 +978,62 @@ public final class TelemetryRegistry {
         ControlledSchedule.released(monitor);
         HeldLocks.methodMonitorReleased(monitor);
         AgentMonitorHooks.lockOrderMonitorExited(monitor);
+    }
+
+    /**
+     * Records that the calling thread is at the start of a method of {@code stream}, a
+     * stream, a reader or a writer of the woven code's own, that a JDK wrapper may call under its lock
+     * (#1982, #2269).
+     *
+     * @param stream the stream, reader or writer
+     * @since 1.17.0
+     */
+    public static void wrappedStreamEntered(Object stream) {
+        WrappedStreams.entered(stream);
+    }
+
+    /**
+     * Records that the calling thread is about to return from a method {@link #wrappedStreamEntered}
+     * was called in. An exception leaving the method calls nothing, as for {@link #methodMonitorExited}.
+     *
+     * @param stream the stream, reader or writer
+     * @since 1.17.0
+     */
+    public static void wrappedStreamExited(Object stream) {
+        WrappedStreams.exited(stream);
+    }
+
+    /**
+     * Records what {@code tryAcquire} of a synchronizer of the woven code's own is about to return (#2271).
+     *
+     * @param acquired     whether the calling thread has it now
+     * @param synchronizer an {@code AbstractQueuedSynchronizer} or its {@code long} twin
+     * @since 1.17.0
+     */
+    public static void synchronizerTried(boolean acquired, Object synchronizer) {
+        SynchronizerLocks.tried(synchronizer, acquired);
+    }
+
+    /**
+     * Records that the calling thread is at the start of {@code tryRelease}: another may have the synchronizer
+     * before that method returns.
+     *
+     * @param synchronizer an {@code AbstractQueuedSynchronizer} or its {@code long} twin
+     * @since 1.17.0
+     */
+    public static void synchronizerReleasing(Object synchronizer) {
+        SynchronizerLocks.releasing(synchronizer);
+    }
+
+    /**
+     * Records what {@code tryRelease} is about to return.
+     *
+     * @param free         whether nobody has the synchronizer now, rather than the calling thread still
+     * @param synchronizer an {@code AbstractQueuedSynchronizer} or its {@code long} twin
+     * @since 1.17.0
+     */
+    public static void synchronizerReleased(boolean free, Object synchronizer) {
+        SynchronizerLocks.released(synchronizer, free);
     }
 
     /**
@@ -8889,6 +8976,9 @@ public final class TelemetryRegistry {
             setCallback(callback);
             return;
         }
+        WrappedStreams.clear(); // not while another run is in one of them
+        FlagLocks.clear();
+        SynchronizerLocks.clear();
         // Re-arm recordAccess before the drain exists: events published in this window
         // are buffered (the pre-start capture behavior), not dropped.
         STOPPED.set(false);

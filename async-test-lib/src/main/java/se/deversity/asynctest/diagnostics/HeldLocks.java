@@ -369,6 +369,81 @@ public final class HeldLocks {
     }
 
     /**
+     * A lock taken in JDK code, where nothing is woven, so nothing reports when it is taken or let go
+     * (#1982, #2269). It counts in the lockset exactly while {@link #heldNow()} says so, asked whenever
+     * the calling thread's set is read. Only the lockset has it, not {@link #anyHeld()},
+     * {@link #holds(Object)} or the lock order.
+     *
+     * @since 1.17.0
+     */
+    @API(status = Status.INTERNAL)
+    public interface UnseenLock {
+        /** {@return what stands for the lock in a lockset, as an identity hash does for a monitor} */
+        int identity();
+
+        /** {@return whether the calling thread holds the lock} Called on every read; must not call back into this class. */
+        boolean heldNow();
+    }
+
+    /**
+     * Declares that the calling thread is about to hold {@code lock}, or may already.
+     *
+     * @param lock the lock; one already declared on this thread is not added again
+     * @since 1.17.0
+     */
+    @API(status = Status.INTERNAL)
+    public static void mayHoldUnseen(UnseenLock lock) {
+        FRAMES.get().addUnseen(lock);
+    }
+
+    /**
+     * Ends {@link #mayHoldUnseen} for {@code lock}; one never declared is ignored.
+     *
+     * @param lock what {@link #mayHoldUnseen} was given, compared by reference
+     * @since 1.17.0
+     */
+    @API(status = Status.INTERNAL)
+    public static void unseenReleased(UnseenLock lock) {
+        FRAMES.get().removeUnseen(lock);
+    }
+
+    /**
+     * Declares that the calling thread is about to call JDK code that synchronizes on {@code monitor}: a
+     * method of a {@code Collections.synchronized*} wrapper, a {@code Hashtable} or a {@code Vector}.
+     * What that call runs, a function, an {@code equals} or a backing collection of the caller's own,
+     * then counts as guarded by it (#2269). Held weakly.
+     *
+     * @param monitor the object the call locks
+     * @since 1.17.0
+     */
+    @API(status = Status.INTERNAL)
+    public static void callLocking(Object monitor) {
+        FRAMES.get().callLocking(monitor);
+    }
+
+    /** The monitor of a JDK call: held while {@link Thread#holdsLock} says so. */
+    private static final class CalledMonitor implements UnseenLock {
+        private final java.lang.ref.WeakReference<Object> monitor;
+        private final int identity;
+
+        CalledMonitor(Object monitor) {
+            this.monitor = new java.lang.ref.WeakReference<>(monitor);
+            this.identity = System.identityHashCode(monitor);
+        }
+
+        @Override
+        public int identity() {
+            return identity;
+        }
+
+        @Override
+        public boolean heldNow() {
+            Object known = monitor.get();
+            return known != null && Thread.holdsLock(known);
+        }
+    }
+
+    /**
      * {@return whether the calling thread currently holds {@code lock} by declaration}
      *
      * <p>Says nothing about monitors the thread holds without declaring them; use
@@ -884,13 +959,156 @@ public final class HeldLocks {
             useOwners = new Object[0];
             useValues = new Object[0];
             uses = 0;
+            Arrays.fill(unseen, 0, unseenCount, null);
+            unseenCount = 0;
             fingerprintsValid = false;
+        }
+
+        /** How many reads in a row may find an unseen lock not held before it is forgotten. */
+        private static final int MOST_MISSES = 16;
+
+        /** The unseen locks this thread may hold: whether it does, since when, and reads that said no. */
+        private UnseenLock[] unseen = new UnseenLock[0];
+        private boolean[] unseenHeld = new boolean[0];
+        private long[] unseenAt = new long[0];
+        private int[] unseenMisses = new int[0];
+        private int unseenCount;
+
+        @SuppressWarnings({"ReferenceEquality", "PMD.CompareObjectsWithEquals"}) // identity, as for locks
+        void addUnseen(UnseenLock lock) {
+            for (int i = 0; i < unseenCount; i++) {
+                if (unseen[i] == lock) {
+                    unseenMisses[i] = 0;
+                    return;
+                }
+            }
+            if (unseenCount == MAX_DEPTH) {
+                return; // locks taken and never released; one lost reports an access and hides none
+            }
+            if (unseenCount == unseen.length) {
+                int size = Math.max(2, unseenCount * 2);
+                unseen = Arrays.copyOf(unseen, size);
+                unseenHeld = Arrays.copyOf(unseenHeld, size);
+                unseenAt = Arrays.copyOf(unseenAt, size);
+                unseenMisses = Arrays.copyOf(unseenMisses, size);
+            }
+            unseen[unseenCount] = lock;
+            unseenHeld[unseenCount] = false;
+            unseenMisses[unseenCount] = 0;
+            unseenCount++;
+        }
+
+        @SuppressWarnings({"ReferenceEquality", "PMD.CompareObjectsWithEquals"}) // identity, as for locks
+        void removeUnseen(UnseenLock lock) {
+            for (int i = 0; i < unseenCount; i++) {
+                if (unseen[i] == lock) {
+                    removeUnseenAt(i);
+                    return;
+                }
+            }
+        }
+
+        private void removeUnseenAt(int at) {
+            if (unseenHeld[at]) {
+                fingerprintsValid = false;
+            }
+            unseenCount--;
+            unseen[at] = unseen[unseenCount];
+            unseenHeld[at] = unseenHeld[unseenCount];
+            unseenAt[at] = unseenAt[unseenCount];
+            unseenMisses[at] = unseenMisses[unseenCount];
+            unseen[unseenCount] = null;
+        }
+
+        /** Adds {@code monitor}, and forgets the monitors of earlier calls that have returned. */
+        @SuppressWarnings({"ReferenceEquality", "PMD.CompareObjectsWithEquals"}) // the monitor, by identity
+        void callLocking(Object monitor) {
+            for (int i = unseenCount - 1; i >= 0; i--) {
+                if (unseen[i] instanceof CalledMonitor called) {
+                    boolean held = called.heldNow();
+                    if (called.monitor.get() == monitor) {
+                        unseenMisses[i] = 0;
+                        if (!held && unseenHeld[i]) {
+                            unseenHeld[i] = false; // the call before let go: the next hold is a new one
+                            fingerprintsValid = false;
+                        }
+                        return;
+                    }
+                    if (!held) {
+                        removeUnseenAt(i);
+                    }
+                }
+            }
+            addUnseen(new CalledMonitor(monitor));
+        }
+
+        /** Asks each unseen lock whether it is held now. */
+        private void settleUnseen() {
+            for (int i = unseenCount - 1; i >= 0; i--) {
+                boolean held = unseen[i].heldNow();
+                if (held && !unseenHeld[i] && hasHash(unseen[i].identity())) {
+                    unseenMisses[i] = 0; // held by a woven block, whose entry says since when
+                    continue;
+                }
+                if (held != unseenHeld[i]) {
+                    unseenHeld[i] = held;
+                    acquisitions++;
+                    unseenAt[i] = acquisitions;
+                    fingerprintsValid = false;
+                }
+                unseenMisses[i] = held ? 0 : unseenMisses[i] + 1;
+                if (unseenMisses[i] > MOST_MISSES) {
+                    removeUnseenAt(i);
+                }
+            }
+        }
+
+        private boolean hasHash(int hash) {
+            for (int i = 0; i < depth; i++) {
+                if (hashes[i] == hash) {
+                    return true;
+                }
+            }
+            return false;
+        }
+
+        /**
+         * Ends an unseen hold of the lock with {@code hash} that is over when woven code takes that lock, so
+         * the hold that starts now does not pass for the earlier one going on. At the start of a
+         * {@code synchronized} method nothing tells the two apart, and it counts as over.
+         */
+        private void endUnseenBefore(int hash, boolean isMethodMonitor) {
+            for (int i = 0; i < unseenCount; i++) {
+                if (unseenHeld[i] && unseen[i].identity() == hash && (isMethodMonitor || !unseen[i].heldNow())) {
+                    unseenHeld[i] = false;
+                }
+            }
+        }
+
+        /**
+         * {@return whether the unseen lock at {@code at} joins the set: held since {@code since}, and not
+         * counted already as a lock this frame saw taken, by a woven block inside the call}
+         */
+        private boolean unseenCounts(int at, boolean forWrite, long since) {
+            if (!unseenHeld[at] || unseenAt[at] > since) {
+                return false;
+            }
+            int hash = unseen[at].identity();
+            for (int i = 0; i < depth; i++) {
+                if (hashes[i] == hash && !(forWrite && shared[i]) && acquiredAt[i] <= since) {
+                    return false;
+                }
+            }
+            return true;
         }
 
         /** {@return this frame, with any revocable lock its thread no longer holds dropped} */
         Frame confirmed() {
             if (revocable > 0) {
                 dropRevoked();
+            }
+            if (unseenCount > 0) {
+                settleUnseen();
             }
             return this;
         }
@@ -1062,6 +1280,7 @@ public final class HeldLocks {
             }
             locks[depth] = lock;
             hashes[depth] = System.identityHashCode(lock);
+            endUnseenBefore(hashes[depth], isMethodMonitor);
             shared[depth] = isShared;
             ofMethod[depth] = isMethodMonitor;
             acquisitions++;
@@ -1211,6 +1430,13 @@ public final class HeldLocks {
                 xor ^= hashes[i];
                 size++;
             }
+            for (int i = 0; i < unseenCount; i++) {
+                if (unseenCounts(i, forWrite, EVERY_ACQUISITION)) {
+                    sum += unseen[i].identity();
+                    xor ^= unseen[i].identity();
+                    size++;
+                }
+            }
             if (size == 0) {
                 return 0L;
             }
@@ -1269,6 +1495,11 @@ public final class HeldLocks {
                     return true;
                 }
             }
+            for (int i = 0; i < unseenCount; i++) {
+                if (unseenHeld[i] && unseen[i].identity() == hash && unseenAt[i] <= since) {
+                    return true;
+                }
+            }
             return false;
         }
 
@@ -1307,6 +1538,11 @@ public final class HeldLocks {
                     size++;
                 }
             }
+            for (int i = 0; i < unseenCount; i++) {
+                if (unseenCounts(i, forWrite, since)) {
+                    size++;
+                }
+            }
             if (size == 0) {
                 return NONE;
             }
@@ -1315,6 +1551,12 @@ public final class HeldLocks {
             for (int i = 0; i < depth; i++) {
                 if (!(forWrite && shared[i]) && acquiredAt[i] <= since) {
                     out[at] = hashes[i];
+                    at++;
+                }
+            }
+            for (int i = 0; i < unseenCount; i++) {
+                if (unseenCounts(i, forWrite, since)) {
+                    out[at] = unseen[i].identity();
                     at++;
                 }
             }

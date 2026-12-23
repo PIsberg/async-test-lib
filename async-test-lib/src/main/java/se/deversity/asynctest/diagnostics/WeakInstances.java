@@ -1,0 +1,67 @@
+package se.deversity.asynctest.diagnostics;
+
+import org.apiguardian.api.API;
+import org.apiguardian.api.API.Status;
+import org.jspecify.annotations.Nullable;
+
+import java.lang.ref.Reference;
+import java.lang.ref.ReferenceQueue;
+import java.util.Collection;
+import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.function.Supplier;
+
+/**
+ * State kept per object, by reference and not by {@code equals}, which keeps no object alive.
+ *
+ * <p>For state outside a detector; a detector has {@link AbstractInstanceDetector}. Two objects that share an
+ * identity hash stay two, see {@link IdentityKey}, and an object's {@code hashCode} is never called. A value
+ * that refers to its object strongly would keep both.
+ *
+ * @param <V> the state of one object
+ * @since 1.17.0
+ */
+@API(status = Status.INTERNAL)
+public final class WeakInstances<V> {
+
+    /** Keyed by {@link IdentityKey.Weak}, looked up with a strong {@link IdentityKey}. */
+    private final Map<Object, V> states = new ConcurrentHashMap<>();
+    private final ReferenceQueue<Object> collected = new ReferenceQueue<>();
+
+    /**
+     * {@return the state of {@code instance}, {@code null} when it has none}
+     *
+     * @param instance compared by reference
+     */
+    public @Nullable V get(Object instance) {
+        return states.get(new IdentityKey(instance)); // not the thread's lookup key, which would keep it alive
+    }
+
+    /**
+     * {@return the state of {@code instance}, made by {@code fresh} when it has none} Drops the state of
+     * objects that were collected first, when it has to make one.
+     *
+     * @param instance compared by reference
+     * @param fresh    called at most once, and must not use this map
+     */
+    public V computeIfAbsent(Object instance, Supplier<? extends V> fresh) {
+        V state = get(instance);
+        if (state != null) {
+            return state;
+        }
+        for (Reference<?> gone = collected.poll(); gone != null; gone = collected.poll()) {
+            states.remove(gone);
+        }
+        return states.computeIfAbsent(new IdentityKey.Weak(instance, collected), key -> fresh.get());
+    }
+
+    /** {@return the states there are now, a live view} */
+    public Collection<V> values() {
+        return states.values();
+    }
+
+    /** Forgets every state. */
+    public void clear() {
+        states.clear();
+    }
+}
