@@ -10,6 +10,12 @@ Releases 1.13.2 and older are in [CHANGELOG-ARCHIVE.md](CHANGELOG-ARCHIVE.md).
 
 ### Added
 
+- **The usefulness comparison is measured again, with every finding in it** (#2210, #2216). Ten runs of
+  the 24 corpus-eval defects and three of the 52 regression builds, which now include #1951, #1953, #2019
+  and #2025. The pinned tests catch all 69 regression findings in every run, a plain threaded test 54:
+  for 14 of the other 15 it has no check without the library. The page now also says that a run whose
+  check fails afterwards prints a `runSeed`.
+
 - **The corpus holds `PLATFORM_THREAD_PER_TASK`'s executor probe as well** (#1182): an executor with a
   platform factory must be reported, a virtual one must not. Tests only.
 
