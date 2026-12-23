@@ -18,6 +18,7 @@ import java.util.function.BiConsumer;
 import java.util.function.BiFunction;
 import java.util.function.Consumer;
 import java.util.function.Function;
+import java.util.function.Predicate;
 import java.util.function.Supplier;
 
 import org.jspecify.annotations.Nullable;
@@ -118,7 +119,8 @@ final class AgentHandOffHooks {
         /**
          * Publishes the stamp the work finished with, before its future completes. When the future is done
          * already, a {@code cancel}, a timeout or a {@code complete} did that, and whoever sees it done knows
-         * nothing of what this work did.
+         * nothing of what this work did, unless the work itself did it: a woven {@code complete} released then, a
+         * {@code cancel} did not.
          */
         final void finishedWith(HappensBefore.Stamp stamp) {
             Outcome known = outcome;
@@ -155,7 +157,24 @@ final class AgentHandOffHooks {
         }
 
         boolean isDone() {
-            return get() instanceof Future<?> future && future.isDone();
+            return says(get(), Future::isDone);
+        }
+
+        /** {@return whether {@code future} was cancelled, which its work did not do and may not know of yet} */
+        static boolean isCancelled(Object future) {
+            return says(future, Future::isCancelled);
+        }
+
+        /**
+         * Asks a future of the user's. A minimal stage, {@code completedStage} and what is derived from one, is a
+         * {@code Future} that refuses both questions, and a subclass may do anything: that says no.
+         */
+        private static boolean says(@Nullable Object future, Predicate<Future<?>> question) {
+            try {
+                return future instanceof Future<?> asked && question.test(asked);
+            } catch (RuntimeException refused) { // NOPMD AvoidCatchingGenericException - the user's code goes on
+                return false;
+            }
         }
     }
 

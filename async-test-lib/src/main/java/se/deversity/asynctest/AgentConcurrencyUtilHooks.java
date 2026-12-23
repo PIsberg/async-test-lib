@@ -148,6 +148,7 @@ import se.deversity.asynctest.AgentHandOffHooks.Handed;
 import se.deversity.asynctest.AgentHandOffHooks.HandedAll;
 import se.deversity.asynctest.AgentHandOffHooks.HandedStage;
 import se.deversity.asynctest.AgentHandOffHooks.HandedTask;
+import se.deversity.asynctest.AgentHandOffHooks.Outcome;
 import se.deversity.asynctest.AgentHandOffHooks.StageBiFunction;
 import se.deversity.asynctest.AgentHandOffHooks.StageFunction;
 import se.deversity.asynctest.AgentHandOffHooks.Submissions;
@@ -10269,7 +10270,11 @@ public final class AgentConcurrencyUtilHooks {
     static void observed(Object future, @Nullable Handed handed) {
         if (future instanceof CompletableFuture) {
             HappensBefore.acquire(future);
-        } else if (future instanceof FutureTask) {
+        }
+        if (Outcome.isCancelled(future)) {
+            return; // done, but not by its work, which may be running still (#2278 review)
+        }
+        if (future instanceof FutureTask) {
             if (futureTaskRunDirectly) {
                 // A task its caller ran itself released at the end of that run (#1307).
                 awaitDirectRun(future);
@@ -10280,9 +10285,6 @@ public final class AgentConcurrencyUtilHooks {
         }
         if (handed instanceof HandedAll all) {
             all.observed();
-        }
-        if (future instanceof Future<?> done && done.isCancelled()) {
-            return; // done, but not by its work, which may be running still (#2278 review)
         }
         // A thread that did not submit the work finds only how it finished (#2278).
         HappensBefore.receive(handed != null ? handed.finished() : Submissions.finishedElsewhere(future));

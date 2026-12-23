@@ -1095,7 +1095,9 @@ a `get` or `join` of its future on any thread (#2278); and each side of an
 calls itself, the Memoizer idiom, is ordered before a woven `get` of it on any thread (#1307). A
 `Future.isDone()` that answered `true` orders its caller as a returned `get` would, and one that
 answered `false` orders nothing. A future that a `cancel`, a timeout or a `complete` made done while its task
-still ran orders nobody after that task; a `join` of a `CompletableFuture.copy()` observes the future
+still ran orders nobody after that task; an `allOf`, a `copy` or a composed stage that a timeout or a `complete`
+made done still orders after the work behind it that has ended since, and a task that cancels its own future
+orders nobody after what it wrote before; a `join` of a `CompletableFuture.copy()` observes the future
 copied, and a `join` of an `anyOf` observes the children that are done when it returns. The submitted task runs wrapped, which only
 the JDK's own executors get, since only there nothing a caller can reach returns the task. A get on
 a thread that did not submit it finds only the end of the task or stage function: not what an `allOf` waited

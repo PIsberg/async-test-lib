@@ -2737,6 +2737,46 @@ class AgentHappensBeforeFeedTest {
         }
     }
 
+    @Test
+    @DisplayName("a minimal stage, which refuses isDone and isCancelled, runs as it does without the agent (#2278)")
+    void aMinimalStageIsNotAsked() {
+        CompletableFuture<Object> composed = AgentConcurrencyUtilHooks.thenCompose(
+                AgentConcurrencyUtilHooks.supplyAsync(() -> 1),
+                value -> CompletableFuture.completedStage(value));
+        assertEquals(1, AgentConcurrencyUtilHooks.join(composed));
+
+        CompletableFuture<Object> source = new CompletableFuture<>();
+        java.util.concurrent.CompletionStage<Object> mapped =
+                AgentConcurrencyUtilHooks.thenApply(source.minimalCompletionStage(), value -> value + "!");
+        AgentConcurrencyUtilHooks.complete(source, "done");
+        assertEquals("done!", mapped.toCompletableFuture().join());
+    }
+
+    @Test
+    @DisplayName("a FutureTask cancelled while its caller runs it says nothing of what the callable did (#2278)")
+    void aCancelledDirectRunPublishesNothing() throws InterruptedException {
+        RaceConditionDetector detector = new RaceConditionDetector();
+        Box output = new Box();
+        CountDownLatch started = new CountDownLatch(1);
+        CountDownLatch cancelled = new CountDownLatch(1);
+        FutureTask<Object> task = new FutureTask<>(() -> {
+            started.countDown();
+            cancelled.await();
+            output.value = 1;
+            detector.recordFieldWrite(output, "value");
+            return null;
+        });
+        Thread runner = new Thread(() -> AgentConcurrencyUtilHooks.futureTaskRun(task));
+        runner.start();
+        started.await();
+        task.cancel(false);
+        cancelled.countDown();
+        runner.join();
+        assertTrue(AgentConcurrencyUtilHooks.isDone(task));
+        detector.recordFieldRead(output, "value");
+        assertTrue(detector.analyzeRaceConditions().hasIssues(), "the callable ran on after the cancel");
+    }
+
     /**
      * Two threads each write a box of their own, exchange it and read the one they got. With
      * {@code lateWrite} each also writes its own box again after the exchange, where the partner

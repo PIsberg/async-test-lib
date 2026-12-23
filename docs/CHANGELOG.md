@@ -31,7 +31,7 @@ Releases 1.13.2 and older are in [CHANGELOG-ARCHIVE.md](CHANGELOG-ARCHIVE.md).
   `LOCK_ORDER` when the getter then nested the same locks the other way round.
 
 - **A cancelled task's writes are no longer taken as seen by whoever finds its future done** (#2278). The same
-  goes for a future that a timeout or a `complete` finished while its task still ran. That hid a race between
+  goes for the future of one task or stage that a timeout or a `complete` finished while the task still ran. That hid a race between
   such a task and the thread that went on without it.
 
 - **What a parallel stream runs after a `sorted` comes after all it ran before it**, so a plain field that one
