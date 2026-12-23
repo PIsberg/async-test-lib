@@ -10,6 +10,15 @@ Releases 1.13.2 and older are in [CHANGELOG-ARCHIVE.md](CHANGELOG-ARCHIVE.md).
 
 ### Added
 
+- **The usefulness comparison is measured again, with every finding in it** (#2210, #2216). Ten runs of
+  the 24 corpus-eval defects and three of the 52 regression builds, which now include #1951, #1953, #2019
+  and #2025. The pinned tests catch all 69 regression findings in every run, a plain threaded test 54:
+  for 14 of the other 15 it has no check without the library. The page now also says that a run whose
+  check fails afterwards prints a `runSeed`.
+
+- **The corpus holds `PLATFORM_THREAD_PER_TASK`'s executor probe as well** (#1182): an executor with a
+  platform factory must be reported, a virtual one must not. Tests only.
+
 - **An entry that a `clear` may throw away unseen is reported** (#2013). A thread walks a map to close or
   flush what is in it, another thread puts a new entry in, and the first then clears the map: the late
   entry is gone and was never closed. Quarkus ArC loses a bean's `@PreDestroy` that way. With the agent
@@ -101,6 +110,9 @@ Releases 1.13.2 and older are in [CHANGELOG-ARCHIVE.md](CHANGELOG-ARCHIVE.md).
   was only ever lowered. A gauge that is raised and lowered reaches zero by chance and still orders nothing.
   The last release of a reference count, a counter raised from 1 first and never from zero, is ordered the
   same way, so freeing a buffer after `refCnt.decrementAndGet() == 0` is not read as a race (#2266).
+  So is whoever completes a count: `if (done.incrementAndGet() == parties)` on an `AtomicInteger` or an
+  `AtomicIntegerFieldUpdater` nobody lowered may read what the others wrote, unless the thread counted
+  something else before it compared. A limit check (`> max`) orders nobody.
 
 - **`LoopbackLink.cutClientSide()` leaves the server a half-open connection** (#1953). A plain cut tells
   both ends, so a server that makes a resuming client wait until the old connection dies passed it;

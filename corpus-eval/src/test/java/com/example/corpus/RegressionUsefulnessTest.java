@@ -129,6 +129,15 @@ class RegressionUsefulnessTest {
     }
 
     @Test
+    void aRecordedMissIsNotAFindingNobodyMeasured() throws Exception {
+        // A miss has no test that catches it, so its build writes only a twin's row (#1884).
+        Path regressions = regressions();
+        Files.writeString(regressions.resolve("b/src/test/java/x/MissTest.java"), "// caught-by #4: MISS no detector\n");
+        String page = RegressionUsefulness.section(rows("b", "pinned", "ATest\tdefect\t1\tPASS\t5\t2\t"), regressions);
+        assertTrue(page.contains("#2 (b), #3 (b)") && !page.contains("#4"), page);
+    }
+
+    @Test
     void aLegMeasuredTwiceIsRefusedRatherThanSummed() throws Exception {
         Path regressions = regressions();
         rows("b", "single", "ATest\tdefect\t1\tFAIL\t5\t0\tmissed");

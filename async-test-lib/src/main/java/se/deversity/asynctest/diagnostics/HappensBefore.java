@@ -114,6 +114,8 @@ import org.jspecify.annotations.Nullable;
  *       and retries has, until its own store, published to a reader of the winner's value.
  *   <li>Since #1445: the step that brings such a counter to zero, when it was only ever lowered
  *       or is a reference count (#2266), acquires what the earlier steps released ({@link #counted}).
+ *       So does whoever compares a count that only ever went up with N and finds it there
+ *       ({@link #countReached}).
  *   <li>Since #1247, with {@code fields=true}: a plain reference stored into a field under an
  *       exclusive lock, and a load of the same field of the same object under the same lock that
  *       returned that very object ({@link #releaseGuarded}, {@link #acquireGuarded}). The load
@@ -606,22 +608,15 @@ public final class HappensBefore {
      */
     @API(status = Status.INTERNAL)
     public static void raising(@Nullable Object owner, @Nullable String field, long seen, long next) {
+        ThreadClock me = CLOCKS.get();
         if (owner == null || field == null || next == seen) {
+            me.lastCount.forget();
             return;
         }
-        FieldClock clock = fieldClock(CLOCKS.get(), owner, field);
-        if (clock.raised) {
-            return;
-        }
-        if (next < seen) {
-            if (next > 0L && !clock.lowered) {
-                clock.lowered = true;
-            }
-        } else if (seen == 1L && !clock.lowered) {
-            clock.references = true;
-        } else if (seen <= 0L || !clock.references) {
-            clock.raised = true;
-        }
+        FieldClock clock = fieldClock(me, owner, field);
+        Release released = me.lastVolatileClock == clock ? me.lastVolatileRelease : null; // NOPMD CompareObjectsWithEquals - the same clock
+        me.lastCount.moving(clock, released == null ? null : released.stamp, seen, next);
+        clock.moving(seen, next);
     }
 
     /**
@@ -651,9 +646,44 @@ public final class HappensBefore {
         }
         ThreadClock me = CLOCKS.get();
         FieldClock clock = fieldClock(me, owner, field);
-        if (!clock.raised) {
+        if (!clock.isGauge()) {
             acquireStamp(me, clock.publishedBy(next, null, false));
         }
+    }
+
+    /**
+     * This thread compared what its last raise of a counter returned with {@code value}, and they were
+     * equal: {@code if (done.incrementAndGet() == parties)} (#2266). When nobody ever lowered the counter
+     * ({@link #raising}), whoever finds that acquires what every earlier step released, since the one that
+     * brings a count to N comes after the other N - 1 in every schedule. A counter that was lowered is a
+     * gauge and passes N by the luck of one schedule. Where more parties count than N, who came before the
+     * Nth is luck as well, and the finder is ordered after those that did; after one that came later too,
+     * if that one lost a race for an earlier value (#1316).
+     *
+     * @param value the number the count was compared with; one this thread's last raise did not return is
+     *              ignored
+     * @param site  the raise the count came from ({@link #countMade}); any but the thread's last is ignored
+     * @since 1.17.0
+     */
+    @API(status = Status.INTERNAL)
+    public static void countReached(long value, int site) {
+        ThreadClock me = CLOCKS.get();
+        acquireStamp(me, me.lastCount.completed(value, site));
+    }
+
+    /**
+     * This thread's last raise of a counter was the one the woven code calls {@code site}, so a later
+     * {@link #countReached} can say which count it compared (#2266). Another counter that the thread
+     * raises in between, in a callback or further down in a loop, takes that name away, unless the same
+     * instruction raises it, in a method that calls itself.
+     *
+     * @param site   the number of the raise in the woven code, never 0
+     * @param before whether the raise returned what the counter held before it
+     * @since 1.17.0
+     */
+    @API(status = Status.INTERNAL)
+    public static void countMade(int site, boolean before) {
+        CLOCKS.get().lastCount.made(site, before);
     }
 
     /**
@@ -1965,7 +1995,7 @@ public final class HappensBefore {
      * The clock of one volatile field of one object: what its writes published, with the value
      * each write stored, so a read takes what the write it saw published (#742).
      */
-    private static final class FieldClock {
+    private static final class FieldClock extends CounterKind {
 
         private static final AtomicReferenceFieldUpdater<FieldClock, Release> LATEST =
                 AtomicReferenceFieldUpdater.newUpdater(FieldClock.class, Release.class, "latest");
@@ -2000,15 +2030,6 @@ public final class HappensBefore {
          * HappensBefore#releaseGuarded}); set once, never cleared.
          */
         volatile boolean guarded;
-
-        /** Whether a counter kept here is a gauge, so no countdown; set once, never cleared (#1445). */
-        volatile boolean raised;
-
-        /** Whether a counter kept here was ever lowered; set once, never cleared (#2266). */
-        volatile boolean lowered;
-
-        /** Whether the first step of a counter kept here raised it from 1, a retain (#2266). */
-        volatile boolean references;
 
         /**
          * For a guarded field, the last release of each object that has left the window, by the
@@ -2634,6 +2655,9 @@ public final class HappensBefore {
         @Nullable FieldClock lastVolatileClock;
 
         @Nullable Release lastVolatileRelease;
+
+        /** This thread's last step of a counter, for {@link HappensBefore#countReached} (#2266). */
+        final CounterKind.LastStep lastCount = new CounterKind.LastStep();
 
         /**
          * The volatile field clocks this thread used last, a lookup cache for

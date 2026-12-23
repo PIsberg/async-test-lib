@@ -3076,6 +3076,7 @@ public final class TelemetryRegistry {
                                             @Nullable String field, int delta, boolean previous) {
         if (receiver == null || field == null) {
             int seen = target.getAndAdd(receiver, delta); // a null receiver throws here, as the JDK call does
+            HappensBefore.raising(receiver, null, seen, seen + delta); // forgets the thread's last count (#2266)
             AgentConcurrencyUtilHooks.fieldCounterAdded(receiver, target, seen, delta);
             return previous ? seen : seen + delta;
         }
@@ -3322,6 +3323,33 @@ public final class TelemetryRegistry {
         if (receiver != null && field != null && (seen & COUNT_BITS) == 0L && (next & COUNT_BITS) != 0L) {
             HappensBefore.acquire(HappensBefore.fieldKey(receiver, field));
         }
+    }
+
+    /**
+     * Weaves a comparison of the value an {@code AtomicInteger} increment returned with another number,
+     * in the forms whoever completes a count writes (#2266): see {@link HappensBefore#countReached}.
+     *
+     * @param one one side of the comparison
+     * @param other the other side
+     * @param site the number of the increment, as {@link #countMade} was given it
+     * @since 1.17.0
+     */
+    public static void countCompared(int one, int other, int site) {
+        if (one == other) {
+            HappensBefore.countReached(one, site);
+        }
+    }
+
+    /**
+     * Weaves what follows an {@code AtomicInteger} increment whose value the method may compare
+     * (#2266): see {@link HappensBefore#countMade}.
+     *
+     * @param site the number of the increment in the woven code, never 0
+     * @param before whether it returned what the counter held before it
+     * @since 1.17.0
+     */
+    public static void countMade(int site, boolean before) {
+        HappensBefore.countMade(site, before);
     }
 
     /** {@link HappensBefore#counted} for a field an updater swapped, when its name is known (#1445). */

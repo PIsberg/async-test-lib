@@ -226,7 +226,7 @@ class AsyncFindingsUsefulnessTableTest {
             }
         }
         String sentence = "Of " + rows.size() + " defects, the controlled run missed " + missed + ", caught " + byReport
-                + " through a detector's report and " + afterRun + " through a check after the run, neither with a seed"
+                + " through a detector's report and " + afterRun + " through a check after the run, neither with a round's seed"
                 + " printed. Of the " + (round + later + unclear + not) + " that printed one, " + round + " replay their failing"
                 + " round, " + later + " replay the catch in a later round, " + unclear + " cannot tell, since most other seeds"
                 + " catch it too, and " + not + " do not replay every time.";

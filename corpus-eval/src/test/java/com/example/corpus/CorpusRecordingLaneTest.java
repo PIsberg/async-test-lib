@@ -6615,6 +6615,26 @@ class CorpusRecordingLaneTest {
         oneThreadForOneTask(Thread.ofVirtual().unstarted(() -> { }));
     }
 
+    /** A thread-per-task executor whose every task costs an OS thread; its probe tells (#1182). */
+    @AsyncTest(threads = 2, invocations = 10, timeoutMs = 20_000, detectAll = true)
+    void recorded_platformThreadPerTask_executorWithAPlatformFactory() {
+        CorpusRecorder.countBodyExecution();
+        registerAThreadPerTaskExecutor(Executors.newThreadPerTaskExecutor(Thread.ofPlatform().factory()));
+    }
+
+    /** The same registration of a virtual executor, which is what the report asks for. */
+    @AsyncTest(threads = 2, invocations = 10, timeoutMs = 20_000, detectAll = true)
+    void recorded_platformThreadPerTask_executorOfVirtualThreads() {
+        CorpusRecorder.countBodyExecution();
+        registerAThreadPerTaskExecutor(Executors.newVirtualThreadPerTaskExecutor());
+    }
+
+    private static void registerAThreadPerTaskExecutor(ExecutorService executor) {
+        try (executor) {
+            AsyncTestContext.platformThreadPerTaskDetector().registerExecutor(executor, "per-task executor");
+        }
+    }
+
     private static void oneThreadForOneTask(Thread thread) throws InterruptedException {
         AsyncTestContext.platformThreadPerTaskDetector().recordThreadCreated(thread);
         thread.start();
