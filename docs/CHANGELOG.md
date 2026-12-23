@@ -10,6 +10,9 @@ Releases 1.13.2 and older are in [CHANGELOG-ARCHIVE.md](CHANGELOG-ARCHIVE.md).
 
 ### Added
 
+- **The corpus holds `PLATFORM_THREAD_PER_TASK`'s executor probe as well** (#1182): an executor with a
+  platform factory must be reported, a virtual one must not. Tests only.
+
 - **An entry that a `clear` may throw away unseen is reported** (#2013). A thread walks a map to close or
   flush what is in it, another thread puts a new entry in, and the first then clears the map: the late
   entry is gone and was never closed. Quarkus ArC loses a bean's `@PreDestroy` that way. With the agent

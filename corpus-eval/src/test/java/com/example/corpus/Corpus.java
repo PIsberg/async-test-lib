@@ -6069,9 +6069,9 @@ final class Corpus {
                     DetectorType.PLATFORM_THREAD_PER_TASK, Contract.THREAD_SAFE,
                     RecordingSubject.Expectation.MUST_FIRE,
                     "twenty one-task platform threads, all joined, so the churn count and the "
-                            + "terminated count are facts and no clock is read. The 200 ms probe "
-                            + "of a thread-per-task executor is the detector's other branch, which "
-                            + "only its unit test holds",
+                            + "terminated count are facts and no clock is read. The probe of a "
+                            + "thread-per-task executor is the detector's other branch, which "
+                            + "recorded_platformThreadPerTask_executorWithAPlatformFactory holds",
                     IssueSeverity.MEDIUM),
 
             new RecordingSubject("recorded_platformThreadPerTask_oneVirtualThreadPerTask", JDK,
@@ -6081,6 +6081,24 @@ final class Corpus {
                     "the same twenty one-task threads as virtual threads, what the report "
                             + "prescribes. The same call reaches the detector, and the pair separates "
                             + "on the kind of thread it was given"),
+
+            new RecordingSubject("recorded_platformThreadPerTask_executorWithAPlatformFactory", JDK,
+                    "java.util.concurrent.ThreadPerTaskExecutor",
+                    DetectorType.PLATFORM_THREAD_PER_TASK, Contract.THREAD_SAFE,
+                    RecordingSubject.Expectation.MUST_FIRE,
+                    "each body registers a thread-per-task executor of its own with a platform "
+                            + "factory. A probe has 200 ms to start, and one of twenty is enough, two "
+                            + "a round for ten rounds: only a machine that starts no thread within "
+                            + "200 ms ten times in a row misses it (#1182)",
+                    IssueSeverity.HIGH),
+
+            new RecordingSubject("recorded_platformThreadPerTask_executorOfVirtualThreads", JDK,
+                    "java.util.concurrent.ThreadPerTaskExecutor",
+                    DetectorType.PLATFORM_THREAD_PER_TASK, Contract.THREAD_SAFE,
+                    RecordingSubject.Expectation.MUST_STAY_SILENT,
+                    "the same registration of a virtual executor, what the report prescribes: the "
+                            + "same class and probe, so the pair separates on the thread the probe ran "
+                            + "on, and a probe that ran out of time reports nothing either"),
 
             new RecordingSubject("recorded_virtualThreadCpuBound_computedOnAVirtualThread", JDK,
                     "java.lang.VirtualThread",
