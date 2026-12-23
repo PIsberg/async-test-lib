@@ -5,6 +5,7 @@ import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 
 import java.lang.ref.WeakReference;
+import java.util.concurrent.CountDownLatch;
 
 import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -26,6 +27,11 @@ class SynchronizerLocksTest {
         return HeldLocks.lockFingerprint(true) != 0L;
     }
 
+    private static void release(Object synchronizer, boolean free) {
+        SynchronizerLocks.releasing(synchronizer);
+        SynchronizerLocks.released(synchronizer, free);
+    }
+
     private static void onAnotherThread(Runnable code) throws InterruptedException {
         Thread thread = new Thread(code);
         thread.start();
@@ -35,25 +41,25 @@ class SynchronizerLocksTest {
     @Test
     @DisplayName("it guards from the first acquire to the last release")
     void acquiredTwice() {
-        SynchronizerLocks.acquired(mutex, 1);
-        SynchronizerLocks.acquired(mutex, 1);
+        SynchronizerLocks.tried(mutex, true);
+        SynchronizerLocks.tried(mutex, true);
         assertTrue(guarded());
         assertFalse(HeldLocks.anyHeld(), "only the lockset counts it");
-        SynchronizerLocks.releasing(mutex, 1);
+        release(mutex, false);
         assertTrue(guarded(), "one acquire is left");
-        SynchronizerLocks.releasing(mutex, 1);
+        release(mutex, true);
         assertFalse(guarded());
     }
 
     @Test
     @DisplayName("each thread that has it holds the same lock")
     void oneAfterTheOther() throws InterruptedException {
-        SynchronizerLocks.acquired(mutex, 1);
+        SynchronizerLocks.tried(mutex, true);
         long mine = HeldLocks.lockFingerprint(true);
-        SynchronizerLocks.releasing(mutex, 1);
+        release(mutex, true);
         long[] theirs = new long[1];
         onAnotherThread(() -> {
-            SynchronizerLocks.acquired(mutex, 1);
+            SynchronizerLocks.tried(mutex, true);
             theirs[0] = HeldLocks.lockFingerprint(true);
         });
         assertEquals(mine, theirs[0]);
@@ -62,26 +68,26 @@ class SynchronizerLocksTest {
     @Test
     @DisplayName("two threads in it at once end that for good")
     void twoAtOnce() throws InterruptedException {
-        SynchronizerLocks.acquired(mutex, 1);
+        SynchronizerLocks.tried(mutex, true);
         boolean[] second = new boolean[1];
         onAnotherThread(() -> {
-            SynchronizerLocks.acquired(mutex, 1);
+            SynchronizerLocks.tried(mutex, true);
             second[0] = guarded();
-            SynchronizerLocks.releasing(mutex, 1);
+            release(mutex, true);
         });
         assertFalse(second[0], "the second");
         assertFalse(guarded(), "nor the first");
-        SynchronizerLocks.releasing(mutex, 1);
-        SynchronizerLocks.acquired(mutex, 1);
+        release(mutex, true);
+        SynchronizerLocks.tried(mutex, true);
         assertFalse(guarded(), "nor anyone after them");
     }
 
     @Test
     @DisplayName("its own monitor is another lock: the two keep nobody out of each other")
     void notItsMonitor() {
-        SynchronizerLocks.acquired(mutex, 1);
+        SynchronizerLocks.tried(mutex, true);
         long acquired = HeldLocks.lockFingerprint(true);
-        SynchronizerLocks.releasing(mutex, 1);
+        release(mutex, true);
         long monitor;
         try (HeldLocks.Guard held = HeldLocks.holding(mutex)) {
             monitor = HeldLocks.lockFingerprint(true);
@@ -95,36 +101,75 @@ class SynchronizerLocksTest {
     void equalOnes() {
         String one = new String("lock"); // NOPMD - two equal objects are the point
         String other = new String("lock"); // NOPMD
-        SynchronizerLocks.acquired(one, 1);
+        SynchronizerLocks.tried(one, true);
         long first = HeldLocks.lockFingerprint(true);
-        SynchronizerLocks.releasing(one, 1);
-        SynchronizerLocks.acquired(other, 1);
+        release(one, true);
+        SynchronizerLocks.tried(other, true);
         assertNotEquals(first, HeldLocks.lockFingerprint(true));
-        SynchronizerLocks.releasing(other, 1);
-        assertDoesNotThrow(() -> SynchronizerLocks.acquired(new Object() {
+        release(other, true);
+        assertDoesNotThrow(() -> SynchronizerLocks.tried(new Object() {
             @Override
             public int hashCode() {
                 throw new IllegalStateException("not to be asked");
             }
-        }, 1));
+        }, true));
     }
 
     @Test
-    @DisplayName("two acquires of one and a release of two end it")
-    void releasedInOne() throws InterruptedException {
-        SynchronizerLocks.acquired(mutex, 1);
-        SynchronizerLocks.acquired(mutex, 1);
-        SynchronizerLocks.releasing(mutex, 2);
-        assertFalse(guarded());
-        boolean[] next = new boolean[1];
-        onAnotherThread(() -> {
-            SynchronizerLocks.acquired(mutex, 0); // an argument the synchronizer ignores
-            next[0] = guarded();
-            SynchronizerLocks.releasing(mutex, 0);
-        });
-        assertTrue(next[0], "the next thread finds it free");
-        SynchronizerLocks.acquired(mutex, 1);
+    @DisplayName("a refusal changes nothing")
+    void refused() throws InterruptedException {
+        SynchronizerLocks.tried(mutex, true);
+        onAnotherThread(() -> SynchronizerLocks.tried(mutex, false));
         assertTrue(guarded());
+        release(mutex, true);
+        SynchronizerLocks.tried(mutex, false);
+        assertFalse(guarded());
+    }
+
+    @Test
+    @DisplayName("the next thread may be in before the release of the last one returns")
+    void handedOver() throws InterruptedException {
+        SynchronizerLocks.tried(mutex, true);
+        SynchronizerLocks.releasing(mutex);
+        CountDownLatch entered = new CountDownLatch(1);
+        CountDownLatch returned = new CountDownLatch(1);
+        boolean[] next = new boolean[2];
+        Thread thread = new Thread(() -> {
+            SynchronizerLocks.tried(mutex, true);
+            next[0] = guarded();
+            entered.countDown();
+            try {
+                returned.await();
+            } catch (InterruptedException e) {
+                return;
+            }
+            next[1] = guarded();
+            release(mutex, true);
+        });
+        thread.start();
+        entered.await();
+        assertFalse(guarded(), "the next has it");
+        SynchronizerLocks.released(mutex, true);
+        returned.countDown();
+        thread.join();
+        assertTrue(next[0], "before");
+        assertTrue(next[1], "after");
+        SynchronizerLocks.tried(mutex, true);
+        assertTrue(guarded());
+    }
+
+    @Test
+    @DisplayName("a release that leaves one hold lets nobody else in")
+    void keptByARelease() throws InterruptedException {
+        SynchronizerLocks.tried(mutex, true);
+        release(mutex, false);
+        onAnotherThread(() -> {
+            SynchronizerLocks.tried(mutex, true);
+            release(mutex, true);
+        });
+        assertFalse(guarded(), "two at once");
+        SynchronizerLocks.tried(mutex, true);
+        assertFalse(guarded(), "and so no lock");
     }
 
     @Test
@@ -132,7 +177,7 @@ class SynchronizerLocksTest {
     void neverReleased() throws InterruptedException {
         Object gate = new Object();
         WeakReference<Object> gone = new WeakReference<>(gate);
-        SynchronizerLocks.acquired(gate, 1);
+        SynchronizerLocks.tried(gate, true);
         assertTrue(guarded());
         gate = null;
         for (int i = 0; i < 100 && gone.get() != null; i++) {
@@ -142,20 +187,20 @@ class SynchronizerLocksTest {
         assertEquals(null, gone.get(), "collected");
         assertFalse(guarded());
 
-        SynchronizerLocks.acquired(mutex, 1);
+        SynchronizerLocks.tried(mutex, true);
         SynchronizerLocks.clear();
         assertFalse(guarded());
-        SynchronizerLocks.acquired(mutex, 1);
+        SynchronizerLocks.tried(mutex, true);
         assertTrue(guarded(), "the new run follows it anew");
     }
 
     @Test
     @DisplayName("a release by another thread ends it too, and one by nobody's holder changes nothing")
     void releasedByAnother() throws InterruptedException {
-        SynchronizerLocks.releasing(mutex, 1);
-        SynchronizerLocks.acquired(mutex, 1);
+        release(mutex, true);
+        SynchronizerLocks.tried(mutex, true);
         assertTrue(guarded());
-        onAnotherThread(() -> SynchronizerLocks.releasing(mutex, 1));
+        onAnotherThread(() -> release(mutex, true));
         assertFalse(guarded());
     }
 }

@@ -1094,8 +1094,8 @@ text { font-family: 'Outfit', 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe
 <text class="edge-label" data-source="SynchronizedCollectionIterationDetector" data-target="RoundScoped" data-type="IMPLEMENTS" x="5396.5" y="3933.7" text-anchor="middle" font-family="sans-serif" font-size="10" fill="#1d4ed8" font-style="italic">implements</text>
 <path class="edge-line" data-source="SynchronizedOnLiteralDetector" data-target="AbstractInstanceDetector" data-type="EXTENDS" d="M4772.0 10440.8 Q5419.6 7850.0 5992.0 5241.5" fill="none" stroke="#374151" stroke-width="1.6" marker-end="url(#marker-hollow-374151)"/>
 <text class="edge-label" data-source="SynchronizedOnLiteralDetector" data-target="AbstractInstanceDetector" data-type="EXTENDS" x="5400.8" y="7839.6" text-anchor="middle" font-family="sans-serif" font-size="10" fill="#374151" font-style="italic">extends</text>
-<path class="edge-line" data-source="SynchronizerLocks" data-target="WeakInstances" data-type="HAS" d="M10972.0 179.0 Q10977.2 195.9 10992.0 205.7" fill="none" stroke="#374151" stroke-width="1.6" marker-end="url(#marker-open-374151)"/>
-<text class="edge-label" data-source="SynchronizerLocks" data-target="WeakInstances" data-type="HAS" x="10979.6" y="188.1" text-anchor="middle" font-family="sans-serif" font-size="10" fill="#374151" font-style="italic">LOCKS</text>
+<path class="edge-line" data-source="SynchronizerLocks" data-target="WeakInstances" data-type="HAS" d="M10972.0 186.5 Q10978.6 199.7 10992.0 205.7" fill="none" stroke="#374151" stroke-width="1.6" marker-end="url(#marker-open-374151)"/>
+<text class="edge-label" data-source="SynchronizerLocks" data-target="WeakInstances" data-type="HAS" x="10980.3" y="191.9" text-anchor="middle" font-family="sans-serif" font-size="10" fill="#374151" font-style="italic">LOCKS</text>
 <path class="edge-line" data-source="SynchronizerMonitor" data-target="AbstractInstanceDetector" data-type="EXTENDS" d="M4772.0 7470.8 Q5414.4 6373.9 5992.0 5241.5" fill="none" stroke="#374151" stroke-width="1.6" marker-end="url(#marker-hollow-374151)"/>
 <text class="edge-label" data-source="SynchronizerMonitor" data-target="AbstractInstanceDetector" data-type="EXTENDS" x="5398.2" y="6359.0" text-anchor="middle" font-family="sans-serif" font-size="10" fill="#374151" font-style="italic">extends</text>
 <path class="edge-line" data-source="ThisEscapeDetector" data-target="AbstractInstanceDetector" data-type="EXTENDS" d="M4772.0 6930.8 Q5412.1 6107.9 5992.0 5241.5" fill="none" stroke="#374151" stroke-width="1.6" marker-end="url(#marker-hollow-374151)"/>
@@ -1405,7 +1405,7 @@ text { font-family: 'Outfit', 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe
   <text x="3976.0" y="273.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">writeLock(ReentrantReadWri…</text>
   <text x="3976.0" y="288.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">remember(Lock, Object, boo…</text>
   <text x="3976.0" y="303.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">viewOf(Lock): View</text>
-  <text x="3976.0" y="318.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">…(+60 more)</text>
+  <text x="3976.0" y="318.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">…(+52 more)</text>
 </g>
 <g id="AgentMonitorHooks">
   <title>AgentMonitorHooks [CLASS]</title>
@@ -5193,14 +5193,15 @@ text { font-family: 'Outfit', 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe
 </g>
 <g id="SynchronizerLocks">
   <title>SynchronizerLocks [CLASS]</title>
-  <rect class="node-rect" x="10792.0" y="114.0" width="180.0" height="130.0" rx="6.0" fill="url(#grad-CLASS)" stroke="#374151" stroke-width="1.8" filter="url(#nodeShadow)"/>
+  <rect class="node-rect" x="10792.0" y="114.0" width="180.0" height="145.0" rx="6.0" fill="url(#grad-CLASS)" stroke="#374151" stroke-width="1.8" filter="url(#nodeShadow)"/>
   <text class="node-label" x="10882.0" y="136.0" text-anchor="middle" dominant-baseline="central" font-family="sans-serif" font-size="13.0" font-weight="bold" fill="#1f2937">SynchronizerLocks</text>
   <line x1="10792.0" y1="158.0" x2="10972.0" y2="158.0" stroke="#374151" stroke-width="0.8" opacity="0.4"/>
   <text x="10800.0" y="171.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">LOCKS: WeakInstances&lt;Held&gt;</text>
   <line x1="10792.0" y1="185.0" x2="10972.0" y2="185.0" stroke="#374151" stroke-width="0.8" opacity="0.4"/>
-  <text x="10800.0" y="198.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">acquired(Object, long): vo…</text>
-  <text x="10800.0" y="213.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">releasing(Object, long): v…</text>
-  <text x="10800.0" y="228.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">clear(): void</text>
+  <text x="10800.0" y="198.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">tried(Object, boolean): vo…</text>
+  <text x="10800.0" y="213.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">releasing(Object): void</text>
+  <text x="10800.0" y="228.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">released(Object, boolean):…</text>
+  <text x="10800.0" y="243.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">clear(): void</text>
 </g>
 <g id="ThreadDumpSweep">
   <title>ThreadDumpSweep [CLASS]</title>
@@ -6065,7 +6066,7 @@ text { font-family: 'Outfit', 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe
   <text x="1304.0" y="603.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">recordAccess(int, long, St…</text>
   <text x="1304.0" y="618.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">recordAccess(int, long, St…</text>
   <text x="1304.0" y="633.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">recordAccess(Object, Objec…</text>
-  <text x="1304.0" y="648.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">…(+475 more)</text>
+  <text x="1304.0" y="648.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">…(+478 more)</text>
 </g>
 <g id="WrappedStreams">
   <title>WrappedStreams [CLASS]</title>

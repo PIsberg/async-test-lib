@@ -513,15 +513,16 @@ final class FieldAccessWeaver {
                                  MethodList<?> methods,
                                  int writerFlags,
                                  int readerFlags) {
-            // Only a synchronized instance method, and a stream's (#1982), loads local 0, so only a
-            // class with one needs reading for a store there before it is woven (#1416).
+            // Only a synchronized instance method, a stream's (#1982) and a synchronizer's (#2271) load
+            // local 0, so only a class with one needs reading for a store there before it is woven (#1416).
             boolean stream = WrappedStreamBracket.isStream(instrumentedType);
-            boolean scanLocalZero = stream || methods.stream()
+            boolean synchronizer = SynchronizerBracket.isSynchronizer(instrumentedType);
+            boolean scanLocalZero = stream || synchronizer || methods.stream()
                     .anyMatch(method -> method.isSynchronized() && !method.isStatic());
             boolean scanCaches = weaveFieldInstructions && fields.stream().anyMatch(field ->
                     SingleCheckCacheAnalysis.canBeCache(field.getModifiers(), field.getDescriptor()));
             if (!analyseStores && !scanLocalZero && !weaveFieldInstructions) {
-                return weaving(instrumentedType, classVisitor, typePool, false, Map.of(), Set.of(), Map.of(),
+                return weaving(instrumentedType, classVisitor, typePool, false, false, Map.of(), Set.of(), Map.of(),
                         Map.of());
             }
             // Buffer the class as handed to us, analyse exactly those bytes, then replay them into
@@ -534,7 +535,7 @@ final class FieldAccessWeaver {
                     super.visitEnd();
                     byte[] bytes = buffer.toByteArray();
                     new ClassReader(bytes).accept(
-                            weaving(instrumentedType, classVisitor, typePool, stream,
+                            weaving(instrumentedType, classVisitor, typePool, stream, synchronizer,
                                     analyseStores ? storeVerdicts(bytes) : Map.of(),
                                     scanLocalZero ? methodsOverwritingThis(bytes) : Set.of(),
                                     scanCaches ? singleCheckCaches(bytes) : Map.of(),
@@ -612,7 +613,7 @@ final class FieldAccessWeaver {
         }
 
         private ClassVisitor weaving(TypeDescription instrumentedType, ClassVisitor classVisitor,
-                                     TypePool typePool, boolean stream,
+                                     TypePool typePool, boolean stream, boolean synchronizer,
                                      Map<String, List<Boolean>> storeVerdicts,
                                      Set<String> overwriteThis, Map<String, Set<String>> caches,
                                      Map<String, FlagTakeAnalysis.Takes> flagTakes) {
@@ -659,6 +660,9 @@ final class FieldAccessWeaver {
                     delegate = PoolHandOffWeaver.borrowStarts(delegate, access); // (#2209 review)
                     if (stream && !overwriteThis.contains(name + descriptor)) {
                         delegate = WrappedStreamBracket.around(delegate, access, name);
+                    }
+                    if (synchronizer && !overwriteThis.contains(name + descriptor)) {
+                        delegate = SynchronizerBracket.around(delegate, access, name, descriptor);
                     }
                     return new FieldAccessMethodVisitor(delegate,
                             weaveFieldInstructions && !typeInitializer, typePool,

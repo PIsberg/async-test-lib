@@ -400,11 +400,12 @@ public final class HeldLocks {
      * Ends {@link #mayHoldUnseen} for {@code lock}; one never declared is ignored.
      *
      * @param lock what {@link #mayHoldUnseen} was given, compared by reference
+     * @return whether the calling thread had declared it
      * @since 1.17.0
      */
     @API(status = Status.INTERNAL)
-    public static void unseenReleased(UnseenLock lock) {
-        FRAMES.get().removeUnseen(lock);
+    public static boolean unseenReleased(UnseenLock lock) {
+        return FRAMES.get().removeUnseen(lock);
     }
 
     /**
@@ -999,13 +1000,14 @@ public final class HeldLocks {
         }
 
         @SuppressWarnings({"ReferenceEquality", "PMD.CompareObjectsWithEquals"}) // identity, as for locks
-        void removeUnseen(UnseenLock lock) {
+        boolean removeUnseen(UnseenLock lock) {
             for (int i = 0; i < unseenCount; i++) {
                 if (unseen[i] == lock) {
                     removeUnseenAt(i);
-                    return;
+                    return true;
                 }
             }
+            return false;
         }
 
         private void removeUnseenAt(int at) {

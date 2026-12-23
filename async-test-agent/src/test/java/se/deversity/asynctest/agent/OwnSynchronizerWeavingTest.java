@@ -8,6 +8,8 @@ import org.junit.jupiter.api.Tag;
 import se.deversity.asynctest.AsyncFindings;
 import se.deversity.asynctest.AsyncTest;
 
+import java.util.concurrent.atomic.AtomicInteger;
+
 import static org.junit.jupiter.api.Assertions.assertAll;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -22,6 +24,7 @@ class OwnSynchronizerWeavingTest {
 
     private static AsyncFindings findings;
     private static final OwnSynchronizers CODE = new OwnSynchronizers();
+    private static final AtomicInteger CALLS = new AtomicInteger();
 
     @BeforeAll
     static void attach() {
@@ -50,6 +53,21 @@ class OwnSynchronizerWeavingTest {
     }
 
     @AsyncTest(threads = 4, invocations = 40, detectAll = true, useVirtualThreads = false)
+    void aTryLock() {
+        CODE.underATryLock();
+    }
+
+    @AsyncTest(threads = 4, invocations = 40, detectAll = true, useVirtualThreads = false)
+    void takenTwice() {
+        CODE.takenTwice();
+    }
+
+    @AsyncTest(threads = 2, invocations = 40, detectAll = true, useVirtualThreads = false)
+    void waitingInIt() throws InterruptedException {
+        CODE.waitingInIt(CALLS.getAndIncrement() % 2 == 0);
+    }
+
+    @AsyncTest(threads = 4, invocations = 40, detectAll = true, useVirtualThreads = false)
     void twoAtATime() {
         CODE.twoAtATime();
     }
@@ -61,7 +79,10 @@ class OwnSynchronizerWeavingTest {
             assertAll(
                     () -> assertTrue(found.contains(".pairCount"), "two threads are in at once: " + found),
                     () -> assertFalse(found.contains(".mutexCount"), "one at a time: " + found),
-                    () -> assertFalse(found.contains(".longMutexCount"), "one at a time: " + found));
+                    () -> assertFalse(found.contains(".longMutexCount"), "one at a time: " + found),
+                    () -> assertFalse(found.contains(".triedCount"), "tryLock takes it too: " + found),
+                    () -> assertFalse(found.contains(".againCount"), "held until the last release: " + found),
+                    () -> assertFalse(found.contains(".waitedCount"), "a wait gives it up and takes it: " + found));
         } finally {
             findings.close();
         }

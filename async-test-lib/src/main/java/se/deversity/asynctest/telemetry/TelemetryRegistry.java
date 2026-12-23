@@ -1004,6 +1004,39 @@ public final class TelemetryRegistry {
     }
 
     /**
+     * Records what {@code tryAcquire} of a synchronizer of the woven code's own is about to return (#2271).
+     *
+     * @param acquired     whether the calling thread has it now
+     * @param synchronizer an {@code AbstractQueuedSynchronizer} or its {@code long} twin
+     * @since 1.17.0
+     */
+    public static void synchronizerTried(boolean acquired, Object synchronizer) {
+        SynchronizerLocks.tried(synchronizer, acquired);
+    }
+
+    /**
+     * Records that the calling thread is at the start of {@code tryRelease}: another may have the synchronizer
+     * before that method returns.
+     *
+     * @param synchronizer an {@code AbstractQueuedSynchronizer} or its {@code long} twin
+     * @since 1.17.0
+     */
+    public static void synchronizerReleasing(Object synchronizer) {
+        SynchronizerLocks.releasing(synchronizer);
+    }
+
+    /**
+     * Records what {@code tryRelease} is about to return.
+     *
+     * @param free         whether nobody has the synchronizer now, rather than the calling thread still
+     * @param synchronizer an {@code AbstractQueuedSynchronizer} or its {@code long} twin
+     * @since 1.17.0
+     */
+    public static void synchronizerReleased(boolean free, Object synchronizer) {
+        SynchronizerLocks.released(synchronizer, free);
+    }
+
+    /**
      * Records that {@code handle} is a {@code VarHandle} on {@code qualifiedName}.
      *
      * <p>Emitted by the weaver right after a {@code findVarHandle} call in a type initializer,
