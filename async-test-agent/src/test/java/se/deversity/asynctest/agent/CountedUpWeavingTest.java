@@ -59,6 +59,16 @@ class CountedUpWeavingTest {
                 Named.of("done.addAndGet(1) == max(n, 1)", CountedUp::added),
                 Named.of("updater.incrementAndGet(this) == n", CountedUp::throughAnUpdater),
                 Named.of("done.incrementAndGet() == numbers[0]", CountedUp::amongTheParties),
+                Named.of("bytes.incrementAndGet() == n", CountedUp::longEqualToTheNumber),
+                Named.of("n == bytes.addAndGet(1)", CountedUp::theLongNumberFirst),
+                Named.of("bytes.incrementAndGet() != n()", CountedUp::longNotYet),
+                Named.of("bytes.incrementAndGet() >= n", CountedUp::longAtLeast),
+                Named.of("n <= bytes.incrementAndGet()", CountedUp::longAtMostFirst),
+                Named.of("count = bytes.incrementAndGet(); count == n", CountedUp::longKeptInALocal),
+                Named.of("(count = bytes.incrementAndGet()) == n", CountedUp::longAssignedInTheTest),
+                Named.of("bytes.getAndIncrement() == n - 1", CountedUp::theLongBefore),
+                Named.of("longUpdater.incrementAndGet(this) == n", CountedUp::throughALongUpdater),
+                Named.of("done.incrementAndGet() == (long) n", CountedUp::anIntAgainstALong),
                 Named.of("count = done.incrementAndGet(); call(); count == n", CountedUp::afterACallOfItsOwn),
                 Named.of("count = done.incrementAndGet(); if (failed) ...; count == n",
                         CountedUp::unlessItFailed));
@@ -87,6 +97,9 @@ class CountedUpWeavingTest {
                 Named.of("done.incrementAndGet() > n", CountedUp::overTheLimit),
                 Named.of("n < done.incrementAndGet()", CountedUp::theLimitUnder),
                 Named.of("done.getAndIncrement() >= n", CountedUp::noSlotLeft),
+                Named.of("bytes.incrementAndGet() > n", CountedUp::longOverTheLimit),
+                Named.of("n < bytes.incrementAndGet()", CountedUp::theLongLimitUnder),
+                Named.of("bytes.getAndIncrement() >= n", CountedUp::noLongSlotLeft),
                 Named.of("(slot = done.getAndIncrement()) < n", CountedUp::slotTaken)), enter -> {
             CountedUp counter = new CountedUp(2);
             Party first = after(enter, counter);
@@ -114,6 +127,25 @@ class CountedUpWeavingTest {
 
         assertTrue(last.said(), "three are in");
         assertFalse(knows(last, first), "but the first may have come later");
+    }
+
+    @Test
+    @DisplayName("a long gauge orders nobody, nor does one beside a long counter that only goes up")
+    void aLongGaugeOrdersNobody() throws InterruptedException {
+        for (Predicate<CountedUp> enter : List.<Predicate<CountedUp>>of(
+                CountedUp::longEqualToTheNumber, CountedUp::whileAnotherLongGoesUp)) {
+            CountedUp counter = new CountedUp(2);
+            after(c -> {
+                c.longEqualToTheNumber();
+                c.longLeave();
+                return false;
+            }, counter);
+            Party first = after(enter, counter);
+            Party last = after(enter, counter);
+
+            assertTrue(last.said(), "two are in");
+            assertFalse(knows(last, first), "but the first may have come later");
+        }
     }
 
     @TestFactory
@@ -181,6 +213,15 @@ class CountedUpWeavingTest {
             assertTrue(last.said(), "the other number is N");
             assertFalse(knows(last, first), "the count itself was never looked at");
         }
+    }
+
+    @Test
+    @DisplayName("a long count compared twice answers as the code would without the agent")
+    void aLongComparisonKeepsItsAnswer() {
+        CountedUp counter = new CountedUp(2);
+
+        assertEquals(List.of(-1, 0, 1), List.of(counter.comparedBothWays(), counter.comparedBothWays(),
+                counter.comparedBothWays()));
     }
 
     @Test

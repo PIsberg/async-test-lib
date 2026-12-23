@@ -73,12 +73,16 @@ abstract class CounterKind {
         /** What the step returned. */
         private long returned;
 
+        /** Whether the step's value met the number it was compared with, and no jump has asked yet. */
+        private boolean met;
+
         void moving(CounterKind moved, HappensBefore.@Nullable Stamp release, long seen, long next) {
             counter = next > seen ? moved : null;
             released = next > seen ? release : null;
             from = seen;
             to = next;
             site = 0;
+            met = false;
         }
 
         /** The thread's last step was none that counts anything up. */
@@ -86,12 +90,27 @@ abstract class CounterKind {
             counter = null;
             released = null;
             site = 0;
+            met = false;
         }
 
         /** The step just made is {@code madeAt}, and returned what the counter held before or after it. */
         void made(int madeAt, boolean before) {
             site = madeAt;
             returned = before ? from : to;
+        }
+
+        /** The value of the step {@code comparedAt} was compared with a number equal to it. */
+        void met(long value, int comparedAt) {
+            met = site == comparedAt && value == returned;
+        }
+
+        /** {@return {@link #completed} for the comparison {@link #met} was told of, {@code null} for any other} */
+        HappensBefore.@Nullable Stamp found(int comparedAt) {
+            if (!met) {
+                return null;
+            }
+            met = false;
+            return completed(returned, comparedAt);
         }
 
         /**

@@ -3341,6 +3341,36 @@ public final class TelemetryRegistry {
     }
 
     /**
+     * Weaves the {@code LCMP} of a comparison one side of which is the value an increment returned, a count in
+     * an {@code AtomicLong} or one compared with a {@code long} (#2266). Whether an equal answer completes the
+     * count depends on the jump that follows, which {@link #countFound} stands before.
+     *
+     * @param one one side of the comparison
+     * @param other the other side
+     * @param site the number of the increment, as {@link #countMade} was given it
+     * @return what {@code LCMP} leaves: -1, 0 or 1
+     * @since 1.17.0
+     */
+    public static int compareCount(long one, long other, int site) {
+        if (one == other) {
+            HappensBefore.countMet(one, site);
+            return 0;
+        }
+        return one < other ? -1 : 1;
+    }
+
+    /**
+     * Weaves the jump after {@link #compareCount}, in the forms whoever completes a count writes (#2266):
+     * see {@link HappensBefore#countFound}.
+     *
+     * @param site the number of the increment, as {@link #countMade} was given it
+     * @since 1.17.0
+     */
+    public static void countFound(int site) {
+        HappensBefore.countFound(site);
+    }
+
+    /**
      * Weaves what follows an {@code AtomicInteger} increment whose value the method may compare
      * (#2266): see {@link HappensBefore#countMade}.
      *

@@ -23,7 +23,13 @@ import org.jspecify.annotations.Nullable;
  * {@code getAndIncrement() >= n} is that limit once more, so what a counter held before is followed into
  * {@code ==} and {@code !=} only.
  *
- * <p>Insert-only and branch-free: {@code DUP2}, a constant and a {@code void} call, so the frames stay
+ * <p>A count in an {@code AtomicLong}, or one compared with a {@code long}, is compared by {@code LCMP} and a
+ * jump on what that leaves. The {@code LCMP} is replaced by {@code compareCount}, which answers the same and
+ * remembers whether the count was met, and {@code countFound} is put before the jump, where the form of the
+ * comparison is known.
+ *
+ * <p>Insert-only and branch-free: {@code DUP2}, a constant and a {@code void} call, or a call in the place of
+ * {@code LCMP} that takes and leaves what it does, so the frames stay
  * valid and only {@code maxStack} grows. Where the count is on the stack is followed through one straight
  * run of instructions, and through the one local it was last stored in. What the walk cannot follow is
  * forgotten, which leaves the comparison unmarked.
@@ -43,6 +49,9 @@ final class CountedUpWeaver extends MethodVisitor {
 
     private static final String UPDATER = "java/util/concurrent/atomic/AtomicIntegerFieldUpdater";
 
+    private static final Set<String> OWNERS = Set.of(ATOMIC, UPDATER,
+            "java/util/concurrent/atomic/AtomicLong", "java/util/concurrent/atomic/AtomicLongFieldUpdater");
+
     private static final Set<String> COUNTS =
             Set.of("incrementAndGet", "getAndIncrement", "addAndGet", "getAndAdd");
 
@@ -55,7 +64,19 @@ final class CountedUpWeaver extends MethodVisitor {
     /** The local the count was last stored in, or {@link #NOWHERE}. */
     private int local = NOWHERE;
 
-    /** Whether the slot just above the count is a copy of it, as in {@code (n = count()) == all}. */
+    /** Whether the count on the stack is a {@code long}, two slots of its own. */
+    private boolean wide;
+
+    /** Whether the count in the local is one. */
+    private boolean localWide;
+
+    /**
+     * How many slots lay above the count when the instruction just written compared two longs, one of them
+     * the count, or {@link #NOWHERE}: the jump that follows says which comparison it was.
+     */
+    private int comparedUnder = NOWHERE;
+
+    /** Whether the slots just above the count are a copy of it, as in {@code (n = count()) == all}. */
     private boolean copied;
 
     /** Whether the count on the stack came out of the local, which may be older than the count's last run. */
@@ -75,11 +96,13 @@ final class CountedUpWeaver extends MethodVisitor {
     private void moved(int taken, int left) {
         above = above >= taken ? above - taken + left : NOWHERE;
         copied = false;
+        comparedUnder = NOWHERE;
     }
 
     private void lost() {
         above = NOWHERE;
         copied = false;
+        comparedUnder = NOWHERE;
     }
 
     @Override
@@ -87,9 +110,9 @@ final class CountedUpWeaver extends MethodVisitor {
         super.visitMethodInsn(opcode, owner, name, descriptor, isInterface);
         int sizes = Type.getArgumentsAndReturnSizes(descriptor);
         moved((sizes >> 2) - (opcode == Opcodes.INVOKESTATIC ? 1 : 0), sizes & 3);
-        if (opcode == Opcodes.INVOKEVIRTUAL && (ATOMIC.equals(owner) || UPDATER.equals(owner))
-                && COUNTS.contains(name)) {
+        if (opcode == Opcodes.INVOKEVIRTUAL && OWNERS.contains(owner) && COUNTS.contains(name)) {
             above = 0;
+            wide = (sizes & 3) == 2;
             reloaded = false;
             local = NOWHERE; // one count is followed at a time
             before = name.startsWith("getAnd");
@@ -113,14 +136,56 @@ final class CountedUpWeaver extends MethodVisitor {
             super.visitLdcInsn(site);
             super.visitMethodInsn(Opcodes.INVOKESTATIC, REGISTRY, "countCompared", "(III)V", false);
         }
+        boolean met = switch (opcode) { // the forms of above, on what comparing two longs left
+            case Opcodes.IFEQ, Opcodes.IFNE -> comparedUnder != NOWHERE;
+            case Opcodes.IFLT, Opcodes.IFGE -> comparedUnder == 2 && !before;
+            case Opcodes.IFGT, Opcodes.IFLE -> comparedUnder == 0 && !before;
+            default -> false;
+        };
+        if (met) {
+            super.visitLdcInsn(site);
+            super.visitMethodInsn(Opcodes.INVOKESTATIC, REGISTRY, "countFound", "(I)V", false);
+        }
         lost();
         super.visitJumpInsn(opcode, label);
     }
 
+    /** Another branch may arrive here with a comparison of its own on the stack. */
+    @Override
+    public void visitLabel(Label label) {
+        comparedUnder = NOWHERE;
+        super.visitLabel(label);
+    }
+
     @Override
     public void visitInsn(int opcode) {
+        if (opcode == Opcodes.LCMP && wide && (above == 0 || above == 2)) {
+            int under = above;
+            super.visitLdcInsn(site);
+            super.visitMethodInsn(Opcodes.INVOKESTATIC, REGISTRY, "compareCount", "(JJI)I", false);
+            lost();
+            comparedUnder = under;
+            return;
+        }
         if (opcode >= Opcodes.ICONST_M1 && opcode <= Opcodes.ICONST_5) {
             moved(0, 1);
+        } else if (opcode == Opcodes.LCONST_0 || opcode == Opcodes.LCONST_1) {
+            moved(0, 2);
+        } else if (opcode == Opcodes.I2L) {
+            if (above == 0) {
+                wide = true; // the count itself, about to meet a long
+                copied = false;
+            } else {
+                moved(1, 2);
+            }
+        } else if (opcode == Opcodes.LADD || opcode == Opcodes.LSUB || opcode == Opcodes.LMUL
+                || opcode == Opcodes.LDIV) {
+            moved(4, 2);
+        } else if (opcode == Opcodes.LALOAD) {
+            moved(2, 2);
+        } else if (opcode == Opcodes.DUP2 && above == 0 && wide) {
+            above = 2;
+            copied = true;
         } else if (opcode == Opcodes.DUP && above == 0) {
             above = 1;
             copied = true;
@@ -138,31 +203,37 @@ final class CountedUpWeaver extends MethodVisitor {
     @Override
     public void visitVarInsn(int opcode, int varIndex) {
         switch (opcode) {
-            case Opcodes.ILOAD -> {
+            case Opcodes.ILOAD, Opcodes.LLOAD -> {
+                moved(0, opcode == Opcodes.LLOAD ? 2 : 1);
                 if (varIndex == local) {
                     above = 0;
-                    copied = false;
+                    wide = localWide;
                     reloaded = true;
-                } else {
-                    moved(0, 1);
                 }
             }
             case Opcodes.ALOAD -> moved(0, 1);
             case Opcodes.ISTORE -> {
                 if ((above == 0 || copied) && !reloaded) {
-                    local = varIndex;
-                    above = copied ? 0 : NOWHERE;
-                    copied = false;
+                    keptIn(varIndex, false);
                 } else {
                     overwritten(varIndex);
                     moved(1, 0);
+                }
+            }
+            case Opcodes.LSTORE -> {
+                if ((above == 0 || copied) && !reloaded) {
+                    keptIn(varIndex, true);
+                } else {
+                    overwritten(varIndex);
+                    overwritten(varIndex + 1);
+                    moved(2, 0);
                 }
             }
             case Opcodes.ASTORE -> {
                 overwritten(varIndex);
                 moved(1, 0);
             }
-            case Opcodes.LSTORE, Opcodes.DSTORE -> {
+            case Opcodes.DSTORE -> {
                 overwritten(varIndex);
                 overwritten(varIndex + 1);
                 lost();
@@ -176,8 +247,17 @@ final class CountedUpWeaver extends MethodVisitor {
         super.visitVarInsn(opcode, varIndex);
     }
 
+    /** The count, or the copy of it above it, goes into a local. */
+    private void keptIn(int varIndex, boolean asLong) {
+        local = varIndex;
+        localWide = asLong;
+        above = copied ? 0 : NOWHERE;
+        copied = false;
+        comparedUnder = NOWHERE;
+    }
+
     private void overwritten(int varIndex) {
-        if (varIndex == local) {
+        if (varIndex == local || (localWide && varIndex == local + 1)) {
             local = NOWHERE;
         }
     }

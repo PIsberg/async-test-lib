@@ -672,6 +672,32 @@ public final class HappensBefore {
     }
 
     /**
+     * The first half of {@link #countReached} where the comparison and the jump on it are two instructions
+     * (#2266): {@code value} met the number it was compared with.
+     *
+     * @param value the count
+     * @param site  the raise the count came from
+     * @since 1.17.0
+     */
+    @API(status = Status.INTERNAL)
+    public static void countMet(long value, int site) {
+        CLOCKS.get().lastCount.met(value, site);
+    }
+
+    /**
+     * The other half: the code jumps on that comparison as whoever completes a count does. Does what
+     * {@link #countReached} does when the comparison just made was {@link #countMet}, and nothing otherwise.
+     *
+     * @param site the raise the count came from
+     * @since 1.17.0
+     */
+    @API(status = Status.INTERNAL)
+    public static void countFound(int site) {
+        ThreadClock me = CLOCKS.get();
+        acquireStamp(me, me.lastCount.found(site));
+    }
+
+    /**
      * This thread's last raise of a counter was the one the woven code calls {@code site}, so a later
      * {@link #countReached} can say which count it compared (#2266). Another counter that the thread
      * raises in between, in a callback or further down in a loop, takes that name away, unless the same

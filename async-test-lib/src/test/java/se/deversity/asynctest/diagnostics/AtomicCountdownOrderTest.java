@@ -239,6 +239,39 @@ class AtomicCountdownOrderTest {
     }
 
     @Test
+    @DisplayName("a long count orders its finder once the jump after the comparison says it is one (#2266)")
+    void aCompleteLongCountOrdersItsFinder() throws InterruptedException {
+        AtomicLong done = new AtomicLong();
+        Party first = after(() -> TelemetryRegistry.incrementAndGetAtomicLong(done));
+        Party asked = after(() -> TelemetryRegistry.compareCount(longCounted(done), 2L, 7)); // a limit's jump
+        Party unequal = after(() -> {
+            assertEquals(-1, TelemetryRegistry.compareCount(longCounted(done), 9L, 7));
+            TelemetryRegistry.countFound(7);
+        });
+        Party late = after(() -> {
+            assertEquals(0, TelemetryRegistry.compareCount(longCounted(done), 4L, 7));
+            TelemetryRegistry.incrementAndGetAtomicLong(new AtomicLong());
+            TelemetryRegistry.countFound(7);
+        });
+        Party last = after(() -> {
+            assertEquals(0, TelemetryRegistry.compareCount(5L, longCounted(done), 7));
+            TelemetryRegistry.countFound(7);
+        });
+
+        assertFalse(knows(asked, first), "the number was met, but no jump of a finder followed");
+        assertFalse(knows(unequal, first), "nothing was complete");
+        assertFalse(knows(late, first), "another counter was the last thing counted");
+        assertTrue(knows(last, first), "all five had arrived");
+        assertEquals(1, TelemetryRegistry.compareCount(3L, 2L, 7), "what LCMP answers");
+    }
+
+    private static long longCounted(AtomicLong count) {
+        long value = TelemetryRegistry.incrementAndGetAtomicLong(count);
+        TelemetryRegistry.countMade(7, false);
+        return value;
+    }
+
+    @Test
     @DisplayName("a count that is found complete orders its finder, once and only for that count (#2266)")
     void aCompleteCountOrdersItsFinder() throws InterruptedException {
         AtomicInteger done = new AtomicInteger();
