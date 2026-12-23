@@ -17,7 +17,8 @@ import java.util.concurrent.TimeUnit;
  * woven {@code execute} makes (#1173): each element is the task the caller gave, a task is found
  * and removed by that task, and one taken out of the queue is told to the schedule as never going
  * to run, as {@code shutdownNow} and {@code remove} already do. What is added goes in unchanged, so
- * it runs unwrapped, as it would without the agent.
+ * it runs unwrapped, as it would without the agent, except the task a pool's own {@code execute} was
+ * given and puts here itself, which goes in wrapped (#2229).
  *
  * <p>Every operation is the pool queue's own, so its thread safety is the queue's.
  */
@@ -27,6 +28,11 @@ final class UnwrappingTaskQueue extends AbstractQueue<Runnable> implements Block
 
     UnwrappingTaskQueue(BlockingQueue<Runnable> queue) {
         this.queue = queue;
+    }
+
+    /** {@return the pool's own queue} */
+    BlockingQueue<Runnable> queue() {
+        return queue;
     }
 
     /** {@return the task the caller gave, for an element of the pool's queue} */
@@ -102,17 +108,54 @@ final class UnwrappingTaskQueue extends AbstractQueue<Runnable> implements Block
 
     @Override
     public boolean offer(Runnable task) {
-        return queue.offer(task);
+        HandedTask again = AgentConcurrencyUtilHooks.requeued(queue, task);
+        if (again == null) {
+            return queue.offer(task);
+        }
+        boolean added = false;
+        try {
+            added = queue.offer(again);
+        } finally {
+            abandonUnless(added, again);
+        }
+        return added;
     }
 
     @Override
     public boolean offer(Runnable task, long timeout, TimeUnit unit) throws InterruptedException {
-        return queue.offer(task, timeout, unit);
+        HandedTask again = AgentConcurrencyUtilHooks.requeued(queue, task);
+        if (again == null) {
+            return queue.offer(task, timeout, unit);
+        }
+        boolean added = false;
+        try {
+            added = queue.offer(again, timeout, unit);
+        } finally {
+            abandonUnless(added, again);
+        }
+        return added;
     }
 
     @Override
     public void put(Runnable task) throws InterruptedException {
-        queue.put(task);
+        HandedTask again = AgentConcurrencyUtilHooks.requeued(queue, task);
+        if (again == null) {
+            queue.put(task);
+            return;
+        }
+        boolean added = false;
+        try {
+            queue.put(again);
+            added = true;
+        } finally {
+            abandonUnless(added, again);
+        }
+    }
+
+    private static void abandonUnless(boolean added, HandedTask again) {
+        if (!added) {
+            again.abandoned();
+        }
     }
 
     @Override

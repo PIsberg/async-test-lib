@@ -26,6 +26,9 @@ import net.bytebuddy.pool.TypePool;
  * {@code lockOwnerClosing(Object)}. That leaves the operand stack as it found it and adds no
  * branch, so frames stay valid and only {@code maxStack} grows. A JDK type's own {@code close()}
  * releases no lock a user took, and {@code ExecutorService.close()} is substituted elsewhere.
+ *
+ * <p>The same hook records the close of a JDK file, zip, deflater or inflater for the close-race
+ * feed, since a call typed {@code Closeable} matches no row of that table (#2206).
  */
 final class LockOwnerCloseWeaver implements AsmVisitorWrapper {
 

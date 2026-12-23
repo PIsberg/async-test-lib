@@ -96,6 +96,55 @@ class ReferenceSlotPublicationWeavingTest {
                 "no acquiring read orders this update after the writer's. Findings were: " + findings);
     }
 
+    @Test
+    @DisplayName("a release swap publishes what it stored to the read that returns it (#1336)")
+    void aReleaseSwapIsARelease() throws InterruptedException {
+        ReferenceSlotPublicationBean reference = new ReferenceSlotPublicationBean();
+        assertOrdered(reference, reference::publishThroughReleaseSwap, reference::bumpAfterReference,
+                "AtomicReference's weakCompareAndSetRelease");
+        ReferenceSlotPublicationBean array = new ReferenceSlotPublicationBean();
+        assertOrdered(array, array::publishThroughArrayReleaseExchange, array::bumpAfterArray,
+                "AtomicReferenceArray's compareAndExchangeRelease");
+        ReferenceSlotPublicationBean handle = new ReferenceSlotPublicationBean();
+        assertOrdered(handle, handle::publishThroughHandleReleaseExchange, handle::bumpAfterHandle,
+                "VarHandle's compareAndExchangeRelease");
+    }
+
+    @Test
+    @DisplayName("an acquire swap acquires what it read, won or lost (#1336)")
+    void anAcquireSwapIsAnAcquire() throws InterruptedException {
+        ReferenceSlotPublicationBean won = new ReferenceSlotPublicationBean();
+        assertOrdered(won, won::publishThroughArray, won::bumpAfterWonAcquireExchange,
+                "array, taken with a won compareAndExchangeAcquire");
+        ReferenceSlotPublicationBean lost = new ReferenceSlotPublicationBean();
+        assertOrdered(lost, lost::publishThroughArray, lost::bumpAfterLostAcquireExchange,
+                "array, read by a lost compareAndExchangeAcquire");
+    }
+
+    @Test
+    @DisplayName("the side a one-sided swap does not name keeps its finding (#1336)")
+    void theOtherSideOfAOneSidedSwapOrdersNothing() throws InterruptedException {
+        ReferenceSlotPublicationBean stored = new ReferenceSlotPublicationBean();
+        assertRaces(stored::publishThroughArrayAcquireExchange, stored::bumpAfterArray,
+                "an acquire swap publishes nothing it stores");
+        ReferenceSlotPublicationBean taken = new ReferenceSlotPublicationBean();
+        assertRaces(taken::publishThroughArray, taken::bumpAfterReleaseExchange,
+                "a won release swap acquires nothing");
+        ReferenceSlotPublicationBean lost = new ReferenceSlotPublicationBean();
+        assertRaces(lost::publishThroughArray, lost::bumpAfterLostReleaseExchange,
+                "and neither does the witness of a lost one");
+    }
+
+    private static void assertRaces(Runnable writer, IntSupplier reader, String why)
+            throws InterruptedException {
+        int[] result = new int[1];
+        List<String> findings = findings(writer, () -> result[0] = reader.getAsInt());
+
+        assertEquals(2, result[0], "the reader saw the token and updated the data, or nothing was measured");
+        assertTrue(findings.stream().anyMatch(f -> f.contains(".data")),
+                why + ", so nothing orders the two updates of data. Findings were: " + findings);
+    }
+
     private static void assertOrdered(ReferenceSlotPublicationBean bean, Runnable writer,
                                       IntSupplier reader, String through) throws InterruptedException {
         int[] result = new int[1];

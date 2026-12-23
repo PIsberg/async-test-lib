@@ -1,6 +1,7 @@
 package se.deversity.asynctest.agent;
 
 import com.example.agentfixture.ArrayCounterBean;
+import com.example.agentfixture.PooledChunkBean;
 import net.bytebuddy.agent.ByteBuddyAgent;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeAll;
@@ -23,6 +24,7 @@ import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.IntConsumer;
 
@@ -140,6 +142,39 @@ class ArrayElementWeavingTest {
         List<String> findings = findings(w -> ArrayCounterBean.bumpOwnSlot(slots, w));
         assertFalse(mentions(findings, "int["),
                 "no element is touched by two threads, so nothing races: " + findings);
+    }
+
+    @Test
+    @DisplayName("a slot a pool's passivate step clears inside returnObject is handed on (#2208)")
+    void aSlotClearedInAPassivateStepIsHandedOn() throws InterruptedException {
+        PooledChunkBean bean = new PooledChunkBean();
+        List<String> findings = findings(inTurn(bean::fillThroughEmptyingPool));
+        assertFalse(mentions(findings, "int[0]"),
+                "the slot is cleared before the idle deque hands the chunk on: " + findings);
+    }
+
+    @Test
+    @DisplayName("a slot cleared after the pooled object is idle again is a race (#2208)")
+    void aSlotClearedAfterTheIdleOfferFires() throws InterruptedException {
+        PooledChunkBean bean = new PooledChunkBean();
+        List<String> findings = findings(inTurn(bean::fillThroughIdleEmptyingPool));
+        assertTrue(mentions(findings, "int[0]"),
+                "nothing orders that clear before the next borrower's bump: " + findings);
+    }
+
+    /** {@return {@code work} run by one worker at a time, each in turn} Unwoven, so it orders nothing. */
+    private static IntConsumer inTurn(Runnable work) {
+        AtomicInteger turn = new AtomicInteger();
+        return worker -> {
+            while (turn.get() % WORKERS != worker) {
+                Thread.onSpinWait();
+            }
+            try {
+                work.run();
+            } finally {
+                turn.incrementAndGet(); // also after a failure, or the other workers spin for ever
+            }
+        };
     }
 
     @Test

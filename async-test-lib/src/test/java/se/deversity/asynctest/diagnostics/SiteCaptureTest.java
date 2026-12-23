@@ -45,6 +45,7 @@ class SiteCaptureTest {
         assertTrue(SiteCapture.isFrameworkClass(registry + "$1"), "nor is a class nested in it");
         assertFalse(SiteCapture.isFrameworkClass(registry + "Test"), "a test of it calls from there");
         assertTrue(SiteCapture.isFrameworkClass(AccessSites.class.getName()), "the helper that captures");
+        assertTrue(SiteCapture.isFrameworkClass(LostStopFlags.class.getName()), "a helper no suffix covers (#2263)");
         assertFalse(SiteCapture.isFrameworkClass("com.acme.AccessSites"), "a user's class of that name");
     }
 

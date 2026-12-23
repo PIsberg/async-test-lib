@@ -25,6 +25,12 @@ public class AtomicFlagBean {
 
     public final AtomicLong total = new AtomicLong();
 
+    /** Set to its parties once and only counted down (#1445). */
+    public final AtomicInteger pending = new AtomicInteger(2);
+
+    /** Raised on the way in and lowered on the way out. */
+    public final AtomicInteger active = new AtomicInteger();
+
     /** A volatile field reached both directly and through {@link #GATE} (#1317). */
     public volatile int gate;
 
@@ -748,6 +754,38 @@ public class AtomicFlagBean {
     /** Reads the count through the previous value an add of nothing returns. */
     public int bumpAfterCountAdd() {
         if (count.getAndAdd(0) < 1) {
+            return -1;
+        }
+        data = data + 1;
+        return data;
+    }
+
+    /** One of two parties: writes its part, then counts itself out (#1445). */
+    public void publishThroughCountdown() {
+        data = data + 1;
+        pending.decrementAndGet();
+    }
+
+    /** The other party, reading what the first wrote only when it is the last one out. */
+    public int bumpAfterCountdown() {
+        if (pending.decrementAndGet() != 0) {
+            return -1;
+        }
+        data = data + 1;
+        return data;
+    }
+
+    /** Works inside a gauge that a second worker has entered too, then leaves it. */
+    public void publishInsideAGauge() {
+        active.incrementAndGet();
+        active.incrementAndGet();
+        data = data + 1;
+        active.decrementAndGet();
+    }
+
+    /** The second worker leaves the gauge last, by chance, and updates the data. */
+    public int bumpAfterAGauge() {
+        if (active.decrementAndGet() != 0) {
             return -1;
         }
         data = data + 1;

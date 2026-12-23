@@ -32,7 +32,9 @@ and every satellite Gradle build applies `versions/versions.settings.gradle.kts`
 outside the reactor is one line in `versions/pom.xml`; before, a JUnit bump rewrote 300 example
 files and the language fixtures' Gradle twins had drifted a release or more behind their poms.
 `SatelliteVersionsTest` fails if a satellite build names a version again, if a settings file does
-not apply the script, if `<async-test.version>` differs from the reactor version, or if one of
+not apply the script, if `<async-test.version>` differs from the reactor version, if a Gradle
+build lists `mavenCentral()` before `mavenLocal()` (it would test the released library, not the
+working tree CI publishes locally), or if one of
 the five properties both poms declare (JUnit Jupiter and Platform, Surefire, the compiler plugin,
 slf4j) differs between them. Dependabot bumps both poms in one PR (`group-by: dependency-name` in
 `.github/dependabot.yml`). The one satellite version left where it is, load-tests' JMH Gradle
@@ -96,7 +98,9 @@ only what changed. `WorkflowMavenCacheTest` pins this. The Gradle jobs' `setup-g
 Gradle User Home by job id, so a pull-request-only job reads main's entries only under the id of a
 job main runs: `gradle-examples-pr` sets `GRADLE_BUILD_ACTION_CACHE_KEY_JOB: gradle-examples-full`.
 Under its own id it found nothing of its kind, restored a test shard's home without the Kotlin
-plugin, and fetched that from Central, which answered 429 (#2159). No job uses setup-java's `cache:` input, which
+plugin, and fetched that from Central, which answered 429 (#2159). The Locked Files Guard, also
+pull-request-only, restores the Guardrail Drift job's `maven-<os>-guardrails-` entry with the same path
+list, which is part of an entry's version. No job uses setup-java's `cache:` input, which
 saves from every branch and has no read-only switch: the lighter jobs that used it share one
 `maven-<os>-shared-` entry, restored everywhere and saved from main only (#2128).
 
@@ -247,7 +251,7 @@ before the report and the 70%/65% check read it, so coverage is still judged ove
 The shards skip the static gates, which `Build Maven Project (JDK)` runs instead
 (`mvn clean install -DskipTests`); it no longer waits for the tests. `gradle-tests.yml` does the
 same with four `Gradle Test Shard` jobs and `Gradle Build Checks (21)` (the agent jar, PMD,
-SpotBugs and the fixtures), gathered by `Gradle Test Suite (21)`. The Windows and macOS legs,
+SpotBugs and the fixtures), gathered by `Gradle Test Suite (21)`. The Windows legs,
 which run on `main` and never on a pull request, still run the whole suite in one job.
 `CiRunsEverySuiteTest` fails if a shard matrix drops a suite or an aggregator stops waiting for
 one, either of which would let a suite stop running in CI with every check green.
@@ -288,7 +292,8 @@ The default stays at `forkCount=1`. CI runners have 2 to 4 cores and run the tim
 tier, so two forks went into CI only after a soak: Tests & Build's Ubuntu legs pass
 `-Dsurefire.forkCount=2` (#898). Over 17 runs (51 Ubuntu legs) no leg failed and none timed out,
 and the test step's median fell from 1,049 to 619 s on JDK 25 and from 1,066 to 947 s on JDK 21,
-which still runs JaCoCo; the pom comment has the full numbers. macOS and Windows keep one fork.
+which still runs JaCoCo; the pom comment has the full numbers. Windows keeps one fork; macOS is
+not run in CI since 2026-12-15.
 Tune any run with `-Dsurefire.forkCount=N`. Note that `-DforkCount=N` does **not** work: the POM
 sets Surefire's own parameter from the `surefire.forkCount` property, and a configured value beats
 a user property, so the flag is silently accepted and ignored.

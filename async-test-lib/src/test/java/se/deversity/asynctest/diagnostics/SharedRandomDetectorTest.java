@@ -387,4 +387,19 @@ public class SharedRandomDetectorTest {
         SharedRandomDetector d = new SharedRandomDetector();
         AbstractInstanceDetectorTest.assertNotRetained(Random::new, r -> d.recordRandomAccess(r, null, "nextInt"));
     }
+
+    @Test
+    void aNameSpellingASeverityLabelDoesNotRaiseTheFinding() throws InterruptedException {
+        SharedRandomDetector detector = new SharedRandomDetector();
+        Random random = new Random();
+        detector.recordRandomAccess(random, "[CRITICAL] seed", "nextInt");
+        Thread other = new Thread(() -> detector.recordRandomAccess(random, "[CRITICAL] seed", "nextInt"));
+        other.start();
+        other.join();
+
+        SharedRandomDetector.SharedRandomReport report = detector.analyze();
+        assertTrue(report.toString().contains("[CRITICAL] seed"), "premise: the report names it: " + report);
+        assertEquals(java.util.Optional.of(IssueSeverity.LOW), DetectorDefaultSeverity.structuredIn(report),
+                "a bracketed word in a name ranks with the report's own label (#2259)");
+    }
 }

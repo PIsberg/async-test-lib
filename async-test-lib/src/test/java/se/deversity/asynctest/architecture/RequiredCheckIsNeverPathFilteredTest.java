@@ -47,7 +47,7 @@ class RequiredCheckIsNeverPathFilteredTest {
             "Architecture Diagram Drift",
             "E2E Tests",
             "Corpus Eval",
-            // Required since 2026-10-05, so a Windows- or macOS-only regression blocks (#907).
+            // Required since 2026-10-05, so a Windows-only regression blocks (#907).
             "OS-Sensitive Tests");
 
     private static final Pattern JOB_NAME = Pattern.compile("^\s{4}name:\s*(.+?)\s*$");

@@ -5,6 +5,7 @@ import org.apiguardian.api.API.Status;
 import org.jspecify.annotations.Nullable;
 
 import se.deversity.asynctest.diagnostics.TrustTier;
+import se.deversity.asynctest.telemetry.ControlledSchedule;
 import se.deversity.vibetags.annotations.AIContext;
 import se.deversity.vibetags.annotations.AICore;
 import se.deversity.vibetags.annotations.AIFeatureFlag;
@@ -56,11 +57,24 @@ public final class AsyncTestConfig {
     public final long replaySeed;
 
     /**
+     * Resolved value of {@link AsyncTest#runSeed()}: the seed the rounds' replay seeds are drawn from
+     * (0 = draw one).
+     * @since 1.17.0
+     */
+    public final long runSeed;
+
+    /**
      * Resolved value of {@link AsyncTest#controlledSchedule()}: whether the replay seed decides the
      * interleaving of each round's workers.
      * @since 1.13.2
      */
     public final boolean controlledSchedule;
+
+    /**
+     * Resolved value of {@link AsyncTest#scheduleDepth()}: PCT's bug depth under a controlled schedule.
+     * @since 1.17.0
+     */
+    public final int scheduleDepth;
 
     /**
      * Resolved value of {@link AsyncTest#perturb()}: whether each round's workers pause at a few of
@@ -439,6 +453,46 @@ public final class AsyncTestConfig {
     public final boolean detectBlockingOnNonBlockingThread;
     /** Whether {@link DetectorType#KOTLIN_MUTEX_REENTRANCY} is enabled for this run. */
     public final boolean detectKotlinMutexReentrancy;
+    /** Whether {@link DetectorType#CONCURRENT_CLOSE_RACE} is enabled for this run. */
+    public final boolean detectConcurrentCloseRace;
+    /** Whether {@link DetectorType#POOLED_OBJECT_USE_AFTER_RETURN} is enabled for this run. */
+    public final boolean detectPooledObjectUseAfterReturn;
+    /** Whether {@link DetectorType#ALIEN_CALL_UNDER_LOCK} is enabled for this run. */
+    public final boolean detectAlienCallUnderLock;
+    /** Whether {@link DetectorType#BLOCKING_IO_UNDER_LOCK} is enabled for this run. */
+    public final boolean detectBlockingIoUnderLock;
+    /** Whether {@link DetectorType#DEADLINE_OUTLIVED_MUTATION} is enabled for this run. */
+    public final boolean detectDeadlineOutlivedMutation;
+    /** Whether {@link DetectorType#ASYNC_CONTEXT_PROPAGATION_LOSS} is enabled for this run. */
+    public final boolean detectAsyncContextPropagationLoss;
+    /** Whether {@link DetectorType#NIO_FILE_LOCK_CONCURRENCY} is enabled for this run. */
+    public final boolean detectNioFileLockConcurrency;
+    /** Whether {@link DetectorType#NIO_SELECTOR_CONCURRENCY} is enabled for this run. */
+    public final boolean detectNioSelectorConcurrency;
+    /** Whether {@link DetectorType#NIO_ASYNC_CHANNEL_CONCURRENCY} is enabled for this run. */
+    public final boolean detectNioAsyncChannelConcurrency;
+    /** Whether {@link DetectorType#MAPPED_BYTE_BUFFER_LIFECYCLE_RACE} is enabled for this run. */
+    public final boolean detectMappedByteBufferLifecycleRace;
+    /** Whether {@link DetectorType#COROUTINE_CANCELLATION_SWALLOWING} is enabled for this run. */
+    public final boolean detectCoroutineCancellationSwallowing;
+    /** Whether {@link DetectorType#UNSTRUCTURED_COROUTINE_LEAK} is enabled for this run. */
+    public final boolean detectUnstructuredCoroutineLeak;
+    /** Whether {@link DetectorType#KOTLIN_FLOW_AND_CHANNEL_CONCURRENCY} is enabled for this run. */
+    public final boolean detectKotlinFlowAndChannelConcurrency;
+    /** Whether {@link DetectorType#VIRTUAL_THREAD_NATIVE_CARRIER_HOLD} is enabled for this run. */
+    public final boolean detectVirtualThreadNativeCarrierHold;
+    /** Whether {@link DetectorType#INTRINSIC_MONITOR_ON_SYNCHRONIZER} is enabled for this run. */
+    public final boolean detectIntrinsicMonitorOnSynchronizer;
+    /** Whether {@link DetectorType#DISCARDED_TASK_FUTURE} is enabled for this run. */
+    public final boolean detectDiscardedTaskFuture;
+    /** Whether {@link DetectorType#SHARED_SERVICE_LOADER} is enabled for this run. */
+    public final boolean detectSharedServiceLoader;
+    /** Whether {@link DetectorType#UNREACHABLE_MAX_POOL_SIZE} is enabled for this run. */
+    public final boolean detectUnreachableMaxPoolSize;
+    /** Whether {@link DetectorType#BLOCKING_CLEANER_ACTION} is enabled for this run. */
+    public final boolean detectBlockingCleanerAction;
+    /** Whether {@link DetectorType#FILE_CHECK_THEN_ACT} is enabled for this run. */
+    public final boolean detectFileCheckThenAct;
 
     // ---- Benchmarking ----
     /** Resolved value of {@link AsyncTest#enableBenchmarking()} for this run. */
@@ -474,7 +528,9 @@ public final class AsyncTestConfig {
         virtualThreadStressMode        = b.virtualThreadStressMode;
         detectAll                      = b.detectAll;
         replaySeed                     = b.replaySeed;
+        runSeed                        = b.runSeed;
         controlledSchedule             = b.controlledSchedule;
+        scheduleDepth                  = b.scheduleDepth;
         perturb                        = b.perturb;
         injectInterrupts               = b.injectInterrupts;
         failOn                         = b.failOn;
@@ -634,6 +690,26 @@ public final class AsyncTestConfig {
         detectProcessStreamStarvation = enabled.contains(DetectorType.PROCESS_STREAM_STARVATION);
         detectBlockingOnNonBlockingThread = enabled.contains(DetectorType.BLOCKING_ON_NON_BLOCKING_THREAD);
         detectKotlinMutexReentrancy = enabled.contains(DetectorType.KOTLIN_MUTEX_REENTRANCY);
+        detectConcurrentCloseRace = enabled.contains(DetectorType.CONCURRENT_CLOSE_RACE);
+        detectPooledObjectUseAfterReturn = enabled.contains(DetectorType.POOLED_OBJECT_USE_AFTER_RETURN);
+        detectAlienCallUnderLock = enabled.contains(DetectorType.ALIEN_CALL_UNDER_LOCK);
+        detectBlockingIoUnderLock = enabled.contains(DetectorType.BLOCKING_IO_UNDER_LOCK);
+        detectDeadlineOutlivedMutation = enabled.contains(DetectorType.DEADLINE_OUTLIVED_MUTATION);
+        detectAsyncContextPropagationLoss = enabled.contains(DetectorType.ASYNC_CONTEXT_PROPAGATION_LOSS);
+        detectNioFileLockConcurrency = enabled.contains(DetectorType.NIO_FILE_LOCK_CONCURRENCY);
+        detectNioSelectorConcurrency = enabled.contains(DetectorType.NIO_SELECTOR_CONCURRENCY);
+        detectNioAsyncChannelConcurrency = enabled.contains(DetectorType.NIO_ASYNC_CHANNEL_CONCURRENCY);
+        detectMappedByteBufferLifecycleRace = enabled.contains(DetectorType.MAPPED_BYTE_BUFFER_LIFECYCLE_RACE);
+        detectCoroutineCancellationSwallowing = enabled.contains(DetectorType.COROUTINE_CANCELLATION_SWALLOWING);
+        detectUnstructuredCoroutineLeak = enabled.contains(DetectorType.UNSTRUCTURED_COROUTINE_LEAK);
+        detectKotlinFlowAndChannelConcurrency = enabled.contains(DetectorType.KOTLIN_FLOW_AND_CHANNEL_CONCURRENCY);
+        detectVirtualThreadNativeCarrierHold = enabled.contains(DetectorType.VIRTUAL_THREAD_NATIVE_CARRIER_HOLD);
+        detectIntrinsicMonitorOnSynchronizer = enabled.contains(DetectorType.INTRINSIC_MONITOR_ON_SYNCHRONIZER);
+        detectDiscardedTaskFuture = enabled.contains(DetectorType.DISCARDED_TASK_FUTURE);
+        detectSharedServiceLoader = enabled.contains(DetectorType.SHARED_SERVICE_LOADER);
+        detectUnreachableMaxPoolSize = enabled.contains(DetectorType.UNREACHABLE_MAX_POOL_SIZE);
+        detectBlockingCleanerAction = enabled.contains(DetectorType.BLOCKING_CLEANER_ACTION);
+        detectFileCheckThenAct = enabled.contains(DetectorType.FILE_CHECK_THEN_ACT);
         enableBenchmarking             = b.enableBenchmarking;
         benchmarkRegressionThreshold   = b.benchmarkRegressionThreshold;
         failOnBenchmarkRegression      = b.failOnBenchmarkRegression;
@@ -771,7 +847,9 @@ public final class AsyncTestConfig {
             .virtualThreadStressMode(ann.virtualThreadStressMode())
             .detectAll(effectiveDetectAll)
             .replaySeed(ann.replaySeed())
+            .runSeed(ann.runSeed())
             .controlledSchedule(ann.controlledSchedule())
+            .scheduleDepth(ann.scheduleDepth())
             .perturb(ann.perturb())
             .injectInterrupts(ann.injectInterrupts())
             .failOn(ann.failOn())
@@ -798,6 +876,9 @@ public final class AsyncTestConfig {
     }
 
     public static final class Builder {
+        /** The deepest schedule a test may ask for; a bound so that a mistyped depth is refused. */
+        static final int MAX_SCHEDULE_DEPTH = 32;
+
         private int threads                        = 10;
         private int invocations                    = 100;
         private boolean useVirtualThreads          = true;
@@ -805,7 +886,9 @@ public final class AsyncTestConfig {
         private String virtualThreadStressMode     = "OFF";
         private boolean detectAll                  = false;
         private long    replaySeed                 = 0L;
+        private long    runSeed                    = 0L;
         private boolean controlledSchedule         = false;
+        private int     scheduleDepth              = ControlledSchedule.DEPTH;
         private boolean perturb                    = false;
         private boolean injectInterrupts           = false;
         private FailOn  failOn                     = FailOn.NONE;
@@ -887,6 +970,15 @@ public final class AsyncTestConfig {
          * @return this builder
          */
         public Builder replaySeed(long v)                    { replaySeed = v; return this; }
+
+        /**
+         * Sets {@link AsyncTestConfig#runSeed}.
+         *
+         * @param v the value to set
+         * @return this builder, for chaining
+         * @since 1.17.0
+         */
+        public Builder runSeed(long v)                       { runSeed = v; return this; }
         /**
          * Sets {@link AsyncTestConfig#controlledSchedule}.
          * @param v the value to use
@@ -894,6 +986,14 @@ public final class AsyncTestConfig {
          * @since 1.13.2
          */
         public Builder controlledSchedule(boolean v)         { controlledSchedule = v; return this; }
+
+        /**
+         * Sets {@link AsyncTestConfig#scheduleDepth}.
+         * @param v the depth, 1 to 32; anything but 3 needs {@link #controlledSchedule}
+         * @return this builder
+         * @since 1.17.0
+         */
+        public Builder scheduleDepth(int v)                  { scheduleDepth = v; return this; }
 
         /**
          * Sets {@link AsyncTestConfig#perturb}.
@@ -1817,6 +1917,146 @@ public final class AsyncTestConfig {
          */
         public Builder detectKotlinMutexReentrancy(boolean v) { return flag(DetectorType.KOTLIN_MUTEX_REENTRANCY, v); }
         /**
+         * Sets {@link AsyncTestConfig#detectConcurrentCloseRace}.
+         * @param v the value to use
+         * @return this builder
+         * @since 1.16.0
+         */
+        public Builder detectConcurrentCloseRace(boolean v) { return flag(DetectorType.CONCURRENT_CLOSE_RACE, v); }
+        /**
+         * Sets {@link AsyncTestConfig#detectPooledObjectUseAfterReturn}.
+         * @param v the value to use
+         * @return this builder
+         * @since 1.16.0
+         */
+        public Builder detectPooledObjectUseAfterReturn(boolean v) { return flag(DetectorType.POOLED_OBJECT_USE_AFTER_RETURN, v); }
+        /**
+         * Sets {@link AsyncTestConfig#detectAlienCallUnderLock}.
+         * @param v the value to use
+         * @return this builder
+         * @since 1.16.0
+         */
+        public Builder detectAlienCallUnderLock(boolean v) { return flag(DetectorType.ALIEN_CALL_UNDER_LOCK, v); }
+        /**
+         * Sets {@link AsyncTestConfig#detectBlockingIoUnderLock}.
+         * @param v the value to use
+         * @return this builder
+         * @since 1.16.0
+         */
+        public Builder detectBlockingIoUnderLock(boolean v) { return flag(DetectorType.BLOCKING_IO_UNDER_LOCK, v); }
+        /**
+         * Sets {@link AsyncTestConfig#detectDeadlineOutlivedMutation}.
+         * @param v the value to use
+         * @return this builder
+         * @since 1.16.0
+         */
+        public Builder detectDeadlineOutlivedMutation(boolean v) { return flag(DetectorType.DEADLINE_OUTLIVED_MUTATION, v); }
+        /**
+         * Sets {@link AsyncTestConfig#detectAsyncContextPropagationLoss}.
+         * @param v the value to use
+         * @return this builder
+         * @since 1.16.0
+         */
+        public Builder detectAsyncContextPropagationLoss(boolean v) { return flag(DetectorType.ASYNC_CONTEXT_PROPAGATION_LOSS, v); }
+        /**
+         * Sets {@link AsyncTestConfig#detectNioFileLockConcurrency}.
+         * @param v the value to use
+         * @return this builder
+         * @since 1.16.0
+         */
+        public Builder detectNioFileLockConcurrency(boolean v) { return flag(DetectorType.NIO_FILE_LOCK_CONCURRENCY, v); }
+        /**
+         * Sets {@link AsyncTestConfig#detectNioSelectorConcurrency}.
+         * @param v the value to use
+         * @return this builder
+         * @since 1.16.0
+         */
+        public Builder detectNioSelectorConcurrency(boolean v) { return flag(DetectorType.NIO_SELECTOR_CONCURRENCY, v); }
+        /**
+         * Sets {@link AsyncTestConfig#detectNioAsyncChannelConcurrency}.
+         * @param v the value to use
+         * @return this builder
+         * @since 1.16.0
+         */
+        public Builder detectNioAsyncChannelConcurrency(boolean v) { return flag(DetectorType.NIO_ASYNC_CHANNEL_CONCURRENCY, v); }
+        /**
+         * Sets {@link AsyncTestConfig#detectMappedByteBufferLifecycleRace}.
+         * @param v the value to use
+         * @return this builder
+         * @since 1.16.0
+         */
+        public Builder detectMappedByteBufferLifecycleRace(boolean v) { return flag(DetectorType.MAPPED_BYTE_BUFFER_LIFECYCLE_RACE, v); }
+        /**
+         * Sets {@link AsyncTestConfig#detectCoroutineCancellationSwallowing}.
+         * @param v the value to use
+         * @return this builder
+         * @since 1.16.0
+         */
+        public Builder detectCoroutineCancellationSwallowing(boolean v) { return flag(DetectorType.COROUTINE_CANCELLATION_SWALLOWING, v); }
+        /**
+         * Sets {@link AsyncTestConfig#detectUnstructuredCoroutineLeak}.
+         * @param v the value to use
+         * @return this builder
+         * @since 1.16.0
+         */
+        public Builder detectUnstructuredCoroutineLeak(boolean v) { return flag(DetectorType.UNSTRUCTURED_COROUTINE_LEAK, v); }
+        /**
+         * Sets {@link AsyncTestConfig#detectKotlinFlowAndChannelConcurrency}.
+         * @param v the value to use
+         * @return this builder
+         * @since 1.16.0
+         */
+        public Builder detectKotlinFlowAndChannelConcurrency(boolean v) { return flag(DetectorType.KOTLIN_FLOW_AND_CHANNEL_CONCURRENCY, v); }
+        /**
+         * Sets {@link AsyncTestConfig#detectVirtualThreadNativeCarrierHold}.
+         * @param v the value to use
+         * @return this builder
+         * @since 1.16.0
+         */
+        public Builder detectVirtualThreadNativeCarrierHold(boolean v) { return flag(DetectorType.VIRTUAL_THREAD_NATIVE_CARRIER_HOLD, v); }
+        /**
+         * Sets {@link AsyncTestConfig#detectIntrinsicMonitorOnSynchronizer}.
+         * @param v the value to use
+         * @return this builder
+         * @since 1.17.0
+         */
+        public Builder detectIntrinsicMonitorOnSynchronizer(boolean v) { return flag(DetectorType.INTRINSIC_MONITOR_ON_SYNCHRONIZER, v); }
+        /**
+         * Sets {@link AsyncTestConfig#detectDiscardedTaskFuture}.
+         * @param v the value to use
+         * @return this builder
+         * @since 1.17.0
+         */
+        public Builder detectDiscardedTaskFuture(boolean v) { return flag(DetectorType.DISCARDED_TASK_FUTURE, v); }
+        /**
+         * Sets {@link AsyncTestConfig#detectSharedServiceLoader}.
+         * @param v the value to use
+         * @return this builder
+         * @since 1.17.0
+         */
+        public Builder detectSharedServiceLoader(boolean v) { return flag(DetectorType.SHARED_SERVICE_LOADER, v); }
+        /**
+         * Sets {@link AsyncTestConfig#detectUnreachableMaxPoolSize}.
+         * @param v the value to use
+         * @return this builder
+         * @since 1.17.0
+         */
+        public Builder detectUnreachableMaxPoolSize(boolean v) { return flag(DetectorType.UNREACHABLE_MAX_POOL_SIZE, v); }
+        /**
+         * Sets {@link AsyncTestConfig#detectBlockingCleanerAction}.
+         * @param v the value to use
+         * @return this builder
+         * @since 1.17.0
+         */
+        public Builder detectBlockingCleanerAction(boolean v) { return flag(DetectorType.BLOCKING_CLEANER_ACTION, v); }
+        /**
+         * Sets {@link AsyncTestConfig#detectFileCheckThenAct}.
+         * @param v the value to use
+         * @return this builder
+         * @since 1.17.0
+         */
+        public Builder detectFileCheckThenAct(boolean v) { return flag(DetectorType.FILE_CHECK_THEN_ACT, v); }
+        /**
          * Sets {@link AsyncTestConfig#enableBenchmarking}.
          * @param v the value to use
          * @return this builder
@@ -1947,6 +2187,19 @@ public final class AsyncTestConfig {
             }
             if (threads < 1) {
                 throw new IllegalArgumentException("threads must be >= 1, was " + threads);
+            }
+            if (runSeed != 0L && replaySeed != 0L) {
+                // One draws each round its own seed, the other puts every round on one.
+                throw new IllegalArgumentException("runSeed and replaySeed cannot both be set: runSeed repeats a"
+                        + " whole run, replaySeed puts every round on one round's seed");
+            }
+            if (scheduleDepth < 1 || scheduleDepth > MAX_SCHEDULE_DEPTH) {
+                throw new IllegalArgumentException("scheduleDepth must be 1 to " + MAX_SCHEDULE_DEPTH + ", was "
+                        + scheduleDepth);
+            }
+            if (scheduleDepth != ControlledSchedule.DEPTH && !controlledSchedule) {
+                throw new IllegalArgumentException("scheduleDepth = " + scheduleDepth + " changes nothing without"
+                        + " controlledSchedule = true: the operating system schedules the workers");
             }
             if (injectInterrupts && (controlledSchedule || perturb)) {
                 // Both park workers in the runner's own code; an injected interrupt would land there.

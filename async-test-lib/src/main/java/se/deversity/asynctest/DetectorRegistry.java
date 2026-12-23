@@ -150,6 +150,26 @@ import se.deversity.asynctest.diagnostics.LazyCollectionMisuseDetector;
 import se.deversity.asynctest.diagnostics.ProcessStreamStarvationDetector;
 import se.deversity.asynctest.diagnostics.BlockingOnNonBlockingThreadDetector;
 import se.deversity.asynctest.diagnostics.KotlinMutexReentrancyDetector;
+import se.deversity.asynctest.diagnostics.ConcurrentCloseRaceDetector;
+import se.deversity.asynctest.diagnostics.PooledObjectUseAfterReturnDetector;
+import se.deversity.asynctest.diagnostics.AlienCallUnderLockDetector;
+import se.deversity.asynctest.diagnostics.BlockingIoUnderLockDetector;
+import se.deversity.asynctest.diagnostics.DeadlineOutlivedMutationDetector;
+import se.deversity.asynctest.diagnostics.AsyncContextPropagationLossDetector;
+import se.deversity.asynctest.diagnostics.NioFileLockConcurrencyDetector;
+import se.deversity.asynctest.diagnostics.NioSelectorConcurrencyDetector;
+import se.deversity.asynctest.diagnostics.NioAsyncChannelConcurrencyDetector;
+import se.deversity.asynctest.diagnostics.MappedByteBufferLifecycleRaceDetector;
+import se.deversity.asynctest.diagnostics.CoroutineCancellationSwallowingDetector;
+import se.deversity.asynctest.diagnostics.UnstructuredCoroutineLeakDetector;
+import se.deversity.asynctest.diagnostics.KotlinFlowAndChannelConcurrencyDetector;
+import se.deversity.asynctest.diagnostics.VirtualThreadNativeCarrierHoldDetector;
+import se.deversity.asynctest.diagnostics.IntrinsicMonitorOnSynchronizerDetector;
+import se.deversity.asynctest.diagnostics.DiscardedTaskFutureDetector;
+import se.deversity.asynctest.diagnostics.SharedServiceLoaderDetector;
+import se.deversity.asynctest.diagnostics.UnreachableMaxPoolSizeDetector;
+import se.deversity.asynctest.diagnostics.BlockingCleanerActionDetector;
+import se.deversity.asynctest.diagnostics.FileCheckThenActDetector;
 import se.deversity.vibetags.annotations.AIContext;
 import se.deversity.vibetags.annotations.AIThreadSafe;
 
@@ -374,6 +394,26 @@ final class DetectorRegistry {
     final @Nullable ProcessStreamStarvationDetector processStreamStarvationDetector;
     final @Nullable BlockingOnNonBlockingThreadDetector blockingOnNonBlockingThreadDetector;
     final @Nullable KotlinMutexReentrancyDetector kotlinMutexReentrancyDetector;
+    final @Nullable ConcurrentCloseRaceDetector concurrentCloseRaceDetector;
+    final @Nullable PooledObjectUseAfterReturnDetector pooledObjectUseAfterReturnDetector;
+    final @Nullable AlienCallUnderLockDetector alienCallUnderLockDetector;
+    final @Nullable BlockingIoUnderLockDetector blockingIoUnderLockDetector;
+    final @Nullable DeadlineOutlivedMutationDetector deadlineOutlivedMutationDetector;
+    final @Nullable AsyncContextPropagationLossDetector asyncContextPropagationLossDetector;
+    final @Nullable NioFileLockConcurrencyDetector nioFileLockConcurrencyDetector;
+    final @Nullable NioSelectorConcurrencyDetector nioSelectorConcurrencyDetector;
+    final @Nullable NioAsyncChannelConcurrencyDetector nioAsyncChannelConcurrencyDetector;
+    final @Nullable MappedByteBufferLifecycleRaceDetector mappedByteBufferLifecycleRaceDetector;
+    final @Nullable CoroutineCancellationSwallowingDetector coroutineCancellationSwallowingDetector;
+    final @Nullable UnstructuredCoroutineLeakDetector unstructuredCoroutineLeakDetector;
+    final @Nullable KotlinFlowAndChannelConcurrencyDetector kotlinFlowAndChannelConcurrencyDetector;
+    final @Nullable VirtualThreadNativeCarrierHoldDetector virtualThreadNativeCarrierHoldDetector;
+    final @Nullable IntrinsicMonitorOnSynchronizerDetector intrinsicMonitorOnSynchronizerDetector;
+    final @Nullable DiscardedTaskFutureDetector discardedTaskFutureDetector;
+    final @Nullable SharedServiceLoaderDetector sharedServiceLoaderDetector;
+    final @Nullable UnreachableMaxPoolSizeDetector unreachableMaxPoolSizeDetector;
+    final @Nullable BlockingCleanerActionDetector blockingCleanerActionDetector;
+    final @Nullable FileCheckThenActDetector fileCheckThenActDetector;
 
     /** The run's selection, read by {@link #create} while the constructor runs. */
     private final Set<DetectorType> enabled;
@@ -611,6 +651,26 @@ final class DetectorRegistry {
         processStreamStarvationDetector = create(DetectorType.PROCESS_STREAM_STARVATION, ProcessStreamStarvationDetector::new);
         blockingOnNonBlockingThreadDetector = create(DetectorType.BLOCKING_ON_NON_BLOCKING_THREAD, BlockingOnNonBlockingThreadDetector::new);
         kotlinMutexReentrancyDetector = create(DetectorType.KOTLIN_MUTEX_REENTRANCY, KotlinMutexReentrancyDetector::new);
+        concurrentCloseRaceDetector = create(DetectorType.CONCURRENT_CLOSE_RACE, ConcurrentCloseRaceDetector::new);
+        pooledObjectUseAfterReturnDetector = create(DetectorType.POOLED_OBJECT_USE_AFTER_RETURN, PooledObjectUseAfterReturnDetector::new);
+        alienCallUnderLockDetector = create(DetectorType.ALIEN_CALL_UNDER_LOCK, AlienCallUnderLockDetector::new);
+        blockingIoUnderLockDetector = create(DetectorType.BLOCKING_IO_UNDER_LOCK, BlockingIoUnderLockDetector::new);
+        deadlineOutlivedMutationDetector = create(DetectorType.DEADLINE_OUTLIVED_MUTATION, DeadlineOutlivedMutationDetector::new);
+        asyncContextPropagationLossDetector = create(DetectorType.ASYNC_CONTEXT_PROPAGATION_LOSS, AsyncContextPropagationLossDetector::new);
+        nioFileLockConcurrencyDetector = create(DetectorType.NIO_FILE_LOCK_CONCURRENCY, NioFileLockConcurrencyDetector::new);
+        nioSelectorConcurrencyDetector = create(DetectorType.NIO_SELECTOR_CONCURRENCY, NioSelectorConcurrencyDetector::new);
+        nioAsyncChannelConcurrencyDetector = create(DetectorType.NIO_ASYNC_CHANNEL_CONCURRENCY, NioAsyncChannelConcurrencyDetector::new);
+        mappedByteBufferLifecycleRaceDetector = create(DetectorType.MAPPED_BYTE_BUFFER_LIFECYCLE_RACE, MappedByteBufferLifecycleRaceDetector::new);
+        coroutineCancellationSwallowingDetector = create(DetectorType.COROUTINE_CANCELLATION_SWALLOWING, CoroutineCancellationSwallowingDetector::new);
+        unstructuredCoroutineLeakDetector = create(DetectorType.UNSTRUCTURED_COROUTINE_LEAK, UnstructuredCoroutineLeakDetector::new);
+        kotlinFlowAndChannelConcurrencyDetector = create(DetectorType.KOTLIN_FLOW_AND_CHANNEL_CONCURRENCY, KotlinFlowAndChannelConcurrencyDetector::new);
+        virtualThreadNativeCarrierHoldDetector = create(DetectorType.VIRTUAL_THREAD_NATIVE_CARRIER_HOLD, VirtualThreadNativeCarrierHoldDetector::new);
+        intrinsicMonitorOnSynchronizerDetector = create(DetectorType.INTRINSIC_MONITOR_ON_SYNCHRONIZER, IntrinsicMonitorOnSynchronizerDetector::new);
+        discardedTaskFutureDetector = create(DetectorType.DISCARDED_TASK_FUTURE, DiscardedTaskFutureDetector::new);
+        sharedServiceLoaderDetector = create(DetectorType.SHARED_SERVICE_LOADER, SharedServiceLoaderDetector::new);
+        unreachableMaxPoolSizeDetector = create(DetectorType.UNREACHABLE_MAX_POOL_SIZE, UnreachableMaxPoolSizeDetector::new);
+        blockingCleanerActionDetector = create(DetectorType.BLOCKING_CLEANER_ACTION, BlockingCleanerActionDetector::new);
+        fileCheckThenActDetector = create(DetectorType.FILE_CHECK_THEN_ACT, FileCheckThenActDetector::new);
     }
 
     /**
@@ -1188,6 +1248,66 @@ final class DetectorRegistry {
         ifIssue(kotlinMutexReentrancyDetector,
                 KotlinMutexReentrancyDetector::analyze,
                 KotlinMutexReentrancyDetector.Report::hasIssues, out);
+        ifIssue(concurrentCloseRaceDetector,
+                ConcurrentCloseRaceDetector::analyze,
+                ConcurrentCloseRaceDetector.Report::hasIssues, out);
+        ifIssue(pooledObjectUseAfterReturnDetector,
+                PooledObjectUseAfterReturnDetector::analyze,
+                PooledObjectUseAfterReturnDetector.Report::hasIssues, out);
+        ifIssue(alienCallUnderLockDetector,
+                AlienCallUnderLockDetector::analyze,
+                AlienCallUnderLockDetector.Report::hasIssues, out);
+        ifIssue(blockingIoUnderLockDetector,
+                BlockingIoUnderLockDetector::analyze,
+                BlockingIoUnderLockDetector.Report::hasIssues, out);
+        ifIssue(deadlineOutlivedMutationDetector,
+                DeadlineOutlivedMutationDetector::analyze,
+                DeadlineOutlivedMutationDetector.Report::hasIssues, out);
+        ifIssue(asyncContextPropagationLossDetector,
+                AsyncContextPropagationLossDetector::analyze,
+                AsyncContextPropagationLossDetector.Report::hasIssues, out);
+        ifIssue(nioFileLockConcurrencyDetector,
+                NioFileLockConcurrencyDetector::analyze,
+                NioFileLockConcurrencyDetector.Report::hasIssues, out);
+        ifIssue(nioSelectorConcurrencyDetector,
+                NioSelectorConcurrencyDetector::analyze,
+                NioSelectorConcurrencyDetector.Report::hasIssues, out);
+        ifIssue(nioAsyncChannelConcurrencyDetector,
+                NioAsyncChannelConcurrencyDetector::analyze,
+                NioAsyncChannelConcurrencyDetector.Report::hasIssues, out);
+        ifIssue(mappedByteBufferLifecycleRaceDetector,
+                MappedByteBufferLifecycleRaceDetector::analyze,
+                MappedByteBufferLifecycleRaceDetector.Report::hasIssues, out);
+        ifIssue(coroutineCancellationSwallowingDetector,
+                CoroutineCancellationSwallowingDetector::analyze,
+                CoroutineCancellationSwallowingDetector.Report::hasIssues, out);
+        ifIssue(unstructuredCoroutineLeakDetector,
+                UnstructuredCoroutineLeakDetector::analyze,
+                UnstructuredCoroutineLeakDetector.Report::hasIssues, out);
+        ifIssue(kotlinFlowAndChannelConcurrencyDetector,
+                KotlinFlowAndChannelConcurrencyDetector::analyze,
+                KotlinFlowAndChannelConcurrencyDetector.Report::hasIssues, out);
+        ifIssue(virtualThreadNativeCarrierHoldDetector,
+                VirtualThreadNativeCarrierHoldDetector::analyze,
+                VirtualThreadNativeCarrierHoldDetector.Report::hasIssues, out);
+        ifIssue(intrinsicMonitorOnSynchronizerDetector,
+                IntrinsicMonitorOnSynchronizerDetector::analyze,
+                IntrinsicMonitorOnSynchronizerDetector.Report::hasIssues, out);
+        ifIssue(discardedTaskFutureDetector,
+                DiscardedTaskFutureDetector::analyze,
+                DiscardedTaskFutureDetector.Report::hasIssues, out);
+        ifIssue(sharedServiceLoaderDetector,
+                SharedServiceLoaderDetector::analyze,
+                SharedServiceLoaderDetector.Report::hasIssues, out);
+        ifIssue(unreachableMaxPoolSizeDetector,
+                UnreachableMaxPoolSizeDetector::analyze,
+                UnreachableMaxPoolSizeDetector.Report::hasIssues, out);
+        ifIssue(blockingCleanerActionDetector,
+                BlockingCleanerActionDetector::analyze,
+                BlockingCleanerActionDetector.Report::hasIssues, out);
+        ifIssue(fileCheckThenActDetector,
+                FileCheckThenActDetector::analyze,
+                FileCheckThenActDetector.Report::hasIssues, out);
 
         lastGrades = out.grades();
         lastSeverities = out.severities();

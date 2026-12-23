@@ -21,6 +21,8 @@ From the 3.6.0 sources: `TransactionalCache.commit` puts every buffered entry in
 
 **What found it:** the probe's invariant. No detector reported the stale entry; the order is legal at every shared access.
 
+Since #1945 one does. On 2026-12-22 `StaleCacheProbeTest` with `detectAll = true` and 1.17.0-SNAPSHOT gave a `NonAtomicConcurrentMapUpdateDetector` prompt, "Stale write-back", first at `PerpetualCache.putObject(PerpetualCache.java:49)`: 129 and 155 times in two runs of 100 rounds, 36 and 45 of which ended with an old balance cached. A second one named the key list of `LruCache`, which is cleared and filled with it. The default preset does not run this detector.
+
 ## MyBatis detector output
 
 `MyBatisReadProbeTest` (600 bodies, shared factory, cold dynamic SQL) got every row right.

@@ -129,6 +129,9 @@ class AgentSharedInstanceHooksEachAloneTest {
         if (type == java.util.StringTokenizer.class) {
             return new java.util.StringTokenizer("a b c d e f g h i j k l m n o p");
         }
+        if (type == java.util.ServiceLoader.class) {
+            return java.util.ServiceLoader.load(java.nio.file.spi.FileSystemProvider.class);
+        }
         if (type == java.util.Iterator.class) {
             return new java.util.ArrayList<>(java.util.Collections.nCopies(64, 1)).iterator();
         }
@@ -302,6 +305,9 @@ class AgentSharedInstanceHooksEachAloneTest {
             }
             if (receiver instanceof Calendar) {
                 return AsyncTestContext.calendarDetector().analyze().hasIssues();
+            }
+            if (receiver instanceof java.util.ServiceLoader) {
+                return AsyncTestContext.sharedServiceLoaderDetector().analyze().hasIssues();
             }
             if (receiver instanceof java.util.StringTokenizer || receiver instanceof java.text.BreakIterator
                     || receiver instanceof java.util.Iterator) {

@@ -18,7 +18,7 @@ fails a pinned test that has none, and derives the table below and the row table
 | Kind | Means |
 |---|---|
 | `DETECTOR` | the test asserts that a detector reports the defect |
-| `SPEC` | a ready-made check fails it: `SequentialSpec.winners`, `cleanLoans`, `latestWrite`, `RunOutcomes.assertRunAtMostOnce`, `assertAcknowledgedApplied`, `injectInterrupts`, `AsyncAssert.assertDeliveryRecovers` |
+| `SPEC` | a ready-made check fails it: `SequentialSpec.winners`, `cleanLoans`, `latestWrite`, `RunOutcomes.assertRunAtMostOnce`, `assertAcknowledgedApplied`, `assertNotCalledBackAfterCancel`, `assertStateOrder`, `injectInterrupts`, `AsyncAssert.assertDeliveryRecovers`, `AsyncAssert.assertSettles` |
 | `INVARIANT` | an assertion the test's author wrote fails it |
 | `EXCEPTION` | the library throws in the body and the run fails, with no check written |
 | `MISS` | the test pins that the defect happens and no detector reports it |
@@ -26,34 +26,36 @@ fails a pinned test that has none, and derives the table below and the row table
 | Caught by | Tests | Findings |
 |---|---|---|
 | DETECTOR | 11 | 9 |
-| SPEC | 16 | 16 |
-| INVARIANT | 64 | 63 |
+| SPEC | 20 | 20 |
+| INVARIANT | 62 | 61 |
 | EXCEPTION | 4 | 4 |
-| MISS | 1 | 1 |
-| all | 96 | 92 |
+| MISS | 2 | 1 |
+| all | 99 | 94 |
 
-Four findings have two tests each, so 96 tests pin 92 findings: #1894 (both `INVARIANT`), #1915 (one
-`INVARIANT`, one `SPEC`), and #1885 and #1886, each pinned both as an agent pair in `Corpus` and as a
+Five findings have two tests each, so 99 tests pin 94 findings: #1884 (both `MISS`, on DataSketches
+7.0.1 and 9.1.0), #1894 (both `INVARIANT`), #1915 (one `INVARIANT`, one `SPEC`), and #1885 and #1886, each pinned both as an agent pair in `Corpus` and as a
 defect test (`AgentPairLibraryDefectTest`) the usefulness comparison runs (#2083). The per-kind
-findings add up to 93 because #1915 counts under both `INVARIANT` and `SPEC`. Read as a whole:
+findings add up to 95 because #1915 counts under both `INVARIANT` and `SPEC`. Read as a whole:
 
-- **Detectors catch 9 of 92 pinned findings.** Five are lost interrupts (HdrHistogram, Eclipse
+- **Detectors catch 9 of 94 pinned findings.** Five are lost interrupts (HdrHistogram, Eclipse
   Collections, Netty, MINA SSHD, Flyway); the other four are shared state: Velocity's and Camel's in
   corpus-eval, and MINA's encoder (`SHARED_CHARSET_CODER`) and JGroups' counter
   (`ATOMICITY_VIOLATIONS`) in the agent pairs.
-- **Ready-made checks catch 16.** Thirteen are defects that #1938, #1939, #1940, #1941 or #1719 turned
-  from a hand-written assertion into a spec call. One is Milo's reconnect delay (#1948), pinned
-  with `AsyncAssert.assertDeliveryRecovers` and a `LoopbackLink` when its build was added. The
-  other two are lost interrupts, Solr's commit
+- **Ready-made checks catch 20.** Fifteen are defects that #1938, #1939, #1940, #1941, #1719, #1971 or
+  #2023 turned from a hand-written assertion into a spec call. Three are reconnect
+  defects, pinned over a `LoopbackLink` when their builds were added: Milo's delay (#1948) and
+  RSocket's stalled resume (#1953) with `AsyncAssert.assertDeliveryRecovers`, and the HiveMQ
+  client's redelivery loop (#1951) with `AsyncAssert.assertSettles`. The other two are lost interrupts, Solr's commit
   (#1996) and Dubbo's `ActiveLimitFilter` (#2012), that #2081 moved from a hand-built interrupter
   to `injectInterrupts(true)` (#2041). Neo4j's (#1990) stays `INVARIANT`: its `beginTx()` throws
-  with the flag cleared, and `injectInterrupts` counts any exception as the interrupt passed on
-  (#2078).
-- **The author's own assertion catches 63 findings,** and the library throwing catches 4 more. That is
+  with the flag cleared, and `injectInterrupts` counts any exception as the interrupt passed on.
+  Since 1.17.0 a body can judge such a call itself with `AsyncTestContext.interruptInjected()`
+  (#2078); the pinned test has not been moved.
+- **The author's own assertion catches 61 findings,** and the library throwing catches 4 more. That is
   the product too: the run puts the threads in the window, and the check is a line of the test. It
   is not a detector finding, and the README says so.
 - **One is a recorded miss:** DataSketches' `compact()` throws while writers update and no detector
-  reports it (`LibraryDefectKnownMissTest`).
+  reports it (`LibraryDefectKnownMissTest` on 7.0.1, `CompactWhileWritingTest` on 9.1.0).
 
 Not pinned: #1910 and #1912 (Moquette 0.18, which is not on Maven Central) and #1935 (Cojen Tupl
 online snapshots during compaction, no test yet). All three are open.
@@ -98,6 +100,7 @@ the next candidate.
 | #1882 | corpus-eval | `QuartzLibraryDefectTest` | EXCEPTION | deleteJob throws |
 | #1883 | corpus-eval | `DropwizardMetricsLibraryDefectTest` | EXCEPTION | counter racing remove throws a false type error |
 | #1884 | corpus-eval | `LibraryDefectKnownMissTest` | MISS | compact() throws and no detector reports it |
+| #1884 | regressions/datasketches | `CompactWhileWritingTest` | MISS | compact() throws and no detector reports it |
 | #1885 | corpus-eval | `AgentPairLibraryDefectTest` | DETECTOR | AtomicityValidator |
 | #1885 | corpus-eval | `Corpus` | DETECTOR | ATOMICITY_VIOLATIONS |
 | #1886 | corpus-eval | `AgentPairLibraryDefectTest` | DETECTOR | SharedCharsetCoderDetector |
@@ -151,6 +154,8 @@ the next candidate.
 | #1933 | regressions/tupl | `RolledBackLargeValueTest` | INVARIANT |  |
 | #1934 | regressions/tupl | `ReopenAfterRollbackTest` | INVARIANT |  |
 | #1948 | regressions/milo | `ReconnectDelayTest` | SPEC | AsyncAssert.assertDeliveryRecovers |
+| #1951 | regressions/hivemq-client | `RedeliveryLoopTest` | SPEC | AsyncAssert.assertSettles |
+| #1953 | regressions/rsocket | `HalfOpenResumeTest` | SPEC | AsyncAssert.assertDeliveryRecovers |
 | #1988 | regressions/jedis | `ConcurrentSubscribeTest` | INVARIANT |  |
 | #1990 | regressions/neo4j | `InterruptedBeginTxTest` | INVARIANT |  |
 | #1991 | regressions/lmdbjava | `ConcurrentEnvCloseTest` | INVARIANT |  |
@@ -171,9 +176,9 @@ the next candidate.
 | #2016 | regressions/r2dbc-pool | `CancelledCloseTest` | INVARIANT |  |
 | #2017 | regressions/r2dbc-pool | `ValidationThrowTest` | INVARIANT |  |
 | #2018 | regressions/smallrye-fault-tolerance | `TimeoutEdgeInterruptTest` | INVARIANT |  |
-| #2019 | regressions/smallrye-fault-tolerance | `CircuitBreakerObserverTest` | INVARIANT |  |
+| #2019 | regressions/smallrye-fault-tolerance | `CircuitBreakerObserverTest` | SPEC | RunOutcomes.assertStateOrder |
 | #2020 | regressions/calcite | `SharedConnectionStatementsTest` | INVARIANT |  |
-| #2025 | regressions/openfeign | `CancelDuringRetrySleepTest` | INVARIANT |  |
+| #2025 | regressions/openfeign | `CancelDuringRetrySleepTest` | SPEC | RunOutcomes.assertNotCalledBackAfterCancel |
 | #2026 | regressions/openfeign | `RacingFirstCallersTest` | INVARIANT |  |
 | #2027 | regressions/angus-mail | `StopBeforeStartTest` | INVARIANT |  |
 | #2029 | regressions/jersey | `SseBurstTest` | INVARIANT |  |

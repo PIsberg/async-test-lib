@@ -84,6 +84,23 @@ public class AsyncTestInvocationInterceptor implements InvocationInterceptor, Af
         // Skipping proceed() is valid per JUnit's contract (Fix 6).
         invocation.skip();
         AsyncTestConfig config = AsyncTestConfig.from(asyncTest, threadCount);
+        // The runner refuses -Dasynctest.attributeUnownedThreads=true under parallel execution (#2252).
+        ConcurrencyRunner.junitParallel(runsInParallel(extensionContext));
+        try {
+            runOnThisThread(invocationContext, extensionContext, config);
+        } finally {
+            ConcurrencyRunner.junitParallel(false);
+        }
+    }
+
+    /** {@return whether {@code context}'s engine runs tests in parallel; {@code false} for no context} */
+    private static boolean runsInParallel(@Nullable ExtensionContext context) {
+        return context != null && context.getConfigurationParameter(
+                "junit.jupiter.execution.parallel.enabled", Boolean::parseBoolean).orElse(false);
+    }
+
+    private static void runOnThisThread(ReflectiveInvocationContext<Method> invocationContext,
+                                        ExtensionContext extensionContext, AsyncTestConfig config) throws Throwable {
         // Only a class with an @AfterEach can close a pool after analysis; elsewhere the verdict
         // is reported inline, as before (#996). The same goes for an @AfterAll, which may stop a
         // class-scoped fixture's threads (#2080). Either may sit on an enclosing class of a @Nested one.

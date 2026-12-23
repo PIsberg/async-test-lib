@@ -271,9 +271,9 @@ Severity is now worth gating on, which it was not before 1.9.7. Until then 86 of
 shipping at the time, 142 in all, set no severity at all and `IssueSeverity.fromReport`
 returned `HIGH` for every one of them, so `failOn = HIGH` was close to "fail on anything". Every detector now states a severity
 per finding in its structured findings (since #801; before that some stated it in their report
-text or in `DetectorDefaultSeverity`, and they kept that severity), and
+text or in `DetectorDefaultSeverity`, and all but the leaked thread, leaked lock and queue findings, now `HIGH` (#1583), kept that severity), and
 `DetectorSeverityMarkerTest` fails the build if one does not. If you are upgrading and your gate
-suddenly passes, read the changelog: nineteen of them that used to arrive as `HIGH` now declare
+suddenly passes, read the 1.12 entries in [CHANGELOG-ARCHIVE.md](CHANGELOG-ARCHIVE.md): nineteen of them that used to arrive as `HIGH` now declare
 `MEDIUM` or `LOW`, and since 1.12.3 the gate reads the severity a detector put in its structured
 findings instead of falling back to `HIGH` when its text carried no marker.
 

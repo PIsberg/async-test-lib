@@ -29,10 +29,10 @@ import java.util.concurrent.locks.ReentrantReadWriteLock;
  *
  * <p>The choice is PCT's (Burckhardt, Kothari, Musuvathi, Nagarakatte, ASPLOS 2010). Each worker
  * gets a distinct random priority, and the highest-priority worker that is ready runs. At
- * {@link #DEPTH} - 1 random steps the worker running drops below every initial priority, which is
- * what lets a lower one in between two of its accesses. PCT draws those steps from the total
- * number of steps, which a round only knows once it is over, so the bound is drawn from the seed
- * too, between 4 and 4,096 on a log scale: rounds with a few points and rounds with thousands
+ * depth - 1 random steps (the test's {@code scheduleDepth}, {@link #DEPTH} by default) the worker
+ * running drops below every initial priority, which is what lets a lower one in between two of its
+ * accesses. PCT draws those steps from the total number of steps, which a round only knows once it
+ * is over, so the bound is drawn from the seed too, between 4 and 4,096 on a log scale: rounds with a few points and rounds with thousands
  * both get change points that land.
  *
  * <p>The schedule knows which worker holds which exclusive lock (#1022). Entering a monitor or taking
@@ -77,12 +77,12 @@ import java.util.concurrent.locks.ReentrantReadWriteLock;
  */
 @AICore(
     sensitivity = "High",
-    note = "A seed replays a round only while every decision of who runs next depends on state changed at scheduling points: statuses, priorities, the step count, and the lock holds and pending acquisitions grant() consults (#1022). grant() reads no clock and no thread state; only watch() may, and each decision watch() makes is counted as an escape, which tells the runner the seed no longer replays, except the two whose outcome the holds and statuses alone decide (an ended child; a worker blocked entering a monitor a paused peer holds, #2112). grant() must keep handing the round out when every ready worker waits on a held lock, counted as a fallback, or correct wait/notify code stalls (ControlledScheduleLockTest). A grant() that read time or thread state, or an escape left uncounted, still passes every run and makes the printed replay line a false promise. The full rules (stale holds, adopted threads and tasks, rendezvous, interrupts, closed rounds; #1021 to #1495) are in docs/architecture/controlled-schedule.md."
+    note = "A seed replays a round only while every decision of who runs next depends on state changed at scheduling points: statuses, priorities, the step count, and the lock holds and pending acquisitions grant() consults (#1022). grant() reads no clock and no thread state; only watch() may, and the look at what escaped workers still hold (#2220), whose round no longer replays anyway; each decision watch() makes is counted as an escape, which tells the runner the seed no longer replays, except the two whose outcome the holds and statuses alone decide (an ended child; a worker blocked entering a monitor a paused peer holds, #2112). grant() must keep handing the round out when every ready worker waits on a held lock, counted as a fallback, or correct wait/notify code stalls (ControlledScheduleLockTest). A grant() that read time or thread state, or an escape left uncounted, still passes every run and makes the printed replay line a false promise. The full rules (stale holds, adopted threads and tasks, rendezvous, interrupts, closed rounds; #1021 to #1495) are in docs/architecture/controlled-schedule.md."
 )
 public final class ControlledSchedule {
 
-    /** PCT's bug depth: {@code DEPTH - 1} priority change points per round. */
-    static final int DEPTH = 3;
+    /** PCT's bug depth when the test sets none: {@code DEPTH - 1} priority change points per round. */
+    public static final int DEPTH = 3;
 
     /** How often a waiting worker checks whether the running one has stopped running. */
     private static final long POLL_NANOS = TimeUnit.MILLISECONDS.toNanos(1);
@@ -124,6 +124,9 @@ public final class ControlledSchedule {
     private static final Map<Thread, Adoption> ADOPTED = new ConcurrentHashMap<>();
 
     private record Adoption(ControlledSchedule schedule, int slot) {}
+
+    /** A lock {@code slot} held {@code holds} times before a wait that released it. */
+    private record LetGo(int slot, Object held, int holds) {}
 
     /** OUTSIDE: waiting in a wait the library runs, such as a rendezvous, and not escaped (#1021). */
     private enum Status { ABSENT, READY, RUNNING, ESCAPED, OUTSIDE, DONE }
@@ -200,6 +203,11 @@ public final class ControlledSchedule {
     // Declared as IdentityHashMap so no reader takes it for an equals map (Error Prone IdentityHashMapUsage).
     @SuppressWarnings("PMD.LooseCoupling")
     private final IdentityHashMap<Object, int[]> owners = new IdentityHashMap<>();
+    /** Holds an escaped worker let go in a wait no woven call reported, until it is back (#2220). */
+    private final List<LetGo> letGo = new ArrayList<>();
+    /** When {@link #dropHoldsWaitingWorkersLetGo} last looked. */
+    private long lastHoldCheck = System.nanoTime();
+    private final int depth;
     private final long[] changePoints;
     private int nextChange;
     private int lowest;
@@ -231,8 +239,9 @@ public final class ControlledSchedule {
      */
     private boolean returning;
 
-    private ControlledSchedule(int workers, long seed) {
+    private ControlledSchedule(int workers, long seed, int depth) {
         this.seed = seed;
+        this.depth = depth;
         this.workers = workers;
         this.count = workers;
         this.slots = new Worker[workers];
@@ -257,11 +266,11 @@ public final class ControlledSchedule {
         }
         this.priority = new int[workers];
         for (int i = 0; i < workers; i++) {
-            priority[i] = DEPTH + order[i];
+            priority[i] = depth + order[i];
         }
         int exponent = 2 + random.nextInt(11);
         long bound = 1L << exponent;
-        this.changePoints = new long[DEPTH - 1];
+        this.changePoints = new long[depth - 1];
         for (int i = 0; i < changePoints.length; i++) {
             changePoints[i] = 1 + random.nextLong(bound);
         }
@@ -277,10 +286,27 @@ public final class ControlledSchedule {
      * @return the round's schedule
      */
     public static ControlledSchedule open(int workers, long seed) {
+        return open(workers, seed, DEPTH);
+    }
+
+    /**
+     * Opens the schedule for one round at a depth of the test's own (#2111).
+     *
+     * @param workers the round's worker count
+     * @param seed    the round's replay seed
+     * @param depth   PCT's bug depth; the round drops a priority {@code depth - 1} times. The order
+     *                depends on the seed and the depth together
+     * @return the round's schedule
+     * @since 1.17.0
+     */
+    public static ControlledSchedule open(int workers, long seed, int depth) {
         if (workers < 1) {
             throw new IllegalArgumentException("workers must be positive, was " + workers);
         }
-        ControlledSchedule schedule = new ControlledSchedule(workers, seed);
+        if (depth < 1) {
+            throw new IllegalArgumentException("depth must be positive, was " + depth);
+        }
+        ControlledSchedule schedule = new ControlledSchedule(workers, seed, depth);
         OPEN.incrementAndGet();
         return schedule;
     }
@@ -679,6 +705,7 @@ public final class ControlledSchedule {
         lock.lock();
         try {
             endUnseenMonitorWait(worker.slot);
+            takeBackLetGo(worker.slot);
             dropHoldsNotHeld(worker.slot);
             status[worker.slot] = Status.DONE;
             pending[worker.slot] = null;
@@ -734,6 +761,7 @@ public final class ControlledSchedule {
             if (endUnseenMonitorWait(slot) && running == slot) {
                 running = -1;
             }
+            takeBackLetGo(slot);
             dropHoldsNotHeld(slot);
             pending[slot] = acquiring;
             joining[slot] = -1;
@@ -741,7 +769,7 @@ public final class ControlledSchedule {
                 steps++;
                 streak++;
                 while (nextChange < changePoints.length && changePoints[nextChange] <= steps) {
-                    priority[slot] = DEPTH - 1 - nextChange;
+                    priority[slot] = depth - 1 - nextChange;
                     nextChange++;
                 }
                 if (streak >= SPIN_LIMIT) {
@@ -891,15 +919,15 @@ public final class ControlledSchedule {
             children[slot] = child;
             // A rank among the slots already in the round, drawn from the seed and the slot, which
             // the order of the starts decides: PCT's random priority, given later. The ranks above
-            // it move up one, so the unlowered priorities stay DEPTH, DEPTH + 1, ... with no tie,
-            // and a lowered priority (below DEPTH) stays below every rank.
+            // it move up one, so the unlowered priorities stay depth, depth + 1, ... with no tie,
+            // and a lowered priority (below depth) stays below every rank.
             int rank = new SplittableRandom(seed ^ (0x9E3779B97F4A7C15L * (slot + 1))).nextInt(slot + 1);
             for (int i = 0; i < slot; i++) {
-                if (priority[i] >= DEPTH + rank) {
+                if (priority[i] >= depth + rank) {
                     priority[i]++;
                 }
             }
-            priority[slot] = DEPTH + rank;
+            priority[slot] = depth + rank;
             // A candidate from the start, so who runs next never depends on how long the OS takes
             // to start the thread: a child granted before it arrives is waited for.
             status[slot] = Status.READY;
@@ -928,11 +956,11 @@ public final class ControlledSchedule {
             children[slot] = null;
             int rank = new SplittableRandom(seed ^ (0x9E3779B97F4A7C15L * (slot + 1))).nextInt(slot + 1);
             for (int i = 0; i < slot; i++) {
-                if (priority[i] >= DEPTH + rank) {
+                if (priority[i] >= depth + rank) {
                     priority[i]++;
                 }
             }
-            priority[slot] = DEPTH + rank;
+            priority[slot] = depth + rank;
             status[slot] = Status.READY;
             return new Adoption(this, slot);
         } finally {
@@ -1110,6 +1138,7 @@ public final class ControlledSchedule {
                 return;
             }
             boolean unseen = escapeUnseenWaiter(slot);
+            takeBackLetGo(slot);
             displaceWaiter(slot, held);
             take(slot, held);
             if (unseen) {
@@ -1200,6 +1229,7 @@ public final class ControlledSchedule {
         lock.lock();
         try {
             boolean unseen = escapeUnseenWaiter(worker.slot);
+            takeBackLetGo(worker.slot);
             dropHold(worker.slot, held);
             if (unseen) {
                 grantIfIdle();                  // after the table says it is free
@@ -1214,6 +1244,7 @@ public final class ControlledSchedule {
         worker.inside = true;
         lock.lock();
         try {
+            takeBackLetGo(worker.slot);
             for (Map.Entry<Object, int[]> hold : owners.entrySet()) {
                 if (hold.getValue()[0] == worker.slot && hold.getKey() instanceof ReentrantLock held
                         && held.isHeldByCurrentThread()) {
@@ -1236,6 +1267,7 @@ public final class ControlledSchedule {
         worker.inside = true;
         lock.lock();
         try {
+            takeBackLetGo(worker.slot);
             int[] owner = owners.get(held);
             if (owner == null || owner[0] != worker.slot) {
                 return 0;
@@ -1287,6 +1319,92 @@ public final class ControlledSchedule {
             // Let go unseen, at the throw: the JVM handed it on then, to a recorded waiter or to the
             // holder entering again, whichever came first, and the table cannot say which.
             dropped.forEach(this::escapeWaitersOn);
+        }
+    }
+
+    /**
+     * Drops the holds escaped workers let go in a wait no woven call reported: an {@code Object.wait}
+     * outside {@code includes=}, a {@code super.wait()}, the condition of a write lock (#2220). Kept, such
+     * a hold withholds the lock from the peer that is to notify for as long as any other worker can run.
+     * Looks only at escaped workers, whose round has already counted an escape and no longer replays, so
+     * reading thread state here breaks no promise. Lock held.
+     *
+     * @return whether a hold was dropped
+     */
+    private boolean dropHoldsWaitingWorkersLetGo() {
+        int from = letGo.size();
+        for (int i = 0; i < count; i++) {
+            Worker worker = slots[i];
+            if (worker == null || status[i] != Status.ESCAPED || !holdsAny(i)) {
+                continue;
+            }
+            Thread.State state = worker.thread.getState();
+            if (state == Thread.State.WAITING || state == Thread.State.TIMED_WAITING) {
+                collectLetGo(i, worker.thread);
+            }
+        }
+        boolean dropped = letGo.size() > from;
+        for (LetGo gone : List.copyOf(letGo.subList(from, letGo.size()))) {
+            owners.remove(gone.held());
+            handOver(gone.held());
+        }
+        return dropped;
+    }
+
+    /** Lock held. */
+    private boolean holdsAny(int slot) {
+        for (int[] owner : owners.values()) {
+            if (owner[0] == slot) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /** Adds to {@link #letGo} the holds of {@code slot} its waiting {@code thread} no longer has. Lock held. */
+    private void collectLetGo(int slot, Thread thread) {
+        // Null for a virtual thread, an adopted child's, which ThreadMXBean does not report.
+        ThreadInfo info = thread.isVirtual() ? null : Monitors.THREADS.getThreadInfo(thread.threadId());
+        LockInfo waitedOn = info == null ? null : info.getLockInfo();
+        for (Map.Entry<Object, int[]> hold : owners.entrySet()) {
+            Object held = hold.getKey();
+            if (hold.getValue()[0] == slot && (held instanceof Lock ? isFree(held) : isMonitor(held, waitedOn))) {
+                letGo.add(new LetGo(slot, held, hold.getValue()[1]));
+            }
+        }
+    }
+
+    private static boolean isMonitor(Object held, @Nullable LockInfo info) {
+        return info != null && System.identityHashCode(held) == info.getIdentityHashCode()
+                && held.getClass().getName().equals(info.getClassName());
+    }
+
+    /** Whether nobody holds {@code lock}, as far as it can be asked: a write lock says so only in its text. */
+    private static boolean isFree(Object lock) {
+        if (lock instanceof ReentrantLock reentrant) {
+            return !reentrant.isLocked();
+        }
+        return lock.getClass() == ReentrantReadWriteLock.WriteLock.class
+                && lock.toString().endsWith("[Unlocked]");
+    }
+
+    /**
+     * Records again the holds {@link #dropHoldsWaitingWorkersLetGo} dropped for {@code slot}, whose thread,
+     * the calling one, is back from the wait, where it still has them. Lock held.
+     */
+    private void takeBackLetGo(int slot) {
+        if (letGo.isEmpty()) {
+            return;
+        }
+        for (Iterator<LetGo> gone = letGo.iterator(); gone.hasNext();) {
+            LetGo hold = gone.next();
+            if (hold.slot() == slot) {
+                gone.remove();
+                if (heldByCallingThread(hold.held())) {
+                    displaceWaiter(slot, hold.held());
+                    owners.put(hold.held(), new int[] {slot, hold.holds()});
+                }
+            }
         }
     }
 
@@ -1580,8 +1698,7 @@ public final class ControlledSchedule {
         for (Map.Entry<Object, int[]> hold : owners.entrySet()) {
             Object held = hold.getKey();
             int holder = hold.getValue()[0];
-            if (!(held instanceof Lock) && System.identityHashCode(held) == wanted.getIdentityHashCode()
-                    && held.getClass().getName().equals(wanted.getClassName())
+            if (!(held instanceof Lock) && isMonitor(held, wanted)
                     && holder != slot && status[holder] == Status.READY && !blockedOnMonitor(holder)) {
                 monitor = held;
                 break;
@@ -1613,8 +1730,11 @@ public final class ControlledSchedule {
         while (running != worker.slot && !closed) {
             try {
                 // Signalled means the round changed hands just now, to a worker that has not
-                // started yet; only a poll that timed out has anything to watch.
-                if (turn.awaitNanos(POLL_NANOS) <= 0L) {
+                // started yet; only a poll that timed out has a running worker to watch. An escaped one
+                // can let a lock go while a peer takes turn after turn, so no poll ever times out.
+                boolean timedOut = turn.awaitNanos(POLL_NANOS) <= 0L;
+                checkEscapedHolders();
+                if (timedOut) {
                     watch();
                 }
             } catch (InterruptedException e) {
@@ -1649,6 +1769,21 @@ public final class ControlledSchedule {
         if (running == worker.slot) {
             acknowledged = true;
             acknowledgedAt = System.nanoTime();
+        }
+    }
+
+    /** Run by a waiting worker, lock held: at most once a poll interval, and only while a lock is held. */
+    private void checkEscapedHolders() {
+        if (escapes == 0 || owners.isEmpty()) {
+            return;
+        }
+        long now = System.nanoTime();
+        if (now - lastHoldCheck < POLL_NANOS) {
+            return;
+        }
+        lastHoldCheck = now;
+        if (dropHoldsWaitingWorkersLetGo()) {
+            grantIfIdle();
         }
     }
 
@@ -1697,6 +1832,7 @@ public final class ControlledSchedule {
                 status[running] = Status.ESCAPED;
                 escapes++;
                 running = -1;
+                dropHoldsWaitingWorkersLetGo();
                 grant();
             }
         } else if (started && childEnded()) {

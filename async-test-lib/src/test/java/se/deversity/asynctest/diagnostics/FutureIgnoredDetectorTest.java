@@ -136,4 +136,46 @@ public class FutureIgnoredDetectorTest {
         d.recordSubmit(future, "task", Thread.currentThread());
         assertFalse(d.analyze().hasIssues(), d.analyze().toString());
     }
+
+    @Test
+    void aDiscardedFailureNamesTheCallThatReturnedIt() {
+        FutureIgnoredDetector detector = new FutureIgnoredDetector();
+        CompletableFuture<Void> failed = CompletableFuture.failedFuture(new IllegalStateException("lost"));
+        detector.recordDiscarded(failed, Thread.currentThread(), "the call",
+                "com.example.Orders#place(Orders.java:42)");
+        CompletableFuture<Void> unplaced = CompletableFuture.failedFuture(new IllegalArgumentException("too"));
+        detector.recordDiscarded(unplaced, Thread.currentThread(), "the call");
+
+        var report = detector.analyze();
+        String text = report.toString();
+        assertTrue(text.contains("accessed at: submitted Orders.place(Orders.java:42)"), text);
+        assertEquals(1, text.split("accessed at", -1).length - 1, "the other call gave no place: " + text);
+        assertEquals(1, report.structuredViolations.stream().filter(v -> !v.sites().isEmpty()).count(), text);
+    }
+
+    @Test
+    void aFailedPeriodicTaskNamesWhereItWasScheduled() {
+        FutureIgnoredDetector detector = new FutureIgnoredDetector();
+        detector.recordPeriodic(CompletableFuture.failedFuture(new IllegalStateException("lost")),
+                Thread.currentThread(), "scheduleAtFixedRate", "com.example.Heart#beat(Heart.java:7)");
+
+        String text = detector.analyze().toString();
+        assertTrue(text.contains("accessed at: submitted Heart.beat(Heart.java:7)"), text);
+    }
+
+    @Test
+    void twoEqualFailuresEachNameTheirOwnCall() {
+        FutureIgnoredDetector detector = new FutureIgnoredDetector();
+        for (int line : new int[] {42, 77}) {
+            detector.recordDiscarded(CompletableFuture.failedFuture(new IllegalStateException("lost")),
+                    Thread.currentThread(), "the call", "com.example.Orders#place(Orders.java:" + line + ")");
+        }
+
+        var report = detector.analyze();
+        String text = report.toString();
+        assertTrue(text.contains("(Orders.java:42)") && text.contains("(Orders.java:77)"), text);
+        assertEquals(java.util.Set.of(42, 77), report.structuredViolations.stream()
+                .flatMap(v -> v.sites().stream()).map(SiteCapture.Site::lineNumber)
+                .collect(java.util.stream.Collectors.toSet()), text);
+    }
 }

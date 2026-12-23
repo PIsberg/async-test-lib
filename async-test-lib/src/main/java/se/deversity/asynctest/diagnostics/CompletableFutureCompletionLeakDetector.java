@@ -7,9 +7,12 @@ import java.time.Instant;
 import org.jspecify.annotations.Nullable;
 
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.Collections;
+import java.util.IdentityHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.TimeUnit;
@@ -28,13 +31,13 @@ import java.util.concurrent.TimeUnit;
  * <p>A future the test registers by name is reported whenever it stays pending. A future the agent saw
  * being built is reported only when something waits for it: a woven {@code get} met it
  * pending, a thread waits in it at the end, or a step is chained to it, or the method that built it
- * returned it to its caller (#1741), or a woven store left it in a JDK map that still holds it when the
- * run ends (#1803). One that nothing waits for and that was never handed out cannot
+ * returned it to its caller (#1741), or a woven store left it in a JDK map (#1803), collection or queue
+ * (#1854) that still holds it when the run ends. One that nothing waits for and that was never handed out cannot
  * leave anyone stuck. Code that builds a future before {@code putIfAbsent} and drops it when it loses
  * leaves many of those (#1735), and a loser stays silent even when a helper built and returned it. A
  * getter returning a future another method built does not count: a request's reply future is pending
  * until the reply comes. Nor does a future kept in a field, for the same reason, or one taken back
- * out of its map.
+ * out of its map, collection or queue.
  *
  * <p><strong>Usage:</strong>
  * <pre>{@code
@@ -86,7 +89,7 @@ public class CompletableFutureCompletionLeakDetector {
         /** Whether the test registered it, or a woven wait met it pending; either way it counts. */
         volatile boolean wanted;
 
-        /** The woven method that built it, when that method returns a future (#1741). */
+        /** The woven method that built it, when that method returns a future or {@code Object} (#1741, #1804). */
         volatile @Nullable String builtIn;
 
         /** Whether the method that built it returned it, and no {@code putIfAbsent} dropped it since. */
@@ -94,6 +97,9 @@ public class CompletableFutureCompletionLeakDetector {
 
         /** The map and key a woven store last put it under, or {@code null} if none did (#1803). */
         volatile @Nullable StoredAt storedAt;
+
+        /** The collection or queue a woven store last put it in, weakly, or {@code null} (#1854). */
+        volatile @Nullable WeakReference<Collection<?>> addedTo;
 
         FutureState(CompletableFuture<?> future, @Nullable String name, UnnamedLabels labels) {
             this.name = name != null ? name : labels.of(future, "future");
@@ -159,7 +165,7 @@ public class CompletableFutureCompletionLeakDetector {
 
     /**
      * Registers a future the agent saw being built in {@code site}, a method that returns a future
-     * (#1741). Counts as a leak when something waits for it, or when that same method returns it.
+     * or {@code Object} (#1741, #1804). Counts as a leak when something waits for it, or when that same method returns it.
      *
      * @param future the future the constructor built
      * @param site   the method that built it
@@ -215,6 +221,27 @@ public class CompletableFutureCompletionLeakDetector {
     }
 
     /**
+     * Records that a woven store is putting this future into {@code collection} (#1854). If it is still
+     * there, pending, when the run ends, it counts as a leak even with nothing waiting for it, as one
+     * left in a map does: a waiter queued for a turn that never came. One taken back out says nothing. A
+     * future never registered is ignored.
+     *
+     * @param future     the future being stored
+     * @param collection the collection or queue it goes into, which must be a JDK one, since the check
+     *                   walks it
+     * @since 1.17.0
+     */
+    public void recordObservedFutureAdded(CompletableFuture<?> future, Collection<?> collection) {
+        if (!enabled || future == null) {
+            return;
+        }
+        FutureState state = futures.get(new IdentityKey(future));
+        if (state != null) {
+            state.addedTo = new WeakReference<>(collection);
+        }
+    }
+
+    /**
      * Records that this future was offered to {@code putIfAbsent} and lost (#1741): the map kept
      * another one, so a return from the method that built it no longer makes it count.
      *
@@ -251,15 +278,48 @@ public class CompletableFutureCompletionLeakDetector {
     /**
      * {@return whether a future is pending and something depends on it} The future counts the threads
      * waiting in it and the steps chained to it.
+     *
+     * @param contents what each collection holds, for one count
      */
-    private static boolean isLeak(IdentityKey key, FutureState state) {
+    private static boolean isLeak(IdentityKey key, FutureState state, Contents contents) {
         CompletableFuture<?> future = (CompletableFuture<?>) key.referent();
         if (state.completed || future.isDone()) {
             return false;
         }
         StoredAt storedAt = state.storedAt;
         return state.wanted || state.returned || future.getNumberOfDependents() > 0
-                || (storedAt != null && storedAt.stillHolds(future));
+                || (storedAt != null && storedAt.stillHolds(future)) || contents.hold(state.addedTo, future);
+    }
+
+    /**
+     * What the collections hold at the end of the run, by identity, read as the futures of one count ask,
+     * so a queue of thousands of futures is walked once and not once for each (#1854).
+     */
+    private static final class Contents {
+
+        // Declared as IdentityHashMap so no reader takes it for an equals map (Error Prone IdentityHashMapUsage).
+        @SuppressWarnings("PMD.LooseCoupling")
+        private final IdentityHashMap<Collection<?>, Set<Object>> read = new IdentityHashMap<>();
+
+        /** {@return whether the collection behind {@code addedTo} still holds {@code element} itself} */
+        boolean hold(@Nullable WeakReference<Collection<?>> addedTo, Object element) {
+            Collection<?> collection = addedTo == null ? null : addedTo.get();
+            return collection != null
+                    && read.computeIfAbsent(collection, Contents::elementsOf).contains(element);
+        }
+
+        /** {@return the objects {@code collection} holds, or none when it cannot be walked} */
+        private static Set<Object> elementsOf(Collection<?> collection) {
+            Set<Object> elements = Collections.newSetFromMap(new IdentityHashMap<>());
+            try {
+                for (Object element : collection) {
+                    elements.add(element);
+                }
+            } catch (RuntimeException e) { // NOPMD AvoidCatchingGenericException - a thread the run left behind still changes it
+                elements.clear();
+            }
+            return elements;
+        }
     }
 
     /**
@@ -306,9 +366,10 @@ public class CompletableFutureCompletionLeakDetector {
         }
 
         List<LeakedFuture> leaked = new ArrayList<>();
+        Contents contents = new Contents();
         for (Map.Entry<IdentityKey, FutureState> tracked : futures.entrySet()) {
             FutureState state = tracked.getValue();
-            if (isLeak(tracked.getKey(), state)) {
+            if (isLeak(tracked.getKey(), state, contents)) {
                 long ageMillis = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - state.createdTimeNanos);
                 leaked.add(new LeakedFuture(
                     state.name,
@@ -340,8 +401,9 @@ public class CompletableFutureCompletionLeakDetector {
      */
     public int getLeakCount() {
         int leaks = 0;
+        Contents contents = new Contents();
         for (Map.Entry<IdentityKey, FutureState> tracked : futures.entrySet()) {
-            if (isLeak(tracked.getKey(), tracked.getValue())) {
+            if (isLeak(tracked.getKey(), tracked.getValue(), contents)) {
                 leaks++;
             }
         }
@@ -418,7 +480,7 @@ public class CompletableFutureCompletionLeakDetector {
             return leakedFutures.size();
         }
 
-        /** The findings as Violations, at the severity the text resolved to (#801). */
+        /** The findings as Violations, at the severity this detector states. */
         public final List<Violation> structuredViolations = new ArrayList<>();
 
         /** Adds a Violation per finding, worded as its text line (#801); called once before the report is returned. */
@@ -426,9 +488,8 @@ public class CompletableFutureCompletionLeakDetector {
             if (!hasIssues()) {
                 return;
             }
-            // The severity the failOn gate read from this text before #801: a marker in it,
-            // else the value DetectorDefaultSeverity declared for the detector.
-            IssueSeverity severity = IssueSeverity.markedIn(toString()).orElse(IssueSeverity.HIGH);
+            // Stated here, never read back from the text, which holds names and messages of the test (#2259).
+            IssueSeverity severity = IssueSeverity.HIGH;
             for (LeakedFuture lf : leakedFutures) {
                 structuredViolations.add(new Violation("CompletableFutureCompletionLeaks", severity,
                         lf.name + " (created by thread #" + lf.creatorThreadId + ", " + lf.ageMillis

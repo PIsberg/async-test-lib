@@ -29,6 +29,26 @@ public final class PoolCallShapes {
         pool.returnObject(pool.borrowObject());
     }
 
+    /** A pool whose method calls its superclass's borrow and return, an {@code INVOKESPECIAL} each. */
+    public static final class SuperCalls extends GenericObjectPool<Object> {
+        /** Borrows and returns through {@code super}. */
+        public void viaSuper() {
+            super.returnObject(super.borrowObject());
+        }
+    }
+
+    /** A pool warmed while its holder initializes, as a singleton does; what is returned there is borrowed later. */
+    public static final class WarmedInAnInitializer {
+        static final GenericObjectPool<Object> POOL = new GenericObjectPool<>();
+
+        static {
+            POOL.returnObject(POOL.borrowObject());
+        }
+
+        private WarmedInAnInitializer() {
+        }
+    }
+
     /** An {@code INVOKEVIRTUAL} on the concrete pool, trusted by its name. */
     public static void viaClass(GenericObjectPool<Object> pool) {
         pool.returnObject(pool.borrowObject());

@@ -33,6 +33,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
@@ -324,6 +325,34 @@ class AgentSharedInstanceHooksTest {
         });
         assertFalse(with(confined, () -> AsyncTestContext.stringBuilderDetector().analyze().hasIssues()),
                 "one StringJoiner per thread, through the same hooks, is correct code");
+    }
+
+    @Test
+    @DisplayName("a ServiceLoader two threads use through the hooks is reported; one each is not (#2235)")
+    void serviceLoaders() {
+        AsyncTestContext shared = newContext();
+        java.util.ServiceLoader<java.nio.file.spi.FileSystemProvider> one = fileSystems();
+        onTwoThreads(shared, true, () -> quietly(() -> loadEverything(one)));
+        assertTrue(with(shared, () -> AsyncTestContext.sharedServiceLoaderDetector().analyze().hasIssues()),
+                "one loader two threads iterate finds its providers in plain fields they both write");
+
+        AsyncTestContext confined = newContext();
+        onTwoThreads(confined, false, () -> assertTrue(loadEverything(fileSystems()), "every hook delegated"));
+        assertFalse(with(confined, () -> AsyncTestContext.sharedServiceLoaderDetector().analyze().hasIssues()),
+                "one loader per thread, through the same hooks, is correct code");
+    }
+
+    private static java.util.ServiceLoader<java.nio.file.spi.FileSystemProvider> fileSystems() {
+        return java.util.ServiceLoader.load(java.nio.file.spi.FileSystemProvider.class);
+    }
+
+    /** Every ServiceLoader hook once, on {@code loader}; returns whether each found a provider. */
+    private static boolean loadEverything(java.util.ServiceLoader<java.nio.file.spi.FileSystemProvider> loader) {
+        boolean found = AgentSharedInstanceHooks.serviceLoaderFindFirst(loader).isPresent()
+                && AgentSharedInstanceHooks.serviceLoaderIterator(loader).hasNext()
+                && AgentSharedInstanceHooks.serviceLoaderStream(loader).findAny().isPresent();
+        AgentSharedInstanceHooks.serviceLoaderReload(loader);
+        return found;
     }
 
     @Test
@@ -644,8 +673,26 @@ class AgentSharedInstanceHooksTest {
         Deflater def = new java.util.zip.Deflater();
         AgentSharedInstanceHooks.setInput(def, new byte[4]);
         def.end();
+        // close() is end() on JDK 25 and later, and the hook ends the stream on an older JDK too (#2200).
+        Deflater closed = new java.util.zip.Deflater();
+        AgentSharedInstanceHooks.close(closed);
+        assertTrue(closed.finished() || throwsOnUse(closed), "close ended the deflater");
+        java.util.zip.Inflater inflater = new java.util.zip.Inflater();
+        AgentSharedInstanceHooks.close(inflater);
+        assertThrows(RuntimeException.class, () -> inflater.inflate(new byte[1]),
+                "close ended the inflater: an ended one refuses inflate (NPE on 21, ISE from 25)");
         SplittableRandom sr = new SplittableRandom(1);
         AgentSharedInstanceHooks.nextInt(sr);
+    }
+
+    /** {@return whether {@code deflater} refuses a deflate, as one that was ended does} */
+    private static boolean throwsOnUse(Deflater deflater) {
+        try {
+            deflater.deflate(new byte[1]);
+            return false;
+        } catch (RuntimeException ended) {
+            return true;
+        }
     }
 
     @Test
@@ -655,7 +702,7 @@ class AgentSharedInstanceHooksTest {
                 .filter(m -> Modifier.isStatic(m.getModifiers()))
                 .filter(m -> m.getDeclaringClass() == AgentSharedInstanceHooks.class)
                 .count();
-        assertEquals(188, hooks,
+        assertEquals(194, hooks,
                 "the shared-instance hooks and the calls in this class are one list, written by "
                         + "hand because each family needs its own receiver and arguments. If this "
                         + "count moved, the new hook belongs in the family test above, or it is "

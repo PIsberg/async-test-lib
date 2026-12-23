@@ -10,6 +10,7 @@ import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.function.Consumer;
 
 /**
  * A loopback JDK {@code HttpServer}: {@code /echo/<id>} answers 200 with its path, {@code /unavailable/<id>}
@@ -22,10 +23,16 @@ final class EchoServer implements AutoCloseable {
     private final Map<String, AtomicInteger> hits = new ConcurrentHashMap<>();
 
     EchoServer() throws IOException {
+        this(path -> { });
+    }
+
+    /** @param onRequest told the path of every request as it arrives */
+    EchoServer(Consumer<String> onRequest) throws IOException {
         http = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 512);
         http.setExecutor(pool);
         http.createContext("/", exchange -> {
             String path = exchange.getRequestURI().getPath();
+            onRequest.accept(path);
             exchange.getRequestBody().readAllBytes();
             hits.computeIfAbsent(path, p -> new AtomicInteger()).incrementAndGet();
             if (path.startsWith("/unavailable/")) {

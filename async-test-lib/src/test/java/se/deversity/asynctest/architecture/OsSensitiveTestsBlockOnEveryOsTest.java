@@ -18,13 +18,13 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
- * A test that can only fail on Windows or macOS runs on a leg that can block a merge (#907).
+ * A test that can only fail on Windows runs on a leg that can block a merge (#907).
  *
- * <p>The full suite's Windows and macOS legs are {@code continue-on-error} and skip pull requests
+ * <p>The full suite's Windows legs are {@code continue-on-error} and skip pull requests
  * (#484), so {@code LicenseValidationCacheDogfoodTest}, which guards a leak that only Windows
  * produces, could go back to red with no check failing anywhere. Tests & Build's
- * {@code os-sensitive} job runs the {@code @OsSensitive} classes on Windows and macOS on every
- * event, as an ordinary failing job. This pins the tag id, the classes known to need it, and the
+ * {@code os-sensitive} job runs the {@code @OsSensitive} classes on Windows on every event, as an
+ * ordinary failing job. macOS is off since 2026-12-15, at the owner's request. This pins the tag id, the classes known to need it, and the
  * job's shape, so none of the three can drift into a run that executes nothing and passes.
  */
 class OsSensitiveTestsBlockOnEveryOsTest {
@@ -54,12 +54,12 @@ class OsSensitiveTestsBlockOnEveryOsTest {
     }
 
     @Test
-    @DisplayName("tests.yml runs the tag on Windows and macOS as a job that can fail")
-    void theJobRunsTheTagOnWindowsAndMacosAndCanFail() {
+    @DisplayName("tests.yml runs the tag on Windows as a job that can fail")
+    void theJobRunsTheTagOnWindowsAndCanFail() {
         List<String> job = jobLines();
         String body = String.join("\n", job);
-        assertTrue(body.contains("windows-latest") && body.contains("macos-latest"),
-                "the job must run on windows-latest and macos-latest:\n" + body);
+        assertTrue(body.contains("windows-latest"),
+                "the job must run on windows-latest:\n" + body);
         assertTrue(body.contains("-Dgroups=os-sensitive"),
                 "the job must select the os-sensitive tag:\n" + body);
         assertTrue(body.contains("surefire-reports"),

@@ -8,6 +8,7 @@ import se.deversity.asynctest.LinearizabilityChecker.Verdict;
 import se.deversity.asynctest.diagnostics.IssueSeverity;
 import se.deversity.asynctest.diagnostics.WorkerSlot;
 import se.deversity.asynctest.report.Violation;
+import se.deversity.asynctest.telemetry.ControlledSchedule;
 
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -390,19 +391,19 @@ public final class OperationHistory<S> {
         for (List<Drawn> ops : bySlot.values()) {
             replay.put(replay.size(), ops);
         }
-        return replayFailure(replay, seed, failing.licenseMockMode, check) != null;
+        return replayFailure(replay, seed, failing.scheduleDepth, failing.licenseMockMode, check) != null;
     }
 
     /**
      * {@return what {@code check} reports for the one round of a probe run that performs
-     * {@code replay}, worker slot by slot, under {@code seed} and a controlled schedule, or
-     * {@code null} when the round is linearizable or the run could not decide it}
+     * {@code replay}, worker slot by slot, under {@code seed} and a controlled schedule of
+     * {@code depth}, or {@code null} when the round is linearizable or the run could not decide it}
      */
-    private @Nullable NotLinearizable replayFailure(Map<Integer, List<Drawn>> replay, long seed,
+    private @Nullable NotLinearizable replayFailure(Map<Integer, List<Drawn>> replay, long seed, int depth,
                                                    boolean licenseMockMode, Consumer<RoundLog> check) {
         OperationHistory<S> probe;
         try {
-            probe = runProbe(replay, seed, licenseMockMode);
+            probe = runProbe(replay, seed, depth, licenseMockMode);
         } catch (Throwable notAFailingRun) { // NOPMD - a run that throws is not a linearizability failure
             return null;
         }
@@ -427,16 +428,16 @@ public final class OperationHistory<S> {
 
     /**
      * {@return a probe history that recorded the one round of a run performing {@code replay},
-     * worker slot by slot, under {@code seed} and a controlled schedule} It records nothing into
+     * worker slot by slot, under {@code seed} and a controlled schedule of {@code depth}} It records nothing into
      * this history.
      */
-    private OperationHistory<S> runProbe(Map<Integer, List<Drawn>> replay, long seed, boolean licenseMockMode)
-            throws Throwable {
+    private OperationHistory<S> runProbe(Map<Integer, List<Drawn>> replay, long seed, int depth,
+                                         boolean licenseMockMode) throws Throwable {
         OperationHistory<S> probe = new OperationHistory<>(fresh);
         probe.declared.addAll(declared);
         probe.script = replay;
         AsyncTestRunner.run(AsyncTestConfig.builder().threads(Math.max(1, replay.size())).invocations(1)
-                .replaySeed(seed).controlledSchedule(true).timeoutMs(probeTimeoutMs)
+                .replaySeed(seed).controlledSchedule(true).scheduleDepth(depth).timeoutMs(probeTimeoutMs)
                 .licenseMockMode(licenseMockMode).build(), () -> probe.generate(0));
         return probe;
     }
@@ -646,7 +647,7 @@ public final class OperationHistory<S> {
                                                       Consumer<RoundLog> check) {
         OperationHistory<S> probe;
         try {
-            probe = runProbe(replay, seed, false);
+            probe = runProbe(replay, seed, ControlledSchedule.DEPTH, false);
         } catch (Throwable runFailed) { // NOPMD - whatever ends the run is the scenario's failure (#1493)
             return new ScenarioFailure("failed to run", runFailed);
         }
@@ -1085,8 +1086,12 @@ public final class OperationHistory<S> {
         final int number;
         /** The run the round belongs to, or {@code null} outside one. */
         final @Nullable AsyncTestContext context;
-        /** The round's seed, workers and licence mode, which a re-run of its scenario repeats. */
+        /**
+         * The round's seed, schedule depth, workers and licence mode, which a re-run of its scenario
+         * repeats: a seed means another interleaving at another depth (#2111).
+         */
         final long seed;
+        final int scheduleDepth;
         final int workers;
         final boolean licenseMockMode;
         private final List<Op> ops = new ArrayList<>();
@@ -1098,6 +1103,7 @@ public final class OperationHistory<S> {
             this.workers = key instanceof AsyncTestContext.Round round ? round.workers() : 0;
             this.context = AsyncTestContext.currentContext();
             this.seed = AsyncTestContext.replaySeed();
+            this.scheduleDepth = context != null ? context.scheduleDepth : ControlledSchedule.DEPTH;
             this.licenseMockMode = context != null && context.licenseMockMode;
         }
 

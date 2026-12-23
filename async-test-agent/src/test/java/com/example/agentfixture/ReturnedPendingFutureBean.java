@@ -3,6 +3,7 @@ package com.example.agentfixture;
 import java.util.Map;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.function.Supplier;
 
 /**
  * Futures returned to a caller that never waits for them (#1741).
@@ -30,12 +31,37 @@ public final class ReturnedPendingFutureBean {
         return answer;
     }
 
+    /**
+     * {@return {@link #lookup} through a generic type, whose lambda compiles to a method returning
+     * {@code Object} (#1804)}
+     *
+     * @param fail whether the backend fails
+     */
+    public Object lookupGenerically(boolean fail) {
+        return supplied(() -> {
+            CompletableFuture<String> answer = new CompletableFuture<>();
+            if (!fail) {
+                answer.complete("found");
+            }
+            return answer;
+        });
+    }
+
+    private static Object supplied(Supplier<Object> supplier) {
+        return supplier.get();
+    }
+
     /** A request waiting for its reply, built with its future. */
     public static final class Request {
         private final CompletableFuture<String> reply = new CompletableFuture<>();
 
         /** {@return the future the reply completes} */
         public CompletableFuture<String> replyFuture() {
+            return reply;
+        }
+
+        /** {@return the same future, as a generic getter compiles} */
+        public Object replyAsObject() {
             return reply;
         }
     }

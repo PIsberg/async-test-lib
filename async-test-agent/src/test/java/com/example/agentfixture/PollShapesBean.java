@@ -4,6 +4,9 @@ import java.util.List;
 import java.util.Objects;
 import java.util.Queue;
 import java.util.concurrent.BlockingQueue;
+import java.util.concurrent.LinkedBlockingQueue;
+import java.util.concurrent.ThreadPoolExecutor;
+import java.util.concurrent.TimeUnit;
 
 /**
  * Every way a call site can use what {@code poll()} returned (#1278). The unchecked ones
@@ -76,5 +79,27 @@ public final class PollShapesBean {
 
     public static void requiredNonNull(Queue<Runnable> queue) {
         Objects.requireNonNull(queue.poll()).run();
+    }
+
+    /**
+     * A pool that reads its own queue, so the agent puts a call before every cast in the method that
+     * reads it (#2229): an unchecked poll there is still unchecked (#2242 review).
+     */
+    public static final class DrainingPool extends ThreadPoolExecutor {
+
+        public DrainingPool() {
+            super(1, 1, 0, TimeUnit.SECONDS, new LinkedBlockingQueue<>());
+        }
+
+        public void runNext() {
+            getQueue().poll().run();
+        }
+
+        public void runNextIfAny() {
+            Runnable next = getQueue().poll();
+            if (next != null) {
+                next.run();
+            }
+        }
     }
 }

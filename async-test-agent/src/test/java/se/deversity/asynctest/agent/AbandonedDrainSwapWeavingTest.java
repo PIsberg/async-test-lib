@@ -113,44 +113,44 @@ class AbandonedDrainSwapWeavingTest {
     }
 
     private static AsyncFindings findings;
-    private static ExecutorService longAcks;
+    private static HeldAcks longAcks;
     private static ExecutorService longLoop;
     private static SwappingPublisher longCounted;
     private static SwappingPublisher fixedLongCounted;
-    private static ExecutorService longFieldAcks;
+    private static HeldAcks longFieldAcks;
     private static ExecutorService longFieldLoop;
     private static SwappingPublisher longFielded;
     private static SwappingPublisher fixedLongFielded;
-    private static ExecutorService longWeakAcks;
+    private static HeldAcks longWeakAcks;
     private static ExecutorService longWeakLoop;
     private static SwappingPublisher longWeak;
     private static SwappingPublisher fixedLongWeak;
-    private static ExecutorService longFieldWeakAcks;
+    private static HeldAcks longFieldWeakAcks;
     private static ExecutorService longFieldWeakLoop;
     private static SwappingPublisher longFieldWeak;
     private static SwappingPublisher fixedLongFieldWeak;
-    private static ExecutorService storeAcks;
+    private static HeldAcks storeAcks;
     private static ExecutorService storeLoop;
     private static SwappingPublisher stored;
     private static SwappingPublisher fixedStored;
-    private static ExecutorService writeAcks;
+    private static HeldAcks writeAcks;
     private static ExecutorService writeLoop;
     private static SwappingPublisher written;
     private static SwappingPublisher fixedWritten;
-    private static ExecutorService longWriteAcks;
+    private static HeldAcks longWriteAcks;
     private static ExecutorService longWriteLoop;
     private static SwappingPublisher longWritten;
     private static SwappingPublisher fixedLongWritten;
-    private static ExecutorService fieldUpdateAcks;
+    private static HeldAcks fieldUpdateAcks;
     private static ExecutorService fieldUpdateLoop;
     private static SwappingPublisher fieldUpdated;
     private static SwappingPublisher fixedFieldUpdated;
-    private static ExecutorService fieldAcks;
+    private static HeldAcks fieldAcks;
     private static ExecutorService fieldLoop;
     private static SwappingPublisher fielded;
     private static SwappingPublisher fixedFielded;
-    private static ExecutorService casAcks;
-    private static ExecutorService updateAcks;
+    private static HeldAcks casAcks;
+    private static HeldAcks updateAcks;
     private static ExecutorService fixedAcks;
     private static ExecutorService casLoop;
     private static ExecutorService updateLoop;
@@ -176,15 +176,15 @@ class AbandonedDrainSwapWeavingTest {
 
         AsyncTestAgent.selfAttach("includes=com.example.agentfixture,fields=true,collections=true");
         findings = AsyncFindings.collect();
-        casAcks = Executors.newSingleThreadExecutor();
-        updateAcks = Executors.newSingleThreadExecutor();
+        casAcks = new HeldAcks(THREADS, 2);
+        updateAcks = new HeldAcks(THREADS, 2);
         fixedAcks = Executors.newSingleThreadExecutor();
         casLoop = new CasLoop();
         updateLoop = new UpdateLoop();
         fixedLoop = Executors.newSingleThreadExecutor();
-        fieldAcks = Executors.newSingleThreadExecutor();
+        fieldAcks = new HeldAcks(THREADS, 2);
         fieldLoop = new FieldLoop();
-        fieldUpdateAcks = Executors.newSingleThreadExecutor();
+        fieldUpdateAcks = new HeldAcks(THREADS, 2);
         fieldUpdateLoop = new FieldUpdateLoop();
         swapped = new SwappingPublisher(casLoop, Via.CAS, casAcks, 2, false);
         updated = new SwappingPublisher(updateLoop, Via.UPDATE, updateAcks, 2, false);
@@ -194,31 +194,31 @@ class AbandonedDrainSwapWeavingTest {
         fixedFielded = new SwappingPublisher(fixedLoop, Via.FIELD, fixedAcks, 2, true);
         fieldUpdated = new SwappingPublisher(fieldUpdateLoop, Via.FIELD_UPDATE, fieldUpdateAcks, 2, false);
         fixedFieldUpdated = new SwappingPublisher(fixedLoop, Via.FIELD_UPDATE, fixedAcks, 2, true);
-        longAcks = Executors.newSingleThreadExecutor();
+        longAcks = new HeldAcks(THREADS, 2);
         longLoop = new LongLoop();
-        longFieldAcks = Executors.newSingleThreadExecutor();
+        longFieldAcks = new HeldAcks(THREADS, 2);
         longFieldLoop = new LongFieldLoop();
         longCounted = new SwappingPublisher(longLoop, Via.LONG, longAcks, 2, false);
         fixedLongCounted = new SwappingPublisher(fixedLoop, Via.LONG, fixedAcks, 2, true);
         longFielded = new SwappingPublisher(longFieldLoop, Via.LONG_FIELD, longFieldAcks, 2, false);
         fixedLongFielded = new SwappingPublisher(fixedLoop, Via.LONG_FIELD, fixedAcks, 2, true);
-        longWeakAcks = Executors.newSingleThreadExecutor();
+        longWeakAcks = new HeldAcks(THREADS, 2);
         longWeakLoop = new LongWeakLoop();
-        longFieldWeakAcks = Executors.newSingleThreadExecutor();
+        longFieldWeakAcks = new HeldAcks(THREADS, 2);
         longFieldWeakLoop = new LongFieldWeakLoop();
         longWeak = new SwappingPublisher(longWeakLoop, Via.LONG_WEAK, longWeakAcks, 2, false);
         fixedLongWeak = new SwappingPublisher(fixedLoop, Via.LONG_WEAK, fixedAcks, 2, true);
         longFieldWeak = new SwappingPublisher(longFieldWeakLoop, Via.LONG_FIELD_WEAK, longFieldWeakAcks, 2, false);
         fixedLongFieldWeak = new SwappingPublisher(fixedLoop, Via.LONG_FIELD_WEAK, fixedAcks, 2, true);
-        storeAcks = Executors.newSingleThreadExecutor();
+        storeAcks = new HeldAcks(THREADS, 2);
         storeLoop = new StoreLoop();
         stored = new SwappingPublisher(storeLoop, Via.STORE, storeAcks, 2, false);
         fixedStored = new SwappingPublisher(fixedLoop, Via.STORE, fixedAcks, 2, true);
-        writeAcks = Executors.newSingleThreadExecutor();
+        writeAcks = new HeldAcks(THREADS, 2);
         writeLoop = new WriteLoop();
         written = new SwappingPublisher(writeLoop, Via.FIELD_WRITE, writeAcks, 2, false);
         fixedWritten = new SwappingPublisher(fixedLoop, Via.FIELD_WRITE, fixedAcks, 2, true);
-        longWriteAcks = Executors.newSingleThreadExecutor();
+        longWriteAcks = new HeldAcks(THREADS, 2);
         longWriteLoop = new LongWriteLoop();
         longWritten = new SwappingPublisher(longWriteLoop, Via.LONG_FIELD_WRITE, longWriteAcks, 2, false);
         fixedLongWritten = new SwappingPublisher(fixedLoop, Via.LONG_FIELD_WRITE, fixedAcks, 2, true);
@@ -226,12 +226,12 @@ class AbandonedDrainSwapWeavingTest {
 
     @AsyncTest(threads = THREADS, invocations = 2, detectAll = true)
     void aCompareAndSetDrainThatNeverComesBack() throws Exception {
-        awaitOrCount(swapped);
+        awaitOrCount(swapped, casAcks);
     }
 
     @AsyncTest(threads = THREADS, invocations = 2, detectAll = true)
     void anUpdateDrainThatNeverComesBack() throws Exception {
-        awaitOrCount(updated);
+        awaitOrCount(updated, updateAcks);
     }
 
     @AsyncTest(threads = THREADS, invocations = 2, detectAll = true)
@@ -250,7 +250,7 @@ class AbandonedDrainSwapWeavingTest {
 
     @AsyncTest(threads = THREADS, invocations = 2, detectAll = true)
     void aFieldCounterDrainThatNeverComesBack() throws Exception {
-        awaitOrCount(fielded);
+        awaitOrCount(fielded, fieldAcks);
     }
 
     @AsyncTest(threads = THREADS, invocations = 2, detectAll = true)
@@ -262,7 +262,7 @@ class AbandonedDrainSwapWeavingTest {
 
     @AsyncTest(threads = THREADS, invocations = 2, detectAll = true)
     void aFieldCounterUpdateDrainThatNeverComesBack() throws Exception {
-        awaitOrCount(fieldUpdated);
+        awaitOrCount(fieldUpdated, fieldUpdateAcks);
     }
 
     @AsyncTest(threads = THREADS, invocations = 2, detectAll = true)
@@ -274,7 +274,7 @@ class AbandonedDrainSwapWeavingTest {
 
     @AsyncTest(threads = THREADS, invocations = 2, detectAll = true)
     void anAtomicLongDrainThatNeverComesBack() throws Exception {
-        awaitOrCount(longCounted);
+        awaitOrCount(longCounted, longAcks);
     }
 
     @AsyncTest(threads = THREADS, invocations = 2, detectAll = true)
@@ -286,7 +286,7 @@ class AbandonedDrainSwapWeavingTest {
 
     @AsyncTest(threads = THREADS, invocations = 2, detectAll = true)
     void aLongFieldCounterDrainThatNeverComesBack() throws Exception {
-        awaitOrCount(longFielded);
+        awaitOrCount(longFielded, longFieldAcks);
     }
 
     @AsyncTest(threads = THREADS, invocations = 2, detectAll = true)
@@ -298,7 +298,7 @@ class AbandonedDrainSwapWeavingTest {
 
     @AsyncTest(threads = THREADS, invocations = 2, detectAll = true)
     void anAtomicLongWeakSwapDrainThatNeverComesBack() throws Exception {
-        awaitOrCount(longWeak);
+        awaitOrCount(longWeak, longWeakAcks);
     }
 
     @AsyncTest(threads = THREADS, invocations = 2, detectAll = true)
@@ -310,7 +310,7 @@ class AbandonedDrainSwapWeavingTest {
 
     @AsyncTest(threads = THREADS, invocations = 2, detectAll = true)
     void aLongFieldWeakSwapDrainThatNeverComesBack() throws Exception {
-        awaitOrCount(longFieldWeak);
+        awaitOrCount(longFieldWeak, longFieldWeakAcks);
     }
 
     @AsyncTest(threads = THREADS, invocations = 2, detectAll = true)
@@ -322,7 +322,7 @@ class AbandonedDrainSwapWeavingTest {
 
     @AsyncTest(threads = THREADS, invocations = 2, detectAll = true)
     void aSetTakingDrainThatNeverComesBack() throws Exception {
-        awaitOrCount(stored);
+        awaitOrCount(stored, storeAcks);
     }
 
     @AsyncTest(threads = THREADS, invocations = 2, detectAll = true)
@@ -334,7 +334,7 @@ class AbandonedDrainSwapWeavingTest {
 
     @AsyncTest(threads = THREADS, invocations = 2, detectAll = true)
     void aDrainTakingByADirectWriteThatNeverComesBack() throws Exception {
-        awaitOrCount(written);
+        awaitOrCount(written, writeAcks);
     }
 
     @AsyncTest(threads = THREADS, invocations = 2, detectAll = true)
@@ -346,7 +346,7 @@ class AbandonedDrainSwapWeavingTest {
 
     @AsyncTest(threads = THREADS, invocations = 2, detectAll = true)
     void aDrainTakingByADirectLongWriteThatNeverComesBack() throws Exception {
-        awaitOrCount(longWritten);
+        awaitOrCount(longWritten, longWriteAcks);
     }
 
     @AsyncTest(threads = THREADS, invocations = 2, detectAll = true)
@@ -356,9 +356,9 @@ class AbandonedDrainSwapWeavingTest {
         FIXED_ACKED.incrementAndGet();
     }
 
-    private static void awaitOrCount(SwappingPublisher publisher) throws Exception {
+    private static void awaitOrCount(SwappingPublisher publisher, HeldAcks acks) throws Exception {
         try {
-            publisher.publish().get(1_500, TimeUnit.MILLISECONDS);
+            acks.published(publisher.publish()).get(1_500, TimeUnit.MILLISECONDS);
         } catch (TimeoutException e) {
             TIMED_OUT.incrementAndGet();
         }

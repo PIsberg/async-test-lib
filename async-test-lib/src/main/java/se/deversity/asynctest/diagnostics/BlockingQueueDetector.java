@@ -321,7 +321,32 @@ public class BlockingQueueDetector extends AbstractInstanceDetector<BlockingQueu
         }
     }
 
+    /**
+     * Declares that the calling thread works for this run without being one of its workers: the body
+     * started it, or it runs a task the body submitted (#2277). A bounded queue such a thread fills is
+     * backpressure at work, so its calls do not raise the high-water mark, nor do those a test records by
+     * hand on such a thread later; a worker that takes from the queue still does. A check made in one
+     * task says nothing about the next one on the same thread.
+     *
+     * @param task a number for the task, stage function or timer task the thread runs, 0 for none
+     * @return this detector, to record on
+     * @since 1.17.0
+     */
+    @org.apiguardian.api.API(status = org.apiguardian.api.API.Status.INTERNAL, since = "1.17.0")
+    public BlockingQueueDetector onHelperThread(long task) {
+        HeadCheck check = headChecks.get();
+        check.helper = true;
+        if (check.task != task) {
+            check.task = task;
+            check.clear();
+        }
+        return this;
+    }
+
     private void updateSizeState(QueueState state) {
+        if (headChecks.get().helper) {
+            return;
+        }
         int size = state.queue.size();
         state.maxObservedSize.accumulateAndGet(size, Math::max);
         state.minObservedSize.accumulateAndGet(size, Math::min);
@@ -335,6 +360,9 @@ public class BlockingQueueDetector extends AbstractInstanceDetector<BlockingQueu
         @Nullable Object head;
         boolean peek;
         int round;
+        /** Whether the thread is no worker of the run, and which task it ran at its last call. */
+        boolean helper;
+        long task;
 
         void clear() {
             queue = null;
@@ -564,10 +592,8 @@ public class BlockingQueueDetector extends AbstractInstanceDetector<BlockingQueu
         }
 
         if (report.hasIssues()) {
-            // The severity the failOn gate read from this text before #801: a marker in it,
-            // else the value DetectorDefaultSeverity declared for the detector.
-            IssueSeverity severity = IssueSeverity.markedIn(report.toString())
-                    .orElse(IssueSeverity.MEDIUM);
+            // HIGH, as grades() states it for the failOn gate, whatever a name in the text spells (#1583).
+            IssueSeverity severity = IssueSeverity.HIGH;
             for (String finding : report.saturation) {
                 report.structuredViolations.add(new Violation("BlockingQueue", severity,
                         finding, List.of(), Map.of(), Instant.now()));
@@ -598,7 +624,7 @@ public class BlockingQueueDetector extends AbstractInstanceDetector<BlockingQueu
         final List<String> saturation = new ArrayList<>();
         /** A check then a remove or element another thread's take overtook (#1249). */
         final List<String> overtakenChecks = new ArrayList<>();
-        /** The findings as Violations, at the severity the text resolved to (#801). */
+        /** The findings as Violations, at the severity this detector states. */
         public final List<Violation> structuredViolations = new ArrayList<>();
         final List<String> producerConsumerImbalance = new ArrayList<>();
         final Map<String, String> queueActivity = new ConcurrentHashMap<>();
@@ -644,15 +670,15 @@ public class BlockingQueueDetector extends AbstractInstanceDetector<BlockingQueu
          * {@link DetectorTrust.Evidence#ASSERTED} evidence rather than a verdict. Saturation is 90%
          * of capacity, a threshold, and a full bounded queue is backpressure working, so it stays a
          * {@link TrustTier#PROMPT}; before this the whole detector was rated by it. The activity
-         * counts are context, not findings, and are not graded. Every grade keeps the severity the
-         * gate has always read for this report.
+         * counts are context, not findings, and are not graded. Every grade is
+         * {@code HIGH}, as the structured findings are (#1583).
          */
         @Override
         public List<GradedFindings.Grade> grades() {
             if (!hasIssues()) {
                 return List.of();
             }
-            IssueSeverity severity = DetectorDefaultSeverity.of(BlockingQueueDetector.class.getSimpleName(), toString());
+            IssueSeverity severity = IssueSeverity.HIGH;
             List<GradedFindings.Grade> out = new ArrayList<>();
             for (String dropped : droppedElements) {
                 out.add(new GradedFindings.Grade(severity, TrustTier.FACT, dropped, DetectorTrust.Evidence.ASSERTED));

@@ -353,6 +353,8 @@ class AgentConcurrencyUtilHooksTest {
                 .filter(m -> Modifier.isStatic(m.getModifiers()))
                 .filter(m -> m.getParameterCount() > 0)
                 .filter(m -> m.getParameterTypes()[0] == BlockingQueue.class)
+                // A super call inside a queue class (#2229): the call that led there registered the queue.
+                .filter(m -> !m.getName().startsWith("superQueue"))
                 .sorted(Comparator.comparing(Method::toString))
                 .toList();
         // Nine since #1278 added pollUnchecked, the poll whose result the call site uses untested.
