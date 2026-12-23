@@ -1078,7 +1078,7 @@ took a permit (`acquire`, `tryAcquire`, `acquireUninterruptibly`, or a `drainPer
 least one, #1501), a `CyclicBarrier.await` and the normal returns from the same generation (#1246; the
 generation is read under the barrier's own lock, which needs `collections=true`), with the
 barrier action ordered after every party's arrival and before every return (#1267), the end of each task a woven `submit` or `execute` wrapped
-and an `ExecutorService.awaitTermination` that returned `true` or a `close` that returned, once the
+and an `ExecutorService.awaitTermination` or `isTerminated` (#2278) that returned `true` or a `close` that returned, once the
 executor reports itself terminated (#1266; the common pool never does, so its `close` orders
 nothing), a `Phaser` `arrive`, `arriveAndDeregister` or `arriveAndAwaitAdvance` and every return
 from waiting for that phase to advance, through `arriveAndAwaitAdvance`, `awaitAdvance` or either

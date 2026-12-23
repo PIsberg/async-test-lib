@@ -553,6 +553,9 @@ public final class AsyncTestContext {
         wakeupDetector                    = registry.wakeupDetector;
         constructorSafetyValidator        = registry.constructorSafetyValidator;
         abaProblemDetector                = registry.abaProblemDetector;
+        if (abaProblemDetector != null) {
+            abaProblemDetector.tellWorkBy(AsyncTestContext::workAtHand);
+        }
         lockOrderValidator                = registry.lockOrderValidator;
         synchronizerMonitor               = registry.synchronizerMonitor;
         threadPoolMonitor                 = registry.threadPoolMonitor;

@@ -23,6 +23,7 @@ import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.concurrent.atomic.AtomicStampedReference;
+import java.util.function.LongSupplier;
 
 /**
  * Detects the ABA Problem in atomic operations.
@@ -110,7 +111,10 @@ import java.util.concurrent.atomic.AtomicStampedReference;
  * node took over. An array, a value whose fields cannot be opened (a JDK collection) and a value
  * whose fields are all final but reach mutable state cannot be compared, and are reported as
  * before. An {@code AtomicStampedReference} is not asked: a pair that came back reused a stamp,
- * which is the defect whatever the value holds. The agent's records keep no history, only each
+ * which is the defect whatever the value holds. A read counts for the piece of work that made it: on a
+ * pool thread a later task or stage function is not judged by what an earlier one read, since the
+ * value it expects was handed to it and may have been read later elsewhere (#2280). A value one stage
+ * reads and the next swaps is therefore not judged. The agent's records keep no history, only each
  * thread's last read, what the value held then, and whether the value left it and came back since,
  * so a hot atomic costs one entry per thread. They are reported under the atomic's class and
  * identity, apart from the named variables above.
@@ -225,6 +229,21 @@ public class ABAProblemDetector implements RoundScoped {
     private record SlotKey(IdentityKey holder, @Nullable IdentityKey selector, int index) { }
 
     private volatile boolean enabled = true;
+
+    /** Tells what the calling thread works on now, so that a read is not carried into other work (#2280). */
+    private volatile LongSupplier workAtHand = () -> 0L;
+
+    /**
+     * Sets how a thread's pieces of work are told apart: a pool thread runs one task after another, and
+     * what an earlier one read is not what a later one's compare-and-set expects (#2280).
+     *
+     * @param work answers, on the thread asking, with a number of the work it does now
+     * @since 1.17.0
+     */
+    @API(status = Status.INTERNAL)
+    public void tellWorkBy(LongSupplier work) {
+        workAtHand = work;
+    }
     
     /**
      * Record a value change in an atomic variable.
@@ -625,7 +644,7 @@ public class ABAProblemDetector implements RoundScoped {
         IdentityKey key = new IdentityKey(atomic);
         AgentSlot slot = agentSlots.get(key);
         return slot != null ? slot
-                : agentSlots.computeIfAbsent(key, k -> new AgentSlot(atomic.getClass().getSimpleName(), unnamedLabels));
+                : agentSlots.computeIfAbsent(key, k -> new AgentSlot(atomic.getClass().getSimpleName(), unnamedLabels, workAtHand));
     }
 
     /**
@@ -663,7 +682,7 @@ public class ABAProblemDetector implements RoundScoped {
     private AgentSlot slotFor(SlotKey key, Object holder) {
         AgentSlot slot = agentSlots.get(key);
         return slot != null ? slot
-                : agentSlots.computeIfAbsent(key, k -> new AgentSlot(holder.getClass().getSimpleName(), unnamedLabels));
+                : agentSlots.computeIfAbsent(key, k -> new AgentSlot(holder.getClass().getSimpleName(), unnamedLabels, workAtHand));
     }
 
     /**
@@ -711,8 +730,12 @@ public class ABAProblemDetector implements RoundScoped {
         /** Guarded by {@link #lock}: expected and new value of each A-B-A compare-and-set. */
         private final List<Object[]> findings = new ArrayList<>();
 
-        private AgentSlot(String kind, UnnamedLabels labels) {
+        /** Tells one piece of the calling thread's work from another (#2280). */
+        private final LongSupplier workAtHand;
+
+        private AgentSlot(String kind, UnnamedLabels labels, LongSupplier workAtHand) {
             this.label = labels.next(kind);
+            this.workAtHand = workAtHand;
         }
 
         /** Reads a reference slot: {@code holder} and {@code selector} or {@code index} name it. */
@@ -971,6 +994,7 @@ public class ABAProblemDetector implements RoundScoped {
             if (mine != null && mine.live) {
                 if (swapped && mine.cameBack && mine.value == expected // NOPMD CompareObjectsWithEquals - identity, as the slot compares
                         && mine.stamp == expectedStamp
+                        && mine.work == workAtHand.getAsLong()
                         && stateful && (stamped || !mine.stillSupports(expected, update, push))
                         && findings.size() < MAX_FINDINGS) {
                     findings.add(stamped
@@ -990,6 +1014,8 @@ public class ABAProblemDetector implements RoundScoped {
             @Nullable Object value;
             /** The stamp read with {@link #value}; 0 for a slot without stamps. */
             int stamp;
+            /** The work that made the read; a compare-and-set in other work is not judged by it (#2280). */
+            long work;
             boolean live;
             boolean movedAway;
             boolean cameBack;
@@ -1346,6 +1372,7 @@ public class ABAProblemDetector implements RoundScoped {
             }
             mine.value = value;
             mine.stamp = stamp;
+            mine.work = workAtHand.getAsLong();
             mine.live = true;
             mine.movedAway = false;
             mine.cameBack = false;

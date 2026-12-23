@@ -1293,6 +1293,7 @@ final class CollectionAccessWeaver {
             // A pool that terminated orders what its wrapped tasks did before the caller (#1266).
             Entry.call(ExecutorService.class, "awaitTermination", "awaitTermination", long.class,
                     TimeUnit.class),
+            Entry.call(ExecutorService.class, "isTerminated", "isTerminated"),
             Entry.call(ExecutorService.class, "close", "closeExecutor"),
             // A task of a pool that calls these waits on tasks of its own pool (#1175).
             Entry.call(ExecutorService.class, "invokeAll", "invokeAll", Collection.class),

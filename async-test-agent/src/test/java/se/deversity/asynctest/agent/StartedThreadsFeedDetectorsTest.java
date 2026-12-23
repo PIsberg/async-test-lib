@@ -141,4 +141,11 @@ class StartedThreadsFeedDetectorsTest {
         assertTrue(answer(StartedThreadWorkBean::aThreadSwapsOutAndBack, StartedThreadsFeedDetectorsTest::aba));
         assertFalse(answer(StartedThreadWorkBean::aThreadSwapsBeforeTheRead, StartedThreadsFeedDetectorsTest::aba));
     }
+
+    @Test
+    void aTaskIsJudgedByItsOwnReadOnly() throws InterruptedException {
+        assertTrue(answer(StartedThreadWorkBean::aTaskSwapsWhatItRead, StartedThreadsFeedDetectorsTest::aba));
+        assertFalse(answer(StartedThreadWorkBean::aTaskSwapsWhatTheBodyRead, StartedThreadsFeedDetectorsTest::aba),
+                "the value it swapped was read after it came back, on another thread");
+    }
 }

@@ -9101,6 +9101,25 @@ public final class AgentConcurrencyUtilHooks {
     }
 
     /**
+     * Weaves {@code ExecutorService.isTerminated()} (#2278): a {@code true} answer orders the caller
+     * after the pool's tasks as {@link #awaitTermination} returning {@code true} does, a
+     * {@code false} one orders nothing.
+     *
+     * @param receiver the executor asked
+     * @return whether the executor terminated
+     * @since 1.17.0
+     */
+    public static boolean isTerminated(ExecutorService receiver) {
+        // A point: a loop polling this under a controlled schedule has to let the tasks run.
+        ControlledSchedule.point();
+        boolean terminated = receiver.isTerminated();
+        if (terminated) {
+            poolTerminated(receiver);
+        }
+        return terminated;
+    }
+
+    /**
      * Weaves {@code ExecutorService.close()} (#1266), the end of a try-with-resources block over
      * an executor: it returns once every task has ended, so the caller is ordered after them as
      * after {@link #awaitTermination}. The common pool's {@code close} does nothing, which

@@ -14,7 +14,7 @@ Releases 1.13.2 and older are in [CHANGELOG-ARCHIVE.md](CHANGELOG-ARCHIVE.md).
   `collections=true`, `LOCK_ORDER` recorded only what a worker nested itself, so two threads of the
   code under test, or two pool tasks, could take two locks in opposite orders unseen. They are recorded
   now, as a `HIGH` prompt, and only when both nestings fell in one round and no start, join, result,
-  latch or hand-off the agent saw orders them. An inversion between two workers is judged as before.
+  latch, hand-off or terminated pool the agent saw orders them. An inversion between two workers is judged as before.
 
 - **Four more detectors hear the threads the body starts** (#2277). A thread left running, a queue
   element dropped because nobody read what `offer` returned, and a value swapped out and back were
@@ -23,6 +23,16 @@ Releases 1.13.2 and older are in [CHANGELOG-ARCHIVE.md](CHANGELOG-ARCHIVE.md).
   `BLOCKING_QUEUE` and, with `fields=true`, `ABA_PROBLEM`. Such a thread's own
   calls never mark a bounded queue as saturated, since a full one is backpressure, and a thread started by a virtual thread, a fork-join worker or a thread the
   code made a daemon is no hygiene finding. One left by a task on a pool whose daemon threads the JDK makes is.
+
+- **A pool polled until `isTerminated()` says yes orders its tasks before the caller** (#2278), as an
+  `awaitTermination` that returned `true` already did. `while (!pool.isTerminated()) sleep(1)` followed by
+  a read of what the tasks wrote was reported by `AtomicityValidator` as unordered, and by `LOCK_ORDER`
+  when the caller then nested the same locks the other way round. A `false` answer still orders nothing.
+
+- **`ABA_PROBLEM` judges a pool task by its own read only** (#2280). Two tasks on one pool thread shared
+  the last value read, so a task that swapped what its submitter had just read was reported for a change
+  made after an earlier task's read. A value one stage function reads and the next one swaps is no
+  longer judged for the same reason.
 
 - **The usefulness comparison is measured again, with every finding in it** (#2210, #2216). Ten runs of
   the 24 corpus-eval defects and three of the 52 regression builds, which now include #1951, #1953, #2019

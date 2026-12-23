@@ -158,14 +158,12 @@ class TerminationEdgeWeavingTest {
                         + "before the update. Findings were: " + findings);
     }
 
-    @Test
-    @DisplayName("an awaitTermination that returned false orders nothing")
-    void aTimedOutAwaitTerminationIsReported() throws InterruptedException {
-        TerminationBean bean = new TerminationBean();
+    /** Runs {@code update} with one task ended and another holding the pool open, and returns the findings. */
+    private static List<String> besideAnEndedTask(HeldOpen update) throws InterruptedException {
         ThreadPoolExecutor pool = (ThreadPoolExecutor) Executors.newFixedThreadPool(2);
         CountDownLatch release = new CountDownLatch(1);
         try {
-            List<String> findings = onAWorker(() -> bean.updateAfterAwaitTerminationTimedOut(pool,
+            return onAWorker(() -> update.run(pool,
                     () -> {
                         // The pool counts a task as completed only after it returned, so after
                         // the wrapper ended it and released into the pool.
@@ -176,17 +174,50 @@ class TerminationEdgeWeavingTest {
                         assertTrue(pool.getCompletedTaskCount() >= 1, "the first task never ended");
                     },
                     () -> await(release)));
-
-            assertTrue(mentionsTheBox(findings),
-                    "The first task had ended and released into the pool, but the other held it "
-                            + "open, so awaitTermination returned false and the update is ordered "
-                            + "after nothing. Silence here means a false return acquired what the "
-                            + "ended task published. Findings were: " + findings);
         } finally {
             release.countDown();
             pool.shutdownNow();
             assertTrue(pool.awaitTermination(10, TimeUnit.SECONDS), "the pool did not terminate");
         }
+    }
+
+    /** A fixture call on a pool one task holds open. */
+    private interface HeldOpen {
+        int run(ExecutorService pool, Runnable firstEnded, Runnable holdOpen) throws InterruptedException;
+    }
+
+    @Test
+    @DisplayName("an awaitTermination that returned false orders nothing")
+    void aTimedOutAwaitTerminationIsReported() throws InterruptedException {
+        List<String> findings = besideAnEndedTask(new TerminationBean()::updateAfterAwaitTerminationTimedOut);
+
+        assertTrue(mentionsTheBox(findings),
+                "The first task had ended and released into the pool, but the other held it "
+                        + "open, so awaitTermination returned false and the update is ordered "
+                        + "after nothing. Silence here means a false return acquired what the "
+                        + "ended task published. Findings were: " + findings);
+    }
+
+    @Test
+    @DisplayName("tasks are ordered before the update after isTerminated said so")
+    void isTerminatedOrdersSubmittedTasks() throws InterruptedException {
+        TerminationBean bean = new TerminationBean();
+        ExecutorService pool = Executors.newFixedThreadPool(2);
+        List<String> findings = onAWorker(() -> bean.submitThenPollIsTerminated(pool));
+
+        assertFalse(mentionsTheBox(findings),
+                "A pool that says it has terminated has ended every task, as after awaitTermination "
+                        + "(#2278). Findings were: " + findings);
+    }
+
+    @Test
+    @DisplayName("an isTerminated that said no orders nothing")
+    void isTerminatedThatSaidNoIsReported() throws InterruptedException {
+        List<String> findings = besideAnEndedTask(new TerminationBean()::updateAfterIsTerminatedSaidNo);
+
+        assertTrue(mentionsTheBox(findings),
+                "The other task held the pool open, so nothing orders the ended task's write "
+                        + "before the update. Findings were: " + findings);
     }
 
     @Test

@@ -10,6 +10,7 @@ import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
 import java.util.concurrent.atomic.AtomicReference;
 
 /**
@@ -204,6 +205,50 @@ public class StartedThreadWorkBean {
             stack.swap(b, a);
         });
         return stack.swap(seen, new AbaStackBean.Node("C"));
+    }
+
+    /** One task reads and never swaps; a later one on its thread swaps what the body read afterwards (#2280). */
+    public boolean aTaskSwapsWhatTheBodyRead() throws InterruptedException, ExecutionException {
+        AbaStackBean.Node a = new AbaStackBean.Node("A");
+        AbaStackBean.Node b = new AbaStackBean.Node("B");
+        AbaStackBean stack = new AbaStackBean(a);
+        ExecutorService pool = Executors.newSingleThreadExecutor();
+        try {
+            pool.submit(stack::read).get();
+            stack.swap(a, b);
+            a.pushOver(b);
+            stack.swap(b, a);
+            AbaStackBean.Node now = stack.read();
+            return pool.submit(() -> stack.swap(now, new AbaStackBean.Node("C"))).get();
+        } finally {
+            pool.shutdown();
+        }
+    }
+
+    /** One task reads, waits while the body swaps the node out and back, and swaps what it read. */
+    public boolean aTaskSwapsWhatItRead() throws InterruptedException, ExecutionException {
+        AbaStackBean.Node a = new AbaStackBean.Node("A");
+        AbaStackBean.Node b = new AbaStackBean.Node("B");
+        AbaStackBean stack = new AbaStackBean(a);
+        CountDownLatch read = new CountDownLatch(1);
+        CountDownLatch back = new CountDownLatch(1);
+        ExecutorService pool = Executors.newSingleThreadExecutor();
+        try {
+            Future<Boolean> swapped = pool.submit(() -> {
+                AbaStackBean.Node seen = stack.read();
+                read.countDown();
+                back.await();
+                return stack.swap(seen, new AbaStackBean.Node("C"));
+            });
+            read.await();
+            stack.swap(a, b);
+            a.pushOver(b);
+            stack.swap(b, a);
+            back.countDown();
+            return swapped.get();
+        } finally {
+            pool.shutdown();
+        }
     }
 
     /** The body reads after the other thread put the node back. */
