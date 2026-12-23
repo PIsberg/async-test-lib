@@ -58,6 +58,18 @@ class OwnSynchronizerWeavingTest {
     }
 
     @AsyncTest(threads = 4, invocations = 40, detectAll = true, useVirtualThreads = false)
+    void askingAnother() {
+        CODE.askingAnother();
+    }
+
+    /** One after the other, so that nothing but the lockset tells. */
+    @AsyncTest(threads = 4, invocations = 20, detectAll = true, useVirtualThreads = false)
+    void countingTooLate() throws InterruptedException {
+        Thread.sleep(3L * (CALLS.getAndIncrement() % 4));
+        CODE.countingTooLate();
+    }
+
+    @AsyncTest(threads = 4, invocations = 40, detectAll = true, useVirtualThreads = false)
     void takenTwice() {
         CODE.takenTwice();
     }
@@ -78,6 +90,8 @@ class OwnSynchronizerWeavingTest {
             String found = findings.violationsFrom("AtomicityValidator").toString();
             assertAll(
                     () -> assertTrue(found.contains(".pairCount"), "two threads are in at once: " + found),
+                    () -> assertTrue(found.contains(".tooLateCount"), "counted when it is free: " + found),
+                    () -> assertFalse(found.contains(".askingCount"), "one at a time: " + found),
                     () -> assertFalse(found.contains(".mutexCount"), "one at a time: " + found),
                     () -> assertFalse(found.contains(".longMutexCount"), "one at a time: " + found),
                     () -> assertFalse(found.contains(".triedCount"), "tryLock takes it too: " + found),

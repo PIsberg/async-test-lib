@@ -15,7 +15,7 @@ import java.lang.ref.WeakReference;
  * they never meet shows no sign of it.
  *
  * <p>What {@code tryAcquire} and {@code tryRelease} do themselves once the state says so, such as counting
- * holds in a plain field, comes before the first answer is known, and reads as unguarded.
+ * holds in a plain field, has no answer to go by yet, and reads as unguarded.
  *
  * <p>Only the lockset counts it. A pool's worker that extends the synchronizer holds itself around every
  * task, and what a task does is not done under a lock anybody else wants.
@@ -70,7 +70,8 @@ public final class SynchronizerLocks {
         }
         long thread = Thread.currentThread().threadId();
         if (free) {
-            held.freed(thread, HeldLocks.unseenReleased(held));
+            held.freed(thread);
+            HeldLocks.unseenReleased(held);
         } else {
             held.leaves(thread, false);
         }
@@ -92,8 +93,10 @@ public final class SynchronizerLocks {
         private final int identity;
         private volatile long holder = NOBODY;
         private volatile boolean noLock;
-        /** Whether the holder is in {@code tryRelease}, so that another may be let in. */
-        private boolean leaving;
+        /** Whether the holder is in {@code tryRelease}, so that another may be let in; it stays when that throws. */
+        private volatile boolean leaving;
+        /** A thread that began to free it while another had it. */
+        private long foreign = NOBODY;
 
         Held(Object synchronizer) {
             this.synchronizer = new WeakReference<>(synchronizer);
@@ -111,18 +114,20 @@ public final class SynchronizerLocks {
             return !noLock;
         }
 
+        /** {@code thread} is in {@code tryRelease}, or stays after all. */
         synchronized void leaves(long thread, boolean now) {
             if (holder == thread) {
                 leaving = now;
+            } else if (now && holder != NOBODY && !leaving) {
+                foreign = thread; // judged here: when the method returns, the next thread may be in
             }
         }
 
-        /** {@code thread} freed it, which only the one that {@code hadIt} may do. */
-        synchronized void freed(long thread, boolean hadIt) {
+        synchronized void freed(long thread) {
             if (holder == thread) {
                 holder = NOBODY;
-            } else if (!hadIt && holder != NOBODY) {
-                noLock = true; // with hadIt, the next thread is in already
+            } else if (foreign == thread) {
+                noLock = true;
             }
         }
 
@@ -133,7 +138,7 @@ public final class SynchronizerLocks {
 
         @Override
         public boolean heldNow() {
-            return !noLock && holder == Thread.currentThread().threadId() && synchronizer.get() != null;
+            return !noLock && !leaving && holder == Thread.currentThread().threadId() && synchronizer.get() != null;
         }
     }
 }

@@ -110,6 +110,62 @@ public final class OwnSynchronizers {
         }
     }
 
+    /** Asks the mutex it extends, whose release takes its time. */
+    public static final class Asking extends AskedMutex {
+        private static final long serialVersionUID = 1L;
+
+        @Override
+        protected boolean tryAcquire(int ignored) {
+            boolean acquired = super.tryAcquire(ignored);
+            return acquired;
+        }
+
+        @Override
+        protected boolean tryRelease(int ignored) {
+            boolean free = super.tryRelease(ignored);
+            LockSupport.parkNanos(50_000);
+            return free;
+        }
+    }
+
+    /** What {@link Asking} extends. */
+    public static class AskedMutex extends AbstractQueuedSynchronizer {
+        private static final long serialVersionUID = 1L;
+
+        @Override
+        protected boolean tryAcquire(int ignored) {
+            return compareAndSetState(0, 1);
+        }
+
+        @Override
+        protected boolean tryRelease(int ignored) {
+            setState(0);
+            return true;
+        }
+    }
+
+    /** Counts a release when the mutex is free already. */
+    public static final class CountsTooLate extends AbstractQueuedSynchronizer {
+        private static final long serialVersionUID = 1L;
+
+        private int tooLateCount;
+
+        @Override
+        protected boolean tryAcquire(int ignored) {
+            return compareAndSetState(0, 1);
+        }
+
+        @Override
+        protected boolean tryRelease(int ignored) {
+            setState(0);
+            tooLateCount++;
+            return true;
+        }
+    }
+
+    private final Asking asking = new Asking();
+    private int askingCount;
+    private final CountsTooLate late = new CountsTooLate();
     private final Reentrant tried = new Reentrant();
     private final Reentrant again = new Reentrant();
     private final Reentrant waited = new Reentrant();
@@ -155,6 +211,20 @@ public final class OwnSynchronizers {
         } finally {
             tried.release(1);
         }
+    }
+
+    public void askingAnother() {
+        asking.acquire(1);
+        try {
+            askingCount++;
+        } finally {
+            asking.release(1);
+        }
+    }
+
+    public void countingTooLate() {
+        late.acquire(1);
+        late.release(1);
     }
 
     public void takenTwice() {

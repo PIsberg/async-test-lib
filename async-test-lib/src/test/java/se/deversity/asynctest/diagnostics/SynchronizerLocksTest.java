@@ -159,6 +159,43 @@ class SynchronizerLocksTest {
     }
 
     @Test
+    @DisplayName("what the holder does once it may have let go is not guarded")
+    void inTheRelease() {
+        SynchronizerLocks.tried(mutex, true);
+        SynchronizerLocks.releasing(mutex);
+        assertFalse(guarded(), "the state may say free already");
+        SynchronizerLocks.released(mutex, false);
+        assertTrue(guarded(), "one hold is left");
+    }
+
+    @Test
+    @DisplayName("a release that calls another and a hold nobody saw contradict nothing")
+    void releasedTwice() throws InterruptedException {
+        SynchronizerLocks.tried(mutex, true);
+        SynchronizerLocks.releasing(mutex);
+        SynchronizerLocks.releasing(mutex);
+        SynchronizerLocks.released(mutex, true);
+        onAnotherThread(() -> SynchronizerLocks.tried(mutex, true));
+        SynchronizerLocks.released(mutex, true);
+
+        Object other = new Object();
+        SynchronizerLocks.tried(other, true);
+        release(other, true);
+        SynchronizerLocks.releasing(other); // taken in a way that was not seen
+        boolean[] next = new boolean[1];
+        onAnotherThread(() -> {
+            SynchronizerLocks.tried(other, true);
+            SynchronizerLocks.releasing(other);
+        });
+        SynchronizerLocks.released(other, true);
+        onAnotherThread(() -> {
+            SynchronizerLocks.tried(other, true);
+            next[0] = guarded();
+        });
+        assertTrue(next[0], "still a lock");
+    }
+
+    @Test
     @DisplayName("a release that leaves one hold lets nobody else in")
     void keptByARelease() throws InterruptedException {
         SynchronizerLocks.tried(mutex, true);
