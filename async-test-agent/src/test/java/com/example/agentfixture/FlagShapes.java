@@ -3,8 +3,11 @@ package com.example.agentfixture;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.FutureTask;
 import java.util.concurrent.locks.Condition;
 import java.util.concurrent.locks.ReentrantLock;
+import java.util.stream.Stream;
 
 /** Ways to look at a boolean field and to store it; read as bytecode, never run (#2270). */
 @SuppressWarnings("all")
@@ -153,6 +156,13 @@ public class FlagShapes {
         return lent;
     }
 
+    /** Not when it runs, as that changes nothing: the woven code compares the two. */
+    synchronized Lent takesANewOneIfThatChangesIt() {
+        Lent added = new Lent();
+        added.out = false;
+        return added;
+    }
+
     synchronized void takesNothingButChecksWhatComesBack(Lent lent) {
         if (!lent.out) {
             throw new IllegalStateException();
@@ -161,12 +171,6 @@ public class FlagShapes {
     }
 
     // None of these does.
-
-    synchronized Lent notANewOneThatIsFree() {
-        Lent added = new Lent();
-        added.out = false;
-        return added;
-    }
 
     synchronized Item notTheOneAfterTheHead() {
         if (slots[head].inUse) {
@@ -202,6 +206,30 @@ public class FlagShapes {
             return;
         }
         callbacks.forEach(Runnable::run);
+        busy = true;
+    }
+
+    synchronized void notAfterACompletion(CompletableFuture<String> future) {
+        if (busy) {
+            return;
+        }
+        future.complete("done");
+        busy = true;
+    }
+
+    synchronized void notAfterATask(FutureTask<String> task) {
+        if (busy) {
+            return;
+        }
+        task.run();
+        busy = true;
+    }
+
+    synchronized void notAfterAStream(Stream<String> lazy) {
+        if (busy) {
+            return;
+        }
+        lazy.toList();
         busy = true;
     }
 

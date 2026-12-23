@@ -383,6 +383,20 @@ public final class TelemetryRegistry {
     }
 
     /**
+     * {@link #flagStore} where the storing method made {@code owner} itself, as a pool that grows does: the
+     * store takes the flag when it changes it (#2270).
+     *
+     * @param owner the object the field belongs to
+     * @param value what is stored
+     * @param found what the field holds before the store
+     * @param field combined {@code declaringClass.field} identifier
+     * @since 1.17.0
+     */
+    public static void flagStoreToNew(Object owner, boolean value, boolean found, String field) {
+        FlagLocks.storing(owner, value, field, value != found);
+    }
+
+    /**
      * {@link #volatileStore(Object, int, String)} for a {@code long} field.
      *
      * @param owner the object the field belongs to, the declaring class for a static field

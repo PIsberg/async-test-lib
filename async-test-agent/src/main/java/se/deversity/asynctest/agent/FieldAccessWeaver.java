@@ -18,7 +18,6 @@ import net.bytebuddy.jar.asm.Type;
 import net.bytebuddy.pool.TypePool;
 import org.jspecify.annotations.Nullable;
 
-import java.util.BitSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -493,7 +492,7 @@ final class FieldAccessWeaver {
     private record ClassLevelWrapper(boolean weaveFieldInstructions,
                                      boolean analyseStores) implements AsmVisitorWrapper {
 
-        private static final BitSet NO_TAKES = new BitSet();
+        private static final FlagTakeAnalysis.Takes NO_TAKES = new FlagTakeAnalysis.Takes();
 
         @Override
         public int mergeWriter(int flags) {
@@ -570,7 +569,7 @@ final class FieldAccessWeaver {
         }
 
         /** {@return per method, the boolean stores that take a flag (#2270); empty when the analysis fails} */
-        private static Map<String, BitSet> flagTakes(byte[] bytes) {
+        private static Map<String, FlagTakeAnalysis.Takes> flagTakes(byte[] bytes) {
             try {
                 return FlagTakeAnalysis.takesByMethod(bytes);
             } catch (RuntimeException | LinkageError e) {
@@ -616,7 +615,7 @@ final class FieldAccessWeaver {
                                      TypePool typePool, boolean stream,
                                      Map<String, List<Boolean>> storeVerdicts,
                                      Set<String> overwriteThis, Map<String, Set<String>> caches,
-                                     Map<String, BitSet> flagTakes) {
+                                     Map<String, FlagTakeAnalysis.Takes> flagTakes) {
             return new ClassVisitor(Opcodes.ASM9, classVisitor) {
 
                 /* The class being woven, and whether its version supports {@code ldc} of a class. */
@@ -789,7 +788,7 @@ final class FieldAccessWeaver {
         private final List<Boolean> storeVerdicts;
 
         /** Which stores of a boolean instance field take it, by their place in the method (#2270). */
-        private final BitSet flagTakes;
+        private final FlagTakeAnalysis.Takes flagTakes;
 
         /** How many stores of a boolean instance field have been visited. */
         private int booleanStores;
@@ -906,7 +905,7 @@ final class FieldAccessWeaver {
                                  boolean methodSynchronized, boolean methodStatic,
                                  String classInternalName, boolean classConstantsUsable,
                                  List<Boolean> storeVerdicts, Set<String> singleCheckCaches,
-                                 BitSet flagTakes) {
+                                 FlagTakeAnalysis.Takes flagTakes) {
             super(Opcodes.ASM9, delegate);
             this.storeVerdicts = storeVerdicts;
             this.flagTakes = flagTakes;
@@ -2170,7 +2169,7 @@ final class FieldAccessWeaver {
                 if (isVolatile && isWrite) {
                     emitVolatileStore(hookOwner, isStatic, descriptor, identifier);
                 } else if (isWrite && !isStatic && "Z".equals(descriptor)) {
-                    emitFlagStore(identifier);
+                    emitFlagStore(owner, name, identifier);
                 } else if ((isVolatile || guardedLoad) && !isStatic) {
                     // A copy of the receiver waits under the load, for the call after it (#742).
                     super.visitInsn(Opcodes.DUP);
@@ -2259,12 +2258,22 @@ final class FieldAccessWeaver {
         /**
          * Hands the value of a store to a plain {@code boolean} field to {@code TelemetryRegistry.flagStore}
          * just before the store, with whether {@link FlagTakeAnalysis} found that it takes the flag, as a
-         * pool's {@code if (!item.inUse) item.inUse = true} does (#2270).
+         * pool's {@code if (!item.inUse) item.inUse = true} does (#2270). A store to an object the method made
+         * takes it only when it changes the field, which nobody else has seen: the hook gets what is there.
          */
-        private void emitFlagStore(String identifier) {
+        private void emitFlagStore(String owner, String name, String identifier) {
             super.visitInsn(Opcodes.DUP2);                         // obj, v -> obj, v, obj, v
+            if (flagTakes.ofNew().get(booleanStores - 1)) {
+                super.visitInsn(Opcodes.SWAP);
+                super.visitInsn(Opcodes.DUP_X1);                   //        -> obj, v, obj, v, obj
+                super.visitFieldInsn(Opcodes.GETFIELD, owner, name, "Z");
+                super.visitLdcInsn(identifier);
+                super.visitMethodInsn(Opcodes.INVOKESTATIC, REGISTRY, "flagStoreToNew",
+                        "(Ljava/lang/Object;ZZLjava/lang/String;)V", false);
+                return;
+            }
             super.visitLdcInsn(identifier);
-            super.visitInsn(flagTakes.get(booleanStores - 1) ? Opcodes.ICONST_1 : Opcodes.ICONST_0);
+            super.visitInsn(flagTakes.looked().get(booleanStores - 1) ? Opcodes.ICONST_1 : Opcodes.ICONST_0);
             super.visitMethodInsn(Opcodes.INVOKESTATIC, REGISTRY, "flagStore",
                     "(Ljava/lang/Object;ZLjava/lang/String;Z)V", false);
         }

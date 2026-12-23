@@ -118,6 +118,63 @@ public final class FlagGuarded {
         private int grownCount;
     }
 
+    /** What {@link CheckingPool} lends: one flag says it is out, the other that it is free. */
+    public static final class Checked {
+        private boolean out;
+        private boolean free = true;
+    }
+
+    /** Checks what comes back, and adds items both ways: for later, and to the borrower at hand. */
+    public static final class CheckingPool {
+        private final List<Checked> items = new ArrayList<>();
+
+        synchronized void addOne() {
+            Checked added = new Checked();
+            added.out = false;
+            items.add(added);
+        }
+
+        synchronized Checked borrowByOut() {
+            for (Checked item : items) {
+                if (!item.out) {
+                    item.out = true;
+                    return item;
+                }
+            }
+            Checked added = new Checked();
+            added.out = true;
+            items.add(added);
+            return added;
+        }
+
+        synchronized void giveBackByOut(Checked item) {
+            if (!item.out) {
+                throw new IllegalStateException("not lent");
+            }
+            item.out = false;
+        }
+
+        synchronized Checked borrowByFree() {
+            for (Checked item : items) {
+                if (item.free) {
+                    item.free = false;
+                    return item;
+                }
+            }
+            Checked added = new Checked();
+            added.free = false;
+            items.add(added);
+            return added;
+        }
+
+        synchronized void giveBackByFree(Checked item) {
+            if (item.free) {
+                throw new IllegalStateException("not lent");
+            }
+            item.free = true;
+        }
+    }
+
     /** Looks at the flag, notes that it is set, and goes on all the same. */
     public static final class LooksAndGoesOn {
         private boolean entered;
@@ -267,6 +324,27 @@ public final class FlagGuarded {
         afterABadOne.run();
         new LooksTooEarlyWithALock().enter();
         afterABadOne.run();
+    }
+
+    /** Lends and takes back items of pools that check, twice each. */
+    public void lendEach(Runnable whenLent, Runnable whenNot) {
+        CheckingPool stocked = new CheckingPool();
+        stocked.addOne();
+        whenNot.run();
+        CheckingPool empty = new CheckingPool();
+        for (CheckingPool lender : List.of(stocked, stocked, empty, empty)) {
+            Checked item = lender.borrowByOut();
+            whenLent.run();
+            lender.giveBackByOut(item);
+            whenNot.run();
+        }
+        CheckingPool byFree = new CheckingPool();
+        for (int i = 0; i < 2; i++) {
+            Checked item = byFree.borrowByFree();
+            whenLent.run();
+            byFree.giveBackByFree(item);
+            whenNot.run();
+        }
     }
 
     /** Some callers go in without asking. */

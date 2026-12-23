@@ -7,9 +7,7 @@ import org.junit.jupiter.api.Test;
 import java.io.IOException;
 import java.io.InputStream;
 import java.lang.reflect.Method;
-import java.util.BitSet;
 import java.util.Map;
-import java.util.TreeMap;
 import java.util.TreeSet;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -39,20 +37,19 @@ class FlagTakeAnalysisTest {
         assertTrue(expected.size() >= 9 && others >= 14, "the shapes are there: " + expected + ", " + others);
 
         TreeSet<String> found = new TreeSet<>();
-        FlagTakeAnalysis.takesByMethod(bytesOf(FlagShapes.class)).forEach((method, takes) -> {
-            if (!takes.isEmpty()) {
-                found.add(method.substring(0, method.indexOf('(')));
-            }
-        });
+        for (String method : FlagTakeAnalysis.takesByMethod(bytesOf(FlagShapes.class)).keySet()) {
+            found.add(method.substring(0, method.indexOf('(')));
+        }
         assertEquals(expected, found);
     }
 
     @Test
     @DisplayName("a store is named by its place among the boolean stores of its method")
     void theOrdinals() throws IOException {
-        Map<String, BitSet> takes = new TreeMap<>(FlagTakeAnalysis.takesByMethod(bytesOf(FlagShapes.class)));
-        assertEquals("{0, 1}", takes.get("takesANewOne()Lcom/example/agentfixture/FlagShapes$Item;").toString(),
-                "the item found and the item added");
+        FlagTakeAnalysis.Takes takes = FlagTakeAnalysis.takesByMethod(bytesOf(FlagShapes.class))
+                .get("takesANewOne()Lcom/example/agentfixture/FlagShapes$Item;");
+        assertEquals("{0}", takes.looked().toString(), "the item found");
+        assertEquals("{1}", takes.ofNew().toString(), "the item added");
     }
 
     @Test

@@ -96,6 +96,19 @@ class FlagLockWeavingTest {
         assertEquals(List.of(true, true, false, false, false), guarded);
     }
 
+    @Test
+    void whatAPoolAddsIsLentOnlyWhenItsFlagSaysSo() {
+        List<Boolean> guarded = new ArrayList<>();
+        Runnable note = () -> guarded.add(HeldLocks.lockFingerprint(true) != 0L);
+        CODE.lendEach(note, note);
+        List<Boolean> expected = new ArrayList<>(List.of(false));
+        for (int i = 0; i < 6; i++) {
+            expected.add(true);
+            expected.add(false);
+        }
+        assertEquals(expected, guarded);
+    }
+
     @AfterAll
     static void verdict() {
         try {

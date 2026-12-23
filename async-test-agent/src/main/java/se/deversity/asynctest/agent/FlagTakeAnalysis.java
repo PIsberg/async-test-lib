@@ -43,7 +43,8 @@ import java.util.regex.Pattern;
  * fetched it, or a field or array element loaded from such an object. What was found is forgotten
  * <ul>
  *   <li>at anything that may let another thread change the flag under the lock, or take the lock only then: a
- *       {@code synchronized} block, a wait, a lock's own methods, any call outside {@code java.*} and one that is given a callback;</li>
+ *       {@code synchronized} block, a wait, a lock's own methods, any call outside {@code java.*} and one that
+ *       is given a callback;</li>
  *   <li>at a store to that field, whichever object it is in;</li>
  *   <li>where two paths meet that do not agree, the way back to the start of a loop and the ways into a
  *       {@code catch} included.</li>
@@ -51,8 +52,8 @@ import java.util.regex.Pattern;
  *
  * <p>A store of a constant to an object made in the same method, with none of that since, takes the flag too
  * when the class has a store of the same value that takes the same field: a pool that lends what it has just
- * added. Where the class looks before it stores the other value as well, a checked give-back, only
- * {@code true} does. A method that cannot be analysed has no such store, which can report an access and never hide one.
+ * added. The woven code then compares it with what the constructor left there, because a store that changes
+ * nothing, {@code item.inUse = false}, lends nothing. A method that cannot be analysed has no such store, which can report an access and never hide one.
  */
 final class FlagTakeAnalysis {
 
@@ -61,16 +62,28 @@ final class FlagTakeAnalysis {
 
     private FlagTakeAnalysis() { }
 
+    /**
+     * The stores of one method that take a flag, each by its place among the method's {@code PUTFIELD}s of a
+     * boolean.
+     *
+     * @param looked those that store the opposite of what the method found
+     * @param ofNew  those to an object the method made, which take the flag if they change it
+     */
+    record Takes(BitSet looked, BitSet ofNew) {
+        Takes() {
+            this(new BitSet(), new BitSet());
+        }
+    }
+
     /** One store: the field and value it takes when {@code looked} or when {@code isNew}. */
     private record Store(String method, int ordinal, String field, int value, boolean looked, boolean isNew) { }
 
     /**
-     * {@return by method name and descriptor, the stores that take a flag, each by its place among the
-     * {@code PUTFIELD}s of a boolean in that method}
+     * {@return by method name and descriptor, the stores that take a flag}
      *
      * @param classBytes the class file's bytes, as they are about to be woven
      */
-    static Map<String, BitSet> takesByMethod(byte[] classBytes) {
+    static Map<String, Takes> takesByMethod(byte[] classBytes) {
         if (!storesABoolean(classBytes)) {
             return Map.of();
         }
@@ -96,14 +109,16 @@ final class FlagTakeAnalysis {
                 analyze(type.name, method, stores);
             }
         }
-        Map<String, BitSet> takes = new HashMap<>();
+        Map<String, Takes> takes = new HashMap<>();
         for (Store store : stores) {
-            // Where both values are stored after a look, a give-back checks too, and true is what takes.
-            if (store.looked() || (store.isNew() && taken.contains(store.field() + store.value())
-                    && (store.value() == 1 || !taken.contains(store.field() + 1)))) {
-                takes.computeIfAbsent(store.method(), name -> new BitSet()).set(store.ordinal());
+            Takes found = takes.computeIfAbsent(store.method(), name -> new Takes());
+            if (store.looked()) {
+                found.looked.set(store.ordinal());
+            } else if (store.isNew() && taken.contains(store.field() + store.value())) {
+                found.ofNew.set(store.ordinal());
             }
         }
+        takes.values().removeIf(found -> found.looked.isEmpty() && found.ofNew.isEmpty());
         return takes;
     }
 
@@ -134,7 +149,8 @@ final class FlagTakeAnalysis {
         Set<String> loaded = new HashSet<>();
         boolean branches = false;
         for (AbstractInsnNode insn : method.instructions) {
-            if (insn instanceof FieldInsnNode field && field.getOpcode() == Opcodes.GETFIELD && "Z".equals(field.desc)) {
+            if (insn instanceof FieldInsnNode field && field.getOpcode() == Opcodes.GETFIELD
+                    && "Z".equals(field.desc)) {
                 loaded.add(field.name);
             }
             branches |= insn.getOpcode() == Opcodes.IFEQ || insn.getOpcode() == Opcodes.IFNE;
@@ -200,8 +216,9 @@ final class FlagTakeAnalysis {
                 || "java/util/concurrent/Callable".equals(call.owner)) {
             return true;
         }
-        if (CALLBACK.matcher(call.desc).find()) {
-            return true; // runs code of the user's
+        if (CALLBACK.matcher(call.desc).find() || call.owner.startsWith("java/util/stream/")
+                || "run".equals(call.name) || call.name.startsWith("complete")) {
+            return true; // runs code of the user's, given to it now or before
         }
         return call.name.startsWith("wait") || call.name.startsWith("await") || call.name.startsWith("acquire")
                 || call.name.startsWith("tryAcquire") || "join".equals(call.name)
