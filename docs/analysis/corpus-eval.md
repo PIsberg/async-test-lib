@@ -1883,11 +1883,11 @@ silence, so a refusal cannot outlive a pair in that lane either.
 
 | | Detectors |
 |---|---|
-| Paired in the recording lane | 127 |
-| Paired in the agent-pair lane | 55 |
-| ...less those paired in both | -34 |
+| Paired in the recording lane | 147 |
+| Paired in the agent-pair lane | 75 |
+| ...less those paired in both | -54 |
 | Paired by neither of those lanes | +1 |
-| **Total paired** | **149** |
+| **Total paired** | **169** |
 
 `CorpusClaimsInDocsTest` derives every paired row from the corpus and fails when one stops being
 true. The one detector neither pair lane names is `SHARED_COLLECTIONS`, which lane one and the idiom
@@ -1917,8 +1917,8 @@ as the record of what was believed then.
 | `MEMORY_ORDERING` | adjacency in a concurrently appended log | latches decide the order, and a real stale read can be forced | a read before the store against a read after it |
 | `VIRTUAL_THREAD_CPU_BOUND` | a measured segment against 50 ms | computing longer cannot be undone by a slow machine, and the twin's outcome depends on the thread kind, not a clock | a virtual worker against a platform worker |
 | `VIRTUAL_THREAD_CARRIER_EXHAUSTION` | fires on small runners and not on large ones | true of a row with a fixed count, so the row is sized from `availableProcessors` | as many blocked as carriers against a semaphore of one fewer |
-| `PLATFORM_THREAD_PER_TASK` | a probe against a 200 ms deadline | the churn branch reads no clock | twenty joined platform threads against twenty virtual ones |
-| `THREAD_STARVATION` | elapsed time against 1000 ms | a wait behind a 1100 ms blocker is over the threshold on any machine, with the submission time taken before the blocker | a one-thread pool against a two-thread pool |
+| `PLATFORM_THREAD_PER_TASK` | a probe against a 200 ms deadline | the churn branch reads no clock, and since #1182 the probe has a pair as well: one answer in twenty is enough, and single probes missed 0 of 400 on an idle 16-core machine and 1 of 400 with 64 busy threads (390 of 400 with 256) | twenty joined platform threads against twenty virtual ones; an executor with a platform factory against a virtual one |
+| `THREAD_STARVATION` | elapsed time against 3000 ms | a wait behind a 3100 ms blocker is over the threshold on any machine, with the submission time taken before the blocker | a one-thread pool against a two-thread pool |
 | `COMPLETABLE_FUTURE_OBTRUDE_ABUSE` | every recorded event is a violation | true, and the agent wove the call and told the detector nothing, so it is agent-fed now and the woven `complete` is the twin | `obtrudeValue` over a published value against a second `complete` |
 | `DEPRECATED_THREAD_API` | every recorded event is a violation | a defect: the published `DEPRECATED_APIS` list was never consulted, so any name was reported | `Thread.stop` against `Thread.interrupt` |
 | `EXPLICIT_GC` | a silent row would make no call | the twin's calls are what a weave matching a name or a neighbouring `Runtime` method would report | `System.gc` against a `gc` method of the code's own and `Runtime.freeMemory` |
@@ -1938,7 +1938,7 @@ a detector's judgement. `EXPLICIT_GC` and `COMPLETABLE_FUTURE_OBTRUDE_ABUSE` rep
 receive, so their twins hold the weave to selecting the right call. `DEPRECATED_THREAD_API` is told
 what happened, because `Thread.stop`, `suspend` and `resume` throw from JDK 20 and are gone in JDK 26,
 so its firing row cannot make the call on every JDK this module builds on. `recorded_threadStarvation_taskWithAThreadOfItsOwn`
-is the one row that a stall can still flip, at a whole second between submitting a task and starting
+is the one row that a stall can still flip, at three seconds between submitting a task and starting
 it. And the bar for recording-fed detectors is still that the detector separates what it was told:
 `PairEvidence` holds them below `VERDICT` for that reason, and a pair does not change it.
 
@@ -2436,7 +2436,7 @@ the agent, and were as stated on their first run.
 
 **Where it stops.** With these pairs, the two #542 added, the commons-lang3 one and the two #545
 added below, the Guava service pair (#736) and the Guava HMAC hasher pair (#1321),
-21 of the 54 agent-fed detectors are measured in both directions on call sites inside a library.
+21 of the 74 agent-fed detectors are measured in both directions on call sites inside a library.
 `LibraryReach` records why the other 33 are not,
 and `EveryAgentFedDetectorIsReachedThroughALibraryTest` holds that list to both directions:
 

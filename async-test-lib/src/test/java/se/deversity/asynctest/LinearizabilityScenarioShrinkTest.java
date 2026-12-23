@@ -82,6 +82,46 @@ class LinearizabilityScenarioShrinkTest {
                 "the two increments must be on two workers, or nothing could interleave: " + message);
     }
 
+    /** Breaks only when two walks alternate four steps, which takes a worker switched out twice (#2111). */
+    static final class Alternation {
+        private final StringBuffer steps = new StringBuffer();
+        private final Thread[] first = new Thread[1];
+
+        String walk() {
+            for (int i = 0; i < 3; i++) {
+                if (i > 0) {
+                    AsyncTestContext.schedulePoint();
+                }
+                if (first[0] == null) {
+                    first[0] = Thread.currentThread();
+                }
+                steps.append(first[0] == Thread.currentThread() ? 'a' : 'b');
+            }
+            return steps.indexOf("abab") == 0 ? "broken" : "ok";
+        }
+    }
+
+    /** A seed means another interleaving at another depth, so the re-runs must use the round's own. */
+    @Test
+    void aFailureFoundAtAnotherDepthIsReplayedAtThatDepth() throws Throwable {
+        SequentialSpec<int[]> alwaysOk = SequentialSpec.of(() -> new int[1], int[]::clone, (state, op, arg) -> "ok");
+        String message = null;
+        for (long seed = 1; seed <= 3_000 && message == null; seed++) {
+            OperationHistory<Alternation> history = OperationHistory.of(Alternation::new)
+                    .operation("walk", random -> null, (subject, arg) -> subject.walk());
+            AsyncTestRunner.run(AsyncTestConfig.builder().threads(2).invocations(1).replaySeed(seed)
+                    .controlledSchedule(true).scheduleDepth(4).preset(Preset.NONE).timeoutMs(60_000)
+                    .licenseMockMode(true).build(), () -> history.generate(1));
+            try {
+                history.assertLinearizable(alwaysOk);
+            } catch (AssertionError e) {
+                message = e.getMessage();
+            }
+        }
+        assertTrue(message != null, "no seed in 1..3000 alternated four steps at depth 4");
+        assertTrue(message.contains("2 of the 2 drawn operations still fail"), message);
+    }
+
     @Test
     void aScenarioThatIsNotDrawnIsNotShrunk() throws Throwable {
         OperationHistory<ReadPointWriteCounter> history = OperationHistory.of(ReadPointWriteCounter::new);

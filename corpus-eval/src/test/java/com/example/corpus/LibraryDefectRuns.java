@@ -33,9 +33,9 @@ import java.util.concurrent.atomic.AtomicLong;
  * tests pin), {@code single} (one thread), {@code plain} (the threaded test a user would write
  * without this library) or {@code defaults} (what a new {@code @AsyncTest} gets). The replay
  * measurement (#1943, {@code async-findings/replay-compare.sh}) sets {@code controlled} (the
- * pinned settings under a controlled schedule) and {@code replay} (the same, every round on
- * {@link #replaySeed}) between methods; every test takes its builder from {@link #builder} or
- * {@link #config} so both reach it.
+ * pinned settings under a controlled schedule), {@code replay} (the same, every round on
+ * {@link #replaySeed}) and {@code runseed} (the same, the run on {@link #runSeed}) between methods; every test takes its builder from {@link #builder} or
+ * {@link #config} so all three reach it.
  */
 final class LibraryDefectRuns {
 
@@ -49,6 +49,9 @@ final class LibraryDefectRuns {
 
     /** The seed every round of a {@code replay} run uses (#1943). */
     static volatile long replaySeed;
+
+    /** The seed a {@code runseed} run draws its rounds' seeds from (#2216). */
+    static volatile long runSeed;
 
     /** Whether {@link #run} counts bodies; only the usefulness comparison turns it on (#2083). */
     static volatile boolean counting;
@@ -146,7 +149,7 @@ final class LibraryDefectRuns {
         draws = new Draws(threads);
         AsyncTestRunner.Body body = counted(test, threads);
         return switch (mode) {
-            case "library", "controlled", "replay" -> AsyncTestRunner.run(config, body);
+            case "library", "controlled", "replay", "runseed" -> AsyncTestRunner.run(config, body);
             case "single" -> AsyncTestRunner.run(sameRounds(config).threads(1).detectAll(config.detectAll)
                     .useVirtualThreads(config.useVirtualThreads).build(), body);
             case "defaults" -> AsyncTestRunner.run(sameRounds(config)
@@ -155,7 +158,7 @@ final class LibraryDefectRuns {
                     .build(), body);
             case "plain" -> plain(config.threads, config.invocations, config.timeoutMs, body);
             default -> throw new IllegalArgumentException("asyncfindings.mode=" + mode
-                    + ": expected library, single, plain, defaults, controlled or replay");
+                    + ": expected library, single, plain, defaults, controlled, replay or runseed");
         };
     }
 
@@ -274,23 +277,24 @@ final class LibraryDefectRuns {
     /**
      * {@return a defect test's run timeout}: 120 s, or 480 s under a controlled schedule, where a body
      * in heavily woven code runs several times slower one worker at a time (#2107). Every defect test
-     * that sets its own config takes it from here, so the {@code controlled} and {@code replay} modes
-     * give all of them the longer one.
+     * that sets its own config takes it from here, so the {@code controlled}, {@code replay} and
+     * {@code runseed} modes give all of them the longer one.
      */
     static long timeoutMs() {
-        return "controlled".equals(mode) || "replay".equals(mode) ? 480_000 : 120_000;
+        return List.of("controlled", "replay", "runseed").contains(mode) ? 480_000 : 120_000;
     }
 
     /**
      * A new config builder: {@link AsyncTestConfig#builder()}, under a controlled schedule in the
      * {@code controlled} and {@code replay} modes, with every round on {@link #replaySeed} in
-     * {@code replay} (#1943). A config cannot be copied into a builder, so the mode is applied here.
+     * {@code replay} (#1943), and drawn from {@link #runSeed} in {@code runseed} (#2216). A config cannot be copied into a builder, so the mode is applied here.
      */
     static AsyncTestConfig.Builder builder() {
         AsyncTestConfig.Builder b = AsyncTestConfig.builder();
         switch (mode) {
             case "controlled" -> b.controlledSchedule(true);
             case "replay" -> b.controlledSchedule(true).replaySeed(replaySeed);
+            case "runseed" -> b.controlledSchedule(true).runSeed(runSeed);
             default -> { }
         }
         return b;

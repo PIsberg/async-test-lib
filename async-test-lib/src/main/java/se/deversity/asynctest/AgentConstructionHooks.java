@@ -50,7 +50,7 @@ import se.deversity.vibetags.annotations.AIContract;
  * @since 1.12.3
  */
 @API(status = Status.INTERNAL)
-@AIContract(reason = "Called from bytecode the agent inserts, not from source: ConstructionWeaver matches these method names and erased signatures at weave time, so none can change independently of it. These are inserted calls, not substitutions: there is no original operation to perform, and each must hand back exactly what the stack held (linkedHashMapAccessOrder returns its argument unchanged, or the constructor would build a map in the wrong order). They run inside user constructors, so they must never throw. constructorReturned and constructorResumed run for every object any woven class builds: while no construction is tracked they must stay a check of an empty map, with no allocation and no stack walk. completableFutureConstructed runs for every new CompletableFuture() in woven code and must cost one context lookup outside a run (#1054); so must completableFutureConstructedIn and completableFutureReturned, which run for every future built in, and everything returned from, a woven method declared to return a future (#1741).")
+@AIContract(reason = "Called from bytecode the agent inserts, not from source: ConstructionWeaver matches these method names and erased signatures at weave time, so none can change independently of it. These are inserted calls, not substitutions: there is no original operation to perform, and each must hand back exactly what the stack held (linkedHashMapAccessOrder returns its argument unchanged, or the constructor would build a map in the wrong order). They run inside user constructors, so they must never throw. constructorReturned and constructorResumed run for every object any woven class builds: while no construction is tracked they must stay a check of an empty map, with no allocation and no stack walk. completableFutureConstructed runs for every new CompletableFuture() in woven code and must cost one context lookup outside a run (#1054); so must completableFutureConstructedIn and completableFutureReturned, which run for every future built in, and everything returned from, a woven method declared to return a future (#1741), or one that returns Object and builds a future (#1804).")
 public final class AgentConstructionHooks {
 
     /**
@@ -115,7 +115,7 @@ public final class AgentConstructionHooks {
 
     /**
      * Called with the future a woven {@code new CompletableFuture<>()} just built, in a method that
-     * returns a future (#1741). Like {@link #completableFutureConstructed}, and the detector also
+     * returns a future, or {@code Object}, as a generic one compiles (#1741, #1804). Like {@link #completableFutureConstructed}, and the detector also
      * keeps {@code site}, so a return from the same method can be told from a getter's.
      *
      * @param future the future the constructor initialised, never {@code null}
@@ -131,8 +131,8 @@ public final class AgentConstructionHooks {
     }
 
     /**
-     * Called with what a woven method declared to return a future is about to return (#1741). A
-     * future the same method built is handed to the caller, so it counts once it stays pending,
+     * Called with what a woven method declared to return a future, or one that returns {@code Object}
+     * and builds a future (#1804), is about to return (#1741). A future the same method built is handed to the caller, so it counts once it stays pending,
      * even when nothing waits for it.
      *
      * @param returned what the method returns, possibly {@code null} or not a {@code CompletableFuture}

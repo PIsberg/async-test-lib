@@ -402,10 +402,8 @@ public class StringBuilderDetector extends AbstractInstanceDetector<StringBuilde
         }
 
         if (report.hasIssues()) {
-            // The severity the failOn gate read from this text before #801: a marker in it,
-            // else the value DetectorDefaultSeverity declared for the detector.
-            IssueSeverity severity = IssueSeverity.markedIn(report.toString())
-                    .orElse(IssueSeverity.HIGH);
+            // Stated here, never read back from the text, which holds names and messages of the test (#2259).
+            IssueSeverity severity = IssueSeverity.HIGH;
             for (int i = 0; i < report.sharedBuilderViolations.size(); i++) {
                 report.structuredViolations.add(new Violation("StringBuilder", severity,
                         report.sharedBuilderViolations.get(i), report.sharedSites.get(i).sites(), Map.of(),
@@ -430,7 +428,7 @@ public class StringBuilderDetector extends AbstractInstanceDetector<StringBuilde
         final List<String> sharedBuilderViolations = new ArrayList<>();
         /** Where each builder was used, by its index in {@link #sharedBuilderViolations}. */
         private final List<AccessSites> sharedSites = new ArrayList<>();
-        /** The findings as Violations, at the severity the text resolved to (#801). */
+        /** The findings as Violations, at the severity this detector states. */
         public final List<Violation> structuredViolations = new ArrayList<>();
         final List<String> builderErrors           = new ArrayList<>();
         /**
@@ -465,7 +463,7 @@ public class StringBuilderDetector extends AbstractInstanceDetector<StringBuilde
             if (!hasIssues()) {
                 return List.of();
             }
-            IssueSeverity severity = DetectorDefaultSeverity.of(StringBuilderDetector.class.getSimpleName(), toString());
+            IssueSeverity severity = IssueSeverity.HIGH;
             List<GradedFindings.Grade> out = new ArrayList<>();
             for (String shared : sharedBuilderViolations) {
                 out.add(new GradedFindings.Grade(severity, TrustTier.VERDICT, shared, DetectorTrust.Evidence.CONTEXTUAL));

@@ -49,6 +49,13 @@ class ReopenAfterRollbackTest {
     private static final long OPEN_SECONDS = 10;
 
     /**
+     * Well past the 100 ms a round writes for. With one thread nobody stops the writer, and one that
+     * wrote until the run timed out filled the CI runner's disk (#2216). Short enough that reopening
+     * replays it well within {@link #OPEN_SECONDS}, or a slow machine would pass that off as the hang.
+     */
+    private static final long WRITE_SECONDS = 1;
+
+    /**
      * Not a {@code @TempDir}: a hung {@code open} keeps its round's files open for the rest of the
      * JVM, and JUnit fails the test when it cannot delete them. Rounds that reopened are deleted.
      */
@@ -91,7 +98,8 @@ class ReopenAfterRollbackTest {
             Round round = byRound.computeIfAbsent(body / 2, this::newRound);
             Usefulness.meet(); // both workers have the round's database
             if (body % 2 == 0) {
-                for (long n = 1; !round.stop().get(); n++) {
+                long end = System.nanoTime() + TimeUnit.SECONDS.toNanos(WRITE_SECONDS);
+                for (long n = 1; !round.stop().get() && System.nanoTime() < end; n++) {
                     Transaction txn = round.db().newTransaction();
                     try {
                         for (int k = 0; k < RECORDS; k++) {

@@ -5,6 +5,7 @@ import org.junit.jupiter.api.Test;
 import java.util.concurrent.locks.Condition;
 import java.util.concurrent.locks.ReentrantLock;
 import java.util.concurrent.locks.ReentrantReadWriteLock;
+import java.util.concurrent.locks.StampedLock;
 
 import static org.junit.jupiter.api.Assertions.*;
 
@@ -1105,5 +1106,192 @@ class LockOrderValidatorTest {
                 report.grades().stream().map(GradedFindings.Grade::severity).toList());
         assertEquals(se.deversity.asynctest.diagnostics.IssueSeverity.HIGH,
                 report.structuredViolations.get(0).severity());
+    }
+
+    // --- threads the body started, and tasks it submitted ----------------------------------------
+
+    /** Nests on a thread of its own that works for the run without being a worker. */
+    private static void nestOnAStartedThread(LockOrderValidator validator, ReentrantLock... locks)
+            throws InterruptedException {
+        onNewThread(() -> nestHeld(validator.onStartedThread(), locks));
+    }
+
+    /** As {@link #nest}, really holding each lock: a hold on a started thread is asked about. */
+    private static void nestHeld(LockOrderValidator validator, ReentrantLock... locks) {
+        for (ReentrantLock lock : locks) {
+            lock.lock();
+            validator.recordLockAcquisition(lock);
+        }
+        for (int i = locks.length - 1; i >= 0; i--) {
+            validator.recordLockRelease(locks[i]);
+            locks[i].unlock();
+        }
+    }
+
+    @Test
+    void anInversionBetweenStartedThreadsIsAPrompt() throws InterruptedException {
+        LockOrderValidator validator = new LockOrderValidator();
+        ReentrantLock a = new ReentrantLock();
+        ReentrantLock b = new ReentrantLock();
+        nestOnAStartedThread(validator, a, b);
+        nestOnAStartedThread(validator, b, a);
+
+        LockOrderValidator.LockOrderReport report = validator.validateLockOrder();
+        assertEquals(1, report.orderingsOnStartedThreads.size(), report.toString());
+        assertTrue(report.inconsistentOrderings.isEmpty(), report.toString());
+        assertTrue(report.potentialDeadlockCycles.isEmpty(), report.toString());
+        assertEquals(1, report.grades().size(), report.toString());
+        assertEquals(TrustTier.PROMPT, report.grades().get(0).tier());
+        assertEquals(IssueSeverity.HIGH, report.grades().get(0).severity());
+        assertTrue(report.toString().contains("on a thread the body started"), report.toString());
+    }
+
+    /** Two workers that take the pair both ways are a verdict, whatever a started thread does besides. */
+    @Test
+    void anInversionBetweenWorkersIsStillAVerdict() throws InterruptedException {
+        LockOrderValidator validator = new LockOrderValidator();
+        ReentrantLock a = new ReentrantLock();
+        ReentrantLock b = new ReentrantLock();
+        nestOnAStartedThread(validator, a, b);
+        onNewThread(() -> nestHeld(validator, a, b));
+        onNewThread(() -> nestHeld(validator, b, a));
+
+        LockOrderValidator.LockOrderReport report = validator.validateLockOrder();
+        assertEquals(1, report.inconsistentOrderings.size(), report.toString());
+        assertTrue(report.orderingsOnStartedThreads.isEmpty(), report.toString());
+        assertTrue(report.cyclesOnStartedThreads.isEmpty(), report.toString());
+        assertEquals(TrustTier.VERDICT, report.grades().get(0).tier());
+    }
+
+    /** The runner ends every round before the next, so a started thread's nesting pairs within its round. */
+    @Test
+    void startedThreadsOfDifferentRoundsAreKeptApart() throws InterruptedException {
+        LockOrderValidator validator = new LockOrderValidator();
+        ReentrantLock a = new ReentrantLock();
+        ReentrantLock b = new ReentrantLock();
+        validator.markInvocationStart();
+        nestOnAStartedThread(validator, a, b);
+        validator.markInvocationStart();
+        nestOnAStartedThread(validator, b, a);
+        assertFalse(validator.validateLockOrder().hasIssues(), "rounds never overlap");
+
+        nestOnAStartedThread(validator, a, b);
+        assertEquals(1, validator.validateLockOrder().orderingsOnStartedThreads.size(), "one round holds both");
+    }
+
+    /** What the agent saw order the two keeps them apart, as far back as an edge remembers. */
+    @Test
+    void aStartedThreadsNestingsThatAreOrderedAreSilent() throws InterruptedException {
+        LockOrderValidator validator = new LockOrderValidator();
+        ReentrantLock a = new ReentrantLock();
+        ReentrantLock b = new ReentrantLock();
+        onNewThread(() -> {
+            for (int i = 0; i < 3 * LockNestings.MAX_MOMENTS; i++) {
+                nestHeld(validator, a, b);
+                Thread child = new Thread(() -> nestHeld(validator.onStartedThread(), b, a));
+                HappensBefore.fork(child);
+                child.start();
+                joined(child);
+                HappensBefore.join(child);
+            }
+        });
+        LockOrderValidator.LockOrderReport report = validator.validateLockOrder();
+        assertFalse(report.hasIssues(), "each child ran between two nestings of its parent: " + report);
+    }
+
+    private static void joined(Thread child) {
+        try {
+            child.join();
+        } catch (InterruptedException e) {
+            throw new AssertionError(e);
+        }
+    }
+
+    /** A pool thread outlives its tasks, so a release the agent did not see must not be a hold for good. */
+    @Test
+    void aStaleHoldOnAStartedThreadNestsNothing() throws InterruptedException {
+        LockOrderValidator validator = new LockOrderValidator();
+        ReentrantLock stale = new ReentrantLock();
+        ReentrantLock b = new ReentrantLock();
+        onNewThread(() -> {
+            LockOrderValidator onHelper = validator.onStartedThread();
+            onHelper.recordLockAcquisition(stale); // released where the agent does not see it
+            nestHeld(onHelper, b);
+        });
+        nestOnAStartedThread(validator, b, stale);
+        LockOrderValidator.LockOrderReport report = validator.validateLockOrder();
+        assertFalse(report.hasIssues(), "the lock was not held when b was taken: " + report);
+    }
+
+    /** Whether a StampedLock is held by this thread cannot be asked: it may guard, and nests nothing. */
+    @Test
+    void aLockThatCannotBeAskedGuardsAndNestsNothingOnAStartedThread() throws InterruptedException {
+        LockOrderValidator validator = new LockOrderValidator();
+        StampedLock gate = new StampedLock();
+        ReentrantLock a = new ReentrantLock();
+        ReentrantLock b = new ReentrantLock();
+        onNewThread(() -> {
+            validator.onStartedThread().recordLockAcquisition(gate);
+            nestHeld(validator, a, b);
+            validator.recordLockRelease(gate);
+        });
+        onNewThread(() -> {
+            validator.onStartedThread().recordLockAcquisition(gate);
+            nestHeld(validator, b, a);
+            validator.recordLockRelease(gate);
+        });
+        onNewThread(() -> {
+            a.lock();
+            validator.onStartedThread().recordLockAcquisition(a);
+            validator.recordLockAcquisition(gate);
+            validator.recordLockRelease(gate);
+            validator.recordLockRelease(a);
+            a.unlock();
+        });
+        LockOrderValidator.LockOrderReport report = validator.validateLockOrder();
+        assertFalse(report.hasIssues(), "the gate holds both orders apart, and nests nothing: " + report);
+    }
+
+    /** Past the guard sets kept, a worker's edge counts as unguarded; a started thread's is not used. */
+    @Test
+    void aStartedThreadsEdgeUnderTooManyGuardsIsNotUsed() throws InterruptedException {
+        LockOrderValidator validator = new LockOrderValidator();
+        ReentrantLock a = new ReentrantLock();
+        ReentrantLock b = new ReentrantLock();
+        ReentrantLock[] gates = new ReentrantLock[LockNestings.MAX_GUARDS_PER_EDGE + 1];
+        for (int i = 0; i < gates.length; i++) {
+            gates[i] = new ReentrantLock();
+        }
+        onNewThread(() -> {
+            LockOrderValidator onHelper = validator.onStartedThread();
+            for (ReentrantLock gate : gates) {
+                nestHeld(onHelper, gate, a, b);
+            }
+        });
+        // Every gate at once, taken in the same order, so each of the edges above is kept apart.
+        onNewThread(() -> {
+            LockOrderValidator onHelper = validator.onStartedThread();
+            ReentrantLock[] all = java.util.Arrays.copyOf(gates, gates.length + 2);
+            all[gates.length] = b;
+            all[gates.length + 1] = a;
+            nestHeld(onHelper, all);
+        });
+        LockOrderValidator.LockOrderReport report = validator.validateLockOrder();
+        assertFalse(report.hasIssues(), "every nesting of the first thread was under a gate of the second: " + report);
+    }
+
+    @Test
+    void aLongerCycleThatNeedsAStartedThreadIsAPrompt() throws InterruptedException {
+        LockOrderValidator validator = new LockOrderValidator();
+        ReentrantLock a = new ReentrantLock();
+        ReentrantLock b = new ReentrantLock();
+        ReentrantLock c = new ReentrantLock();
+        onNewThread(() -> nestHeld(validator, a, b));
+        onNewThread(() -> nestHeld(validator, b, c));
+        nestOnAStartedThread(validator, c, a);
+        LockOrderValidator.LockOrderReport report = validator.validateLockOrder();
+        assertEquals(3, report.cyclesOnStartedThreads.size(), report.toString());
+        assertTrue(report.potentialDeadlockCycles.isEmpty(), report.toString());
+        assertTrue(report.grades().stream().allMatch(grade -> grade.tier() == TrustTier.PROMPT), report.toString());
     }
 }

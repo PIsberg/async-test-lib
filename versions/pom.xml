@@ -32,7 +32,7 @@
     <properties>
         <!-- The library under test. CI publishes the working tree to the local repository first,
              so this resolves the build just produced rather than the release on Central. -->
-        <async-test.version>1.15.2</async-test.version>
+        <async-test.version>1.17.0-SNAPSHOT</async-test.version>
 
         <!-- Shared with the reactor pom.xml; SatelliteVersionsTest holds them equal. -->
         <junit.jupiter.version>6.1.3</junit.jupiter.version>
@@ -93,10 +93,14 @@
         <netty.version>4.2.21.Final</netty.version>
         <spring.version>7.1.0</spring.version>
         <hikaricp.version>7.1.0</hikaricp.version>
+        <!-- JNA direct mapping, for the native-call agent pair (#2195). -->
+        <jna.version>5.19.1</jna.version>
+        <commons-pool2.version>2.13.1</commons-pool2.version>
         <!-- The three libraries with confirmed defects (#1707). datasketches is held at 7.0.1, the
              newest release the Java 21 leg can load: 8.0.0 pulls in datasketches-memory 6.0.0, whose
              classes are compiled for JDK 21 with preview features and load on no other JDK, and
-             9.x is Java 25 bytecode. compact() throws in 7.0.1 as it does in 9.1.0. -->
+             9.x is Java 25 bytecode. compact() throws in 7.0.1 as it does in 9.1.0, which
+             async-findings/regressions/datasketches pins with the version below it (#1711). -->
         <jgroups.version>5.5.8.Final</jgroups.version>
         <mina.version>2.2.10</mina.version>
         <mybatis.version>3.6.0</mybatis.version>
@@ -104,6 +108,7 @@
         <nimbus-jose-jwt.version>10.11</nimbus-jose-jwt.version>
         <json-path.version>3.0.0</json-path.version>
         <datasketches.version>7.0.1</datasketches.version>
+        <datasketches-current.version>9.1.0</datasketches-current.version>
         <!-- One async-findings defect each, pinned by a *LibraryDefectTest in corpus-eval (label
              async-finding). Each is the latest release on Maven Central (read 2026-12-05) and the
              version its report confirmed the defect on. A bump that fixes the defect turns that
@@ -143,6 +148,9 @@
         <moquette.version>0.17</moquette.version>
         <paho-mqttv3.version>1.2.5</paho-mqttv3.version>
         <milo.version>1.1.8</milo.version>
+        <rsocket.version>1.1.5</rsocket.version>
+        <hivemq-client.version>1.4.2</hivemq-client.version>
+        <hivemq-broker.version>2026.6</hivemq-broker.version>
         <janusgraph.version>1.2.0</janusgraph.version>
         <rdf4j.version>6.1.0</rdf4j.version>
         <rdf4j-milestone.version>6.2.0-M4</rdf4j-milestone.version>

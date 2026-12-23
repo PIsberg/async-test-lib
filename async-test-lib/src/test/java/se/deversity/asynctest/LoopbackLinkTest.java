@@ -15,6 +15,7 @@ import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -131,6 +132,99 @@ class LoopbackLinkTest {
             assertTrue(closedByPeer(a), "a survived the cut");
             try (Socket after = new Socket(InetAddress.getLoopbackAddress(), link.port())) {
                 assertEquals("after", roundTrip(after, "after"));
+            }
+        }
+    }
+
+    @Test
+    void aClientSideCutLeavesTheServerItsConnection() throws Exception {
+        try (ServerSocket silent = new ServerSocket(0, 50, InetAddress.getLoopbackAddress());
+             LoopbackLink link = LoopbackLink.to(silent.getLocalPort());
+             Socket client = new Socket(InetAddress.getLoopbackAddress(), link.port());
+             Socket server = silent.accept()) {
+            client.getOutputStream().write('x');
+            assertEquals('x', server.getInputStream().read());
+
+            assertEquals(1, link.cutClientSide());
+
+            assertTrue(closedByPeer(client), "the client kept its connection");
+            assertFalse(closedByPeer(server), "the server was told");
+            for (int i = 0; i < 100; i++) { // what the server still sends goes nowhere, without an error
+                server.getOutputStream().write(new byte[1024]);
+            }
+            assertFalse(closedByPeer(server), "sending into the dead connection ended it");
+            try (Socket again = new Socket(InetAddress.getLoopbackAddress(), link.port());
+                 Socket fresh = silent.accept()) {
+                again.getOutputStream().write('y');
+                assertEquals('y', fresh.getInputStream().read(), "new connections work");
+                assertEquals(1, link.cut(), "the abandoned connection has no client side left to count");
+            }
+            assertTrue(closedByPeer(server), "a full cut ends the abandoned side too");
+        }
+    }
+
+    @Test
+    void anAbandonedConnectionEndsWithItsServer() throws Exception {
+        try (ServerSocket silent = new ServerSocket(0, 50, InetAddress.getLoopbackAddress());
+             LoopbackLink link = LoopbackLink.to(silent.getLocalPort());
+             Socket client = new Socket(InetAddress.getLoopbackAddress(), link.port());
+             Socket server = silent.accept()) {
+            assertEquals(1, link.cutClientSide());
+            assertTrue(closedByPeer(client));
+            assertFalse(closedByPeer(server));
+
+            server.shutdownOutput(); // the server gives up on it, and can still see the link close its end
+
+            assertTrue(closedByPeer(server), "the link kept a connection both sides have left");
+        }
+    }
+
+    @Test
+    void aClientSideCutDuringARefusalForwardsNothing() throws Exception {
+        try (LoopbackLink link = LoopbackLink.to(echo.getLocalPort())) {
+            Thread cutter = Thread.ofPlatform().start(() -> {
+                try {
+                    link.cut(Duration.ofMillis(1_500));
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                }
+            });
+            Thread.sleep(200);
+            try (Socket s = new Socket(InetAddress.getLoopbackAddress(), link.port())) {
+                link.cutClientSide(); // it or the accepting thread refuses this one
+                assertTrue(closedByPeer(s));
+            }
+            assertEquals(0, link.connections(), "refused, not forwarded");
+            cutter.join();
+        }
+    }
+
+    @Test
+    void anAbandonedConnectionEndsWithTheLink() throws Exception {
+        try (ServerSocket silent = new ServerSocket(0, 50, InetAddress.getLoopbackAddress())) {
+            Socket server;
+            try (LoopbackLink link = LoopbackLink.to(silent.getLocalPort());
+                 Socket client = new Socket(InetAddress.getLoopbackAddress(), link.port())) {
+                server = silent.accept();
+                assertEquals(1, link.cutClientSide());
+                assertEquals(0, link.cutClientSide(), "it is abandoned already");
+                assertTrue(closedByPeer(client));
+            }
+            try (server) {
+                assertTrue(closedByPeer(server), "closing the link left the server's side open");
+            }
+        }
+    }
+
+    @Test
+    void connectionsTakenUpAreCounted() throws Exception {
+        try (LoopbackLink link = LoopbackLink.to(echo.getLocalPort())) {
+            assertEquals(0, link.connections());
+            for (int i = 1; i <= 3; i++) {
+                try (Socket s = new Socket(InetAddress.getLoopbackAddress(), link.port())) {
+                    assertEquals("a", roundTrip(s, "a"));
+                    assertEquals(i, link.connections());
+                }
             }
         }
     }

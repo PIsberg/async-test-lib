@@ -18,7 +18,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * <p>{@code reuseForks=false} gives every test class its own JVM, and with {@code forkCount=1}
  * about 440 of them started and finished one after another, so most of the test step was JVM
  * start-up paid serially. Two forks share no static state, since each class still gets its own
- * JVM. Ubuntu only: macOS and Windows already run the timing-sensitive e2e tier with a tripled
+ * JVM. Ubuntu only: Windows already runs the timing-sensitive e2e tier with a tripled
  * timeout multiplier, and the soak that justified two forks ran on Ubuntu. The value goes through
  * the {@code surefire.forkCount} property, because a {@code <forkCount>} literal in the pom would
  * accept {@code -DforkCount} and ignore it.
@@ -28,14 +28,14 @@ class CiForkCountTest {
     private static final String WORKFLOW = ".github/workflows/tests.yml";
 
     @Test
-    @DisplayName("the Ubuntu shards pass -Dsurefire.forkCount=2 and the Windows and macOS legs keep the default")
+    @DisplayName("the Ubuntu shards pass -Dsurefire.forkCount=2 and the Windows legs keep the default")
     void ubuntuRunsTwoForks() {
         String shard = stepBody("Run the suite");
         assertTrue(shard.contains("-Dsurefire.forkCount=2"),
                 "the Ubuntu test shards must pass -Dsurefire.forkCount=2 (#898): " + shard);
         String other = stepBody("Run library tests and install artifact");
         assertFalse(other.contains("forkCount"),
-                "the Windows and macOS legs keep one fork; the soak behind two ran on Ubuntu (#898): " + other);
+                "the Windows legs keep one fork; the soak behind two ran on Ubuntu (#898): " + other);
     }
 
     @Test

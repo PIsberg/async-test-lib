@@ -23,6 +23,8 @@ import java.util.regex.Pattern;
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotSame;
+import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
@@ -213,5 +215,18 @@ class AgentSharedInstanceHooksDelegationTest {
                 "and so must the one-field form");
         assertEquals(2026, AgentSharedInstanceHooks.get(hookedField, Calendar.YEAR),
                 "get must return the field it read, not a fabricated zero");
+    }
+
+    @Test
+    void theServiceLoaderHooksAnswerWhatTheLoaderDoes() {
+        java.util.ServiceLoader<java.nio.file.spi.FileSystemProvider> loader =
+                java.util.ServiceLoader.load(java.nio.file.spi.FileSystemProvider.class);
+        Object first = loader.findFirst().orElseThrow();
+
+        assertSame(first, AgentSharedInstanceHooks.serviceLoaderFindFirst(loader).orElseThrow());
+        assertSame(first, AgentSharedInstanceHooks.serviceLoaderIterator(loader).next());
+        assertEquals(loader.stream().count(), AgentSharedInstanceHooks.serviceLoaderStream(loader).count());
+        AgentSharedInstanceHooks.serviceLoaderReload(loader);
+        assertNotSame(first, loader.findFirst().orElseThrow(), "reload let the instantiated providers go");
     }
 }

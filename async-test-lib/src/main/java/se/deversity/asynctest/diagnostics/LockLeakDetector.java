@@ -68,6 +68,8 @@ public class LockLeakDetector implements RoundScoped {
          * {@code unlock()} has matched yet, so a woven close that also unlocks counts once.
          */
         int closeCredit;
+        /** Where the outermost acquire of the current hold is in the code, as the agent wove it (#1828). */
+        @Nullable String callSite;
     }
 
     private static class LockState {
@@ -102,6 +104,8 @@ public class LockLeakDetector implements RoundScoped {
          * hold is a finding only when the lock confirms it at analysis.
          */
         final Map<Thread, AtomicInteger> helperHolds = new ConcurrentHashMap<>();
+        /** Where each helper thread last acquired the lock, when the agent said (#1828). */
+        final Map<Thread, String> helperSites = new ConcurrentHashMap<>();
         /**
          * The class a lock from outside the JDK is declared in, whose {@code close()} may release
          * it (#1986), or {@code null} for a JDK lock or a top-level class.
@@ -164,6 +168,19 @@ public class LockLeakDetector implements RoundScoped {
      * @param name the lock name (should match registration)
      */
     public void recordLockAcquired(Lock lock, String name) {
+        recordLockAcquired(lock, name, null);
+    }
+
+    /**
+     * Internal: {@link #recordLockAcquired(Lock, String)} with the place of the woven call, which a
+     * leak found at the end of the run then names (#1828).
+     *
+     * @param lock     the lock being recorded, tracked by identity rather than equality
+     * @param name     the lock name
+     * @param callSite where the call is, as the agent wove it, or {@code null}
+     * @since 1.17.0
+     */
+    public void recordLockAcquired(Lock lock, String name, @Nullable String callSite) {
         if (!enabled || lock == null) {
             return;
         }
@@ -199,6 +216,7 @@ public class LockLeakDetector implements RoundScoped {
         if (hold.depth == 0) {
             hold.since = now;
             hold.round = round.get();
+            hold.callSite = callSite;
             hold.closeCredit = 0;
             if (state.owner != null) {
                 ownedHolds.computeIfAbsent(threadId, ignored -> ConcurrentHashMap.newKeySet()).add(state);
@@ -265,6 +283,18 @@ public class LockLeakDetector implements RoundScoped {
      * @since 1.14.3
      */
     public void recordHelperAcquired(Lock lock, String name) {
+        recordHelperAcquired(lock, name, null);
+    }
+
+    /**
+     * Internal: {@link #recordHelperAcquired(Lock, String)} with the place of the woven call (#1828).
+     *
+     * @param lock     the lock acquired, tracked by identity
+     * @param name     the label to report it under
+     * @param callSite where the call is, as the agent wove it, or {@code null}
+     * @since 1.17.0
+     */
+    public void recordHelperAcquired(Lock lock, String name, @Nullable String callSite) {
         if (!enabled || lock == null) {
             return;
         }
@@ -272,7 +302,15 @@ public class LockLeakDetector implements RoundScoped {
                                                 ignored -> new LockState(name, unnamedLabels, LockState.ownerOf(lock)));
         Thread thread = Thread.currentThread();
         state.threads.add(thread);
-        state.helperHolds.computeIfAbsent(thread, ignored -> new AtomicInteger()).incrementAndGet();
+        int depth = state.helperHolds.computeIfAbsent(thread, ignored -> new AtomicInteger()).incrementAndGet();
+        // The lock's own count says outermost too, for a thread whose release was never recorded (#1511).
+        if (depth == 1 || (lock instanceof ReentrantLock reentrant && reentrant.getHoldCount() == 1)) {
+            if (callSite == null) {
+                state.helperSites.remove(thread);
+            } else {
+                state.helperSites.put(thread, callSite);
+            }
+        }
     }
 
     /**
@@ -402,6 +440,7 @@ public class LockLeakDetector implements RoundScoped {
                                     + " %d more held by a thread still running when the round timed out)",
                             state.name, acquires, releases, open, stuck), confirmed);
             report.lockLeaks.add(leak);
+            report.heldSince.put(leak, CallSites.of(openHolds(state, timedOutRound, false, confirmed != null)));
             if (foreign) {
                 report.foreign.add(leak);
             }
@@ -412,6 +451,7 @@ public class LockLeakDetector implements RoundScoped {
             String held = withConfirmation(report, String.format(
                     "%s: lock is currently held (last acquired %dms ago)", state.name, holdTimeMs), confirmed);
             report.heldLocks.add(held);
+            report.heldSince.put(held, CallSites.of(openHolds(state, timedOutRound, true, confirmed != null)));
             if (foreign) {
                 report.foreign.add(held);
             }
@@ -464,9 +504,31 @@ public class LockLeakDetector implements RoundScoped {
                 String leak = withConfirmation(report, String.format(
                         "%s: acquired by a thread the test started and never released", state.name), byLock);
                 report.lockLeaks.add(leak);
+                report.heldSince.put(leak, CallSites.of(state.helperSites.get(hold.getKey())));
                 return;
             }
         }
+    }
+
+    /**
+     * {@return where the holds of {@code state} still open began} The holds a timed-out round's
+     * threads are stuck in are no leak, so they are left out unless {@code stuckToo}. A lock that
+     * named its holder has no other hold, so with {@code holderOnly} a depth another thread's
+     * unrecorded release left open names nothing.
+     */
+    private static Set<String> openHolds(LockState state, int timedOut, boolean stuckToo, boolean holderOnly) {
+        Set<String> open = new java.util.HashSet<>();
+        for (Thread thread : state.threads) {
+            Hold hold = state.threadHolds.get(thread.threadId());
+            if (hold == null || hold.depth == 0 || (holderOnly && !thread.equals(state.holder))) {
+                continue;
+            }
+            String began = hold.callSite;
+            if (began != null && (stuckToo || hold.round != timedOut || !thread.isAlive())) {
+                open.add(began);
+            }
+        }
+        return open;
     }
 
     /** Set by the runner when a round timed out: holds a still-running thread has open are then not leaks. */
@@ -528,13 +590,12 @@ public class LockLeakDetector implements RoundScoped {
         if (!report.hasIssues()) {
             return;
         }
-        // The severity the failOn gate read from this text before #801: a marker in it,
-        // else the value DetectorDefaultSeverity declared for the detector.
-        IssueSeverity severity = IssueSeverity.markedIn(report.toString()).orElse(IssueSeverity.CRITICAL);
+        // HIGH, as grades() states it for the failOn gate, whatever a name in the text spells (#1583).
+        IssueSeverity severity = IssueSeverity.HIGH;
         for (List<String> findings : List.of(report.lockLeaks, report.heldLocks, report.excessiveHoldTimes)) {
             for (String finding : findings) {
-                report.structuredViolations.add(new Violation("LockLeaks", severity,
-                        finding, List.of(), Map.of(), Instant.now()));
+                report.structuredViolations.add(new Violation("LockLeaks", severity, finding,
+                        report.heldSince.getOrDefault(finding, List.of()), Map.of(), Instant.now()));
             }
         }
     }
@@ -589,9 +650,16 @@ public class LockLeakDetector implements RoundScoped {
     public static class LockLeakReport implements GradedFindings {
         private boolean enabled = true;
         final List<String> lockLeaks = new ArrayList<>();
-        /** The findings as Violations, at the severity the text resolved to (#801). */
+        /** The findings as Violations, at the severity this detector states. */
         public final List<Violation> structuredViolations = new ArrayList<>();
         final List<String> heldLocks = new ArrayList<>();
+        /**
+         * Where the open holds behind a leak or held-lock finding began, when the agent said (#1828).
+         * Keyed by the finding's own string object: the agent names a lock by its class, so two
+         * leaked locks of one class make equal lines about different places.
+         */
+        @SuppressWarnings("PMD.LooseCoupling") // identity on purpose, and declared so (Error Prone IdentityHashMapUsage)
+        final java.util.IdentityHashMap<String, List<SiteCapture.Site>> heldSince = new java.util.IdentityHashMap<>();
         final List<String> excessiveHoldTimes = new ArrayList<>();
         /**
          * One line per lock object, named but not keyed by the name: two locks may
@@ -642,7 +710,7 @@ public class LockLeakDetector implements RoundScoped {
             if (!hasIssues()) {
                 return List.of();
             }
-            IssueSeverity severity = DetectorDefaultSeverity.of(LockLeakDetector.class.getSimpleName(), toString());
+            IssueSeverity severity = IssueSeverity.HIGH;
             List<GradedFindings.Grade> out = new ArrayList<>();
             for (String leak : lockLeaks) {
                 out.add(gradeOf(severity, leak));
@@ -678,14 +746,14 @@ public class LockLeakDetector implements RoundScoped {
             if (!lockLeaks.isEmpty()) {
                 sb.append("  Lock Leaks:\n");
                 for (String leak : lockLeaks) {
-                    sb.append("    - ").append(leak).append("\n");
+                    CallSites.print(sb, "    ", leak, "held since", heldSince.get(leak));
                 }
             }
 
             if (!heldLocks.isEmpty()) {
                 sb.append("  Currently Held Locks:\n");
                 for (String held : heldLocks) {
-                    sb.append("    - ").append(held).append("\n");
+                    CallSites.print(sb, "    ", held, "held since", heldSince.get(held));
                 }
             }
 

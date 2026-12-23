@@ -75,6 +75,8 @@ public class SharedCollectionDetector extends AbstractInstanceDetector<SharedCol
         /** Threads that touched the instance in the round in progress; folded at each round start. */
         final Set<Long> readThreads    = ConcurrentHashMap.newKeySet();
         final Set<Long> writeThreads   = ConcurrentHashMap.newKeySet();
+        /** The round that last used it, whose close must fold it; see {@link #roundInProgress()} (#1658). */
+        volatile int usedIn;
         /** The widest single round seen so far, which is what a finding reports. */
         volatile int maxRoundWriters;
         volatile int maxRoundReaders;
@@ -213,17 +215,6 @@ public class SharedCollectionDetector extends AbstractInstanceDetector<SharedCol
      */
     public void recordRead(Object collection, String name, String operation) {
         if (collection == null) return;
-        Object mutex = forwardedUnderAWrapper(collection);
-        if (mutex != null) {
-            try (HeldLocks.Guard ignored = HeldLocks.holding(mutex)) {
-                read(collection, name, operation);
-            }
-            return;
-        }
-        read(collection, name, operation);
-    }
-
-    private void read(Object collection, String name, String operation) {
         CollectionState state = resolveState(collection, name);
         // A get on an access-ordered LinkedHashMap relinks the entry, so for the lockset it is a
         // write, which a read lock does not guard (#807). containsKey and iteration do not relink.
@@ -240,6 +231,7 @@ public class SharedCollectionDetector extends AbstractInstanceDetector<SharedCol
             SelfGuard.addThreadId(state.readThreads, Thread.currentThread().threadId());
             state.readCount.incrementAndGet();
         }
+        used(state);
         state.noteSite(relinks);
     }
 
@@ -252,76 +244,30 @@ public class SharedCollectionDetector extends AbstractInstanceDetector<SharedCol
      */
     public void recordWrite(Object collection, String name, String operation) {
         if (collection == null) return;
-        Object mutex = forwardedUnderAWrapper(collection);
-        if (mutex != null) {
-            try (HeldLocks.Guard ignored = HeldLocks.holding(mutex)) {
-                write(collection, name);
-            }
-            return;
-        }
-        write(collection, name);
-    }
-
-    private void write(Object collection, String name) {
         CollectionState state = resolveState(collection, name);
         state.noteAccess(collection, true);
         state.noteWriteLocks(collection);
         SelfGuard.addThreadId(state.writeThreads, Thread.currentThread().threadId());
         state.writeCount.incrementAndGet();
+        used(state);
         state.noteSite(true);
     }
 
     /**
-     * Per thread, the mutex of the last {@code Collections.synchronized*} wrapper a woven call went
-     * through, held weakly (#1610). A stale one answers {@code false} to {@link Thread#holdsLock}
-     * and changes nothing.
-     */
-    private static final ThreadLocal<java.lang.ref.@Nullable WeakReference<Object>> WRAPPER_MUTEX =
-            new ThreadLocal<>();
-
-    /** Whether any thread has gone through a wrapper, so a run without one pays no lookup. */
-    private static volatile boolean anyWrapperSeen;
-
-    /**
-     * Notes that a woven call on a {@code Collections.synchronized*} wrapper is about to run on
-     * this thread (#1610). The wrapper's methods enter its mutex inside {@code java.util}, where
-     * nothing is woven, so an access the call forwards to a woven class, such as XStream's
-     * {@code WeakCache} behind {@code Collections.synchronizedMap}, looked unguarded: "WeakHashMap:
-     * write operations from 6 threads". An access recorded while the thread holds that mutex is
-     * now recorded with the mutex as a held lock.
+     * Notes that a woven call on a {@code Collections.synchronized*} wrapper, a {@code Hashtable} or a
+     * {@code Vector} is about to run on this thread (#1610, #2269). Its methods enter a monitor inside
+     * {@code java.util}, where nothing is woven, so what the call runs in woven code looked unguarded:
+     * XStream's {@code WeakCache} behind {@code Collections.synchronizedMap}, or a counter a function
+     * given to {@code compute} increments. The lockset holds that monitor while the thread does.
      *
      * @param wrapper the wrapper the woven call is made on
      * @since 1.15.0
      */
-    @SuppressWarnings("ReferenceEquality") // the same monitor object, not an equal one
     public static void wrapperCallStarting(Object wrapper) {
         if (wrapper == null) return;
-        Object mutex = SynchronizedMutexes.mutexOf(wrapper);
-        Object monitor = mutex != null ? mutex : wrapper;
-        java.lang.ref.WeakReference<Object> last = WRAPPER_MUTEX.get();
-        if (last == null || last.get() != monitor) { // NOPMD CompareObjectsWithEquals - the same monitor object
-            WRAPPER_MUTEX.set(new java.lang.ref.WeakReference<>(monitor));
-        }
-        if (!anyWrapperSeen) {
-            anyWrapperSeen = true;
-        }
-    }
-
-    /**
-     * {@return the mutex of a wrapper whose call this thread is inside, when the lockset would not
-     * see it otherwise, else {@code null}}
-     */
-    @SuppressWarnings("ReferenceEquality") // the collection is the wrapper's own monitor, or another object
-    private static @Nullable Object forwardedUnderAWrapper(Object collection) {
-        if (!anyWrapperSeen) {
-            return null;
-        }
-        java.lang.ref.WeakReference<Object> last = WRAPPER_MUTEX.get();
-        Object mutex = last == null ? null : last.get();
-        if (mutex == null || mutex == collection || !Thread.holdsLock(mutex) || HeldLocks.holds(mutex)) { // NOPMD CompareObjectsWithEquals - the same object
-            return null;
-        }
-        return mutex;
+        Object mutex = wrapper instanceof Map<?, ?> map
+                ? SynchronizedMutexes.mapMutexOf(map) : SynchronizedMutexes.mutexOf(wrapper);
+        HeldLocks.callLocking(mutex != null ? mutex : wrapper);
     }
 
     private CollectionState resolveState(Object collection, String name) {
@@ -352,8 +298,15 @@ public class SharedCollectionDetector extends AbstractInstanceDetector<SharedCol
      */
     @Override
     public void markInvocationStart() {
-        for (CollectionState state : states()) {
-            state.foldRound();
+        closeRound(CollectionState::foldRound);
+    }
+
+    /** Has the next round start fold {@code state}; called once the use is in the round's thread sets. */
+    private void used(CollectionState state) {
+        int round = roundInProgress();
+        if (state.usedIn != round) {
+            state.usedIn = round;
+            usedThisRound(state);
         }
     }
 
@@ -411,10 +364,8 @@ public class SharedCollectionDetector extends AbstractInstanceDetector<SharedCol
         }
 
         if (report.hasIssues()) {
-            // The severity the failOn gate read from this text before #801: a marker in it,
-            // else the value DetectorDefaultSeverity declared for the detector.
-            IssueSeverity severity = IssueSeverity.markedIn(report.toString())
-                    .orElse(IssueSeverity.HIGH);
+            // Stated here, never read back from the text, which holds names and messages of the test (#2259).
+            IssueSeverity severity = IssueSeverity.HIGH;
             report.addViolations(report.concurrentWriteViolations, report.writeSites, severity);
             report.addViolations(report.mixedAccessViolations, report.mixedSites, severity);
         }
@@ -430,7 +381,7 @@ public class SharedCollectionDetector extends AbstractInstanceDetector<SharedCol
 
         final List<String> concurrentWriteViolations = new ArrayList<>();
 
-        /** The findings as Violations, at the severity the text resolved to (#801). */
+        /** The findings as Violations, at the severity this detector states. */
 
         public final List<Violation> structuredViolations = new ArrayList<>();
         final List<String> mixedAccessViolations     = new ArrayList<>();

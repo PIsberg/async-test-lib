@@ -172,6 +172,50 @@ final class KotlinMutexes {
             this.scopeCoroutine = scopeCoroutine;
         }
 
+        /** {@return the caller's own {@code Job}, or {@code null} when the continuation has none (#2194)} */
+        @Nullable Object job(Object continuation) {
+            try {
+                return get.invokeExact(context.invokeExact(continuation), jobKey);
+            } catch (Throwable unreadable) { // NOPMD - a context kotlinx would not read names no Job
+                return null;
+            }
+        }
+
+        /**
+         * {@return the last {@code Job} {@link #waiting} names, the coroutine the caller's step belongs
+         * to, or {@code null} when the continuation has none} Allocates nothing, since every step reads
+         * it (#2202).
+         */
+        @Nullable Object root(Object continuation) {
+            Object job = null;
+            try {
+                job = get.invokeExact(context.invokeExact(continuation), jobKey);
+                for (int depth = 1; job != null && depth < MAX_DEPTH && parent != null
+                        && scopeCoroutine.isInstance(job); depth++) {
+                    Object outer = parent.invokeExact(job);
+                    if (outer == null) {
+                        break;
+                    }
+                    job = outer;
+                }
+            } catch (Throwable unreadable) { // NOPMD - a context kotlinx would not read stops the walk where it is
+                return job;
+            }
+            return job;
+        }
+
+        /** {@return the parent of {@code job}, or {@code null} at the top, on a kotlinx without one, or when unreadable} */
+        @Nullable Object parentOf(Object job) {
+            if (parent == null) {
+                return null;
+            }
+            try {
+                return parent.invokeExact(job);
+            } catch (Throwable unreadable) { // NOPMD - an unreadable parent ends the walk
+                return null;
+            }
+        }
+
         /**
          * {@return the caller's {@code Job}, then each coroutine suspended until the one before it
          * completes, outward; empty when the continuation has no {@code Job}}
@@ -481,6 +525,19 @@ final class KotlinMutexes {
         }
     }
 
+    /** {@return {@code Job.getParent()} for a class implementing {@code Job}, or {@code null} for another or when unreadable} */
+    static @Nullable MethodHandle jobParent(Class<?> type) {
+        Class<?> job = interfaceNamed(type, JOB);
+        if (job == null) {
+            return null;
+        }
+        try {
+            return parentOf(MethodHandles.publicLookup(), job);
+        } catch (IllegalAccessException | LinkageError e) { // NOPMD - an unreadable parent names no ancestor
+            return null;
+        }
+    }
+
     /** {@return {@code Job.getParent()}, or {@code null} on a kotlinx without it: the caller alone is then checked} */
     private static @Nullable MethodHandle parentOf(MethodHandles.Lookup lookup, Class<?> job)
             throws IllegalAccessException {
@@ -492,7 +549,7 @@ final class KotlinMutexes {
         }
     }
 
-    private static @Nullable Class<?> interfaceNamed(Class<?> type, String name) {
+    static @Nullable Class<?> interfaceNamed(Class<?> type, String name) {
         Deque<Class<?>> pending = new ArrayDeque<>();
         for (Class<?> c = type; c != null; c = c.getSuperclass()) {
             pending.addAll(List.of(c.getInterfaces()));

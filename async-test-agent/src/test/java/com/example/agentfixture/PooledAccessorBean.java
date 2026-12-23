@@ -31,6 +31,12 @@ public final class PooledAccessorBean {
 
     private final GenericObjectPool<Conn> pool = new GenericObjectPool<>();
 
+    /**
+     * A pool whose factory resets the connection as it comes back, the way a {@code passivateObject}
+     * clears a connection's state on the returning thread, inside {@code returnObject} (#2141).
+     */
+    private final GenericObjectPool<Conn> resettingPool = new GenericObjectPool<>();
+
     private final GenericKeyedObjectPool<String, Conn> keyedPool = new GenericKeyedObjectPool<>();
     private final SoftReferenceObjectPool<Conn> softPool = new SoftReferenceObjectPool<>();
     private final SubclassedPool<Conn> subclassedPool = new SubclassedPool<>();
@@ -45,8 +51,23 @@ public final class PooledAccessorBean {
     /** The sharing pool, reached through the interface: its own borrowObject() lends with no lock. */
     private final com.example.unwoven.commons.pool2.ObjectPool<Conn> sharingThroughInterface = new SharingPool<>();
 
+    /** Resets a connection on the borrowing thread, through javac's bridge, as the pool is about to lend it (#2208). */
+    private static final class ActivatingFactory
+            implements com.example.unwoven.commons.pool2.KeyedPooledObjectFactory<String, Conn> {
+        @Override
+        public void activateObject(String key, com.example.unwoven.commons.pool2.PooledObject<Conn> pooled) {
+            pooled.getObject().setUses(0);
+        }
+    }
+
+    private final GenericKeyedObjectPool<String, Conn> activatingPool = new GenericKeyedObjectPool<>();
+
     public PooledAccessorBean() {
         pool.addObject(new Conn());
+        activatingPool.activateWith(new ActivatingFactory());
+        activatingPool.addObject("db", new Conn());
+        resettingPool.onReturn(conn -> conn.setUses(0));
+        resettingPool.addObject(new Conn());
         keyedPool.addObject("db", new Conn());
         softPool.addObject(new Conn());
         subclassedPool.addObject(new Conn());
@@ -205,6 +226,24 @@ public final class PooledAccessorBean {
         if (conn != null) {
             use(conn);
             pool.returnObject(conn);
+        }
+    }
+
+    /** Borrows from the pool that resets what comes back, uses the connection, returns it (#2141). */
+    public void useThroughResettingPool() {
+        Conn conn = resettingPool.borrowObject();
+        if (conn != null) {
+            use(conn);
+            resettingPool.returnObject(conn);
+        }
+    }
+
+    /** Borrows from the keyed pool that resets what it lends, uses the connection, returns it (#2208). */
+    public void useThroughActivatingPool() {
+        Conn conn = activatingPool.borrowObject("db");
+        if (conn != null) {
+            use(conn);
+            activatingPool.returnObject("db", conn);
         }
     }
 

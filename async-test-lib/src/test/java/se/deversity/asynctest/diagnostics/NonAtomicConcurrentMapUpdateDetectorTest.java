@@ -1758,4 +1758,130 @@ class NonAtomicConcurrentMapUpdateDetectorTest {
         assertSame(table, NonAtomicConcurrentMapUpdateDetector.removalMonitorOf(table));
         assertNull(NonAtomicConcurrentMapUpdateDetector.removalMonitorOf(new java.util.concurrent.ConcurrentHashMap<>()));
     }
+
+    // ---- #2033: a conditional removal that reports success more often than there were entries
+
+    private static List<String> overClaims(NonAtomicConcurrentMapUpdateDetector d) {
+        return d.analyze().violations.stream()
+                .filter(v -> v.contains("succeeded more often than there were entries to remove")).toList();
+    }
+
+    @Test
+    void removalsTwoPastTheCreationsOfARoundAreReported() {
+        var d = new NonAtomicConcurrentMapUpdateDetector();
+        var map = new java.util.concurrent.ConcurrentHashMap<String, String>();
+        d.agentClaim(map, "job", false, 0);
+        d.agentClaim(map, "job", true, 0);
+        d.agentClaim(map, "job", true, 0);
+        d.agentClaim(map, "job", true, 0);
+        List<String> found = overClaims(d);
+        assertEquals(1, found.size(), "one creation, at most one entry already there, three removals told true");
+        assertTrue(found.get(0).contains("in 1 round(s), up to 3 removal(s) of one key answered success after 1 creation"),
+                found.get(0));
+    }
+
+    @Test
+    void oneRemovalPastTheCreationsIsTheEntryTheRoundBeganWith() {
+        var d = new NonAtomicConcurrentMapUpdateDetector();
+        var map = new java.util.concurrent.ConcurrentHashMap<String, String>();
+        d.agentClaim(map, "job", false, 0);
+        d.agentClaim(map, "job", true, 1);
+        d.agentClaim(map, "job", false, 1);
+        d.agentClaim(map, "job", true, 1);
+        assertEquals(List.of(), overClaims(d), "created in round 0, removed, created and removed again in round 1");
+    }
+
+    @Test
+    void eachRoundIsCountedApart() {
+        var d = new NonAtomicConcurrentMapUpdateDetector();
+        var map = new java.util.concurrent.ConcurrentHashMap<String, String>();
+        d.agentClaim(map, "job", false, 0);
+        d.agentClaim(map, "job", true, 0);
+        d.agentClaim(map, "job", true, 1);
+        d.agentClaim(map, "job", true, 1);
+        d.agentClaim(map, "job", false, 2);
+        d.agentClaim(map, "job", true, 2);
+        List<String> found = overClaims(d);
+        assertEquals(1, found.size(), "round 1 removed twice what nothing created that round");
+        assertTrue(found.get(0).contains("in 1 round(s), up to 2 removal(s) of one key answered success after 0 creation"),
+                found.get(0));
+    }
+
+    @Test
+    void aKeyNoCountedCallEverCreatedIsNotJudged() {
+        var d = new NonAtomicConcurrentMapUpdateDetector();
+        var map = new java.util.concurrent.ConcurrentHashMap<String, String>();
+        for (int i = 0; i < 8; i++) {
+            d.agentClaim(map, "k", true, 0); // a cache's own loader created each, unseen, then invalidate removed it
+        }
+        assertEquals(List.of(), overClaims(d), "nothing says those entries were not there");
+    }
+
+    @Test
+    void aMapAComputeTouchedIsNotJudged() {
+        var d = new NonAtomicConcurrentMapUpdateDetector();
+        var map = new java.util.concurrent.ConcurrentHashMap<String, String>();
+        d.agentClaimsUntracked(map);
+        d.agentClaim(map, "job", false, 0);
+        d.agentClaim(map, "job", true, 0);
+        d.agentClaim(map, "job", true, 0);
+        d.agentClaim(map, "job", true, 0);
+        assertEquals(List.of(), overClaims(d), "a compute or merge may have created entries the count never saw");
+    }
+
+    @Test
+    void aMapTouchedByAComputeAfterItsCountStartedIsNotJudged() {
+        var d = new NonAtomicConcurrentMapUpdateDetector();
+        var map = new java.util.concurrent.ConcurrentHashMap<String, String>();
+        d.agentClaim(map, "job", false, 0);
+        d.agentClaimsUntracked(map);
+        d.agentClaim(map, "job", true, 0);
+        d.agentClaim(map, "job", true, 0);
+        d.agentClaim(map, "job", true, 0);
+        assertEquals(List.of(), overClaims(d));
+    }
+
+    @Test
+    void aMapOrderedByItsOwnComparatorIsNotJudged() {
+        var d = new NonAtomicConcurrentMapUpdateDetector();
+        var map = new java.util.concurrent.ConcurrentSkipListMap<String, String>(String.CASE_INSENSITIVE_ORDER);
+        d.agentClaim(map, "Job", false, 0);
+        d.agentClaim(map, "Job", false, 0);
+        d.agentClaim(map, "job", true, 0);
+        d.agentClaim(map, "JOB", true, 0);
+        d.agentClaim(map, "job", true, 0);
+        assertEquals(List.of(), overClaims(d), "three spellings of one entry are one key to this map");
+    }
+
+    @Test
+    void keysAreCountedApart() {
+        var d = new NonAtomicConcurrentMapUpdateDetector();
+        var map = new java.util.concurrent.ConcurrentHashMap<String, String>();
+        for (String key : List.of("a", "b", "c")) {
+            d.agentClaim(map, key, false, 0);
+            d.agentClaim(map, key, true, 0);
+        }
+        assertEquals(List.of(), overClaims(d), "each key created once and removed once");
+    }
+
+    /** A key whose text form throws: the report names it by a label, and recording never calls it. */
+    private static final class Unprintable {
+        @Override
+        public String toString() {
+            throw new IllegalStateException("no text form");
+        }
+    }
+
+    @Test
+    void aKeyWhoseToStringThrowsIsReportedUnderALabel() {
+        var d = new NonAtomicConcurrentMapUpdateDetector();
+        var map = new java.util.concurrent.ConcurrentHashMap<Object, String>();
+        Object key = new Unprintable();
+        d.agentClaim(map, key, false, 0);
+        d.agentClaim(map, key, true, 0);
+        d.agentClaim(map, key, true, 0);
+        d.agentClaim(map, key, true, 0);
+        d.agentClaim(map, key, true, 1); // judges round 0 on the recording thread: no toString there
+        assertEquals(1, overClaims(d).size(), d.analyze().toString());
+    }
 }

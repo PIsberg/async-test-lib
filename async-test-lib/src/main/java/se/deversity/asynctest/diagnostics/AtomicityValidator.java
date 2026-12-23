@@ -212,6 +212,16 @@ public class AtomicityValidator implements RoundScoped {
         private final java.util.concurrent.atomic.AtomicInteger writeConstant =
                 new java.util.concurrent.atomic.AtomicInteger(NO_CONSTANT_YET);
 
+        private static final java.util.concurrent.atomic.AtomicLongFieldUpdater<FieldGuard> CACHED_VALUE =
+                java.util.concurrent.atomic.AtomicLongFieldUpdater.newUpdater(FieldGuard.class, "cachedValue");
+
+        /**
+         * The one value every store cached, {@link #NO_CACHED_VALUE_YET} before the first, and
+         * {@link #NOT_A_CACHE} once an access was no part of a single-check cache or a store cached
+         * another value. A plain {@code long} per object and field, not an atomic of its own.
+         */
+        private volatile long cachedValue = NO_CACHED_VALUE_YET;
+
         /** Concrete only so it can carry the shared lockset implementation. */
         private static final class Locks extends SelfGuard.TrackedInstance {
         }
@@ -222,6 +232,42 @@ public class AtomicityValidator implements RoundScoped {
          */
         void noteOwner(@Nullable Object owner, boolean isWrite) {
             objectLocks.noteAccess(owner, isWrite);
+            cachedValue = NOT_A_CACHE;
+        }
+
+        /**
+         * Notes whether an agent-fed access is part of a racy single-check cache, and what a store
+         * cached (#1252).
+         *
+         * @param singleCheck whether the weaver marked the access as one
+         * @param isWrite     whether it is the store
+         * @param stored      the value it stores; read only for a marked store
+         */
+        void noteSingleCheck(boolean singleCheck, boolean isWrite, int stored) {
+            if (cachedValue == NOT_A_CACHE) {
+                return;
+            }
+            if (!singleCheck) {
+                cachedValue = NOT_A_CACHE;
+            } else if (isWrite && !CACHED_VALUE.compareAndSet(this, NO_CACHED_VALUE_YET, stored)
+                    && cachedValue != stored) {
+                cachedValue = NOT_A_CACHE;
+            }
+        }
+
+        /**
+         * {@return whether every access checks this field in a method that caches a computed value in
+         * it, and every store cached the same one}
+         *
+         * <p>{@code String.hashCode()}'s shape. Each thread returns the value it read or the one it
+         * computed, all computed the same, and an {@code int} cannot tear, so a lost store loses
+         * nothing. The weaver rules out a value built from the field, where racing threads that all
+         * store 1 are the lost update itself. One access outside such a method, a getter that
+         * returns 0 before it sees the store, ends the excuse.
+         */
+        boolean cachesOneValue() {
+            long value = cachedValue;
+            return value != NO_CACHED_VALUE_YET && value != NOT_A_CACHE;
         }
 
         void noteWriteConstant(int tag) {
@@ -317,6 +363,7 @@ public class AtomicityValidator implements RoundScoped {
 
         void noteUnmodelled() {
             sawUnmodelledAccess = true;
+            cachedValue = NOT_A_CACHE;
         }
 
         boolean sawUnguardedAccess() {
@@ -333,13 +380,21 @@ public class AtomicityValidator implements RoundScoped {
     }
 
     /**
-     * {@return the key a field's lock model is tracked under}
+     * The key a field's lock model is tracked under: the field and its owner's identity hash.
      *
      * <p>Identity 0 means "not known", and every caller that predates the agent's identity events
-     * uses it, so their accesses share one guard exactly as they always did.
+     * uses it, so their accesses share one guard exactly as they always did. A record and not a
+     * joined string: this is looked up for every drained event, and joining built and hashed a new
+     * string each time (#2068).
      */
-    private static String guardKey(String fieldName, int identity) {
-        return identity == 0 ? fieldName : fieldName + '@' + identity;
+    private record GuardKey(String field, int identity) {
+    }
+
+    /** {@return the lock model of {@code fieldName} on the object with this identity hash, made when missing} */
+    private FieldGuard guardOf(String fieldName, int identity) {
+        GuardKey key = new GuardKey(fieldName, identity);
+        FieldGuard known = fieldLocks.get(key);
+        return known != null ? known : fieldLocks.computeIfAbsent(key, ignored -> new FieldGuard());
     }
 
     /**
@@ -349,8 +404,10 @@ public class AtomicityValidator implements RoundScoped {
      * <p>This is the Eraser initialization state, kept per receiver rather than per field: an
      * object is under construction until a second thread can reach it, and that boundary is a
      * property of the object, not of each field alone. {@code shared} flips once and never
-     * back. Identity hashes can collide; a collision makes two objects look like one and flips
-     * {@code shared} early, which can only withhold the excuse, never widen it.
+     * back. Identity hashes can collide, and a state shared by two objects flips
+     * {@code shared} early for the younger one, so its builder's own writes read as racing its first
+     * reader (#2127). So the state names the instance it belongs to, and a colliding object has one of
+     * its own in {@link #collidedStates}.
      */
     private static final class ReceiverState {
         final long firstThread;
@@ -359,20 +416,29 @@ public class AtomicityValidator implements RoundScoped {
         /** How many takes have been observed for this receiver; see {@link #recordOwnershipTaken}. */
         final int generation;
 
-        ReceiverState(long firstThread, int generation) {
+        /** The object's identity hash, which finds its state when a take names only the hash. */
+        final int identity;
+
+        /** The object's {@link #instanceOf} number, 0 when the event that made the state named none. */
+        final int instance;
+
+        ReceiverState(long firstThread, int generation, int identity, int instance) {
             this.firstThread = firstThread;
             this.generation = generation;
+            this.identity = identity;
+            this.instance = instance;
         }
     }
 
     /**
-     * Instance numbers by receiver identity, weakly held; see {@link #instanceOf}.
+     * Instance numbers by receiver identity, stored under a {@link IdentityKey.Weak} and looked up with a
+     * strong {@link IdentityKey}, which is why the key type is {@code Object}; see {@link #instanceOf}.
      *
      * <p>Everything else in this class is keyed by identity hash, where a collision merges two
      * objects and can only withhold an excuse. The grouping into per-instance histories is the one
      * place a merge invents a finding, so it is keyed by the object itself.
      */
-    private final Map<IdentityKey.Weak, Integer> instances = new ConcurrentHashMap<>();
+    private final Map<Object, Integer> instances = new ConcurrentHashMap<>();
 
     /** Where {@link #instances} keys arrive once their receiver is collected. */
     private final java.lang.ref.ReferenceQueue<Object> collectedInstances =
@@ -393,7 +459,9 @@ public class AtomicityValidator implements RoundScoped {
             return 0;
         }
         pollCollected();
-        Integer known = instances.get(new IdentityKey.Weak(receiver, null));
+        // A strong key to look up with: a weak one is a reference the collector has to visit, and this
+        // runs for every drained event (#2068).
+        Integer known = instances.get(new IdentityKey(receiver));
         if (known != null) {
             return known;
         }
@@ -508,6 +576,7 @@ public class AtomicityValidator implements RoundScoped {
         }
         Set<Integer> dead = new HashSet<>(collectedOwners);
         collectedOwners.removeAll(dead);
+        collidedStates.keySet().removeAll(dead);
         Set<Integer> removedIdentities = new HashSet<>();
         for (Map.Entry<String, List<FieldAccessRecord>> entry : fieldHistory.entrySet()) {
             List<FieldAccessRecord> history = entry.getValue();
@@ -540,7 +609,7 @@ public class AtomicityValidator implements RoundScoped {
                     fieldRemoved.remove(access.identity);
                 }
                 for (int identity : fieldRemoved) {
-                    fieldLocks.remove(guardKey(entry.getKey(), identity));
+                    fieldLocks.remove(new GuardKey(entry.getKey(), identity));
                 }
                 removedIdentities.addAll(fieldRemoved);
             }
@@ -585,6 +654,12 @@ public class AtomicityValidator implements RoundScoped {
      * woven static field's identity is its declaring class's (#1053).
      */
     private final Map<Integer, ReceiverState> receiverStates = new ConcurrentHashMap<>();
+
+    /**
+     * Publication state by instance number, for an object whose identity hash another object's entry
+     * in {@link #receiverStates} already holds (#2127). Empty in almost every run.
+     */
+    private final Map<Integer, ReceiverState> collidedStates = new ConcurrentHashMap<>();
 
     /** Maps receiver identity to a map of (generation -> threadId of that generation's taker). */
     private final Map<Integer, Map<Integer, Long>> generationTakers = new ConcurrentHashMap<>();
@@ -645,7 +720,7 @@ public class AtomicityValidator implements RoundScoped {
      * rounds. A group is one round's accesses to one object. The keys: {@code reported};
      * {@code oneThread} and {@code noWrite}, groups no rule had to judge; {@code lockset},
      * {@code lockCoveredTheRound}, {@code safePublication} and {@code oneConstant}, the lockset's
-     * own answers; {@code postShareLock}, {@code hintReadsConfirmed}, {@code settledCache} and
+     * own answers; {@code sameComputedValue}, a single-check cache whose stores agreed (#1252); {@code postShareLock}, {@code hintReadsConfirmed}, {@code settledCache} and
      * {@code ownershipGenerationsAgree}, the per-instance excuses; {@code happensBefore} and
      * {@code orderedOrLocked}, the ordering rules; {@code volatileSingleWriter}; and {@code volatileBlindWrites}, a
      * volatile field the round only wrote (#1296). One key counts
@@ -672,26 +747,14 @@ public class AtomicityValidator implements RoundScoped {
     }
 
     /**
-     * {@return whether this access happens while {@code identity} is still exclusive to
+     * {@return whether this access happens while the receiver is still exclusive to
      * {@code threadId}} Advances the state as a side effect: the first access from any other
      * thread publishes the receiver permanently. Events for one receiver are drained in the
      * order the workers published them, and a second thread can only learn of a receiver
      * through a publication that follows the builder's writes, so the flip cannot land before
      * the construction accesses it ends.
      */
-    private boolean inExclusivePhase(int identity, long threadId) {
-        if (identity == 0) {
-            return false;
-        }
-        // Generation 0's owner is known only when an access, not a take, created the state. A
-        // take drained ahead of the builder's accesses leaves it unknown on purpose, unless an
-        // offer to the container it was taken from named it (recordOwnershipOffered): recording the
-        // first thread seen afterwards would name the taker as its own predecessor. Recording here
-        // also keeps the per-access path free of boxing (RunnerAllocationBudgetTest).
-        ReceiverState state = receiverStates.computeIfAbsent(identity, ignored -> {
-            recordTaker(identity, 0, threadId);
-            return new ReceiverState(threadId, 0);
-        });
+    private static boolean inExclusivePhase(ReceiverState state, long threadId) {
         if (state.shared) {
             return false;
         }
@@ -702,6 +765,38 @@ public class AtomicityValidator implements RoundScoped {
         return true;
     }
 
+    /**
+     * {@return the publication state of the receiver, made with {@code threadId} as its builder when no
+     * event named it before} It carries the ownership generation too, so an event looks it up once (#2068).
+     */
+    private ReceiverState stateOf(int identity, int instance, long threadId) {
+        // Generation 0's owner is known only when an access, not a take, created the state. A
+        // take drained ahead of the builder's accesses leaves it unknown on purpose, unless an
+        // offer to the container it was taken from named it (recordOwnershipOffered): recording the
+        // first thread seen afterwards would name the taker as its own predecessor. Recording here
+        // also keeps the per-access path free of boxing (RunnerAllocationBudgetTest).
+        ReceiverState state = collidedState(instance);
+        if (state == null) {
+            state = receiverStates.get(identity);
+            if (state == null) {
+                state = receiverStates.computeIfAbsent(identity, ignored -> {
+                    recordTaker(identity, 0, threadId);
+                    return new ReceiverState(threadId, 0, identity, instance);
+                });
+            }
+            if (state.instance != 0 && instance != 0 && state.instance != instance) {
+                state = collidedStates.computeIfAbsent(instance,
+                        ignored -> new ReceiverState(threadId, 0, identity, instance));
+            }
+        }
+        return state;
+    }
+
+    /** {@return the state of an object whose hash another object's state holds, else {@code null}} */
+    private @Nullable ReceiverState collidedState(int instance) {
+        return collidedStates.isEmpty() ? null : collidedStates.get(instance);
+    }
+
     /** Sentinel for "this caller carried no lock information at all". */
     private static final long UNMODELLED = Long.MIN_VALUE;
 
@@ -710,6 +805,19 @@ public class AtomicityValidator implements RoundScoped {
 
     /** Tag meaning no write has been recorded yet. Distinct from a real constant. */
     private static final int NO_CONSTANT_YET = Integer.MAX_VALUE;
+
+    /**
+     * Tag of an access to a field its method caches a computed value in; a write with it carries that
+     * value where a stored reference's identity would be (#1252). The agent's
+     * {@code FieldAccessWeaver.SINGLE_CHECK_CACHE}.
+     */
+    private static final int SINGLE_CHECK_CACHE = Integer.MIN_VALUE + 1;
+
+    /** No store has cached a value yet. Outside the range of an {@code int}, like {@link #NOT_A_CACHE}. */
+    private static final long NO_CACHED_VALUE_YET = Long.MIN_VALUE;
+
+    /** The field is no single-check cache of one value. */
+    private static final long NOT_A_CACHE = Long.MIN_VALUE + 1;
 
     private final Map<String, CompoundOperation> activeOperations = new ConcurrentHashMap<>();
     private final Map<String, List<FieldAccessRecord>> fieldHistory = new ConcurrentHashMap<>();
@@ -737,7 +845,7 @@ public class AtomicityValidator implements RoundScoped {
      * An access recorded through an overload that names no owner collapses the set immediately,
      * so the agent-fed path keeps exactly the behaviour it had.
      */
-    private final Map<String, FieldGuard> fieldLocks = new ConcurrentHashMap<>();
+    private final Map<GuardKey, FieldGuard> fieldLocks = new ConcurrentHashMap<>();
     /**
      * Both writers — {@code recordFieldAccess} and {@code detectCheckThenActViolation} — are
      * called straight from the user's concurrently running test body, so this collection is
@@ -991,7 +1099,7 @@ public class AtomicityValidator implements RoundScoped {
             return;
         }
         if (volatileField && fieldName != null && !fieldName.isBlank()) {
-            FieldGuard guard = fieldLocks.computeIfAbsent(fieldName, ignored -> new FieldGuard());
+            FieldGuard guard = guardOf(fieldName, 0);
             guard.noteVolatile();
             if (isWrite) {
                 guard.noteVolatileWrite();
@@ -1085,25 +1193,15 @@ public class AtomicityValidator implements RoundScoped {
      * @param volatileField   whether the field is declared {@code volatile}
      * @param constantTag     the constant this write stored
      * @param identity        identity hash of the owner, 0 for statics
-     * @param threadId        the accessing thread
-     * @return whether the receiver was still exclusive to the thread building it
+     * @param storedValue     the value a store cached, when {@code constantTag} marks one
      */
-    private boolean noteGuard(String fieldName, boolean isWrite, long lockFingerprint,
+    private void noteGuard(String fieldName, boolean isWrite, long lockFingerprint,
                               int ownMonitor, int methodMonitor, boolean volatileField,
-                              int constantTag, int identity, long threadId) {
-        if (fieldName == null || fieldName.isBlank()) {
-            return false;
-        }
-        // Whether the receiver is still exclusive to the thread building it travels on the
-        // record (#312). The locksets are fed unconditionally: whether construction
-        // accesses are excused is decided at analysis time, where the corroboration the
-        // excuse needs - the receiver staying shared across later rounds - is visible.
-        boolean exclusive = inExclusivePhase(identity, threadId);
+                              int constantTag, int identity, int storedValue) {
         // Per instance, not just per field. One WeakEntry in a striped cache is written under
         // its own segment's lock every time; merging the entries makes those locks disagree
         // and collapses an intersection that is consistent for every object taken alone.
-        FieldGuard guard = fieldLocks.computeIfAbsent(guardKey(fieldName, identity),
-                ignored -> new FieldGuard());
+        FieldGuard guard = guardOf(fieldName, identity);
         if (volatileField) {
             guard.noteVolatile();
             if (isWrite) {
@@ -1111,11 +1209,12 @@ public class AtomicityValidator implements RoundScoped {
             }
         }
         if (isWrite) {
-            guard.noteWriteConstant(constantTag);
+            guard.noteWriteConstant(constantTag == SINGLE_CHECK_CACHE ? NOT_A_CONSTANT : constantTag);
         }
+        guard.noteSingleCheck(constantTag == SINGLE_CHECK_CACHE, isWrite, storedValue);
         guard.noteAccess(lockFingerprint, ownMonitor, methodMonitor, isWrite);
-        return exclusive;
     }
+
     /**
      * Records a field access, with the identity of the reference the write stored.
      *
@@ -1164,7 +1263,9 @@ public class AtomicityValidator implements RoundScoped {
      * @param constantTag     the constant this write stored, {@code Integer.MIN_VALUE} for none
      * @param identity        {@code System.identityHashCode} of the owner, 0 for statics
      * @param storedIdentity  {@code System.identityHashCode} of the reference this write stored,
-     *                        0 when it stored no reference or the weaver could not reach it
+     *                        0 when it stored no reference or the weaver could not reach it; the
+     *                        stored {@code int} itself when {@code constantTag} is
+     *                        {@code Integer.MIN_VALUE + 1} (#1252)
      * @param receiver        the owner itself, {@code null} for a static field or when unknown
      * @param stamp           the accessing thread's {@link HappensBefore} clock at the access,
      *                        {@code null} when none was taken; when {@code threadId} is the
@@ -1180,16 +1281,24 @@ public class AtomicityValidator implements RoundScoped {
                                             boolean volatileField, int constantTag, int identity,
                                             int storedIdentity, @Nullable Object receiver,
                                             HappensBefore.@Nullable Stamp stamp, long round) {
-        // noteGuard and generationOf advance per-receiver state ahead of record()'s own check, so
-        // a disabled detector has to stop here (#1361).
-        if (!enabled) {
+        // What follows advances per-receiver state ahead of record()'s own check, so a disabled
+        // detector has to stop here (#1361).
+        if (!enabled || fieldName == null || fieldName.isBlank()) {
             return;
         }
-        boolean exclusive = noteGuard(fieldName, isWrite, lockFingerprint, ownMonitor,
-                methodMonitor, volatileField, constantTag, identity, threadId);
+        int instance = identity == 0 ? 0 : instanceOf(receiver);
+        // Whether the receiver is still exclusive to the thread building it travels on the
+        // record (#312). The locksets are fed unconditionally: whether construction
+        // accesses are excused is decided at analysis time, where the corroboration the
+        // excuse needs - the receiver staying shared across later rounds - is visible.
+        ReceiverState state = identity == 0 ? null : stateOf(identity, instance, threadId);
+        boolean exclusive = state != null && inExclusivePhase(state, threadId);
+        int generation = state == null ? 0 : state.generation;
+        noteGuard(fieldName, isWrite, lockFingerprint, ownMonitor, methodMonitor, volatileField,
+                constantTag, identity, storedIdentity);
         record(fieldName, value, isWrite, threadId, null, false, lockFingerprint, identity,
-                ownMonitor, methodMonitor, exclusive, storedIdentity, generationOf(identity),
-                identity == 0 ? 0 : instanceOf(receiver),
+                ownMonitor, methodMonitor, exclusive,
+                constantTag == SINGLE_CHECK_CACHE ? 0 : storedIdentity, generation, instance,
                 stamp != null ? stamp : stampIfOwn(threadId), epochOf(round));
     }
 
@@ -1298,11 +1407,9 @@ public class AtomicityValidator implements RoundScoped {
 
         // Record what is known about locks before the bookkeeping below: the question is only
         // meaningful while the caller is still inside whatever region it is being asked about.
-        FieldGuard guard = fieldLocks.computeIfAbsent(guardKey(fieldName, identity),
-                ignored -> new FieldGuard());
         int[] ownerLocks = null;
         if (ownerKnown) {
-            guard.noteOwner(owner, isWrite);
+            guardOf(fieldName, identity).noteOwner(owner, isWrite);
             // The same probe the streamed intersection just took, kept for the per-round one. A
             // read keeps a read lock, which guards it against a writer under the write lock (#1358).
             ownerLocks = owner == null ? HeldLocks.NONE : HeldLocks.intersect(null, owner, isWrite);
@@ -1310,12 +1417,12 @@ public class AtomicityValidator implements RoundScoped {
             if (identity == 0) {
                 // This is the guard the analysis consults for this access; with an identity the
                 // per-instance guard above already holds the fuller answer.
-                guard.noteAccess(lockFingerprint, ownMonitor, methodMonitor, isWrite);
+                guardOf(fieldName, 0).noteAccess(lockFingerprint, ownMonitor, methodMonitor, isWrite);
             }
         } else {
             // No owner and no fingerprint: the caller has told us nothing about locks, which is
             // what the original overloads do and what they have always effectively meant.
-            guard.noteUnmodelled();
+            guardOf(fieldName, identity).noteUnmodelled();
         }
 
         List<FieldAccessRecord> history = fieldHistory.computeIfAbsent(fieldName, ignored -> new ArrayList<>());
@@ -1339,7 +1446,10 @@ public class AtomicityValidator implements RoundScoped {
             // Index the owner's own writes as they arrive, so asking "did this published object
             // then go quiet" later costs a map lookup rather than a scan of every history.
             if (isWrite && identity != 0) {
-                lastOwnWriteEpoch.merge(identity, epoch, Math::max);
+                Long last = lastOwnWriteEpoch.get(identity);
+                if (last == null || last < epoch) { // once a round, not once a write (#2068)
+                    lastOwnWriteEpoch.merge(identity, epoch, Math::max);
+                }
             }
         }
 
@@ -1412,10 +1522,8 @@ public class AtomicityValidator implements RoundScoped {
         }
         forgetScans.incrementAndGet();
         fieldHistory.remove(fieldName);
-        // Lock state is keyed per instance as "field@identity", so the field's own key is not the
-        // only one to clear.
-        fieldLocks.keySet().removeIf(key ->
-                key.equals(fieldName) || key.startsWith(fieldName + '@'));
+        // Lock state is keyed per instance, so the field has more than one entry to clear.
+        fieldLocks.keySet().removeIf(key -> key.field().equals(fieldName));
     }
 
     /** Fields {@link #forgetField} has cleared, so a repeat finds nothing to do (#1630). */
@@ -1476,7 +1584,12 @@ public class AtomicityValidator implements RoundScoped {
             return;
         }
         ReceiverState state = receiverStates.compute(identity, (ignored, previous) ->
-                new ReceiverState(threadId, previous == null ? 1 : previous.generation + 1));
+                new ReceiverState(threadId, previous == null ? 1 : previous.generation + 1, identity, 0));
+        if (!collidedStates.isEmpty()) {
+            // A take names the hash alone, so it may be any of the objects that share it: they go back
+            // to one state, or the one that was taken would miss its new generation.
+            collidedStates.values().removeIf(collided -> collided.identity == identity);
+        }
         // Consumed by the first take either way: once a generation exists, the takers name every
         // later previous owner, and a stale offer must not outlive the hand-off it described.
         Offer offer = offers.isEmpty() ? null : offers.remove(identity);
@@ -1748,7 +1861,7 @@ public class AtomicityValidator implements RoundScoped {
 
     /**
      * Whether the agent is attached but did not weave lock calls, so a lock taken around an
-     * access went unseen. Only {@code collections=true} weaves them (#1866).
+     * access went unseen. {@code fields=true} and {@code collections=true} weave them (#1866, #1869).
      */
     private final BooleanSupplier lockCallsUnseen;
 
@@ -1758,9 +1871,9 @@ public class AtomicityValidator implements RoundScoped {
      * lock" means only "no lock seen" (#1866).
      */
     static final String LOCK_CALLS_NOT_WOVEN_NOTE =
-            " (the agent ran without collections=true, so it did not see a ReentrantLock or other"
+            " (the agent ran without fields=true and collections=true, so it did not see a ReentrantLock or other"
                     + " java.util.concurrent lock being taken; if one guards these accesses, this is"
-                    + " not a race. Attach with collections=true to check)";
+                    + " not a race. Attach with either option to check)";
 
     /** Creates a validator that asks the agent whether it saw lock calls. */
     public AtomicityValidator() {
@@ -1902,7 +2015,7 @@ public class AtomicityValidator implements RoundScoped {
             RoundShape shape = RoundShape.of(round);
             int groupIdentity = round.isEmpty() ? 0 : round.get(0).identity;
             long groupInstance = round.isEmpty() ? 0L : round.get(0).instanceKey;
-            FieldGuard locks = fieldLocks.get(guardKey(field, groupIdentity));
+            FieldGuard locks = fieldLocks.get(new GuardKey(field, groupIdentity));
             String verdict = lockVerdict(locks, round);
             boolean unguardedConstantFlag = isUnguardedConstantFlag(locks, groupIdentity, round);
             if (verdict == null) {
@@ -1955,6 +2068,9 @@ public class AtomicityValidator implements RoundScoped {
             }
             if (locks.writesOnlyOneConstant()) {
                 return "oneConstant";
+            }
+            if (locks.cachesOneValue()) {
+                return "sameComputedValue";
             }
             return null;
         }
@@ -2872,6 +2988,7 @@ public class AtomicityValidator implements RoundScoped {
         lastOwnWriteEpoch.clear();
         atomicityViolations.clear();
         receiverStates.clear();
+        collidedStates.clear();
         generationTakers.clear();
         releasedTakes.set(0);
         offers.clear();

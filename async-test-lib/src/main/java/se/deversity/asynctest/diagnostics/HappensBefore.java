@@ -86,6 +86,11 @@ import org.jspecify.annotations.Nullable;
  *       node read through a volatile {@code next} included (#742, #804). A volatile clock is kept
  *       per object and field, the field compared by its simple name. An {@code AtomicReference}
  *       store and a {@code get} or {@code getAcquire} are the same model, on the slot (#741).
+ *   <li>Since #2141: what a commons-pool2 factory's {@code passivateObject} or
+ *       {@code validateObject} does on the returning thread, inside the {@code returnObject} the
+ *       woven call site just released an object to, is released again with that object, since the
+ *       pool's idle deque orders it before the next borrow. {@code AgentPoolHooks} decides, from
+ *       the stack: the callback must sit right above that very {@code returnObject} frame.
  *   <li>Since #741: a {@code CompletableFuture} completed through {@code complete},
  *       {@code completeExceptionally} or an {@code obtrude} call, and a {@code join} or
  *       {@code get} that observed it, where a {@code complete} the future refused is withdrawn;
@@ -107,16 +112,18 @@ import org.jspecify.annotations.Nullable;
  *       a read between a won swap and its release acquires nothing. An arithmetic update
  *       releases the value it is about to store, so one that loses to a concurrent update
  *       and retries has, until its own store, published to a reader of the winner's value.
+ *   <li>Since #1445: the step that brings such a counter to zero, when it was only ever lowered
+ *       or is a reference count (#2266), acquires what the earlier steps released ({@link #counted}).
+ *       So does whoever compares a count that only ever went up with N and finds it there
+ *       ({@link #countReached}).
  *   <li>Since #1247, with {@code fields=true}: a plain reference stored into a field under an
  *       exclusive lock, and a load of the same field of the same object under the same lock that
  *       returned that very object ({@link #releaseGuarded}, {@link #acquireGuarded}). The load
- *       is observed in a {@code synchronized} method, or after a {@code synchronized} block has
- *       begun in its method. Since #1723 also after a call named {@code lock},
- *       {@code lockInterruptibly} or {@code tryLock} in its method, and in every method of a class
- *       that declares or inherits a {@code java.util.concurrent.locks} field.
+ *       is observed in every method (#1754), since a helper may run under its caller's lock.
  *   <li>Since #1596, with {@code fields=true}: the same for a reference stored into an element of
  *       an array and loaded from any element of the same array, under the same lock, returning
- *       that very object: an object pool kept in an array hands its objects over this way.
+ *       that very object: an object pool kept in an array hands its objects over this way. Every
+ *       reference element access is observed (#1815).
  *   <li>Since #1752, with {@code collections=true}: the same for an object put into a plain list
  *       or map, one that orders nothing itself, and taken out of the same list or map under the
  *       same lock, by {@code get}, {@code remove}, or the iterator's {@code next}.
@@ -583,6 +590,100 @@ public final class HappensBefore {
         }
         ThreadClock me = CLOCKS.get();
         acquireStamp(me, fieldClock(me, owner, field).publishedBy(value, null, false));
+    }
+
+    /**
+     * A counter kept in {@code field} is about to move from {@code seen} to {@code next}: when that raises
+     * it, it is a gauge and no countdown for {@link #counted}, unless it is a reference count (#2266):
+     * one raised from 1 before any step left something of it, and never raised from zero. A permit count
+     * is lowered first, or goes to zero and is raised from there. Called before the store, so a thread
+     * that then takes the raise back finds the mark; an attempt that loses leaves it, which adds a finding
+     * unless it was a swap that expected a 1 the counter never held.
+     *
+     * @param owner the object the field belongs to; {@code null} is ignored
+     * @param field the field's name, as its releases name it; {@code null} is ignored
+     * @param seen  the value the store expects
+     * @param next  the value it stores
+     * @since 1.17.0
+     */
+    @API(status = Status.INTERNAL)
+    public static void raising(@Nullable Object owner, @Nullable String field, long seen, long next) {
+        ThreadClock me = CLOCKS.get();
+        if (owner == null || field == null || next == seen) {
+            me.lastCount.forget();
+            return;
+        }
+        FieldClock clock = fieldClock(me, owner, field);
+        Release released = me.lastVolatileClock == clock ? me.lastVolatileRelease : null; // NOPMD CompareObjectsWithEquals - the same clock
+        me.lastCount.moving(clock, released == null ? null : released.stamp, seen, next);
+        clock.moving(seen, next);
+    }
+
+    /**
+     * A counter kept in {@code field} moved from {@code seen} to {@code next}, called after that store
+     * and its {@link #releaseVolatile(Object, String, long)}. The step that brings a countdown to zero
+     * acquires what every earlier step released (#1445): whoever takes the last of N comes after the
+     * other N - 1 in every schedule, which is why the last one out may read what they all wrote. A
+     * counter that was raised ({@link #raising}) and is no reference count is a gauge, and reaches zero by the luck of one
+     * schedule; ordering by that would hide a race the next schedule has, so it acquires nothing.
+     *
+     * <p>A gauge that starts full, a permit count of N, looks like a countdown until its first permit
+     * comes back, and one raised through a plain {@code set} or a {@code VarHandle} swap looks like one
+     * for good. A gauge that starts at 1 and is raised first, a pool's size, looks like a reference count
+     * until it is raised from zero. Taking its last permit then orders the taker after the earlier takers'
+     * writes from before their takes, in that schedule only.
+     *
+     * @param owner the object the field belongs to; {@code null} is ignored
+     * @param field the field's name, as the release named it
+     * @param seen  the value before the step
+     * @param next  the value after it
+     * @since 1.17.0
+     */
+    @API(status = Status.INTERNAL)
+    public static void counted(@Nullable Object owner, String field, long seen, long next) {
+        if (owner == null || next != 0L || seen <= 0L) {
+            return;
+        }
+        ThreadClock me = CLOCKS.get();
+        FieldClock clock = fieldClock(me, owner, field);
+        if (!clock.isGauge()) {
+            acquireStamp(me, clock.publishedBy(next, null, false));
+        }
+    }
+
+    /**
+     * This thread compared what its last raise of a counter returned with {@code value}, and they were
+     * equal: {@code if (done.incrementAndGet() == parties)} (#2266). When nobody ever lowered the counter
+     * ({@link #raising}), whoever finds that acquires what every earlier step released, since the one that
+     * brings a count to N comes after the other N - 1 in every schedule. A counter that was lowered is a
+     * gauge and passes N by the luck of one schedule. Where more parties count than N, who came before the
+     * Nth is luck as well, and the finder is ordered after those that did; after one that came later too,
+     * if that one lost a race for an earlier value (#1316).
+     *
+     * @param value the number the count was compared with; one this thread's last raise did not return is
+     *              ignored
+     * @param site  the raise the count came from ({@link #countMade}); any but the thread's last is ignored
+     * @since 1.17.0
+     */
+    @API(status = Status.INTERNAL)
+    public static void countReached(long value, int site) {
+        ThreadClock me = CLOCKS.get();
+        acquireStamp(me, me.lastCount.completed(value, site));
+    }
+
+    /**
+     * This thread's last raise of a counter was the one the woven code calls {@code site}, so a later
+     * {@link #countReached} can say which count it compared (#2266). Another counter that the thread
+     * raises in between, in a callback or further down in a loop, takes that name away, unless the same
+     * instruction raises it, in a method that calls itself.
+     *
+     * @param site   the number of the raise in the woven code, never 0
+     * @param before whether the raise returned what the counter held before it
+     * @since 1.17.0
+     */
+    @API(status = Status.INTERNAL)
+    public static void countMade(int site, boolean before) {
+        CLOCKS.get().lastCount.made(site, before);
     }
 
     /**
@@ -1216,6 +1317,58 @@ public final class HappensBefore {
     }
 
     /**
+     * {@link #handOff} for a task being submitted. The stamp also names this one submission: it counts
+     * the calling thread one step past its last launch, so who knows of that one does not seem to know
+     * of this (#2262).
+     *
+     * @return the stamp for {@link #taskStarting}
+     */
+    @API(status = Status.INTERNAL)
+    public static Stamp taskSubmitted() {
+        current();
+        return handOff();
+    }
+
+    /**
+     * {@link #receive} for a task that starts to run on the calling thread: {@code submitted} is also
+     * its {@link #launch}, until {@link #taskEnding}.
+     *
+     * @param submitted what {@link #taskSubmitted} returned where the task was submitted
+     * @return the launch of what the thread was running, for {@link #taskEnding}
+     */
+    @API(status = Status.INTERNAL)
+    public static @Nullable Stamp taskStarting(@Nullable Stamp submitted) {
+        ThreadClock me = CLOCKS.get();
+        Stamp outer = me.launch;
+        me.launch = submitted;
+        acquireStamp(me, submitted);
+        return outer;
+    }
+
+    /**
+     * {@link #handOff} for a task that ends on the calling thread. What the thread runs next was not
+     * launched by that task's submission.
+     *
+     * @param outer what {@link #taskStarting} returned for the task
+     * @return everything the task did, for the thread that gets its result
+     */
+    @API(status = Status.INTERNAL)
+    public static Stamp taskEnding(@Nullable Stamp outer) {
+        CLOCKS.get().launch = outer;
+        return handOff();
+    }
+
+    /**
+     * {@return what the thread that launched the calling thread's current work had done by then: started
+     * its thread, or submitted its task} {@code null} when the launch is unknown, as for a runner's
+     * worker or a task unwoven code submitted. One launch has one stamp, by identity, and a stamp that
+     * covers it was taken by a thread that knew of the launch.
+     */
+    static @Nullable Stamp launch() {
+        return CLOCKS.get().launch;
+    }
+
+    /**
      * Declares that {@code child} will start after everything the calling thread did so far, as
      * {@link Thread#start()} guarantees.
      *
@@ -1229,6 +1382,10 @@ public final class HappensBefore {
             return;
         }
         ThreadClock me = CLOCKS.get();
+        if (me.published) {
+            // One launch, one count: who knows of an earlier launch must not seem to know of this (#2262).
+            me.current = me.current.tick(me.thread);
+        }
         FORKS.merge(child, me.current, (earlier, later) -> earlier.join(later, NO_OWNER));
         me.published = true;
     }
@@ -1308,14 +1465,30 @@ public final class HappensBefore {
      */
     @API(status = Status.INTERNAL)
     public static Stamp current() {
-        ThreadClock me = CLOCKS.get();
-        if (me.published) {
-            me.current = me.current.tick(me.thread);
-            me.published = false;
-            // An access after the release: the release can no longer be withdrawn.
-            me.forgetRelease();
-        }
-        return me.current;
+        return CLOCKS.get().stamp();
+    }
+
+    /**
+     * The calling thread's clock, for a caller on that thread that asks at every field access and keeps
+     * this rather than have each question look the thread up again (#1798).
+     *
+     * @since 1.17.0
+     */
+    @API(status = Status.INTERNAL)
+    public interface OfThread {
+
+        /** {@return what {@link HappensBefore#current} answers} */
+        Stamp stamp();
+    }
+
+    /**
+     * {@return the calling thread's clock, to be used on this thread only; a thread keeps one for life}
+     *
+     * @since 1.17.0
+     */
+    @API(status = Status.INTERNAL)
+    public static OfThread ofThread() {
+        return CLOCKS.get();
     }
 
     /**
@@ -1394,10 +1567,55 @@ public final class HappensBefore {
         }
     };
 
-    private static boolean isPoolClassName(String name) {
+    /**
+     * {@return whether {@code name} is one of the commons-pool2 pools whose lending this class
+     * trusts}, by the tail of the name, so shaded and repackaged copies count; also asks whether a
+     * stack frame is inside such a pool's own call (PooledObjectUseAfterReturnDetector, #2183)
+     *
+     * @param name a binary class name
+     */
+    static boolean isPoolClassName(String name) {
         return name.endsWith(".pool2.impl.GenericObjectPool")
                 || name.endsWith(".pool2.impl.GenericKeyedObjectPool")
                 || name.endsWith(".pool2.impl.SoftReferenceObjectPool");
+    }
+
+    /**
+     * {@return whether {@code className} names one of the pools whose lending this class trusts}
+     * ({@link #isPoolClassName}), for a stack frame: {@code AgentPoolHooks} asks it of the frame
+     * a factory callback runs under (#2141).
+     *
+     * @param className a binary class name
+     */
+    @API(status = Status.INTERNAL)
+    public static boolean isTrustedPool(String className) {
+        return isPoolClassName(className);
+    }
+
+    /**
+     * {@return how many loans {@code pool} says it has made, or -1 when it does not say} (#2217)
+     *
+     * @param pool a pool this class trusts
+     * @since 1.17.0
+     */
+    @API(status = Status.INTERNAL)
+    public static long loansMade(Object pool) {
+        return PoolLeases.loansMade(pool);
+    }
+
+    /**
+     * {@return whether {@code pool} may have lent {@code pooled} since it had made {@code loansBefore}
+     * loans} {@code true} as well when it cannot be asked. {@code AgentPoolHooks} asks it of an object a
+     * woven override returned (#2217).
+     *
+     * @param pool        a pool this class trusts
+     * @param pooled      the object, by identity
+     * @param loansBefore what {@link #loansMade} said when the override was entered
+     * @since 1.17.0
+     */
+    @API(status = Status.INTERNAL)
+    public static boolean mayHaveLent(Object pool, Object pooled, long loansBefore) {
+        return PoolLeases.mayHaveLent(pool, pooled, loansBefore);
     }
 
     /**
@@ -1777,7 +1995,7 @@ public final class HappensBefore {
      * The clock of one volatile field of one object: what its writes published, with the value
      * each write stored, so a read takes what the write it saw published (#742).
      */
-    private static final class FieldClock {
+    private static final class FieldClock extends CounterKind {
 
         private static final AtomicReferenceFieldUpdater<FieldClock, Release> LATEST =
                 AtomicReferenceFieldUpdater.newUpdater(FieldClock.class, Release.class, "latest");
@@ -2348,6 +2566,7 @@ public final class HappensBefore {
             stamp = stamp.join(forked, id);
         }
         ThreadClock clock = new ThreadClock(id, stamp);
+        clock.launch = forked;
         THREADS.put(me, clock);
         for (Reference<?> gone = ENDED.poll(); gone != null; gone = ENDED.poll()) {
             RUNNING.remove(((ThreadRef) gone).id, gone);
@@ -2378,7 +2597,7 @@ public final class HappensBefore {
     }
 
     /** One thread's clock. Only its own thread writes it; {@link #join} reads it from another. */
-    private static final class ThreadClock {
+    private static final class ThreadClock implements OfThread {
 
         final long thread;
 
@@ -2392,6 +2611,24 @@ public final class HappensBefore {
 
         /** The stamp accesses get; replaced, never mutated. */
         volatile Stamp current;
+
+        @Override
+        public Stamp stamp() {
+            if (published) {
+                current = current.tick(thread);
+                published = false;
+                // An access after the release: the release can no longer be withdrawn.
+                forgetRelease();
+            }
+            return current;
+        }
+
+        /**
+         * What the thread that launched this thread's current work had done by then: the fork of its
+         * thread, or the submission of the task it runs; {@code null} when unknown (#2262). Read and
+         * written by the owning thread only.
+         */
+        @Nullable Stamp launch;
 
         /**
          * Whether {@link #current} has been handed to a synchronization object or a child since the
@@ -2418,6 +2655,9 @@ public final class HappensBefore {
         @Nullable FieldClock lastVolatileClock;
 
         @Nullable Release lastVolatileRelease;
+
+        /** This thread's last step of a counter, for {@link HappensBefore#countReached} (#2266). */
+        final CounterKind.LastStep lastCount = new CounterKind.LastStep();
 
         /**
          * The volatile field clocks this thread used last, a lookup cache for

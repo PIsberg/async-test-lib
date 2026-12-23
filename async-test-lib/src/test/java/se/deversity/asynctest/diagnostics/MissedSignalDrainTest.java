@@ -906,6 +906,87 @@ class MissedSignalDrainTest {
     }
 
     /**
+     * The same on schedulers that may not be handed a wrapper, so no pass knows its gate (#2156): a
+     * drain given to one by execute, by submit or by an immediate schedule, and one whose first pass
+     * is known but whose re-arm goes to one.
+     */
+    @Test
+    void aPassThatBacksOffOnASchedulerThatMayNotBeWrappedForDefersItsGate() throws InterruptedException {
+        Decorating scheduler = new Decorating();
+        ScheduledThreadPoolExecutor jdks = new ScheduledThreadPoolExecutor(1);
+        List<java.util.function.Consumer<Runnable>> handOffs = List.of(
+                drain -> AgentConcurrencyUtilHooks.execute(scheduler, drain),
+                drain -> AgentConcurrencyUtilHooks.submit(scheduler, drain),
+                drain -> AgentConcurrencyUtilHooks.submit(scheduler, drain, "result"),
+                drain -> AgentConcurrencyUtilHooks.schedule(scheduler, drain, 0, TimeUnit.MILLISECONDS),
+                drain -> AgentConcurrencyUtilHooks.execute(jdks, drain));
+        try {
+            for (int i = 0; i < handOffs.size(); i++) {
+                MissedSignalDetector run = run();
+                AtomicInteger counter = new AtomicInteger();
+                CountDownLatch backedOff = new CountDownLatch(1);
+                Runnable drain = backingOffDrain(scheduler, counter, new AtomicInteger(), backedOff, new AtomicReference<>());
+                add(counter, 1, run);
+                handOffs.get(i).accept(drain);
+                run.agentWatch(counter);
+                add(counter, 1, run);
+                add(counter, 1, run);
+                assertTrue(backedOff.await(10, TimeUnit.SECONDS), "pass 2 never ran, form " + i);
+                Thread.sleep(100);                       // past pass 1's 50 ms deferral
+                settled(scheduler);
+                assertEquals(List.of(), findings(run), "pass 2 re-armed the drain for an hour, form " + i);
+            }
+        } finally {
+            scheduler.shutdownNow();
+            jdks.shutdownNow();
+        }
+    }
+
+    /**
+     * There too a drain that never comes back is reported: when nothing re-arms it, when only another
+     * class schedules a timeout, and, past the limit, when a timeout of its own class keeps being
+     * scheduled (#2156).
+     */
+    @Test
+    void anAbandonedDrainOnASchedulerThatMayNotBeWrappedForIsReported() throws InterruptedException {
+        Decorating scheduler = new Decorating();
+        ScheduledThreadPoolExecutor queuesNothing = queuesNothing();
+        try {
+            MissedSignalDetector run = new MissedSignalDetector(Duration.ZERO, Duration.ofMillis(200));
+            AtomicInteger counter = new AtomicInteger();
+            CountDownLatch took = new CountDownLatch(1);
+            Runnable drain = () -> {
+                add(counter, -1, null);                  // takes 1 of 3 and never comes back
+                took.countDown();
+            };
+            add(counter, 1, run);
+            AgentConcurrencyUtilHooks.execute(scheduler, drain);
+            run.agentWatch(counter);
+            add(counter, 2, run);
+            assertTrue(took.await(10, TimeUnit.SECONDS), "the drain never ran");
+            settled(scheduler);
+            AgentConcurrencyUtilHooks.schedule(queuesNothing, Timeouts.timeout(), 1, TimeUnit.HOURS);
+            assertEquals(1, findings(run).size(), "a timeout of another class re-arms nothing");
+
+            AgentConcurrencyUtilHooks.schedule(queuesNothing, () -> { }, 1, TimeUnit.HOURS);
+            assertEquals(List.of(), findings(run), "a task of the drain's class may be its re-arm");
+            Thread.sleep(250);                           // past the 200 ms limit
+            assertEquals(1, findings(run).size(), "but only up to the limit");
+
+            // Schedules made outside any pass, each come due before the next, are no re-arms of this
+            // drain to count (#2148 review): it stays an abandoned drain, not one that kept re-arming.
+            AgentConcurrencyUtilHooks.schedule(queuesNothing, () -> { }, 10, TimeUnit.MILLISECONDS);
+            Thread.sleep(40);
+            AgentConcurrencyUtilHooks.schedule(queuesNothing, () -> { }, 1, TimeUnit.HOURS);
+            Thread.sleep(250);                           // past the limit again
+            assertEquals(1, findings(run).size(), "an unseen gate counts no stranger's schedule as its re-arm");
+        } finally {
+            scheduler.shutdownNow();
+            queuesNothing.shutdownNow();
+        }
+    }
+
+    /**
      * The same, beside a sibling of the same lambda expression that was abandoned: the sibling is
      * still reported, so the deferral follows the pass's own drain, not its class (#2148).
      */
@@ -1079,12 +1160,237 @@ class MissedSignalDrainTest {
             add(counter, 1, bounded);
             assertTrue(beating.await(10, TimeUnit.SECONDS), "the heartbeat never ran");
             Thread.sleep(300);                           // past the 200 ms limit, still beating
-            List<String> found = bounded.analyze().abandonedDrains;
-            assertEquals(1, found.size(), "the limit ends the heartbeat's deferral: " + found);
+            // A look that catches the scheduler inside a beat, a task of the drain's class, finds the
+            // drain running and excuses it. On Windows the sleep and the 25 ms beats wake on one timer
+            // tick, so that look came first in 3 of 4 runs: look again until one falls between beats.
+            // Without the limit every look defers, since the beats keep re-arming.
+            MissedSignalDetector.MissedSignalReport report = bounded.analyze();
+            long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(2);
+            while (report.reArmingDrains.isEmpty() && System.nanoTime() - deadline < 0) {
+                Thread.sleep(7);
+                report = bounded.analyze();
+            }
+            assertEquals(1, report.reArmingDrains.size(), "the limit ends the heartbeat's deferral: " + report);
+            assertEquals(List.of(), report.abandonedDrains, "a drain whose class keeps re-arming is reported as "
+                    + "one, since a back-off and a heartbeat beside an abandoned drain look alike (#2148)");
             assertEquals(Duration.ofSeconds(2), MissedSignalDetector.DRAIN_PASS_DEFERRAL_LIMIT,
                     "by default the heartbeat hides the drain for one more stall period: the bound, not a cure");
             assertEquals(Duration.ofSeconds(2).toNanos(), new MissedSignalDetector().drainPassDeferralLimitNanos,
                     "the detector the registry builds takes the default");
+        } finally {
+            scheduler.shutdownNow();
+        }
+    }
+
+    /**
+     * The issue's own shape (#2148): a drain that took once and then keeps backing off, re-arming
+     * itself with a fresh lambda each pass and taking nothing, past the run's pass deferral limit. It
+     * is reported as a drain that kept re-arming, at a lower severity than one that was abandoned,
+     * since a heartbeat of its class beside an abandoned drain reads the same.
+     */
+    @Test
+    void aDrainThatKeepsBackingOffPastTheLimitIsReportedAsReArming() throws InterruptedException {
+        ScheduledThreadPoolExecutor scheduler = new ScheduledThreadPoolExecutor(1);
+        try {
+            MissedSignalDetector run = new MissedSignalDetector(Duration.ZERO, Duration.ofMillis(200));
+            AtomicInteger counter = new AtomicInteger();
+            AtomicInteger passes = new AtomicInteger();
+            CountDownLatch backedOff = new CountDownLatch(6);
+            Runnable[] drain = new Runnable[1];
+            drain[0] = () -> {
+                if (passes.incrementAndGet() == 1) {
+                    add(counter, -1, null);              // takes 1 of 3, then backs off for good
+                } else {
+                    backedOff.countDown();
+                }
+                AgentConcurrencyUtilHooks.schedule(scheduler, () -> drain[0].run(), 20, TimeUnit.MILLISECONDS);
+            };
+            add(counter, 1, run);
+            AgentConcurrencyUtilHooks.execute(scheduler, drain[0]);
+            run.agentWatch(counter);
+            add(counter, 1, run);
+            add(counter, 1, run);
+            assertTrue(backedOff.await(10, TimeUnit.SECONDS), "the drain never backed off");
+            Thread.sleep(250);                           // past the 200 ms limit, still backing off
+            MissedSignalDetector.MissedSignalReport report = run.analyze();
+            long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(2);
+            while (report.reArmingDrains.isEmpty() && System.nanoTime() - deadline < 0) {
+                Thread.sleep(7);                         // a look inside a pass excuses the drain
+                report = run.analyze();
+            }
+            assertEquals(List.of(), report.abandonedDrains, "it keeps coming back, so it was not abandoned: " + report);
+            assertEquals(1, report.reArmingDrains.size(), "but it has taken nothing past the limit: " + report);
+            assertTrue(report.reArmingDrains.get(0).contains("kept re-arming itself"), report.reArmingDrains.get(0));
+            assertEquals(List.of(IssueSeverity.MEDIUM), report.structuredViolations.stream()
+                    .map(se.deversity.asynctest.report.Violation::severity).toList(),
+                    "a back-off is no lost wake-up, so it does not rank with one");
+            assertTrue(report.hasIssues());
+            assertTrue(report.toString().contains("Drains that kept re-arming without taking"), report.toString());
+            assertTrue(IssueSeverity.markedIn(report.toString()).isEmpty(),
+                    "the text marks no severity, so it cannot rank an abandoned drain beside it lower");
+        } finally {
+            scheduler.shutdownNow();
+        }
+    }
+
+    /**
+     * A drain that backed off for a while and then gave up, returning with work counted and no re-arm
+     * due, is abandoned again once its last re-arm is a limit's length behind (#2148 review): what it
+     * did before giving up says nothing about the drain now.
+     */
+    @Test
+    void aDrainThatBackedOffThenGaveUpIsAbandoned() throws InterruptedException {
+        ScheduledThreadPoolExecutor scheduler = new ScheduledThreadPoolExecutor(1);
+        try {
+            MissedSignalDetector run = new MissedSignalDetector(Duration.ZERO, Duration.ofMillis(200));
+            AtomicInteger counter = new AtomicInteger();
+            AtomicInteger passes = new AtomicInteger();
+            CountDownLatch gaveUp = new CountDownLatch(1);
+            Runnable[] drain = new Runnable[1];
+            drain[0] = () -> {
+                int pass = passes.incrementAndGet();
+                if (pass == 1) {
+                    add(counter, -1, null);              // takes 1 of 3
+                }
+                if (pass < 20) {
+                    AgentConcurrencyUtilHooks.schedule(scheduler, () -> drain[0].run(), 20, TimeUnit.MILLISECONDS);
+                } else {
+                    gaveUp.countDown();                  // returns with 2 counted and nothing scheduled
+                }
+            };
+            add(counter, 1, run);
+            AgentConcurrencyUtilHooks.execute(scheduler, drain[0]);
+            run.agentWatch(counter);
+            add(counter, 1, run);
+            add(counter, 1, run);
+            assertTrue(gaveUp.await(10, TimeUnit.SECONDS), "the drain never gave up");
+            settled(scheduler);
+            Thread.sleep(250);                           // its last re-arm is past the 200 ms limit
+            MissedSignalDetector.MissedSignalReport report = run.analyze();
+            assertEquals(1, report.abandonedDrains.size(), "it re-arms no more: " + report);
+            assertEquals(List.of(), report.reArmingDrains, "its back-off ended before the analysis: " + report);
+        } finally {
+            scheduler.shutdownNow();
+        }
+    }
+
+    /**
+     * A last pass that takes, schedules two timers of the drain's class at once and returns with work
+     * counted re-armed once, not twice (#2148 review): it is an abandoned drain, at the severity of one.
+     */
+    @Test
+    void twoTimersOfOnePassAreOneReArm() throws InterruptedException {
+        ScheduledThreadPoolExecutor scheduler = new ScheduledThreadPoolExecutor(1);
+        try {
+            MissedSignalDetector run = new MissedSignalDetector(Duration.ZERO, Duration.ofMillis(200));
+            AtomicInteger counter = new AtomicInteger();
+            CountDownLatch took = new CountDownLatch(1);
+            Runnable drain = () -> {
+                add(counter, -1, null);                  // takes 1 of 3 and never comes back
+                AgentConcurrencyUtilHooks.schedule(scheduler, () -> { }, 300, TimeUnit.MILLISECONDS);
+                AgentConcurrencyUtilHooks.schedule(scheduler, () -> { }, 400, TimeUnit.MILLISECONDS);
+                took.countDown();
+            };
+            add(counter, 1, run);
+            AgentConcurrencyUtilHooks.execute(scheduler, drain);
+            run.agentWatch(counter);
+            add(counter, 1, run);
+            add(counter, 1, run);
+            assertTrue(took.await(10, TimeUnit.SECONDS), "the drain never ran");
+            Thread.sleep(550);                           // both timers ran, past the 200 ms limit
+            settled(scheduler);
+            MissedSignalDetector.MissedSignalReport report = run.analyze();
+            assertEquals(1, report.abandonedDrains.size(), "two timers of one pass are no cycle: " + report);
+            assertEquals(List.of(), report.reArmingDrains, report.toString());
+        } finally {
+            scheduler.shutdownNow();
+        }
+    }
+
+    /**
+     * A back-off drain whose passes also set a long timer of the drain's class is still re-arming
+     * (#2148 re-review): the timer, scheduled after the re-arm, must not move the point the next
+     * pass is counted from out to its own half-way mark.
+     */
+    @Test
+    void aBackOffDrainThatAlsoSetsALongTimerOfItsClassIsReArming() throws InterruptedException {
+        ScheduledThreadPoolExecutor scheduler = new ScheduledThreadPoolExecutor(1);
+        try {
+            MissedSignalDetector run = new MissedSignalDetector(Duration.ZERO, Duration.ofMillis(200));
+            AtomicInteger counter = new AtomicInteger();
+            AtomicInteger passes = new AtomicInteger();
+            CountDownLatch backedOff = new CountDownLatch(6);
+            Runnable[] drain = new Runnable[1];
+            drain[0] = () -> {
+                if (passes.incrementAndGet() == 1) {
+                    add(counter, -1, null);              // takes 1 of 3, then backs off for good
+                } else {
+                    backedOff.countDown();
+                }
+                AgentConcurrencyUtilHooks.schedule(scheduler, () -> drain[0].run(), 20, TimeUnit.MILLISECONDS);
+                AgentConcurrencyUtilHooks.schedule(scheduler, () -> { }, 30, TimeUnit.SECONDS); // a timeout
+            };
+            add(counter, 1, run);
+            AgentConcurrencyUtilHooks.execute(scheduler, drain[0]);
+            run.agentWatch(counter);
+            add(counter, 1, run);
+            add(counter, 1, run);
+            assertTrue(backedOff.await(10, TimeUnit.SECONDS), "the drain never backed off");
+            Thread.sleep(250);                           // past the 200 ms limit, still backing off
+            MissedSignalDetector.MissedSignalReport report = run.analyze();
+            long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(2);
+            while (report.reArmingDrains.isEmpty() && System.nanoTime() - deadline < 0) {
+                Thread.sleep(7);                         // a look inside a pass excuses the drain
+                report = run.analyze();
+            }
+            assertEquals(List.of(), report.abandonedDrains, "it keeps coming back, so it was not abandoned: " + report);
+            assertEquals(1, report.reArmingDrains.size(), report.toString());
+            java.util.regex.Matcher times = java.util.regex.Pattern.compile("passes (\\d+) times")
+                    .matcher(report.reArmingDrains.get(0));
+            assertTrue(times.find(), report.reArmingDrains.get(0));
+            assertTrue(Integer.parseInt(times.group(1)) >= 5,
+                    "each of its passes is one re-arm, whatever order it schedules the timeout in: "
+                            + report.reArmingDrains.get(0));
+        } finally {
+            scheduler.shutdownNow();
+        }
+    }
+
+    /**
+     * Two tasks of the drain's class scheduled a nanosecond out by one pass past the limit are no
+     * re-arm (#2148 re-review): a delay that short has no half-way mark to tell a second pass from a
+     * second schedule of the same pass, so the drain that then never comes back stays abandoned.
+     */
+    @Test
+    void nanosecondSchedulesOfOnePassAreNoReArm() throws InterruptedException {
+        ScheduledThreadPoolExecutor scheduler = new ScheduledThreadPoolExecutor(1);
+        try {
+            MissedSignalDetector run = new MissedSignalDetector(Duration.ZERO, Duration.ofMillis(200));
+            AtomicInteger counter = new AtomicInteger();
+            AtomicInteger passes = new AtomicInteger();
+            CountDownLatch done = new CountDownLatch(1);
+            Runnable[] drain = new Runnable[1];
+            drain[0] = () -> {
+                if (passes.incrementAndGet() == 1) {
+                    add(counter, -1, null);              // takes 1 of 3, comes back once past the limit
+                    AgentConcurrencyUtilHooks.schedule(scheduler, () -> drain[0].run(), 300, TimeUnit.MILLISECONDS);
+                } else {
+                    AgentConcurrencyUtilHooks.schedule(scheduler, () -> { }, 1, TimeUnit.NANOSECONDS);
+                    AgentConcurrencyUtilHooks.schedule(scheduler, () -> { }, 1, TimeUnit.NANOSECONDS);
+                    done.countDown();                    // and never again
+                }
+            };
+            add(counter, 1, run);
+            AgentConcurrencyUtilHooks.execute(scheduler, drain[0]);
+            run.agentWatch(counter);
+            add(counter, 1, run);
+            add(counter, 1, run);
+            assertTrue(done.await(10, TimeUnit.SECONDS), "the second pass never ran");
+            Thread.sleep(50);
+            settled(scheduler);
+            MissedSignalDetector.MissedSignalReport report = run.analyze();
+            assertEquals(1, report.abandonedDrains.size(), "one delayed re-arm and two nanosecond tasks: " + report);
+            assertEquals(List.of(), report.reArmingDrains, report.toString());
         } finally {
             scheduler.shutdownNow();
         }
@@ -1391,8 +1697,11 @@ class MissedSignalDrainTest {
             assertTrue(beaten.await(10, TimeUnit.SECONDS), "the heartbeat never beat three times");
             Thread.sleep(100);
             settled(scheduler);
-            List<String> found = findings(run);
-            assertEquals(1, found.size(), "no earlier window deferred the abandoned drain: " + found);
+            MissedSignalDetector.MissedSignalReport report = run.analyze();
+            assertEquals(List.of(), report.abandonedDrains, "a heartbeat of the drain's class kept re-arming");
+            assertEquals(1, report.reArmingDrains.size(),
+                    "no earlier window deferred the abandoned drain, which is reported beside its heartbeat (#2148): "
+                            + report);
         } finally {
             scheduler.shutdownNow();
         }

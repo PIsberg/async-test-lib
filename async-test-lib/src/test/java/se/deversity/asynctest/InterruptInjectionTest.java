@@ -121,6 +121,62 @@ class InterruptInjectionTest {
     }
 
     /**
+     * A call that answers an interrupt with a partial result and the flag still set passes the round,
+     * since its caller can learn of the interrupt. Whether the result is right only the body can say,
+     * and it needs to know that it was the one interrupted (#2078).
+     */
+    @Test
+    void aBodyCanJudgeItsResultByWhetherItWasTheOneInterrupted() throws Throwable {
+        AtomicInteger told = new AtomicInteger();
+        AsyncTestRunner.run(config(), () -> {
+            assertFalse(AsyncTestContext.interruptInjected(), "nothing waited yet, so nothing was interrupted");
+            boolean caught = false;
+            try {
+                Thread.sleep(300);
+            } catch (InterruptedException e) {
+                caught = true;
+                Thread.currentThread().interrupt();
+            }
+            if (AsyncTestContext.interruptInjected()) {
+                told.incrementAndGet();
+            } else {
+                assertFalse(caught, "an interrupted body is told");
+            }
+        });
+        // One worker per round, and a worker's answer does not carry over to its next body.
+        assertTrue(told.get() >= ROUNDS - 1 && told.get() <= ROUNDS, "told: " + told.get());
+    }
+
+    @Test
+    void aPartialResultAfterAnInterruptFailsOnceTheBodyAsks() {
+        AssertionError e = assertThrows(AssertionError.class, () -> AsyncTestRunner.run(config(), () -> {
+            int rows = 10;
+            try {
+                Thread.sleep(300);
+            } catch (InterruptedException interrupted) {
+                rows = 5; // half the answer, handed back as if it were whole
+                Thread.currentThread().interrupt();
+            }
+            if (AsyncTestContext.interruptInjected()) {
+                assertEquals(10, rows, "an interrupted query must fail or be whole");
+            }
+        }));
+        assertTrue(e.getMessage().contains("must fail or be whole"), e.getMessage());
+    }
+
+    @Test
+    void nothingIsInjectedOutsideARunThatAsksForIt() throws Throwable {
+        assertFalse(AsyncTestContext.interruptInjected(), "outside a run");
+        AtomicInteger told = new AtomicInteger();
+        AsyncTestRunner.run(AsyncTestConfig.builder().threads(1).invocations(1).licenseMockMode(true).build(), () -> {
+            if (AsyncTestContext.interruptInjected()) {
+                told.incrementAndGet();
+            }
+        });
+        assertEquals(0, told.get());
+    }
+
+    /**
      * The DEBUG narrative says the run injects interrupts, and where each round's landed (#2079).
      * Pinned here, not in {@code ConcurrencyRunnerLogContractTest}: the injector never interrupts a
      * wait whose first frame outside the JDK is in the runner's package, which that test's bodies are.
@@ -138,6 +194,19 @@ class InterruptInjectionTest {
             "the test, the round, the worker slot drawn and whether the interrupt landed: " + first);
         assertTrue(first.contains("site=\"Thread.sleep called from InterruptInjectionTest."),
             "the wait it reached, as the lost-interrupt failure names it: " + first);
+    }
+
+    /** The agent turns a body's wait into a call of its hook, which is not where the user wrote it (#2218 review). */
+    @Test
+    void aWaitMadeThroughAnAgentHookIsNamedWhereTheBodyCalledIt() throws Throwable {
+        Object monitor = new Object();
+        List<String> events = runnerEvents(() -> AsyncTestRunner.run(config(), () -> {
+            synchronized (monitor) {
+                AgentMonitorHooks.scheduledWait(monitor, 300);
+            }
+        }));
+        String first = events.stream().filter(m -> m.startsWith("runner.interrupt ")).findFirst().orElseThrow();
+        assertTrue(first.contains("site=\"Object.wait called from InterruptInjectionTest."), first);
     }
 
     /** A round whose interrupt found no wait says so, with no site (#2079 review). */

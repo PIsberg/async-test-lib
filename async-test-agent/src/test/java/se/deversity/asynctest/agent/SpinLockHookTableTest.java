@@ -226,7 +226,20 @@ class SpinLockHookTableTest {
                 new String[] {"compareAndExchange", "(" + chunk + chunk + ")" + chunk},
                 new String[] {"weakCompareAndSet", "(" + chunk + chunk + ")Z"},
                 new String[] {"compareAndExchange", "([Ljava/lang/Object;I" + chunk + chunk + ")" + chunk},
-                new String[] {"weakCompareAndSet", "([Ljava/lang/Object;I" + chunk + chunk + ")Z"})) {
+                new String[] {"weakCompareAndSet", "([Ljava/lang/Object;I" + chunk + chunk + ")Z"},
+                // And their acquire and release flavours (#1336).
+                new String[] {"compareAndExchangeAcquire", "(" + receiver + chunk + chunk + ")" + chunk},
+                new String[] {"weakCompareAndSetAcquire", "(" + receiver + chunk + chunk + ")Z"},
+                new String[] {"compareAndExchangeRelease", "(" + receiver + chunk + chunk + ")" + chunk},
+                new String[] {"weakCompareAndSetRelease", "(" + receiver + chunk + chunk + ")Z"},
+                new String[] {"compareAndExchangeAcquire", "(" + chunk + chunk + ")" + chunk},
+                new String[] {"weakCompareAndSetAcquire", "(" + chunk + chunk + ")Z"},
+                new String[] {"compareAndExchangeRelease", "(" + chunk + chunk + ")" + chunk},
+                new String[] {"weakCompareAndSetRelease", "(" + chunk + chunk + ")Z"},
+                new String[] {"compareAndExchangeAcquire", "([Ljava/lang/Object;I" + chunk + chunk + ")" + chunk},
+                new String[] {"weakCompareAndSetAcquire", "([Ljava/lang/Object;I" + chunk + chunk + ")Z"},
+                new String[] {"compareAndExchangeRelease", "([Ljava/lang/Object;I" + chunk + chunk + ")" + chunk},
+                new String[] {"weakCompareAndSetRelease", "([Ljava/lang/Object;I" + chunk + chunk + ")Z"})) {
             FieldAccessWeaver.Substitution substitution =
                     FieldAccessWeaver.referenceSlotSubstitution(handle, call[0], call[1]);
             assertTrue(substitution != null, "VarHandle." + call[0] + call[1] + " must be substituted");
@@ -242,10 +255,7 @@ class SpinLockHookTableTest {
                 // A plain or opaque read orders nothing, so it is left alone.
                 new String[] {"get", "(" + receiver + ")" + chunk},
                 new String[] {"getOpaque", "(" + receiver + ")" + chunk},
-                // Plain, and still not woven: the one-sided flavours (#1336).
-                new String[] {"weakCompareAndSetPlain", "(" + receiver + chunk + chunk + ")Z"},
-                new String[] {"compareAndExchangeAcquire", "(" + receiver + chunk + chunk + ")" + chunk},
-                new String[] {"weakCompareAndSetRelease", "(" + receiver + chunk + chunk + ")Z"})) {
+                new String[] {"weakCompareAndSetPlain", "(" + receiver + chunk + chunk + ")Z"})) {
             assertTrue(FieldAccessWeaver.referenceSlotSubstitution(handle, untouched[0], untouched[1]) == null,
                     "not a reference slot the weaver observes: VarHandle." + untouched[0] + untouched[1]);
         }
@@ -278,6 +288,13 @@ class SpinLockHookTableTest {
                 "AtomicReferenceFieldUpdater.accumulateAndGet", "AtomicReferenceFieldUpdater.getAndAccumulate")) {
             assertTrue(substituted.contains(form), form + " stores with a volatile write, so the object "
                     + "it stores is published to the get that returns it (#1336); substituted: " + substituted);
+        }
+        for (String owner : List.of("AtomicReference", "AtomicReferenceArray", "VarHandle")) {
+            for (String form : List.of("compareAndExchangeAcquire", "compareAndExchangeRelease",
+                    "weakCompareAndSetAcquire", "weakCompareAndSetRelease")) {
+                assertTrue(substituted.contains(owner + "." + form), owner + "." + form
+                        + " orders the side it names (#1336); substituted: " + substituted);
+            }
         }
         for (String form : List.of("AtomicReference.weakCompareAndSetPlain", "AtomicReference.weakCompareAndSet",
                 "AtomicReference.setPlain", "AtomicReference.getPlain",

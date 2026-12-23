@@ -378,5 +378,45 @@ public enum DetectorType {
     /** Detects a blocking call (a sleep, a join or get of a pending future, a latch await, a take) on a thread that must not block: a Reactor non-blocking scheduler thread, a Netty or Vert.x event loop, or a Kotlin Dispatchers.Default worker. */
     BLOCKING_ON_NON_BLOCKING_THREAD,
     /** Detects a Kotlin coroutine Mutex locked again by the coroutine that holds it, directly or from a withContext, coroutineScope or withTimeout block it waits for - kotlinx Mutex is not reentrant, so the coroutine hangs. */
-    KOTLIN_MUTEX_REENTRANCY
+    KOTLIN_MUTEX_REENTRANCY,
+    /** Detects a resource whose close() races its own operations or a second close() on another thread: a teardown run twice, an operation in flight during the close, or one started after it. */
+    CONCURRENT_CLOSE_RACE,
+    /** Detects a pooled object used after it went back to its pool, returned twice, or lent to two borrowers at once. */
+    POOLED_OBJECT_USE_AFTER_RETURN,
+    /** Detects an alien callback invoked under the caller's own lock that takes another lock, blocks, or calls back in. */
+    ALIEN_CALL_UNDER_LOCK,
+    /** Detects blocking network, database, DNS or disk I/O made while the calling thread holds a lock. */
+    BLOCKING_IO_UNDER_LOCK,
+    /** Detects a task that writes shared state after the deadline its caller waited on has passed. */
+    DEADLINE_OUTLIVED_MUTATION,
+    /** Detects context a task reads on its worker thread and finds missing or stale after an unstructured hand-off. */
+    ASYNC_CONTEXT_PROPAGATION_LOSS,
+    /** Detects FileLocks two threads take on overlapping ranges of one file with no JVM lock serializing them, and leaked file locks. */
+    NIO_FILE_LOCK_CONCURRENCY,
+    /** Detects a Selector's key set used off its event loop, channels registered off the loop with no wakeup, and selectors left open. */
+    NIO_SELECTOR_CONCURRENCY,
+    /** Detects overlapping reads or writes on an asynchronous socket channel, buffers used while an async operation owns them, and channel groups left running. */
+    NIO_ASYNC_CHANNEL_CONCURRENCY,
+    /** Detects a mapped buffer or a view of it used after its mapping was unmapped, and a file truncated below a live mapping. */
+    MAPPED_BYTE_BUFFER_LIFECYCLE_RACE,
+    /** A cancelled coroutine that catches its own CancellationException and goes on (#2164). */
+    COROUTINE_CANCELLATION_SWALLOWING,
+    /** A launched coroutine still active when the run ends (#2171). */
+    UNSTRUCTURED_COROUTINE_LEAK,
+    /** Overlapping emit on one kotlinx FlowCollector, or coroutines left in send or receive on an open Channel (#2172). */
+    KOTLIN_FLOW_AND_CHANNEL_CONCURRENCY,
+    /** Virtual threads holding their carrier inside blocking native calls (#2168). */
+    VIRTUAL_THREAD_NATIVE_CARRIER_HOLD,
+    /** synchronized, wait or notify on a JDK Lock, Condition or other synchronizer instead of its own API (#2231). */
+    INTRINSIC_MONITOR_ON_SYNCHRONIZER,
+    /** a future whose task a full ThreadPoolExecutor dropped in silence, so nothing ever completes it (#2232). */
+    DISCARDED_TASK_FUTURE,
+    /** one ServiceLoader iterated or reloaded by several threads (#2235). */
+    SHARED_SERVICE_LOADER,
+    /** a ThreadPoolExecutor whose unbounded queue keeps it at its core size while tasks wait (#2234). */
+    UNREACHABLE_MAX_POOL_SIZE,
+    /** a Cleaner action that blocks the one thread its Cleaner runs every action on (#2233). */
+    BLOCKING_CLEANER_ACTION,
+    /** a file written on the strength of a check or a read another thread had made stale by writing it (#2034). */
+    FILE_CHECK_THEN_ACT
 }

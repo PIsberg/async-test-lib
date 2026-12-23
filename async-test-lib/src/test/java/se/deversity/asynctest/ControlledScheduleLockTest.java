@@ -9,6 +9,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.slf4j.LoggerFactory;
 import se.deversity.asynctest.runner.ConcurrencyRunner;
+import se.deversity.asynctest.telemetry.ControlledSchedule;
 import se.deversity.asynctest.telemetry.TelemetryRegistry;
 
 import java.lang.management.ManagementFactory;
@@ -288,6 +289,53 @@ class ControlledScheduleLockTest {
         }
         assertTrue(waits > 0, "no seed made the waiter wait, so nothing was exercised");
         assertNoRoundFellBack(20);
+    }
+
+    /**
+     * With {@code fields=true} alone (#2218): while a third worker can always run, no fallback hands the
+     * round to the notifier, so only the hold the waiter gave back does.
+     */
+    @Test
+    void aScheduledWaitLetsTheMonitorGoAndTakesEveryHoldAgain() throws Throwable {
+        for (long seed = 1; seed <= 10; seed++) {
+            Object lock = new Object();
+            AtomicBoolean ready = new AtomicBoolean();
+            AtomicInteger roles = new AtomicInteger();
+            AtomicInteger heldAfter = new AtomicInteger(-1);
+            AsyncTestRunner.run(controlled(3, seed).timeoutMs(10_000).build(), () -> {
+                switch (roles.getAndIncrement()) {
+                    case 0 -> {
+                        TelemetryRegistry.monitorEntered(lock);
+                        synchronized (lock) {
+                            TelemetryRegistry.monitorEntered(lock);
+                            synchronized (lock) {
+                                do {
+                                    AgentMonitorHooks.scheduledWait(lock, 60_000);
+                                } while (!ready.get());
+                                heldAfter.set(ControlledSchedule.releasingForWait(lock));
+                                ControlledSchedule.reacquiredAfterWait(lock, heldAfter.get());
+                                TelemetryRegistry.monitorExited(lock);
+                            }
+                            TelemetryRegistry.monitorExited(lock);
+                        }
+                    }
+                    case 1 -> {
+                        while (!ready.get()) {
+                            AsyncTestContext.schedulePoint();
+                        }
+                    }
+                    default -> {
+                        TelemetryRegistry.monitorEntered(lock);
+                        synchronized (lock) {
+                            ready.set(true);
+                            lock.notifyAll();
+                            TelemetryRegistry.monitorExited(lock);
+                        }
+                    }
+                }
+            });
+            assertEquals(2, heldAfter.get(), "seed " + seed + ": the waiter held the monitor twice");
+        }
     }
 
     @Test

@@ -189,7 +189,7 @@ public class MemoryOrderingMonitor {
             return !staleCoreads.isEmpty() || !suspiciousReorderings.isEmpty();
         }
         
-        /** The findings as Violations, at the severity the text resolved to (#801). */
+        /** The findings as Violations, at the severity this detector states. */
         public final List<Violation> structuredViolations = new ArrayList<>();
 
         /** Adds a Violation per finding, worded as its text line (#801); called once before the report is returned. */
@@ -197,9 +197,8 @@ public class MemoryOrderingMonitor {
             if (!hasIssues()) {
                 return;
             }
-            // The severity the failOn gate read from this text before #801: a marker in it,
-            // else the value DetectorDefaultSeverity declared for the detector.
-            IssueSeverity severity = IssueSeverity.markedIn(toString()).orElse(IssueSeverity.HIGH);
+            // Stated here, never read back from the text, which holds names and messages of the test (#2259).
+            IssueSeverity severity = IssueSeverity.HIGH;
             for (String issue : staleCoreads) {
                 structuredViolations.add(new Violation("MemoryOrderingMonitor", severity,
                         issue, List.of(), Map.of(), Instant.now()));

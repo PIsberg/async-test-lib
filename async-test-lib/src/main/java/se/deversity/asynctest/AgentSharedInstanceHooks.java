@@ -15,6 +15,9 @@ import java.text.ParseException;
 import java.text.ParsePosition;
 import java.text.SimpleDateFormat;
 import java.util.Calendar;
+import java.lang.invoke.MethodHandle;
+import java.lang.invoke.MethodHandles;
+import java.lang.invoke.MethodType;
 import java.nio.ByteBuffer;
 import java.nio.CharBuffer;
 import java.nio.charset.CharacterCodingException;
@@ -26,6 +29,7 @@ import java.util.Date;
 import java.util.Formatter;
 import java.util.GregorianCalendar;
 import java.util.Locale;
+import java.util.ServiceLoader;
 import java.util.SplittableRandom;
 import java.util.random.RandomGenerator;
 import java.util.regex.Matcher;
@@ -41,6 +45,7 @@ import javax.crypto.Mac;
 import javax.crypto.ShortBufferException;
 
 import se.deversity.asynctest.diagnostics.CalendarDetector;
+import se.deversity.asynctest.diagnostics.ConcurrentCloseRaceDetector;
 import se.deversity.asynctest.telemetry.ControlledSchedule;
 import se.deversity.asynctest.diagnostics.JdbcConnectionSharedDetector;
 import se.deversity.asynctest.diagnostics.SharedByteBufferDetector;
@@ -51,6 +56,7 @@ import se.deversity.asynctest.diagnostics.SharedDeflaterDetector;
 import se.deversity.asynctest.diagnostics.SharedFormatterDetector;
 import se.deversity.asynctest.diagnostics.SharedMatcherDetector;
 import se.deversity.asynctest.diagnostics.SharedMessageDigestDetector;
+import se.deversity.asynctest.diagnostics.SharedServiceLoaderDetector;
 import se.deversity.asynctest.diagnostics.SharedSplittableRandomDetector;
 import se.deversity.asynctest.diagnostics.SharedStatefulCryptoDetector;
 import se.deversity.asynctest.diagnostics.SimpleDateFormatDetector;
@@ -1107,7 +1113,10 @@ public final class AgentSharedInstanceHooks {
      */
     public static boolean iteratorHasNext(java.util.Iterator<?> receiver) {
         ControlledSchedule.point();
-        boolean more = receiver.hasNext();
+        // A Scanner is an Iterator, and this row takes its hasNext(): bracket it for
+        // CONCURRENT_CLOSE_RACE here, since a call is substituted only once (#2206).
+        boolean more = receiver instanceof java.util.Scanner scanner
+                ? AgentCloseHooks.scannerHasNext(scanner) : receiver.hasNext();
         // Recorded only when there was something left: an empty iterator has no cursor to share,
         // and libraries hand one stateless empty instance to every caller, Collections.emptyIterator()
         // and Jackson's and Guava's own, which the corpus showed as six threads on one Iterator.
@@ -1142,6 +1151,79 @@ public final class AgentSharedInstanceHooks {
         ControlledSchedule.point();
         recordCursor(receiver, "remove");
         receiver.remove();
+    }
+
+    /**
+     * Weaves {@code ServiceLoader.iterator()}, the call a for-each over a loader compiles to: the
+     * iterator it returns finds providers in the loader's own unguarded state (#2235).
+     *
+     * @param receiver the loader
+     * @return its iterator
+     * @since 1.17.0
+     */
+    public static java.util.Iterator<?> serviceLoaderIterator(ServiceLoader<?> receiver) {
+        ControlledSchedule.point();
+        recordLoader(receiver, "iterator");
+        return receiver.iterator();
+    }
+
+    /**
+     * Weaves {@code ServiceLoader.stream()}, as {@link #serviceLoaderIterator}.
+     *
+     * @param receiver the loader
+     * @return its stream
+     * @since 1.17.0
+     */
+    public static java.util.stream.Stream<?> serviceLoaderStream(ServiceLoader<?> receiver) {
+        ControlledSchedule.point();
+        recordLoader(receiver, "stream");
+        return receiver.stream();
+    }
+
+    /**
+     * Weaves {@code ServiceLoader.findFirst()}, as {@link #serviceLoaderIterator}.
+     *
+     * @param receiver the loader
+     * @return its first provider
+     * @since 1.17.0
+     */
+    public static java.util.Optional<?> serviceLoaderFindFirst(ServiceLoader<?> receiver) {
+        ControlledSchedule.point();
+        recordLoader(receiver, "findFirst");
+        return receiver.findFirst();
+    }
+
+    /**
+     * Weaves {@code ServiceLoader.reload()}, which clears the state the other calls read (#2235).
+     *
+     * @param receiver the loader
+     * @since 1.17.0
+     */
+    public static void serviceLoaderReload(ServiceLoader<?> receiver) {
+        ControlledSchedule.point();
+        recordLoader(receiver, "reload");
+        receiver.reload();
+    }
+
+    /**
+     * Records the walk of an {@code Iterable} that is a {@code ServiceLoader}: the static type at the
+     * call site was the interface, or the call was {@code forEach}, so {@link AgentCollectionHooks}
+     * has it (#2239). For anything else this is one type check against a final class.
+     *
+     * @param iterable  what is walked
+     * @param operation the call made
+     */
+    static void loaderWalked(@Nullable Object iterable, String operation) {
+        if (iterable instanceof ServiceLoader<?> loader) {
+            recordLoader(loader, operation);
+        }
+    }
+
+    private static void recordLoader(ServiceLoader<?> receiver, String operation) {
+        SharedServiceLoaderDetector detector = AsyncTestContext.currentSharedServiceLoaderDetector();
+        if (detector != null) {
+            detector.recordAccess(receiver, null, operation);
+        }
     }
 
     private static void recordCursor(Object receiver, String operation) {
@@ -1385,7 +1467,13 @@ public final class AgentSharedInstanceHooks {
     public static Formatter format(Formatter receiver, String format, Object... args) {
         ControlledSchedule.point();
         recordFormatter(receiver);
-        return receiver.format(format, args);
+        // A format after another thread's close (#2206): this row takes the call, so it is bracketed here.
+        ConcurrentCloseRaceDetector closeRace = AgentCloseHooks.operationStarted(receiver, "format");
+        try {
+            return receiver.format(format, args);
+        } finally {
+            AgentCloseHooks.operationEnded(closeRace, receiver);
+        }
     }
 
     /**
@@ -1409,7 +1497,12 @@ public final class AgentSharedInstanceHooks {
                                    Object... args) {
         ControlledSchedule.point();
         recordFormatter(receiver);
-        return receiver.format(locale, format, args);
+        ConcurrentCloseRaceDetector closeRace = AgentCloseHooks.operationStarted(receiver, "format");
+        try {
+            return receiver.format(locale, format, args);
+        } finally {
+            AgentCloseHooks.operationEnded(closeRace, receiver);
+        }
     }
 
     /**
@@ -1546,6 +1639,8 @@ public final class AgentSharedInstanceHooks {
     }
 
     private static void recordByteBuffer(ByteBuffer receiver) {
+        AgentIoHooks.asyncBufferAccess(receiver);
+        AgentIoHooks.mappedAccess(receiver);
         SharedByteBufferDetector detector = AsyncTestContext.currentSharedByteBufferDetector();
         if (detector != null) {
             detector.recordAccess(receiver, receiver.getClass().getName(),
@@ -1670,120 +1765,342 @@ public final class AgentSharedInstanceHooks {
     }
 
     // ---- Deflater / Inflater hooks ----
+    // Each also brackets the call for CONCURRENT_CLOSE_RACE, and end() is its idempotent close (#2200).
 
     public static void setInput(Deflater receiver, byte[] input) {
         ControlledSchedule.point();
         recordDeflater(receiver);
-        receiver.setInput(input);
+        ConcurrentCloseRaceDetector closes = closeRaceOperation(receiver, "setInput");
+        try {
+            receiver.setInput(input);
+        } finally {
+            endCloseRaceOperation(closes, receiver);
+        }
     }
 
     public static void setInput(Deflater receiver, byte[] input, int off, int len) {
         ControlledSchedule.point();
         recordDeflater(receiver);
-        receiver.setInput(input, off, len);
+        ConcurrentCloseRaceDetector closes = closeRaceOperation(receiver, "setInput");
+        try {
+            receiver.setInput(input, off, len);
+        } finally {
+            endCloseRaceOperation(closes, receiver);
+        }
     }
 
     public static void setInput(Deflater receiver, ByteBuffer input) {
         ControlledSchedule.point();
         recordDeflater(receiver);
-        receiver.setInput(input);
+        ConcurrentCloseRaceDetector closes = closeRaceOperation(receiver, "setInput");
+        try {
+            receiver.setInput(input);
+        } finally {
+            endCloseRaceOperation(closes, receiver);
+        }
     }
 
     public static int deflate(Deflater receiver, byte[] output) {
         ControlledSchedule.point();
         recordDeflater(receiver);
-        return receiver.deflate(output);
+        ConcurrentCloseRaceDetector closes = closeRaceOperation(receiver, "deflate");
+        try {
+            return receiver.deflate(output);
+        } finally {
+            endCloseRaceOperation(closes, receiver);
+        }
     }
 
     public static int deflate(Deflater receiver, byte[] output, int off, int len) {
         ControlledSchedule.point();
         recordDeflater(receiver);
-        return receiver.deflate(output, off, len);
+        ConcurrentCloseRaceDetector closes = closeRaceOperation(receiver, "deflate");
+        try {
+            return receiver.deflate(output, off, len);
+        } finally {
+            endCloseRaceOperation(closes, receiver);
+        }
     }
 
     public static int deflate(Deflater receiver, byte[] output, int off, int len, int flush) {
         ControlledSchedule.point();
         recordDeflater(receiver);
-        return receiver.deflate(output, off, len, flush);
+        ConcurrentCloseRaceDetector closes = closeRaceOperation(receiver, "deflate");
+        try {
+            return receiver.deflate(output, off, len, flush);
+        } finally {
+            endCloseRaceOperation(closes, receiver);
+        }
     }
 
     public static int deflate(Deflater receiver, ByteBuffer output) {
         ControlledSchedule.point();
         recordDeflater(receiver);
-        return receiver.deflate(output);
+        ConcurrentCloseRaceDetector closes = closeRaceOperation(receiver, "deflate");
+        try {
+            return receiver.deflate(output);
+        } finally {
+            endCloseRaceOperation(closes, receiver);
+        }
     }
 
     public static int deflate(Deflater receiver, ByteBuffer output, int flush) {
         ControlledSchedule.point();
         recordDeflater(receiver);
-        return receiver.deflate(output, flush);
+        ConcurrentCloseRaceDetector closes = closeRaceOperation(receiver, "deflate");
+        try {
+            return receiver.deflate(output, flush);
+        } finally {
+            endCloseRaceOperation(closes, receiver);
+        }
     }
 
     public static void finish(Deflater receiver) {
         ControlledSchedule.point();
         recordDeflater(receiver);
-        receiver.finish();
+        ConcurrentCloseRaceDetector closes = closeRaceOperation(receiver, "finish");
+        try {
+            receiver.finish();
+        } finally {
+            endCloseRaceOperation(closes, receiver);
+        }
     }
 
     public static void reset(Deflater receiver) {
         ControlledSchedule.point();
         recordDeflater(receiver);
-        receiver.reset();
+        ConcurrentCloseRaceDetector closes = closeRaceOperation(receiver, "reset");
+        try {
+            receiver.reset();
+        } finally {
+            endCloseRaceOperation(closes, receiver);
+        }
     }
 
     public static void end(Deflater receiver) {
         ControlledSchedule.point();
         recordDeflater(receiver);
-        receiver.end();
+        // An end is idempotent, as the JDK 25 close() it backs says: closes pair with uses only (#2200).
+        ConcurrentCloseRaceDetector closes = closeRaceClose(receiver);
+        try {
+            receiver.end();
+        } finally {
+            endCloseRaceClose(closes, receiver);
+        }
+    }
+
+    /**
+     * Weaves {@code Deflater.close()}, which JDK 25 added with {@code AutoCloseable} and specifies as
+     * {@code end()} (#2200 review): the same idempotent close. On an older JDK no call site exists,
+     * so only a reflective caller reaches this, and it ends the stream as that close would.
+     *
+     * @param receiver the stream
+     */
+    public static void close(Deflater receiver) {
+        ControlledSchedule.point();
+        AgentLockHooks.userOwnerClosing(receiver); // the close weaver never sees this call (#2250)
+        recordDeflater(receiver);
+        ConcurrentCloseRaceDetector closes = closeRaceClose(receiver);
+        try {
+            if (ZLIB_CLOSE != null) {
+                callClose(ZLIB_CLOSE, receiver);
+            } else {
+                receiver.end();
+            }
+        } finally {
+            endCloseRaceClose(closes, receiver);
+        }
     }
 
     public static void setInput(Inflater receiver, byte[] input) {
         ControlledSchedule.point();
         recordDeflater(receiver);
-        receiver.setInput(input);
+        ConcurrentCloseRaceDetector closes = closeRaceOperation(receiver, "setInput");
+        try {
+            receiver.setInput(input);
+        } finally {
+            endCloseRaceOperation(closes, receiver);
+        }
     }
 
     public static void setInput(Inflater receiver, byte[] input, int off, int len) {
         ControlledSchedule.point();
         recordDeflater(receiver);
-        receiver.setInput(input, off, len);
+        ConcurrentCloseRaceDetector closes = closeRaceOperation(receiver, "setInput");
+        try {
+            receiver.setInput(input, off, len);
+        } finally {
+            endCloseRaceOperation(closes, receiver);
+        }
     }
 
     public static void setInput(Inflater receiver, ByteBuffer input) {
         ControlledSchedule.point();
         recordDeflater(receiver);
-        receiver.setInput(input);
+        ConcurrentCloseRaceDetector closes = closeRaceOperation(receiver, "setInput");
+        try {
+            receiver.setInput(input);
+        } finally {
+            endCloseRaceOperation(closes, receiver);
+        }
     }
 
     public static int inflate(Inflater receiver, byte[] output) throws DataFormatException {
         ControlledSchedule.point();
         recordDeflater(receiver);
-        return receiver.inflate(output);
+        ConcurrentCloseRaceDetector closes = closeRaceOperation(receiver, "inflate");
+        try {
+            return receiver.inflate(output);
+        } finally {
+            endCloseRaceOperation(closes, receiver);
+        }
     }
 
-    public static int inflate(Inflater receiver, byte[] output, int off, int len)
-            throws DataFormatException {
+    public static int inflate(Inflater receiver, byte[] output, int off, int len) throws DataFormatException {
         ControlledSchedule.point();
         recordDeflater(receiver);
-        return receiver.inflate(output, off, len);
+        ConcurrentCloseRaceDetector closes = closeRaceOperation(receiver, "inflate");
+        try {
+            return receiver.inflate(output, off, len);
+        } finally {
+            endCloseRaceOperation(closes, receiver);
+        }
     }
 
     public static int inflate(Inflater receiver, ByteBuffer output) throws DataFormatException {
         ControlledSchedule.point();
         recordDeflater(receiver);
-        return receiver.inflate(output);
+        ConcurrentCloseRaceDetector closes = closeRaceOperation(receiver, "inflate");
+        try {
+            return receiver.inflate(output);
+        } finally {
+            endCloseRaceOperation(closes, receiver);
+        }
     }
 
     public static void reset(Inflater receiver) {
         ControlledSchedule.point();
         recordDeflater(receiver);
-        receiver.reset();
+        ConcurrentCloseRaceDetector closes = closeRaceOperation(receiver, "reset");
+        try {
+            receiver.reset();
+        } finally {
+            endCloseRaceOperation(closes, receiver);
+        }
     }
 
     public static void end(Inflater receiver) {
         ControlledSchedule.point();
         recordDeflater(receiver);
-        receiver.end();
+        // An end is idempotent, as the JDK 25 close() it backs says: closes pair with uses only (#2200).
+        ConcurrentCloseRaceDetector closes = closeRaceClose(receiver);
+        try {
+            receiver.end();
+        } finally {
+            endCloseRaceClose(closes, receiver);
+        }
+    }
+
+    /**
+     * Weaves {@code Inflater.close()}, which JDK 25 added with {@code AutoCloseable} and specifies as
+     * {@code end()} (#2200 review): the same idempotent close. On an older JDK no call site exists,
+     * so only a reflective caller reaches this, and it ends the stream as that close would.
+     *
+     * @param receiver the stream
+     */
+    public static void close(Inflater receiver) {
+        ControlledSchedule.point();
+        AgentLockHooks.userOwnerClosing(receiver); // the close weaver never sees this call (#2250)
+        recordDeflater(receiver);
+        ConcurrentCloseRaceDetector closes = closeRaceClose(receiver);
+        try {
+            if (ZLIB_CLOSE != null) {
+                callClose(ZLIB_CLOSE, receiver);
+            } else {
+                receiver.end();
+            }
+        } finally {
+            endCloseRaceClose(closes, receiver);
+        }
+    }
+
+    /**
+     * Starts a {@code CONCURRENT_CLOSE_RACE} operation on a {@code Deflater} or {@code Inflater}
+     * (#2200), whose woven calls land here rather than in {@code AgentCloseHooks}: a call is
+     * substituted once. {@return the detector, to end the operation with, or {@code null} outside a
+     * run that has it}
+     */
+    private static @Nullable ConcurrentCloseRaceDetector closeRaceOperation(Object receiver, String operation) {
+        ConcurrentCloseRaceDetector closes = closeRaceDetectorFor(receiver);
+        if (closes != null) {
+            closes.recordOperationStart(receiver, operation);
+        }
+        return closes;
+    }
+
+    /** Starts the idempotent close an {@code end()} or {@code close()} is; {@link #closeRaceOperation} for a close. */
+    private static @Nullable ConcurrentCloseRaceDetector closeRaceClose(Object receiver) {
+        ConcurrentCloseRaceDetector closes = closeRaceDetectorFor(receiver);
+        if (closes != null) {
+            closes.recordIdempotentCloseStart(receiver);
+        }
+        return closes;
+    }
+
+    /**
+     * {@return the run's close-race detector for a {@code Deflater} or {@code Inflater} itself, or
+     * {@code null}} A subclass may override {@code end()} to do anything, return the object to a pool
+     * among them, so only the JDK's own classes are taken at their idempotent word (#2200 review).
+     */
+    @SuppressWarnings({"ReferenceEquality", "PMD.CompareObjectsWithEquals"}) // exact classes
+    private static @Nullable ConcurrentCloseRaceDetector closeRaceDetectorFor(Object receiver) {
+        Class<?> type = receiver.getClass();
+        return type == Deflater.class || type == Inflater.class
+                ? AsyncTestContext.currentConcurrentCloseRaceDetector() : null;
+    }
+
+    /**
+     * {@code AutoCloseable.close()} taking any receiver, where {@code Deflater} and {@code Inflater}
+     * implement it (JDK 25 and later); {@code null} before, when no call site of their
+     * {@code close()} can exist. Resolved once, so the library still compiles for JDK 21.
+     */
+    private static final @Nullable MethodHandle ZLIB_CLOSE = zlibClose();
+
+    private static @Nullable MethodHandle zlibClose() {
+        if (!AutoCloseable.class.isAssignableFrom(Deflater.class)
+                || !AutoCloseable.class.isAssignableFrom(Inflater.class)) {
+            return null;
+        }
+        try {
+            return MethodHandles.publicLookup()
+                    .findVirtual(AutoCloseable.class, "close", MethodType.methodType(void.class))
+                    .asType(MethodType.methodType(void.class, Object.class));
+        } catch (ReflectiveOperationException unreachable) { // NOPMD - a public interface method
+            return null;
+        }
+    }
+
+    /** Calls {@code close()} on {@code receiver} and hands on whatever it throws, unchanged. */
+    private static void callClose(MethodHandle close, Object receiver) {
+        try {
+            close.invokeExact(receiver);
+        } catch (Throwable thrown) { // NOPMD AvoidCatchingThrowable - rethrown unchanged
+            throw KotlinMutexes.rethrow(thrown);
+        }
+    }
+
+    /** Ends what {@link #closeRaceClose} started, whether the close returned or threw. */
+    private static void endCloseRaceClose(@Nullable ConcurrentCloseRaceDetector closes, Object receiver) {
+        if (closes != null) {
+            closes.recordCloseEnd(receiver);
+        }
+    }
+
+    /** Ends what {@link #closeRaceOperation} started, whether the call returned or threw. */
+    private static void endCloseRaceOperation(@Nullable ConcurrentCloseRaceDetector closes, Object receiver) {
+        if (closes != null) {
+            closes.recordOperationEnd(receiver);
+        }
     }
 
     private static void recordDeflater(Inflater receiver) {

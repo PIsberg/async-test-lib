@@ -6,7 +6,10 @@ import java.util.concurrent.locks.Condition;
 
 import org.jspecify.annotations.Nullable;
 
+import se.deversity.asynctest.diagnostics.AlienCallUnderLockDetector;
+import se.deversity.asynctest.diagnostics.BlockingCleanerActionDetector;
 import se.deversity.asynctest.diagnostics.ConditionVariableDetector;
+import se.deversity.asynctest.diagnostics.IntrinsicMonitorOnSynchronizerDetector;
 import se.deversity.asynctest.diagnostics.LockOrderValidator;
 import se.deversity.asynctest.diagnostics.MissedSignalDetector;
 import se.deversity.asynctest.diagnostics.SpuriousWakeupDetector;
@@ -41,7 +44,7 @@ import se.deversity.vibetags.annotations.AIContract;
  *
  * @since 1.12.2
  */
-@AIContract(reason = "Called from bytecode the agent rewrites: method names and erased signatures here are matched by CollectionAccessWeaver.MONITOR_ENTRIES, loopBackEdge by name with a ()V descriptor, and monitorFieldEntered by FieldAccessWeaver with an (Object, Object, String)V descriptor, so none can change independently of the weaver. monitorFieldEntered runs before a MONITORENTER and must not throw: a null monitor is left for the MONITORENTER to reject with its own NullPointerException. Every hook must perform the original call on the receiver and propagate what it throws unchanged: InterruptedException, and the IllegalMonitorStateException of a call made without the monitor, which is why nothing is recorded on a monitor unless Thread.holdsLock(receiver); a Condition cannot be asked about its lock, so its await is recorded before the call, and one made without the lock throws before it waits (#1255). Record the wait before wait() releases the monitor and the wakeup after it is reacquired, in a finally, so a notify is judged against the threads really waiting; record a notify before making it. The same goes for a controlled schedule's record of the hold: releasingForWait before wait(), reacquiredAfterWait in an outer finally, so a peer waiting to enter the monitor is not passed over while it is free (#1048). A wait or await that ends in InterruptedException is recorded as interrupted rather than as a wakeup, still from that finally, because it was cancelled and its loop is left without a back-edge (#1501). loopBackEdge takes nothing and returns nothing because the weaver inserts it in front of a jump whose operands are already on the stack, and loopWaitReturned, which records the same thing, takes nothing for the same reason after a call a marked loop encloses (#1555); conditionAwaitResultTested is not an operation either: the weaver emits it in front of the IFNE that tests a timed Condition await's result, and it returns the boolean it took.")
+@AIContract(reason = "Called from bytecode the agent rewrites: method names and erased signatures here are matched by CollectionAccessWeaver.MONITOR_ENTRIES and, for scheduledWait, WAIT_ENTRIES, loopBackEdge by name with a ()V descriptor, and monitorFieldEntered by FieldAccessWeaver with an (Object, Object, String)V descriptor, so none can change independently of the weaver. monitorFieldEntered runs before a MONITORENTER and must not throw: a null monitor is left for the MONITORENTER to reject with its own NullPointerException. Every hook must perform the original call on the receiver and propagate what it throws unchanged: InterruptedException, and the IllegalMonitorStateException of a call made without the monitor, which is why nothing is recorded on a monitor unless Thread.holdsLock(receiver); a Condition cannot be asked about its lock, so its await is recorded before the call, and one made without the lock throws before it waits (#1255). Record the wait before wait() releases the monitor and the wakeup after it is reacquired, in a finally, so a notify is judged against the threads really waiting; record a notify before making it. The same goes for a controlled schedule's record of the hold: releasingForWait before wait(), reacquiredAfterWait in an outer finally, so a peer waiting to enter the monitor is not passed over while it is free (#1048). A wait or await that ends in InterruptedException is recorded as interrupted rather than as a wakeup, still from that finally, because it was cancelled and its loop is left without a back-edge (#1501). loopBackEdge takes nothing and returns nothing because the weaver inserts it in front of a jump whose operands are already on the stack, and loopWaitReturned, which records the same thing, takes nothing for the same reason after a call a marked loop encloses (#1555); conditionAwaitResultTested is not an operation either: the weaver emits it in front of the IFNE that tests a timed Condition await's result, and it returns the boolean it took.")
 // Each hook stands in for one wait or await the user wrote; the loop around it is theirs.
 @SuppressWarnings("WaitNotInLoop")
 public final class AgentMonitorHooks {
@@ -56,6 +59,7 @@ public final class AgentMonitorHooks {
      * @throws InterruptedException if interrupted while waiting
      */
     public static void monitorWait(Object receiver) throws InterruptedException {
+        synchronizerMonitorCall(receiver, "wait");
         AgentConcurrencyUtilHooks.blocking("Object.wait", false);
         MissedSignalDetector detector = observing(receiver);
         int holds = ControlledSchedule.releasingForWait(receiver);
@@ -90,6 +94,7 @@ public final class AgentMonitorHooks {
      * @throws InterruptedException if interrupted while waiting
      */
     public static void monitorWait(Object receiver, long timeoutMillis) throws InterruptedException {
+        synchronizerMonitorCall(receiver, "wait");
         AgentConcurrencyUtilHooks.blocking("Object.wait", false);
         MissedSignalDetector detector = observing(receiver);
         int holds = ControlledSchedule.releasingForWait(receiver);
@@ -126,6 +131,7 @@ public final class AgentMonitorHooks {
      */
     public static void monitorWait(Object receiver, long timeoutMillis, int nanos)
             throws InterruptedException {
+        synchronizerMonitorCall(receiver, "wait");
         AgentConcurrencyUtilHooks.blocking("Object.wait", false);
         MissedSignalDetector detector = observing(receiver);
         int holds = ControlledSchedule.releasingForWait(receiver);
@@ -153,11 +159,66 @@ public final class AgentMonitorHooks {
     }
 
     /**
+     * Weaves {@code Object.wait()} when {@link #monitorWait} is not woven: with {@code fields=true} or
+     * {@code arrays=true} and without {@code collections=true}. Only a controlled schedule is told, which knows the monitor from the woven entry and would
+     * otherwise keep it from the thread that is to notify (#2218). No detector hears of the wait.
+     *
+     * @param receiver      the monitor
+     * @throws InterruptedException if interrupted while waiting
+     */
+    public static void scheduledWait(Object receiver) throws InterruptedException {
+        int holds = ControlledSchedule.releasingForWait(receiver);
+        try {
+            receiver.wait();
+        } finally {
+            ControlledSchedule.reacquiredAfterWait(receiver, holds);
+        }
+    }
+
+    /**
+     * Weaves {@code Object.wait(long)} when {@link #monitorWait} is not woven: with {@code fields=true} or
+     * {@code arrays=true} and without {@code collections=true}. Only a controlled schedule is told, which knows the monitor from the woven entry and would
+     * otherwise keep it from the thread that is to notify (#2218). No detector hears of the wait.
+     *
+     * @param receiver      the monitor
+     * @param timeoutMillis the maximum time to wait
+     * @throws InterruptedException if interrupted while waiting
+     */
+    public static void scheduledWait(Object receiver, long timeoutMillis) throws InterruptedException {
+        int holds = ControlledSchedule.releasingForWait(receiver);
+        try {
+            receiver.wait(timeoutMillis);
+        } finally {
+            ControlledSchedule.reacquiredAfterWait(receiver, holds);
+        }
+    }
+
+    /**
+     * Weaves {@code Object.wait(long, int)} when {@link #monitorWait} is not woven: with {@code fields=true} or
+     * {@code arrays=true} and without {@code collections=true}. Only a controlled schedule is told, which knows the monitor from the woven entry and would
+     * otherwise keep it from the thread that is to notify (#2218). No detector hears of the wait.
+     *
+     * @param receiver      the monitor
+     * @param timeoutMillis the maximum time to wait
+     * @param nanos         additional nanoseconds
+     * @throws InterruptedException if interrupted while waiting
+     */
+    public static void scheduledWait(Object receiver, long timeoutMillis, int nanos) throws InterruptedException {
+        int holds = ControlledSchedule.releasingForWait(receiver);
+        try {
+            receiver.wait(timeoutMillis, nanos);
+        } finally {
+            ControlledSchedule.reacquiredAfterWait(receiver, holds);
+        }
+    }
+
+    /**
      * Weaves {@code Object.notify()}.
      *
      * @param receiver the monitor
      */
     public static void monitorNotify(Object receiver) {
+        synchronizerMonitorCall(receiver, "notify");
         MissedSignalDetector detector = observing(receiver);
         if (detector != null) {
             detector.recordObservedNotify(receiver);
@@ -171,6 +232,7 @@ public final class AgentMonitorHooks {
      * @param receiver the monitor
      */
     public static void monitorNotifyAll(Object receiver) {
+        synchronizerMonitorCall(receiver, "notifyAll");
         MissedSignalDetector detector = observing(receiver);
         if (detector != null) {
             detector.recordObservedNotify(receiver);
@@ -194,6 +256,8 @@ public final class AgentMonitorHooks {
      * @throws InterruptedException if interrupted while waiting
      */
     public static void conditionAwait(Condition receiver) throws InterruptedException {
+        AlienCallUnderLockDetector.wovenBlocking("Condition.await");
+        BlockingCleanerActionDetector.wovenBlocking("Condition.await");
         ConditionVariableDetector conditions = observingAwait(receiver);
         Object owner = ControlledSchedule.lockOf(receiver);
         int holds = owner == null ? 0 : ControlledSchedule.releasingForWait(owner);
@@ -228,6 +292,8 @@ public final class AgentMonitorHooks {
      * @throws InterruptedException if interrupted while waiting
      */
     public static boolean conditionAwait(Condition receiver, long time, TimeUnit unit) throws InterruptedException {
+        AlienCallUnderLockDetector.wovenBlocking("Condition.await");
+        BlockingCleanerActionDetector.wovenBlocking("Condition.await");
         ConditionVariableDetector conditions = observingAwait(receiver);
         Object owner = ControlledSchedule.lockOf(receiver);
         int holds = owner == null ? 0 : ControlledSchedule.releasingForWait(owner);
@@ -263,6 +329,8 @@ public final class AgentMonitorHooks {
      * @throws InterruptedException if interrupted while waiting
      */
     public static long conditionAwaitNanos(Condition receiver, long nanosTimeout) throws InterruptedException {
+        AlienCallUnderLockDetector.wovenBlocking("Condition.await");
+        BlockingCleanerActionDetector.wovenBlocking("Condition.await");
         ConditionVariableDetector conditions = observingAwait(receiver);
         Object owner = ControlledSchedule.lockOf(receiver);
         int holds = owner == null ? 0 : ControlledSchedule.releasingForWait(owner);
@@ -293,6 +361,8 @@ public final class AgentMonitorHooks {
      * @param receiver the condition
      */
     public static void conditionAwaitUninterruptibly(Condition receiver) {
+        AlienCallUnderLockDetector.wovenBlocking("Condition.await");
+        BlockingCleanerActionDetector.wovenBlocking("Condition.await");
         ConditionVariableDetector conditions = observingAwait(receiver);
         Object owner = ControlledSchedule.lockOf(receiver);
         int holds = owner == null ? 0 : ControlledSchedule.releasingForWait(owner);
@@ -324,6 +394,8 @@ public final class AgentMonitorHooks {
      * @throws InterruptedException if interrupted while waiting
      */
     public static boolean conditionAwaitUntil(Condition receiver, Date deadline) throws InterruptedException {
+        AlienCallUnderLockDetector.wovenBlocking("Condition.await");
+        BlockingCleanerActionDetector.wovenBlocking("Condition.await");
         ConditionVariableDetector conditions = observingAwait(receiver);
         Object owner = ControlledSchedule.lockOf(receiver);
         int holds = owner == null ? 0 : ControlledSchedule.releasingForWait(owner);
@@ -356,6 +428,7 @@ public final class AgentMonitorHooks {
      * @param receiver the condition
      */
     public static void conditionSignal(Condition receiver) {
+        synchronizerApiUse(receiver);
         ConditionVariableDetector conditions = AsyncTestContext.currentConditionVariableDetector();
         if (conditions != null) {
             conditions.recordObservedSignal(receiver);
@@ -369,6 +442,7 @@ public final class AgentMonitorHooks {
      * @param receiver the condition
      */
     public static void conditionSignalAll(Condition receiver) {
+        synchronizerApiUse(receiver);
         ConditionVariableDetector conditions = AsyncTestContext.currentConditionVariableDetector();
         if (conditions != null) {
             conditions.recordObservedSignal(receiver);
@@ -483,6 +557,7 @@ public final class AgentMonitorHooks {
      * await made without it throws before it waits, and the body fails on that exception (#1255).
      */
     private static @Nullable ConditionVariableDetector observingAwait(Condition receiver) {
+        synchronizerApiUse(receiver);
         ConditionVariableDetector conditions = AsyncTestContext.currentConditionVariableDetector();
         return conditions != null && conditions.recordObservedAwait(receiver, AsyncTestContext.notAWorker())
                 ? conditions : null;
@@ -516,9 +591,46 @@ public final class AgentMonitorHooks {
         if (monitor == null) {
             return;
         }
+        synchronizerMonitorEntered(monitor);
         SynchronizedNonFinalDetector detector = AsyncTestContext.currentSynchronizedNonFinalDetector();
         if (detector != null) {
             detector.recordMonitorField(monitor, field, owner);
+        }
+    }
+
+    /**
+     * Tells {@link IntrinsicMonitorOnSynchronizerDetector} a {@code synchronized} block is about to
+     * be entered (#2231), from every {@code MONITORENTER} with {@code fields=true} and from one whose
+     * monitor is an instance field's without it. Both can report one entry; the detector keeps what
+     * was done, not how often.
+     *
+     * @param monitor the monitor about to be entered, {@code null} when the
+     *                {@code MONITORENTER} is about to throw
+     * @since 1.17.0
+     */
+    public static void synchronizerMonitorEntered(@Nullable Object monitor) {
+        IntrinsicMonitorOnSynchronizerDetector detector =
+                AsyncTestContext.currentIntrinsicMonitorOnSynchronizerDetector();
+        if (detector != null) {
+            detector.recordObservedMonitorEnter(monitor);
+        }
+    }
+
+    /** A wait or notify, before the call: one made without the monitor is about to throw (#2231). */
+    private static void synchronizerMonitorCall(Object receiver, String operation) {
+        IntrinsicMonitorOnSynchronizerDetector detector =
+                AsyncTestContext.currentIntrinsicMonitorOnSynchronizerDetector();
+        if (detector != null) {
+            detector.recordMonitorCall(receiver, null, operation);
+        }
+    }
+
+    /** A lock or condition used through its own API, the other half of a bypassed lock (#2231). */
+    static void synchronizerApiUse(Object synchronizer) {
+        IntrinsicMonitorOnSynchronizerDetector detector =
+                AsyncTestContext.currentIntrinsicMonitorOnSynchronizerDetector();
+        if (detector != null) {
+            detector.recordApiUse(synchronizer, null);
         }
     }
 
@@ -539,11 +651,13 @@ public final class AgentMonitorHooks {
             return;
         }
         LockOrderValidator order = AsyncTestContext.currentLockOrderValidator();
-        if (order != null) {
+        if (order != null && !AsyncTestContext.notAWorker()) {
             order.recordBlockingOn(monitor); // the run's reused key: nothing allocated (#812)
-            order.recordLockAcquisition(monitor);
         } else {
-            LockOrderValidator.blockingOn(monitor);
+            LockOrderValidator.blockingOn(monitor); // a pool thread would keep the reused key
+        }
+        if (order != null) {
+            order.recordLockAcquisition(monitor);
         }
     }
 

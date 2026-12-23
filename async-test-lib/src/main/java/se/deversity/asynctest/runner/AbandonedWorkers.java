@@ -68,7 +68,7 @@ final class AbandonedWorkers {
      */
     static Set<String> testsHoldingTheCarriers() throws InterruptedException {
         LEFT.removeIf(Left::ended);
-        return LEFT.isEmpty() || aVirtualThreadStarts() ? Set.of() : tests();
+        return LEFT.isEmpty() || aVirtualThreadStarts(PROBE_MS) ? Set.of() : tests();
     }
 
     /** {@return how many workers are kept right now} */
@@ -76,14 +76,24 @@ final class AbandonedWorkers {
         return LEFT.size();
     }
 
-    private static boolean aVirtualThreadStarts() throws InterruptedException {
+    /** {@return whether a new virtual thread starts within {@code withinMs}} */
+    static boolean aVirtualThreadStarts(long withinMs) throws InterruptedException {
         CountDownLatch probe = PROBE.get();
         if (probe == null || probe.getCount() == 0) {
             probe = new CountDownLatch(1);
             PROBE.set(probe);
             Thread.ofVirtual().start(probe::countDown);
         }
-        return probe.await(PROBE_MS, TimeUnit.MILLISECONDS);
+        return probe.await(withinMs, TimeUnit.MILLISECONDS);
+    }
+
+    private static boolean carriersHeldByOthers() {
+        try {
+            return !aVirtualThreadStarts(PROBE_MS);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            return false;
+        }
     }
 
     private static Set<String> tests() {
@@ -92,7 +102,12 @@ final class AbandonedWorkers {
         return names;
     }
 
-    /** {@return what a timed-out run on virtual threads says about earlier runs' workers, or ""} */
+    /**
+     * {@return what a timed-out run on virtual threads says about the carriers, or ""} Names earlier
+     * runs' workers that still run. Without any, it tries whether a virtual thread starts at all: the
+     * runner cannot see the ones a body started itself (#1790). Asked only after a timeout, so a run
+     * that passes pays nothing.
+     */
     static String timeoutNote() {
         Set<String> names = new TreeSet<>();
         int running = 0;
@@ -102,7 +117,12 @@ final class AbandonedWorkers {
                 names.add(left.test);
             }
         }
-        return running == 0 ? "" : " " + running + " virtual thread(s) left by an earlier test ("
+        if (running == 0) {
+            return carriersHeldByOthers() ? " No new virtual thread can start: running virtual threads hold"
+                    + " every carrier thread. Look for one that spins, here or in a test that ran before and"
+                    + " started it itself." : "";
+        }
+        return " " + running + " virtual thread(s) left by an earlier test ("
                 + String.join(", ", names) + ") are still running and may hold the carrier threads this run"
                 + " needed: look at that test first.";
     }

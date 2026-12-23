@@ -8,7 +8,7 @@ Shows the high-level system architecture and external dependencies.
 
 **Key Components:**
 - **JUnit 5 Platform**: Discovers and executes @AsyncTest methods
-- **Async Test Library**: Core testing framework with 149 detectors
+- **Async Test Library**: Core testing framework with 169 detectors
 - **User Test Code**: Tests annotated with @AsyncTest
 - **Benchmark Storage**: Persistent baseline data for performance comparison
 
@@ -29,7 +29,7 @@ Shows the main containers/components within the async-test library JAR.
 - **Configuration**: `AsyncTest` annotation, `AsyncTestConfig` (immutable), `Preset` enum
 - **Runner Core**: `ConcurrencyRunner`, `AsyncTestContext`, `VirtualThreadStressConfig`,
   `LicenseGuard` (extracted in 1.6.0 — see [License Guard](runtime-guarantees.md#license-guard-160))
-- **Detector Modules** (149 detectors; the phase-by-phase catalog is [DETECTOR_CATALOG.md](../DETECTOR_CATALOG.md)):
+- **Detector Modules** (169 detectors; the phase-by-phase catalog is [DETECTOR_CATALOG.md](../DETECTOR_CATALOG.md)):
   - Phase 1: Core (3 detectors) — grouped via `Phase1DetectorSet`
   - Phases 2–14: managed by `DetectorRegistry`
 - **Reporting** (NEW in 1.6.0 — `se.deversity.asynctest.report`):
@@ -247,7 +247,7 @@ Shows how the library is deployed and used.
 - **async-test-lib-&lt;version&gt;.jar**: Main library
   - Extension layer classes
   - Runner classes
-  - 149 detector classes
+  - 169 detector classes
   - 5 benchmark classes
   - META-INF/services (JUnit extension registration)
 - **async-test-lib-&lt;version&gt;-sources.jar**: Source code
@@ -313,7 +313,9 @@ The CLI is resolved from Maven Central, so the first run needs a network and lat
 not. Nothing is vendored into the repository. The module diagram is drawn from a temporary copy
 of the build files git tracks or would track, so an ignored tree such as `async-findings/src-cache/`,
 which holds other projects' `module-info.java` files, cannot turn it into a diagram of those
-projects' modules (#1627).
+projects' modules (#1627). A `module-info.java` counts only in one of the reactor's own modules, so the
+fixture that runs on the module path (`consumer-fixture-langs/kotlin-modulepath`, #1572) does not
+replace the reactor either.
 
 **They cannot go stale silently.** The `diagrams` job in `.github/workflows/guardrails.yml`
 regenerates them on every push and pull request and fails on structural drift, comparing
