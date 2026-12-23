@@ -124,6 +124,12 @@ class StartJoinFeedsLockOrderTest {
         assertSilent(StartJoinOrderBean::submitsAndGets);
     }
 
+    /** A pool that says it has terminated has ended every task (#2278). */
+    @Test
+    void aPoolPolledUntilItTerminatedKeepsThemApart() throws InterruptedException {
+        assertSilent(StartJoinOrderBean::pollsUntilThePoolTerminated);
+    }
+
     @Test
     void aLatchKeepsThemApart() throws InterruptedException {
         assertSilent(StartJoinOrderBean::aLatchBetween);

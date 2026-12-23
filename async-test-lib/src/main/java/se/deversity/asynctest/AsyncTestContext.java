@@ -553,6 +553,9 @@ public final class AsyncTestContext {
         wakeupDetector                    = registry.wakeupDetector;
         constructorSafetyValidator        = registry.constructorSafetyValidator;
         abaProblemDetector                = registry.abaProblemDetector;
+        if (abaProblemDetector != null) {
+            abaProblemDetector.tellWorkBy(AsyncTestContext::workAtHand);
+        }
         lockOrderValidator                = registry.lockOrderValidator;
         synchronizerMonitor               = registry.synchronizerMonitor;
         threadPoolMonitor                 = registry.threadPoolMonitor;
@@ -1241,9 +1244,6 @@ public final class AsyncTestContext {
         }
     }
 
-    /** The number of the calling thread's latest loan, counted down so that it is no task's id (#2277). */
-    private static final ThreadLocal<long[]> LOANS = ThreadLocal.withInitial(() -> new long[1]);
-
     /**
      * Lends {@code context} to the calling pool thread for one handed task, unless it is a worker
      * with a context of its own. Pair with {@link #restoreLent} in a {@code finally} (#834).
@@ -1253,9 +1253,10 @@ public final class AsyncTestContext {
      */
     static @Nullable AsyncTestContext lend(@Nullable AsyncTestContext context) {
         AsyncTestContext before = LENT.get();
-        if (context != null && !context.analysed && CURRENT.get() == null) {
+        boolean lent = context != null && !context.analysed && CURRENT.get() == null;
+        LoanNumbers.begin(lent);
+        if (context != null && lent) {
             LENT.set(context);
-            LOANS.get()[0]--;
             SelfGuard.Scope.lend(context.sharingScope);
         }
         return before;
@@ -1267,6 +1268,7 @@ public final class AsyncTestContext {
      * @param before the run the thread was lent before the task, {@code null} for none
      */
     static void restoreLent(@Nullable AsyncTestContext before) {
+        LoanNumbers.end();
         if (before == null) {
             LENT.remove();
             SelfGuard.Scope.lend(null);
@@ -3177,12 +3179,17 @@ public final class AsyncTestContext {
 
     /**
      * {@return what tells the work the calling thread does now from other work on it: the id of the handed
-     * task it runs, 0 on a started thread, and the number of the loan for a stage function, a timer task
-     * or a coroutine step, which have no id}
+     * task it runs, the number of the loan for a stage function, a timer task or a coroutine step, which have
+     * no id, and 0 for a started thread's own code} Always 0 on a worker: a task that runs there, handed
+     * back by a full pool for one, is part of the body that submitted it. On a started thread it is not,
+     * since such a thread may be a hand-written pool's.
      */
     private static long workAtHand() {
+        if (CURRENT.get() != null) {
+            return 0L;
+        }
         long task = AgentConcurrencyUtilHooks.runningTask();
-        return task == 0L && LENT.get() != null ? LOANS.get()[0] : task;
+        return task == 0L && LENT.get() != null ? LoanNumbers.current() : task;
     }
 
     /**

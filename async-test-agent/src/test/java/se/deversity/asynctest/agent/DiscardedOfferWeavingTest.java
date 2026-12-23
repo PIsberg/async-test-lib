@@ -797,6 +797,10 @@ class DiscardedOfferWeavingTest {
             return receiver.awaitTermination(timeout, unit);
         }
 
+        public static boolean isTerminated(java.util.concurrent.ExecutorService receiver) {
+            return receiver.isTerminated();
+        }
+
         public static void closeExecutor(java.util.concurrent.ExecutorService receiver) {
             receiver.close();
         }

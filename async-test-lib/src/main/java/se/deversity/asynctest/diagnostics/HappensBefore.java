@@ -76,8 +76,8 @@ import org.jspecify.annotations.Nullable;
  *       (#1246), the generation read under the barrier's own lock in the same hold the arrival
  *       takes, so a party arriving for the next generation never publishes into this one; the
  *       end of each task a woven {@code submit} or {@code execute} wrapped, which releases into
- *       its executor, and an {@code ExecutorService.awaitTermination} that returned {@code true}
- *       or a {@code close} that returned, each of which acquires it once the executor reports
+ *       its executor, and an {@code ExecutorService.awaitTermination} or {@code isTerminated}
+ *       that returned {@code true} or a {@code close} that returned, each of which acquires it once the executor reports
  *       itself terminated (#1266); and, with {@code fields=true}, a
  *       volatile write of a field of an object and a read of the same field of the same object
  *       that returned the value the write stored. The weaver reports the value on both sides, the

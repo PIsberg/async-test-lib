@@ -8,7 +8,6 @@ import org.apiguardian.api.API.Status;
 import org.jspecify.annotations.Nullable;
 
 import java.lang.reflect.Field;
-import java.lang.reflect.Modifier;
 
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -23,6 +22,7 @@ import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.concurrent.atomic.AtomicStampedReference;
+import java.util.function.LongSupplier;
 
 /**
  * Detects the ABA Problem in atomic operations.
@@ -110,7 +110,11 @@ import java.util.concurrent.atomic.AtomicStampedReference;
  * node took over. An array, a value whose fields cannot be opened (a JDK collection) and a value
  * whose fields are all final but reach mutable state cannot be compared, and are reported as
  * before. An {@code AtomicStampedReference} is not asked: a pair that came back reused a stamp,
- * which is the defect whatever the value holds. The agent's records keep no history, only each
+ * which is the defect whatever the value holds. A read counts for the piece of work that made it: on a
+ * pool thread a later task or stage function is not judged by what an earlier one read, since the
+ * value it expects was handed to it and may have been read later elsewhere (#2280). A value one stage,
+ * one run of a periodic task or one step of a coroutine reads and the next swaps is therefore not
+ * judged. The agent's records keep no history, only each
  * thread's last read, what the value held then, and whether the value left it and came back since,
  * so a hot atomic costs one entry per thread. They are reported under the atomic's class and
  * identity, apart from the named variables above.
@@ -225,6 +229,21 @@ public class ABAProblemDetector implements RoundScoped {
     private record SlotKey(IdentityKey holder, @Nullable IdentityKey selector, int index) { }
 
     private volatile boolean enabled = true;
+
+    /** Tells what the calling thread works on now, so that a read is not carried into other work (#2280). */
+    private volatile LongSupplier workAtHand = () -> 0L;
+
+    /**
+     * Sets how a thread's pieces of work are told apart: a pool thread runs one task after another, and
+     * what an earlier one read is not what a later one's compare-and-set expects (#2280).
+     *
+     * @param work answers, on the thread asking, with a number of the work it does now
+     * @since 1.17.0
+     */
+    @API(status = Status.INTERNAL)
+    public void tellWorkBy(LongSupplier work) {
+        workAtHand = work;
+    }
     
     /**
      * Record a value change in an atomic variable.
@@ -625,7 +644,7 @@ public class ABAProblemDetector implements RoundScoped {
         IdentityKey key = new IdentityKey(atomic);
         AgentSlot slot = agentSlots.get(key);
         return slot != null ? slot
-                : agentSlots.computeIfAbsent(key, k -> new AgentSlot(atomic.getClass().getSimpleName(), unnamedLabels));
+                : agentSlots.computeIfAbsent(key, k -> new AgentSlot(atomic.getClass().getSimpleName(), unnamedLabels, workAtHand));
     }
 
     /**
@@ -663,7 +682,7 @@ public class ABAProblemDetector implements RoundScoped {
     private AgentSlot slotFor(SlotKey key, Object holder) {
         AgentSlot slot = agentSlots.get(key);
         return slot != null ? slot
-                : agentSlots.computeIfAbsent(key, k -> new AgentSlot(holder.getClass().getSimpleName(), unnamedLabels));
+                : agentSlots.computeIfAbsent(key, k -> new AgentSlot(holder.getClass().getSimpleName(), unnamedLabels, workAtHand));
     }
 
     /**
@@ -711,8 +730,12 @@ public class ABAProblemDetector implements RoundScoped {
         /** Guarded by {@link #lock}: expected and new value of each A-B-A compare-and-set. */
         private final List<Object[]> findings = new ArrayList<>();
 
-        private AgentSlot(String kind, UnnamedLabels labels) {
+        /** Tells one piece of the calling thread's work from another (#2280). */
+        private final LongSupplier workAtHand;
+
+        private AgentSlot(String kind, UnnamedLabels labels, LongSupplier workAtHand) {
             this.label = labels.next(kind);
+            this.workAtHand = workAtHand;
         }
 
         /** Reads a reference slot: {@code holder} and {@code selector} or {@code index} name it. */
@@ -829,7 +852,7 @@ public class ABAProblemDetector implements RoundScoped {
                                      @Nullable Object expected, @Nullable Object update, SlotSwap swap) {
             // Outside the lock, as in compareAndSet(AtomicReference, ...): it may load classes.
             boolean stateful = canCarryState(expected);
-            boolean push = stateful && leadsTo(update, expected);
+            boolean push = stateful && SwappedValues.leadsTo(update, expected);
             synchronized (lock) {
                 boolean swapped = swap.swap(holder, selector, index, expected, update);
                 judgeCompareAndSet(expected, update, swapped, stateful, push);
@@ -971,6 +994,7 @@ public class ABAProblemDetector implements RoundScoped {
             if (mine != null && mine.live) {
                 if (swapped && mine.cameBack && mine.value == expected // NOPMD CompareObjectsWithEquals - identity, as the slot compares
                         && mine.stamp == expectedStamp
+                        && mine.work == workAtHand.getAsLong()
                         && stateful && (stamped || !mine.stillSupports(expected, update, push))
                         && findings.size() < MAX_FINDINGS) {
                     findings.add(stamped
@@ -990,6 +1014,8 @@ public class ABAProblemDetector implements RoundScoped {
             @Nullable Object value;
             /** The stamp read with {@link #value}; 0 for a slot without stamps. */
             int stamp;
+            /** The work that made the read; a compare-and-set in other work is not judged by it (#2280). */
+            long work;
             boolean live;
             boolean movedAway;
             boolean cameBack;
@@ -1028,7 +1054,7 @@ public class ABAProblemDetector implements RoundScoped {
                 if (read == null) {
                     return;
                 }
-                References own = MUTABLE_FIELDS.get(read.getClass());
+                SwappedValues.References own = SwappedValues.MUTABLE_FIELDS.get(read.getClass());
                 Field[] fields = own.fields();
                 if (!own.readable() || fields.length == 0) {
                     return;
@@ -1054,20 +1080,20 @@ public class ABAProblemDetector implements RoundScoped {
              */
             private void rememberFarOf(Object read) {
                 try {
-                    for (Field via : REFERENCE_FIELDS.get(read.getClass()).fields()) {
-                        Object near = linksKind(via, read) ? via.get(read) : null;
+                    for (Field via : SwappedValues.REFERENCE_FIELDS.get(read.getClass()).fields()) {
+                        Object near = SwappedValues.linksKind(via, read) ? via.get(read) : null;
                         if (near == null) {
                             continue;
                         }
-                        for (Field field : REFERENCE_FIELDS.get(near.getClass()).fields()) {
-                            Object found = linksKind(field, near) ? field.get(near) : null;
+                        for (Field field : SwappedValues.REFERENCE_FIELDS.get(near.getClass()).fields()) {
+                            Object found = SwappedValues.linksKind(field, near) ? field.get(near) : null;
                             if (found == null) {
                                 continue;
                             }
                             if (farCount == FAR) {
                                 return;
                             }
-                            rememberFar(via, field, found, leadsTo(found, read));
+                            rememberFar(via, field, found, SwappedValues.leadsTo(found, read));
                         }
                     }
                 } catch (IllegalAccessException | RuntimeException unreadable) {
@@ -1153,7 +1179,7 @@ public class ABAProblemDetector implements RoundScoped {
                 }
                 boolean moved = false;
                 try {
-                    if (holds(expected, update)) {
+                    if (SwappedValues.holds(expected, update)) {
                         return false;
                     }
                     for (int i = 0; i < farCount; i++) {
@@ -1191,7 +1217,7 @@ public class ABAProblemDetector implements RoundScoped {
                     for (int i = 0; i < fields.length; i++) {
                         Object now = fields[i].get(expected);
                         Object then = values[i];
-                        if (pushed != null && linksKind(fields[i], expected) && !holds(pushed, then)) {
+                        if (pushed != null && SwappedValues.linksKind(fields[i], expected) && !SwappedValues.holds(pushed, then)) {
                             continue;
                         }
                         boolean same = fields[i].getType().isPrimitive()
@@ -1316,7 +1342,7 @@ public class ABAProblemDetector implements RoundScoped {
             // Outside the lock: the first answer for a class reads its fields, which may load
             // classes, and nothing that can load a class runs under this lock.
             boolean stateful = canCarryState(expected);
-            boolean push = stateful && leadsTo(update, expected);
+            boolean push = stateful && SwappedValues.leadsTo(update, expected);
             synchronized (lock) {
                 boolean swapped = atomic.compareAndSet(expected, update);
                 judgeCompareAndSet(expected, update, swapped, stateful, push);
@@ -1346,6 +1372,7 @@ public class ABAProblemDetector implements RoundScoped {
             }
             mine.value = value;
             mine.stamp = stamp;
+            mine.work = workAtHand.getAsLong();
             mine.live = true;
             mine.movedAway = false;
             mine.cameBack = false;
@@ -1446,123 +1473,11 @@ public class ABAProblemDetector implements RoundScoped {
         }
     }
 
-    /** What a class's instances are, for {@link #canCarryState}. */
-    private enum Shape {
-        /** A JDK value or an enum constant: an A-B-A of it leaves nothing stale. */
-        VALUE,
-        /** It has a mutable field of its own, or is an array, or its fields cannot be read. */
-        MUTABLE,
-        /** Every instance field is final; whether it carries state is a question for its values. */
-        FINAL
-    }
-
-    /**
-     * Each class's {@link Shape} (#817). The JDK's value classes are listed rather than read: a
-     * {@code String} or a {@code BigInteger} caches a hash or a magnitude in a non-final field
-     * without being any less a value.
-     */
-    private static final ClassValue<Shape> SHAPE = new ClassValue<>() {
-        @Override
-        protected Shape computeValue(Class<?> type) {
-            if (type.isArray()) {
-                return Shape.MUTABLE;
-            }
-            // An enum constant with a body is an instance of an anonymous subclass, for which
-            // isEnum() is false (#1600); it is still one object for the life of its class.
-            if (Enum.class.isAssignableFrom(type) || type == String.class || type == Boolean.class || type == Character.class
-                    || (Number.class.isAssignableFrom(type) && type.getName().startsWith("java."))) {
-                return Shape.VALUE;
-            }
-            try {
-                for (Class<?> c = type; c != null && c != Object.class; c = c.getSuperclass()) {
-                    for (Field field : c.getDeclaredFields()) {
-                        int modifiers = field.getModifiers();
-                        if (!Modifier.isStatic(modifiers) && !Modifier.isFinal(modifiers)) {
-                            return Shape.MUTABLE;
-                        }
-                    }
-                }
-            } catch (LinkageError | SecurityException unreadable) {
-                return Shape.MUTABLE; // its fields cannot be read, so it may have such a field
-            }
-            return Shape.FINAL;
-        }
-    };
-
-    /** A class's reference fields opened for reading; {@code readable} is false when one could not be. */
-    // A cache value, never compared or hashed.
-    @SuppressWarnings("ArrayRecordComponent")
-    private record References(Field[] fields, boolean readable) {
-        static final References UNREADABLE = new References(new Field[0], false);
-    }
-
-    /**
-     * The reference fields of each class, final or not, opened for reading. A {@link Shape#FINAL}
-     * class with one that cannot be opened counts as carrying state.
-     */
-    private static final ClassValue<References> REFERENCE_FIELDS = new ClassValue<>() {
-        @Override
-        protected References computeValue(Class<?> type) {
-            List<Field> references = new ArrayList<>();
-            try {
-                for (Class<?> c = type; c != null && c != Object.class; c = c.getSuperclass()) {
-                    for (Field field : c.getDeclaredFields()) {
-                        if (Modifier.isStatic(field.getModifiers()) || field.getType().isPrimitive()) {
-                            continue;
-                        }
-                        if (!field.trySetAccessible()) {
-                            return References.UNREADABLE;
-                        }
-                        references.add(field);
-                    }
-                }
-            } catch (LinkageError | RuntimeException unreadable) {
-                return References.UNREADABLE;
-            }
-            return new References(references.toArray(new Field[0]), true);
-        }
-    };
-
-    /**
-     * The non-final instance fields of each class, opened for reading (#1325): the state of its
-     * own an instance can have changed while it was away. Unreadable for an array, whose elements
-     * are not fields, and for a class with a field that cannot be opened.
-     */
-    private static final ClassValue<References> MUTABLE_FIELDS = new ClassValue<>() {
-        @Override
-        protected References computeValue(Class<?> type) {
-            if (type.isArray()) {
-                return References.UNREADABLE;
-            }
-            List<Field> mutable = new ArrayList<>();
-            try {
-                for (Class<?> c = type; c != null && c != Object.class; c = c.getSuperclass()) {
-                    for (Field field : c.getDeclaredFields()) {
-                        int modifiers = field.getModifiers();
-                        if (Modifier.isStatic(modifiers) || Modifier.isFinal(modifiers)) {
-                            continue;
-                        }
-                        if (!field.trySetAccessible()) {
-                            return References.UNREADABLE;
-                        }
-                        mutable.add(field);
-                    }
-                }
-            } catch (LinkageError | RuntimeException unreadable) {
-                return References.UNREADABLE;
-            }
-            return new References(mutable.toArray(new Field[0]), true);
-        }
-    };
-
-    /** How many final fields deep {@link #canCarryState} follows a value; past it, a value is harmless. */
-    private static final int REACH = 3;
-
     /**
      * {@return whether an A-B-A of {@code value} can leave state behind it stale}
      *
      * <p>A value whose instance fields are all final carries state when one of them reaches an
-     * object that does, a record holding a {@code List} for one, followed {@value #REACH} fields
+     * object that does, a record holding a {@code List} for one, followed three fields
      * deep (#817). Reading those fields may load classes the first time a class is met, so this is
      * decided before a slot's lock is taken.
      *
@@ -1571,90 +1486,11 @@ public class ABAProblemDetector implements RoundScoped {
      */
     @API(status = Status.INTERNAL)
     public static boolean canCarryState(@Nullable Object value) {
-        return carriesState(value, 0);
+        return SwappedValues.canCarryState(value);
     }
 
     /** How many objects two references behind a read value {@link AgentSlot} remembers (#1326). */
     private static final int FAR = 12;
-
-    /** {@return whether {@code field} can link {@code node} to another of its kind, as {@code next} does} */
-    private static boolean linksKind(Field field, Object node) {
-        return field.getType() != Object.class && field.getType().isInstance(node);
-    }
-
-    /** How many nodes {@link #leadsTo} follows. */
-    private static final int BATCH = 8;
-
-    /**
-     * {@return whether following one linking field from {@code update} reaches {@code expected}
-     * within {@value #BATCH} nodes} The {@code next} of a pushed node holds the head it was pushed
-     * over, and the last of several nodes pushed at once does. Called before a slot's lock is
-     * taken, for the reason {@link #canCarryState} is.
-     */
-    @SuppressWarnings("ReferenceEquality") // a field that names another object names it by identity
-    private static boolean leadsTo(@Nullable Object update, @Nullable Object expected) {
-        if (update == null || expected == null || update == expected) { // NOPMD CompareObjectsWithEquals - identity
-            return false;
-        }
-        try {
-            for (Field field : REFERENCE_FIELDS.get(update.getClass()).fields()) {
-                if (!linksKind(field, expected)) {
-                    continue;
-                }
-                Object node = update;
-                for (int i = 0; i < BATCH && field.getDeclaringClass().isInstance(node); i++) {
-                    node = field.get(node);
-                    if (node == expected) { // NOPMD CompareObjectsWithEquals - identity
-                        return true;
-                    }
-                }
-            }
-        } catch (IllegalAccessException | RuntimeException unreadable) {
-            return false;
-        }
-        return false;
-    }
-
-    /** {@return whether a field of {@code node} holds {@code target}, which is not {@code null}} */
-    @SuppressWarnings("ReferenceEquality") // a field that names another object names it by identity
-    private static boolean holds(Object node, @Nullable Object target) throws IllegalAccessException {
-        if (target == null) {
-            return false;
-        }
-        for (Field field : REFERENCE_FIELDS.get(node.getClass()).fields()) {
-            if (field.get(node) == target) { // NOPMD CompareObjectsWithEquals - identity
-                return true;
-            }
-        }
-        return false;
-    }
-
-    private static boolean carriesState(@Nullable Object value, int depth) {
-        if (value == null) {
-            return false;
-        }
-        Shape shape = SHAPE.get(value.getClass());
-        if (shape != Shape.FINAL) {
-            return shape == Shape.MUTABLE;
-        }
-        if (depth >= REACH) {
-            return false;
-        }
-        References references = REFERENCE_FIELDS.get(value.getClass());
-        if (!references.readable()) {
-            return true; // a field that cannot be read may reach anything
-        }
-        for (Field field : references.fields()) {
-            try {
-                if (carriesState(field.get(value), depth + 1)) {
-                    return true;
-                }
-            } catch (IllegalAccessException | RuntimeException unreadable) {
-                return true;
-            }
-        }
-        return false;
-    }
 
     public static class ABAReport implements GradedFindings {
         /** How many A-B-A cycles were observed per variable. */

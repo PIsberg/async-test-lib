@@ -48,6 +48,11 @@ updates:
       # every Clojure fixture leg fails there (versions/pom.xml). Drop this with that pin.
       - dependency-name: "com.theoryinpractise:clojure-maven-plugin"
         versions: ["1.9.4"]
+      # corpus-eval's subject stays on 7.0.1, the newest release its Java 21 leg can load: 8.0.0 needs
+      # preview classes and 9.x is Java 25 bytecode (versions/pom.xml). #1750 proposed 9.1.0 and did
+      # not compile. Drop this when the corpus drops Java 21.
+      - dependency-name: "org.apache.datasketches:datasketches-java"
+        versions: [">=8.0.0"]
     groups:
       # pmd-core and pmd-java share pmd.version, so per-dependency opened two PRs with the same
       # one-line change (#1673 and #1674, 2026-12-01), and the second conflicts once the first is

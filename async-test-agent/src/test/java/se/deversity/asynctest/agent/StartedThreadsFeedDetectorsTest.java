@@ -132,6 +132,9 @@ class StartedThreadsFeedDetectorsTest {
     @Test
     void aCheckAndItsActPairWithinOneStageFunctionOnly() throws InterruptedException {
         assertTrue(answer(StartedThreadWorkBean::aStageActsOnAnOvertakenCheck, StartedThreadsFeedDetectorsTest::queues));
+        assertTrue(answer(StartedThreadWorkBean::aStageActsOnACheckMadeBeforeAnInlineStage,
+                        StartedThreadsFeedDetectorsTest::queues),
+                "a function that ran inline in between does not make it other work");
         assertFalse(answer(StartedThreadWorkBean::aStageActsAfterAnothersCheck, StartedThreadsFeedDetectorsTest::queues),
                 "the later function relied on no check");
     }
@@ -140,5 +143,26 @@ class StartedThreadsFeedDetectorsTest {
     void aValueAStartedThreadSwappedOutAndBackIsReported() throws InterruptedException {
         assertTrue(answer(StartedThreadWorkBean::aThreadSwapsOutAndBack, StartedThreadsFeedDetectorsTest::aba));
         assertFalse(answer(StartedThreadWorkBean::aThreadSwapsBeforeTheRead, StartedThreadsFeedDetectorsTest::aba));
+    }
+
+    @Test
+    void aTaskIsJudgedByItsOwnReadOnly() throws InterruptedException {
+        assertTrue(answer(StartedThreadWorkBean::aTaskSwapsWhatItRead, StartedThreadsFeedDetectorsTest::aba));
+        assertFalse(answer(StartedThreadWorkBean::aTaskSwapsWhatTheBodyRead, StartedThreadsFeedDetectorsTest::aba),
+                "the value it swapped was read after it came back, on another thread");
+    }
+
+    /** A stage function has no task id, so its loan tells it from the next one (#2280). */
+    @Test
+    void aStageIsJudgedByItsOwnReadOnly() throws InterruptedException {
+        assertTrue(answer(StartedThreadWorkBean::aStageSwapsWhatItRead, StartedThreadsFeedDetectorsTest::aba),
+                "a function that ran inline in between does not make it other work");
+        assertFalse(answer(StartedThreadWorkBean::aStageSwapsWhatTheBodyRead, StartedThreadsFeedDetectorsTest::aba),
+                "the value it swapped was read after it came back, on another thread");
+    }
+
+    @Test
+    void aTaskRunOnTheWorkerItselfIsPartOfTheBody() throws InterruptedException {
+        assertTrue(answer(StartedThreadWorkBean::aCallerRunTaskSwapsWhatTheBodyRead, StartedThreadsFeedDetectorsTest::aba));
     }
 }

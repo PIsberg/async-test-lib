@@ -56,6 +56,26 @@ public class TerminationBean {
         return updateAll();
     }
 
+    /** Submits, shuts down and polls {@code isTerminated} until it says so, then updates (#2278). */
+    public int submitThenPollIsTerminated(ExecutorService pool) throws InterruptedException {
+        for (Box box : boxes) {
+            pool.submit(() -> box.value = 7);
+        }
+        pool.shutdown();
+        while (!pool.isTerminated()) {
+            Thread.sleep(1);
+        }
+        return updateAll();
+    }
+
+    /** Polls a pool that has already terminated. */
+    public int submitNothingAndPoll(ExecutorService pool) throws InterruptedException {
+        while (!pool.isTerminated()) {
+            Thread.sleep(1);
+        }
+        return updateAll();
+    }
+
     /** Submits to a virtual-thread executor in a try-with-resources block, then updates. */
     public int submitInsideTryWithResources() {
         try (ExecutorService pool = Executors.newVirtualThreadPerTaskExecutor()) {
@@ -102,6 +122,19 @@ public class TerminationBean {
         firstEnded.run();
         pool.shutdown();
         if (pool.awaitTermination(50, TimeUnit.MILLISECONDS)) {
+            return -1;
+        }
+        return ++first.value;
+    }
+
+    /** As {@link #updateAfterAwaitTerminationTimedOut}, asking {@code isTerminated} once instead of waiting. */
+    public int updateAfterIsTerminatedSaidNo(ExecutorService pool, Runnable firstEnded, Runnable holdOpen) {
+        Box first = boxes[0];
+        pool.submit(() -> first.value = 7);
+        pool.submit(holdOpen);
+        firstEnded.run();
+        pool.shutdown();
+        if (pool.isTerminated()) {
             return -1;
         }
         return ++first.value;

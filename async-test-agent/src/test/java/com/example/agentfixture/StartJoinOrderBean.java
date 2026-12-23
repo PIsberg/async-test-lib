@@ -93,6 +93,17 @@ public class StartJoinOrderBean {
         }
     }
 
+    /** The pool had terminated, which only happens once its tasks have ended. */
+    public void pollsUntilThePoolTerminated() throws InterruptedException {
+        ExecutorService pool = Executors.newFixedThreadPool(2);
+        pool.execute(this::reverse);
+        pool.shutdown();
+        while (!pool.isTerminated()) {
+            Thread.sleep(1);
+        }
+        forward();
+    }
+
     /** The child waits for a latch the parent opens after its nesting. */
     public void aLatchBetween() throws InterruptedException {
         CountDownLatch nested = new CountDownLatch(1);
