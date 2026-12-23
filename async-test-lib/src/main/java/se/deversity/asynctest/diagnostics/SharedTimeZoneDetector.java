@@ -96,7 +96,7 @@ public class SharedTimeZoneDetector extends AbstractInstanceDetector<SharedTimeZ
     /** Report produced by {@link #analyze()}. */
     public static class SharedTimeZoneReport {
         final List<String> violations = new ArrayList<>();
-        /** The findings as Violations, at the severity the text resolved to (#801). */
+        /** The findings as Violations, at the severity this detector states. */
         public final List<Violation> structuredViolations = new ArrayList<>();
 
         /**

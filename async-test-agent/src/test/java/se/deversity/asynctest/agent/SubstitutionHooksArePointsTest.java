@@ -50,8 +50,7 @@ class SubstitutionHooksArePointsTest {
      */
     private static final Set<String> INSERTED_OBSERVATIONS = Set.of(
             // The take of an ownership hand-off, called after the getAndSet it observes (#555, #664).
-            "ownershipTaken", "ownershipOffered", "ownershipRefused", "ownershipDrained",
-            // StampedLock optimistic reads, called around the read they bracket.
+            "ownershipTaken", "ownershipOffered", "ownershipRefused", "ownershipDrained",            // StampedLock optimistic reads, called around the read they bracket.
             "optimisticReadStarted", "optimisticReadValidated", "optimisticReadIgnored");
 
     /** Hook-class methods that are not substitutions. */
@@ -65,11 +64,21 @@ class SubstitutionHooksArePointsTest {
             "atomicIncremented", // (#1249)
             "atomicPublished", "atomicObserved", "atomicReplaced", // (#1961)
             "counterAdded", // (#1950)
+            "counterSwapped", "fieldCounterAdded", "fieldCounterSwapped", // (#2105)
+            "longCounterAdded", "longCounterSwapped", "longFieldCounterAdded", "longFieldCounterSwapped", // (#2105)
             "updaterRead", "updaterStored", "updaterSwapped", "updaterIncremented", // (#1275)
+            // Called by TelemetryRegistry's volatile store and load hooks, which replace nothing (#2046).
+            "flagStored", "flagLoaded",
             // Inserted at the entry of a pool's beforeExecute or afterExecute, or a handler's
             // rejectedExecution, which the pool calls, not the code under test (#1173); and the
             // agent's report, made while it weaves.
-            "poolTask", "poolTaskOverrideWoven",
+            "poolTask", "poolTaskOverrideWoven", "rejectionHandlerMade",
+            // The super call inside a pool's own execute, remove or shutdownNow: the call that led to
+            // the override was the point (#1238). And the agent's report of such a pool.
+            "superExecute", "superRemove", "superShutdownNow", "poolSuperCallsWoven",
+            // The super call inside a pool's queue, reached from that same override or from the pool
+            // itself, and the call before a cast that gives the queue a point already read (#2229).
+            "superQueueOffer", "superQueuePut", "queueBehindView",
             // Inserted at the entry and before each return of a TimerTask's run(), which the timer
             // thread calls, not the code under test (#1351).
             "timerTaskStarting", "timerTaskEnded");

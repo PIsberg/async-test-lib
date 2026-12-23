@@ -273,6 +273,145 @@ public class InterruptHandlingShapes {
     private final Thread peer = new Thread(() -> { });
 
     /**
+     * Restores the flag through a stored reference to this thread and goes round the loop again
+     * (#2118): the same retry as {@link #restoreAndRetryInALoop}.
+     *
+     * @return how many of the 3 permits it took and gave back
+     */
+    public int restoreThroughAStoredSelfAndRetry() {
+        Thread self = Thread.currentThread();
+        int got = 0;
+        for (int i = 0; i < 3; i++) {
+            try {
+                permits.acquire();
+                permits.release();
+                got++;
+            } catch (InterruptedException e) {
+                self.interrupt();
+            }
+        }
+        return got;
+    }
+
+    /**
+     * Handled, and no retry: interrupts a peer held in a local, as {@link #interruptAPeerAndRetry}
+     * does through the field (#2118).
+     *
+     * @return how many of the 3 permits it took and gave back
+     */
+    public int interruptALocalPeerAndRetry() {
+        Thread other = peer;
+        int got = 0;
+        for (int i = 0; i < 3; i++) {
+            try {
+                permits.acquire();
+                permits.release();
+                got++;
+            } catch (InterruptedException e) {
+                other.interrupt();
+            }
+        }
+        return got;
+    }
+
+    /**
+     * Handled, and not known to retry: the local holds this thread or, on one branch, the peer
+     * (#2118).
+     *
+     * @param toPeer whether the local is moved to the peer
+     * @return how many of the 3 permits it took and gave back
+     */
+    public int interruptALocalSometimesAPeerAndRetry(boolean toPeer) {
+        Thread target = Thread.currentThread();
+        if (toPeer) {
+            target = peer;
+        }
+        int got = 0;
+        for (int i = 0; i < 3; i++) {
+            try {
+                permits.acquire();
+                permits.release();
+                got++;
+            } catch (InterruptedException e) {
+                target.interrupt();
+            }
+        }
+        return got;
+    }
+
+    /**
+     * Handled, and not known to retry: the local is this thread or the peer, chosen by a ternary,
+     * so its one store is reached from two places (#2118 review).
+     *
+     * @param toPeer whether the local holds the peer
+     * @return how many of the 3 permits it took and gave back
+     */
+    public int interruptATernaryLocalAndRetry(boolean toPeer) {
+        Thread target = toPeer ? peer : Thread.currentThread();
+        int got = 0;
+        for (int i = 0; i < 3; i++) {
+            try {
+                permits.acquire();
+                permits.release();
+                got++;
+            } catch (InterruptedException e) {
+                target.interrupt();
+            }
+        }
+        return got;
+    }
+
+    /**
+     * Handled, and not known to retry: the thread interrupted is a parameter, replaced by this
+     * thread only when null (#2118 review). Static, after a wide parameter, to pin the slot count.
+     *
+     * @param pad     a long, which takes two slots
+     * @param t       the thread to interrupt, this one when null
+     * @param permits the permits to take
+     * @return how many of the 3 permits it took and gave back
+     */
+    public static int interruptAParameterAndRetry(long pad, Thread t, java.util.concurrent.Semaphore permits) {
+        if (t == null) {
+            t = Thread.currentThread();
+        }
+        int got = 0;
+        for (int i = 0; i < 3; i++) {
+            try {
+                permits.acquire();
+                permits.release();
+                got++;
+            } catch (InterruptedException e) {
+                t.interrupt();
+            }
+        }
+        return got + (int) (pad - pad);
+    }
+
+    /**
+     * {@link #interruptAParameterAndRetry} as an instance method, so {@code this} takes slot 0.
+     *
+     * @param pad a long, which takes two slots
+     * @param t   the thread to interrupt, this one when null
+     * @return how many of the 3 permits it took and gave back
+     */
+    public int interruptAParameterOfAnInstanceAndRetry(long pad, Thread t) {
+        if (t == null) {
+            t = Thread.currentThread();
+        }
+        int got = 0;
+        for (int i = 0; i < 3; i++) {
+            try {
+                permits.acquire();
+                permits.release();
+                got++;
+            } catch (InterruptedException e) {
+                t.interrupt();
+            }
+        }
+        return got + (int) (pad - pad);
+    }
+
+    /**
      * Not a restore: interrupts another thread, not this one, then the loop goes round (#2009
      * review).
      *
@@ -817,9 +956,250 @@ public class InterruptHandlingShapes {
         }
     }
 
+    /** Sets this thread's flag through a reference stored earlier, not through currentThread() (#2098). */
+    public void interruptThroughAStoredReference() {
+        Thread self = Thread.currentThread();
+        Runnable task = () -> { };
+        task.run();
+        self.interrupt();
+    }
+
+    /** Sets this thread's flag through a method reference bound to it, {@code self::interrupt} (#2118). */
+    public void interruptThroughABoundReference() {
+        Thread self = Thread.currentThread();
+        Runnable restore = self::interrupt;
+        restore.run();
+    }
+
+    /**
+     * Interrupts a subclass-typed thread through {@code w::interrupt}: the reference's captured type
+     * is the subclass, and the woven link must still bind (#2118 review).
+     */
+    public void interruptThroughASubclassTypedReference() {
+        Waker waker = new Waker();
+        Runnable wake = waker::interrupt;
+        wake.run(); // not started: sets nothing that outlives it
+    }
+
+    /** A thread subclass that interrupts itself through {@code this::interrupt} (#2118 review). */
+    public static final class Waker extends Thread {
+        @Override
+        public void run() {
+            Runnable stop = this::interrupt;
+            stop.run();
+        }
+    }
+
+    /**
+     * A thread that sets its own flag through {@code super::interrupt}, which javac compiles to a
+     * synthetic method's {@code invokespecial} (#2146).
+     */
+    public static final class SuperInterruptingThread extends Thread {
+        @Override
+        public void run() {
+            Runnable stop = super::interrupt;
+            stop.run();
+        }
+    }
+
+    /** Sets this thread's flag through an unbound {@code Thread::interrupt}, which captures nothing (#2118, #2146). */
+    public void interruptThroughAnUnboundReference() {
+        java.util.function.Consumer<Thread> restore = Thread::interrupt;
+        restore.accept(Thread.currentThread());
+    }
+
+    /**
+     * A thread whose {@code interrupt()} override ends in {@code super.interrupt()} (#2146 review):
+     * mode 0 calls {@code interrupt()} on itself, mode 1 applies an unbound
+     * {@code OverridingThread::interrupt} to itself, whose owner javac names as this class.
+     */
+    public static final class OverridingThread extends Thread {
+        private final int mode;
+
+        /** @param mode how {@link #run} interrupts this thread */
+        public OverridingThread(int mode) {
+            this.mode = mode;
+        }
+
+        @Override
+        public void interrupt() {
+            super.interrupt();
+        }
+
+        @Override
+        public void run() {
+            if (mode == 0) {
+                interrupt();
+            } else {
+                java.util.function.Consumer<OverridingThread> stop = OverridingThread::interrupt;
+                stop.accept(this);
+            }
+        }
+    }
+
+    /** Applies an unbound reference to an {@code interrupt()} override to a thread that is not this one (#2146 review). */
+    public void interruptAnOverridingThreadThroughAnUnboundReference() {
+        java.util.function.Consumer<OverridingThread> stop = OverridingThread::interrupt;
+        stop.accept(new OverridingThread(0)); // not started: sets nothing that outlives it
+    }
+
+    /** Applies an unbound {@code Thread::interrupt}, typed for a subclass, to a thread that is not this one (#2146 review). */
+    public void interruptAnotherThroughAnUnboundReference() {
+        java.util.function.Consumer<Waker> stop = Thread::interrupt;
+        stop.accept(new Waker()); // not started: sets nothing that outlives it
+    }
+
+    /** Interrupts a thread that is not this one (#2098). */
+    public void interruptAnotherThread() {
+        Thread other = new Thread(() -> { });
+        other.interrupt(); // not started: sets nothing that outlives it
+    }
+
+    /**
+     * Interrupts {@code other} or this thread, chosen at a join: with {@code another} the receiver
+     * comes from the branch that does not call {@code currentThread()} (#2098 review).
+     *
+     * @param another whether to interrupt a thread that is not this one
+     */
+    public void interruptEitherThread(boolean another) {
+        Thread other = new Thread(() -> { });
+        (another ? other : Thread.currentThread()).interrupt();
+    }
+
     /** Sets this thread's interrupt flag, as a task that restores one would. */
     private static void interruptThisThread() {
         Thread.currentThread().interrupt();
+    }
+
+    /**
+     * A dispatcher that extends {@code Thread} and sets its own flag the way such a class writes it,
+     * {@code interrupt()} with no receiver, which javac compiles with this class as the owner (#2118).
+     */
+    public static class SelfInterruptingThread extends Thread {
+
+        /** Sets its own flag, then clears it the same way, {@code interrupted()} with no class named. */
+        @Override
+        public void run() {
+            interrupt();
+            interrupted();
+        }
+
+        /**
+         * Interrupts {@code other}, a thread that is not the caller, through this class (#2118).
+         *
+         * @param other the thread to interrupt
+         */
+        public static void interruptAnother(SelfInterruptingThread other) {
+            other.interrupt();
+        }
+
+        /**
+         * Drains {@code work}, calling its own {@code interrupt()} inside the range a loop-leaving
+         * catch protects (#2118 review): the call is the flag's set, not a call to probe.
+         *
+         * @param work the queue to drain
+         */
+        public void interruptInsideALoop(BlockingQueue<String> work) {
+            while (!work.isEmpty()) {
+                try {
+                    interrupt();
+                    work.take();
+                } catch (InterruptedException e) {
+                    return;
+                }
+            }
+        }
+
+        /** Sets the calling thread's flag through {@code currentThread()} named on this class (#2118 review). */
+        @SuppressWarnings("static-access")
+        public static void interruptThroughTheSubclassesCurrentThread() {
+            SelfInterruptingThread.currentThread().interrupt();
+        }
+    }
+
+    /** A thread whose statics hide {@code Thread}'s: neither touches the calling thread (#2118 review). */
+    public static class HidingThread extends Thread {
+
+        private static final Thread ELSEWHERE = new Thread(() -> { });
+
+        /** @return {@code false}, without touching any flag */
+        public static boolean interrupted() {
+            return false;
+        }
+
+        /** @return a thread that is not the caller */
+        public static Thread currentThread() {
+            return ELSEWHERE;
+        }
+
+        /** Calls the hiding statics as a subclass would, by their bare names. */
+        public static void callTheHidingStatics() {
+            interrupted();
+            currentThread().interrupt(); // ELSEWHERE is never started, so this sets nothing that lasts
+        }
+    }
+
+    /** No thread, but with methods named like {@code Thread}'s (#2118 review). */
+    public static class NotAThread {
+
+        private boolean stopped;
+
+        /** Marks this object stopped. */
+        public void interrupt() {
+            stopped = true;
+        }
+
+        /** @return {@code false} */
+        public static boolean interrupted() {
+            return false;
+        }
+
+        /** @return whether its own interrupt() ran, after calling both by their bare names */
+        public boolean stopThroughItsOwnMethods() {
+            interrupt();
+            interrupted();
+            return stopped;
+        }
+    }
+
+    /**
+     * Takes under a lock released in a finally, inside a loop that stops on an interrupt
+     * (#2117 review): the interrupt the take throws passes through the finally first.
+     */
+    public void takeUnderALockUntilInterrupted() {
+        java.util.concurrent.locks.ReentrantLock lock = new java.util.concurrent.locks.ReentrantLock();
+        BlockingQueue<String> work = new LinkedBlockingQueue<>();
+        while (true) {
+            try {
+                lock.lock();
+                try {
+                    work.take();
+                } finally {
+                    lock.unlock();
+                }
+            } catch (InterruptedException e) {
+                return;
+            }
+        }
+    }
+
+    /**
+     * Drains a queue, building a holder from a call and interrupting another thread inside the
+     * range a loop-leaving catch protects (#2117 review): only the call and the take are probed.
+     */
+    public void constructAndInterruptInsideALoop() {
+        BlockingQueue<String> work = new LinkedBlockingQueue<>(java.util.List.of("one"));
+        Thread other = new Thread(() -> { });
+        while (!work.isEmpty()) {
+            try {
+                StringBuilder holder = new StringBuilder(String.valueOf(calls));
+                other.interrupt();
+                work.take();
+                holder.setLength(0);
+            } catch (InterruptedException e) {
+                return;
+            }
+        }
     }
 
     /** A thread's own loop: exiting {@code run()} on an interrupt is its interruption policy. */

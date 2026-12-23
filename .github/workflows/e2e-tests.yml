@@ -73,7 +73,7 @@ jobs:
 
     steps:
       - name: Harden the runner (Block unexpected outbound calls)
-        uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
+        uses: step-security/harden-runner@2729a7c62761011636927c1fdd6ae297c79cf96c # v2.24.1
         with:
           egress-policy: block
           # Only the JDKs the runner image already caches are free. 26 and 27 are not cached, so
@@ -116,12 +116,13 @@ jobs:
           java-version: ${{ matrix.java-version }}
           distribution: 'temurin'
 
-      # setup-java's cache: maven is one entry shared by every job, keyed on the pom hashes and
+      # The shared entry (setup-java's cache: maven then, maven-<os>-shared- since #2128) is one per OS, keyed on the pom hashes and
       # never saved again after a hit, so the four language fixtures' compilers came from Central on
-      # every run (#890). The library itself is never cached: each run installs it from source, and
+      # every run (#890). Every locally built version of the library is deleted right after the restore (#2151): each run installs it from source, and
       # a cached build of the same version must not stand in for it.
       - name: Cache this job's Maven dependencies
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        id: maven-cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
             ~/.m2/repository
@@ -129,6 +130,9 @@ jobs:
           key: maven-${{ runner.os }}-consumer-fixture-${{ hashFiles('**/pom.xml') }}
           restore-keys: |
             maven-${{ runner.os }}-consumer-fixture-
+      - name: "Drop locally built versions of this library from the restored cache (#890, #2151)"
+        shell: bash
+        run: bash .github/scripts/drop-restored-library.sh
 
       - name: Install library to local Maven repository
         run: mvn -DskipTests clean install
@@ -165,6 +169,16 @@ jobs:
             consumer-fixture/target/surefire-reports/
             consumer-fixture-langs/*/target/surefire-reports/
           retention-days: 7
+      # Saved from main alone, where every branch can restore it; see onlyMainSavesACache in
+      # WorkflowMavenCacheTest for why a pull request does not save.
+      - name: Save this job's Maven dependencies (main only)
+        if: github.ref == 'refs/heads/main' && steps.maven-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.m2/repository
+            !~/.m2/repository/se/deversity
+          key: ${{ steps.maven-cache.outputs.cache-primary-key }}
 
   junit-compatibility:
     name: JUnit ${{ matrix.junit-version }} (Java 21)
@@ -188,7 +202,7 @@ jobs:
 
     steps:
       - name: Harden the runner (Block unexpected outbound calls)
-        uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
+        uses: step-security/harden-runner@2729a7c62761011636927c1fdd6ae297c79cf96c # v2.24.1
         with:
           egress-policy: block
           allowed-endpoints: >
@@ -214,9 +228,10 @@ jobs:
       # fetched its build plugins from Central on every run, and two runs in a row failed on
       # "429 Too Many Requests" for maven-source-plugin (#1405). One key for all seven cells, since
       # the plugins they need are the same; each cell's Jupiter jars are small, and seven entries
-      # would crowd the repository's cache quota. The library itself is never cached.
+      # would crowd the repository's cache quota. The library itself is deleted from the restored cache right after the restore wherever a build installed it (#2151).
       - name: Cache this job's Maven dependencies
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        id: maven-cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
             ~/.m2/repository
@@ -224,6 +239,9 @@ jobs:
           key: maven-${{ runner.os }}-junit-compat-${{ hashFiles('**/pom.xml') }}
           restore-keys: |
             maven-${{ runner.os }}-junit-compat-
+      - name: "Drop locally built versions of this library from the restored cache (#890, #2151)"
+        shell: bash
+        run: bash .github/scripts/drop-restored-library.sh
 
       - name: Install library to local Maven repository
         run: mvn -DskipTests clean install
@@ -271,6 +289,16 @@ jobs:
           name: e2e-junit-compat-${{ matrix.junit-version }}
           path: consumer-fixture/target/surefire-reports/
           retention-days: 7
+      # Saved from main alone, where every branch can restore it; see onlyMainSavesACache in
+      # WorkflowMavenCacheTest for why a pull request does not save.
+      - name: Save this job's Maven dependencies (main only)
+        if: github.ref == 'refs/heads/main' && steps.maven-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.m2/repository
+            !~/.m2/repository/se/deversity
+          key: ${{ steps.maven-cache.outputs.cache-primary-key }}
 
   examples-detect:
     name: Detect changed examples (PR)
@@ -280,7 +308,7 @@ jobs:
       modules: ${{ steps.compute.outputs.modules }}
     steps:
       - name: Harden the runner (Block unexpected outbound calls)
-        uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
+        uses: step-security/harden-runner@2729a7c62761011636927c1fdd6ae297c79cf96c # v2.24.1
         with:
           egress-policy: block
           allowed-endpoints: >
@@ -342,7 +370,7 @@ jobs:
 
           # 2. A library change edits no examples/** path, but every example consumes the built
           #    artifact, so one can break all of them while this filter sees nothing. Run a
-          #    deterministic every-4th sample, 38 of the 151 examples: enough to catch a
+          #    deterministic every-4th sample, 43 of the 171 examples: enough to catch a
           #    systemic break at PR time, cheap enough to afford on every library PR. The full
           #    reactor still runs on push and nightly, so this moves discovery earlier rather
           #    than adding coverage.
@@ -378,7 +406,7 @@ jobs:
 
     steps:
       - name: Harden the runner (Block unexpected outbound calls)
-        uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
+        uses: step-security/harden-runner@2729a7c62761011636927c1fdd6ae297c79cf96c # v2.24.1
         with:
           egress-policy: block
           # The Kotlin example needs kotlin-compiler-embeddable (60 MB), and Central serves
@@ -405,9 +433,9 @@ jobs:
           java-version: ${{ matrix.java-version }}
           distribution: 'temurin'
 
-      # setup-java's cache: maven is one entry shared by every job, keyed on the pom hashes and
+      # The shared entry (setup-java's cache: maven then, maven-<os>-shared- since #2128) is one per OS, keyed on the pom hashes and
       # never saved again after a hit, so the examples' dependencies (the Kotlin compiler among
-      # them) came from Central on every run (#890). The library itself is never cached: each run
+      # them) came from Central on every run (#890). Every locally built version of the library is deleted right after the restore (#2151): each run
       # installs it from source, and a cached build of the same version must not stand in for it.
       # Restore only: a pull request builds just the examples it changed, so what it resolved is no
       # fit to save; examples-all fills the shard entries, and any of them holds the dependencies
@@ -421,6 +449,9 @@ jobs:
           key: maven-${{ runner.os }}-examples-shard${{ matrix.shard }}-${{ hashFiles('**/pom.xml') }}
           restore-keys: |
             maven-${{ runner.os }}-examples-
+      - name: "Drop locally built versions of this library from the restored cache (#890, #2151)"
+        shell: bash
+        run: bash .github/scripts/drop-restored-library.sh
 
       - name: Install library to local Maven repository
         run: mvn -DskipTests clean install
@@ -462,7 +493,7 @@ jobs:
 
     steps:
       - name: Harden the runner (Block unexpected outbound calls)
-        uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
+        uses: step-security/harden-runner@2729a7c62761011636927c1fdd6ae297c79cf96c # v2.24.1
         with:
           egress-policy: block
           # The Kotlin example needs kotlin-compiler-embeddable (60 MB), and Central serves
@@ -489,12 +520,13 @@ jobs:
           java-version: ${{ matrix.java-version }}
           distribution: 'temurin'
 
-      # setup-java's cache: maven is one entry shared by every job, keyed on the pom hashes and
+      # The shared entry (setup-java's cache: maven then, maven-<os>-shared- since #2128) is one per OS, keyed on the pom hashes and
       # never saved again after a hit, so this shard's examples (the Kotlin compiler among them)
-      # came from Central on every run (#890). The library itself is never cached: each run installs
+      # came from Central on every run (#890). Every locally built version of the library is deleted right after the restore (#2151): each run installs
       # it from source, and a cached build of the same version must not stand in for it.
       - name: Cache this job's Maven dependencies
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        id: maven-cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
             ~/.m2/repository
@@ -502,6 +534,9 @@ jobs:
           key: maven-${{ runner.os }}-examples-shard${{ matrix.shard }}-${{ hashFiles('**/pom.xml') }}
           restore-keys: |
             maven-${{ runner.os }}-examples-shard${{ matrix.shard }}-
+      - name: "Drop locally built versions of this library from the restored cache (#890, #2151)"
+        shell: bash
+        run: bash .github/scripts/drop-restored-library.sh
 
       - name: Install library to local Maven repository
         run: mvn -DskipTests clean install
@@ -529,6 +564,16 @@ jobs:
           name: e2e-example-reactor-reports-shard-${{ matrix.shard }}
           path: examples/*/target/surefire-reports/
           retention-days: 7
+      # Saved from main alone, where every branch can restore it; see onlyMainSavesACache in
+      # WorkflowMavenCacheTest for why a pull request does not save.
+      - name: Save this job's Maven dependencies (main only)
+        if: github.ref == 'refs/heads/main' && steps.maven-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.m2/repository
+            !~/.m2/repository/se/deversity
+          key: ${{ steps.maven-cache.outputs.cache-primary-key }}
 
   # The examples' baseline is JDK 21, so a JDK 24+ API cannot appear in any job above. Example
   # 116's jdk24-gatherer profile activates on JDK 24 or later and runs its real-Gatherer test
@@ -540,7 +585,7 @@ jobs:
 
     steps:
       - name: Harden the runner (Block unexpected outbound calls)
-        uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
+        uses: step-security/harden-runner@2729a7c62761011636927c1fdd6ae297c79cf96c # v2.24.1
         with:
           egress-policy: block
           allowed-endpoints: >
@@ -564,9 +609,10 @@ jobs:
           distribution: 'temurin'
 
       # Its own key, as for examples-all (#890): only this job resolves on JDK 25, and the library
-      # itself is never cached.
+      # itself is deleted from the restored cache right after the restore wherever a build installed it (#2151).
       - name: Cache this job's Maven dependencies
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        id: maven-cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
             ~/.m2/repository
@@ -574,6 +620,9 @@ jobs:
           key: maven-${{ runner.os }}-examples-jdk25-${{ hashFiles('**/pom.xml') }}
           restore-keys: |
             maven-${{ runner.os }}-examples-jdk25-
+      - name: "Drop locally built versions of this library from the restored cache (#890, #2151)"
+        shell: bash
+        run: bash .github/scripts/drop-restored-library.sh
 
       - name: Install library to local Maven repository
         run: mvn -B -DskipTests clean install
@@ -596,6 +645,16 @@ jobs:
           name: e2e-examples-jdk25-reports
           path: examples/*/target/surefire-reports/
           retention-days: 7
+      # Saved from main alone, where every branch can restore it; see onlyMainSavesACache in
+      # WorkflowMavenCacheTest for why a pull request does not save.
+      - name: Save this job's Maven dependencies (main only)
+        if: github.ref == 'refs/heads/main' && steps.maven-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.m2/repository
+            !~/.m2/repository/se/deversity
+          key: ${{ steps.maven-cache.outputs.cache-primary-key }}
 
   e2e-summary:
     name: E2E Tests

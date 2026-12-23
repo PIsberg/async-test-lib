@@ -1,17 +1,23 @@
 package se.deversity.asynctest;
 
 import java.lang.reflect.Field;
-import java.lang.reflect.Modifier;
+import java.util.AbstractMap;
 import java.util.AbstractQueue;
+import java.util.AbstractSet;
+import java.util.Arrays;
 import java.util.Collection;
+import java.util.Collections;
 import java.util.BitSet;
 import java.util.Deque;
+import java.util.ArrayList;
+import java.util.Iterator;
 import java.util.List;
 import java.util.Map;
 import java.util.NavigableMap;
 import java.util.Objects;
 import java.util.NoSuchElementException;
 import java.util.Queue;
+import java.util.Set;
 import java.util.concurrent.BlockingDeque;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.TimeUnit;
@@ -19,6 +25,7 @@ import java.util.function.BiFunction;
 import java.util.function.Function;
 import java.util.function.Predicate;
 
+import edu.umd.cs.findbugs.annotations.SuppressFBWarnings;
 import org.apiguardian.api.API;
 import org.apiguardian.api.API.Status;
 import org.jspecify.annotations.Nullable;
@@ -64,44 +71,6 @@ import se.deversity.vibetags.annotations.AIContract;
 public final class AgentCollectionHooks {
 
     /**
-     * Whether a receiver's class inherits instance state from a class the weaver cannot see.
-     *
-     * <p>These hooks exist to stand in for fields inside {@code java.util}, where nothing is
-     * woven. A receiver whose state lives entirely in weavable classes is already watched field by
-     * field, so recording it here adds nothing when it is correct and invents a corruption risk
-     * when it has no state at all: Guava's cache hands a stateless no-op {@code AbstractQueue} to
-     * every lock-free read, and the corpus eval reported that as "write operations from 240
-     * threads" on a class whose javadoc says it is safe for concurrent use. The walk stops at the
-     * first bootstrap-loaded class, since that is where the weaver stops; {@code AbstractQueue},
-     * {@code AbstractCollection} and {@code AbstractSet} declare no instance fields, so a subclass
-     * of one of those is judged by its own fields, while {@code extends ArrayList} keeps being
-     * recorded because the list's array is state the weaver will never see. A class that extends a
-     * {@code java.util.concurrent} collection inherits state that collection guards itself, so it
-     * is not recorded either: gRPC's {@code ThreadlessExecutor} extends
-     * {@code ConcurrentLinkedQueue} and was reported (#1685).
-     */
-    private static final ClassValue<Boolean> INHERITS_UNWEAVABLE_STATE = new ClassValue<>() {
-        @Override
-        protected Boolean computeValue(Class<?> type) {
-            for (Class<?> current = type; current != null && current != Object.class;
-                    current = current.getSuperclass()) {
-                if (current.getClassLoader() != null) {
-                    continue;
-                }
-                if (current.getName().startsWith("java.util.concurrent.")) {
-                    return Boolean.FALSE;
-                }
-                for (Field field : current.getDeclaredFields()) {
-                    if (!Modifier.isStatic(field.getModifiers())) {
-                        return Boolean.TRUE;
-                    }
-                }
-            }
-            return Boolean.FALSE;
-        }
-    };
-
-    /**
      * Whether a queue's {@code addAll} is the one {@link AbstractQueue} declares, a loop over its
      * own {@code add}, which {@link #addEach} can run in its place with the same calls (#806).
      *
@@ -139,17 +108,22 @@ public final class AgentCollectionHooks {
         if (receiver == null) {
             return;
         }
-        if (receiver instanceof java.util.Hashtable || synchronizedWrapper(receiver)) {
+        if (isWrite) {
+            // Ahead of the type checks below: a late put into a ConcurrentHashMap is still late (#2186).
+            AgentDeadlineHooks.written(receiver, false, operation);
+        }
+        boolean locking = receiver instanceof java.util.Hashtable || synchronizedWrapper(receiver);
+        if (locking || receiver instanceof java.util.Vector) {
+            // What the call runs in woven code runs under a monitor java.util enters unseen (#1610, #2269).
+            SharedCollectionDetector.wrapperCallStarting(receiver);
+        }
+        if (locking) {
             // Which threads use a wrapper, or the map its views lock, decides whether an
             // iteration of it without the lock had anyone to race with (#1608).
             SynchronizedCollectionIterationDetector iterations =
                     AsyncTestContext.currentSynchronizedCollectionIterationDetector();
             if (iterations != null) {
                 iterations.agentTouched(receiver);
-            }
-            // What the wrapper forwards to runs under its mutex, which java.util enters unseen (#1610).
-            if (synchronizedWrapper(receiver)) {
-                SharedCollectionDetector.wrapperCallStarting(receiver);
             }
         }
         // What the receiver's own type promises. A ConcurrentMap or a BlockingQueue is a contract
@@ -175,7 +149,7 @@ public final class AgentCollectionHooks {
         if (type.endsWith("SetFromMap") && isSetOverASafeMap(receiver)) {
             return;
         }
-        if (!INHERITS_UNWEAVABLE_STATE.get(receiver.getClass())) {
+        if (!UnweavableState.isInheritedBy(receiver.getClass())) {
             return;
         }
         SharedCollectionDetector detector = AsyncTestContext.currentSharedCollectionDetector();
@@ -253,7 +227,15 @@ public final class AgentCollectionHooks {
                                   boolean read) {
         NonAtomicConcurrentMapUpdateDetector detector =
                 AsyncTestContext.currentNonAtomicConcurrentMapUpdateDetector();
-        if (detector != null && selfSynchronized(receiver)) {
+        if (detector == null) {
+            return;
+        }
+        if (absent) {
+            detector.agentMissed(receiver, key);
+        } else {
+            detector.agentFound(receiver, key);
+        }
+        if (selfSynchronized(receiver)) {
             detector.agentCheck(receiver, key, absent, read);
         }
     }
@@ -286,7 +268,13 @@ public final class AgentCollectionHooks {
                                 @Nullable Object value, boolean remove) {
         NonAtomicConcurrentMapUpdateDetector detector =
                 AsyncTestContext.currentNonAtomicConcurrentMapUpdateDetector();
-        if (detector != null && selfSynchronized(receiver)) {
+        if (detector == null) {
+            return;
+        }
+        if (!remove) {
+            detector.agentStored(receiver, key, detector.agentNow());
+        }
+        if (selfSynchronized(receiver)) {
             detector.agentAct(receiver, key, value, remove);
         }
     }
@@ -300,48 +288,108 @@ public final class AgentCollectionHooks {
      * @param key      the key offered
      * @param value    the value offered
      * @param present  what the call returned, {@code null} when it stored {@code value}
+     * @param before   what {@link #invalidationsSoFar} gave before the call
      */
     private static void putIfAbsentHalf(Map<Object, Object> receiver, @Nullable Object key,
-                                        @Nullable Object value, @Nullable Object present) {
+                                        @Nullable Object value, @Nullable Object present, long before) {
         NonAtomicConcurrentMapUpdateDetector detector =
                 AsyncTestContext.currentNonAtomicConcurrentMapUpdateDetector();
-        if (detector != null && selfSynchronized(receiver)) {
+        if (detector == null) {
+            return;
+        }
+        if (present == null) {
+            detector.agentStored(receiver, key, before);
+        } else {
+            detector.agentMissSettled(receiver, key);
+        }
+        if (selfSynchronized(receiver)) {
             detector.agentPutIfAbsent(receiver, key, value, present);
         }
     }
 
     /**
-     * Whether a collection held as {@code map}'s value is followed for a member a conditional
-     * removal loses (#1955): only a JDK {@code ConcurrentMap}, whose {@code get} has no effect, so
-     * the extra read before a conditional removal changes nothing. An access-ordered map under a
-     * synchronized wrapper reorders on {@code get}, and a cache's {@code get} refreshes its entry.
+     * {@return the detector that counts creations and removals on {@code receiver} for the
+     * removals that outnumber the entries there were (#2033), or {@code null} for none}: only a
+     * self-synchronized map. Asked before the map is called, so the round is read then too.
      */
-    private static boolean followsValues(Map<?, ?> map) {
-        return map instanceof java.util.concurrent.ConcurrentMap && map.getClass().getClassLoader() == null;
+    private static @Nullable NonAtomicConcurrentMapUpdateDetector claimsFor(Map<Object, Object> receiver) {
+        NonAtomicConcurrentMapUpdateDetector detector =
+                AsyncTestContext.currentNonAtomicConcurrentMapUpdateDetector();
+        return detector != null && selfSynchronized(receiver) ? detector : null;
+    }
+
+    /** Tells the count of #2033 that {@code receiver} took a write that may create an entry it does not count. */
+    private static void claimsUntracked(Map<Object, Object> receiver) {
+        NonAtomicConcurrentMapUpdateDetector detector =
+                AsyncTestContext.currentNonAtomicConcurrentMapUpdateDetector();
+        if (detector != null && selfSynchronized(receiver)) {
+            detector.agentClaimsUntracked(receiver);
+        }
     }
 
     /**
-     * Tells the check-then-act detector which collection the calling thread read out of a JDK
-     * concurrent map (#1955), so an add to it and a later conditional removal of its entry can be
+     * Whether a collection held as {@code map}'s value is followed for a member a conditional
+     * removal loses (#1955): only a map whose {@code get} has no effect, so the extra read before a
+     * conditional removal changes nothing (#2103, {@link NonAtomicConcurrentMapUpdateDetector#followsValuesOf}).
+     */
+    private static boolean followsValues(Map<?, ?> map) {
+        return NonAtomicConcurrentMapUpdateDetector.followsValuesOf(map);
+    }
+
+    /**
+     * Tells the check-then-act detector which collection the calling thread read out of a followed
+     * map (#1955, #2103), so an add to it and a later conditional removal of its entry can be
      * judged.
      */
     private static void valueSeen(Map<Object, Object> receiver, @Nullable Object key, @Nullable Object value) {
-        if (!(value instanceof Collection<?>) || !followsValues(receiver)) {
+        if (!(value instanceof Collection<?>)) {
             return;
         }
         NonAtomicConcurrentMapUpdateDetector detector =
                 AsyncTestContext.currentNonAtomicConcurrentMapUpdateDetector();
-        if (detector != null) {
+        if (detector != null && followsValues(receiver)) {
             detector.agentValueSeen(receiver, key, value);
         }
     }
 
-    /** Tells the check-then-act detector about an add to a collection, before it stores (#1955). */
-    private static void elementAdding(Collection<Object> receiver, @Nullable Object element) {
+    /**
+     * Tells the check-then-act detector about an add to a collection, before it stores (#1955).
+     * Package-private for the {@code BlockingQueue} hooks in {@link AgentConcurrencyUtilHooks} (#2102).
+     */
+    static void elementAdding(Collection<Object> receiver, @Nullable Object element) {
+        addingFuture(receiver, element);
         NonAtomicConcurrentMapUpdateDetector detector =
                 AsyncTestContext.currentNonAtomicConcurrentMapUpdateDetector();
         if (detector != null) {
             detector.agentElementAdding(receiver, element);
+        }
+    }
+
+    /**
+     * Tells the check-then-act detector that a {@code poll} or {@code peek} found {@code head} in a
+     * queue (#2115): an earlier emptiness check of this thread's no longer decides a removal.
+     */
+    static void headSeen(Collection<Object> receiver, @Nullable Object head) {
+        if (head == null) return;
+        NonAtomicConcurrentMapUpdateDetector detector =
+                AsyncTestContext.currentNonAtomicConcurrentMapUpdateDetector();
+        if (detector != null) {
+            detector.agentEmptinessSeen(receiver, false, -1);
+        }
+    }
+
+    /**
+     * Tells the check-then-act detector about an {@code addAll}, right before it stores (#2102). One
+     * mark, for the first element: the detector keeps one add per thread, and every element of the
+     * batch goes in together. The detector reads the source only when it follows the receiver. Each
+     * future of the batch is told on its own ({@link #addingFutures}), since each can be left pending.
+     */
+    private static void addingFirstOf(Collection<Object> receiver, @Nullable Collection<?> elements) {
+        addingFutures(receiver, elements);
+        NonAtomicConcurrentMapUpdateDetector detector =
+                AsyncTestContext.currentNonAtomicConcurrentMapUpdateDetector();
+        if (detector != null) {
+            detector.agentElementsAdding(receiver, elements); // reads elements only for a followed receiver
         }
     }
 
@@ -373,13 +421,20 @@ public final class AgentCollectionHooks {
         }
     }
 
-    /** Hands an iteration of a synchronized wrapper to its detector, which knows its monitor. */
-    private static void iterated(Object collection) {
+    /**
+     * Hands an iteration of a synchronized wrapper to its detector, which knows its monitor.
+     *
+     * @param collection what is iterated
+     * @param wholly     whether one call does the whole walk, which the wrapper then makes under its
+     *                   monitor: {@code forEach} and {@code toArray}, unlike {@code iterator} and {@code stream} (#2269)
+     */
+    private static void iterated(Object collection, boolean wholly) {
         // Walking a collection reads all of it: beside another thread's add, that is the concurrent
         // modification race, and without this read SharedCollectionDetector saw one writer (#1052).
         // record() skips the types that synchronize themselves, as it does for every other call.
         record(collection, "iterator", false);
-        if (!synchronizedWrapper(collection)) {
+        MapWalkHooks.used(collection, true);
+        if (wholly || !synchronizedWrapper(collection)) {
             return;
         }
         SynchronizedCollectionIterationDetector detector =
@@ -389,8 +444,9 @@ public final class AgentCollectionHooks {
         }
     }
 
-    /** Tells the iteration detector that {@code view} came out of the synchronized map {@code owner}. */
+    /** Tells the iteration detector that {@code view} came out of the synchronized map {@code owner}, and any walk of it (#2013). */
     private static <V> V viewOf(V view, Map<Object, Object> owner) {
+        MapWalkHooks.walked(owner, view);
         if (view != null && synchronizedWrapper(owner)) {
             SynchronizedCollectionIterationDetector detector =
                     AsyncTestContext.currentSynchronizedCollectionIterationDetector();
@@ -414,10 +470,11 @@ public final class AgentCollectionHooks {
      * @return its iterator
      * @since 1.13.2
      */
-    public static java.util.Iterator<Object> iterableIterator(Iterable<Object> receiver) {
+    public static Iterator<Object> iterableIterator(Iterable<Object> receiver) {
         ControlledSchedule.point();
-        iterated(receiver);
-        java.util.Iterator<Object> elements = receiver.iterator();
+        iterated(receiver, false);
+        AgentSharedInstanceHooks.loaderWalked(receiver, "iterator");
+        Iterator<Object> elements = receiver.iterator();
         // Each element is received as the loop reaches it (#1294). A container that orders
         // nothing keeps its own iterator.
         if (elements == null) {
@@ -439,7 +496,7 @@ public final class AgentCollectionHooks {
      */
     public static java.util.stream.Stream<Object> collectionStream(Collection<Object> receiver) {
         ControlledSchedule.point();
-        iterated(receiver);
+        iterated(receiver, false);
         java.util.stream.Stream<Object> elements = receiver.stream();
         // Each element is received as the pipeline reaches it, on the thread that does (#1294).
         return elements != null && HappensBefore.publishesElements(receiver)
@@ -454,7 +511,7 @@ public final class AgentCollectionHooks {
      * @return its key set
      * @since 1.13.2
      */
-    public static java.util.Set<Object> mapKeySet(Map<Object, Object> receiver) {
+    public static Set<Object> mapKeySet(Map<Object, Object> receiver) {
         ControlledSchedule.point();
         return viewOf(receiver.keySet(), receiver);
     }
@@ -478,7 +535,7 @@ public final class AgentCollectionHooks {
      * @return its entry set
      * @since 1.13.2
      */
-    public static java.util.Set<Map.Entry<Object, Object>> mapEntrySet(Map<Object, Object> receiver) {
+    public static Set<Map.Entry<Object, Object>> mapEntrySet(Map<Object, Object> receiver) {
         ControlledSchedule.point();
         return viewOf(receiver.entrySet(), receiver);
     }
@@ -494,7 +551,8 @@ public final class AgentCollectionHooks {
     public static void iterableForEach(Iterable<Object> receiver,
                                        java.util.function.Consumer<Object> action) {
         ControlledSchedule.point();
-        iterated(receiver);
+        iterated(receiver, true);
+        AgentSharedInstanceHooks.loaderWalked(receiver, "forEach");
         if (action == null || !HappensBefore.publishesElements(receiver)) {
             receiver.forEach(action);
             return;
@@ -539,14 +597,24 @@ public final class AgentCollectionHooks {
         return entry;
     }
 
-    /** Weaves {@code NavigableMap.firstEntry}, a read (#1294). @param receiver the map @return its first entry, or null */
+    /**
+     * Weaves {@code NavigableMap.firstEntry}, a read (#1294).
+     *
+     * @param receiver the map
+     * @return its first entry, or null
+     */
     public static Map.@Nullable Entry<Object, Object> navigableFirstEntry(NavigableMap<Object, Object> receiver) {
         ControlledSchedule.point();
         record(receiver, "firstEntry", false);
         return receivedEntry(receiver, receiver.firstEntry());
     }
 
-    /** Weaves {@code NavigableMap.lastEntry}, a read (#1294). @param receiver the map @return its last entry, or null */
+    /**
+     * Weaves {@code NavigableMap.lastEntry}, a read (#1294).
+     *
+     * @param receiver the map
+     * @return its last entry, or null
+     */
     public static Map.@Nullable Entry<Object, Object> navigableLastEntry(NavigableMap<Object, Object> receiver) {
         ControlledSchedule.point();
         record(receiver, "lastEntry", false);
@@ -609,14 +677,24 @@ public final class AgentCollectionHooks {
         return receivedEntry(receiver, receiver.higherEntry(key));
     }
 
-    /** Weaves {@code NavigableMap.pollFirstEntry}, a removal (#1294). @param receiver the map @return the entry removed, or null */
+    /**
+     * Weaves {@code NavigableMap.pollFirstEntry}, a removal (#1294).
+     *
+     * @param receiver the map
+     * @return the entry removed, or null
+     */
     public static Map.@Nullable Entry<Object, Object> navigablePollFirstEntry(NavigableMap<Object, Object> receiver) {
         ControlledSchedule.point();
         record(receiver, "pollFirstEntry", true);
         return receivedEntry(receiver, receiver.pollFirstEntry());
     }
 
-    /** Weaves {@code NavigableMap.pollLastEntry}, a removal (#1294). @param receiver the map @return the entry removed, or null */
+    /**
+     * Weaves {@code NavigableMap.pollLastEntry}, a removal (#1294).
+     *
+     * @param receiver the map
+     * @return the entry removed, or null
+     */
     public static Map.@Nullable Entry<Object, Object> navigablePollLastEntry(NavigableMap<Object, Object> receiver) {
         ControlledSchedule.point();
         record(receiver, "pollLastEntry", true);
@@ -634,6 +712,7 @@ public final class AgentCollectionHooks {
                                   java.util.function.BiConsumer<Object, Object> action) {
         ControlledSchedule.point();
         record(receiver, "forEach", false);
+        MapWalkHooks.walked(receiver, null);
         if (action == null || !HappensBefore.publishesElements(receiver)) {
             receiver.forEach(action);
             return;
@@ -660,6 +739,9 @@ public final class AgentCollectionHooks {
         Perturbation.key(receiver, key, false); // a check-then-act on the key is a window (#2072)
         record(receiver, "getOrDefault", false);
         Object value = receiver.getOrDefault(key, defaultValue);
+        if (value != defaultValue) { // NOPMD CompareObjectsWithEquals - the same object, not an equal one
+            missSettled(receiver, key);
+        } // the default back may be a miss, or that very value mapped: it says nothing (#1945)
         return value == defaultValue ? value : received(receiver, value); // NOPMD CompareObjectsWithEquals - the same object, not an equal one
     }
 
@@ -688,14 +770,22 @@ public final class AgentCollectionHooks {
         storingGuarded(receiver, value);
         boolean stored = false;
         try {
+            NonAtomicConcurrentMapUpdateDetector claims = claimsFor(receiver);
+            int round = claims != null ? claims.claimRound() : 0;
+            long before = invalidationsSoFar();
+            Object walks = MapWalkHooks.underWay(receiver);
             Object present = receiver.putIfAbsent(key, value);
             stored = present == null;
+            if (stored && claims != null) {
+                claims.agentClaim(receiver, key, false, round);
+            }
             if (stored) {
                 storedFuture(receiver, key, value);
+                MapWalkHooks.added(walks, receiver, key);
             } else {
                 droppedFuture(present, value);
             }
-            putIfAbsentHalf(receiver, key, value, present);
+            putIfAbsentHalf(receiver, key, value, present, before);
             valueSeen(receiver, key, stored ? value : present);
             return received(receiver, present);
         } finally {
@@ -708,133 +798,233 @@ public final class AgentCollectionHooks {
         }
     }
 
-    /** Weaves {@code Deque.peekFirst}, a read of the head (#1294). @param receiver the deque @return the first element, or null */
+    /**
+     * Weaves {@code Deque.peekFirst}, a read of the head (#1294).
+     *
+     * @param receiver the deque
+     * @return the first element, or null
+     */
     public static @Nullable Object dequePeekFirst(Deque<Object> receiver) {
         ControlledSchedule.point();
         record(receiver, "peekFirst", false);
         return received(receiver, receiver.peekFirst());
     }
 
-    /** Weaves {@code Deque.peekLast}, a read of the tail (#1294). @param receiver the deque @return the last element, or null */
+    /**
+     * Weaves {@code Deque.peekLast}, a read of the tail (#1294).
+     *
+     * @param receiver the deque
+     * @return the last element, or null
+     */
     public static @Nullable Object dequePeekLast(Deque<Object> receiver) {
         ControlledSchedule.point();
         record(receiver, "peekLast", false);
         return received(receiver, receiver.peekLast());
     }
 
-    /** Weaves {@code Vector.elementAt}, a read of one element (#1294). @param receiver the vector @param index the index @return the element */
+    /**
+     * Weaves {@code Vector.elementAt}, a read of one element (#1294).
+     *
+     * @param receiver the vector
+     * @param index the position read, handed on unchanged, so one out of range throws as the original call does
+     * @return the element
+     */
     public static @Nullable Object vectorElementAt(java.util.Vector<Object> receiver, int index) { // NOPMD LooseCoupling - the hook takes the class that declares the call
         ControlledSchedule.point();
         record(receiver, "elementAt", false);
         return received(receiver, receiver.elementAt(index));
     }
 
-    /** Weaves {@code Vector.firstElement}, a read of the first element (#1294). @param receiver the vector @return the first element */
+    /**
+     * Weaves {@code Vector.firstElement}, a read of the first element (#1294).
+     *
+     * @param receiver the vector
+     * @return the first element
+     */
     public static @Nullable Object vectorFirstElement(java.util.Vector<Object> receiver) { // NOPMD LooseCoupling - the hook takes the class that declares the call
         ControlledSchedule.point();
         record(receiver, "firstElement", false);
         return received(receiver, receiver.firstElement());
     }
 
-    /** Weaves {@code Vector.lastElement}, a read of the last element (#1294). @param receiver the vector @return the last element */
+    /**
+     * Weaves {@code Vector.lastElement}, a read of the last element (#1294).
+     *
+     * @param receiver the vector
+     * @return the last element
+     */
     public static @Nullable Object vectorLastElement(java.util.Vector<Object> receiver) { // NOPMD LooseCoupling - the hook takes the class that declares the call
         ControlledSchedule.point();
         record(receiver, "lastElement", false);
         return received(receiver, receiver.lastElement());
     }
 
-    /** Weaves {@code Stack.peek}, a read of the top (#1294). @param receiver the stack @return the top element */
+    /**
+     * Weaves {@code Stack.peek}, a read of the top (#1294).
+     *
+     * @param receiver the stack
+     * @return the top element
+     */
     public static @Nullable Object stackPeek(java.util.Stack<Object> receiver) { // NOPMD LooseCoupling - the hook takes the class that declares the call
         ControlledSchedule.point();
         record(receiver, "peek", false);
         return received(receiver, receiver.peek());
     }
 
-    /** Weaves {@code Stack.pop}, which takes the top (#1294). @param receiver the stack @return the element taken */
+    /**
+     * Weaves {@code Stack.pop}, which takes the top (#1294).
+     *
+     * @param receiver the stack
+     * @return the element taken
+     */
     public static @Nullable Object stackPop(java.util.Stack<Object> receiver) { // NOPMD LooseCoupling - the hook takes the class that declares the call
         ControlledSchedule.point();
         record(receiver, "pop", true);
         return received(receiver, receiver.pop());
     }
 
-    /** Weaves {@code Deque.getFirst}, a read of the head that throws when there is none (#1294). @param receiver the deque @return the first element */
+    /**
+     * Weaves {@code Deque.getFirst}, a read of the head that throws when there is none (#1294).
+     *
+     * @param receiver the deque
+     * @return the first element
+     */
     public static @Nullable Object dequeGetFirst(Deque<Object> receiver) {
         ControlledSchedule.point();
         record(receiver, "getFirst", false);
         return received(receiver, receiver.getFirst());
     }
 
-    /** Weaves {@code Deque.getLast}, a read of the tail that throws when there is none (#1294). @param receiver the deque @return the last element */
+    /**
+     * Weaves {@code Deque.getLast}, a read of the tail that throws when there is none (#1294).
+     *
+     * @param receiver the deque
+     * @return the last element
+     */
     public static @Nullable Object dequeGetLast(Deque<Object> receiver) {
         ControlledSchedule.point();
         record(receiver, "getLast", false);
         return received(receiver, receiver.getLast());
     }
 
-    /** Weaves {@code List.getFirst}, a read of the first element (#1294). @param receiver the list @return the first element */
+    /**
+     * Weaves {@code List.getFirst}, a read of the first element (#1294).
+     *
+     * @param receiver the list
+     * @return the first element
+     */
     public static @Nullable Object listGetFirst(List<Object> receiver) {
         ControlledSchedule.point();
         record(receiver, "getFirst", false);
         return received(receiver, receiver.getFirst());
     }
 
-    /** Weaves {@code List.getLast}, a read of the last element (#1294). @param receiver the list @return the last element */
+    /**
+     * Weaves {@code List.getLast}, a read of the last element (#1294).
+     *
+     * @param receiver the list
+     * @return the last element
+     */
     public static @Nullable Object listGetLast(List<Object> receiver) {
         ControlledSchedule.point();
         record(receiver, "getLast", false);
         return received(receiver, receiver.getLast());
     }
 
-    /** Weaves {@code SortedSet.first}, a read of the lowest element (#1294). @param receiver the set @return the lowest element */
+    /**
+     * Weaves {@code SortedSet.first}, a read of the lowest element (#1294).
+     *
+     * @param receiver the set
+     * @return the lowest element
+     */
     public static @Nullable Object sortedSetFirst(java.util.SortedSet<Object> receiver) {
         ControlledSchedule.point();
         record(receiver, "first", false);
         return received(receiver, receiver.first());
     }
 
-    /** Weaves {@code SortedSet.last}, a read of the highest element (#1294). @param receiver the set @return the highest element */
+    /**
+     * Weaves {@code SortedSet.last}, a read of the highest element (#1294).
+     *
+     * @param receiver the set
+     * @return the highest element
+     */
     public static @Nullable Object sortedSetLast(java.util.SortedSet<Object> receiver) {
         ControlledSchedule.point();
         record(receiver, "last", false);
         return received(receiver, receiver.last());
     }
 
-    /** Weaves {@code NavigableSet.floor}, a read of one element (#1294). @param receiver the set @param bound the element compared against @return the element found, or null */
+    /**
+     * Weaves {@code NavigableSet.floor}, a read of one element (#1294).
+     *
+     * @param receiver the set
+     * @param bound the element compared against
+     * @return the element found, or null
+     */
     public static @Nullable Object navigableSetFloor(java.util.NavigableSet<Object> receiver, Object bound) {
         ControlledSchedule.point();
         record(receiver, "floor", false);
         return received(receiver, receiver.floor(bound));
     }
 
-    /** Weaves {@code NavigableSet.ceiling}, a read of one element (#1294). @param receiver the set @param bound the element compared against @return the element found, or null */
+    /**
+     * Weaves {@code NavigableSet.ceiling}, a read of one element (#1294).
+     *
+     * @param receiver the set
+     * @param bound the element compared against
+     * @return the element found, or null
+     */
     public static @Nullable Object navigableSetCeiling(java.util.NavigableSet<Object> receiver, Object bound) {
         ControlledSchedule.point();
         record(receiver, "ceiling", false);
         return received(receiver, receiver.ceiling(bound));
     }
 
-    /** Weaves {@code NavigableSet.lower}, a read of one element (#1294). @param receiver the set @param bound the element compared against @return the element found, or null */
+    /**
+     * Weaves {@code NavigableSet.lower}, a read of one element (#1294).
+     *
+     * @param receiver the set
+     * @param bound the element compared against
+     * @return the element found, or null
+     */
     public static @Nullable Object navigableSetLower(java.util.NavigableSet<Object> receiver, Object bound) {
         ControlledSchedule.point();
         record(receiver, "lower", false);
         return received(receiver, receiver.lower(bound));
     }
 
-    /** Weaves {@code NavigableSet.higher}, a read of one element (#1294). @param receiver the set @param bound the element compared against @return the element found, or null */
+    /**
+     * Weaves {@code NavigableSet.higher}, a read of one element (#1294).
+     *
+     * @param receiver the set
+     * @param bound the element compared against
+     * @return the element found, or null
+     */
     public static @Nullable Object navigableSetHigher(java.util.NavigableSet<Object> receiver, Object bound) {
         ControlledSchedule.point();
         record(receiver, "higher", false);
         return received(receiver, receiver.higher(bound));
     }
 
-    /** Weaves {@code NavigableSet.pollFirst}, which takes the lowest element (#1294). @param receiver the set @return the element taken, or null */
+    /**
+     * Weaves {@code NavigableSet.pollFirst}, which takes the lowest element (#1294).
+     *
+     * @param receiver the set
+     * @return the element taken, or null
+     */
     public static @Nullable Object navigableSetPollFirst(java.util.NavigableSet<Object> receiver) {
         ControlledSchedule.point();
         record(receiver, "pollFirst", true);
         return received(receiver, receiver.pollFirst());
     }
 
-    /** Weaves {@code NavigableSet.pollLast}, which takes the highest element (#1294). @param receiver the set @return the element taken, or null */
+    /**
+     * Weaves {@code NavigableSet.pollLast}, which takes the highest element (#1294).
+     *
+     * @param receiver the set
+     * @return the element taken, or null
+     */
     public static @Nullable Object navigableSetPollLast(java.util.NavigableSet<Object> receiver) {
         ControlledSchedule.point();
         record(receiver, "pollLast", true);
@@ -853,6 +1043,7 @@ public final class AgentCollectionHooks {
         ControlledSchedule.point();
         record(receiver, "push", true);
         publishing(receiver, element);
+        elementAdding(receiver, element); // a stack held as a map's value (#2102)
         return receiver.push(element);
     }
 
@@ -863,10 +1054,10 @@ public final class AgentCollectionHooks {
      * @param receiver the deque
      * @return its descending iterator
      */
-    public static java.util.Iterator<Object> dequeDescendingIterator(Deque<Object> receiver) {
+    public static Iterator<Object> dequeDescendingIterator(Deque<Object> receiver) {
         ControlledSchedule.point();
-        iterated(receiver);
-        java.util.Iterator<Object> elements = receiver.descendingIterator();
+        iterated(receiver, false);
+        Iterator<Object> elements = receiver.descendingIterator();
         return elements != null && HappensBefore.publishesElements(receiver)
                 ? new ReceivingIterator(elements) : elements;
     }
@@ -880,7 +1071,7 @@ public final class AgentCollectionHooks {
      */
     public static java.util.stream.Stream<Object> collectionParallelStream(Collection<Object> receiver) {
         ControlledSchedule.point();
-        iterated(receiver);
+        iterated(receiver, false);
         java.util.stream.Stream<Object> elements = receiver.parallelStream();
         return elements != null && HappensBefore.publishesElements(receiver)
                 ? elements.peek(AgentCollectionHooks::receive) : elements;
@@ -896,7 +1087,7 @@ public final class AgentCollectionHooks {
      */
     public static java.util.ListIterator<Object> listListIterator(List<Object> receiver) {
         ControlledSchedule.point();
-        iterated(receiver);
+        iterated(receiver, false);
         return receivingListIterator(receiver, receiver.listIterator());
     }
 
@@ -909,7 +1100,7 @@ public final class AgentCollectionHooks {
      */
     public static java.util.ListIterator<Object> listListIterator(List<Object> receiver, int index) {
         ControlledSchedule.point();
-        iterated(receiver);
+        iterated(receiver, false);
         return receivingListIterator(receiver, receiver.listIterator(index));
     }
 
@@ -926,6 +1117,8 @@ public final class AgentCollectionHooks {
      * @param receiver the map
      * @return its values, one at a time
      */
+    // Substitutes ConcurrentHashMap.elements(), so it must make that call and return its Enumeration.
+    @SuppressWarnings("JdkObsolete")
     public static java.util.Enumeration<Object> concurrentMapElements(
             java.util.concurrent.ConcurrentHashMap<Object, Object> receiver) { // NOPMD LooseCoupling - elements() is declared by ConcurrentHashMap
         ControlledSchedule.point();
@@ -952,6 +1145,8 @@ public final class AgentCollectionHooks {
      * @param receiver the map
      * @return its keys, one at a time
      */
+    // Substitutes ConcurrentHashMap.keys(), so it must make that call and return its Enumeration.
+    @SuppressWarnings("JdkObsolete")
     public static java.util.Enumeration<Object> concurrentMapKeys(
             java.util.concurrent.ConcurrentHashMap<Object, Object> receiver) { // NOPMD LooseCoupling - keys() is declared by ConcurrentHashMap
         ControlledSchedule.point();
@@ -971,6 +1166,8 @@ public final class AgentCollectionHooks {
         return receivingEnumeration(receiver, receiver.keys());
     }
 
+    // Wraps the Enumeration the substituted call returned, so it must be one.
+    @SuppressWarnings("JdkObsolete")
     private static java.util.Enumeration<Object> receivingEnumeration(Object receiver,
             java.util.Enumeration<Object> elements) {
         if (elements == null || !HappensBefore.publishesElements(receiver)) {
@@ -1205,7 +1402,7 @@ public final class AgentCollectionHooks {
      */
     public static Object[] collectionToArray(Collection<Object> receiver) {
         ControlledSchedule.point();
-        iterated(receiver);
+        iterated(receiver, true);
         Object[] elements = receiver.toArray();
         if (elements != null && HappensBefore.publishesElements(receiver)) {
             for (Object element : elements) {
@@ -1227,7 +1424,7 @@ public final class AgentCollectionHooks {
     @SuppressWarnings("ReferenceEquality") // the array handed in, or another
     public static Object[] collectionToArray(Collection<Object> receiver, Object[] into) {
         ControlledSchedule.point();
-        iterated(receiver);
+        iterated(receiver, true);
         Object[] elements = receiver.toArray(into);
         if (elements != null && HappensBefore.publishesElements(receiver)) {
             boolean reused = elements == into; // NOPMD CompareObjectsWithEquals - identity is the point
@@ -1251,7 +1448,7 @@ public final class AgentCollectionHooks {
     public static Object[] collectionToArray(Collection<Object> receiver,
                                              java.util.function.IntFunction<Object[]> generator) {
         ControlledSchedule.point();
-        iterated(receiver);
+        iterated(receiver, true);
         Object[] elements = receiver.toArray(generator);
         if (elements != null && HappensBefore.publishesElements(receiver)) {
             for (Object element : elements) {
@@ -1640,11 +1837,36 @@ public final class AgentCollectionHooks {
         return receiver.clone();
     }
 
-    /** Weaves {@code Map.put}. @param receiver the map @param key the key @param value the value @return the previous value */
+    /**
+     * Weaves {@code Map.put}.
+     *
+     * @param receiver the map
+     * @param key the key the woven call names, handed to the original call unchanged
+     * @param value the value stored; a concurrent map publishes it to whoever later reads it back
+     * @return the previous value
+     */
     public static @Nullable Object mapPut(Map<Object, Object> receiver, Object key, Object value) {
+        return put(receiver, key, value, false);
+    }
+
+    /**
+     * Weaves {@code Properties.setProperty}, a {@code put} of two strings on a {@code Hashtable},
+     * observed as one (#2095).
+     *
+     * @param receiver the properties, a {@code Hashtable}, so each call alone is atomic
+     * @param key      the property name, matched with the pending check by equality
+     * @param value    what the name is set to, released to whoever reads it back
+     * @return the previous value
+     */
+    public static @Nullable Object propertiesSetProperty(java.util.Properties receiver, String key, String value) { // NOPMD LooseCoupling - the hook takes the class that declares the call
+        return put(receiver, key, value, true);
+    }
+
+    /** {@link #mapPut}, through {@code setProperty} when {@code setProperty} is set (#2095). */
+    private static @Nullable Object put(Map<Object, Object> receiver, Object key, Object value, boolean setProperty) {
         ControlledSchedule.point();
         Perturbation.key(receiver, key, true); // a check-then-act on the key is a window (#2072)
-        record(receiver, "put", true);
+        record(receiver, setProperty ? "setProperty" : "put", true);
         actHalf(receiver, key, value, false);
         // A concurrent map publishes the value to whoever later reads it (HappensBefore): the
         // release comes before the put, so every get that can return the value finds it. The key
@@ -1656,9 +1878,20 @@ public final class AgentCollectionHooks {
         storingGuarded(receiver, value);
         boolean stored = false;
         try {
-            Object previous = receiver.put(key, value);
+            NonAtomicConcurrentMapUpdateDetector claims = claimsFor(receiver);
+            int round = claims != null ? claims.claimRound() : 0;
+            Object walks = MapWalkHooks.underWay(receiver);
+            Object previous = setProperty
+                    ? ((java.util.Properties) receiver).setProperty((String) key, (String) value)
+                    : receiver.put(key, value);
             stored = true;
             storedFuture(receiver, key, value);
+            if (previous == null) {
+                MapWalkHooks.added(walks, receiver, key);
+            }
+            if (previous == null && claims != null) {
+                claims.agentClaim(receiver, key, false, round);
+            }
             return previous;
         } finally {
             if (!stored) {
@@ -1721,24 +1954,347 @@ public final class AgentCollectionHooks {
         return mapPut((Map<Object, Object>) receiver, key, value);
     }
 
-    /** Weaves {@code Map.get}. @param receiver the map @param key the key @return the mapped value */
+    /**
+     * Weaves {@code Map.get}.
+     *
+     * @param receiver the map
+     * @param key the key the woven call names, handed to the original call unchanged
+     * @return the mapped value
+     */
     public static @Nullable Object mapGet(Map<Object, Object> receiver, Object key) {
         ControlledSchedule.point();
         Perturbation.key(receiver, key, false); // a check-then-act on the key is a window (#2072)
         record(receiver, "get", false);
         Object value = receiver.get(key);
-        checkHalf(receiver, key, value == null, true);
+        return seen(receiver, key, value, value == null);
+    }
+
+    /**
+     * Weaves {@code Properties.getProperty(String)}, observed as a {@code get} (#2095): the check
+     * half of a {@code getProperty} then {@code setProperty}.
+     *
+     * @param receiver the properties, a {@code Hashtable}, so each call alone is atomic
+     * @param key      the property name, matched with a later write of the same name by equality
+     * @return the value, or {@code null}
+     */
+    public static @Nullable String propertiesGetProperty(java.util.Properties receiver, String key) { // NOPMD LooseCoupling - the hook takes the class that declares the call
+        ControlledSchedule.point();
+        Perturbation.key(receiver, key, false); // a check-then-act on the key is a window (#2072)
+        record(receiver, "getProperty", false);
+        String value = receiver.getProperty(key);
+        seen(receiver, key, value, value == null);
+        return value;
+    }
+
+    /**
+     * Weaves {@code Properties.getProperty(String, String)}, as {@link #propertiesGetProperty(
+     * java.util.Properties, String)}; the very default handed back counts as the name found absent,
+     * and is not received, since nothing came out of the map (#2095).
+     *
+     * @param receiver     the properties, a {@code Hashtable}, so each call alone is atomic
+     * @param key          the property name, matched with a later write of the same name by equality
+     * @param defaultValue what the caller gets back for a name with no value, compared by identity
+     * @return the value, or {@code defaultValue}
+     */
+    @SuppressFBWarnings(value = "ES_COMPARING_PARAMETER_STRING_WITH_EQ",
+            justification = "the default instance itself came back, which is what absent means here")
+    public static @Nullable String propertiesGetProperty(java.util.Properties receiver, String key, // NOPMD LooseCoupling - the hook takes the class that declares the call
+                                                         @Nullable String defaultValue) {
+        ControlledSchedule.point();
+        Perturbation.key(receiver, key, false); // a check-then-act on the key is a window (#2072)
+        record(receiver, "getProperty", false);
+        String value = receiver.getProperty(key, defaultValue);
+        @SuppressWarnings("ReferenceEquality") // the default instance itself, not an equal string
+        boolean absent = value == defaultValue; // NOPMD CompareObjectsWithEquals - the default instance came back
+        if (absent) {
+            checkHalf(receiver, key, true, true);
+            valueSeen(receiver, key, null);
+            return value;
+        }
+        seen(receiver, key, value, false);
+        return value;
+    }
+
+    /** The check half, the value seen and the value received, of a keyed read that returned {@code value}. */
+    private static @Nullable Object seen(Map<Object, Object> receiver, Object key, @Nullable Object value,
+                                         boolean absent) {
+        checkHalf(receiver, key, absent, true);
         valueSeen(receiver, key, value);
         return received(receiver, value);
     }
 
-    /** Weaves {@code Map.remove}. @param receiver the map @param key the key @return the removed value */
+    /**
+     * Weaves {@code Map.replace(K, V)}, a {@code put} that stores only over a present key (#2095).
+     * It is a window like {@code put}, and when it stored, the act half of a check-then-act: a
+     * {@code get} then {@code replace} of a value built from it loses an update as a {@code put}
+     * would. On a map that holds no null value ({@code ConcurrentMap}, {@code Hashtable}), a
+     * {@code null} back means the key was absent: nothing was stored, so nothing is published or
+     * acted on. Any other map may have stored over a key mapped to {@code null}, so its release stays
+     * (a missed race at worst, never a false one), and it acts on nothing.
+     *
+     * @param receiver the map
+     * @param key      the key whose present value is overwritten, matched with the pending check by equality
+     * @param value    what goes in over a present key, released to whoever reads it back
+     * @return the value replaced, or {@code null} when the key was absent
+     */
+    public static @Nullable Object mapReplace(Map<Object, Object> receiver, Object key, Object value) {
+        ControlledSchedule.point();
+        Perturbation.key(receiver, key, true); // a check-then-act on the key is a window (#2072)
+        record(receiver, "replace", true);
+        HappensBefore.@Nullable Withdrawable slot = publishingSlot(receiver, key);
+        boolean published = publishing(receiver, value);
+        storingGuarded(receiver, value);
+        boolean stored = false;
+        try {
+            Object previous = receiver.replace(key, value);
+            stored = previous != null || !nullFree(receiver);
+            if (previous != null) {
+                storedFuture(receiver, key, value);
+                missSettled(receiver, key); // over a value there is, so over no invalidation (#1945)
+                actHalf(receiver, key, value, false);
+            }
+            return previous;
+        } finally {
+            if (!stored) {
+                HappensBefore.withdraw(slot);
+            }
+            if (published && !stored) {
+                HappensBefore.retract(value);
+            }
+        }
+    }
+
+    /**
+     * Weaves {@code Map.replace(K, V, V)}, a compare-and-swap of one key (#2095). It stays a window,
+     * as {@code putIfAbsent} does, since the value it compares against was read before it and may
+     * have gone stale; but it is never the act half of a check-then-act, being the fix for one. A
+     * swap that went through consumes the thread's pending check, so the {@code get} of a retry loop
+     * does not pair with a later write.
+     *
+     * @param receiver the map
+     * @param key      the key swapped, whose pending check on this map the swap consumes
+     * @param oldValue what the caller read before, compared with what the key holds now
+     * @param newValue what goes in when the comparison holds, released to whoever reads it back
+     * @return whether the value was replaced
+     */
+    public static boolean mapReplace(Map<Object, Object> receiver, Object key, Object oldValue, Object newValue) {
+        ControlledSchedule.point();
+        Perturbation.key(receiver, key, true); // a read value goes stale between the get and the swap (#2072)
+        record(receiver, "replace", true);
+        HappensBefore.@Nullable Withdrawable slot = publishingSlot(receiver, key);
+        boolean published = publishing(receiver, newValue);
+        storingGuarded(receiver, newValue);
+        boolean stored = false;
+        try {
+            stored = receiver.replace(key, oldValue, newValue);
+            if (stored) {
+                storedFuture(receiver, key, newValue);
+                checkSettled(receiver, key);
+            }
+            return stored;
+        } finally {
+            if (!stored) {
+                HappensBefore.withdraw(slot);
+            }
+            if (published && !stored) {
+                HappensBefore.retract(newValue);
+            }
+        }
+    }
+
+    /**
+     * Weaves {@code Map.putAll} (#2095): a write of the map, and on a map that publishes its values,
+     * each key and value is released before the call, as {@link #mapPut} releases one. When the call
+     * throws part way, as a {@code ConcurrentHashMap} does at a null value, the release of every
+     * entry the map does not hold afterwards is withdrawn (#1418). Reading the source is the
+     * recording path, so whatever it throws is dropped and the call reports it. It is read here alone,
+     * since it may build its values as they are read, and what was read is what goes into a map whose
+     * {@code putAll} is the JDK's, as {@link #readOnce} does for an {@code addAll}.
+     *
+     * @param receiver the map copied into
+     * @param entries  the mappings copied, each published as a put of one would be
+     */
+    public static void mapPutAll(Map<Object, Object> receiver, Map<?, ?> entries) {
+        ControlledSchedule.point();
+        record(receiver, "putAll", true);
+        claimsUntracked(receiver);
+        NonAtomicConcurrentMapUpdateDetector detector =
+                AsyncTestContext.currentNonAtomicConcurrentMapUpdateDetector();
+        if (detector != null) {
+            detector.agentMissesSettled(receiver);
+        }
+        if (entries == null || !HappensBefore.publishesElements(receiver)) {
+            receiver.putAll(entries);
+            return;
+        }
+        List<Object[]> released = new ArrayList<>();
+        Map<?, ?> source = entries;
+        try {
+            for (Map.Entry<?, ?> entry : entries.entrySet()) {
+                Object key = entry.getKey();
+                Object value = entry.getValue();
+                HappensBefore.@Nullable Withdrawable slot = publishingSlot(receiver, key);
+                publishingKey(receiver, key);
+                released.add(new Object[] {key, value, slot, HappensBefore.releaseWithdrawable(value)});
+            }
+            if (JDK_PUT_ALL.get(receiver.getClass())) {
+                source = new EntriesRead(released);
+            }
+        } catch (RuntimeException unreadable) { // NOPMD AvoidCatchingGenericException - putAll below reports it
+            // nothing published past here
+        }
+        Object walks = MapWalkHooks.underWay(receiver);
+        List<Object> added = walks == null ? List.of()
+                : MapWalkHooks.lacking(walks, receiver, released.stream().map(entry -> entry[0]).toList());
+        boolean completed = false;
+        try {
+            receiver.putAll(source);
+            completed = true;
+            for (Object key : added) {
+                MapWalkHooks.added(walks, receiver, key);
+            }
+        } finally {
+            if (!completed) {
+                withdrawWhatPutAllDidNotStore(receiver, released);
+            }
+        }
+    }
+
+    /** The entries a {@code putAll} hook read, in order, for the call to store: looks no key up, so asks none. */
+    private static final class EntriesRead extends AbstractMap<Object, Object> {
+        private final List<Object[]> read;
+
+        EntriesRead(List<Object[]> read) {
+            this.read = read;
+        }
+
+        @Override
+        public Set<Map.Entry<Object, Object>> entrySet() {
+            return new AbstractSet<>() {
+                @Override
+                public Iterator<Map.Entry<Object, Object>> iterator() {
+                    Iterator<Object[]> each = read.iterator();
+                    return new Iterator<>() {
+                        @Override
+                        public boolean hasNext() {
+                            return each.hasNext();
+                        }
+
+                        @Override
+                        public Map.Entry<Object, Object> next() {
+                            Object[] entry = each.next();
+                            return new SimpleImmutableEntry<>(entry[0], entry[1]);
+                        }
+                    };
+                }
+
+                @Override
+                public int size() {
+                    return read.size();
+                }
+            };
+        }
+    }
+
+    /** Withdraws the releases of the entries a {@code putAll} that threw left out of {@code receiver}. */
+    @SuppressWarnings("ReferenceEquality") // the very value released
+    private static void withdrawWhatPutAllDidNotStore(Map<Object, Object> receiver, List<Object[]> released) {
+        for (Object[] entry : released) {
+            try {
+                if (receiver.get(entry[0]) != entry[1]) { // NOPMD CompareObjectsWithEquals - the instance released
+                    HappensBefore.withdraw((HappensBefore.Withdrawable) entry[2]);
+                    HappensBefore.withdraw((HappensBefore.Withdrawable) entry[3]);
+                }
+            } catch (RuntimeException unreadable) { // NOPMD AvoidCatchingGenericException - recording never fails the caller
+                // a key the map refuses to look up was not stored either; its release stays
+            }
+        }
+    }
+
+    /** {@return the last invalidation's position, read before a store calls the map (#1945)} */
+    private static long invalidationsSoFar() {
+        NonAtomicConcurrentMapUpdateDetector detector =
+                AsyncTestContext.currentNonAtomicConcurrentMapUpdateDetector();
+        return detector != null ? detector.agentNow() : 0;
+    }
+
+    /** Tells the check-then-act detector that the map itself computes {@code key}'s value now (#1945). */
+    private static void missSettled(Map<Object, Object> receiver, @Nullable Object key) {
+        NonAtomicConcurrentMapUpdateDetector detector =
+                AsyncTestContext.currentNonAtomicConcurrentMapUpdateDetector();
+        if (detector != null) {
+            detector.agentMissSettled(receiver, key);
+        }
+    }
+
+    /** {@return whether {@code map} holds no null value, so a null back from it means absent} */
+    private static boolean nullFree(Map<?, ?> map) {
+        return map instanceof java.util.concurrent.ConcurrentMap || map instanceof java.util.Hashtable;
+    }
+
+    /**
+     * Hands a compare-and-swap that went through to the check-then-act detector, which drops this
+     * thread's pending check only when it is on the same map and key (#2095).
+     */
+    private static void checkSettled(Map<Object, Object> receiver, @Nullable Object key) {
+        NonAtomicConcurrentMapUpdateDetector detector =
+                AsyncTestContext.currentNonAtomicConcurrentMapUpdateDetector();
+        if (detector != null && selfSynchronized(receiver)) {
+            detector.agentCheckSettled(receiver, key);
+        }
+    }
+
+    /**
+     * Weaves {@code Map.remove}.
+     *
+     * @param receiver the map
+     * @param key the key the woven call names, handed to the original call unchanged
+     * @return the removed value
+     */
     public static @Nullable Object mapRemove(Map<Object, Object> receiver, Object key) {
         ControlledSchedule.point();
         Perturbation.key(receiver, key, true); // a check-then-act on the key is a window (#2072)
         record(receiver, "remove", true);
         actHalf(receiver, key, null, true);
-        return received(receiver, receiver.remove(key));
+        NonAtomicConcurrentMapUpdateDetector claims = claimsFor(receiver);
+        int round = claims != null ? claims.claimRound() : 0;
+        NonAtomicConcurrentMapUpdateDetector detector =
+                AsyncTestContext.currentNonAtomicConcurrentMapUpdateDetector();
+        long started = detector != null ? detector.agentPosition() : 0;
+        Object removed = receiver.remove(key);
+        if (removed != null && claims != null) {
+            claims.agentClaim(receiver, key, true, round);
+        }
+        if (detector != null) {
+            if (removed == null) {
+                detector.agentInvalidated(receiver, key, false, started);
+            } else {
+                detector.agentRemoved(receiver, key);
+            }
+        }
+        return received(receiver, removed);
+    }
+
+    /**
+     * Weaves {@code Map.clear}, a write to the map as {@code Collection.clear} is, and an
+     * invalidation a value loaded before it may be put back over (#1945).
+     *
+     * @param receiver the map
+     */
+    public static void mapClear(Map<Object, Object> receiver) {
+        ControlledSchedule.point();
+        record(receiver, "clear", true);
+        NonAtomicConcurrentMapUpdateDetector detector =
+                AsyncTestContext.currentNonAtomicConcurrentMapUpdateDetector();
+        long started = 0;
+        if (detector != null) {
+            detector.agentClearing(receiver);
+            started = detector.agentPosition();
+        }
+        receiver.clear();
+        if (detector != null) {
+            detector.agentInvalidated(receiver, null, true, started);
+        }
     }
 
     /**
@@ -1754,6 +2310,42 @@ public final class AgentCollectionHooks {
                 AsyncTestContext.currentCompletableFutureCompletionLeakDetector();
         if (leaks != null) {
             leaks.recordObservedFutureStored(future, receiver, key);
+        }
+    }
+
+    /**
+     * Tells the run that a future is going into a JDK collection or queue (#1854), so one still in it,
+     * pending, at the end of the run is reported. Only a JDK one, as {@link #storedFuture} asks of a
+     * map: the run walks it then. Before the store is early enough, since only the end of the run asks.
+     */
+    private static void addingFuture(Collection<Object> receiver, @Nullable Object element) {
+        if (!(element instanceof CompletableFuture<?> future) || receiver.getClass().getClassLoader() != null) {
+            return;
+        }
+        se.deversity.asynctest.diagnostics.CompletableFutureCompletionLeakDetector leaks =
+                AsyncTestContext.currentCompletableFutureCompletionLeakDetector();
+        if (leaks != null) {
+            leaks.recordObservedFutureAdded(future, receiver);
+        }
+    }
+
+    /**
+     * Tells the run about every future of an {@code addAll} (#1854), as {@link #addingFuture} does for
+     * one. The source is read once more for it, so only a JDK one is: walking another runs its code. A JDK
+     * receiver is given a copy of any other ({@link #readOnce}).
+     */
+    private static void addingFutures(Collection<Object> receiver, @Nullable Collection<?> elements) {
+        if (elements == null || receiver.getClass().getClassLoader() != null
+                || elements.getClass().getClassLoader() != null
+                || AsyncTestContext.currentCompletableFutureCompletionLeakDetector() == null) {
+            return;
+        }
+        try {
+            for (Object element : elements) {
+                addingFuture(receiver, element);
+            }
+        } catch (RuntimeException ignored) { // NOPMD - recording never fails the caller
+            // addAll reads the same source next and reports what is wrong with it.
         }
     }
 
@@ -1866,10 +2458,10 @@ public final class AgentCollectionHooks {
      * An iterator over a container that orders its elements, acquiring each as it hands it out
      * (#1294): a for-each is a read of every element it visits.
      */
-    private static final class ReceivingIterator implements java.util.Iterator<Object> {
-        private final java.util.Iterator<Object> delegate;
+    private static final class ReceivingIterator implements Iterator<Object> {
+        private final Iterator<Object> delegate;
 
-        ReceivingIterator(java.util.Iterator<Object> delegate) {
+        ReceivingIterator(Iterator<Object> delegate) {
             this.delegate = delegate;
         }
 
@@ -1905,11 +2497,11 @@ public final class AgentCollectionHooks {
      * taken as a {@code get} would take it, under the locks held when {@code next} is called. It
      * delegates every call, so it behaves as the original does, but it is not the original's class.
      */
-    private static final class GuardedIterator implements java.util.Iterator<Object> {
+    private static final class GuardedIterator implements Iterator<Object> {
         private final Object container;
-        private final java.util.Iterator<Object> delegate;
+        private final Iterator<Object> delegate;
 
-        GuardedIterator(Object container, java.util.Iterator<Object> delegate) {
+        GuardedIterator(Object container, Iterator<Object> delegate) {
             this.container = container;
             this.delegate = delegate;
         }
@@ -2029,18 +2621,34 @@ public final class AgentCollectionHooks {
         // a member added to it after the map compared it can be told apart (#1955). Numbered before
         // the read, so the detector counts only adds that came after: an entry swapped in between
         // the read and the removal holds none of the members of the one read.
-        NonAtomicConcurrentMapUpdateDetector detector = value instanceof Collection<?> && followsValues(receiver)
+        NonAtomicConcurrentMapUpdateDetector detector = value instanceof Collection<?>
                 ? AsyncTestContext.currentNonAtomicConcurrentMapUpdateDetector() : null;
+        if (detector != null && !followsValues(receiver)) {
+            detector = null;
+        }
         long started = detector != null ? detector.agentRemovalStarts() : -1;
-        Object live = null;
-        if (started >= 0) {
-            try {
-                live = receiver.get(key);
-            } catch (RuntimeException unreadable) { // the removal answers the caller, as it would have
-                live = null;
+        NonAtomicConcurrentMapUpdateDetector claims = claimsFor(receiver);
+        int round = claims != null ? claims.claimRound() : 0;
+        Object monitor = started >= 0 ? NonAtomicConcurrentMapUpdateDetector.removalMonitorOf(receiver) : null;
+        Object live;
+        boolean removed;
+        if (monitor == null) {
+            live = started >= 0 ? liveValue(receiver, key) : null;
+            removed = receiver.remove(key, value);
+        } else {
+            // A Hashtable or synchronizedMap removes under this monitor, which it takes again
+            // inside: held across both, the entry read is the one the removal compares (#2103).
+            synchronized (monitor) {
+                live = liveValue(receiver, key);
+                removed = receiver.remove(key, value);
             }
         }
-        boolean removed = receiver.remove(key, value);
+        if (removed) {
+            MapWalkHooks.taken(receiver, key);
+        }
+        if (removed && claims != null) {
+            claims.agentClaim(receiver, key, true, round);
+        }
         if (removed && live != null && detector != null) {
             try {
                 detector.agentValueUnlinked(receiver, key, live, value, started);
@@ -2051,7 +2659,22 @@ public final class AgentCollectionHooks {
         return removed;
     }
 
-    /** Weaves {@code Map.containsKey}. @param receiver the map @param key the key @return whether the key is present */
+    /** The entry a conditional removal is about to compare, or {@code null} when reading it failed. */
+    private static @Nullable Object liveValue(Map<Object, Object> receiver, @Nullable Object key) {
+        try {
+            return receiver.get(key);
+        } catch (RuntimeException unreadable) { // the removal answers the caller, as it would have
+            return null;
+        }
+    }
+
+    /**
+     * Weaves {@code Map.containsKey}.
+     *
+     * @param receiver the map
+     * @param key the key the woven call names, handed to the original call unchanged
+     * @return whether the key is present
+     */
     public static boolean mapContainsKey(Map<Object, Object> receiver, Object key) {
         ControlledSchedule.point();
         Perturbation.key(receiver, key, false); // a check-then-act on the key is a window (#2072)
@@ -2073,6 +2696,11 @@ public final class AgentCollectionHooks {
         ControlledSchedule.point();
         int size = receiver.size();
         keylessCheck(receiver, false);
+        NonAtomicConcurrentMapUpdateDetector detector =
+                AsyncTestContext.currentNonAtomicConcurrentMapUpdateDetector();
+        if (detector != null) {
+            detector.agentSized(receiver);
+        }
         return size;
     }
 
@@ -2097,38 +2725,64 @@ public final class AgentCollectionHooks {
     // and recorded as the write it is: on a plain map they are as unsafe as a put (#1499). The
     // record skips the maps that synchronize themselves, so the stand-in's maps are not recorded.
 
-    /** Weaves {@code Map.compute}. @param receiver the map @param key the key @param remapping the function @return the new value */
+    /**
+     * Weaves {@code Map.compute}.
+     *
+     * @param receiver the map
+     * @param key the key the woven call names, handed to the original call unchanged
+     * @param remapping the function
+     * @return the new value
+     */
     public static @Nullable Object mapCompute(Map<Object, Object> receiver, Object key,
             BiFunction<Object, Object, Object> remapping) {
         ControlledSchedule.point();
         Perturbation.key(receiver, key, true); // a check-then-act on the key is a window (#2072)
         record(receiver, "compute", true);
+        claimsUntracked(receiver);
+        missSettled(receiver, key);
         Object token = AtomicMapUpdateTokens.tokenFor(receiver, key);
         HeldLocks.acquired(token);
         try {
             publishingKey(receiver, key);
-            return received(receiver, receiver.compute(key, publishing(receiver, remapping, token)));
+            return received(receiver, MapWalkHooks.compute(receiver, key, publishing(receiver, remapping, token)));
         } finally {
             HeldLocks.released(token);
         }
     }
 
-    /** Weaves {@code Map.computeIfPresent}. @param receiver the map @param key the key @param remapping the function @return the new value */
+    /**
+     * Weaves {@code Map.computeIfPresent}.
+     *
+     * @param receiver the map
+     * @param key the key the woven call names, handed to the original call unchanged
+     * @param remapping the function
+     * @return the new value
+     */
     public static @Nullable Object mapComputeIfPresent(Map<Object, Object> receiver, Object key,
             BiFunction<Object, Object, Object> remapping) {
         ControlledSchedule.point();
         Perturbation.key(receiver, key, true); // a check-then-act on the key is a window (#2072)
         record(receiver, "computeIfPresent", true);
+        claimsUntracked(receiver);
+        missSettled(receiver, key);
         Object token = AtomicMapUpdateTokens.tokenFor(receiver, key);
         HeldLocks.acquired(token);
         try {
-            return received(receiver, receiver.computeIfPresent(key, publishing(receiver, remapping, token)));
+            return received(receiver,
+                    MapWalkHooks.computeIfPresent(receiver, key, publishing(receiver, remapping, token)));
         } finally {
             HeldLocks.released(token);
         }
     }
 
-    /** Weaves {@code Map.computeIfAbsent}. @param receiver the map @param key the key @param mapping the function @return the current or computed value */
+    /**
+     * Weaves {@code Map.computeIfAbsent}.
+     *
+     * @param receiver the map
+     * @param key the key the woven call names, handed to the original call unchanged
+     * @param mapping the function
+     * @return the current or computed value
+     */
     public static @Nullable Object mapComputeIfAbsent(Map<Object, Object> receiver, Object key,
             Function<Object, Object> mapping) {
         ControlledSchedule.point();
@@ -2139,6 +2793,8 @@ public final class AgentCollectionHooks {
             Perturbation.key(receiver, key, true); // a check-then-act on the key is a window (#2072)
         }
         record(receiver, "computeIfAbsent", true);
+        claimsUntracked(receiver);
+        missSettled(receiver, key);
         Object token = AtomicMapUpdateTokens.tokenFor(receiver, key);
         HeldLocks.acquired(token);
         try {
@@ -2154,7 +2810,16 @@ public final class AgentCollectionHooks {
                     return stored;
                 };
             }
+            Object walks = MapWalkHooks.underWay(receiver);
+            java.util.concurrent.atomic.AtomicBoolean computed =
+                    walks != null && publishing != null ? new java.util.concurrent.atomic.AtomicBoolean() : null;
+            if (computed != null) {
+                publishing = MapWalkHooks.noting(publishing, computed);
+            }
             Object current = receiver.computeIfAbsent(key, publishing);
+            if (computed != null && computed.get()) {
+                MapWalkHooks.added(walks, receiver, key);
+            }
             storedFuture(receiver, key, current);
             valueSeen(receiver, key, current);
             return received(receiver, current);
@@ -2163,13 +2828,23 @@ public final class AgentCollectionHooks {
         }
     }
 
-    /** Weaves {@code Map.merge}. @param receiver the map @param key the key @param value the value to merge @param remapping the function @return the new value */
+    /**
+     * Weaves {@code Map.merge}.
+     *
+     * @param receiver the map
+     * @param key the key the woven call names, handed to the original call unchanged
+     * @param value the value to merge
+     * @param remapping the function
+     * @return the new value
+     */
     @SuppressWarnings("ReferenceEquality") // the same object went in, or it did not
     public static @Nullable Object mapMerge(Map<Object, Object> receiver, Object key, Object value,
             BiFunction<Object, Object, Object> remapping) {
         ControlledSchedule.point();
         Perturbation.key(receiver, key, true); // a check-then-act on the key is a window (#2072)
         record(receiver, "merge", true);
+        claimsUntracked(receiver);
+        missSettled(receiver, key);
         Object token = AtomicMapUpdateTokens.tokenFor(receiver, key);
         HeldLocks.acquired(token);
         try {
@@ -2183,7 +2858,7 @@ public final class AgentCollectionHooks {
             boolean completed = false;
             Object merged = null;
             try {
-                merged = receiver.merge(key, value, publishing(receiver, remapping, token));
+                merged = MapWalkHooks.merge(receiver, key, value, publishing(receiver, remapping, token));
                 completed = true;
             } finally {
                 // A merge that threw, from the map or the function, stored nothing (#1418).
@@ -2200,12 +2875,25 @@ public final class AgentCollectionHooks {
         }
     }
 
-    /** Weaves {@code Collection.add}. @param receiver the collection @param element the element @return whether it changed */
+    /**
+     * Weaves {@code Collection.add}.
+     *
+     * @param receiver the collection
+     * @param element the element added, handed to the original call unchanged
+     * @return whether it changed
+     */
     public static boolean collectionAdd(Collection<Object> receiver, Object element) {
         return collectionAdd(receiver, element, null);
     }
 
-    /** Weaves {@code Collection.add}, with the enclosing method's own monitor (#796). @param receiver the collection @param element the element @param monitor the enclosing method's own monitor, {@code this} or a static synchronized method's class, counted when this thread holds it; {@code null} for none @return whether it changed */
+    /**
+     * Weaves {@code Collection.add}, with the enclosing method's own monitor (#796).
+     *
+     * @param receiver the collection
+     * @param element the element added, handed to the original call unchanged
+     * @param monitor the enclosing method's own monitor, {@code this} or a static synchronized method's class, counted when this thread holds it; {@code null} for none
+     * @return whether it changed
+     */
     public static boolean collectionAdd(Collection<Object> receiver, Object element,
                                         @Nullable Object monitor) {
         ControlledSchedule.point();
@@ -2215,6 +2903,7 @@ public final class AgentCollectionHooks {
             // Queue.add is an offer that throws instead of returning false (#630).
             TelemetryRegistry.ownershipOffered(element, receiver, monitor);
         storingGuarded(receiver, element);
+            elementAdding(receiver, element); // a queue held as a map's value loses members too (#2102)
             boolean added = false;
             try {
                 added = receiver.add(element);
@@ -2241,12 +2930,25 @@ public final class AgentCollectionHooks {
         return added;
     }
 
-    /** Weaves {@code Collection.remove}. @param receiver the collection @param element the element @return whether it changed */
+    /**
+     * Weaves {@code Collection.remove}.
+     *
+     * @param receiver the collection
+     * @param element the element looked for, matched by the receiver's own equality
+     * @return whether it changed
+     */
     public static boolean collectionRemove(Collection<Object> receiver, Object element) {
         return collectionRemove(receiver, element, null);
     }
 
-    /** Weaves {@code Collection.remove}, with the enclosing method's own monitor (#796). @param receiver the collection @param element the element @param monitor the enclosing method's own monitor, {@code this} or a static synchronized method's class, counted when this thread holds it; {@code null} for none @return whether it changed */
+    /**
+     * Weaves {@code Collection.remove}, with the enclosing method's own monitor (#796).
+     *
+     * @param receiver the collection
+     * @param element the element looked for, matched by the receiver's own equality
+     * @param monitor the enclosing method's own monitor, {@code this} or a static synchronized method's class, counted when this thread holds it; {@code null} for none
+     * @return whether it changed
+     */
     public static boolean collectionRemove(Collection<Object> receiver, Object element,
                                            @Nullable Object monitor) {
         ControlledSchedule.point();
@@ -2309,6 +3011,67 @@ public final class AgentCollectionHooks {
         if (receiver instanceof Queue && Boolean.TRUE.equals(ADDS_ONE_BY_ONE.get(receiver.getClass()))) {
             return addEach(receiver, elements, monitor);
         }
+        return addTogether(receiver, readOnce(receiver, elements), monitor);
+    }
+
+    /** Per collection class: whether the {@code addAll} that runs on it is the JDK's. */
+    private static final ClassValue<Boolean> JDK_ADD_ALL = new ClassValue<>() {
+        @Override
+        protected Boolean computeValue(Class<?> type) {
+            return declaredByTheJdk(type, "addAll", Collection.class);
+        }
+    };
+
+    /** Per map class: whether the {@code putAll} that runs on it is the JDK's. */
+    private static final ClassValue<Boolean> JDK_PUT_ALL = new ClassValue<>() {
+        @Override
+        protected Boolean computeValue(Class<?> type) {
+            return declaredByTheJdk(type, "putAll", Map.class);
+        }
+    };
+
+    private static boolean declaredByTheJdk(Class<?> type, String name, Class<?> parameter) {
+        try {
+            return type.getMethod(name, parameter).getDeclaringClass().getClassLoader() == null;
+        } catch (NoSuchMethodException | LinkageError unreadable) {
+            return false; // not known to be, so the receiver gets the caller's own source
+        }
+    }
+
+    /**
+     * {@return what to add in place of {@code elements}} The hook reads the source before the call that
+     * stores it, and a source that builds its elements as it is read, a lazy view, would then build them
+     * twice and hand over objects the hook never saw. So where the hook reads it, the source is copied
+     * here, once, and the copy is what goes in. Its class is not asked: a JDK view may stand over a lazy
+     * source (#2225). A receiver whose {@code addAll} is not the JDK's gets the caller's own source, since
+     * it may ask what that is, and so does one added to itself, which a queue refuses. One that cannot be
+     * read is left for {@code addAll} to fail on.
+     */
+    @SuppressWarnings("ReferenceEquality") // the source being the receiver itself
+    private static Collection<? extends Object> readOnce(Collection<Object> receiver,
+                                                         Collection<? extends Object> elements) {
+        if (elements == null || elements == receiver // NOPMD CompareObjectsWithEquals - itself, as a queue asks
+                || !readsSource(receiver) || !JDK_ADD_ALL.get(receiver.getClass())) {
+            return elements;
+        }
+        try {
+            Object[] read = elements.toArray();
+            return read == null ? elements : Arrays.asList(read);
+        } catch (RuntimeException unreadable) { // NOPMD - addAll reads the same source and reports it
+            return elements;
+        }
+    }
+
+    /** {@return whether an {@code addAll} into {@code receiver} has the hook read the elements first} */
+    private static boolean readsSource(Collection<Object> receiver) {
+        return receiver instanceof Queue || HappensBefore.publishesElements(receiver)
+                || AsyncTestContext.currentCompletableFutureCompletionLeakDetector() != null
+                || AsyncTestContext.currentNonAtomicConcurrentMapUpdateDetector() != null;
+    }
+
+    /** {@link #collectionAddAll(Collection, Collection, Object)} for a receiver that takes the batch whole. */
+    private static boolean addTogether(Collection<Object> receiver, Collection<? extends Object> elements,
+                                       @Nullable Object monitor) {
         if (receiver instanceof Queue && elements != null) {
             try {
                 for (Object element : elements) {
@@ -2319,6 +3082,7 @@ public final class AgentCollectionHooks {
                 // addAll below reads the same source and reports what is wrong with it.
             }
             boolean completed = false;
+            addingFirstOf(receiver, elements);
             try {
                 boolean changed = receiver.addAll(elements);
                 completed = true;
@@ -2330,6 +3094,7 @@ public final class AgentCollectionHooks {
             }
         }
         if (elements == null || !HappensBefore.publishesElements(receiver)) {
+            addingFirstOf(receiver, elements);
             return receiver.addAll(elements);
         }
         Object[] released = null;
@@ -2345,6 +3110,7 @@ public final class AgentCollectionHooks {
         }
         boolean changed = false;
         boolean completed = false;
+        addingFirstOf(receiver, elements);
         try {
             changed = receiver.addAll(elements);
             completed = true;
@@ -2367,7 +3133,7 @@ public final class AgentCollectionHooks {
                                           HappensBefore.@Nullable Withdrawable[] releases,
                                           boolean completed) {
         try {
-            java.util.Set<Object> held = java.util.Collections.newSetFromMap(new java.util.IdentityHashMap<>());
+            Set<Object> held = Collections.newSetFromMap(new java.util.IdentityHashMap<>());
             if (!completed) {
                 held.addAll(receiver);
             }
@@ -2393,7 +3159,7 @@ public final class AgentCollectionHooks {
      */
     private static void withdrawWhatDidNotGoIn(Collection<Object> queue, Collection<? extends Object> elements) {
         try {
-            java.util.Set<Object> held = java.util.Collections.newSetFromMap(new java.util.IdentityHashMap<>());
+            Set<Object> held = Collections.newSetFromMap(new java.util.IdentityHashMap<>());
             held.addAll(queue);
             for (Object element : elements) {
                 if (!held.contains(element)) {
@@ -2424,7 +3190,14 @@ public final class AgentCollectionHooks {
             throw new IllegalArgumentException();
         }
         boolean modified = false;
-        for (Object element : elements) {
+        boolean first = true;
+        for (Object element : elements) { // the only read of the source, as AbstractQueue's is
+            if (first) {
+                addingFirstOf(receiver, Collections.singletonList(element)); // once, before the first add stores
+                first = false;
+            } else {
+                addingFuture(receiver, element);
+            }
             TelemetryRegistry.ownershipOffered(element, receiver, monitor);
         storingGuarded(receiver, element);
             boolean added = false;
@@ -2460,33 +3233,114 @@ public final class AgentCollectionHooks {
         return removed;
     }
 
-    /** Weaves {@code Collection.contains}. @param receiver the collection @param element the element @return whether present */
+    /**
+     * Weaves {@code List.sort}, a write whose comparator a synchronized wrapper calls under its lock (#2269).
+     *
+     * @param receiver   the list
+     * @param comparator the order, or {@code null} for the natural one
+     */
+    public static void listSort(List<Object> receiver, java.util.@Nullable Comparator<? super Object> comparator) {
+        ControlledSchedule.point();
+        record(receiver, "sort", true);
+        receiver.sort(comparator);
+    }
+
+    /**
+     * Weaves {@code Collections.sort(List)}, which only calls {@code List.sort} (#2269).
+     *
+     * @param list sorted in place, by its elements' own order
+     */
+    public static void collectionsSort(List<Object> list) {
+        listSort(list, null);
+    }
+
+    /**
+     * Weaves {@code Collections.sort(List, Comparator)}, which only calls {@code List.sort} (#2269).
+     *
+     * @param list       sorted in place
+     * @param comparator the order, or {@code null} for the natural one
+     */
+    public static void collectionsSort(List<Object> list, java.util.@Nullable Comparator<? super Object> comparator) {
+        listSort(list, comparator);
+    }
+
+    /**
+     * Weaves {@code List.replaceAll}, a write like {@link #listSort} (#2269).
+     *
+     * @param receiver the list
+     * @param operator what computes each new element
+     */
+    public static void listReplaceAll(List<Object> receiver, java.util.function.UnaryOperator<Object> operator) {
+        ControlledSchedule.point();
+        record(receiver, "replaceAll", true);
+        receiver.replaceAll(operator);
+    }
+
+    /**
+     * Weaves {@code Map.replaceAll}, a write like {@link #listSort} (#2269).
+     *
+     * @param receiver the map
+     * @param function what computes each new value
+     */
+    public static void mapReplaceAll(Map<Object, Object> receiver,
+                                     BiFunction<? super Object, ? super Object, ?> function) {
+        ControlledSchedule.point();
+        record(receiver, "replaceAll", true);
+        receiver.replaceAll(function);
+    }
+
+    /**
+     * Weaves {@code Collection.contains}.
+     *
+     * @param receiver the collection
+     * @param element the element looked for, matched by the receiver's own equality
+     * @return whether present
+     */
     public static boolean collectionContains(Collection<Object> receiver, Object element) {
         ControlledSchedule.point();
         record(receiver, "contains", false);
+        MapWalkHooks.used(receiver, false);
         boolean found = receiver.contains(element);
         checkedSynchronizedList(receiver, element, found);
         return found;
     }
 
-    /** Weaves {@code Collection.clear}. @param receiver the collection */
+    /**
+     * Weaves {@code Collection.clear}.
+     *
+     * @param receiver the collection
+     */
     public static void collectionClear(Collection<Object> receiver) {
         ControlledSchedule.point();
         record(receiver, "clear", true);
         receiver.clear();
     }
 
-    /** Weaves {@code List.get}. @param receiver the list @param index the index @return the element */
+    /**
+     * Weaves {@code List.get}.
+     *
+     * @param receiver the list
+     * @param index the position read, handed on unchanged, so one out of range throws as the original call does
+     * @return the element
+     */
     public static @Nullable Object listGet(List<Object> receiver, int index) {
         ControlledSchedule.point();
         record(receiver, "get", false);
         return received(receiver, receiver.get(index));
     }
 
-    /** Weaves {@code List.set}. @param receiver the list @param index the index @param element the element @return the previous element */
+    /**
+     * Weaves {@code List.set}.
+     *
+     * @param receiver the list
+     * @param index the position written, handed on unchanged, so one out of range throws as the original call does
+     * @param element the element stored at {@code index}, handed on unchanged
+     * @return the previous element
+     */
     public static @Nullable Object listSet(List<Object> receiver, int index, Object element) {
         ControlledSchedule.point();
         record(receiver, "set", true);
+        addingFuture(receiver, element);
         publishing(receiver, element);
         storingGuarded(receiver, element);
         return receiver.set(index, element);
@@ -2506,6 +3360,8 @@ public final class AgentCollectionHooks {
         record(receiver, "add", true);
         boolean published = publishing(receiver, element);
         storingGuarded(receiver, element);
+        // Numbered before it stores, like a set's add (#1955, #2102).
+        elementAdding(receiver, element);
         boolean added = false;
         try {
             receiver.add(index, element);
@@ -2531,12 +3387,25 @@ public final class AgentCollectionHooks {
         return received(receiver, receiver.remove(index));
     }
 
-    /** Weaves {@code Queue.offer}. @param receiver the queue @param element the element @return whether it was accepted */
+    /**
+     * Weaves {@code Queue.offer}.
+     *
+     * @param receiver the queue
+     * @param element the element added, handed to the original call unchanged
+     * @return whether it was accepted
+     */
     public static boolean queueOffer(Queue<Object> receiver, Object element) {
         return queueOffer(receiver, element, null);
     }
 
-    /** Weaves {@code Queue.offer}, with the enclosing method's own monitor (#796). @param receiver the queue @param element the element @param monitor the enclosing method's own monitor, {@code this} or a static synchronized method's class, counted when this thread holds it; {@code null} for none @return whether it was accepted */
+    /**
+     * Weaves {@code Queue.offer}, with the enclosing method's own monitor (#796).
+     *
+     * @param receiver the queue
+     * @param element the element added, handed to the original call unchanged
+     * @param monitor the enclosing method's own monitor, {@code this} or a static synchronized method's class, counted when this thread holds it; {@code null} for none
+     * @return whether it was accepted
+     */
     public static boolean queueOffer(Queue<Object> receiver, Object element,
                                      @Nullable Object monitor) {
         ControlledSchedule.point();
@@ -2544,6 +3413,8 @@ public final class AgentCollectionHooks {
         // Before the offer, so the take that removes the element drains after it (#630).
         TelemetryRegistry.ownershipOffered(element, receiver, monitor);
         storingGuarded(receiver, element);
+        // Numbered before it stores, like a set's add (#1955, #2102).
+        elementAdding(receiver, element);
         boolean accepted = false;
         try {
             accepted = receiver.offer(element);
@@ -2555,17 +3426,29 @@ public final class AgentCollectionHooks {
         return accepted;
     }
 
-    /** Weaves {@code Queue.poll}. @param receiver the queue @return the head, or null */
+    /**
+     * Weaves {@code Queue.poll}.
+     *
+     * @param receiver the queue
+     * @return the head, or null
+     */
     public static @Nullable Object queuePoll(Queue<Object> receiver) {
         return queuePoll(receiver, null);
     }
 
-    /** Weaves {@code Queue.poll}, with the enclosing method's own monitor (#796). @param receiver the queue @param monitor the enclosing method's own monitor, {@code this} or a static synchronized method's class, counted when this thread holds it; {@code null} for none @return the head, or null */
+    /**
+     * Weaves {@code Queue.poll}, with the enclosing method's own monitor (#796).
+     *
+     * @param receiver the queue
+     * @param monitor the enclosing method's own monitor, {@code this} or a static synchronized method's class, counted when this thread holds it; {@code null} for none
+     * @return the head, or null
+     */
     public static @Nullable Object queuePoll(Queue<Object> receiver,
                                              @Nullable Object monitor) {
         ControlledSchedule.point();
         record(receiver, "poll", true);
         Object taken = receiver.poll();
+        headSeen(receiver, taken);
         BlockingQueueDetector detector = queueDetector(receiver);
         if (detector != null) {
             detector.agentPolled(receiver);
@@ -2604,6 +3487,7 @@ public final class AgentCollectionHooks {
         ControlledSchedule.point();
         record(receiver, "poll", true);
         Object taken = receiver.poll();
+        headSeen(receiver, taken);
         BlockingQueueDetector detector = queueDetector(receiver);
         if (detector != null) {
             detector.agentUncheckedPoll(receiver, taken);
@@ -2613,11 +3497,23 @@ public final class AgentCollectionHooks {
         return taken;
     }
 
-    /** Weaves {@code Queue.isEmpty} (#1249). @param receiver the queue @return whether it was empty */
+    /**
+     * Weaves {@code Queue.isEmpty} (#1249).
+     *
+     * @param receiver the queue
+     * @return whether it was empty
+     */
     public static boolean queueIsEmpty(Queue<Object> receiver) {
         ControlledSchedule.point();
         record(receiver, "isEmpty", false);
+        // A queue held as a map's value, about to be dropped (#2115): numbered before the call, so
+        // an add numbered after it and found in the queue was stored after the call read it.
+        NonAtomicConcurrentMapUpdateDetector values = AsyncTestContext.currentNonAtomicConcurrentMapUpdateDetector();
+        long checkedAt = values != null ? values.agentEmptinessChecking(receiver) : -1;
         boolean empty = receiver.isEmpty();
+        if (values != null && checkedAt >= 0) {
+            values.agentEmptinessSeen(receiver, empty, checkedAt);
+        }
         BlockingQueueDetector detector = queueDetector(receiver);
         if (detector != null) {
             // The head this answer was about; null when a peer emptied the queue since, which
@@ -2636,7 +3532,12 @@ public final class AgentCollectionHooks {
         return name.startsWith("java.") || name.startsWith("javax.");
     }
 
-    /** Weaves {@code Queue.element} (#1249). @param receiver the queue @return the head */
+    /**
+     * Weaves {@code Queue.element} (#1249).
+     *
+     * @param receiver the queue
+     * @return the head
+     */
     public static Object queueElement(Queue<Object> receiver) {
         ControlledSchedule.point();
         record(receiver, "element", false);
@@ -2669,11 +3570,17 @@ public final class AgentCollectionHooks {
         return AsyncTestContext.currentBlockingQueueDetector();
     }
 
-    /** Weaves {@code Queue.peek}. @param receiver the queue @return the head, or null */
+    /**
+     * Weaves {@code Queue.peek}.
+     *
+     * @param receiver the queue
+     * @return the head, or null
+     */
     public static @Nullable Object queuePeek(Queue<Object> receiver) {
         ControlledSchedule.point();
         record(receiver, "peek", false);
         Object head = receiver.peek();
+        headSeen(receiver, head);
         BlockingQueueDetector detector = queueDetector(receiver);
         if (detector != null) {
             detector.agentHeadCheck(receiver, head, true);
@@ -2684,18 +3591,33 @@ public final class AgentCollectionHooks {
     // ---- The entry and removal forms #664 left unwoven (#692). Offers publish before the
     //      structure accepts the element and takes after it let go, like offer and poll above.
 
-    /** Weaves {@code Deque.offerFirst}, an offer at one end (#692). @param receiver the deque @param element the element @return whether it was accepted */
+    /**
+     * Weaves {@code Deque.offerFirst}, an offer at one end (#692).
+     *
+     * @param receiver the deque
+     * @param element the element added, handed to the original call unchanged
+     * @return whether it was accepted
+     */
     public static boolean dequeOfferFirst(Deque<Object> receiver, Object element) {
         return dequeOfferFirst(receiver, element, null);
     }
 
-    /** Weaves {@code Deque.offerFirst}, an offer at one end (#692), with the enclosing method's own monitor (#796). @param receiver the deque @param element the element @param monitor the enclosing method's own monitor, {@code this} or a static synchronized method's class, counted when this thread holds it; {@code null} for none @return whether it was accepted */
+    /**
+     * Weaves {@code Deque.offerFirst}, an offer at one end (#692), with the enclosing method's own monitor (#796).
+     *
+     * @param receiver the deque
+     * @param element the element added, handed to the original call unchanged
+     * @param monitor the enclosing method's own monitor, {@code this} or a static synchronized method's class, counted when this thread holds it; {@code null} for none
+     * @return whether it was accepted
+     */
     public static boolean dequeOfferFirst(Deque<Object> receiver, Object element,
                                           @Nullable Object monitor) {
         ControlledSchedule.point();
         record(receiver, "offerFirst", true);
         TelemetryRegistry.ownershipOffered(element, receiver, monitor);
         storingGuarded(receiver, element);
+        // Numbered before it stores, like a set's add (#1955, #2102).
+        elementAdding(receiver, element);
         boolean accepted = false;
         try {
             accepted = receiver.offerFirst(element);
@@ -2707,18 +3629,33 @@ public final class AgentCollectionHooks {
         return accepted;
     }
 
-    /** Weaves {@code Deque.offerLast}, an offer at one end (#692). @param receiver the deque @param element the element @return whether it was accepted */
+    /**
+     * Weaves {@code Deque.offerLast}, an offer at one end (#692).
+     *
+     * @param receiver the deque
+     * @param element the element added, handed to the original call unchanged
+     * @return whether it was accepted
+     */
     public static boolean dequeOfferLast(Deque<Object> receiver, Object element) {
         return dequeOfferLast(receiver, element, null);
     }
 
-    /** Weaves {@code Deque.offerLast}, an offer at one end (#692), with the enclosing method's own monitor (#796). @param receiver the deque @param element the element @param monitor the enclosing method's own monitor, {@code this} or a static synchronized method's class, counted when this thread holds it; {@code null} for none @return whether it was accepted */
+    /**
+     * Weaves {@code Deque.offerLast}, an offer at one end (#692), with the enclosing method's own monitor (#796).
+     *
+     * @param receiver the deque
+     * @param element the element added, handed to the original call unchanged
+     * @param monitor the enclosing method's own monitor, {@code this} or a static synchronized method's class, counted when this thread holds it; {@code null} for none
+     * @return whether it was accepted
+     */
     public static boolean dequeOfferLast(Deque<Object> receiver, Object element,
                                          @Nullable Object monitor) {
         ControlledSchedule.point();
         record(receiver, "offerLast", true);
         TelemetryRegistry.ownershipOffered(element, receiver, monitor);
         storingGuarded(receiver, element);
+        // Numbered before it stores, like a set's add (#1955, #2102).
+        elementAdding(receiver, element);
         boolean accepted = false;
         try {
             accepted = receiver.offerLast(element);
@@ -2730,18 +3667,31 @@ public final class AgentCollectionHooks {
         return accepted;
     }
 
-    /** Weaves {@code Deque.addFirst}, an offer at one end (#692). @param receiver the deque @param element the element */
+    /**
+     * Weaves {@code Deque.addFirst}, an offer at one end (#692).
+     *
+     * @param receiver the deque
+     * @param element the element added, handed to the original call unchanged
+     */
     public static void dequeAddFirst(Deque<Object> receiver, Object element) {
         dequeAddFirst(receiver, element, null);
     }
 
-    /** Weaves {@code Deque.addFirst}, an offer at one end (#692), with the enclosing method's own monitor (#796). @param receiver the deque @param element the element @param monitor the enclosing method's own monitor, {@code this} or a static synchronized method's class, counted when this thread holds it; {@code null} for none */
+    /**
+     * Weaves {@code Deque.addFirst}, an offer at one end (#692), with the enclosing method's own monitor (#796).
+     *
+     * @param receiver the deque
+     * @param element the element added, handed to the original call unchanged
+     * @param monitor the enclosing method's own monitor, {@code this} or a static synchronized method's class, counted when this thread holds it; {@code null} for none
+     */
     public static void dequeAddFirst(Deque<Object> receiver, Object element,
                                      @Nullable Object monitor) {
         ControlledSchedule.point();
         record(receiver, "addFirst", true);
         TelemetryRegistry.ownershipOffered(element, receiver, monitor);
         storingGuarded(receiver, element);
+        // Numbered before it stores, like a set's add (#1955, #2102).
+        elementAdding(receiver, element);
         boolean accepted = false;
         try {
             receiver.addFirst(element);
@@ -2753,18 +3703,31 @@ public final class AgentCollectionHooks {
         }
     }
 
-    /** Weaves {@code Deque.addLast}, an offer at one end (#692). @param receiver the deque @param element the element */
+    /**
+     * Weaves {@code Deque.addLast}, an offer at one end (#692).
+     *
+     * @param receiver the deque
+     * @param element the element added, handed to the original call unchanged
+     */
     public static void dequeAddLast(Deque<Object> receiver, Object element) {
         dequeAddLast(receiver, element, null);
     }
 
-    /** Weaves {@code Deque.addLast}, an offer at one end (#692), with the enclosing method's own monitor (#796). @param receiver the deque @param element the element @param monitor the enclosing method's own monitor, {@code this} or a static synchronized method's class, counted when this thread holds it; {@code null} for none */
+    /**
+     * Weaves {@code Deque.addLast}, an offer at one end (#692), with the enclosing method's own monitor (#796).
+     *
+     * @param receiver the deque
+     * @param element the element added, handed to the original call unchanged
+     * @param monitor the enclosing method's own monitor, {@code this} or a static synchronized method's class, counted when this thread holds it; {@code null} for none
+     */
     public static void dequeAddLast(Deque<Object> receiver, Object element,
                                     @Nullable Object monitor) {
         ControlledSchedule.point();
         record(receiver, "addLast", true);
         TelemetryRegistry.ownershipOffered(element, receiver, monitor);
         storingGuarded(receiver, element);
+        // Numbered before it stores, like a set's add (#1955, #2102).
+        elementAdding(receiver, element);
         boolean accepted = false;
         try {
             receiver.addLast(element);
@@ -2776,18 +3739,31 @@ public final class AgentCollectionHooks {
         }
     }
 
-    /** Weaves {@code Deque.push}, an offer at one end (#692). @param receiver the deque @param element the element */
+    /**
+     * Weaves {@code Deque.push}, an offer at one end (#692).
+     *
+     * @param receiver the deque
+     * @param element the element added, handed to the original call unchanged
+     */
     public static void dequePush(Deque<Object> receiver, Object element) {
         dequePush(receiver, element, null);
     }
 
-    /** Weaves {@code Deque.push}, an offer at one end (#692), with the enclosing method's own monitor (#796). @param receiver the deque @param element the element @param monitor the enclosing method's own monitor, {@code this} or a static synchronized method's class, counted when this thread holds it; {@code null} for none */
+    /**
+     * Weaves {@code Deque.push}, an offer at one end (#692), with the enclosing method's own monitor (#796).
+     *
+     * @param receiver the deque
+     * @param element the element added, handed to the original call unchanged
+     * @param monitor the enclosing method's own monitor, {@code this} or a static synchronized method's class, counted when this thread holds it; {@code null} for none
+     */
     public static void dequePush(Deque<Object> receiver, Object element,
                                  @Nullable Object monitor) {
         ControlledSchedule.point();
         record(receiver, "push", true);
         TelemetryRegistry.ownershipOffered(element, receiver, monitor);
         storingGuarded(receiver, element);
+        // Numbered before it stores, like a set's add (#1955, #2102).
+        elementAdding(receiver, element);
         boolean accepted = false;
         try {
             receiver.push(element);
@@ -2799,12 +3775,23 @@ public final class AgentCollectionHooks {
         }
     }
 
-    /** Weaves {@code Deque.pollFirst}, a take like {@code poll} (#692). @param receiver the deque @return the element taken */
+    /**
+     * Weaves {@code Deque.pollFirst}, a take like {@code poll} (#692).
+     *
+     * @param receiver the deque
+     * @return the element taken
+     */
     public static @Nullable Object dequePollFirst(Deque<Object> receiver) {
         return dequePollFirst(receiver, null);
     }
 
-    /** Weaves {@code Deque.pollFirst}, a take like {@code poll} (#692), with the enclosing method's own monitor (#796). @param receiver the deque @param monitor the enclosing method's own monitor, {@code this} or a static synchronized method's class, counted when this thread holds it; {@code null} for none @return the element taken */
+    /**
+     * Weaves {@code Deque.pollFirst}, a take like {@code poll} (#692), with the enclosing method's own monitor (#796).
+     *
+     * @param receiver the deque
+     * @param monitor the enclosing method's own monitor, {@code this} or a static synchronized method's class, counted when this thread holds it; {@code null} for none
+     * @return the element taken
+     */
     public static @Nullable Object dequePollFirst(Deque<Object> receiver,
                                                   @Nullable Object monitor) {
         ControlledSchedule.point();
@@ -2815,12 +3802,23 @@ public final class AgentCollectionHooks {
         return taken;
     }
 
-    /** Weaves {@code Deque.pollLast}, a take like {@code poll} (#692). @param receiver the deque @return the element taken */
+    /**
+     * Weaves {@code Deque.pollLast}, a take like {@code poll} (#692).
+     *
+     * @param receiver the deque
+     * @return the element taken
+     */
     public static @Nullable Object dequePollLast(Deque<Object> receiver) {
         return dequePollLast(receiver, null);
     }
 
-    /** Weaves {@code Deque.pollLast}, a take like {@code poll} (#692), with the enclosing method's own monitor (#796). @param receiver the deque @param monitor the enclosing method's own monitor, {@code this} or a static synchronized method's class, counted when this thread holds it; {@code null} for none @return the element taken */
+    /**
+     * Weaves {@code Deque.pollLast}, a take like {@code poll} (#692), with the enclosing method's own monitor (#796).
+     *
+     * @param receiver the deque
+     * @param monitor the enclosing method's own monitor, {@code this} or a static synchronized method's class, counted when this thread holds it; {@code null} for none
+     * @return the element taken
+     */
     public static @Nullable Object dequePollLast(Deque<Object> receiver,
                                                  @Nullable Object monitor) {
         ControlledSchedule.point();
@@ -2831,12 +3829,23 @@ public final class AgentCollectionHooks {
         return taken;
     }
 
-    /** Weaves {@code Deque.removeFirst}, a take like {@code poll} (#692). @param receiver the deque @return the element taken */
+    /**
+     * Weaves {@code Deque.removeFirst}, a take like {@code poll} (#692).
+     *
+     * @param receiver the deque
+     * @return the element taken
+     */
     public static @Nullable Object dequeRemoveFirst(Deque<Object> receiver) {
         return dequeRemoveFirst(receiver, null);
     }
 
-    /** Weaves {@code Deque.removeFirst}, a take like {@code poll} (#692), with the enclosing method's own monitor (#796). @param receiver the deque @param monitor the enclosing method's own monitor, {@code this} or a static synchronized method's class, counted when this thread holds it; {@code null} for none @return the element taken */
+    /**
+     * Weaves {@code Deque.removeFirst}, a take like {@code poll} (#692), with the enclosing method's own monitor (#796).
+     *
+     * @param receiver the deque
+     * @param monitor the enclosing method's own monitor, {@code this} or a static synchronized method's class, counted when this thread holds it; {@code null} for none
+     * @return the element taken
+     */
     public static @Nullable Object dequeRemoveFirst(Deque<Object> receiver,
                                                     @Nullable Object monitor) {
         ControlledSchedule.point();
@@ -2847,12 +3856,23 @@ public final class AgentCollectionHooks {
         return taken;
     }
 
-    /** Weaves {@code Deque.removeLast}, a take like {@code poll} (#692). @param receiver the deque @return the element taken */
+    /**
+     * Weaves {@code Deque.removeLast}, a take like {@code poll} (#692).
+     *
+     * @param receiver the deque
+     * @return the element taken
+     */
     public static @Nullable Object dequeRemoveLast(Deque<Object> receiver) {
         return dequeRemoveLast(receiver, null);
     }
 
-    /** Weaves {@code Deque.removeLast}, a take like {@code poll} (#692), with the enclosing method's own monitor (#796). @param receiver the deque @param monitor the enclosing method's own monitor, {@code this} or a static synchronized method's class, counted when this thread holds it; {@code null} for none @return the element taken */
+    /**
+     * Weaves {@code Deque.removeLast}, a take like {@code poll} (#692), with the enclosing method's own monitor (#796).
+     *
+     * @param receiver the deque
+     * @param monitor the enclosing method's own monitor, {@code this} or a static synchronized method's class, counted when this thread holds it; {@code null} for none
+     * @return the element taken
+     */
     public static @Nullable Object dequeRemoveLast(Deque<Object> receiver,
                                                    @Nullable Object monitor) {
         ControlledSchedule.point();
@@ -2863,12 +3883,23 @@ public final class AgentCollectionHooks {
         return taken;
     }
 
-    /** Weaves {@code Deque.pop}, a take like {@code poll} (#692). @param receiver the deque @return the element taken */
+    /**
+     * Weaves {@code Deque.pop}, a take like {@code poll} (#692).
+     *
+     * @param receiver the deque
+     * @return the element taken
+     */
     public static @Nullable Object dequePop(Deque<Object> receiver) {
         return dequePop(receiver, null);
     }
 
-    /** Weaves {@code Deque.pop}, a take like {@code poll} (#692), with the enclosing method's own monitor (#796). @param receiver the deque @param monitor the enclosing method's own monitor, {@code this} or a static synchronized method's class, counted when this thread holds it; {@code null} for none @return the element taken */
+    /**
+     * Weaves {@code Deque.pop}, a take like {@code poll} (#692), with the enclosing method's own monitor (#796).
+     *
+     * @param receiver the deque
+     * @param monitor the enclosing method's own monitor, {@code this} or a static synchronized method's class, counted when this thread holds it; {@code null} for none
+     * @return the element taken
+     */
     public static @Nullable Object dequePop(Deque<Object> receiver,
                                             @Nullable Object monitor) {
         ControlledSchedule.point();
@@ -2879,12 +3910,23 @@ public final class AgentCollectionHooks {
         return taken;
     }
 
-    /** Weaves {@code Queue.remove}, a take like {@code poll} (#692). @param receiver the queue @return the element taken */
+    /**
+     * Weaves {@code Queue.remove}, a take like {@code poll} (#692).
+     *
+     * @param receiver the queue
+     * @return the element taken
+     */
     public static @Nullable Object queueRemove(Queue<Object> receiver) {
         return queueRemove(receiver, null);
     }
 
-    /** Weaves {@code Queue.remove}, a take like {@code poll} (#692), with the enclosing method's own monitor (#796). @param receiver the queue @param monitor the enclosing method's own monitor, {@code this} or a static synchronized method's class, counted when this thread holds it; {@code null} for none @return the element taken */
+    /**
+     * Weaves {@code Queue.remove}, a take like {@code poll} (#692), with the enclosing method's own monitor (#796).
+     *
+     * @param receiver the queue
+     * @param monitor the enclosing method's own monitor, {@code this} or a static synchronized method's class, counted when this thread holds it; {@code null} for none
+     * @return the element taken
+     */
     public static @Nullable Object queueRemove(Queue<Object> receiver,
                                                @Nullable Object monitor) {
         ControlledSchedule.point();
@@ -2907,12 +3949,19 @@ public final class AgentCollectionHooks {
         return taken;
     }
 
-    /** Weaves {@code BlockingDeque.putFirst}, a blocking offer at one end (#692). @param receiver the deque @param element the element @throws InterruptedException if interrupted while waiting */
+    /**
+     * Weaves {@code BlockingDeque.putFirst}, a blocking offer at one end (#692).
+     *
+     * @param receiver the deque
+     * @param element the element added, handed to the original call unchanged
+     * @throws InterruptedException if interrupted while waiting
+     */
     public static void blockingDequePutFirst(BlockingDeque<Object> receiver, Object element)
             throws InterruptedException {
         ControlledSchedule.point();
         record(receiver, "putFirst", true);
         TelemetryRegistry.ownershipOffered(element, receiver);
+        elementAdding(receiver, element); // a deque held as a map's value (#2102)
         boolean accepted = false;
         try {
             receiver.putFirst(element);
@@ -2924,12 +3973,19 @@ public final class AgentCollectionHooks {
         }
     }
 
-    /** Weaves {@code BlockingDeque.putLast}, a blocking offer at one end (#692). @param receiver the deque @param element the element @throws InterruptedException if interrupted while waiting */
+    /**
+     * Weaves {@code BlockingDeque.putLast}, a blocking offer at one end (#692).
+     *
+     * @param receiver the deque
+     * @param element the element added, handed to the original call unchanged
+     * @throws InterruptedException if interrupted while waiting
+     */
     public static void blockingDequePutLast(BlockingDeque<Object> receiver, Object element)
             throws InterruptedException {
         ControlledSchedule.point();
         record(receiver, "putLast", true);
         TelemetryRegistry.ownershipOffered(element, receiver);
+        elementAdding(receiver, element); // a deque held as a map's value (#2102)
         boolean accepted = false;
         try {
             receiver.putLast(element);
@@ -2941,12 +3997,22 @@ public final class AgentCollectionHooks {
         }
     }
 
-    /** Weaves {@code BlockingDeque.offerFirst(E, long, TimeUnit)}, a timed offer at one end (#692). @param receiver the deque @param element the element @param timeout how long to wait @param unit the unit of {@code timeout} @return whether it was accepted @throws InterruptedException if interrupted while waiting */
+    /**
+     * Weaves {@code BlockingDeque.offerFirst(E, long, TimeUnit)}, a timed offer at one end (#692).
+     *
+     * @param receiver the deque
+     * @param element the element added, handed to the original call unchanged
+     * @param timeout how long to wait
+     * @param unit the unit of {@code timeout}
+     * @return whether it was accepted
+     * @throws InterruptedException if interrupted while waiting
+     */
     public static boolean blockingDequeOfferFirst(BlockingDeque<Object> receiver, Object element, long timeout,
                                    TimeUnit unit) throws InterruptedException {
         ControlledSchedule.point();
         record(receiver, "offerFirst", true);
         TelemetryRegistry.ownershipOffered(element, receiver);
+        elementAdding(receiver, element); // a deque held as a map's value (#2102)
         boolean accepted = false;
         try {
             accepted = receiver.offerFirst(element, timeout, unit);
@@ -2958,12 +4024,22 @@ public final class AgentCollectionHooks {
         return accepted;
     }
 
-    /** Weaves {@code BlockingDeque.offerLast(E, long, TimeUnit)}, a timed offer at one end (#692). @param receiver the deque @param element the element @param timeout how long to wait @param unit the unit of {@code timeout} @return whether it was accepted @throws InterruptedException if interrupted while waiting */
+    /**
+     * Weaves {@code BlockingDeque.offerLast(E, long, TimeUnit)}, a timed offer at one end (#692).
+     *
+     * @param receiver the deque
+     * @param element the element added, handed to the original call unchanged
+     * @param timeout how long to wait
+     * @param unit the unit of {@code timeout}
+     * @return whether it was accepted
+     * @throws InterruptedException if interrupted while waiting
+     */
     public static boolean blockingDequeOfferLast(BlockingDeque<Object> receiver, Object element, long timeout,
                                    TimeUnit unit) throws InterruptedException {
         ControlledSchedule.point();
         record(receiver, "offerLast", true);
         TelemetryRegistry.ownershipOffered(element, receiver);
+        elementAdding(receiver, element); // a deque held as a map's value (#2102)
         boolean accepted = false;
         try {
             accepted = receiver.offerLast(element, timeout, unit);
@@ -2975,7 +4051,13 @@ public final class AgentCollectionHooks {
         return accepted;
     }
 
-    /** Weaves {@code BlockingDeque.takeFirst}, a blocking take at one end (#692). @param receiver the deque @return the element taken @throws InterruptedException if interrupted while waiting */
+    /**
+     * Weaves {@code BlockingDeque.takeFirst}, a blocking take at one end (#692).
+     *
+     * @param receiver the deque
+     * @return the element taken
+     * @throws InterruptedException if interrupted while waiting
+     */
     public static Object blockingDequeTakeFirst(BlockingDeque<Object> receiver) throws InterruptedException {
         ControlledSchedule.point();
         record(receiver, "takeFirst", true);
@@ -2984,7 +4066,13 @@ public final class AgentCollectionHooks {
         return taken;
     }
 
-    /** Weaves {@code BlockingDeque.takeLast}, a blocking take at one end (#692). @param receiver the deque @return the element taken @throws InterruptedException if interrupted while waiting */
+    /**
+     * Weaves {@code BlockingDeque.takeLast}, a blocking take at one end (#692).
+     *
+     * @param receiver the deque
+     * @return the element taken
+     * @throws InterruptedException if interrupted while waiting
+     */
     public static Object blockingDequeTakeLast(BlockingDeque<Object> receiver) throws InterruptedException {
         ControlledSchedule.point();
         record(receiver, "takeLast", true);
@@ -2993,7 +4081,15 @@ public final class AgentCollectionHooks {
         return taken;
     }
 
-    /** Weaves {@code BlockingDeque.pollFirst(long, TimeUnit)}, a timed take at one end (#692). @param receiver the deque @param timeout how long to wait @param unit the unit of {@code timeout} @return the element taken, or null @throws InterruptedException if interrupted while waiting */
+    /**
+     * Weaves {@code BlockingDeque.pollFirst(long, TimeUnit)}, a timed take at one end (#692).
+     *
+     * @param receiver the deque
+     * @param timeout how long to wait
+     * @param unit the unit of {@code timeout}
+     * @return the element taken, or null
+     * @throws InterruptedException if interrupted while waiting
+     */
     public static @Nullable Object blockingDequePollFirst(BlockingDeque<Object> receiver, long timeout,
                                    TimeUnit unit) throws InterruptedException {
         ControlledSchedule.point();
@@ -3003,7 +4099,15 @@ public final class AgentCollectionHooks {
         return taken;
     }
 
-    /** Weaves {@code BlockingDeque.pollLast(long, TimeUnit)}, a timed take at one end (#692). @param receiver the deque @param timeout how long to wait @param unit the unit of {@code timeout} @return the element taken, or null @throws InterruptedException if interrupted while waiting */
+    /**
+     * Weaves {@code BlockingDeque.pollLast(long, TimeUnit)}, a timed take at one end (#692).
+     *
+     * @param receiver the deque
+     * @param timeout how long to wait
+     * @param unit the unit of {@code timeout}
+     * @return the element taken, or null
+     * @throws InterruptedException if interrupted while waiting
+     */
     public static @Nullable Object blockingDequePollLast(BlockingDeque<Object> receiver, long timeout,
                                    TimeUnit unit) throws InterruptedException {
         ControlledSchedule.point();

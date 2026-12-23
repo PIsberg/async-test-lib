@@ -225,4 +225,31 @@ class TelemetryEventBufferTest {
 
         executor.shutdown();
     }
+
+    /** A consumer written before the mark existed must not read a cached value as an identity (#1252). */
+    @Test
+    void anOlderConsumerSeesNeitherTheCacheMarkNorItsValue() {
+        TelemetryEventBuffer buffer = new TelemetryEventBuffer(4);
+        buffer.publish(10L, "Name.hash", true, 0L, false, Integer.MIN_VALUE + 1, 99, false, 0, 0, 1234,
+                new Object(), null, 0L);
+        buffer.publish(10L, "Name.ref", true, 0L, false, 5, 99, false, 0, 0, 1234, new Object(), null, 0L);
+
+        List<String> seen = new ArrayList<>();
+        buffer.drain(new TelemetryEventBuffer.DrainCallback() {
+            @Override
+            public void onEvent(long threadId, String targetField, boolean isWrite) {
+                fail("the stored-identity overload must be the one the drain reaches");
+            }
+
+            @Override
+            public void onEvent(long threadId, String targetField, boolean isWrite,
+                                long lockFingerprint, boolean volatileField, int constantTag,
+                                int identity, boolean afterVolatileRead, int ownMonitor,
+                                int methodMonitor, int storedIdentity) {
+                seen.add(targetField + " " + (constantTag == Integer.MIN_VALUE) + " " + storedIdentity);
+            }
+        });
+
+        assertEquals(List.of("Name.hash true 0", "Name.ref false 1234"), seen);
+    }
 }

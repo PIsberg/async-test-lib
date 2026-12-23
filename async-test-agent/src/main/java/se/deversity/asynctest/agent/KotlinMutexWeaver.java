@@ -209,7 +209,7 @@ final class KotlinMutexWeaver implements AsmVisitorWrapper {
                                              String signature, String[] exceptions) {
                 MethodVisitor delegate = super.visitMethod(access, name, descriptor, signature, exceptions);
                 return new MethodVisitor(Opcodes.ASM9, delegate) {
-                    /** The continuation's local, until a non-reference store makes it unloadable. */
+                    /* The continuation's local, until a non-reference store makes it unloadable. */
                     private int caller = continuationSlot(access, name, descriptor);
 
                     @Override

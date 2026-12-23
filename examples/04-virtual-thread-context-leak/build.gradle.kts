@@ -11,8 +11,8 @@ java {
 }
 
 repositories {
-    mavenCentral()
     mavenLocal()
+    mavenCentral()
 }
 
 val asyncTestVersion = libs.versions.async.test.version.get()

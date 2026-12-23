@@ -45,7 +45,7 @@ class DetectorCatalogCoverageTest {
      * investigation write-ups that quote the numbers they found — including wrong ones, which is
      * the point of the record. Rewriting either would destroy evidence to satisfy a gate.
      */
-    private static final List<String> HISTORICAL = List.of("CHANGELOG.md");
+    private static final List<String> HISTORICAL = List.of("CHANGELOG.md", "CHANGELOG-ARCHIVE.md");
 
     /** Path fragment for the analysis write-ups, exempt for the reason above. */
     private static final String ANALYSIS_DIR = "analysis";

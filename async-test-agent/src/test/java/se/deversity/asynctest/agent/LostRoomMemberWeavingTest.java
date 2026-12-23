@@ -46,6 +46,9 @@ class LostRoomMemberWeavingTest {
     private static final AtomicInteger RACED_TICKETS = new AtomicInteger();
     private static final AtomicInteger ATOMIC_TICKETS = new AtomicInteger();
     private static final AtomicInteger LOST = new AtomicInteger();
+    private static final RoomMapBean UNCHECKED = new RoomMapBean();
+    private static final AtomicInteger UNCHECKED_TICKETS = new AtomicInteger();
+    private static final AtomicInteger UNCHECKED_LOST = new AtomicInteger();
 
     private static final CyclicBarrier STEP = new CyclicBarrier(THREADS);
 
@@ -134,6 +137,36 @@ class LostRoomMemberWeavingTest {
         }
     }
 
+    /**
+     * The same removal, but the joiner never reads the room back (#2101): its add lands after the
+     * comparison, the room is dropped with it, and nothing looks again.
+     */
+    @AsyncTest(threads = THREADS, invocations = 10, detectAll = true)
+    void joinWithNoRecheckLandsBetweenTheEmptinessCheckAndTheRemoval() {
+        int ticket = UNCHECKED_TICKETS.getAndIncrement();
+        String room = "unchecked-" + ticket / THREADS;
+        if (ticket % THREADS == 0) {
+            UNCHECKED.join(room, "leaver");
+            step();
+            UNCHECKED.leave(room, "leaver", () -> {
+                step(); // compared empty: the joiner adds
+                step(); // and has added
+            });
+            step();     // the room is dropped
+            // Checked here, not by the joiner: a read of the room by the joiner is the recheck
+            // whose absence this case is about.
+            if (!UNCHECKED.member(room, "joiner-" + (ticket + 1))) {
+                UNCHECKED_LOST.incrementAndGet();
+            }
+        } else {
+            step();
+            step();
+            UNCHECKED.joinWithoutRecheck(room, "joiner-" + ticket);
+            step();
+            step();
+        }
+    }
+
     @AsyncTest(threads = THREADS, invocations = 10, detectAll = true)
     void joinAndLeaveUnderTheEntrysLock() {
         int ticket = ATOMIC_TICKETS.getAndIncrement();
@@ -172,6 +205,14 @@ class LostRoomMemberWeavingTest {
                             + findings.violations());
             for (String finding : raced) {
                 assertTrue(finding.contains(": 1 member(s) lost ('joiner-"), finding);
+            }
+            assertEquals(10, UNCHECKED_LOST.get(), "every unchecked round loses its joiner");
+            List<String> unchecked = lostMemberFindingsFor("unchecked-");
+            assertEquals(10, unchecked.size(),
+                    "each of the 10 rooms dropped a joiner that never read the room back (#2101). "
+                            + "Findings were: " + findings.violations());
+            for (String finding : unchecked) {
+                assertTrue(finding.contains(": 1 member(s) lost unless rechecked ('joiner-"), finding);
             }
             assertEquals(0, LATE_LOST.get(), "the late joiner retries and stays a member");
             assertTrue(lostMemberFindingsFor("late-").isEmpty(),

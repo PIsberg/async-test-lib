@@ -1,5 +1,6 @@
 package se.deversity.asynctest.diagnostics;
 
+import se.deversity.asynctest.AllocationBudgets;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 
@@ -333,5 +334,28 @@ class AtomicityValidatorRetentionTest {
         assertTrue(validator.retainedAccessRecords() == 0, "the owner's records were not let go");
         assertTrue(before >= 1 && validator.ownershipTakes() == before,
                 "takes counted before " + before + ", after " + validator.ownershipTakes());
+    }
+
+    @Test
+    @DisplayName("an access repeated on a known object costs less than the names it used to join (#2068)")
+    void aRepeatedAccessStaysCheap() {
+        AllocationBudgets.assumeMeasurable();
+        AtomicityValidator validator = new AtomicityValidator();
+        Holder owner = new Holder();
+        readTimes(validator, owner, 1000); // the entries it makes once
+        com.sun.management.ThreadMXBean threads =
+                (com.sun.management.ThreadMXBean) java.lang.management.ManagementFactory.getThreadMXBean();
+        long before = threads.getCurrentThreadAllocatedBytes();
+        readTimes(validator, owner, 10_000);
+        long perAccess = (threads.getCurrentThreadAllocatedBytes() - before) / 10_000;
+        // 200 interpreted and 64 compiled; 264 with the joined key alone, 392 before all of #2068.
+        assertTrue(perAccess < 240, "bytes per access: " + perAccess);
+    }
+
+    private static void readTimes(AtomicityValidator validator, Holder owner, int times) {
+        for (int i = 0; i < times; i++) {
+            validator.recordFieldAccessUnderLocks(FIELD, null, false, 7L, 0L, 0, 0, false,
+                    Integer.MIN_VALUE, System.identityHashCode(owner), 0, owner, null, 0L);
+        }
     }
 }

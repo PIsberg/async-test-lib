@@ -49,6 +49,8 @@ final class ReportSink {
     private final List<DetectorFinding> findings = new CopyOnWriteArrayList<>();
     private final AtomicBoolean flushed = new AtomicBoolean(false);
     private final AtomicBoolean hooked = new AtomicBoolean(false);
+    // Per sink on purpose: two sinks writing different files keep separate last adds.
+    @SuppressWarnings("ThreadLocalUsage")
     private final ThreadLocal<@Nullable LastAdd> lastAdd = new ThreadLocal<>();
     private final String outputDir;
     private final String fileName;

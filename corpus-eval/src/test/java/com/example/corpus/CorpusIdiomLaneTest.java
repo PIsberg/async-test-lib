@@ -1680,6 +1680,62 @@ class CorpusIdiomLaneTest {
         broken(() -> use(RACED_SETTINGS.next().shared().unsynchronized().size));
     }
 
+    private static final class CachedHash {
+        private final CountDownLatch missed = new CountDownLatch(2);
+        private final String text = "probe";
+        private int hash;
+
+        int ofTheText() {
+            int h = hash;
+            if (h == 0) {
+                h = text.hashCode();
+                hash = h;
+            }
+            return h;
+        }
+
+        int ofTheCaller(String caller) {
+            int h = hash;
+            if (h == 0) {
+                h = hashOnceTwoMissed(caller);
+                hash = h;
+            }
+            return h;
+        }
+
+        /** Holds the first store until a second thread missed too: one store alone disagrees with nobody. */
+        private int hashOnceTwoMissed(String caller) {
+            missed.countDown();
+            try {
+                if (!missed.await(10, TimeUnit.SECONDS)) {
+                    throw new IllegalStateException("no second thread missed");
+                }
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                throw new IllegalStateException(e);
+            }
+            return caller.hashCode();
+        }
+    }
+
+    private static final Rounds<CachedHash> HASHED = new Rounds<>(CachedHash::new);
+    private static final Rounds<CachedHash> HASHED_PER_CALLER = new Rounds<>(CachedHash::new);
+
+    /** {@code String.hashCode()}'s racy cache: every thread that misses computes the same hash. */
+    @AsyncTest(threads = THREADS, invocations = INVOCATIONS, timeoutMs = 20_000, detectAll = true)
+    void idiom_cachedHash_ofFinalState() {
+        correct(() -> use(HASHED.next().shared().ofTheText()));
+    }
+
+    /**
+     * The same cache of a value that depends on the caller, so racing callers disagree for good. The id,
+     * not the name: the workers are virtual threads, whose names are all empty and hash alike.
+     */
+    @AsyncTest(threads = THREADS, invocations = INVOCATIONS, timeoutMs = 20_000, detectAll = true)
+    void idiom_cachedHash_ofTheCaller() {
+        broken(() -> use(HASHED_PER_CALLER.next().shared().ofTheCaller("caller-" + Thread.currentThread().threadId())));
+    }
+
     private static final class VolatileLazySettings {
         private volatile Settings settings;
 

@@ -49,4 +49,22 @@ class JdkSynchronizedWrapperShapeCanaryTest {
         assertTrue(wrapper.isInstance(Collections.synchronizedMap(new java.util.HashMap<>()).keySet()),
                 "a synchronized map's key set no longer extends " + wrapper.getName() + "." + HOW_TO_FIX);
     }
+
+    @Test
+    @DisplayName("SynchronizedMap keeps instance fields named mutex and m (#2103)")
+    void theMapWrapperKeepsItsShape() throws ClassNotFoundException {
+        Class<?> wrapper = Class.forName(SynchronizedMutexes.MAP_WRAPPER_CLASS);
+        for (String name : new String[] {SynchronizedMutexes.MUTEX_FIELD, SynchronizedMutexes.BACKING_MAP_FIELD}) {
+            Field field;
+            try {
+                field = wrapper.getDeclaredField(name);
+            } catch (NoSuchFieldException e) {
+                fail(wrapper.getName() + " has no field '" + name + "' any more." + HOW_TO_FIX, e);
+                return;
+            }
+            assertFalse(Modifier.isStatic(field.getModifiers()), name + " is now static." + HOW_TO_FIX);
+        }
+        assertTrue(wrapper.isInstance(Collections.synchronizedSortedMap(new java.util.TreeMap<>())),
+                "synchronizedSortedMap no longer extends " + wrapper.getName() + "." + HOW_TO_FIX);
+    }
 }

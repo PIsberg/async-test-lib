@@ -1,5 +1,6 @@
 package se.deversity.asynctest.diagnostics;
 
+import org.jspecify.annotations.Nullable;
 import se.deversity.asynctest.DetectorFailurePolicy;
 import se.deversity.asynctest.report.Violation;
 import java.time.Instant;
@@ -41,7 +42,7 @@ import java.util.concurrent.atomic.AtomicLong;
  * }
  * }</pre>
  */
-public class SemaphoreMisuseDetector extends AbstractInstanceDetector<SemaphoreMisuseDetector.SemaphoreState> {
+public class SemaphoreMisuseDetector extends AbstractInstanceDetector<SemaphoreMisuseDetector.SemaphoreState> implements RoundScoped {
 
     static final class SemaphoreState {
         final String name;
@@ -73,6 +74,11 @@ public class SemaphoreMisuseDetector extends AbstractInstanceDetector<SemaphoreM
          */
         volatile boolean releasedBeforeAcquired;
 
+        /** How many releases returned at least {@link #GATE_EXTRA} permits nobody took and were counted (#1776). */
+        final AtomicInteger largeReleases = new AtomicInteger();
+        /** The latest of them that could open the semaphore for good if it is the last, or {@code null}. */
+        volatile @Nullable LargeRelease largeRelease;
+
         /**
          * Per thread, the permits it acquired and released (#1292). A thread that returns more
          * than it took is the over-release; a thread that releases without ever having acquired
@@ -95,6 +101,12 @@ public class SemaphoreMisuseDetector extends AbstractInstanceDetector<SemaphoreM
         /** The thread these permits belong to, so a timed-out round can ask whether it still runs (#1841). */
         final Thread owner;
         final AtomicLong held = new AtomicLong();
+        /**
+         * The round in which this thread last went from holding none to holding some
+         * ({@link #markInvocationStart}). Permits taken on top of ones still held keep the older
+         * round, so a timeout excuses them only when all were taken in the round it stopped.
+         */
+        volatile int round;
         volatile boolean acquiredBefore;
         final AtomicLong returnedTwice = new AtomicLong();
 
@@ -124,15 +136,38 @@ public class SemaphoreMisuseDetector extends AbstractInstanceDetector<SemaphoreM
     /** How many times over those extra permits must outnumber everything taken so far. */
     private static final long GATE_FACTOR = 100;
 
+    /** The same for a release no permit is taken after, which is the other sign of a gate (#1776). */
+    private static final long LAST_GATE_FACTOR = 10;
+
+    /** {@return every permit the run and its helper threads took so far} */
+    private static long taken(SemaphoreState state) {
+        return state.acquireCount.get() + state.drainedCount.get() + state.helperAcquireCount.get();
+    }
+
     /**
      * {@return whether one release of {@code extra} permits nobody took opens the semaphore for good}
      * Code that closes down lets every waiter through by releasing a number no permit count needs
      * (#1763). A mistake returns about as many permits as were taken, so a call has to pass both
-     * limits; one that does not is still reported.
+     * limits; one that does not is still reported, unless it turns out to be the last
+     * ({@link #openedAtTheEnd}).
      */
-    private static boolean opensForGood(SemaphoreState state, long extra) {
-        long taken = state.acquireCount.get() + state.drainedCount.get() + state.helperAcquireCount.get();
+    private static boolean opensForGood(long taken, long extra) {
         return extra >= Math.max(GATE_EXTRA, GATE_FACTOR * taken);
+    }
+
+    /** One release too large for a slip and too small for {@link #opensForGood}, and what was taken before it. */
+    record LargeRelease(long extra, long takenBefore) {
+    }
+
+    /**
+     * {@return the extra permits of the run's one large release, when nobody took a permit after it, or
+     * 0} A run that took many permits before it closed the semaphore down leaves the ratio too small for
+     * {@link #opensForGood} (#1776). That nobody takes one afterwards, and that it happened once, stands
+     * in for part of it.
+     */
+    private static long openedAtTheEnd(SemaphoreState state) {
+        LargeRelease last = state.largeRelease;
+        return last != null && state.largeReleases.get() == 1 && last.takenBefore() == taken(state) ? last.extra() : 0;
     }
 
     @Override
@@ -189,7 +224,9 @@ public class SemaphoreMisuseDetector extends AbstractInstanceDetector<SemaphoreM
         SemaphoreState state = stateFor(semaphore, name, "semaphore");
         state.acquireCount.addAndGet(permits);
         ThreadPermits mine = permitsOf(state);
-        mine.held.addAndGet(permits);
+        if (mine.held.getAndAdd(permits) <= 0) {
+            mine.round = round.get();
+        }
         mine.acquiredBefore = true;
         state.acquiringThreads.add(Thread.currentThread().threadId());
         long current = state.currentAcquires.addAndGet(permits);
@@ -234,8 +271,15 @@ public class SemaphoreMisuseDetector extends AbstractInstanceDetector<SemaphoreM
         long own = Math.min(permits, mine.held.get());
         mine.held.addAndGet(-own);
         long extra = permits - own;
-        if (mine.acquiredBefore && !opensForGood(state, extra)) {
+        long taken = taken(state);
+        if (mine.acquiredBefore && !opensForGood(taken, extra)) {
             mine.returnedTwice.addAndGet(extra);
+            if (extra >= GATE_EXTRA) {
+                state.largeReleases.incrementAndGet();
+                if (extra >= LAST_GATE_FACTOR * taken) {
+                    state.largeRelease = new LargeRelease(extra, taken);
+                }
+            }
         }
         state.releasingThreads.add(Thread.currentThread().threadId());
         state.currentAcquires.addAndGet(-permits);
@@ -258,7 +302,9 @@ public class SemaphoreMisuseDetector extends AbstractInstanceDetector<SemaphoreM
         SemaphoreState state = stateFor(semaphore, name, "semaphore");
         state.drainedCount.addAndGet(permits);
         ThreadPermits mine = permitsOf(state);
-        mine.held.addAndGet(permits);
+        if (mine.held.getAndAdd(permits) <= 0) {
+            mine.round = round.get();
+        }
         mine.acquiredBefore = true;
     }
 
@@ -324,6 +370,20 @@ public class SemaphoreMisuseDetector extends AbstractInstanceDetector<SemaphoreM
     /** Set by the runner when a round timed out: permits a still-running thread holds are then not leaks. */
     private volatile boolean roundTimedOut;
 
+    /** The round in progress, counted up at each {@link #markInvocationStart}. */
+    private final AtomicInteger round = new AtomicInteger();
+
+    /**
+     * Opens the next round, so the permits a thread holds can tell whether it took them in the
+     * round a timeout stops. Called by the runner at each round's start.
+     *
+     * @since 1.15.3
+     */
+    @Override
+    public void markInvocationStart() {
+        round.incrementAndGet();
+    }
+
     /**
      * Tells the detector the runner timed the current round out. Called by the runner, not by test
      * bodies.
@@ -332,8 +392,9 @@ public class SemaphoreMisuseDetector extends AbstractInstanceDetector<SemaphoreM
      * {@code finally}, so the permit it holds is not a leak: the code was stopped, and nothing says
      * it would not have returned the permit. Until this, such permits were reported as leaked at
      * VERDICT, the highest trust tier (#1841). After a timeout, {@link #analyze()} leaves out the
-     * permits held by threads that are still alive. A thread that ended holding a permit still
-     * leaked it.
+     * permits that threads still alive took in the round that timed out. A thread that ended holding
+     * a permit still leaked it, and so did one still alive that took it in an earlier round, which
+     * completed without returning it.
      *
      * @since 1.15.1
      */
@@ -341,14 +402,18 @@ public class SemaphoreMisuseDetector extends AbstractInstanceDetector<SemaphoreM
         roundTimedOut = true;
     }
 
-    /** {@return the permits held by threads still alive, or 0 when the round did not time out} */
+    /**
+     * {@return the permits held by threads still alive that took them in the round that timed out,
+     * or 0 when the round did not time out}
+     */
     private long heldByRunningThreads(SemaphoreState state) {
         if (!roundTimedOut) {
             return 0;
         }
         long held = 0;
+        int timedOut = round.get();
         for (ThreadPermits permits : state.byThread.values()) {
-            if (permits.owner.isAlive()) {
+            if (permits.owner.isAlive() && permits.round == timedOut) {
                 held += Math.max(0, permits.held.get());
             }
         }
@@ -409,8 +474,9 @@ public class SemaphoreMisuseDetector extends AbstractInstanceDetector<SemaphoreM
                 // And only beyond what the run acquired in all: a thread that returns a permit
                 // another thread took held none itself, which counted as returning twice, though
                 // the run's acquisitions and releases balance (#1501).
-                long extra = Math.min(returnedTwice(state) - takenByHelpers,
-                        releases - acquires - drained - takenByHelpers);
+                long opened = openedAtTheEnd(state);
+                long extra = Math.min(returnedTwice(state) - opened - takenByHelpers,
+                        releases - opened - acquires - drained - takenByHelpers);
                 if (extra > 0) {
                     report.overReleases.add(String.format(
                         "%s: a thread released more permits than it acquired (%d extra release%s)",
@@ -437,10 +503,8 @@ public class SemaphoreMisuseDetector extends AbstractInstanceDetector<SemaphoreM
         }
 
         if (report.hasIssues()) {
-            // The severity the failOn gate read from this text before #801: a marker in it,
-            // else the value DetectorDefaultSeverity declared for the detector.
-            IssueSeverity severity = IssueSeverity.markedIn(report.toString())
-                    .orElse(IssueSeverity.HIGH);
+            // Stated here, never read back from the text, which holds names and messages of the test (#2259).
+            IssueSeverity severity = IssueSeverity.HIGH;
             for (String finding : report.permitLeaks) {
                 report.structuredViolations.add(new Violation("Semaphore", severity,
                         finding, List.of(), Map.of(), Instant.now()));
@@ -463,7 +527,7 @@ public class SemaphoreMisuseDetector extends AbstractInstanceDetector<SemaphoreM
     public static class SemaphoreMisuseReport {
         private boolean enabled = true;
         final List<String> permitLeaks = new ArrayList<>();
-        /** The findings as Violations, at the severity the text resolved to (#801). */
+        /** The findings as Violations, at the severity this detector states. */
         public final List<Violation> structuredViolations = new ArrayList<>();
         final List<String> overReleases = new ArrayList<>();
         final List<String> unreleasedPermits = new ArrayList<>();

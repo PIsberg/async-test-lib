@@ -83,7 +83,7 @@ public class CompletableFutureExceptionDetector extends AbstractInstanceDetector
     static final int MAX_DISCARDED = 4_096;
 
     /** A root future its caller dropped, and the thread that did. */
-    private record Discarded(Future<?> future, String threadLabel, String call) { }
+    private record Discarded(Future<?> future, String threadLabel, String call, @Nullable String callSite) { }
 
     private final Queue<Discarded> discarded = new ConcurrentLinkedQueue<>();
     private final AtomicInteger discardedCount = new AtomicInteger();
@@ -103,10 +103,23 @@ public class CompletableFutureExceptionDetector extends AbstractInstanceDetector
      * @since 1.13.2
      */
     public void recordDiscarded(Future<?> future, Thread thread, String call) {
+        recordDiscarded(future, thread, call, null);
+    }
+
+    /**
+     * Internal: {@link #recordDiscarded(Future, Thread, String)} with the place of the woven call (#1828).
+     *
+     * @param future   the discarded future (null-safe)
+     * @param thread   the thread that discarded it (null-safe)
+     * @param call     the call that created it, for the report
+     * @param callSite where the call is, as the agent wove it, or {@code null}
+     * @since 1.17.0
+     */
+    public void recordDiscarded(Future<?> future, Thread thread, String call, @Nullable String callSite) {
         if (future == null || thread == null || discardedCount.incrementAndGet() > MAX_DISCARDED) {
             return;
         }
-        discarded.add(new Discarded(future, ReportSections.threadLabel(thread), call));
+        discarded.add(new Discarded(future, ReportSections.threadLabel(thread), call, callSite));
     }
 
     /** {@return the failure {@code future} completed with, or {@code null} if it has not failed} */
@@ -234,21 +247,21 @@ public class CompletableFutureExceptionDetector extends AbstractInstanceDetector
         for (Discarded d : discarded) {
             Throwable failure = failureOf(d.future());
             if (failure != null) {
-                report.unhandledExceptions.add(String.format(
+                String finding = String.format(
                     "future returned by %s was discarded by thread '%s' and completed "
                         + "exceptionally with %s: %s — no handler, join or get can ever see it",
-                    d.call(), d.threadLabel(), failure.getClass().getName(), failure.getMessage()));
+                    d.call(), d.threadLabel(), failure.getClass().getName(), failure.getMessage());
+                report.unhandledExceptions.add(finding);
+                report.calledAt.put(finding, CallSites.of(d.callSite()));
             }
         }
 
         if (report.hasIssues()) {
-            // The severity the failOn gate read from this text before #801: a marker in it,
-            // else the value DetectorDefaultSeverity declared for the detector.
-            IssueSeverity severity = IssueSeverity.markedIn(report.toString())
-                    .orElse(IssueSeverity.HIGH);
+            // Stated here, never read back from the text, which holds names and messages of the test (#2259).
+            IssueSeverity severity = IssueSeverity.HIGH;
             for (String finding : report.unhandledExceptions) {
-                report.structuredViolations.add(new Violation("CompletableFutureExceptions", severity,
-                        finding, List.of(), Map.of(), Instant.now()));
+                report.structuredViolations.add(new Violation("CompletableFutureExceptions", severity, finding,
+                        report.calledAt.getOrDefault(finding, List.of()), Map.of(), Instant.now()));
             }
             for (String finding : report.missingHandlers) {
                 report.structuredViolations.add(new Violation("CompletableFutureExceptions", severity,
@@ -268,7 +281,13 @@ public class CompletableFutureExceptionDetector extends AbstractInstanceDetector
     public static class CompletableFutureExceptionReport {
         private boolean enabled = true;
         final List<String> unhandledExceptions = new ArrayList<>();
-        /** The findings as Violations, at the severity the text resolved to (#801). */
+        /**
+         * Where the call that created a dropped future is, when the agent said (#1828). Keyed by the finding's own
+         * string object: two calls can fail with equal lines and be made in different places.
+         */
+        @SuppressWarnings("PMD.LooseCoupling") // identity on purpose, and declared so (Error Prone IdentityHashMapUsage)
+        final java.util.IdentityHashMap<String, List<SiteCapture.Site>> calledAt = new java.util.IdentityHashMap<>();
+        /** The findings as Violations, at the severity this detector states. */
         public final List<Violation> structuredViolations = new ArrayList<>();
         final List<String> missingHandlers = new ArrayList<>();
         final List<String> swallowedExceptions = new ArrayList<>();
@@ -295,7 +314,7 @@ public class CompletableFutureExceptionDetector extends AbstractInstanceDetector
             if (!unhandledExceptions.isEmpty()) {
                 sb.append("  Unhandled Exceptions:\n");
                 for (String issue : unhandledExceptions) {
-                    sb.append("    - ").append(issue).append("\n");
+                    CallSites.print(sb, "    ", issue, "submitted", calledAt.get(issue));
                 }
             }
 

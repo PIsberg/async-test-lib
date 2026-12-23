@@ -6,6 +6,7 @@ import se.deversity.asynctest.diagnostics.HappensBefore;
 import se.deversity.asynctest.diagnostics.HeldLocks;
 import se.deversity.asynctest.diagnostics.RaceConditionDetector;
 
+import java.util.Map;
 import java.util.concurrent.BlockingQueue;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.FutureTask;
@@ -15,6 +16,7 @@ import java.util.concurrent.locks.ReentrantReadWriteLock;
 import java.util.concurrent.locks.StampedLock;
 import java.util.function.Consumer;
 
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -65,6 +67,32 @@ class AgentHookExceptionPathsTest {
     void aThrowingPutPublishesNothing() throws InterruptedException {
         assertTrue(raceReportedAfter(b -> AgentCollectionHooks.mapPut(new ConcurrentHashMap<>(), null, b)),
                 "ConcurrentHashMap.put(null, value) threw: the value never went in");
+    }
+
+    @Test
+    @DisplayName("a putAll that throws part way withdraws what it did not store, and keeps what it did (#2095)")
+    void aPutAllThatThrowsPublishesOnlyWhatWentIn() throws InterruptedException {
+        // ConcurrentHashMap.putAll stores in the source's order and throws at the null value.
+        assertTrue(raceReportedAfter(b -> {
+            Map<Object, Object> source = new java.util.LinkedHashMap<>();
+            source.put("first", "fine");
+            source.put("refused", null);
+            source.put("box", b);
+            AgentCollectionHooks.mapPutAll(new ConcurrentHashMap<>(), source);
+        }), "the box came after the null value, so it never went in");
+        assertFalse(raceReportedAfter(b -> {
+            Map<Object, Object> source = new java.util.LinkedHashMap<>();
+            source.put("box", b);
+            source.put("refused", null);
+            AgentCollectionHooks.mapPutAll(new ConcurrentHashMap<>(), source);
+        }), "the box went in before the call threw, so its release stands");
+    }
+
+    @Test
+    @DisplayName("a replace of an absent key publishes nothing (#2095)")
+    void aReplaceOfAnAbsentKeyPublishesNothing() throws InterruptedException {
+        assertTrue(raceReportedAfter(b -> AgentCollectionHooks.mapReplace(new ConcurrentHashMap<>(), "absent", b)),
+                "replace(k, v) found no key, so the value never went in");
     }
 
     @Test

@@ -649,7 +649,7 @@ public class ReentrantLockDetector {
                     : "locked";
         }
 
-        /** The findings as Violations, at the severity the text resolved to (#801). */
+        /** The findings as Violations, at the severity this detector states. */
         public final List<Violation> structuredViolations = new ArrayList<>();
 
         /** Adds a Violation per finding, worded as its text line (#801); called once before the report is returned. */
@@ -657,9 +657,8 @@ public class ReentrantLockDetector {
             if (!hasIssues()) {
                 return;
             }
-            // The severity the failOn gate read from this text before #801: a marker in it,
-            // else the value DetectorDefaultSeverity declared for the detector.
-            IssueSeverity severity = IssueSeverity.markedIn(toString()).orElse(IssueSeverity.HIGH);
+            // Stated here, never read back from the text, which holds names and messages of the test (#2259).
+            IssueSeverity severity = IssueSeverity.HIGH;
             for (Map.Entry<ReentrantLock, String> held : heldLocks.entrySet()) {
                 structuredViolations.add(new Violation("ReentrantLock", severity,
                         infoFor(held.getKey()).name + " (" + held.getValue() + ", at analysis): still held",
@@ -767,9 +766,12 @@ public class ReentrantLockDetector {
          */
         final AtomicReference<@Nullable Thread> holder = new AtomicReference<>();
         /** Per queued thread, who acquired ahead of it during its current wait. Guarded by this. */
-        private final Map<Thread, Set<Thread>> passedOverBy = new IdentityHashMap<>();
+        // Declared as IdentityHashMap so no reader takes it for an equals map (Error Prone IdentityHashMapUsage).
+        @SuppressWarnings("PMD.LooseCoupling")
+        private final IdentityHashMap<Thread, Set<Thread>> passedOverBy = new IdentityHashMap<>();
         /** Per thread, how many times a thread that had already acquired ahead of it did so again. Guarded by this. */
-        private final Map<Thread, Integer> bargedPast = new IdentityHashMap<>();
+        @SuppressWarnings("PMD.LooseCoupling") // as above
+        private final IdentityHashMap<Thread, Integer> bargedPast = new IdentityHashMap<>();
 
         void touch() {
             threads.add(Thread.currentThread());

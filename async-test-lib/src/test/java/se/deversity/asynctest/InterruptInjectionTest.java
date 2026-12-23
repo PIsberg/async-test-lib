@@ -1,8 +1,15 @@
 package se.deversity.asynctest;
 
+import java.util.List;
 import java.util.concurrent.atomic.AtomicInteger;
 
+import ch.qos.logback.classic.Level;
+import ch.qos.logback.classic.LoggerContext;
+import ch.qos.logback.classic.spi.ILoggingEvent;
+import ch.qos.logback.core.read.ListAppender;
 import org.junit.jupiter.api.Test;
+import org.slf4j.LoggerFactory;
+import se.deversity.asynctest.runner.ConcurrencyRunner;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -38,10 +45,9 @@ class InterruptInjectionTest {
     }
 
     @Test
-    void aBodyThatRestoresTheFlagPassesAndTheFlagDoesNotLeakIntoTheNextRound() throws Throwable {
+    void aBodyThatRestoresTheFlagPasses() throws Throwable {
         AtomicInteger interrupted = new AtomicInteger();
         AsyncTestRunner.run(config(), () -> {
-            assertFalse(Thread.currentThread().isInterrupted(), "an injected interrupt leaked into a later body");
             try {
                 Thread.sleep(300);
             } catch (InterruptedException e) {
@@ -49,7 +55,13 @@ class InterruptInjectionTest {
                 Thread.currentThread().interrupt();
             }
         });
-        assertEquals(ROUNDS, interrupted.get(), "one interrupt per round");
+        // At most one per round. A round can see none: its delay is drawn within the previous body's
+        // time, and when it lands in the body's last moments a loaded machine can end the sleep before
+        // the injector finds the worker waiting (3 of 4 in 1 of 25 runs under CPU load, #2149). A leak
+        // into the next round cannot be seen from here, since the pool clears a worker's flag between
+        // tasks; InterruptInjectionFlagTest checks that leave() clears it (#2149 review).
+        assertTrue(interrupted.get() >= ROUNDS - 1 && interrupted.get() <= ROUNDS,
+                "one interrupt per round, one round at most missing: " + interrupted.get());
     }
 
     @Test
@@ -106,6 +118,126 @@ class InterruptInjectionTest {
             AsyncTestContext.rendezvous(); // an interrupt here would leave the spinner waiting for nobody
             Thread.sleep(300); // the wait the interrupt lands in; let it out
         });
+    }
+
+    /**
+     * A call that answers an interrupt with a partial result and the flag still set passes the round,
+     * since its caller can learn of the interrupt. Whether the result is right only the body can say,
+     * and it needs to know that it was the one interrupted (#2078).
+     */
+    @Test
+    void aBodyCanJudgeItsResultByWhetherItWasTheOneInterrupted() throws Throwable {
+        AtomicInteger told = new AtomicInteger();
+        AsyncTestRunner.run(config(), () -> {
+            assertFalse(AsyncTestContext.interruptInjected(), "nothing waited yet, so nothing was interrupted");
+            boolean caught = false;
+            try {
+                Thread.sleep(300);
+            } catch (InterruptedException e) {
+                caught = true;
+                Thread.currentThread().interrupt();
+            }
+            if (AsyncTestContext.interruptInjected()) {
+                told.incrementAndGet();
+            } else {
+                assertFalse(caught, "an interrupted body is told");
+            }
+        });
+        // One worker per round, and a worker's answer does not carry over to its next body.
+        assertTrue(told.get() >= ROUNDS - 1 && told.get() <= ROUNDS, "told: " + told.get());
+    }
+
+    @Test
+    void aPartialResultAfterAnInterruptFailsOnceTheBodyAsks() {
+        AssertionError e = assertThrows(AssertionError.class, () -> AsyncTestRunner.run(config(), () -> {
+            int rows = 10;
+            try {
+                Thread.sleep(300);
+            } catch (InterruptedException interrupted) {
+                rows = 5; // half the answer, handed back as if it were whole
+                Thread.currentThread().interrupt();
+            }
+            if (AsyncTestContext.interruptInjected()) {
+                assertEquals(10, rows, "an interrupted query must fail or be whole");
+            }
+        }));
+        assertTrue(e.getMessage().contains("must fail or be whole"), e.getMessage());
+    }
+
+    @Test
+    void nothingIsInjectedOutsideARunThatAsksForIt() throws Throwable {
+        assertFalse(AsyncTestContext.interruptInjected(), "outside a run");
+        AtomicInteger told = new AtomicInteger();
+        AsyncTestRunner.run(AsyncTestConfig.builder().threads(1).invocations(1).licenseMockMode(true).build(), () -> {
+            if (AsyncTestContext.interruptInjected()) {
+                told.incrementAndGet();
+            }
+        });
+        assertEquals(0, told.get());
+    }
+
+    /**
+     * The DEBUG narrative says the run injects interrupts, and where each round's landed (#2079).
+     * Pinned here, not in {@code ConcurrencyRunnerLogContractTest}: the injector never interrupts a
+     * wait whose first frame outside the JDK is in the runner's package, which that test's bodies are.
+     */
+    @Test
+    void theRunNarratesItsInterrupts() throws Throwable {
+        List<String> events = runnerEvents(() -> AsyncTestRunner.run(config(), () -> Thread.sleep(300)));
+        String config = events.stream().filter(m -> m.startsWith("runner.config ")).findFirst()
+                .orElseThrow(() -> new AssertionError("no runner.config: " + events));
+        assertTrue(config.contains(" interrupts=injected "), "the option reached the runner: " + config);
+        List<String> rounds = events.stream().filter(m -> m.startsWith("runner.interrupt ")).toList();
+        assertEquals(ROUNDS, rounds.size(), "one interrupt event per round: " + events);
+        String first = rounds.get(0);
+        assertTrue(first.matches("runner\\.interrupt test=\\S+ round=0 target=[01] delivered=true site=\".*"),
+            "the test, the round, the worker slot drawn and whether the interrupt landed: " + first);
+        assertTrue(first.contains("site=\"Thread.sleep called from InterruptInjectionTest."),
+            "the wait it reached, as the lost-interrupt failure names it: " + first);
+    }
+
+    /** The agent turns a body's wait into a call of its hook, which is not where the user wrote it (#2218 review). */
+    @Test
+    void aWaitMadeThroughAnAgentHookIsNamedWhereTheBodyCalledIt() throws Throwable {
+        Object monitor = new Object();
+        List<String> events = runnerEvents(() -> AsyncTestRunner.run(config(), () -> {
+            synchronized (monitor) {
+                AgentMonitorHooks.scheduledWait(monitor, 300);
+            }
+        }));
+        String first = events.stream().filter(m -> m.startsWith("runner.interrupt ")).findFirst().orElseThrow();
+        assertTrue(first.contains("site=\"Object.wait called from InterruptInjectionTest."), first);
+    }
+
+    /** A round whose interrupt found no wait says so, with no site (#2079 review). */
+    @Test
+    void aRoundThatDeliveredNothingNarratesNoSite() throws Throwable {
+        List<String> events = runnerEvents(() -> assertThrows(AssertionError.class,
+                () -> AsyncTestRunner.run(config(), () -> assertTrue(System.nanoTime() != 0))));
+        List<String> rounds = events.stream().filter(m -> m.startsWith("runner.interrupt ")).toList();
+        assertEquals(ROUNDS, rounds.size(), "one interrupt event per round: " + events);
+        assertTrue(rounds.stream().allMatch(m -> m.endsWith(" delivered=false site=\"none\"")),
+                "no body waited, so no round delivered and none names a wait: " + rounds);
+    }
+
+    /** {@return the runner's DEBUG events while {@code action} ran} */
+    private static List<String> runnerEvents(org.junit.jupiter.api.function.Executable action) throws Throwable {
+        LoggerContext context = (LoggerContext) LoggerFactory.getILoggerFactory();
+        ch.qos.logback.classic.Logger runnerLog = context.getLogger(ConcurrencyRunner.class);
+        Level previous = runnerLog.getLevel();
+        ListAppender<ILoggingEvent> appender = new ListAppender<>();
+        appender.setContext(context);
+        appender.start();
+        runnerLog.setLevel(Level.DEBUG);
+        runnerLog.addAppender(appender);
+        try {
+            action.execute();
+        } finally {
+            runnerLog.detachAppender(appender);
+            appender.stop();
+            runnerLog.setLevel(previous);
+        }
+        return appender.list.stream().map(ILoggingEvent::getFormattedMessage).toList();
     }
 
     @Test

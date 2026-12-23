@@ -49,7 +49,7 @@ class LicenseClaimConsistencyTest {
             Pattern.MULTILINE);
 
     /** Files that name other projects' licences, or record what was true at the time. */
-    private static final List<String> EXCLUDED = List.of("DEPENDENCIES.md", "CHANGELOG.md");
+    private static final List<String> EXCLUDED = List.of("DEPENDENCIES.md", "CHANGELOG.md", "CHANGELOG-ARCHIVE.md");
 
     @Test
     @DisplayName("every licence named in the docs is the one the POM publishes")

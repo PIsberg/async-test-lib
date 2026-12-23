@@ -3989,4 +3989,1585 @@ class DetectorAccuracyEvalTest {
                         + "wrote between the read and the check, so the snapshot is consistent: "
                         + detector.analyze().violations);
     }
+    // ---- ConcurrentCloseRaceDetector (#2162) ----
+
+    /**
+     * A handle that frees something on close, guarded the way the findings in #2162 were: by a
+     * plain {@code boolean} both closers can read as {@code false}, or by the fix, a
+     * compare-and-set only one closer wins. Both record the teardown where it actually runs. The
+     * latch holds each closer just past its check until the other has made its own, so the two
+     * checks always interleave: the plain flag lets both through, the gate lets one through.
+     */
+    private static final class ClosableHandle {
+        private final ConcurrentCloseRaceDetector detector;
+        private final boolean gated;
+        private final AtomicBoolean gate = new AtomicBoolean();
+        private boolean closed;
+        private final AtomicInteger frees = new AtomicInteger();
+        private final CountDownLatch bothChecked = new CountDownLatch(2);
+
+        ClosableHandle(ConcurrentCloseRaceDetector detector, boolean gated) {
+            this.detector = detector;
+            this.gated = gated;
+        }
+
+        void close() {
+            boolean won;
+            if (gated) {
+                won = gate.compareAndSet(false, true);
+            } else {
+                won = !closed;
+            }
+            bothChecked.countDown();
+            if (!won) {
+                return;
+            }
+            awaitQuietly(bothChecked, 1_000);
+            detector.recordCloseStart(this);
+            frees.incrementAndGet();
+            closed = true;
+            detector.recordCloseEnd(this);
+        }
+    }
+
+    private static void awaitQuietly(CountDownLatch latch, long millis) {
+        try {
+            latch.await(millis, TimeUnit.MILLISECONDS);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+        }
+    }
+
+    @Test
+    @DisplayName("close race: two closers past a plain closed flag both tear down (true positive)")
+    void closeRaceFiresOnAnUnguardedDoubleTeardown() throws InterruptedException {
+        ConcurrentCloseRaceDetector detector = new ConcurrentCloseRaceDetector();
+        ClosableHandle handle = new ClosableHandle(detector, false);
+        onTwoThreads(handle::close, handle::close);
+
+        assertEquals(2, handle.frees.get(), "premise: both closers passed the plain flag and freed");
+        // Overlapping teardowns are concurrentClose, one finished before the other began is
+        // doubleClose; the scheduler decides which, and both are the double free.
+        assertTrue(detector.analyze().structuredViolations.stream()
+                        .anyMatch(v -> "concurrentClose".equals(v.attributes().get("issue"))
+                                || "doubleClose".equals(v.attributes().get("issue"))),
+                "two threads both ran the teardown, which is the native double free of "
+                        + "LmdbJava's Env.close() (#1991): " + detector.analyze());
+    }
+
+    @Test
+    @DisplayName("close race: the same two closers behind a compare-and-set gate stay silent (true negative)")
+    void closeRaceStaysSilentBehindACompareAndSetGate() throws InterruptedException {
+        ConcurrentCloseRaceDetector detector = new ConcurrentCloseRaceDetector();
+        ClosableHandle handle = new ClosableHandle(detector, true);
+        onTwoThreads(handle::close, handle::close);
+
+        assertEquals(1, handle.frees.get(), "premise: exactly one closer won the gate");
+        assertFalse(detector.analyze().hasIssues(),
+                "the loser of the gate returns without tearing down, so nothing overlaps: "
+                        + detector.analyze());
+    }
+
+    /**
+     * A reader and a closer on one resource. The reader holds its operation open until the
+     * closer has started (or 200 ms pass); the closer waits for the read to be in flight before
+     * it starts. Unguarded, the close lands inside the read. With a read-write lock, the read
+     * holds the read lock and the close waits for the write lock, so the read times out its wait
+     * and ends first.
+     */
+    private static void readBesideAClose(ConcurrentCloseRaceDetector detector, boolean locked)
+            throws InterruptedException {
+        Object resource = new Object();
+        java.util.concurrent.locks.ReadWriteLock lock = new java.util.concurrent.locks.ReentrantReadWriteLock();
+        CountDownLatch readInFlight = new CountDownLatch(1);
+        CountDownLatch closeStarted = new CountDownLatch(1);
+        onTwoThreads(
+                () -> {
+                    if (locked) {
+                        lock.readLock().lock();
+                    }
+                    try {
+                        detector.recordOperationStart(resource, "read");
+                        readInFlight.countDown();
+                        awaitQuietly(closeStarted, 200);
+                        detector.recordOperationEnd(resource);
+                    } finally {
+                        if (locked) {
+                            lock.readLock().unlock();
+                        }
+                    }
+                },
+                () -> {
+                    awaitQuietly(readInFlight, 1_000);
+                    if (locked) {
+                        lock.writeLock().lock();
+                    }
+                    try {
+                        detector.recordCloseStart(resource);
+                        closeStarted.countDown();
+                        detector.recordCloseEnd(resource);
+                    } finally {
+                        if (locked) {
+                            lock.writeLock().unlock();
+                        }
+                    }
+                });
+    }
+
+    @Test
+    @DisplayName("close race: a close that lands inside another thread's read fires (true positive)")
+    void closeRaceFiresOnACloseDuringARead() throws InterruptedException {
+        ConcurrentCloseRaceDetector detector = new ConcurrentCloseRaceDetector();
+        readBesideAClose(detector, false);
+        assertTrue(detector.analyze().structuredViolations.stream()
+                        .anyMatch(v -> "useDuringClose".equals(v.attributes().get("issue"))),
+                "the close started while the read was in flight, the shape of CXF's "
+                        + "contentLength() racing close() (#1995): " + detector.analyze());
+    }
+
+    @Test
+    @DisplayName("close race: the same read and close under a read-write lock stay silent (true negative)")
+    void closeRaceStaysSilentUnderAReadWriteLock() throws InterruptedException {
+        ConcurrentCloseRaceDetector detector = new ConcurrentCloseRaceDetector();
+        readBesideAClose(detector, true);
+        assertFalse(detector.analyze().hasIssues(),
+                "the close waits for the write lock until the read has ended: " + detector.analyze());
+    }
+    // ---- PooledObjectUseAfterReturnDetector (#2163) ----
+
+    /**
+     * A last-in-first-out pool, as most connection pools are, with the release a caller can call
+     * twice: once in a {@code finally} and once on an error path. The unguarded pool accepts both,
+     * so the object sits on top of the idle stack twice and the next two borrowers both get it; the guarded pool keeps the set of objects it
+     * has lent and ignores a release of one it does not. Both record a return only once accepted.
+     */
+    private static final class QueuePool {
+        private final PooledObjectUseAfterReturnDetector detector;
+        private final boolean refusesUnlent;
+        private final java.util.Deque<Object> idle = new java.util.concurrent.ConcurrentLinkedDeque<>();
+        private final java.util.Set<Object> lent = ConcurrentHashMap.newKeySet();
+
+        QueuePool(PooledObjectUseAfterReturnDetector detector, boolean refusesUnlent, Object... objects) {
+            this.detector = detector;
+            this.refusesUnlent = refusesUnlent;
+            idle.addAll(List.of(objects));
+        }
+
+        Object borrow() {
+            Object o = idle.pollFirst();
+            if (o == null) {
+                throw new IllegalStateException("pool exhausted");
+            }
+            lent.add(o);
+            detector.recordBorrowed(this, o);
+            return o;
+        }
+
+        void release(Object o) {
+            if (!lent.remove(o) && refusesUnlent) {
+                return;
+            }
+            detector.recordReturned(this, o);   // before the next borrower can take it
+            idle.addFirst(o);
+        }
+    }
+
+    /**
+     * One caller releases its connection twice; then two threads collide on a barrier and each
+     * borrows. Unguarded, the idle stack holds the one connection twice on top, so both borrowers
+     * get it.
+     */
+    private static Object[] doubleReleaseThenTwoBorrowers(QueuePool pool) throws InterruptedException {
+        Object c = pool.borrow();
+        pool.release(c);                   // the finally
+        pool.release(c);                   // the error path, again
+        Object[] got = new Object[2];
+        onTwoThreads(() -> got[0] = pool.borrow(), () -> got[1] = pool.borrow());
+        return got;
+    }
+
+    @Test
+    @DisplayName("pooled object: a double release lends one object to two borrowers (true positive)")
+    void pooledObjectFiresOnADoubleReleaseAndTheDualLeaseItCauses() throws InterruptedException {
+        PooledObjectUseAfterReturnDetector detector = new PooledObjectUseAfterReturnDetector();
+        Object[] got = doubleReleaseThenTwoBorrowers(
+                new QueuePool(detector, false, new Object(), new Object()));
+
+        assertTrue(got[0] == got[1], "premise: both borrowers were handed the one connection");
+        List<Object> issues = detector.analyze().structuredViolations.stream()
+                .map(v -> v.attributes().get("issue")).toList();
+        assertTrue(issues.contains("doubleReturn") && issues.contains("dualActiveLease"),
+                "the second release put the connection in the idle queue twice, and the next two "
+                        + "borrowers both took it: " + detector.analyze());
+    }
+
+    @Test
+    @DisplayName("pooled object: the same double release refused by the pool stays silent (true negative)")
+    void pooledObjectStaysSilentWhenThePoolRefusesAnUnlentRelease() throws InterruptedException {
+        PooledObjectUseAfterReturnDetector detector = new PooledObjectUseAfterReturnDetector();
+        Object[] got = doubleReleaseThenTwoBorrowers(
+                new QueuePool(detector, true, new Object(), new Object()));
+
+        assertTrue(got[0] != got[1], "premise: each borrower got its own connection");
+        assertFalse(detector.analyze().hasIssues(),
+                "the pool ignored the second release, so nothing was lent twice: " + detector.analyze());
+    }
+    // ---- AlienCallUnderLockDetector (#2165) ----
+
+    /**
+     * A notifier that calls its listeners. The closed-call version does it inside its own monitor;
+     * the open-call version copies the listener list under the monitor and calls them after
+     * releasing it. The listener writes to an audit log guarded by the log's own lock. Both carry
+     * the same probes, so the detector's only evidence of the difference is whether the notifier's
+     * monitor is held when the listener runs.
+     */
+    private static final class Notifier {
+        private final AlienCallUnderLockDetector detector;
+        private final boolean openCall;
+        private final List<Runnable> listeners = new java.util.ArrayList<>();
+
+        Notifier(AlienCallUnderLockDetector detector, boolean openCall) {
+            this.detector = detector;
+            this.openCall = openCall;
+        }
+
+        synchronized void subscribe(Runnable listener) {
+            listeners.add(listener);
+        }
+
+        void publish() {
+            List<Runnable> snapshot;
+            synchronized (this) {
+                if (!openCall) {
+                    listeners.forEach(this::call);
+                    return;
+                }
+                snapshot = List.copyOf(listeners);
+            }
+            snapshot.forEach(this::call);
+        }
+
+        private void call(Runnable listener) {
+            detector.enterCallback(this, "audit listener");
+            try {
+                listener.run();
+            } finally {
+                detector.exitCallback();
+            }
+        }
+    }
+
+    private static void publishFromTwoThreads(AlienCallUnderLockDetector detector, boolean openCall)
+            throws InterruptedException {
+        Notifier notifier = new Notifier(detector, openCall);
+        Object auditLog = new Object();
+        AtomicInteger written = new AtomicInteger();
+        notifier.subscribe(() -> {
+            synchronized (auditLog) {
+                detector.recordLockAcquired(auditLog);
+                written.incrementAndGet();
+            }
+        });
+        onTwoThreads(notifier::publish, notifier::publish);
+        assertEquals(2, written.get(), "premise: both publishes reached the listener");
+    }
+
+    @Test
+    @DisplayName("alien call under lock: a listener taking its own lock inside the notifier's monitor (true positive)")
+    void alienCallFiresWhenTheListenerRunsInsideTheNotifiersMonitor() throws InterruptedException {
+        AlienCallUnderLockDetector detector = new AlienCallUnderLockDetector();
+        publishFromTwoThreads(detector, false);
+
+        var report = detector.analyze();
+        assertTrue(report.structuredViolations.stream()
+                        .anyMatch(v -> "externalLock".equals(v.attributes().get("issue"))),
+                "the listener took the audit log's lock while the notifier held its own: " + report);
+    }
+
+    @Test
+    @DisplayName("alien call under lock: the same listener called after the monitor is released stays silent (true negative)")
+    void alienCallStaysSilentForAnOpenCall() throws InterruptedException {
+        AlienCallUnderLockDetector detector = new AlienCallUnderLockDetector();
+        publishFromTwoThreads(detector, true);
+
+        assertFalse(detector.analyze().hasIssues(),
+                "the listener ran after the notifier released its monitor: " + detector.analyze());
+    }
+    // ---- BlockingIoUnderLockDetector (#2170) ----
+
+    /**
+     * A file-backed cache. The convoy version reads the file inside its own monitor, so every
+     * lookup waits behind whichever thread is on the disk; the fixed version reads outside it and
+     * publishes with {@code putIfAbsent}. Both make the same real read through the same probe.
+     */
+    private static final class FileCache {
+        private final BlockingIoUnderLockDetector detector;
+        private final boolean readOutsideTheLock;
+        private final java.nio.file.Path file;
+        private final java.util.Map<String, String> entries = new java.util.HashMap<>();
+
+        FileCache(BlockingIoUnderLockDetector detector, boolean readOutsideTheLock, java.nio.file.Path file) {
+            this.detector = detector;
+            this.readOutsideTheLock = readOutsideTheLock;
+            this.file = file;
+        }
+
+        String get(String key) {
+            if (readOutsideTheLock) {
+                synchronized (this) {
+                    String hit = entries.get(key);
+                    if (hit != null) {
+                        return hit;
+                    }
+                }
+                String loaded = read();
+                synchronized (this) {
+                    String raced = entries.putIfAbsent(key, loaded);
+                    return raced == null ? loaded : raced;
+                }
+            }
+            synchronized (this) {
+                try (var held = HeldLocks.holding(this)) {
+                    return entries.computeIfAbsent(key, k -> read());
+                }
+            }
+        }
+
+        private String read() {
+            detector.recordBlockingIo(file, "Files.readString");
+            try {
+                return java.nio.file.Files.readString(file);
+            } catch (java.io.IOException e) {
+                throw new java.io.UncheckedIOException(e);
+            }
+        }
+    }
+
+    private static void twoThreadsLoadTwoKeys(BlockingIoUnderLockDetector detector, boolean readOutsideTheLock)
+            throws Exception {
+        java.nio.file.Path file = java.nio.file.Files.createTempFile("blocking-io-under-lock", ".txt");
+        try {
+            java.nio.file.Files.writeString(file, "value");
+            FileCache cache = new FileCache(detector, readOutsideTheLock, file);
+            onTwoThreads(() -> cache.get("a"), () -> cache.get("b"));
+        } finally {
+            java.nio.file.Files.deleteIfExists(file);
+        }
+    }
+
+    @Test
+    @DisplayName("blocking I/O under lock: two threads read a file inside the cache's monitor (true positive)")
+    void blockingIoFiresWhenTwoThreadsReadInsideTheCacheMonitor() throws Exception {
+        BlockingIoUnderLockDetector detector = new BlockingIoUnderLockDetector();
+        twoThreadsLoadTwoKeys(detector, false);
+
+        var report = detector.analyze();
+        assertTrue(report.structuredViolations.stream()
+                        .anyMatch(v -> "ioUnderSharedLock".equals(v.attributes().get("issue"))
+                                && v.severity() == IssueSeverity.HIGH),
+                "both loads read the file while holding the cache's monitor: " + report);
+    }
+
+    @Test
+    @DisplayName("blocking I/O under lock: the same reads made outside the monitor stay silent (true negative)")
+    void blockingIoStaysSilentWhenTheReadIsOutsideTheMonitor() throws Exception {
+        BlockingIoUnderLockDetector detector = new BlockingIoUnderLockDetector();
+        twoThreadsLoadTwoKeys(detector, true);
+
+        assertFalse(detector.analyze().hasIssues(),
+                "the file was read with no lock held: " + detector.analyze());
+    }
+    // ---- DeadlineOutlivedMutationDetector (#2169) ----
+
+    /**
+     * A charge with a two-step retry: the first attempt is bounded by {@code orTimeout}; when it
+     * times out the caller charges again. The first attempt is held until after the timeout, then
+     * finishes. The zombie version writes the ledger anyway, so the charge lands twice; the
+     * cooperative version checks its bounded future and stops. Both carry the same probes.
+     */
+    private static int chargeWithRetry(DeadlineOutlivedMutationDetector detector, boolean cooperative)
+            throws InterruptedException {
+        java.util.Queue<String> ledger = new java.util.concurrent.ConcurrentLinkedQueue<>();
+        CountDownLatch release = new CountDownLatch(1);
+        CountDownLatch firstDone = new CountDownLatch(1);
+        Object first = new Object();
+        java.util.concurrent.atomic.AtomicReference<CompletableFuture<String>> boundedRef =
+                new java.util.concurrent.atomic.AtomicReference<>();
+        // Its own thread, not the common pool: other evals running beside this one can hold every
+        // common-pool worker, and the attempt then never starts (seen once, 2026-12-15).
+        java.util.concurrent.ExecutorService attemptThread = java.util.concurrent.Executors.newSingleThreadExecutor();
+        CompletableFuture<String> work = CompletableFuture.supplyAsync(() -> {
+            try {
+                release.await();
+                CompletableFuture<String> bounded = boundedRef.get();
+                if (!cooperative || bounded == null || !bounded.isDone()) {
+                    detector.recordMutation(first, "ledger");
+                    ledger.add("charge-1");
+                }
+                return "receipt-1";
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                return null;
+            } finally {
+                firstDone.countDown();
+            }
+        }, attemptThread);
+        CompletableFuture<String> bounded = detector.watch(work.orTimeout(20, TimeUnit.MILLISECONDS), first);
+        boundedRef.set(bounded);
+        try {
+            bounded.join();
+        } catch (java.util.concurrent.CompletionException timedOut) {
+            Object retry = new Object();
+            detector.watch(CompletableFuture.completedFuture("receipt-2"), retry);
+            detector.recordMutation(retry, "ledger");
+            ledger.add("charge-2");
+        }
+        release.countDown();
+        try {
+            assertTrue(firstDone.await(10, TimeUnit.SECONDS), "premise: the first attempt finished");
+        } finally {
+            attemptThread.shutdownNow();
+        }
+        return ledger.size();
+    }
+
+    @Test
+    @DisplayName("deadline outlived: a timed-out charge that still writes the ledger beside its retry (true positive)")
+    void deadlineOutlivedFiresWhenTheTimedOutAttemptStillWrites() throws InterruptedException {
+        DeadlineOutlivedMutationDetector detector = new DeadlineOutlivedMutationDetector();
+        int charges = chargeWithRetry(detector, false);
+
+        assertEquals(2, charges, "premise: the retry and the zombie attempt both charged");
+        var report = detector.analyze();
+        assertTrue(report.structuredViolations.stream()
+                        .anyMatch(v -> "ledger".equals(v.attributes().get("target"))
+                                && Integer.valueOf(1).equals(v.attributes().get("attempts"))),
+                "the first attempt wrote the ledger after orTimeout gave up on it: " + report);
+    }
+
+    @Test
+    @DisplayName("deadline outlived: the same attempt that checks its deadline before writing stays silent (true negative)")
+    void deadlineOutlivedStaysSilentWhenTheAttemptStopsAtItsDeadline() throws InterruptedException {
+        DeadlineOutlivedMutationDetector detector = new DeadlineOutlivedMutationDetector();
+        int charges = chargeWithRetry(detector, true);
+
+        assertEquals(1, charges, "premise: only the retry charged");
+        assertFalse(detector.analyze().hasIssues(),
+                "the first attempt saw its deadline and wrote nothing: " + detector.analyze());
+    }
+    // ---- AsyncContextPropagationLossDetector (#2175) ----
+
+    /**
+     * Two request threads, each with its own tenant in a ThreadLocal, hand an audit task to one
+     * shared pool. The plain executor runs the task with whatever the pool thread has (nothing);
+     * the propagating wrapper captures the tenant at submission and restores it around the task,
+     * as a context-propagating executor does. Both carry the same probes.
+     */
+    private static void twoRequestsAuditOnASharedPool(AsyncContextPropagationLossDetector detector,
+                                                      boolean propagate) throws Exception {
+        ThreadLocal<String> tenant = new ThreadLocal<>();
+        java.util.concurrent.ExecutorService pool = java.util.concurrent.Executors.newFixedThreadPool(2);
+        try {
+            java.util.function.Function<String, Runnable> request = name -> () -> {
+                tenant.set(name);
+                try {
+                    Object handOff = new Object();
+                    detector.recordThreadLocalHandOff(handOff, "tenant", tenant);
+                    String captured = tenant.get();
+                    Runnable audit = () -> detector.recordThreadLocalRead(handOff, "tenant", tenant);
+                    Runnable submitted = !propagate ? audit : () -> {
+                        tenant.set(captured);
+                        try {
+                            audit.run();
+                        } finally {
+                            tenant.remove();
+                        }
+                    };
+                    pool.submit(submitted).get(10, TimeUnit.SECONDS);
+                } catch (Exception e) {
+                    throw new IllegalStateException(e);
+                } finally {
+                    tenant.remove();
+                }
+            };
+            onTwoThreads(request.apply("acme"), request.apply("globex"));
+        } finally {
+            pool.shutdownNow();
+        }
+    }
+
+    @Test
+    @DisplayName("async context: an audit task on a shared pool finds its submitter's tenant missing (true positive)")
+    void asyncContextFiresWhenThePoolThreadHasNoTenant() throws Exception {
+        AsyncContextPropagationLossDetector detector = new AsyncContextPropagationLossDetector();
+        twoRequestsAuditOnASharedPool(detector, false);
+
+        var report = detector.analyze();
+        assertTrue(report.structuredViolations.stream()
+                        .anyMatch(v -> "contextLost".equals(v.attributes().get("issue"))
+                                && Integer.valueOf(2).equals(v.attributes().get("tasks"))),
+                "both audit tasks ran on pool threads with no tenant bound: " + report);
+    }
+
+    @Test
+    @DisplayName("async context: the same tasks through a propagating wrapper stay silent (true negative)")
+    void asyncContextStaysSilentThroughAPropagatingWrapper() throws Exception {
+        AsyncContextPropagationLossDetector detector = new AsyncContextPropagationLossDetector();
+        twoRequestsAuditOnASharedPool(detector, true);
+
+        assertFalse(detector.analyze().hasIssues(),
+                "the wrapper restored each submitter's tenant around its task: " + detector.analyze());
+    }
+    // ---- NioFileLockConcurrencyDetector (#2167) ----
+
+    /**
+     * Two threads append to one journal file, each through its own channel, taking a FileLock on
+     * the whole file around the write. Unguarded, the second lock throws
+     * OverlappingFileLockException whenever the holds meet, and the code is wrong whether or not
+     * they meet this time; guarded, one JVM lock serializes the span from lock() to release().
+     */
+    private static int twoAppendersOnOneJournal(NioFileLockConcurrencyDetector detector, boolean guarded)
+            throws Exception {
+        java.nio.file.Path journal = java.nio.file.Files.createTempFile("journal", ".bin");
+        java.util.concurrent.locks.ReentrantLock jvmLock = new java.util.concurrent.locks.ReentrantLock();
+        AtomicInteger overlapped = new AtomicInteger();
+        Runnable append = () -> {
+            if (guarded) {
+                jvmLock.lock();
+            }
+            try (var held = guarded ? HeldLocks.holding(jvmLock) : HeldLocks.holding(null);
+                 java.nio.channels.FileChannel ch = java.nio.channels.FileChannel.open(journal,
+                         java.nio.file.StandardOpenOption.WRITE, java.nio.file.StandardOpenOption.APPEND)) {
+                detector.recordLockAttempt(journal, 0, Long.MAX_VALUE);
+                java.nio.channels.FileLock lock = ch.lock();
+                detector.recordLockAcquired(journal, lock);
+                try {
+                    ch.write(java.nio.ByteBuffer.wrap(new byte[] {1}));
+                } finally {
+                    lock.release();
+                }
+            } catch (java.nio.channels.OverlappingFileLockException e) {
+                overlapped.incrementAndGet();
+            } catch (java.io.IOException e) {
+                throw new java.io.UncheckedIOException(e);
+            } finally {
+                if (guarded) {
+                    jvmLock.unlock();
+                }
+            }
+        };
+        try {
+            onTwoThreads(append, append);
+        } finally {
+            java.nio.file.Files.deleteIfExists(journal);
+        }
+        return overlapped.get();
+    }
+
+    @Test
+    @DisplayName("file lock: two appenders lock one journal with nothing in the JVM between them (true positive)")
+    void fileLockFiresWhenTwoThreadsLockOneFileUnserialized() throws Exception {
+        NioFileLockConcurrencyDetector detector = new NioFileLockConcurrencyDetector();
+        int overlapped = twoAppendersOnOneJournal(detector, false);
+
+        var report = detector.analyze();
+        assertTrue(report.structuredViolations.stream()
+                        .anyMatch(v -> "unserializedFileLock".equals(v.attributes().get("issue"))),
+                "both threads locked the whole journal holding no JVM lock in common ("
+                        + overlapped + " OverlappingFileLockException this time): " + report);
+    }
+
+    @Test
+    @DisplayName("file lock: the same appenders serialized by one JVM lock stay silent (true negative)")
+    void fileLockStaysSilentWhenAJvmLockSerializesTheSpan() throws Exception {
+        NioFileLockConcurrencyDetector detector = new NioFileLockConcurrencyDetector();
+        int overlapped = twoAppendersOnOneJournal(detector, true);
+
+        assertEquals(0, overlapped, "premise: the JVM lock kept the holds apart");
+        assertFalse(detector.analyze().hasIssues(),
+                "one ReentrantLock serialized each lock-to-release span: " + detector.analyze());
+    }
+    // ---- NioSelectorConcurrencyDetector (#2166) ----
+
+    /**
+     * An event loop selects on a real selector and drains its selected keys, while a stats thread
+     * counts the selected keys. Off the loop, the count iterates a set the selection is changing;
+     * routed through the loop's task queue, only the loop thread ever touches the key set.
+     */
+    private static int loopWithAStatsReader(NioSelectorConcurrencyDetector detector, boolean offLoop)
+            throws Exception {
+        AtomicInteger modified = new AtomicInteger();
+        java.util.Queue<Runnable> tasks = new java.util.concurrent.ConcurrentLinkedQueue<>();
+        java.nio.channels.Pipe pipe = java.nio.channels.Pipe.open();
+        try (java.nio.channels.Selector selector = java.nio.channels.Selector.open()) {
+            pipe.source().configureBlocking(false);
+            pipe.source().register(selector, java.nio.channels.SelectionKey.OP_READ);
+            pipe.sink().write(java.nio.ByteBuffer.wrap(new byte[] {1}));       // always readable
+            Runnable loop = () -> {
+                for (int pass = 0; pass < 200; pass++) {
+                    try {
+                        detector.recordSelect(selector);
+                        selector.selectNow();
+                    } catch (java.io.IOException e) {
+                        throw new java.io.UncheckedIOException(e);
+                    }
+                    for (Runnable task; (task = tasks.poll()) != null; ) {
+                        task.run();
+                    }
+                    detector.recordKeySetAccess(selector);
+                    selector.selectedKeys().clear();
+                }
+            };
+            Runnable stats = () -> {
+                for (int i = 0; i < 50; i++) {
+                    if (offLoop) {
+                        detector.recordKeySetAccess(selector);
+                        try {
+                            for (var key : selector.selectedKeys()) {
+                                key.isValid();
+                            }
+                        } catch (java.util.ConcurrentModificationException e) {
+                            modified.incrementAndGet();
+                        }
+                    } else {
+                        tasks.add(() -> {
+                            detector.recordKeySetAccess(selector);
+                            selector.selectedKeys().size();
+                        });
+                    }
+                }
+            };
+            onTwoThreads(loop, stats);
+        } finally {
+            pipe.source().close();
+            pipe.sink().close();
+        }
+        return modified.get();
+    }
+
+    @Test
+    @DisplayName("selector: a stats thread iterates the selected keys while the loop selects (true positive)")
+    void selectorFiresWhenTheKeySetIsReadOffTheLoop() throws Exception {
+        NioSelectorConcurrencyDetector detector = new NioSelectorConcurrencyDetector();
+        int modified = loopWithAStatsReader(detector, true);
+
+        var report = detector.analyze();
+        assertTrue(report.structuredViolations.stream()
+                        .anyMatch(v -> "keySetRace".equals(v.attributes().get("issue"))),
+                "the stats thread used the key set the loop was selecting into ("
+                        + modified + " ConcurrentModificationException this time): " + report);
+    }
+
+    @Test
+    @DisplayName("selector: the same count run as a task on the loop stays silent (true negative)")
+    void selectorStaysSilentWhenTheLoopOwnsTheKeySet() throws Exception {
+        NioSelectorConcurrencyDetector detector = new NioSelectorConcurrencyDetector();
+        int modified = loopWithAStatsReader(detector, false);
+
+        assertEquals(0, modified, "premise: nothing iterated the key set off the loop");
+        assertFalse(detector.analyze().hasIssues(),
+                "only the loop thread touched the key set: " + detector.analyze());
+    }
+    // ---- NioAsyncChannelConcurrencyDetector (#2173) ----
+
+    /**
+     * A writer sends a 4 MB message over a real loopback socket whose peer is slow to read, so the
+     * write is still pending, then reuses the buffer for its next message. Reused at once, the
+     * proactor is still sending from it; reused after the write's Future completes, it is free.
+     */
+    private static boolean writerReusingItsBuffer(NioAsyncChannelConcurrencyDetector detector,
+            boolean waitForCompletion) throws Exception {
+        try (var server = java.nio.channels.AsynchronousServerSocketChannel.open()
+                     .bind(new java.net.InetSocketAddress(java.net.InetAddress.getLoopbackAddress(), 0));
+             var client = java.nio.channels.AsynchronousSocketChannel.open()) {
+            client.connect(server.getLocalAddress()).get(5, TimeUnit.SECONDS);
+            try (var peer = server.accept().get(5, TimeUnit.SECONDS)) {
+                java.nio.ByteBuffer buf = java.nio.ByteBuffer.allocate(4 << 20);
+                java.util.concurrent.Future<Integer> pending = null;
+                for (int i = 0; i < 200 && pending == null; i++) {   // fill the socket buffers first
+                    buf.clear();
+                    detector.recordWrite(client, buf);
+                    var f = client.write(buf);
+                    try {
+                        f.get(200, TimeUnit.MILLISECONDS);
+                        detector.recordCompleted(client, buf);
+                    } catch (java.util.concurrent.TimeoutException stillPending) {
+                        pending = f;
+                    }
+                }
+                assertTrue(pending != null, "premise: the peer is not reading yet, so a write stays pending");
+                Thread drain = new Thread(() -> {
+                    java.nio.ByteBuffer sink = java.nio.ByteBuffer.allocate(1 << 20);
+                    try {
+                        while (peer.read(sink).get(5, TimeUnit.SECONDS) > 0) {
+                            sink.clear();
+                        }
+                    } catch (Exception closed) {
+                        // the test closed the link
+                    }
+                });
+                if (waitForCompletion) {
+                    drain.start();
+                    pending.get(10, TimeUnit.SECONDS);
+                    detector.recordCompleted(client, buf);
+                }
+                detector.recordBufferAccess(buf);          // the next message goes into buf
+                buf.clear();
+                boolean stillPending = !pending.isDone();
+                client.close();
+                if (!waitForCompletion) {
+                    drain.start();
+                }
+                drain.join(10_000);
+                return stillPending;
+            }
+        }
+    }
+
+    @Test
+    @DisplayName("async channel: a writer reuses its buffer while the 4 MB write is pending (true positive)")
+    void asyncChannelFiresWhenABufferIsReusedInFlight() throws Exception {
+        NioAsyncChannelConcurrencyDetector detector = new NioAsyncChannelConcurrencyDetector();
+        boolean stillPending = writerReusingItsBuffer(detector, false);
+
+        assertTrue(stillPending, "premise: the write had not completed when the buffer was cleared");
+        var report = detector.analyze();
+        assertTrue(report.structuredViolations.stream()
+                        .anyMatch(v -> "bufferInFlight".equals(v.attributes().get("issue"))),
+                "the buffer was cleared under a pending write: " + report);
+    }
+
+    @Test
+    @DisplayName("async channel: the same writer waiting for the write's completion stays silent (true negative)")
+    void asyncChannelStaysSilentWhenTheBufferIsReusedAfterCompletion() throws Exception {
+        NioAsyncChannelConcurrencyDetector detector = new NioAsyncChannelConcurrencyDetector();
+        boolean stillPending = writerReusingItsBuffer(detector, true);
+
+        assertFalse(stillPending, "premise: the write completed before the buffer was reused");
+        assertFalse(detector.analyze().hasIssues(),
+                "the buffer was reused only after its write completed: " + detector.analyze());
+    }
+    // ---- MappedByteBufferLifecycleRaceDetector (#2174) ----
+
+    /**
+     * A log segment is a real mapping of a real file; a reader reads a slice of it while a closer
+     * unmaps it. Guarded by a volatile closed flag, the reader checks the flag, the closer flips it
+     * and unmaps, and the reader then reads an unmapped address (forced here with latches). Guarded
+     * by a read-write lock, the closer waits for the reader. The cleaner is recorded, not run, so the
+     * buggy read does not crash the test JVM.
+     */
+    private static boolean readerRacingAnUnmap(MappedByteBufferLifecycleRaceDetector detector, boolean rwLock)
+            throws Exception {
+        java.nio.file.Path file = java.nio.file.Files.createTempFile("segment", ".log");
+        file.toFile().deleteOnExit();
+        java.util.concurrent.locks.ReentrantReadWriteLock lock = new java.util.concurrent.locks.ReentrantReadWriteLock();
+        java.util.concurrent.atomic.AtomicBoolean closed = new java.util.concurrent.atomic.AtomicBoolean();
+        CountDownLatch readerChecked = new CountDownLatch(1);
+        CountDownLatch closerDone = new CountDownLatch(1);
+        java.util.concurrent.atomic.AtomicBoolean closerFinishedFirst = new java.util.concurrent.atomic.AtomicBoolean();
+        try (java.nio.channels.FileChannel ch = java.nio.channels.FileChannel.open(file,
+                java.nio.file.StandardOpenOption.READ, java.nio.file.StandardOpenOption.WRITE)) {
+            java.nio.MappedByteBuffer segment = ch.map(java.nio.channels.FileChannel.MapMode.READ_WRITE, 0, 4096);
+            detector.recordMapped(file, segment, 0);
+            java.nio.ByteBuffer slice = segment.slice(0, 512);
+            detector.recordView(segment, slice, 0);
+            Runnable reader = () -> {
+                if (rwLock) {
+                    lock.readLock().lock();
+                }
+                try {
+                    if (!closed.get()) {
+                        readerChecked.countDown();
+                        closerFinishedFirst.set(closerDone.await(200, TimeUnit.MILLISECONDS));
+                        detector.recordAccess(slice);
+                        slice.get(0);
+                    }
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                } finally {
+                    if (rwLock) {
+                        lock.readLock().unlock();
+                    }
+                }
+            };
+            Runnable closer = () -> {
+                try {
+                    readerChecked.await();
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                    return;
+                }
+                if (rwLock) {
+                    lock.writeLock().lock();
+                }
+                try {
+                    closed.set(true);
+                    detector.recordUnmap(segment);        // Unsafe.invokeCleaner(segment)
+                } finally {
+                    if (rwLock) {
+                        lock.writeLock().unlock();
+                    }
+                }
+                closerDone.countDown();
+            };
+            onTwoThreads(reader, closer);
+        }
+        return closerFinishedFirst.get();
+    }
+
+    @Test
+    @DisplayName("mapped buffer: a reader passes a closed-flag check, then reads after the unmap (true positive)")
+    void mappedBufferFiresWhenASliceIsReadAfterTheUnmap() throws Exception {
+        MappedByteBufferLifecycleRaceDetector detector = new MappedByteBufferLifecycleRaceDetector();
+        boolean closerFirst = readerRacingAnUnmap(detector, false);
+
+        assertTrue(closerFirst, "premise: the closer unmapped between the reader's check and its read");
+        var report = detector.analyze();
+        assertTrue(report.structuredViolations.stream()
+                        .anyMatch(v -> "useAfterUnmap".equals(v.attributes().get("issue"))),
+                "the slice was read after its mapping was unmapped: " + report);
+    }
+
+    @Test
+    @DisplayName("mapped buffer: the same reader and closer under a read-write lock stay silent (true negative)")
+    void mappedBufferStaysSilentWhenTheCloserWaitsForTheReader() throws Exception {
+        MappedByteBufferLifecycleRaceDetector detector = new MappedByteBufferLifecycleRaceDetector();
+        boolean closerFirst = readerRacingAnUnmap(detector, true);
+
+        assertFalse(closerFirst, "premise: the write lock held the closer until the read finished");
+        assertFalse(detector.analyze().hasIssues(),
+                "the unmap came after the read: " + detector.analyze());
+    }
+
+    // ---- CoroutineCancellationSwallowingDetector (#2164) ----
+
+    /**
+     * A poll loop on its own thread, shaped like a coroutine's: {@code job} is its Job, and the
+     * suspension point at the top of each turn throws {@code CancellationException} once the job is
+     * cancelled, as kotlinx's {@code delay} does. The buggy loop catches {@code Exception}, logs and
+     * goes round again; the fixed one rethrows the cancellation first. The main thread cancels the
+     * job after the loop's first turn and counts the turns that went on past a caught cancellation.
+     */
+    private static int turnsAfterCancel(CoroutineCancellationSwallowingDetector detector, boolean rethrow)
+            throws InterruptedException {
+        CompletableFuture<Void> job = new CompletableFuture<>();
+        CountDownLatch firstTurn = new CountDownLatch(1);
+        java.util.concurrent.atomic.AtomicInteger zombieTurns = new java.util.concurrent.atomic.AtomicInteger();
+        Thread loop = new Thread(() -> {
+            for (int turn = 0; turn < 20; turn++) {
+                boolean caughtCancellation = false;
+                try {
+                    if (job.isCancelled()) {
+                        throw new java.util.concurrent.CancellationException("Job was cancelled"); // delay()
+                    }
+                    firstTurn.countDown();
+                    Thread.sleep(2);                                                          // poll()
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                    return;
+                } catch (RuntimeException e) {
+                    detector.recordCaught(job, e);
+                    caughtCancellation = e instanceof java.util.concurrent.CancellationException;
+                    if (rethrow && e instanceof java.util.concurrent.CancellationException) {
+                        detector.recordRethrown(job);
+                        return;                                                               // throw e
+                    }
+                }
+                if (caughtCancellation) {
+                    zombieTurns.incrementAndGet();                                            // went on
+                }
+                detector.recordContinued(job, "poll loop");
+            }
+        }, "poll-loop");
+        loop.start();
+        assertTrue(firstTurn.await(10, TimeUnit.SECONDS), "premise: the loop started");
+        job.cancel(false);
+        loop.join(10_000);
+        return zombieTurns.get();
+    }
+
+    @Test
+    @DisplayName("coroutine cancellation: a poll loop that catches Exception keeps turning after cancel (true positive)")
+    void coroutineCancellationSwallowingFiresWhenTheLoopCatchesException() throws InterruptedException {
+        CoroutineCancellationSwallowingDetector detector = new CoroutineCancellationSwallowingDetector();
+        int zombieTurns = turnsAfterCancel(detector, false);
+
+        assertTrue(zombieTurns > 0, "premise: the loop went on after its job was cancelled");
+        var report = detector.analyze();
+        assertTrue(report.structuredViolations.stream()
+                        .anyMatch(v -> "swallowedCancellation".equals(v.attributes().get("issue"))
+                                && "poll loop".equals(v.attributes().get("step"))),
+                "the cancelled loop caught its own cancellation and went round again: " + report);
+    }
+
+    @Test
+    @DisplayName("coroutine cancellation: the same loop rethrowing CancellationException stays silent (true negative)")
+    void coroutineCancellationSwallowingStaysSilentWhenTheLoopRethrows() throws InterruptedException {
+        CoroutineCancellationSwallowingDetector detector = new CoroutineCancellationSwallowingDetector();
+        int zombieTurns = turnsAfterCancel(detector, true);
+
+        assertEquals(0, zombieTurns, "premise: the loop stopped at the first turn after cancel");
+        assertFalse(detector.analyze().hasIssues(),
+                "the loop rethrew its cancellation: " + detector.analyze());
+    }
+
+    // ---- UnstructuredCoroutineLeakDetector (#2171) ----
+
+    /** A Job whose isActive() is its worker thread's, as a launched coroutine's is its body's. */
+    public static final class ThreadJob {
+        private final Thread worker;
+
+        ThreadJob(Thread worker) {
+            this.worker = worker;
+        }
+
+        public boolean isActive() {
+            return worker.isAlive();
+        }
+    }
+
+    /**
+     * A price refresher that polls in the background. The fire-and-forget version is launched and
+     * left running, as a GlobalScope.launch is; the owned version is stopped by its owner, as a
+     * scope's cancel() in close() stops it, before the run ends. Returns the stop handle so the
+     * test can end the leaked loop after the verdict.
+     */
+    private static Runnable launchRefresher(UnstructuredCoroutineLeakDetector detector, boolean ownerCloses)
+            throws InterruptedException {
+        java.util.concurrent.atomic.AtomicBoolean stop = new java.util.concurrent.atomic.AtomicBoolean();
+        java.util.concurrent.atomic.AtomicInteger refreshes = new java.util.concurrent.atomic.AtomicInteger();
+        Thread worker = new Thread(() -> {
+            while (!stop.get()) {
+                refreshes.incrementAndGet();
+                try {
+                    Thread.sleep(5);
+                } catch (InterruptedException e) {
+                    return;
+                }
+            }
+        }, "price-refresher");
+        worker.setDaemon(true);
+        worker.start();
+        detector.recordLaunched(new ThreadJob(worker), "refreshInBackground");
+        while (refreshes.get() < 2) {
+            Thread.sleep(1);
+        }
+        Runnable close = () -> {
+            stop.set(true);
+            try {
+                worker.join(5_000);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+            }
+        };
+        if (ownerCloses) {
+            close.run();
+        }
+        return close;
+    }
+
+    @Test
+    @DisplayName("unstructured coroutine: a fire-and-forget refresher still running after the run (true positive)")
+    void unstructuredCoroutineLeakFiresWhenTheRefresherIsLeftRunning() throws InterruptedException {
+        UnstructuredCoroutineLeakDetector detector = new UnstructuredCoroutineLeakDetector();
+        Runnable close = launchRefresher(detector, false);
+        try {
+            var report = detector.analyze();
+            assertTrue(report.structuredViolations.stream()
+                            .anyMatch(v -> "refreshInBackground".equals(v.attributes().get("site"))),
+                    "nothing stopped the refresher before the run ended: " + report);
+        } finally {
+            close.run();
+        }
+    }
+
+    @Test
+    @DisplayName("unstructured coroutine: the same refresher stopped by its owner before the run ends stays silent (true negative)")
+    void unstructuredCoroutineLeakStaysSilentWhenTheOwnerStopsIt() throws InterruptedException {
+        UnstructuredCoroutineLeakDetector detector = new UnstructuredCoroutineLeakDetector();
+        launchRefresher(detector, true);
+
+        assertFalse(detector.analyze().hasIssues(),
+                "the owner stopped the refresher before the run ended: " + detector.analyze());
+    }
+
+    // ---- KotlinFlowAndChannelConcurrencyDetector (#2172) ----
+
+    /** A hand-written collector that counts events without synchronization, as a FlowCollector may. */
+    private static final class CountingSink {
+        int events;
+
+        void emit(KotlinFlowAndChannelConcurrencyDetector detector, CountDownLatch inside, CountDownLatch both) {
+            detector.recordEmitStart(this, null);
+            try {
+                inside.countDown();
+                both.await(200, TimeUnit.MILLISECONDS);
+                events++;
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+            } finally {
+                detector.recordEmitEnd(this, null);
+            }
+        }
+    }
+
+    /**
+     * Two producers hand events to one sink. Emitting directly, each producer calls the sink's emit
+     * from its own thread, and a latch holds the first inside emit until the second has entered.
+     * Funnelled, the producers put their events on a queue and one collecting thread emits them, as
+     * channelFlow's single collector does. Returns the events the sink counted.
+     */
+    private static int twoProducersIntoOneSink(KotlinFlowAndChannelConcurrencyDetector detector, boolean funnelled)
+            throws InterruptedException {
+        CountingSink sink = new CountingSink();
+        CountDownLatch both = new CountDownLatch(funnelled ? 1 : 2);
+        if (funnelled) {
+            java.util.concurrent.BlockingQueue<Integer> queue = new java.util.concurrent.LinkedBlockingQueue<>();
+            Thread collector = new Thread(() -> {
+                for (int i = 0; i < 2; i++) {
+                    try {
+                        queue.take();
+                    } catch (InterruptedException e) {
+                        Thread.currentThread().interrupt();
+                        return;
+                    }
+                    sink.emit(detector, both, new CountDownLatch(0));
+                }
+            }, "flow-collector");
+            collector.start();
+            Thread a = new Thread(() -> queue.add(1), "producer-a");
+            Thread b = new Thread(() -> queue.add(2), "producer-b");
+            a.start();
+            b.start();
+            a.join();
+            b.join();
+            collector.join(5_000);
+        } else {
+            Thread a = new Thread(() -> sink.emit(detector, both, both), "producer-a");
+            Thread b = new Thread(() -> sink.emit(detector, both, both), "producer-b");
+            a.start();
+            b.start();
+            a.join();
+            b.join();
+        }
+        return sink.events;
+    }
+
+    @Test
+    @DisplayName("flow and channel: two producers emitting into one collector at once (true positive)")
+    void kotlinFlowFiresWhenTwoProducersEmitAtOnce() throws InterruptedException {
+        KotlinFlowAndChannelConcurrencyDetector detector = new KotlinFlowAndChannelConcurrencyDetector();
+        int events = twoProducersIntoOneSink(detector, false);
+
+        assertTrue(events >= 1, "premise: the producers emitted");
+        var report = detector.analyze();
+        assertTrue(report.structuredViolations.stream()
+                        .anyMatch(v -> "concurrentEmit".equals(v.attributes().get("issue"))),
+                "both producers were inside emit on the same sink: " + report);
+    }
+
+    @Test
+    @DisplayName("flow and channel: the same events funnelled through one collecting thread stay silent (true negative)")
+    void kotlinFlowStaysSilentWhenOneThreadEmits() throws InterruptedException {
+        KotlinFlowAndChannelConcurrencyDetector detector = new KotlinFlowAndChannelConcurrencyDetector();
+        int events = twoProducersIntoOneSink(detector, true);
+
+        assertEquals(2, events, "premise: both events reached the sink");
+        assertFalse(detector.analyze().hasIssues(),
+                "one thread emitted every event: " + detector.analyze());
+    }
+
+    /**
+     * A rendezvous hand-off on a SynchronousQueue standing in for Channel(0): the producer offers
+     * three items, the consumer takes the first and stops. Left open, the producer is stuck in its
+     * second send; closed, the consumer's close ends the producer's send. Returns the stop handle.
+     */
+    private static Runnable consumerStopsAfterOne(KotlinFlowAndChannelConcurrencyDetector detector, boolean closes)
+            throws InterruptedException {
+        java.util.concurrent.SynchronousQueue<Integer> channel = new java.util.concurrent.SynchronousQueue<>();
+        Thread producer = new Thread(() -> {
+            for (int i = 1; i <= 3; i++) {
+                detector.recordChannelWaitStart(channel, "send");
+                try {
+                    channel.put(i);
+                } catch (InterruptedException e) {
+                    return;                                       // cancelled with the channel
+                } finally {
+                    detector.recordChannelWaitEnd(channel, "send");
+                }
+            }
+        }, "producer");
+        producer.setDaemon(true);
+        producer.start();
+        detector.recordChannelWaitStart(channel, "receive");
+        try {
+            channel.take();
+        } finally {
+            detector.recordChannelWaitEnd(channel, "receive");
+        }
+        Runnable close = () -> {
+            detector.recordChannelClosed(channel);
+            producer.interrupt();
+            try {
+                producer.join(5_000);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+            }
+        };
+        if (closes) {
+            close.run();
+        } else {
+            while (producer.getState() != Thread.State.WAITING) {
+                Thread.sleep(1);                                  // the second send is parked
+            }
+        }
+        return close;
+    }
+
+    @Test
+    @DisplayName("flow and channel: a producer left in send after its consumer stopped (true positive)")
+    void kotlinChannelFiresWhenTheProducerIsLeftInSend() throws InterruptedException {
+        KotlinFlowAndChannelConcurrencyDetector detector = new KotlinFlowAndChannelConcurrencyDetector();
+        Runnable close = consumerStopsAfterOne(detector, false);
+        try {
+            var report = detector.analyze();
+            assertTrue(report.structuredViolations.stream()
+                            .anyMatch(v -> "stuckChannelWaiter".equals(v.attributes().get("issue"))
+                                    && Integer.valueOf(1).equals(v.attributes().get("senders"))),
+                    "the producer was still in send on a channel nobody closed: " + report);
+        } finally {
+            close.run();
+        }
+    }
+
+    @Test
+    @DisplayName("flow and channel: the consumer that closes the channel when it stops stays silent (true negative)")
+    void kotlinChannelStaysSilentWhenTheConsumerCloses() throws InterruptedException {
+        KotlinFlowAndChannelConcurrencyDetector detector = new KotlinFlowAndChannelConcurrencyDetector();
+        consumerStopsAfterOne(detector, true);
+
+        assertFalse(detector.analyze().hasIssues(),
+                "the consumer closed the channel: " + detector.analyze());
+    }
+
+    /**
+     * A virtual thread calls a native function that blocks for 15 ms; the sleep inside the
+     * recorded span stands for the function waiting in the kernel. Called directly, the virtual
+     * thread holds its carrier for the call; offloaded, a platform thread makes the call and the
+     * virtual thread waits for the result, which parks it. Returns the calls made.
+     */
+    private static int nativeCallFromAVirtualThread(VirtualThreadNativeCarrierHoldDetector detector,
+                                                     boolean offloaded) throws Exception {
+        java.util.concurrent.atomic.AtomicInteger calls = new java.util.concurrent.atomic.AtomicInteger();
+        Runnable nativeCall = () -> {
+            detector.recordNativeEnter("sqlite3_step");
+            try {
+                Thread.sleep(15);
+                calls.incrementAndGet();
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+            } finally {
+                detector.recordNativeExit("sqlite3_step");
+            }
+        };
+        try (var platform = java.util.concurrent.Executors.newFixedThreadPool(1)) {
+            Thread vt = Thread.ofVirtual().start(() -> {
+                if (offloaded) {
+                    try {
+                        platform.submit(nativeCall).get();
+                    } catch (Exception e) {
+                        throw new IllegalStateException(e);
+                    }
+                } else {
+                    nativeCall.run();
+                }
+            });
+            vt.join();
+        }
+        return calls.get();
+    }
+
+    @Test
+    @DisplayName("native carrier hold: a virtual thread blocking 15 ms in a native call (true positive)")
+    void nativeHoldFiresOnAVirtualThread() throws Exception {
+        VirtualThreadNativeCarrierHoldDetector detector = new VirtualThreadNativeCarrierHoldDetector();
+        int calls = nativeCallFromAVirtualThread(detector, false);
+
+        assertEquals(1, calls, "premise: the native call ran");
+        var report = detector.analyze();
+        assertTrue(report.structuredViolations.stream()
+                        .anyMatch(v -> "longNativeHold".equals(v.attributes().get("issue"))),
+                "the virtual thread held its carrier for the call: " + report);
+    }
+
+    @Test
+    @DisplayName("native carrier hold: the same call offloaded to a platform thread stays silent (true negative)")
+    void nativeHoldStaysSilentWhenOffloaded() throws Exception {
+        VirtualThreadNativeCarrierHoldDetector detector = new VirtualThreadNativeCarrierHoldDetector();
+        int calls = nativeCallFromAVirtualThread(detector, true);
+
+        assertEquals(1, calls, "premise: the native call ran");
+        assertFalse(detector.analyze().hasIssues(),
+                "a platform thread made the call: " + detector.analyze());
+    }
+
+    /**
+     * Two virtual threads each make a 15 ms native call, against two carriers. Unbounded, both
+     * hold a carrier at once; behind a Semaphore of one, they take turns. Returns the calls made.
+     *
+     * <p>Each call waits, inside, until both are inside or 200 ms passed, so the unbounded pair
+     * overlaps however late the scheduler starts the second thread: two bare 15 ms sleeps missed
+     * each other under a loaded full-suite run. Behind the Semaphore of one the wait runs out,
+     * since the second cannot enter while the first holds the permit.
+     */
+    private static int twoVirtualThreadsInNative(VirtualThreadNativeCarrierHoldDetector detector,
+                                                  java.util.concurrent.Semaphore permits) throws InterruptedException {
+        java.util.concurrent.atomic.AtomicInteger calls = new java.util.concurrent.atomic.AtomicInteger();
+        java.util.concurrent.CountDownLatch start = new java.util.concurrent.CountDownLatch(1);
+        java.util.concurrent.CountDownLatch inside = new java.util.concurrent.CountDownLatch(2);
+        Runnable call = () -> {
+            try {
+                start.await();
+                permits.acquire();
+                try {
+                    detector.recordNativeEnter("rocksdb_get");
+                    try {
+                        inside.countDown();
+                        inside.await(200, java.util.concurrent.TimeUnit.MILLISECONDS);
+                        Thread.sleep(15);
+                        calls.incrementAndGet();
+                    } finally {
+                        detector.recordNativeExit("rocksdb_get");
+                    }
+                } finally {
+                    permits.release();
+                }
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+            }
+        };
+        Thread a = Thread.ofVirtual().start(call);
+        Thread b = Thread.ofVirtual().start(call);
+        start.countDown();
+        a.join();
+        b.join();
+        return calls.get();
+    }
+
+    @Test
+    @DisplayName("native carrier hold: as many virtual threads in native calls as carriers (true positive)")
+    void nativeExhaustionFiresWhenEveryCarrierIsHeld() throws InterruptedException {
+        VirtualThreadNativeCarrierHoldDetector detector = new VirtualThreadNativeCarrierHoldDetector(2);
+        int calls = twoVirtualThreadsInNative(detector, new java.util.concurrent.Semaphore(2));
+
+        assertEquals(2, calls, "premise: both calls ran");
+        var report = detector.analyze();
+        assertTrue(report.structuredViolations.stream()
+                        .anyMatch(v -> "nativeCarrierExhaustion".equals(v.attributes().get("issue"))),
+                "both carriers were held inside native calls: " + report);
+    }
+
+    @Test
+    @DisplayName("native carrier hold: a Semaphore below the carrier count stays silent on exhaustion (true negative)")
+    void nativeExhaustionStaysSilentBehindASemaphore() throws InterruptedException {
+        VirtualThreadNativeCarrierHoldDetector detector = new VirtualThreadNativeCarrierHoldDetector(2);
+        int calls = twoVirtualThreadsInNative(detector, new java.util.concurrent.Semaphore(1));
+
+        assertEquals(2, calls, "premise: both calls ran");
+        assertTrue(detector.analyze().structuredViolations.stream()
+                        .noneMatch(v -> "nativeCarrierExhaustion".equals(v.attributes().get("issue"))),
+                "one call at a time held a carrier: " + detector.analyze());
+    }
+
+    /**
+     * One thread holds the stock lock the way {@code outer} takes it while another tries
+     * {@code lock.tryLock()}. Returns whether the second got in, which is whether the two ways exclude
+     * each other.
+     */
+    private static boolean secondThreadGetsIn(IntrinsicMonitorOnSynchronizerDetector detector,
+            java.util.concurrent.locks.ReentrantLock lock, boolean throughTheMonitor) throws InterruptedException {
+        java.util.concurrent.atomic.AtomicBoolean gotIn = new java.util.concurrent.atomic.AtomicBoolean();
+        Thread other = new Thread(() -> {
+            if (lock.tryLock()) {
+                try {
+                    detector.recordApiUse(lock, "stock");
+                    gotIn.set(true);
+                } finally {
+                    lock.unlock();
+                }
+            }
+        });
+        if (throughTheMonitor) {
+            synchronized (lock) {
+                detector.recordMonitorEnter(lock, "stock");
+                other.start();
+                other.join();
+            }
+        } else {
+            lock.lock();
+            try {
+                detector.recordApiUse(lock, "stock");
+                other.start();
+                other.join();
+            } finally {
+                lock.unlock();
+            }
+        }
+        return gotIn.get();
+    }
+
+    @Test
+    @DisplayName("intrinsic monitor on a synchronizer: synchronized (lock) beside lock.tryLock() (true positive)")
+    void intrinsicMonitorFiresWhenALockIsAlsoAMonitor() throws InterruptedException {
+        IntrinsicMonitorOnSynchronizerDetector detector = new IntrinsicMonitorOnSynchronizerDetector();
+
+        assertTrue(secondThreadGetsIn(detector, new java.util.concurrent.locks.ReentrantLock(), true),
+                "premise: a thread took the lock while another was inside synchronized (lock)");
+        var report = detector.analyze();
+        assertTrue(report.structuredViolations.stream()
+                        .anyMatch(v -> "bypassedLock".equals(v.attributes().get("issue"))),
+                "both were inside at once: " + report);
+    }
+
+    @Test
+    @DisplayName("intrinsic monitor on a synchronizer: both sides through the lock stay silent (true negative)")
+    void intrinsicMonitorStaysSilentWhenBothSidesLock() throws InterruptedException {
+        IntrinsicMonitorOnSynchronizerDetector detector = new IntrinsicMonitorOnSynchronizerDetector();
+
+        assertFalse(secondThreadGetsIn(detector, new java.util.concurrent.locks.ReentrantLock(), false),
+                "premise: the lock excluded the second thread");
+        assertFalse(detector.analyze().hasIssues(), "the lock was used as a lock: " + detector.analyze());
+    }
+
+    /**
+     * Submits past a pool whose one worker and one queue slot are taken, lets the pool finish, and
+     * returns whether the third future ever completed.
+     */
+    private static boolean thirdFutureCompletes(DiscardedTaskFutureDetector detector,
+            java.util.concurrent.RejectedExecutionHandler handler) throws Exception {
+        var gate = new java.util.concurrent.CountDownLatch(1);
+        var running = new java.util.concurrent.CountDownLatch(1);
+        var pool = new java.util.concurrent.ThreadPoolExecutor(1, 1, 1, java.util.concurrent.TimeUnit.SECONDS,
+                new java.util.concurrent.ArrayBlockingQueue<>(1), handler);
+        pool.submit(() -> {
+            running.countDown();
+            gate.await();
+            return null;
+        });
+        running.await();
+        pool.submit(() -> "queued");
+        java.util.concurrent.Future<String> third = pool.submit(() -> "third");
+        detector.recordSubmitted(pool, third, "loader");
+        detector.recordWait(third);
+        gate.countDown();
+        pool.shutdown();
+        assertTrue(pool.awaitTermination(10, java.util.concurrent.TimeUnit.SECONDS), "the pool ended");
+        return third.isDone();
+    }
+
+    @Test
+    @DisplayName("discarded task future: DiscardPolicy on a full pool (true positive)")
+    void discardedTaskFutureFiresOnASilentDrop() throws Exception {
+        DiscardedTaskFutureDetector detector = new DiscardedTaskFutureDetector();
+
+        assertFalse(thirdFutureCompletes(detector, new java.util.concurrent.ThreadPoolExecutor.DiscardPolicy()),
+                "premise: the pool ended and the future is still incomplete");
+        var report = detector.analyze();
+        assertTrue(report.structuredViolations.stream()
+                        .anyMatch(v -> "waitOnDiscardedTask".equals(v.attributes().get("issue"))),
+                "a wait on that future never ends: " + report);
+    }
+
+    @Test
+    @DisplayName("discarded task future: CallerRunsPolicy on the same full pool stays silent (true negative)")
+    void discardedTaskFutureStaysSilentWhenTheCallerRuns() throws Exception {
+        DiscardedTaskFutureDetector detector = new DiscardedTaskFutureDetector();
+
+        assertTrue(thirdFutureCompletes(detector, new java.util.concurrent.ThreadPoolExecutor.CallerRunsPolicy()),
+                "premise: the submitting thread ran the task");
+        assertFalse(detector.analyze().hasIssues(), "no task was dropped: " + detector.analyze());
+    }
+
+    /** Two threads at once each walk the loader {@code source} gives them and record it. */
+    private static SharedServiceLoaderDetector.Report loadersWalked(
+            java.util.function.Supplier<java.util.ServiceLoader<java.nio.file.spi.FileSystemProvider>> source)
+            throws InterruptedException {
+        SharedServiceLoaderDetector detector = new SharedServiceLoaderDetector();
+        var start = new java.util.concurrent.CyclicBarrier(2);
+        Runnable walk = () -> {
+            var loader = source.get();
+            try {
+                start.await();
+                detector.recordAccess(loader, "providers", "iterator");
+                loader.iterator().forEachRemaining(provider -> { });
+            } catch (Exception raced) { // NOPMD - the race throwing is the bug; the record already happened
+                return;
+            }
+        };
+        Thread first = new Thread(walk);
+        Thread second = new Thread(walk);
+        first.start();
+        second.start();
+        first.join();
+        second.join();
+        return detector.analyze();
+    }
+
+    @Test
+    @DisplayName("shared service loader: two threads walk one loader (true positive)")
+    void sharedServiceLoaderFiresOnOneLoader() throws InterruptedException {
+        var shared = java.util.ServiceLoader.load(java.nio.file.spi.FileSystemProvider.class);
+        var report = loadersWalked(() -> shared);
+        assertTrue(report.hasIssues(), "both threads found providers in one loader's plain fields: " + report);
+    }
+
+    @Test
+    @DisplayName("shared service loader: a loader per thread stays silent (true negative)")
+    void sharedServiceLoaderStaysSilentPerThread() throws InterruptedException {
+        var report = loadersWalked(() -> java.util.ServiceLoader.load(java.nio.file.spi.FileSystemProvider.class));
+        assertFalse(report.hasIssues(), "no loader was shared: " + report);
+    }
+
+    /** Gives a pool of 1 to 4 threads three tasks that hold their threads; returns how many it has then. */
+    private static int threadsForThreeTasks(UnreachableMaxPoolSizeDetector detector,
+            java.util.concurrent.BlockingQueue<Runnable> queue) throws InterruptedException {
+        var gate = new java.util.concurrent.CountDownLatch(1);
+        var running = new java.util.concurrent.CountDownLatch(1);
+        var pool = new java.util.concurrent.ThreadPoolExecutor(1, 4, 1, java.util.concurrent.TimeUnit.SECONDS, queue);
+        Runnable task = () -> {
+            running.countDown();
+            try {
+                gate.await();
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+            }
+        };
+        try {
+            pool.execute(task);
+            running.await();
+            for (int i = 0; i < 2; i++) {
+                pool.execute(task);
+                detector.recordTaskSubmitted(pool, "orders");
+            }
+            return pool.getPoolSize();
+        } finally {
+            gate.countDown();
+            pool.shutdownNow();
+        }
+    }
+
+    @Test
+    @DisplayName("unreachable max pool size: tasks wait on an unbounded queue (true positive)")
+    void unreachableMaxPoolSizeFiresOnAnUnboundedQueue() throws InterruptedException {
+        UnreachableMaxPoolSizeDetector detector = new UnreachableMaxPoolSizeDetector();
+
+        assertEquals(1, threadsForThreeTasks(detector, new java.util.concurrent.LinkedBlockingQueue<>()),
+                "premise: two tasks wait and the pool did not grow");
+        assertTrue(detector.analyze().hasIssues(), "the maximum of four is out of reach: " + detector.analyze());
+    }
+
+    @Test
+    @DisplayName("unreachable max pool size: a bounded queue lets the pool grow (true negative)")
+    void unreachableMaxPoolSizeStaysSilentOnABoundedQueue() throws InterruptedException {
+        UnreachableMaxPoolSizeDetector detector = new UnreachableMaxPoolSizeDetector();
+
+        assertEquals(2, threadsForThreeTasks(detector, new java.util.concurrent.ArrayBlockingQueue<>(1)),
+                "premise: the full queue made the pool grow");
+        assertFalse(detector.analyze().hasIssues(), "the pool grew: " + detector.analyze());
+    }
+
+    @Test
+    @DisplayName("blocking cleaner action: the Cleaner's thread sleeps (true positive)")
+    void blockingCleanerActionFiresOnTheCleanersThread() throws InterruptedException {
+        BlockingCleanerActionDetector detector = new BlockingCleanerActionDetector();
+        var ran = new java.util.concurrent.CountDownLatch(1);
+        java.lang.ref.Cleaner.create().register(new Object(), sleepingRelease(detector, ran));
+        for (int i = 0; i < 500 && ran.getCount() > 0; i++) {
+            System.gc();
+            ran.await(20, java.util.concurrent.TimeUnit.MILLISECONDS);
+        }
+
+        assertEquals(0, ran.getCount(), "premise: the object was collected and its action ran");
+        assertTrue(detector.analyze().hasIssues(), "every other cleanup waited: " + detector.analyze());
+    }
+
+    @Test
+    @DisplayName("blocking cleaner action: clean() runs the same action on its caller (true negative)")
+    void blockingCleanerActionStaysSilentOnTheCaller() {
+        BlockingCleanerActionDetector detector = new BlockingCleanerActionDetector();
+        var ran = new java.util.concurrent.CountDownLatch(1);
+        java.lang.ref.Cleaner.create().register(new Object(), sleepingRelease(detector, ran)).clean();
+
+        assertEquals(0, ran.getCount(), "premise: the action ran");
+        assertFalse(detector.analyze().hasIssues(), "only the caller waited: " + detector.analyze());
+    }
+
+    private static Runnable sleepingRelease(BlockingCleanerActionDetector detector,
+            java.util.concurrent.CountDownLatch ran) {
+        return () -> {
+            detector.recordBlockingCall("Thread.sleep");
+            try {
+                Thread.sleep(1);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+            }
+            ran.countDown();
+        };
+    }
+
+    /** Two threads each write {@code model} if they find it missing; a lock covers both steps when given. */
+    private static void downloadOnTwoThreads(FileCheckThenActDetector detector, java.nio.file.Path model,
+            @org.jspecify.annotations.Nullable Object lock) throws InterruptedException {
+        var bothChecked = new java.util.concurrent.CyclicBarrier(2);
+        java.util.concurrent.Callable<Void> download = () -> {
+            if (!java.nio.file.Files.exists(model)) {
+                detector.recordCheckedAbsent(model);
+                if (lock == null) {
+                    bothChecked.await();
+                }
+                detector.recordWrite(model);
+                java.nio.file.Files.write(model, new byte[8]);
+            }
+            return null;
+        };
+        Runnable body = () -> {
+            try {
+                if (lock == null) {
+                    download.call();
+                } else {
+                    synchronized (lock) {
+                        download.call();
+                    }
+                }
+            } catch (Exception e) {
+                throw new IllegalStateException(e);
+            }
+        };
+        Thread first = new Thread(body);
+        Thread second = new Thread(body);
+        first.start();
+        second.start();
+        first.join();
+        second.join();
+    }
+
+    @Test
+    @DisplayName("file check then act: two threads find no file and both write it (true positive)")
+    void fileCheckThenActFiresOnTwoWrites(@org.junit.jupiter.api.io.TempDir java.nio.file.Path dir)
+            throws InterruptedException {
+        FileCheckThenActDetector detector = new FileCheckThenActDetector();
+        downloadOnTwoThreads(detector, dir.resolve("model.bin"), null);
+
+        assertTrue(detector.analyze().hasIssues(), "the second write rested on a stale check: " + detector.analyze());
+    }
+
+    @Test
+    @DisplayName("file check then act: one lock over the check and the write (true negative)")
+    void fileCheckThenActStaysSilentUnderALock(@org.junit.jupiter.api.io.TempDir java.nio.file.Path dir)
+            throws InterruptedException {
+        FileCheckThenActDetector detector = new FileCheckThenActDetector();
+        downloadOnTwoThreads(detector, dir.resolve("model.bin"), new Object());
+
+        assertFalse(detector.analyze().hasIssues(), "the second thread found the file: " + detector.analyze());
+    }
 }

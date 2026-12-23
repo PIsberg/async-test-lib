@@ -57,7 +57,8 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * {@code SequentialSpec.cleanLoans(1)} (#1941): Vibur lends the open debit, Agroal has committed
  * it, and HikariCP rolled it back. The run supplies borrowers in parallel, as an
  * application would. The double close does need the race: every worker of a round closes the same
- * handle at once, then they all borrow and compare sessions.
+ * handle at once, then they all borrow and compare sessions. {@link ConnectionPoolLoansTest} judges
+ * that one by the ready-made pool rules.
  */
 class ConnectionPoolLibraryDefectTest {
 
@@ -66,7 +67,7 @@ class ConnectionPoolLibraryDefectTest {
 
     enum Pool { AGROAL, VIBUR, HIKARI }
 
-    private static DataSource pool(Pool kind, String url, int size) {
+    static DataSource pool(Pool kind, String url, int size) {
         switch (kind) {
             case AGROAL:
                 try {
@@ -98,7 +99,7 @@ class ConnectionPoolLibraryDefectTest {
     }
 
     /** Closes the pool and drops its in-memory database, without hiding a failure of the run. */
-    private static void close(DataSource pool, String url, Throwable failure) throws Throwable {
+    static void close(DataSource pool, String url, Throwable failure) throws Throwable {
         try {
             ((AutoCloseable) pool).close();
             try (Connection c = DriverManager.getConnection(url, "sa", ""); Statement s = c.createStatement()) {
@@ -209,7 +210,7 @@ class ConnectionPoolLibraryDefectTest {
         halfTransfers(Pool.HIKARI);
     }
 
-    private static int session(Connection c) throws SQLException {
+    static int session(Connection c) throws SQLException {
         try (Statement s = c.createStatement(); ResultSet r = s.executeQuery("select session_id()")) {
             r.next();
             return r.getInt(1);

@@ -226,7 +226,7 @@ class AsyncFindingsUsefulnessTableTest {
             }
         }
         String sentence = "Of " + rows.size() + " defects, the controlled run missed " + missed + ", caught " + byReport
-                + " through a detector's report and " + afterRun + " through a check after the run, neither with a seed"
+                + " through a detector's report and " + afterRun + " through a check after the run, neither with a round's seed"
                 + " printed. Of the " + (round + later + unclear + not) + " that printed one, " + round + " replay their failing"
                 + " round, " + later + " replay the catch in a later round, " + unclear + " cannot tell, since most other seeds"
                 + " catch it too, and " + not + " do not replay every time.";
@@ -292,7 +292,16 @@ class AsyncFindingsUsefulnessTableTest {
             Matcher m = MARK.matcher(src);
             List<String> marks = new ArrayList<>();
             while (m.find()) {
-                marks.add(m.group(1));
+                if ("MISS".equals(m.group(2))) {
+                    // Nothing catches it, so it is no row of the comparison, and must not count as a twin.
+                    if (!src.contains("    @Test\n    @Tag(\"recorded-miss\")\n")
+                            && !src.contains("    @Test\r\n    @Tag(\"recorded-miss\")\r\n")) {
+                        problems.add(name + ": #" + m.group(1) + " is a MISS with no @Tag(\"recorded-miss\")"
+                                + " on the line after its @Test");
+                    }
+                } else {
+                    marks.add(m.group(1));
+                }
             }
             List<String> tags = TAG_ON_TEST.matcher(src).results().map(r -> r.group(1)).toList();
             if (TAG.matcher(src).results().count() != tags.size()) {
@@ -319,6 +328,138 @@ class AsyncFindingsUsefulnessTableTest {
         if (!problems.isEmpty()) {
             fail(String.join("\n", problems));
         }
+    }
+
+    private static final String REGRESSION_SECTION = "## The regression builds";
+    private static final List<String> REGRESSION_MODES = List.of("1 thread", "Plain threads", "@AsyncTest defaults", "As pinned");
+    private static final String REGRESSION_CELL = "(\\d+/\\d+|no check|not run)";
+    private static final Pattern REGRESSION_ROW = Pattern.compile("^\\| #(\\d+) \\| ([a-z0-9-]+) \\| ([A-Z]+) \\|"
+            + "( " + REGRESSION_CELL + " \\|){4}$");
+    private static final Pattern REGRESSION_BODIES = Pattern.compile("^\\| #(\\d+) \\|( (\\d+|-) \\|){4}$");
+    private static final Pattern REGRESSION_TWIN = Pattern.compile("^\\| ([a-z0-9-]+) \\| [A-Za-z][A-Za-z0-9]*\\.[A-Za-z][A-Za-z0-9]* \\|"
+            + "( " + REGRESSION_CELL + " \\|){4}$");
+    private static final Pattern NOT_MEASURED = Pattern.compile("#(\\d+) \\(([a-z0-9-]+)\\)");
+
+    @Test
+    @DisplayName("the regression section has a row or a not-measured entry per tagged finding, and its summary is its rows (#2083)")
+    void regressionSectionMatchesTheTestsAndItsRows() throws IOException {
+        // The section comes from a CI dispatch (findings-regressions.yml with usefulness-runs), far too long
+        // for a build; what a build can check is that it still names every tagged regression finding once,
+        // with the kind its caught-by line gives and the build it lives in, and that nothing was edited by hand.
+        Map<String, String> kinds = new TreeMap<>();
+        Map<String, String> builds = new TreeMap<>();
+        Path regressions = repoRoot().resolve(REGRESSIONS);
+        try (Stream<Path> walk = Files.walk(regressions)) {
+            for (Path f : walk.filter(p -> p.toString().endsWith("Test.java")).sorted().toList()) {
+                String src = Files.readString(f, StandardCharsets.UTF_8);
+                List<String> tags = TAG_ON_TEST.matcher(src).results().map(r -> r.group(1)).toList();
+                Matcher m = MARK.matcher(src);
+                while (m.find()) {
+                    if (tags.contains(m.group(1))) {
+                        kinds.put(m.group(1), m.group(2));
+                        builds.put(m.group(1), regressions.relativize(f).getName(0).toString());
+                    }
+                }
+            }
+        }
+        assertTrue(kinds.size() >= 60, "expected the tagged regression findings, found " + kinds.size());
+
+        List<String> lines = Files.readAllLines(repoRoot().resolve(PAGE), StandardCharsets.UTF_8);
+        Map<String, String[]> rows = new TreeMap<>();
+        Map<String, String[]> bodies = new TreeMap<>();
+        Map<String, String> notMeasured = new TreeMap<>();
+        List<String[]> twins = new ArrayList<>();
+        boolean inSection = false;
+        String sub = "";
+        for (String line : lines) {
+            if (line.startsWith("## ")) {
+                inSection = line.equals(REGRESSION_SECTION);
+                continue;
+            }
+            if (!inSection) {
+                continue;
+            }
+            if (line.startsWith("### ")) {
+                sub = line;
+                continue;
+            }
+            Matcher row = REGRESSION_ROW.matcher(line);
+            if (sub.equals("### Every regression finding") && row.matches()) {
+                assertEquals(kinds.get(row.group(1)), row.group(3), "#" + row.group(1) + "'s kind in the regression section");
+                assertEquals(builds.get(row.group(1)), row.group(2), "#" + row.group(1) + "'s build in the regression section");
+                assertTrue(rows.put(row.group(1), regressionCells(line, 4)) == null, "#" + row.group(1) + " has two rows");
+            }
+            if (sub.equals("### Bodies until the catch in the regression builds") && REGRESSION_BODIES.matcher(line).matches()) {
+                bodies.put(line.split(" \\| ")[0].replace("| #", "").trim(), regressionCells(line, 2));
+            }
+            if (sub.equals("### Regression twins that failed") && REGRESSION_TWIN.matcher(line).matches()) {
+                twins.add(regressionCells(line, 3));
+            }
+            if (line.startsWith("Not measured (")) {
+                Matcher n = NOT_MEASURED.matcher(line);
+                while (n.find()) {
+                    assertEquals(builds.get(n.group(1)), n.group(2), "#" + n.group(1) + "'s build in the not-measured line");
+                    notMeasured.put(n.group(1), n.group(2));
+                }
+            }
+        }
+        assertTrue(rows.size() >= 40, PAGE + " has no regression section; render it with REGRESSION_ROWS set");
+        for (String f : notMeasured.keySet()) {
+            assertTrue(!rows.containsKey(f), "#" + f + " is both measured and listed as not measured");
+        }
+        java.util.Set<String> named = new java.util.TreeSet<>(rows.keySet());
+        named.addAll(notMeasured.keySet());
+        assertEquals(kinds.keySet(), named, PAGE + " must give every tagged regression finding a row or a not-measured"
+                + " entry; rerun async-findings/usefulness-compare.sh with REGRESSION_ROWS");
+        assertEquals(rows.keySet(), bodies.keySet(), PAGE + " must give the bodies until the catch for every measured"
+                + " regression finding");
+        for (Map.Entry<String, String[]> row : rows.entrySet()) {
+            for (int m = 0; m < REGRESSION_MODES.size(); m++) {
+                String caught = row.getValue()[m];
+                boolean never = !caught.contains("/") || caught.startsWith("0/");
+                assertEquals(never, bodies.get(row.getKey())[m].equals("-"), "#" + row.getKey() + " under "
+                        + REGRESSION_MODES.get(m) + ": a dash exactly where no run caught it (" + caught + ")");
+            }
+        }
+        for (int m = 0; m < REGRESSION_MODES.size(); m++) {
+            int every = 0;
+            int some = 0;
+            int never = 0;
+            int notRun = 0;
+            for (String[] cells : rows.values()) {
+                String c = cells[m];
+                if (c.equals("not run")) {
+                    notRun++;
+                } else if (c.equals("no check") || c.startsWith("0/")) {
+                    never++;
+                } else if (c.split("/")[0].equals(c.split("/")[1])) {
+                    every++;
+                } else {
+                    some++;
+                }
+            }
+            int fails = 0;
+            for (String[] cells : twins) {
+                if (cells[m].contains("/")) {
+                    String[] c = cells[m].split("/");
+                    fails += Integer.parseInt(c[1]) - Integer.parseInt(c[0]);
+                }
+            }
+            // The twin runs that passed every time are not listed, so only the failures can be summed.
+            String summary = "| " + REGRESSION_MODES.get(m) + " | " + every + " | " + some + " | " + never + " | "
+                    + notRun + " | " + fails + " of ";
+            assertTrue(lines.stream().anyMatch(l -> l.startsWith(summary)),
+                    PAGE + "'s regression summary must be its rows: expected a line starting " + summary);
+        }
+    }
+
+    private static String[] regressionCells(String line, int from) {
+        String[] parts = line.split(" \\| ");
+        String[] cells = new String[REGRESSION_MODES.size()];
+        for (int i = 0; i < cells.length; i++) {
+            cells[i] = parts[from - 1 + i].replace("|", "").trim();
+        }
+        return cells;
     }
 
     /** Finding number to its caught-by kind, for every tagged defect method; problems collects the gaps. */

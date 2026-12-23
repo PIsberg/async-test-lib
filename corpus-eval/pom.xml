@@ -12,7 +12,7 @@
 
     <groupId>se.deversity.async-test-lib</groupId>
     <artifactId>corpus-eval</artifactId>
-    <version>1.15.1</version>
+    <version>1.17.0-SNAPSHOT</version>
     <packaging>jar</packaging>
 
     <name>Async Test Corpus Eval</name>
@@ -129,6 +129,20 @@
             <groupId>org.apache.groovy</groupId>
             <artifactId>groovy</artifactId>
             <version>${groovy.version}</version>
+            <scope>test</scope>
+        </dependency>
+        <!-- JNA direct mapping: the corpus class's own native methods, bound to the C library's
+             usleep or kernel32's Sleep, for the native-call agent pair (#2195). -->
+        <dependency>
+            <groupId>net.java.dev.jna</groupId>
+            <artifactId>jna</artifactId>
+            <version>${jna.version}</version>
+            <scope>test</scope>
+        </dependency>
+        <dependency>
+            <groupId>org.apache.commons</groupId>
+            <artifactId>commons-pool2</artifactId>
+            <version>${commons-pool2.version}</version>
             <scope>test</scope>
         </dependency>
         <!-- Three libraries whose concurrency defects the async-findings hunt confirmed with plain

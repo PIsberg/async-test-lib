@@ -65,7 +65,7 @@ class LinearizabilityLibraryDefectTest {
 
     private static AsyncFindings run(Runnable body) throws Throwable {
         return LibraryDefectRuns.run(LibraryDefectRuns.builder().threads(2).invocations(1)
-                .useVirtualThreads(false).timeoutMs(120_000).licenseMockMode(true).build(), body::run);
+                .useVirtualThreads(false).timeoutMs(LibraryDefectRuns.timeoutMs()).licenseMockMode(true).build(), body::run);
     }
 
     /** The finding must be the verdict, not a size bound or an undecided search. */

@@ -96,6 +96,21 @@ class RepeatedReadsTest {
     }
 
     @Test
+    void aReadAfterTheThreadsLocksWereClearedSeesTheNewSet() throws Exception {
+        TelemetryRegistry.start();
+        Object lock = new Object();
+        assertEquals(3, published(a, () -> {
+            HeldLocks.acquired(lock);
+            read("C.p");
+            HeldLocks.clear(); // the end of an invocation
+            read("C.p");
+            HeldLocks.acquired(lock);
+            read("C.p");
+            HeldLocks.clear();
+        }), "the set kept from before the clear still held the lock");
+    }
+
+    @Test
     void aReadAfterAMarkerOrANewConsumerIsPublished() throws Exception {
         TelemetryRegistry.start();
         assertEquals(1, published(a, () -> read("C.p")));

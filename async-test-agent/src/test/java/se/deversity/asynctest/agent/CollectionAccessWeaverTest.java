@@ -58,6 +58,10 @@ class CollectionAccessWeaverTest {
             return receiver.remove(key, value);
         }
 
+        public static void mapClear(Map<Object, Object> receiver) {
+            receiver.clear();
+        }
+
         public static boolean mapContainsKey(Map<Object, Object> receiver, Object key) {
             return receiver.containsKey(key);
         }
@@ -232,6 +236,32 @@ class CollectionAccessWeaverTest {
 
         public static Object mapPutIfAbsent(Map<Object, Object> receiver, Object key, Object value) {
             return receiver.putIfAbsent(key, value);
+        }
+
+        public static Object mapReplace(Map<Object, Object> receiver, Object key, Object value) {
+            return receiver.replace(key, value);
+        }
+
+        public static boolean mapReplace(Map<Object, Object> receiver, Object key, Object oldValue,
+                                         Object newValue) {
+            return receiver.replace(key, oldValue, newValue);
+        }
+
+        public static void mapPutAll(Map<Object, Object> receiver, Map<?, ?> entries) {
+            receiver.putAll(entries);
+        }
+
+        public static String propertiesGetProperty(java.util.Properties receiver, String key) {
+            return receiver.getProperty(key);
+        }
+
+        public static String propertiesGetProperty(java.util.Properties receiver, String key,
+                                                   String defaultValue) {
+            return receiver.getProperty(key, defaultValue);
+        }
+
+        public static Object propertiesSetProperty(java.util.Properties receiver, String key, String value) {
+            return receiver.setProperty(key, value);
         }
 
         public static Object mapGetOrDefault(Map<Object, Object> receiver, Object key,
@@ -542,6 +572,28 @@ class CollectionAccessWeaverTest {
         public static boolean collectionRemoveIf(java.util.Collection<Object> receiver,
                                                  java.util.function.Predicate<? super Object> filter) {
             return receiver.removeIf(filter);
+        }
+
+        public static void listSort(java.util.List<Object> receiver, java.util.Comparator<? super Object> comparator) {
+            receiver.sort(comparator);
+        }
+
+        public static void collectionsSort(java.util.List<Object> list) {
+            list.sort(null);
+        }
+
+        public static void collectionsSort(java.util.List<Object> list, java.util.Comparator<? super Object> comparator) {
+            list.sort(comparator);
+        }
+
+        public static void listReplaceAll(java.util.List<Object> receiver,
+                                          java.util.function.UnaryOperator<Object> operator) {
+            receiver.replaceAll(operator);
+        }
+
+        public static void mapReplaceAll(java.util.Map<Object, Object> receiver,
+                                         java.util.function.BiFunction<? super Object, ? super Object, ?> function) {
+            receiver.replaceAll(function);
         }
 
         public static Object queueRemove(Queue<Object> receiver) {

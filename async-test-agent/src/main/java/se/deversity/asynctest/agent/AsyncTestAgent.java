@@ -10,6 +10,8 @@ import net.bytebuddy.dynamic.scaffold.MethodGraph;
 import net.bytebuddy.matcher.ElementMatcher;
 import net.bytebuddy.asm.AsmVisitorWrapper;
 import net.bytebuddy.matcher.ElementMatchers;
+import net.bytebuddy.utility.AsmClassReader;
+import net.bytebuddy.utility.AsmClassWriter;
 import net.bytebuddy.utility.JavaModule;
 import se.deversity.asynctest.telemetry.ClassInitHooks;
 import se.deversity.asynctest.telemetry.TelemetryRegistry;
@@ -366,15 +368,7 @@ public final class AsyncTestAgent {
         // so "loaded but never consulted" is an empty set by construction.
         AttachCoverageReport.Discovery discovery =
                 retransform ? new AttachCoverageReport.Discovery() : null;
-        // Every weaver visits the class's own methods (the @AICore note lists them) and none
-        // overrides or implements one, so the inherited-method graph Byte Buddy compiles before a
-        // visitor runs is never read. Building it resolves every supertype's generic signature, and
-        // a shaded or minimized library may name a parameterized supertype that no longer matches its
-        // declaration: Armeria's shaded Guava failed with MalformedParameterizedTypeException and was
-        // left unwoven, with a line on stderr on every start, though the JVM never reads signatures
-        // (#1985). Declared methods only describe nothing beyond the class itself.
-        AgentBuilder builder = new AgentBuilder.Default(
-                        new ByteBuddy().with(MethodGraph.Compiler.ForDeclaredMethods.INSTANCE))
+        AgentBuilder builder = new AgentBuilder.Default(byteBuddy())
                 // No weaver registers a loaded-type initializer: each is an ASM visitor or inline
                 // advice, and the retransformation path below has always run with NoOp through
                 // disableClassFormatChanges(). Byte Buddy's default for a class woven as it loads,
@@ -448,18 +442,40 @@ public final class AsyncTestAgent {
         // from inside somebody's woven test body.
         List<AsmVisitorWrapper> collectionSubstitutions =
                 options.collections() ? collectionSubstitutions() : List.of();
+        // With field or array weaving the lock calls come along: a field or an element written under a
+        // ReentrantLock the agent did not see reads as written with no lock, a false finding on correct
+        // code (#1869). So do the waits, for a controlled schedule: it knows the monitors these modes
+        // weave, and kept one from the thread that was to notify its waiter (#2218).
+        // With collections=true both are in the list above.
+        boolean weaveAccesses = weaveFields || options.arrays();
+        List<AsmVisitorWrapper> lockSubstitutions = weaveAccesses && !options.collections()
+                ? lockAndWaitSubstitutions() : List.of();
         // A lock its owner releases in close(), as Chronicle Map's query context does (#1986). Kept
         // out of the list above because it must be the innermost wrapper: a wrapper visited later
         // sees what an earlier one inserted, and the poll and store analyses of the tables and the
         // field weaver read a value handed to a static call as tested (#1278).
-        AsmVisitorWrapper lockOwnerClose = options.collections() ? lockOwnerCloseWeaving() : null;
+        AsmVisitorWrapper lockOwnerClose = options.collections() || weaveAccesses
+                ? LockOwnerCloseWeaver.of(lockHooks()) : null;
         // With field weaving, the one call that runs every coroutine step is woven too, so a field
         // access is known to be a coroutine's and not only its thread's (#1007).
         AsmVisitorWrapper coroutineSteps = weaveFields ? coroutineStepWeaving() : null;
+        // ... and kotlinx's start of a coroutine, so a step on a shared worker finds its run even when
+        // kotlinx started the coroutine itself (#2205).
+        CoroutineStartWeaver coroutineStarts = weaveFields ? coroutineStartWeaving() : null;
+        // ... and the handlers of suspend functions, which that step settles: a coroutine that
+        // catches its own cancellation and goes on (#2192).
+        AsmVisitorWrapper coroutineCatches = weaveFields ? coroutineCatchWeaving() : null;
+        // ... and the emit, send and receive calls whose suspensions that step ends (#2194).
+        AsmVisitorWrapper kotlinChannels = weaveFields ? kotlinChannelWeaving() : null;
+        // Without it, a pooled object used through an ordinary method after it went back (#2207);
+        // with fields=true the method's field accesses say so.
+        AsmVisitorWrapper pooledUses = weaveFields ? null : PooledUseWeaver.of(TelemetryRegistry.class);
         ElementMatcher.Junction<TypeDescription> typeMatcher = coroutineSteps == null
                 ? typeMatcher(options.includes())
                 : typeMatcher(options.includes())
-                        .or(ElementMatchers.named(CoroutineStepWeaver.BASE_CONTINUATION));
+                        .or(ElementMatchers.named(CoroutineStepWeaver.BASE_CONTINUATION))
+                        .or(ElementMatchers.named(CoroutineStartWeaver.ABSTRACT_COROUTINE));
+        ElementMatcher<TypeDescription> includedTypes = typeMatcher(options.includes());
         // One live counter per includes= entry, handed to the library after install so a run can
         // name an entry that wove nothing, a typo or a stale package (#2044).
         List<String> includes = options.includes();
@@ -481,8 +497,19 @@ public final class AsyncTestAgent {
                     // Woven code calls the library by name. A class whose loader cannot find the
                     // library (a plugin host's or a code generator's isolated loader) would fail
                     // with NoClassDefFoundError the first time it ran, so it is left as it is (#1833).
-                    if (!libraryVisibleFrom(classLoader, options.collections(), options.debug())) {
+                    if (!libraryVisibleFrom(classLoader, options.collections() || weaveFields, options.debug())) {
                         return b;
+                    }
+                    DynamicType.Builder<?> started = b;
+                    if (coroutineStarts != null
+                            && CoroutineStartWeaver.ABSTRACT_COROUTINE.equals(typeDescription.getName())) {
+                        UpdaterAccess.letRead(inst, classLoader, wovenModule);
+                        if (coroutineStarts.reachableFrom(wovenModule)) {
+                            started = b.visit(coroutineStarts);
+                        }
+                        if (!includedTypes.matches(typeDescription)) {
+                            return started; // the start alone, unless includes= names kotlinx too
+                        }
                     }
                     countInclude(includes, includeCounts, typeDescription.getName());
                     // Before any woven call site of this class can run: it resolves updaters (with
@@ -498,13 +525,16 @@ public final class AsyncTestAgent {
                     // monitor. That weaker duplicate re-merged every instance of a field under
                     // one identity-0 key and is exactly why Guava's cache entries kept a finding
                     // that the per-instance stream had already cleared.
-                    DynamicType.Builder<?> first = lockOwnerClose == null ? b : b.visit(lockOwnerClose);
+                    DynamicType.Builder<?> first = lockOwnerClose == null ? started : started.visit(lockOwnerClose);
                     DynamicType.Builder<?> woven = weaveFields
-                            ? first.visit(fieldWeaving())
+                            ? first.visit(fieldWeaving()).visit(coroutineCatches).visit(kotlinChannels)
                             : first.visit(Advice.to(ReadAccessAdvice.class)
                                              .on(ElementMatchers.isGetter()))
                                .visit(Advice.to(WriteAccessAdvice.class)
                                              .on(ElementMatchers.isSetter()));
+                    if (pooledUses != null) {
+                        woven = woven.visit(pooledUses);
+                    }
                     // Direct field instructions are opt-in: they make a bare count++ observable,
                     // which accessor weaving structurally cannot do, at the cost of instrumenting
                     // every field access in every matched class.
@@ -546,6 +576,9 @@ public final class AsyncTestAgent {
                         // subclass is woven first, as it always is at load (#1607).
                         woven = woven.visit(CollectionAccessWeaver.forLoader(substitution, classLoader));
                     }
+                    for (AsmVisitorWrapper lockCalls : lockSubstitutions) {
+                        woven = woven.visit(CollectionAccessWeaver.forLoader(lockCalls, classLoader));
+                    }
                     return woven;
                 })
                 .installOn(inst);
@@ -554,11 +587,20 @@ public final class AsyncTestAgent {
         // table is woven (#731), and saying so before the transformer exists would turn every
         // thread that inherited a daemon flag into one.
         if (!collectionSubstitutions.isEmpty()) {
-            announceThreadWeaving();
+            announceWeaving("threadWeavingInstalled", "Thread weaving is installed but the library could not be"
+                    + " told; daemon-hygiene detectors keep reading the inherited daemon flag.");
+        } else if (!lockSubstitutions.isEmpty()) {
+            announceWeaving("lockWeavingInstalled", "Lock weaving is installed but the library could not be told;"
+                    + " findings keep saying that the agent did not see java.util.concurrent locks.");
         }
         TelemetryRegistry.agentInstalled(weaveFields, options.collections());
         if (!includes.isEmpty()) {
             TelemetryRegistry.includesWoven(includes, prefix -> includeCounts.get(includes.indexOf(prefix)));
+        }
+        try {
+            TelemetryRegistry.agentAttachedWith(agentArgs); // last: a report line, worth no failed install (#2047)
+        } catch (NoSuchMethodError olderLibrary) { // NOPMD - a library before 1.17.0 prints no such line
+            // The transformer is in; failing here would release the gate and let a second one in.
         }
 
         // Say which already-loaded classes the transformer was never handed. Nothing above can
@@ -583,8 +625,8 @@ public final class AsyncTestAgent {
 
     /**
      * {@return whether {@code loader} finds the library classes woven code calls} {@code
-     * TelemetryRegistry} is called by every weaver, and with collection weaving the hook classes
-     * in the library's root package are called too.
+     * TelemetryRegistry} is called by every weaver, and with collection or field weaving the hook
+     * classes in the library's root package are called too.
      *
      * <p>A loader that answers no is a plugin host's or a code generator's, isolated from the
      * application class path on purpose (Apache Paimon's {@code ComponentClassLoader}, #1833).
@@ -594,10 +636,10 @@ public final class AsyncTestAgent {
      * debug=true}. Each loader is asked once.
      *
      * @param loader      the loader of a class about to be woven, never the bootstrap loader
-     * @param collections whether collection weaving is on
+     * @param rootHooks   whether woven code calls hook classes of the library's root package
      * @param debug       whether to report every such loader rather than the first
      */
-    static boolean libraryVisibleFrom(ClassLoader loader, boolean collections, boolean debug) {
+    static boolean libraryVisibleFrom(ClassLoader loader, boolean rootHooks, boolean debug) {
         Boolean known = LIBRARY_VISIBLE.get(loader);
         if (known != null) {
             return known;
@@ -605,7 +647,7 @@ public final class AsyncTestAgent {
         String missing = null;
         // ClassInitHooks is called from woven static initializers (#1616): missing, they would fail
         // with ExceptionInInitializerError, so a library without it leaves the classes unwoven.
-        for (String name : collections
+        for (String name : rootHooks
                 ? List.of(TelemetryRegistry.class.getName(), ClassInitHooks.class.getName(),
                         ConstructionWeaver.HOOKS)
                 : List.of(TelemetryRegistry.class.getName(), ClassInitHooks.class.getName())) {
@@ -638,37 +680,49 @@ public final class AsyncTestAgent {
     }
 
     /**
-     * Tells the library that {@code Thread.setDaemon} is woven in this JVM, so that the absence
-     * of a recorded decision means something (#731).
+     * Tells the library what is woven in this JVM, so that the absence of a record means something:
+     * {@code threadWeavingInstalled} for the whole collection set, {@code Thread.setDaemon} (#731) and
+     * the lock calls in it, {@code lockWeavingInstalled} for the lock calls alone (#1869).
      *
-     * <p>A failure is swallowed: the library then keeps reading the daemon flag as it does
-     * without the agent, which misses the inherited case but reports nothing wrong, and the
+     * <p>A failure is swallowed: the library then reads the daemon flag and words its findings as it
+     * does without the agent's word, which reports nothing wrong, and the
      * transformer is already installed, so failing the install here would leave it woven with
      * the at-most-once gate released.
      */
-    private static void announceThreadWeaving() {
+    private static void announceWeaving(String announcement, String ifItFails) {
         try {
             Class.forName(CollectionAccessWeaver.threadHooksClassName(), true,
                             AsyncTestAgent.class.getClassLoader())
-                    .getMethod("threadWeavingInstalled")
+                    .getMethod(announcement)
                     .invoke(null);
         } catch (ReflectiveOperationException e) {
-            System.err.println("[ASYNC-TEST-AGENT] Thread weaving is installed but the library "
-                    + "could not be told; daemon-hygiene detectors keep reading the inherited "
-                    + "daemon flag. Cause: " + e);
+            System.err.println("[ASYNC-TEST-AGENT] " + ifItFails + " Cause: " + e);
         }
     }
 
-    /** {@return the close weaver, its hook resolved by name as {@link #collectionSubstitutions} resolves its own} */
-    private static AsmVisitorWrapper lockOwnerCloseWeaving() {
+    /** {@return the two substitution tables {@code fields=true} and {@code arrays=true} need on their own: lock calls and waits} */
+    private static List<AsmVisitorWrapper> lockAndWaitSubstitutions() {
+        List<AsmVisitorWrapper> both =
+                new java.util.ArrayList<>(CollectionAccessWeaver.lockSubstitutions(lockHooks()));
+        both.addAll(CollectionAccessWeaver.waitSubstitutions(
+                libraryHooks(CollectionAccessWeaver.monitorHooksClassName())));
+        return both;
+    }
+
+    /** {@return the library's lock hooks} */
+    private static Class<?> lockHooks() {
+        return libraryHooks(CollectionAccessWeaver.lockHooksClassName());
+    }
+
+    /** {@return the library class {@code name}, resolved as {@link #collectionSubstitutions} resolves its own} */
+    private static Class<?> libraryHooks(String name) {
         try {
-            return LockOwnerCloseWeaver.of(Class.forName(CollectionAccessWeaver.lockHooksClassName(), false,
-                    AsyncTestAgent.class.getClassLoader()));
+            return Class.forName(name, false, AsyncTestAgent.class.getClassLoader());
         } catch (ClassNotFoundException e) {
             throw new IllegalStateException(
-                    "collections=true needs " + CollectionAccessWeaver.lockHooksClassName()
+                    "fields=true, arrays=true and collections=true need " + name
                             + " on the classpath; add the async-test-lib dependency, or drop the"
-                            + " collections= option", e);
+                            + " option", e);
         }
     }
 
@@ -699,6 +753,15 @@ public final class AsyncTestAgent {
             List<AsmVisitorWrapper> all =
                     new java.util.ArrayList<>(CollectionAccessWeaver.substitutions(hooks));
             all.addAll(CollectionAccessWeaver.lockSubstitutions(lockHooks));
+            // File, socket, HTTP, DNS and JDBC calls, for a lock held across blocking I/O (#2185).
+            // Ahead of the coordination table on purpose: a later wrapper sees an instruction
+            // first, so the piped-stream rows there take a PipedInputStream.read before the
+            // InputStream row here could (PipedStreamWeavingTest).
+            all.addAll(CollectionAccessWeaver.ioSubstitutions(
+                    Class.forName(CollectionAccessWeaver.ioHooksClassName(), false, loader)));
+            // A ZipFile's operations and close, for a close racing them (#2180).
+            all.addAll(CollectionAccessWeaver.closeSubstitutions(
+                    Class.forName(CollectionAccessWeaver.closeHooksClassName(), false, loader)));
             all.addAll(CollectionAccessWeaver.sharedInstanceSubstitutions(sharedHooks));
             all.addAll(CollectionAccessWeaver.concurrencySubstitutions(
                     Class.forName(CollectionAccessWeaver.concurrencyHooksClassName(), false, loader)));
@@ -728,6 +791,18 @@ public final class AsyncTestAgent {
             // by name and descriptor, for the same reason.
             all.add(KotlinMutexWeaver.of(
                     Class.forName(CollectionAccessWeaver.concurrencyHooksClassName(), false, loader)));
+            // A Kotlin launch or async whose coroutine outlives the test (#2193): matched by name,
+            // for the same reason.
+            all.add(CoroutineLaunchWeaver.of(Class.forName(CoroutineCatchWeaver.HOOKS, false, loader)));
+            // A JNI call or an FFM downcall on a virtual thread, holding its carrier (#2195): the
+            // downcall handle wrapped as it is made, a native call turned into a timed invokedynamic.
+            all.add(NativeCallWeaver.of(Class.forName(NativeCallWeaver.HOOKS, false, loader)));
+            // An MDC read or write in a task handed over, against its submitter's MDC (#2187):
+            // matched by name, since SLF4J may not be on the agent's class path.
+            all.add(MdcWeaver.of(Class.forName(MdcWeaver.HOOKS, false, loader)));
+            // A ScopedValue bound around a hand-off and read inside the task (#2187): matched by
+            // name, since the agent targets Java 21, where ScopedValue is a preview API.
+            all.add(ScopedValueWeaver.of(Class.forName(MdcWeaver.HOOKS, false, loader)));
             // A pool's own beforeExecute, afterExecute or rejection handler, handed the caller's
             // task instead of the wrapper a woven execute queues (#1173).
             all.add(PoolTaskWeaver.of(
@@ -820,6 +895,33 @@ public final class AsyncTestAgent {
     }
 
     /**
+     * {@return the weaving of kotlinx emit, send, receive, close and cancel calls, with
+     * {@code fields=true} (#2194)}, resolved once like the coroutine steps that end their waits.
+     */
+    private static AsmVisitorWrapper kotlinChannelWeaving() {
+        try {
+            return KotlinChannelWeaver.of(Class.forName(CoroutineCatchWeaver.HOOKS, false,
+                    AsyncTestAgent.class.getClassLoader()));
+        } catch (ClassNotFoundException e) {
+            throw new IllegalStateException("fields=true needs " + CoroutineCatchWeaver.HOOKS, e);
+        }
+    }
+
+    /**
+     * {@return the weaving of suspend functions' handlers, with {@code fields=true} (#2192)}, resolved
+     * once like the coroutine steps it relies on.
+     */
+    private static AsmVisitorWrapper coroutineCatchWeaving() {
+        try {
+            return CoroutineCatchWeaver.of(Class.forName(CoroutineCatchWeaver.HOOKS, false,
+                    AsyncTestAgent.class.getClassLoader()));
+        } catch (ClassNotFoundException e) {
+            throw new IllegalStateException("fields=true needs " + CoroutineCatchWeaver.HOOKS
+                    + " on the agent's class path", e);
+        }
+    }
+
+    /**
      * {@return the coroutine-step weaving applied to kotlin stdlib's {@code BaseContinuationImpl}
      * with {@code fields=true} (#1007)}
      *
@@ -837,6 +939,20 @@ public final class AsyncTestAgent {
     }
 
     /**
+     * {@return the weaving of kotlinx's {@code AbstractCoroutine.start} with {@code fields=true}
+     * (#2205)}, resolved once like the coroutine steps that use what it records.
+     */
+    private static CoroutineStartWeaver coroutineStartWeaving() {
+        try {
+            return CoroutineStartWeaver.of(Class.forName(CoroutineCatchWeaver.HOOKS, false,
+                    AsyncTestAgent.class.getClassLoader()));
+        } catch (ClassNotFoundException e) {
+            throw new IllegalStateException("fields=true needs " + CoroutineCatchWeaver.HOOKS
+                    + " on the agent's class path", e);
+        }
+    }
+
+    /**
      * {@return the field weaving applied to a matched type with {@code fields=true}}
      *
      * <p>It decides which atomic stores were built from a read on the bytes it is handed, after any
@@ -844,6 +960,29 @@ public final class AsyncTestAgent {
      */
     static AsmVisitorWrapper fieldWeaving() {
         return FieldAccessWeaver.visitorAnalysingStores(true);
+    }
+
+    /**
+     * {@return the Byte Buddy every transformation of the agent is made with}
+     *
+     * <p>Every weaver visits the class's own methods (the @AICore note lists them) and none
+     * overrides or implements one, so the inherited-method graph Byte Buddy compiles before a
+     * visitor runs is never read. Building it resolves every supertype's generic signature, and a
+     * shaded or minimized library may name a parameterized supertype that no longer matches its
+     * declaration: Armeria's shaded Guava failed with MalformedParameterizedTypeException and was
+     * left unwoven, with a line on stderr on every start, though the JVM never reads signatures
+     * (#1985). Declared methods only describe nothing beyond the class itself.
+     *
+     * <p>Its class readers drop {@link StrayCodeLabels}, a type annotation range a writer could not
+     * write back (#2024), after cutting one an earlier agent already wrote wrapped out of the bytes
+     * (#2120), and its class writers take the raised {@link FrameComputeLimits}, so a
+     * method weaving grows past 32 KB is woven rather than leaving its class unwoven (#1992).
+     */
+    static ByteBuddy byteBuddy() {
+        return new ByteBuddy()
+                .with(MethodGraph.Compiler.ForDeclaredMethods.INSTANCE)
+                .with(StrayCodeLabels.reading(AsmClassReader.Factory.Default.IMPLICIT))
+                .with(FrameComputeLimits.raising(AsmClassWriter.Factory.Default.IMPLICIT));
     }
 
     /**

@@ -6,6 +6,7 @@ import org.apiguardian.api.API.Status;
 import org.jspecify.annotations.Nullable;
 
 import java.io.IOException;
+import java.io.OutputStream;
 import java.net.InetAddress;
 import java.net.InetSocketAddress;
 import java.net.Socket;
@@ -28,9 +29,12 @@ import java.util.concurrent.atomic.AtomicInteger;
  * client has made but the link has not yet taken up; the client sees its connection end, with a
  * close or a reset rather than silence, and reconnects through the link. {@link #cut(Duration)}
  * also refuses new connections for a while: a client's connect still succeeds, and the connection
- * is closed at once, as by a server that is up but not serving. Pair it with
+ * is closed at once, as by a server that is up but not serving. {@link #cutClientSide()} ends only
+ * the client's side, as a dropped NAT entry or a dead network path does: the server keeps a
+ * connection that says nothing more (#1953). Pair a cut with
  * {@link AsyncAssert#assertDeliveryRecovers} to fail a test whose deliveries come late after a
- * reconnect.
+ * reconnect, and {@link #connections()} with {@link AsyncAssert#assertSettles} to fail one whose
+ * client keeps reconnecting (#1951).
  *
  * <pre>{@code
  * try (LoopbackLink link = LoopbackLink.to(server.port())) {
@@ -73,6 +77,8 @@ public final class LoopbackLink implements AutoCloseable {
         final int number;
         private @Nullable Socket out;
         private boolean ended;
+        /** Whether only the target's side is left; its own end, a cut or a close ends it. */
+        private volatile boolean abandoned;
 
         Connection(SocketChannel in, int number) {
             this.in = in;
@@ -85,6 +91,18 @@ public final class LoopbackLink implements AutoCloseable {
                 return false;
             }
             out = target;
+            return true;
+        }
+
+        /** Closes the client's side alone; {@return whether it was still there} */
+        boolean abandon() {
+            synchronized (this) {
+                if (ended || abandoned) {
+                    return false;
+                }
+                abandoned = true;
+            }
+            closeQuietly(in);
             return true;
         }
 
@@ -166,6 +184,43 @@ public final class LoopbackLink implements AutoCloseable {
     }
 
     /**
+     * Closes the client's side of every connection and leaves the server's side open and silent, the
+     * half-open connection a server is left with when the path to its client dies (#1953). What the
+     * server still sends on it is read and dropped. It ends when the server closes it, or with the
+     * next {@link #cut()} or {@link #close()}. New connections are accepted at once, unless a
+     * {@link #cut(Duration)} still refuses them, so a client that reconnects meets a server that still
+     * believes in the old connection.
+     *
+     * @return how many client connections were closed
+     * @since 1.17.0
+     */
+    public int cutClientSide() {
+        synchronized (lock) {
+            // One the client has made already is part of the outage; inside a refusal it is closed in full.
+            int cut = takeUp(System.nanoTime() - refusedUntil < 0);
+            for (Connection connection : open) {
+                if (connection.abandon()) {
+                    cut++;
+                }
+            }
+            return cut;
+        }
+    }
+
+    /**
+     * How many connections the link has accepted for forwarding since it started, whether or not the
+     * target answered; those a {@link #cut(Duration)} refused are not counted. One more for every
+     * reconnect. Give it to {@link AsyncAssert#assertSettles} to fail a client that
+     * keeps reconnecting.
+     *
+     * @return the count so far
+     * @since 1.17.0
+     */
+    public int connections() {
+        return numbered.get();
+    }
+
+    /**
      * Closes every connection and refuses new ones for {@code refusedFor}: a connection made
      * meanwhile is accepted and closed at once. Returns when the window has ended. Windows that
      * overlap end with the last of them.
@@ -203,12 +258,18 @@ public final class LoopbackLink implements AutoCloseable {
         closeQuietly(selector);
     }
 
+    // open is a ConcurrentHashMap key set, whose iterator tolerates removal, and remove() returning
+    // true decides whether this call closes and counts a connection another cut may also be taking.
+    @SuppressWarnings("ModifyCollectionInEnhancedForLoop")
     private int cutLocked() {
         int cut = takeUp(true);
         for (Connection connection : open) {
             if (open.remove(connection)) {
+                boolean hadClient = !connection.abandoned;
                 connection.close();
-                cut++;
+                if (hadClient) {
+                    cut++;
+                }
             }
         }
         return cut;
@@ -276,29 +337,43 @@ public final class LoopbackLink implements AutoCloseable {
         }
         try {
             Thread.ofPlatform().daemon().name(name(connection, "down"))
-                    .start(() -> pump(connection, () -> out.getInputStream().transferTo(connection.in.socket().getOutputStream())));
+                    .start(() -> down(connection, out));
         } catch (RuntimeException | OutOfMemoryError noThread) {
             open.remove(connection);
             connection.close();
             return;
         }
-        pump(connection, () -> connection.in.socket().getInputStream().transferTo(out.getOutputStream()));
+        pump(() -> connection.in.socket().getInputStream().transferTo(out.getOutputStream()));
+        if (!connection.abandoned) {
+            end(connection);
+        }
     }
 
-    /** One direction of a connection; its end, for any reason, closes both. */
+    /** What the target sends, to the client while it is there; an abandoned connection ends here. */
+    private void down(Connection connection, Socket out) {
+        pump(() -> out.getInputStream().transferTo(connection.in.socket().getOutputStream()));
+        if (connection.abandoned) {
+            pump(() -> out.getInputStream().transferTo(OutputStream.nullOutputStream()));
+        }
+        end(connection);
+    }
+
+    private void end(Connection connection) {
+        open.remove(connection);
+        connection.close();
+    }
+
+    /** One direction of a connection, until either side ends it. */
     @FunctionalInterface
     private interface Transfer {
         void run() throws IOException;
     }
 
-    private void pump(Connection connection, Transfer transfer) {
+    private static void pump(Transfer transfer) {
         try {
             transfer.run();
         } catch (IOException ignored) {
             // a cut, or either side going away
-        } finally {
-            open.remove(connection);
-            connection.close();
         }
     }
 

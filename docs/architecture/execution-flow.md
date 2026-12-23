@@ -31,7 +31,7 @@ invariants the runner must not break.
 4. **`ConcurrencyRunner`** — the orchestrator. A `CyclicBarrier` forces all threads to collide on
    the test body simultaneously, repeated for `invocations` rounds. It calls
    `LicenseGuard.check(config)` (cached per JVM since 1.6.0), sets up Phase 1 and Phase 2 detectors,
-   draws or pins a `replaySeed` per round, collects failures from every thread, and calls
+   draws each round's `replaySeed` from the run's `runSeed`, or pins it, collects failures from every thread, and calls
    `DetectorRegistry.analyzeAll()` afterwards. Per-worker `latch.countDown()` is guaranteed under
    every cleanup-failure path — see [runtime-guarantees.md](runtime-guarantees.md).
 
@@ -124,14 +124,23 @@ is the supported answer (#1378).
 pasted into `@AsyncTest(replaySeed = N)`. The default `0` draws a fresh seed per round; a non-zero
 seed fixes every round to that value. On its own the seed does not fix the thread schedule.
 
+**Run seed.** The rounds' seeds are drawn in order from one run seed, `@AsyncTest(runSeed = N)` or, by
+default, a fresh one. It repeats what a round seed cannot: a failure that needs state earlier rounds
+left (#2108), and a check made after the run, where no round failed (#2106). The runner prints it
+beside the round's seed when a run fails with completed rounds behind it, before the reports of a run
+that timed out, and before the `failOn` gate when every round of a controlled run completed, each time
+with the thread count and the run's total of escapes. It prints none of them when
+the user pinned `runSeed` or `replaySeed`; `build()` refuses both together, so a failing run with a pinned
+`runSeed` says to put `replaySeed` in its place.
+
 **Controlled schedule.** With `controlledSchedule = true` the runner opens a
 `telemetry.ControlledSchedule` per round, seeded with the round's replay seed, immediately before the
 try whose finally closes it. Each worker joins it after the start barrier and leaves it in a finally
 around the body, so only one worker runs at a time and the round changes hands only at a scheduling
 point: `TelemetryRegistry`'s field-access hooks, every hook that replaces a substituted collection,
 concurrency-utility, shared-instance or atomic call, and `AsyncTestContext.schedulePoint()`. Who runs next
-is PCT's choice (random distinct priorities, two random priority drops per round), so it depends on
-the seed alone. A worker that blocks or stalls without reaching a point is marked escaped by the
+is PCT's choice (random distinct priorities, `scheduleDepth` - 1 random priority drops per round, two
+by default, #2111), so it depends on the seed and the depth alone. A worker that blocks or stalls without reaching a point is marked escaped by the
 workers waiting for a turn, which keeps the round live and is counted in `runner.schedule.round`;
 only a round without an escape replays exactly, and the failure line says which it was. Controlled
 rounds run on platform workers: on JDK 21 a virtual worker parked by the schedule inside
@@ -144,7 +153,7 @@ the start barrier and records how many windows it met in a finally around the bo
 record for the run. A window is a write that `TelemetryRegistry`'s field-access hooks see after the
 same worker read that field of that object (tracked in an 8-entry ring per body), a map hook's key
 write after the same worker's read of that key in that map (`Perturbation.key`, from
-`AgentCollectionHooks`, #2072), or `AsyncTestContext.schedulePoint()`. One worker pauses at a time, and a pause ends once every other
+`AgentCollectionHooks`, #2072; `replace` and `Properties.setProperty` are such writes too, #2095), or `AsyncTestContext.schedulePoint()`. One worker pauses at a time, and a pause ends once every other
 worker has left its body, counted by leaving rather than by being inside, since a worker still
 waking from the barrier has not entered yet (#2042). A thread a worker starts, through a woven
 `Thread.start` (`AgentThreadHooks.forkAndAttribute`), is adopted: it joins the round at its first
@@ -171,8 +180,25 @@ runner, `telemetry` and `AsyncTestContext`. An ARMED, FIRING, DELIVERED, DONE st
 makes sure no interrupt lands after the body: the worker claims DONE before anything else in its
 cleanup, or waits while the interrupt is FIRING; a DONE it finds there is a round that timed out and
 closed the injection, and counts as no interrupt. It then judges the body, clears the flag, and joins the injector.
-A body that threw after the interrupt breaks the rendezvous for its peers; a peer that meeting had already released still passes, since `awaitRendezvous` reads the phase the break found and accepts one past its own. After the last round a
-run that delivered no interrupt fails (#2041).
+A body that threw after the interrupt breaks the rendezvous for its peers; a peer that meeting had already released still passes, since `awaitRendezvous` reads the phase the break found and accepts one past its own. An interrupt that lands as a meeting completes is read the same way: `Phaser` checks the phase before the interrupt flag, so the wait can throw for a meeting that happened, and the worker then returns with the flag set instead of failing the round as cancelled (#2204). After the last round a
+run that delivered no interrupt fails (#2041). After closing each round's injection the runner logs
+`runner.interrupt` at DEBUG with the target slot, whether the interrupt landed and the wait it
+reached, and `runner.config` says `interrupts=injected` (#2079).
+
+Each round also hands `AsyncTestContext.interruptingTasks` a function the agent's `HandedTask` calls on
+the pool thread as a value-returning task (`call` or `get`, never `run`) a worker handed over
+starts (#2077); while the round is ARMED, and unless the task runs inline on its worker, it registers
+the task and returns the callback its `finally` calls first, with what the task threw. The injector
+looks at those tasks for the target worker's: odd rounds after the worker, even rounds before it, and
+only at them once the run has handed any over, because the worker waiting on the task's future is
+already waiting before the task reaches its own wait. The injector interrupts a task only under
+the task's lock while it has not ended, so a pool thread that has moved on to its next task is never
+interrupted. The worker's own judgement passes a body exception when the interrupt went to its task.
+The task's callback waits out FIRING, clears the flag (ForkJoinPool on JDK 21 keeps it for the next
+task) and records a loss when the task returned normally with the flag cleared; the runner takes it
+after closing each round and once more after the last, so a task that ends before then fails the run,
+while one still running at that point is not judged. A thread the body starts is not interrupted:
+nothing it returns says whether it passed the interrupt on.
 
 **Failure paths.** On failure the runner prints the replay seed, fires listeners, prints reports and
 rethrows; timeout-like assertion errors are rerouted through the timeout error with diagnostics. The

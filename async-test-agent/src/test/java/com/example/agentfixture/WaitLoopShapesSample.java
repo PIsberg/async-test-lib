@@ -254,6 +254,33 @@ public class WaitLoopShapesSample {
         }
     }
 
+    private boolean isReady() {
+        return ready;
+    }
+
+    /**
+     * {@link #deadlineLastLoop} with its predicate read through a call (#2117 review): the shape a
+     * call inserted between the receiver's load and the call, as the interrupt weaver's probe is,
+     * could cost its mark. One mark.
+     */
+    public void calledPredicateDeadlineLast() throws InterruptedException {
+        synchronized (monitor) {
+            long deadline = System.nanoTime() + 20_000_000L;
+            if (isReady()) {
+                return;
+            }
+            for (;;) {
+                monitor.wait(5);
+                if (isReady()) {
+                    return;
+                }
+                if (System.nanoTime() - deadline > 0) {
+                    return;
+                }
+            }
+        }
+    }
+
     /**
      * A guard, then two exits after the wait, the predicate and last the deadline, whose test is
      * the back-edge (#1725). The predicate is read before the first wait and after each one. One mark.

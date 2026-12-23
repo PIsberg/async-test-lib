@@ -50,12 +50,14 @@ Part of the [Quality Gates guide](../QUALITY_GATES.md).
 ## Which operating systems a change is tested on
 
 The `Test Suite` matrix is four JDKs (21, 25, 26 and 27) on ubuntu for a pull request, and the
-same four JDKs on ubuntu, windows and macos for a push to `main` and for the nightly schedule.
+same four JDKs on ubuntu and windows for a push to `main` and for the nightly schedule. macOS is
+off on every event since 2026-12-15, at the owner's request: its runners were not acquired for 24
+minutes at a time and cancelled the `OS-Sensitive Tests (macos-latest)` job on PR #2196.
 JDK 27 joined the matrices of `tests.yml`, the e2e consumer fixture and the corpus on 2026-11-22
 (#1410), after its first local failures were fixed in #1432 (JDK 27's thread dump format v2); it
 is added beside 26 rather than replacing it, so 26 keeps its coverage.
 
-The windows and macos legs are `continue-on-error` and always have been, which means they
+The windows legs are `continue-on-error` and always have been, which means they
 could never fail a pull request: they were six jobs of about eighteen minutes that nobody
 could act on before merging, and `Build Maven Project` waited for all nine legs before it
 could start. Running them where their result is read instead - on `main`, within the hour,
@@ -64,17 +66,22 @@ against a commit rather than a diff - took the median `Tests & Build` wall time 
 
 What this costs: an OS-specific break is now found after merge rather than before. That is
 the same exposure the `continue-on-error` flag already accepted, made explicit and cheaper.
+On Ubuntu the four JDKs run the suite split into its four suites (`core`, `detectors`, `agent`,
+`governance`; [BUILDING.md](../BUILDING.md#test-suites)), one `Test Shard` job each and
+`governance` on JDK 21 only, and the required `Test Suite (JDK, ubuntu-latest)` checks gather
+them. The Windows legs still run the whole suite in one job each.
+
 When a change is OS-sensitive, ask for the full matrix on the branch:
 `gh workflow run tests.yml --ref <branch>`. A dispatch is not a pull request, so it runs
-all twelve legs.
+all eight legs.
 
-That leaves a gap for a test whose defect only Windows or macOS produces: no leg that runs it
+That leaves a gap for a test whose defect only Windows produces: no leg that runs it
 can fail. `LicenseValidationCacheDogfoodTest` is one. It guards a temp-file leak that Windows
 produces and Linux cannot (#904), so if the leak came back, nothing would go red, before or after
 the merge. Such a class carries `@OsSensitive` (the `os-sensitive` tag), and Tests & Build's
-`OS-Sensitive Tests` job runs only those classes on `windows-latest` and `macos-latest`, on every
-event and without `continue-on-error`, and both legs are required checks on `main` since
-2026-10-05 (#907). It takes minutes rather than eighteen, and a step
+`OS-Sensitive Tests` job runs only those classes on `windows-latest`, on every event and without
+`continue-on-error`, and that leg is a required check on `main` since 2026-10-05 (#907); its
+`macos-latest` leg ran until macOS was switched off on 2026-12-15. It takes minutes rather than eighteen, and a step
 after the run fails it when the tag selected no class, so a lost tag cannot pass empty.
 `OsSensitiveTestsBlockOnEveryOsTest` pins the tag id, the tagged classes and the job's shape.
 Verified on Windows by restoring the pre-#904 `record()`: the job's command fails with 1,274

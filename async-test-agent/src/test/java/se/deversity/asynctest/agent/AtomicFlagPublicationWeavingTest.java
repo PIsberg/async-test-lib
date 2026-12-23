@@ -249,6 +249,19 @@ class AtomicFlagPublicationWeavingTest {
     }
 
     @Test
+    @DisplayName("the decrement that brings a countdown to zero acquires the earlier ones (#1445)")
+    void theLastOneOutIsOrdered() throws InterruptedException {
+        assertOrdered(AtomicFlagBean::publishThroughCountdown, AtomicFlagBean::bumpAfterCountdown);
+    }
+
+    @Test
+    @DisplayName("a gauge that happens to reach zero orders nothing (#1445)")
+    void aGaugeAtZeroIsNotACountdown() throws InterruptedException {
+        assertRaced(AtomicFlagBean::publishInsideAGauge, AtomicFlagBean::bumpAfterAGauge,
+                "the two workers were inside at once, and either could have left last");
+    }
+
+    @Test
     @DisplayName("AtomicBoolean.getAcquire acquires the store it read (#1317)")
     void aBooleanGetAcquireAcquires() throws InterruptedException {
         assertOrdered(AtomicFlagBean::publishThroughBooleanSet, AtomicFlagBean::bumpAfterBooleanGetAcquire);

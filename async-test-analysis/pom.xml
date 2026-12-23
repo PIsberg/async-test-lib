@@ -7,7 +7,7 @@
     <parent>
         <groupId>se.deversity.async-test-lib</groupId>
         <artifactId>async-test-parent</artifactId>
-        <version>1.15.1</version>
+        <version>1.17.0-SNAPSHOT</version>
     </parent>
 
     <artifactId>async-test-analysis</artifactId>
@@ -78,4 +78,19 @@
             </plugin>
         </plugins>
     </build>
+    <profiles>
+        <!-- -Dsuite=agent runs async-test-agent alone; this module belongs to core (see the suite-* profiles in the parent). -->
+        <profile>
+            <id>suite-agent-skips-this-module</id>
+            <activation>
+                <property>
+                    <name>suite</name>
+                    <value>agent</value>
+                </property>
+            </activation>
+            <properties>
+                <skipTests>true</skipTests>
+            </properties>
+        </profile>
+    </profiles>
 </project>

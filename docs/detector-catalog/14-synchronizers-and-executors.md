@@ -1,0 +1,144 @@
+# Phase 28: misused synchronizers, executors and JDK services
+
+Part of the [Detector Catalog](../DETECTOR_CATALOG.md).
+
+Detectors for JDK concurrency classes used in a way that compiles, passes a sequential test and does
+not do what it says. Each is backed by a pair in `DetectorAccuracyEvalTest` and the corpus lanes: the
+buggy shape fires, the correct twin stays silent.
+
+### 164. Intrinsic Monitor On Synchronizer
+* **Severity**: `HIGH` (the lock bypassed, or a monitor call that throws), `MEDIUM` (only the monitor seen)
+* **Trust tier**: **fact**: the JVM is asked whether the thread holds the monitor, or the agent saw the entry, so the evidence class is `OBSERVED`.
+* **Description**: Detects the intrinsic monitor of a `java.util.concurrent` synchronizer used instead of its own API (#2231). Every object has a monitor, so `synchronized (lock)` compiles; it takes the `ReentrantLock` object's monitor and leaves the lock free. `bypassedLock` is one `Lock`, `ReadWriteLock`, `StampedLock` or `Condition` used both ways in a run. `unheldMonitorCall` is `wait`, `notify` or `notifyAll` on a synchronizer whose monitor the thread does not hold, which throws `IllegalMonitorStateException` however firmly its lock is held. `monitorOnSynchronizer` is the monitor alone, on those types or a `Semaphore`, `CountDownLatch`, `CyclicBarrier`, `Phaser` or `Exchanger`.
+* **Not reported**: a lock class of your own, which rightly guards its state with `synchronized (this)`, a subclass of a JDK synchronizer, and the atomics: `synchronized (done) { while (!done.get()) done.wait(); }` on an `AtomicBoolean` is correct code.
+* **With the agent**: nothing needs recording. `collections=true` sees a `synchronized` block whose monitor is read from an instance field, every `wait`, `notify` and `notifyAll`, and the lock and condition calls; `fields=true` adds blocks on a static field, a local or a parameter. A `Semaphore`, latch, barrier, phaser or exchanger is judged by its monitor alone.
+* **Buggy Code**:
+  ```java
+  void reserve() { lock.lock(); try { units--; } finally { lock.unlock(); } }
+  void restock() { synchronized (lock) { units++; } }    // the lock's monitor, not the lock
+  ```
+* **Fixed Code**:
+  ```java
+  void restock() { lock.lock(); try { units++; } finally { lock.unlock(); } }
+  ```
+* **Detect** (without the agent):
+  ```java
+  var d = AsyncTestContext.intrinsicMonitorOnSynchronizerDetector();
+  synchronized (lock) { d.recordMonitorEnter(lock, "stock"); units++; }
+  lock.lock(); d.recordApiUse(lock, "stock");
+  ```
+
+### 165. Discarded Task Future
+* **Severity**: `HIGH` (a thread waited for the dropped task), `MEDIUM` (the future was kept and nobody has waited yet)
+* **Trust tier**: **fact**: the pool, its queue and the future are asked, so the evidence class is `OBSERVED`.
+* **Description**: Detects a future whose task a `ThreadPoolExecutor` dropped without telling anyone (#2232). When the pool and its queue are full, `DiscardPolicy` returns as if nothing had happened and `DiscardOldestPolicy` throws away the head of the queue. The future is neither completed nor cancelled, so `get()` on it never returns. A future counts as dropped when it was outside the queue of a pool not yet shut down, is still incomplete at the end, and there are more such futures than workers still running a task. `waitOnDiscardedTask` is a dropped task somebody waited for; `discardedTask` is one nobody has.
+* **Not reported**: tasks `shutdownNow()` handed back, a submit to a pool already shut down, a future the caller never kept (seen with the agent), a pool class that overrides `execute` or brings its own queue class, and any other rejection handler, which may have parked the task to run later.
+* **With the agent**: nothing needs recording. `submit`, `supplyAsync` and `runAsync` on a `ThreadPoolExecutor`, also behind an `Executors` wrapper, and the `get` or `join` that waits are woven. An untimed `invokeAll` that never returns because the pool dropped one of its tasks is reported too (#2240), from the tasks handed over that neither started nor are queued; its futures never reach the caller. Other callers' tasks that keep the same pool busy are no longer taken for this call's (#2244); those that arrive during the call, or run after having waited in the queue before it, can still lower the number or hide the drop. Only a plain `ThreadPoolExecutor` is followed there, not a subclass. A timed `invokeAll` cancels what did not run and returns, so it is not a finding.
+* **Buggy Code**:
+  ```java
+  var pool = new ThreadPoolExecutor(4, 4, 0, SECONDS, new ArrayBlockingQueue<>(100),
+          new ThreadPoolExecutor.DiscardPolicy());
+  Row row = pool.submit(load).get();    // never returns once the pool was full
+  ```
+* **Fixed Code**:
+  ```java
+  var pool = new ThreadPoolExecutor(4, 4, 0, SECONDS, new ArrayBlockingQueue<>(100),
+          new ThreadPoolExecutor.CallerRunsPolicy());   // or the default AbortPolicy, which throws
+  ```
+* **Detect** (without the agent):
+  ```java
+  var d = AsyncTestContext.discardedTaskFutureDetector();
+  Future<Row> row = pool.submit(load);
+  d.recordSubmitted(pool, row, "loader");
+  d.recordWait(row);
+  ```
+
+### 166. Shared Service Loader
+* **Severity**: `HIGH`
+* **Trust tier**: **fact**: the threads and the locks they held are observed, so the evidence class is `OBSERVED`.
+* **Description**: Detects one `ServiceLoader` used by several threads with no lock in common (#2235). A loader finds and instantiates providers while it is iterated and keeps them in plain fields, and its javadoc says instances are not safe for use by multiple concurrent threads. A loader cached in a static field answers two threads at once with a `ConcurrentModificationException`, a provider instantiated twice, or a provider missing.
+* **Not reported**: a loader per thread or per call, a list of providers loaded once, and a loader whose every use holds its own monitor or a lock the agent saw or the test declared with `holdingLock`.
+* **With the agent**: nothing needs recording. `iterator()`, which a for-each compiles to, `stream()`, `findFirst()`, `forEach()` and `reload()` are woven, and a walk through an `Iterable` variable counts too (#2239).
+* **Buggy Code**:
+  ```java
+  static final ServiceLoader<Codec> CODECS = ServiceLoader.load(Codec.class);
+  Codec find(String name) { for (Codec c : CODECS) if (c.name().equals(name)) return c; return null; }
+  ```
+* **Fixed Code**:
+  ```java
+  static final List<Codec> CODECS = List.copyOf(
+          ServiceLoader.load(Codec.class).stream().map(ServiceLoader.Provider::get).toList());
+  ```
+* **Detect** (without the agent):
+  ```java
+  AsyncTestContext.sharedServiceLoaderDetector().recordAccess(CODECS, "codecs", "iterator");
+  ```
+
+### 167. Unreachable Max Pool Size
+* **Severity**: `MEDIUM`
+* **Trust tier**: **fact**: the pool is asked for its sizes and its queue, so the evidence class is `OBSERVED`.
+* **Description**: Detects a `ThreadPoolExecutor` that keeps tasks waiting at its core size although it was given a larger maximum (#2234). The pool starts a thread beyond its core size only when its queue refuses a task, and an unbounded queue refuses none, so in `new ThreadPoolExecutor(2, 50, 60, SECONDS, new LinkedBlockingQueue<>())` the 50 is never used. With a core size of 0 the pool runs one task at a time. The configuration alone draws nothing: the finding is a task seen waiting while every thread was busy, in a pool at its core size that had never been larger. The report gives the longest backlog.
+* **Not reported**: a fixed pool, a bounded queue, a pool whose threads were not all busy, a `ScheduledThreadPoolExecutor`, whose maximum is documented to have no effect, another pool class that overrides `execute`, and a queue class of your own, which may refuse a task to make the pool grow.
+* **With the agent**: nothing needs recording. `execute`, `submit`, `supplyAsync` and `runAsync` on a `ThreadPoolExecutor`, also behind an `Executors` wrapper, are woven, and the pool is asked right after the call.
+* **Buggy Code**:
+  ```java
+  var pool = new ThreadPoolExecutor(2, 50, 60, SECONDS, new LinkedBlockingQueue<>());  // two threads, always
+  ```
+* **Fixed Code**:
+  ```java
+  var pool = new ThreadPoolExecutor(2, 50, 60, SECONDS, new ArrayBlockingQueue<>(100),
+          new ThreadPoolExecutor.CallerRunsPolicy());
+  ```
+* **Detect** (without the agent):
+  ```java
+  pool.submit(order);
+  AsyncTestContext.unreachableMaxPoolSizeDetector().recordTaskSubmitted(pool, "orders");
+  ```
+
+### 168. Blocking Cleaner Action
+* **Severity**: `MEDIUM`
+* **Trust tier**: **prompt**: the block is observed on the Cleaner's own thread, so the evidence class is `OBSERVED`; whether anything else needed that Cleaner meanwhile is for you to judge.
+* **Description**: Detects a `java.lang.ref.Cleaner` action that blocks the thread its Cleaner runs every action on (#2233). The actions run one after another, so one that sleeps, waits for another thread, calls a database or a remote host, or asks for a lock someone else holds keeps the memory, files and handles of every other dropped object taken. The report names the call, its place and the thread.
+* **Not reported**: the same action run by `Cleanable.clean()`, which runs on its caller; a lock or monitor that was free; reading, writing or deleting a file; and a wait to enter a `synchronized` method whose holder is in unwoven code, leaves the method by throwing, or gives the monitor up in a `wait()`, since the wait is seen from the holder's woven exit (#2243).
+* **With the agent**: nothing needs recording. `Cleaner.register` is woven, and so are the calls the action makes: `Thread.sleep` and `join`, `Object.wait`, `Condition.await`, `CountDownLatch.await`, `CyclicBarrier.await`, `BlockingQueue.take`, `Future.get` and `join`, `Lock.lock` on a `ReentrantLock` or `ReentrantReadWriteLock`, a `synchronized` block another thread is inside (#2237), a `synchronized` method whose monitor a thread in woven code holds (#2243), and `InetAddress` lookups, `HttpClient.send`, `Socket.connect`, socket streams, `DataSource.getConnection` and the JDBC `execute*` calls. A Cleaner runs an action only after its object was collected, so a test that never collects sees nothing: drop the object and call `System.gc()` until the action ran.
+* **Buggy Code**:
+  ```java
+  CLEANER.register(page, () -> { flushed.await(); free(address); });  // every other page waits too
+  ```
+* **Fixed Code**:
+  ```java
+  cleanable = CLEANER.register(page, () -> free(address));
+  public void close() { flushed.await(); cleanable.clean(); }          // the owner waits
+  ```
+* **Detect** (without the agent; the Cleaner's thread belongs to no test, so fetch the detector outside the action):
+  ```java
+  var detector = AsyncTestContext.blockingCleanerActionDetector();
+  CLEANER.register(page, () -> { detector.recordBlockingCall("CountDownLatch.await"); flushed.await(); });
+  ```
+
+### 169. File Check Then Act
+* **Severity**: `MEDIUM`
+* **Trust tier**: **prompt**: the order of the calls is observed, so the evidence class is `OBSERVED`; whether the second write could differ from the first, or a reader was there to see half a file, is for you to judge.
+* **Description**: Detects a file a thread wrote because of what it had found there, after another thread had written that file in between (#2034, #1975). **Stale absence**: two threads both find no file and both write it in place, so the work is done twice, one of the writes may fail because the file has appeared, and a reader can open half of it. **Lost update**: a thread reads a file, another writes it, and the first writes it back without the other's change. Each is judged per round and per path, and the report names the file and the place of the write.
+* **No lock has to be known**: anything that guards the check and the write together, a monitor, a `FileLock` or one thread per file, keeps every other write out of the gap, so there is no such order to see.
+* **Not reported**: an append, a `CREATE_NEW` or a copy that may not replace, which the file system decides; after an absence, a move into place; and a race whose bad order did not happen in the run.
+* **With the agent**: nothing needs recording. Woven are `Files.exists`, `notExists` and `File.exists`; `readString`, `readAllBytes`, `readAllLines` and a `copy` to a stream; `write`, `writeString`, `copy`, `move`, `newOutputStream` and `newBufferedWriter`. Since #2238 so are the constructors of `FileOutputStream`, `FileWriter`, `PrintStream` and `PrintWriter` on a file, and a `FileChannel.open` that empties or claims the file, as writes; and `newInputStream`, `newBufferedReader`, `lines` and the constructors of `FileInputStream` and `FileReader` as reads. A stream or reader from `newInputStream` or `newBufferedReader` counts where it is first read (#2247); `lines` and the constructors count where they open, so one of those opened before the lock that guards its reads counts as a read before that lock: open it inside. A constructor on a file that was absent or empty, followed by a `FileChannel` lock on that file from the same thread before its next such constructor, is the lock-file idiom and counts as no write; content written to the stream under that lock is missed, since stream writes are not followed. `RandomAccessFile` and any other `FileChannel` are not, since code has to open the file before it can take the `FileLock` that makes it correct.
+* **Buggy Code**:
+  ```java
+  if (!Files.exists(model)) { Files.copy(download(), model, REPLACE_EXISTING); }
+  ```
+* **Fixed Code**:
+  ```java
+  synchronized (this) {
+      if (!Files.exists(model)) {
+          Path part = Files.createTempFile(dir, "model", ".part");
+          Files.copy(download(), part, REPLACE_EXISTING);
+          Files.move(part, model, ATOMIC_MOVE);
+      }
+  }
+  ```
+* **Detect** (without the agent):
+  ```java
+  var detector = AsyncTestContext.fileCheckThenActDetector();
+  if (!Files.exists(model)) { detector.recordCheckedAbsent(model); detector.recordWrite(model); Files.write(model, bytes); }
+  ```

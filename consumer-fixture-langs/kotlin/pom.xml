@@ -6,7 +6,7 @@
     <parent>
         <groupId>se.deversity.async-test-lib</groupId>
         <artifactId>consumer-fixture-langs</artifactId>
-        <version>1.15.1</version>
+        <version>1.17.0-SNAPSHOT</version>
     </parent>
     <artifactId>consumer-fixture-kotlin</artifactId>
     <name>Async Test Consumer Fixture (Kotlin)</name>
@@ -85,6 +85,8 @@
                         <exclude>**/RunnerDefaultAttachTest.class</exclude>
                         <exclude>**/KotlinCoroutineStepsTest.class</exclude>
                         <exclude>**/KotlinMutexReentrancyAfterHelperTryLockTest.class</exclude>
+                        <exclude>**/KotlinCancellationSwallowingTest.class</exclude>
+                        <exclude>**/KotlinFlowAndChannelConcurrencyTest.class</exclude>
                     </excludes>
                 </configuration>
                 <executions>
@@ -109,7 +111,21 @@
                         <configuration>
                             <argLine combine.self="override">-javaagent:${se.deversity.async-test-lib:async-test-agent:jar}=includes=com.example.kotlincoroutines;kotlinx.coroutines,fields=true,collections=true</argLine>
                             <excludes combine.self="override"/>
-                            <test>KotlinCoroutineStepsTest,KotlinMutexReentrancyAfterHelperTryLockTest</test>
+                            <test>KotlinCoroutineStepsTest,KotlinMutexReentrancyAfterHelperTryLockTest,KotlinCancellationSwallowingTest,KotlinFlowAndChannelConcurrencyTest</test>
+                        </configuration>
+                    </execution>
+                    <!-- The same flows and channels with kotlinx outside includes= and no
+                         collections=true: the agent still weaves kotlinx's start and kotlin's
+                         coroutine step, which is all these cases need (#2205). -->
+                    <execution>
+                        <id>coroutine-starts</id>
+                        <goals><goal>test</goal></goals>
+                        <configuration>
+                            <argLine combine.self="override">-javaagent:${se.deversity.async-test-lib:async-test-agent:jar}=includes=com.example.kotlincoroutines,fields=true</argLine>
+                            <excludes combine.self="override"/>
+                            <!-- Its own report file: coroutine-fields runs the same class. -->
+                            <reportNameSuffix>coroutine-starts</reportNameSuffix>
+                            <test>KotlinFlowAndChannelConcurrencyTest</test>
                         </configuration>
                     </execution>
                 </executions>

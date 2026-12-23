@@ -18,13 +18,17 @@ final class RunOverlap {
     /** Runs between enter and exit. Guarded by LOCK. */
     private static int inProgress;
 
-    /** Runs ever entered. Guarded by LOCK. */
+    /** Runs ever entered. Guarded by LOCK; mirrored in {@link #enteredNow} for lock-free reads. */
     private static long entered;
+
+    /** {@link #entered} as last written under LOCK, for {@link #overlappedNow()} on the telemetry drain thread. */
+    private static volatile long enteredNow;
 
     private final boolean othersInProgressAtEntry;
     private final long enteredAs;
-    private boolean exited;
-    private boolean overlappedAtExit;
+    // Volatile for overlappedNow(), which reads them without LOCK; written under it, overlappedAtExit first.
+    private volatile boolean exited;
+    private volatile boolean overlappedAtExit;
 
     private RunOverlap(boolean othersInProgressAtEntry, long enteredAs) {
         this.othersInProgressAtEntry = othersInProgressAtEntry;
@@ -37,6 +41,7 @@ final class RunOverlap {
             boolean others = inProgress > 0;
             inProgress++;
             entered++;
+            enteredNow = entered;
             return new RunOverlap(others, entered);
         }
     }
@@ -71,5 +76,19 @@ final class RunOverlap {
     /** One run fewer in progress. Called under LOCK. */
     private static void left() {
         inProgress--;
+    }
+
+    /**
+     * {@link #overlapped()} without the lock, for the telemetry drain thread (#2096): once true it
+     * stays true, and after {@link #exit()} it is the frozen answer, so events drained after this run
+     * exited, or published while another run overlapped it, never read as a lone run's.
+     *
+     * @return whether another run was in progress at some moment of this one so far
+     */
+    boolean overlappedNow() {
+        if (exited) {
+            return overlappedAtExit;
+        }
+        return othersInProgressAtEntry || enteredNow != enteredAs;
     }
 }

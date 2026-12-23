@@ -43,6 +43,10 @@ import java.util.stream.Stream;
  *       when a round failed and the runner printed its seed, {@code times} more with every round on
  *       that seed, as a user pasting the line would, and {@code times} on other seeds (#1943);
  *       {@link SeedTap} reads the line. {@code async-findings/replay-compare.sh} drives it.</li>
+ *   <li>{@code runseed <out.tsv> <times> [<finding>...]}: runs every defect method, or those of the
+ *       findings named, once under a controlled schedule and, when it was caught and the runner printed
+ *       its run seed, {@code times} more on that run seed and {@code times} on other run seeds (#2216).
+ *       {@code RUN_SEED=1 async-findings/replay-compare.sh} drives it.</li>
  * </ul>
  *
  * <p>A defect method carries {@code @Tag("async-finding-N")}; every other method is its twin, the
@@ -81,12 +85,20 @@ public final class UsefulnessComparison {
                 System.exit(1); // a library thread left running must not hold the JVM open
             }
             System.exit(0);
+        } else if (args.length >= 3 && "runseed".equals(args[0])) {
+            try {
+                runSeeds(Path.of(args[1]), Integer.parseInt(args[2]), List.of(args).subList(3, args.length));
+            } catch (Throwable t) {
+                t.printStackTrace();
+                System.exit(1); // a library thread left running must not hold the JVM open
+            }
+            System.exit(0);
         } else if (args.length == 4 && "report".equals(args[0])) {
             report(Path.of(args[1]), Path.of(args[2]), Path.of(args[3]), null, null);
         } else if (args.length == 6 && "report".equals(args[0])) {
             report(Path.of(args[1]), Path.of(args[2]), Path.of(args[3]), Path.of(args[4]), Path.of(args[5]));
         } else {
-            throw new IllegalArgumentException("usage: run <out.tsv> | replay <out.tsv> <times> | report <dir> <page.md> <source dir>"
+            throw new IllegalArgumentException("usage: run <out.tsv> | replay <out.tsv> <times> | runseed <out.tsv> <times> [<finding>...] | report <dir> <page.md> <source dir>"
                     + " [<regression rows dir> <async-findings/regressions>]");
         }
     }
@@ -153,7 +165,7 @@ public final class UsefulnessComparison {
      */
     record SeedLine(long seed, int escapes) {
         private static final Pattern LINE = Pattern.compile("\\[AsyncTest] Failure with replaySeed=(-?\\d+)L \\S+ (.*)");
-        private static final Pattern ESCAPED = Pattern.compile("under controlledSchedule = true, but (\\d+) time\\(s\\) a worker");
+        private static final Pattern ESCAPED = Pattern.compile("under (?:scheduleDepth = \\d+, )?controlledSchedule = true, but (\\d+) time\\(s\\) a worker");
         private static final String EXACT = "controlledSchedule = true) to replay this interleaving";
 
         /**
@@ -170,6 +182,27 @@ public final class UsefulnessComparison {
             }
             Matcher escaped = ESCAPED.matcher(m.group(2));
             return escaped.find() ? new SeedLine(Long.parseLong(m.group(1)), Integer.parseInt(escaped.group(1))) : null;
+        }
+    }
+
+    /**
+     * The run seed a controlled run prints ({@code RunReporter.failedRunSeedHint} and its siblings): the
+     * seed its rounds' seeds were drawn from, and how many times a worker escaped the schedule in it.
+     */
+    record RunSeedLine(long seed, long escapes) {
+        private static final Pattern LINE = Pattern.compile("\\[AsyncTest] .* drawn from runSeed=(-?\\d+)L\\. (.*)");
+        private static final Pattern CONTROLLED = Pattern.compile(
+                "paste into @AsyncTest\\(runSeed=\\.\\.\\., (?:scheduleDepth = \\d+, )?controlledSchedule = true\\)");
+        private static final Pattern ESCAPED = Pattern.compile("Over the run, (\\d+) time\\(s\\) a worker");
+
+        /** {@return the line's run seed and escapes, or {@code null} for any other line and for a run without a controlled schedule} */
+        static RunSeedLine parse(String line) {
+            Matcher m = LINE.matcher(line.strip());
+            if (!m.matches() || !CONTROLLED.matcher(m.group(2)).find()) {
+                return null;
+            }
+            Matcher escaped = ESCAPED.matcher(m.group(2));
+            return new RunSeedLine(Long.parseLong(m.group(1)), escaped.find() ? Long.parseLong(escaped.group(1)) : 0);
         }
     }
 
@@ -216,12 +249,20 @@ public final class UsefulnessComparison {
 
         /** {@return the first seed line written since {@link #install}, or {@code null} when none was} */
         SeedLine first() {
+            return text().lines().map(SeedLine::parse).filter(java.util.Objects::nonNull).findFirst().orElse(null);
+        }
+
+        /** {@return the last run seed line, a method's failing run being its last, or {@code null} when none was written} */
+        RunSeedLine runSeed() {
+            return text().lines().map(RunSeedLine::parse).filter(java.util.Objects::nonNull)
+                    .reduce((earlier, later) -> later).orElse(null);
+        }
+
+        private String text() {
             System.err.flush();
-            String text;
             synchronized (captured) {
-                text = captured.toString(charset());
+                return captured.toString(charset());
             }
-            return text.lines().map(SeedLine::parse).filter(java.util.Objects::nonNull).findFirst().orElse(null);
         }
 
         private Charset charset() {
@@ -238,7 +279,8 @@ public final class UsefulnessComparison {
      * One run of a defect method: whether its test caught the defect, the seed line it printed, why
      * it failed when it missed, and the first body failure with the run and round it came from.
      */
-    private record Attempt(boolean caught, SeedLine line, String why, String thrown, int run, long round) {
+    private record Attempt(boolean caught, SeedLine line, RunSeedLine runLine, String why, String thrown, int run,
+                           long round) {
 
         /**
          * Whether the test caught the defect and a body failed in the first round of the first run:
@@ -254,6 +296,7 @@ public final class UsefulnessComparison {
             throws ReflectiveOperationException {
         LibraryDefectRuns.mode = mode;
         LibraryDefectRuns.replaySeed = seed;
+        LibraryDefectRuns.runSeed = seed;
         LibraryDefectRuns.resetCount();
         SeedTap tap = SeedTap.install();
         boolean caught = true;
@@ -267,7 +310,7 @@ public final class UsefulnessComparison {
             tap.uninstall();
             LibraryDefectRuns.mode = "library";
         }
-        return new Attempt(caught, tap.first(), why.length() > 200 ? why.substring(0, 200) : why,
+        return new Attempt(caught, tap.first(), tap.runSeed(), why.length() > 200 ? why.substring(0, 200) : why,
                 LibraryDefectRuns.firstThrow().replace('\t', ' '), LibraryDefectRuns.failingRun(),
                 LibraryDefectRuns.failingRound());
     }
@@ -328,6 +371,55 @@ public final class UsefulnessComparison {
                         Integer.toString(replays), Integer.toString(replayedFirst), Integer.toString(controlFirst),
                         Integer.toString(replayedAny), Integer.toString(controlAny),
                         first.caught() ? first.thrown() : first.why());
+                Files.writeString(out, row + "\n", StandardOpenOption.APPEND);
+                System.out.println(row);
+            }
+        }
+    }
+
+    /**
+     * Runs the defects of {@code findings}, or all of them, once under a controlled schedule and, when the
+     * defect was caught and a run seed printed, {@code times} more on that run seed and {@code times} on
+     * other run seeds. Counts how many caught the defect, and how many had a body fail in the same round of
+     * the same run as the first: a failure that needs earlier rounds comes back only there (#2216).
+     */
+    private static void runSeeds(Path out, int times, List<String> findings) throws Exception {
+        Files.writeString(out, "# runseed date=" + java.time.LocalDate.now() + " jdk=" + System.getProperty("java.version")
+                + " cores=" + Runtime.getRuntime().availableProcessors() + " os=" + System.getProperty("os.name") + "\n"
+                + "# class\tmethod\tfinding\tcaught\trunSeed\tescapes\trun:round\treplays\tsameRound\tcaught"
+                + "\totherSameRound\totherCaught\twhat\n");
+        LibraryDefectRuns.counting = true;
+        for (Class<?> c : defectClasses()) {
+            Constructor<?> ctor = c.getDeclaredConstructor();
+            ctor.setAccessible(true);
+            Method[] methods = c.getDeclaredMethods();
+            Arrays.sort(methods, Comparator.comparing(Method::getName));
+            for (Method m : methods) {
+                Tag tag = m.getAnnotation(Tag.class);
+                String finding = tag == null ? "" : tag.value().replace(TAG, "");
+                if (!m.isAnnotationPresent(Test.class) || tag == null || !tag.value().startsWith(TAG)
+                        || !findings.isEmpty() && !findings.contains(finding)) {
+                    continue;
+                }
+                m.setAccessible(true);
+                Attempt first = attempt(ctor, m, "controlled", 0);
+                int[] same = new int[2];
+                int[] caught = new int[2];
+                int replays = first.caught() && first.runLine() != null ? times : 0;
+                for (int i = 0; i < replays; i++) {
+                    for (int other = 0; other < 2; other++) {
+                        Attempt again = attempt(ctor, m, "runseed",
+                                first.runLine().seed() + (long) other * (i + 1) * CONTROL_STEP);
+                        caught[other] += again.caught() ? 1 : 0;
+                        same[other] += again.caught() && again.run() == first.run() && again.round() == first.round() ? 1 : 0;
+                    }
+                }
+                String row = String.join("\t", c.getSimpleName(), m.getName(), finding, Boolean.toString(first.caught()),
+                        first.runLine() == null ? "" : Long.toString(first.runLine().seed()),
+                        first.runLine() == null ? "" : Long.toString(first.runLine().escapes()),
+                        first.round() < 0 ? "" : first.run() + ":" + first.round(), Integer.toString(replays),
+                        Integer.toString(same[0]), Integer.toString(caught[0]), Integer.toString(same[1]),
+                        Integer.toString(caught[1]), first.caught() ? first.thrown() : first.why());
                 Files.writeString(out, row + "\n", StandardOpenOption.APPEND);
                 System.out.println(row);
             }
@@ -604,13 +696,15 @@ public final class UsefulnessComparison {
             + " seeds do; when most other seeds catch it in some round as well, the runs cannot tell. Bodies that choose"
             + " at random draw from `LibraryDefectRuns.random()`, which the round's seed decides, as a test that wants its"
             + " seed to replay must. A defect caught by a detector's report, with no"
-            + " round failing, prints no seed, and neither does a check the test makes after the run returns (a"
-            + " ready-made check's verdict, or its own assertion on what the bodies left; #2106). An escape is a time a"
+            + " round failing, prints no round's seed, and neither does a check the test makes after the run returns (a"
+            + " ready-made check's verdict, or its own assertion on what the bodies left; #2106). Such a run prints"
+            + " the seed of the whole run, for `runSeed`, since 1.17.0; replaying that is measured separately, with"
+            + " `RUN_SEED=1 async-findings/replay-compare.sh` (#2216). An escape is a time a"
             + " worker stopped outside a scheduling point (blocked, slept or waited) and left the schedule; the printed"
             + " line says so when its round had any. One run, " + machine + ".\n\n"
             + "Of " + cells.size() + " defects, the controlled run missed " + missed + ", caught " + byReport
-            + " through a detector's report and " + afterRun + " through a check after the run, neither with a seed"
-            + " printed. Of the " + (round + later + unclear + not) + " that printed one, " + round + " replay their failing"
+            + " through a detector's report and " + afterRun + " through a check after the run, neither with a round's"
+            + " seed printed. Of the " + (round + later + unclear + not) + " that printed one, " + round + " replay their failing"
             + " round, " + later + " replay the catch in a later round, " + unclear + " cannot tell, since most other seeds"
             + " catch it too, and " + not + " do not replay every time.\n\n"
             + "| Finding | Test | Caught by | Controlled run caught it | Seed printed | Escapes in that round | Failing round"

@@ -11,6 +11,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.slf4j.LoggerFactory;
+import se.deversity.asynctest.AgentPoolHooks;
 import se.deversity.asynctest.AsyncTest;
 import se.deversity.asynctest.AsyncTestContext;
 import se.deversity.asynctest.FailOn;
@@ -101,7 +102,12 @@ class ConcurrencyRunnerLogContractTest {
             "the multiplier that explains a CI-only difference: " + config);
         assertTrue(config.contains("detectors=" + se.deversity.asynctest.DetectorType.values().length
                 + " selection=all"), "how many detectors ran, and which selection: " + config);
+        assertTrue(config.contains("replaySeed=0 ") && config.matches(".* runSeed=-?[1-9]\\d* .*"),
+            "the seed the rounds' seeds were drawn from, for a check that fails after the run: " + config);
         assertTrue(config.contains("schedule=os"), "who decides the interleaving: " + config);
+        assertTrue(config.contains("interrupts=off"), "no interrupt is injected unless asked: " + config);
+        assertTrue(events().stream().noneMatch(m -> m.startsWith("runner.interrupt ")),
+            "a run that injects nothing narrates no injection: " + events());
 
         assertEquals(2, events().stream().filter(m -> m.startsWith("runner.round.start")).count(),
             "one start event per invocation: " + events());
@@ -136,7 +142,7 @@ class ConcurrencyRunnerLogContractTest {
             .assertStatistics(stats -> stats.succeeded(1));
 
         String config = eventStartingWith("runner.config");
-        assertTrue(config.contains("schedule=controlled"), "the annotation reached the runner: " + config);
+        assertTrue(config.contains("schedule=controlled scheduleDepth=3 "), "the annotation reached the runner: " + config);
         assertTrue(config.contains("virtualThreads=false"),
             "a controlled round runs on platform workers whatever useVirtualThreads says, and the"
                 + " config event reports what was used: " + config);
@@ -149,20 +155,46 @@ class ConcurrencyRunnerLogContractTest {
     @Test
     @DisplayName("the replay line says what the seed replays")
     void theReplayLineSaysWhatTheSeedReplays() {
-        String plain = RunReporter.replayHint(5L, null);
+        String plain = RunReporter.replayHint(5L, null, 3);
         assertTrue(plain.contains("replaySeed=5L") && plain.contains("random choices")
             && plain.contains("controlledSchedule = true"), plain);
         String exact = RunReporter.replayHint(5L,
-            new se.deversity.asynctest.telemetry.ControlledSchedule.Summary(5L, 8, 3, 0));
+            new se.deversity.asynctest.telemetry.ControlledSchedule.Summary(5L, 8, 3, 0), 3);
         // corpus-eval's UsefulnessComparison.SeedLine reads these two phrases to measure whether a
         // printed seed replays (#1943); reworded, it reads no seed and the measurement goes blank.
         assertTrue(exact.startsWith("[AsyncTest] Failure with replaySeed=5L ")
             && exact.contains("controlledSchedule = true) to replay this interleaving"), exact);
         String escaped = RunReporter.replayHint(5L,
-            new se.deversity.asynctest.telemetry.ControlledSchedule.Summary(5L, 8, 3, 2));
+            new se.deversity.asynctest.telemetry.ControlledSchedule.Summary(5L, 8, 3, 2), 3);
         assertTrue(escaped.startsWith("[AsyncTest] Failure with replaySeed=5L ")
             && escaped.contains("under controlledSchedule = true, but 2 time(s) a worker")
             && escaped.contains("may interleave differently"), escaped);
+    }
+
+    @Test
+    @DisplayName("the run seed lines promise a replay only where nothing left the schedule (#2108, #2106)")
+    void theRunSeedLinesSayWhatTheSeedRepeats() {
+        String plain = RunReporter.failedRunSeedHint(5L, 3, 8, false, 3, 0);
+        assertTrue(plain.startsWith("[AsyncTest] 3 round(s) of 8 thread(s) completed before the failure")
+            && plain.contains("runSeed=5L.") && plain.contains("@AsyncTest(runSeed=...) to repeat the random choices")
+            && !plain.contains("controlledSchedule") && !plain.contains("Over the run"), plain);
+        String exact = RunReporter.failedRunSeedHint(5L, 3, 8, true, 3, 0);
+        assertTrue(exact.contains("controlledSchedule = true) to replay the run from its first round.")
+            && !exact.contains("Over the run"), exact);
+        String escaped = RunReporter.failedRunSeedHint(5L, 3, 8, true, 3, 4);
+        assertTrue(escaped.contains("Over the run, 4 time(s) a worker")
+            && escaped.contains("may interleave differently"), escaped);
+        String completed = RunReporter.completedRunSeedHint(5L, 8, 3, 0);
+        assertTrue(completed.startsWith("[AsyncTest] Every round of 8 thread(s) completed under controlledSchedule")
+            && completed.contains("runSeed=5L.") && !completed.contains("Over the run"), completed);
+        assertTrue(RunReporter.completedRunSeedHint(5L, 8, 3, 2).contains("Over the run, 2 time(s)"));
+        for (String deep : List.of(RunReporter.failedRunSeedHint(5L, 3, 8, true, 6, 0),
+                RunReporter.completedRunSeedHint(5L, 8, 6, 0), RunReporter.timedOutRunSeedHint(5L, 0, 8, true, 6, 0))) {
+            assertTrue(deep.contains("@AsyncTest(runSeed=..., scheduleDepth = 6, controlledSchedule = true)"), deep);
+        }
+        String timedOut = RunReporter.timedOutRunSeedHint(5L, 0, 8, true, 3, 0);
+        assertTrue(timedOut.startsWith("[AsyncTest] The run timed out after 0 completed round(s) of 8 thread(s)")
+            && timedOut.contains("runSeed=5L.") && timedOut.contains("from its first round."), timedOut);
     }
 
     @Test
@@ -610,6 +642,71 @@ class ConcurrencyRunnerLogContractTest {
                 + "permits they hold are not leaked: " + message);
     }
 
+    @Test
+    void aLockHeldByAStuckWorkerIsNotALeak() {
+        String previousGrace = System.getProperty("async-test.quiesce.grace.ms");
+        String previousMultiplier = System.getProperty("async-test.timeout.multiplier");
+        System.setProperty("async-test.quiesce.grace.ms", "100");
+        System.setProperty("async-test.timeout.multiplier", "1");
+        STUCK_RELEASE.set(new java.util.concurrent.CountDownLatch(1));
+        STUCK_ENTERED.set(0);
+        List<Throwable> failures = new java.util.ArrayList<>();
+        List<String> reports = new java.util.concurrent.CopyOnWriteArrayList<>();
+        try (se.deversity.asynctest.AsyncTestListenerRegistry.Registration ignored =
+                 se.deversity.asynctest.AsyncTestListenerRegistry.registerScoped(new se.deversity.asynctest.AsyncTestListener() {
+                     @Override
+                     public void onDetectorReport(String detectorName, String report) {
+                         if (detectorName.contains("LockLeak")) {
+                             reports.add(report);
+                         }
+                     }
+                 })) {
+            EngineTestKit.engine("junit-jupiter")
+                .selectors(selectClass(StuckHoldingALockDummy.class))
+                .execute()
+                .testEvents()
+                .failed()
+                .stream()
+                .forEach(event -> event.getPayload(org.junit.platform.engine.TestExecutionResult.class)
+                    .flatMap(org.junit.platform.engine.TestExecutionResult::getThrowable)
+                    .ifPresent(failures::add));
+        } finally {
+            STUCK_RELEASE.get().countDown();
+            restoreProperty("async-test.quiesce.grace.ms", previousGrace);
+            restoreProperty("async-test.timeout.multiplier", previousMultiplier);
+        }
+        assertEquals(1, failures.size(), "the run times out: " + failures);
+        assertTrue(STUCK_ENTERED.get() > 0, "a worker reached the stuck code while holding the lock");
+        String report = String.join("\n", reports);
+        assertTrue(report.contains("currently held"),
+            "the lock leak report reached the listener, and a held lock is still context on a stuck run: " + report);
+        assertTrue(!report.contains("potential leaks"),
+            "the worker was stopped inside try, before the finally that unlocks, so the lock it "
+                + "holds is not leaked (#1849): " + report);
+        assertTrue(report.contains("opened in the timed-out round"),
+            "the report says a hold was left out of the count: " + report);
+    }
+
+    private static final java.util.concurrent.locks.ReentrantLock STUCK_LOCK =
+            new java.util.concurrent.locks.ReentrantLock();
+
+    /** Holds a lock while stuck, and would unlock it in finally (#1849). */
+    static class StuckHoldingALockDummy {
+        @AsyncTest(threads = 2, invocations = 1, timeoutMs = 3_000, includes = DetectorType.LOCK_LEAKS)
+        void holdsALock() throws InterruptedException {
+            // Interruptibly, so the worker that waits here is freed by the runner's interrupt and
+            // does not outlive the test and touch the next one's latch.
+            STUCK_LOCK.lockInterruptibly();
+            AsyncTestContext.lockLeakDetector().recordLockAcquired(STUCK_LOCK, "lock");
+            try {
+                ignoresInterruptsUntilReleased();
+            } finally {
+                STUCK_LOCK.unlock();
+                AsyncTestContext.lockLeakDetector().recordLockReleased(STUCK_LOCK, "lock");
+            }
+        }
+    }
+
     private static final java.util.concurrent.Semaphore PERMITS = new java.util.concurrent.Semaphore(2);
 
     /** Holds a permit while stuck, and would release it in finally: RDF4J's reader slots (#1841). */
@@ -898,6 +995,153 @@ class ConcurrencyRunnerLogContractTest {
                 "runner.telemetry.arrays-untracked test=untracked accesses=2 tracked="
                     + TelemetryRegistry.MAX_TRACKED_ARRAY_INDEX + " "),
             "two workers, one write past the bound each: " + lines.get(0).getFormattedMessage());
+    }
+
+    @Test
+    @DisplayName("locks a full per-thread lockset dropped are counted per test at INFO (#2065)")
+    void locksDroppedFromAFullLocksetAreAnnouncedPerTest() {
+        EngineTestKit.engine("junit-jupiter")
+            .selectors(selectClass(OverflowingLocksetDummy.class))
+            .execute()
+            .testEvents()
+            .assertStatistics(stats -> stats.succeeded(1));
+
+        List<ILoggingEvent> lines = appender.list.stream()
+            .filter(e -> e.getFormattedMessage().startsWith("runner.telemetry.lockset-overflow"))
+            .toList();
+        assertEquals(1, lines.size(), "one event per test: " + events());
+        assertSame(Level.INFO, lines.get(0).getLevel(), "an observation about this body, so INFO");
+        assertTrue(lines.get(0).getFormattedMessage().startsWith(
+                "runner.telemetry.lockset-overflow test=overflowing acquisitions=2 max=64 "),
+            "two workers, 65 nested locks each: the 65th is the one each drops, so 64 fit: "
+                + lines.get(0).getFormattedMessage());
+    }
+
+    @Test
+    @DisplayName("a run whose locksets never filled says nothing about them (#2065)")
+    void aRunWithinTheLocksetBoundSaysNothing() {
+        EngineTestKit.engine("junit-jupiter")
+            .selectors(selectClass(NarratedDummy.class))
+            .execute()
+            .testEvents()
+            .assertStatistics(stats -> stats.succeeded(1));
+
+        assertTrue(events().stream().noneMatch(m -> m.startsWith("runner.telemetry.lockset-overflow")),
+            "no drop, no line: " + events());
+    }
+
+    @Test
+    @DisplayName("a pool that cannot say where an object is, is named once per test at INFO (#2211)")
+    void anUnreadablePoolIsAnnouncedPerTest() {
+        EngineTestKit.engine("junit-jupiter")
+            .selectors(selectClass(UnreadablePoolDummy.class))
+            .execute()
+            .testEvents()
+            .assertStatistics(stats -> stats.succeeded(1));
+
+        List<ILoggingEvent> lines = appender.list.stream()
+            .filter(e -> e.getFormattedMessage().startsWith("runner.telemetry.pool-unreadable"))
+            .toList();
+        assertEquals(1, lines.size(), "one event per test, whatever the number of uses: " + events());
+        assertSame(Level.INFO, lines.get(0).getLevel(), "an observation about this body, so INFO");
+        assertTrue(lines.get(0).getFormattedMessage().startsWith(
+                "runner.telemetry.pool-unreadable test=usesWhatItReturned pool="
+                    + UnreadablePoolDummy.Pool.class.getName() + " "),
+            "the event names the test and the pool: " + lines.get(0).getFormattedMessage());
+    }
+
+    @Test
+    @DisplayName("a run that asked no unreadable pool says nothing about pools (#2211)")
+    void aRunWithoutAnUnreadablePoolSaysNothing() {
+        EngineTestKit.engine("junit-jupiter")
+            .selectors(selectClass(NarratedDummy.class))
+            .execute()
+            .testEvents()
+            .assertStatistics(stats -> stats.succeeded(1));
+
+        assertTrue(events().stream().noneMatch(m -> m.startsWith("runner.telemetry.pool-unreadable")),
+            "no unreadable pool, no line: " + events());
+    }
+
+    @Test
+    @DisplayName("an atomic holder whose fields cannot be opened is named once per test at INFO (#2100)")
+    void anUnreadableAtomicHolderIsAnnouncedPerTest() {
+        EngineTestKit.engine("junit-jupiter")
+            .selectors(selectClass(UnreadableAtomicHolderDummy.class))
+            .execute()
+            .testEvents()
+            .assertStatistics(stats -> stats.succeeded(1));
+
+        List<ILoggingEvent> lines = appender.list.stream()
+            .filter(e -> e.getFormattedMessage().startsWith("runner.telemetry.atomic-holder-unreadable"))
+            .toList();
+        assertEquals(1, lines.size(), "one event per test, whatever the number of writes: " + events());
+        assertSame(Level.INFO, lines.get(0).getLevel(), "an observation about this body, so INFO");
+        assertTrue(lines.get(0).getFormattedMessage().startsWith(
+                "runner.telemetry.atomic-holder-unreadable test=publishes holder=java.util.concurrent.Phaser "),
+            "the event names the test and the holder: " + lines.get(0).getFormattedMessage());
+    }
+
+    @Test
+    @DisplayName("a run that met no unreadable atomic holder says nothing about one (#2100)")
+    void aRunWithoutAnUnreadableAtomicHolderSaysNothing() {
+        EngineTestKit.engine("junit-jupiter")
+            .selectors(selectClass(NarratedDummy.class))
+            .execute()
+            .testEvents()
+            .assertStatistics(stats -> stats.succeeded(1));
+
+        assertTrue(events().stream().noneMatch(m -> m.startsWith("runner.telemetry.atomic-holder-unreadable")),
+            "no unreadable holder, no line: " + events());
+    }
+
+    /**
+     * Publishes a state the way a woven compareAndSet does, then writes a volatile field of a
+     * {@code Phaser}, whose {@code AtomicReference} fields java.base does not open to the library.
+     */
+    static class UnreadableAtomicHolderDummy {
+        @AsyncTest(threads = 2, invocations = 2, includes = DetectorType.ATOMIC_NON_ATOMIC_UPDATE)
+        void publishes() {
+            var detector = se.deversity.asynctest.AsyncTestContext.atomicNonAtomicUpdateDetector();
+            se.deversity.asynctest.diagnostics.AtomicNonAtomicUpdateDetector.fieldsWoven();
+            java.util.concurrent.atomic.AtomicReference<String> state = new java.util.concurrent.atomic.AtomicReference<>("OPEN");
+            detector.agentPublished(state, "OPEN");
+            se.deversity.asynctest.diagnostics.AtomicNonAtomicUpdateDetector.volatileWritten(
+                    new java.util.concurrent.Phaser(), "java.util.concurrent.Phaser.state");
+        }
+    }
+
+    /** Uses an object after returning it to a pool that keeps no table the library knows. */
+    static class UnreadablePoolDummy {
+        /** Named as commons-pool2 names its pool, through its superclass, with no {@code allObjects}. */
+        static final class Pool
+                extends com.example.pool2fixture.shaded.org.apache.commons.pool2.impl.GenericObjectPool {
+        }
+
+        private static final Pool POOL = new Pool();
+
+        @AsyncTest(threads = 2, invocations = 2, includes = DetectorType.POOLED_OBJECT_USE_AFTER_RETURN)
+        void usesWhatItReturned() {
+            Object conn = new Object();
+            AgentPoolHooks.taken(conn, POOL);
+            AgentPoolHooks.offered(conn, POOL);
+            AgentPoolHooks.accessed(conn, false, "Conn.rows");
+        }
+    }
+
+    /** Each worker nests 65 distinct locks, one past the per-thread bound, and releases them. */
+    static class OverflowingLocksetDummy {
+        @AsyncTest(threads = 2, invocations = 1, includes = DetectorType.ATOMICITY_VIOLATIONS)
+        void overflowing() {
+            Object[] locks = new Object[65];
+            for (int i = 0; i < locks.length; i++) {
+                locks[i] = new Object();
+                se.deversity.asynctest.diagnostics.HeldLocks.acquired(locks[i]);
+            }
+            for (int i = locks.length - 1; i >= 0; i--) {
+                se.deversity.asynctest.diagnostics.HeldLocks.released(locks[i]);
+            }
+        }
     }
 
     /** Each worker publishes one access as if from a thread no worker started or handed work to. */

@@ -39,7 +39,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Harden the runner (Block unexpected outbound calls)
-        uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
+        uses: step-security/harden-runner@2729a7c62761011636927c1fdd6ae297c79cf96c # v2.24.1
         with:
           egress-policy: block
           allowed-endpoints: >
@@ -61,12 +61,13 @@ jobs:
           java-version: '21'
           distribution: 'temurin'
 
-      # Its own key, as the Test Suite, consumer-fixture and junit-compat jobs have (#1570): setup-java's
-      # shared entry is saved by whichever light job finishes first, so a plugin only this job runs
+      # Its own key, as the Test Suite, consumer-fixture and junit-compat jobs have (#1570): the
+      # shared maven-<os>-shared- entry is saved by whichever light job finishes first, so a plugin only this job runs
       # came from Central every time, and under a burst of Dependabot PRs Central answered 429.
-      # Shared with the Dependabot regeneration, which runs the same clean test-compile. The library is never cached.
+      # Shared with the Dependabot regeneration, which runs the same clean test-compile. Every locally built version of the library is deleted right after the restore (#2151).
       - name: Cache this job's Maven dependencies
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        id: maven-cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
             ~/.m2/repository
@@ -74,12 +75,25 @@ jobs:
           key: maven-${{ runner.os }}-guardrails-${{ hashFiles('**/pom.xml') }}
           restore-keys: |
             maven-${{ runner.os }}-guardrails-
+      - name: "Drop locally built versions of this library from the restored cache (#890, #2151)"
+        shell: bash
+        run: bash .github/scripts/drop-restored-library.sh
 
       # The regeneration, the path list and the diff live in one script that the local
       # pre-commit hook runs too, so the two cannot disagree on which files count (#869).
       # No options here: CI is byte-exact.
       - name: Regenerate the guardrail files and fail if they differ from the committed ones
         run: sh tools/guardrail-drift.sh
+      # Saved from main alone, where every branch can restore it; see onlyMainSavesACache in
+      # WorkflowMavenCacheTest for why a pull request does not save.
+      - name: Save this job's Maven dependencies (main only)
+        if: github.ref == 'refs/heads/main' && steps.maven-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.m2/repository
+            !~/.m2/repository/se/deversity/async-test-lib
+          key: ${{ steps.maven-cache.outputs.cache-primary-key }}
 
   locked-files:
     name: Locked Files Guard
@@ -87,7 +101,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Harden the runner (Block unexpected outbound calls)
-        uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
+        uses: step-security/harden-runner@2729a7c62761011636927c1fdd6ae297c79cf96c # v2.24.1
         with:
           egress-policy: block
           allowed-endpoints: >
@@ -110,7 +124,24 @@ jobs:
         with:
           java-version: '21'
           distribution: 'temurin'
-          cache: maven
+      # The Guardrail Drift job's entry, whose clean test-compile resolves everything this job's
+      # clean compile does. This job runs on pull requests only, so it restores without saving. The
+      # shared entry held no maven-source-plugin, so each run fetched it from Central and failed on
+      # a 429 before comparing anything. Keep path and key as that job has them: the paths are part
+      # of the entry's version (WorkflowMavenCacheTest).
+      - name: Restore the Guardrail Drift job's Maven dependencies
+        id: maven-cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.m2/repository
+            !~/.m2/repository/se/deversity/async-test-lib
+          key: maven-${{ runner.os }}-guardrails-${{ hashFiles('**/pom.xml') }}
+          restore-keys: |
+            maven-${{ runner.os }}-guardrails-
+      - name: "Drop locally built versions of this library from the restored cache (#890, #2151)"
+        shell: bash
+        run: bash .github/scripts/drop-restored-library.sh
 
       - name: Note when the maintainer has approved a locked edit
         if: contains(github.event.pull_request.labels.*.name, 'lock-override')
@@ -132,7 +163,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Harden the runner (Block unexpected outbound calls)
-        uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
+        uses: step-security/harden-runner@2729a7c62761011636927c1fdd6ae297c79cf96c # v2.24.1
         with:
           egress-policy: block
           allowed-endpoints: >
@@ -154,12 +185,13 @@ jobs:
           java-version: '21'
           distribution: 'temurin'
 
-      # Its own key, as the Test Suite, consumer-fixture and junit-compat jobs have (#1570): setup-java's
-      # shared entry is saved by whichever light job finishes first, so a plugin only this job runs
+      # Its own key, as the Test Suite, consumer-fixture and junit-compat jobs have (#1570): the
+      # shared maven-<os>-shared- entry is saved by whichever light job finishes first, so a plugin only this job runs
       # came from Central every time, and under a burst of Dependabot PRs Central answered 429.
-      # It holds the code-karta CLI and the dependency plugin the diagram script resolves (2026-11-30: #1521 spent 33 minutes failing on that resolution). The library is never cached.
+      # It holds the code-karta CLI and the dependency plugin the diagram script resolves (2026-11-30: #1521 spent 33 minutes failing on that resolution). Every locally built version of the library is deleted right after the restore (#2151).
       - name: Cache this job's Maven dependencies
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        id: maven-cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
             ~/.m2/repository
@@ -167,6 +199,9 @@ jobs:
           key: maven-${{ runner.os }}-diagrams-${{ hashFiles('**/pom.xml') }}
           restore-keys: |
             maven-${{ runner.os }}-diagrams-
+      - name: "Drop locally built versions of this library from the restored cache (#890, #2151)"
+        shell: bash
+        run: bash .github/scripts/drop-restored-library.sh
 
       - name: Snapshot the committed diagrams' structure
         run: sh tools/diagram-structure.sh docs/diagrams/codekarta > "$RUNNER_TEMP/diagram-structure-committed.txt"
@@ -195,3 +230,13 @@ jobs:
           name: regenerated-diagrams
           path: docs/diagrams/codekarta/
           if-no-files-found: ignore
+      # Saved from main alone, where every branch can restore it; see onlyMainSavesACache in
+      # WorkflowMavenCacheTest for why a pull request does not save.
+      - name: Save this job's Maven dependencies (main only)
+        if: github.ref == 'refs/heads/main' && steps.maven-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.m2/repository
+            !~/.m2/repository/se/deversity/async-test-lib
+          key: ${{ steps.maven-cache.outputs.cache-primary-key }}

@@ -30,6 +30,35 @@ class HeldLocksTest {
     }
 
     @Test
+    void aKeptSetSaysItWasClearedAndHoldsNothing() {
+        Object leaked = new Object();
+        HeldLocks.OfThread kept = HeldLocks.ofThread();
+        assertFalse(HeldLocks.mayHold());
+        HeldLocks.acquired(leaked);
+        assertTrue(HeldLocks.mayHold());
+        assertEquals(HeldLocks.lockFingerprint(false), kept.lockFingerprint(false));
+
+        HeldLocks.clear();
+
+        assertTrue(kept.cleared(), "whoever kept it has to ask again");
+        assertEquals(0L, kept.lockFingerprint(false), "a leaked lock must not guard the next round, nor stay reachable");
+        assertFalse(HeldLocks.ofThread().cleared());
+    }
+
+    @Test
+    @DisplayName("a thread of no run past the depth cap keeps the first 64 holds and does not throw (#2065)")
+    void anOverflowOnAThreadOfNoRunIsDroppedQuietly() {
+        Object[] locks = new Object[HeldLocks.MAX_DEPTH + 1];
+        for (int i = 0; i < locks.length; i++) {
+            locks[i] = new Object();
+            HeldLocks.acquired(locks[i]); // the last one overflows, with no run to count it against
+        }
+        assertTrue(HeldLocks.holds(locks[0]) && HeldLocks.holds(locks[HeldLocks.MAX_DEPTH - 1]),
+                "the first 64 stay held");
+        assertFalse(HeldLocks.holds(locks[HeldLocks.MAX_DEPTH]), "the 65th was dropped");
+    }
+
+    @Test
     @DisplayName("a lock added after the fact matches a thread that held it (#740)")
     void withLockEqualsTheFingerprintOfAThreadHoldingBoth() {
         Object monitor = new Object();
@@ -51,6 +80,85 @@ class HeldLocksTest {
                 HeldLocks.withLock(HeldLocks.withLock(0L, System.identityHashCode(stamped)),
                         System.identityHashCode(stamped)),
                 "a lock the set already holds is not counted twice");
+    }
+
+    @Test
+    @DisplayName("a lock its owner's close() releases leaves the set (#2097)")
+    void closingTheOwnerReleasesItsLock() {
+        ClosingOwner owner = new ClosingOwner();
+        HeldLocks.acquired(owner.lock);
+        assertTrue(HeldLocks.holds(owner.lock), "the lock was taken");
+
+        HeldLocks.ownerClosed(owner);
+
+        assertFalse(HeldLocks.holds(owner.lock),
+                "the owner's close released the lock without unlock(); a hold kept after it makes "
+                        + "every later access on this thread look guarded by a lock nobody holds");
+        assertEquals(0L, HeldLocks.lockFingerprint(), "and nothing else is held");
+    }
+
+    @Test
+    @DisplayName("a subclass of the owner closing releases the lock too (#2097)")
+    void closingASubclassOfTheOwnerReleasesItsLock() {
+        ClosingOwner owner = new ClosingOwner.Subclass();
+        HeldLocks.acquired(owner.lock);
+
+        HeldLocks.ownerClosed(owner);
+
+        assertFalse(HeldLocks.holds(owner.lock), "the inherited close() is the owner's close()");
+    }
+
+    @Test
+    @DisplayName("a close leaves monitors, JDK locks and other owners' locks held (#2097)")
+    void closingKeepsWhatItCannotRelease() {
+        ClosingOwner owner = new ClosingOwner();
+        ClosingOwner.Unrelated other = new ClosingOwner.Unrelated();
+        Object monitor = new Object();
+        ReentrantLock jdk = new ReentrantLock();
+        HeldLocks.acquired(monitor);
+        HeldLocks.acquired(jdk);
+        HeldLocks.acquired(other.lock);
+        HeldLocks.acquired(owner.lock);
+
+        HeldLocks.ownerClosed(owner);
+        HeldLocks.ownerClosed(new Object());
+        HeldLocks.ownerClosed(null);
+
+        assertFalse(HeldLocks.holds(owner.lock), "only the owner's own lock goes");
+        assertTrue(HeldLocks.holds(other.lock), "a lock declared in another class is not the owner's");
+        assertTrue(HeldLocks.holds(jdk), "a JDK lock is released by unlock(), which is seen");
+        assertTrue(HeldLocks.holds(monitor), "a monitor is released by its own block's exit");
+    }
+
+    @Test
+    @DisplayName("a close leaves a monitor of the owner's nested class and a JDK read-write subclass held (#2097)")
+    void closingKeepsANestedMonitorAndAJdkReadWriteLock() {
+        ClosingOwner owner = new ClosingOwner();
+        ClosingOwner.Token token = owner.new Token();
+        ClosingOwner.OwnedReadWrite readWrite = new ClosingOwner.OwnedReadWrite();
+        HeldLocks.acquired(token);
+        HeldLocks.acquired(readWrite, true);
+
+        HeldLocks.ownerClosed(owner);
+
+        assertTrue(HeldLocks.holds(token), "a monitor is no lock a close releases, whatever class declares it");
+        assertTrue(HeldLocks.holds(readWrite), "a ReentrantReadWriteLock's unlock() is seen, so a close is not its release");
+    }
+
+    @Test
+    @DisplayName("a lock, or the read-write lock behind a view, released by closing itself leaves the set (#2097)")
+    void closingTheLockItselfReleasesIt() {
+        ClosingOwner.SelfClosingLock self = new ClosingOwner.SelfClosingLock();
+        ClosingOwner.ClosingReadWrite readWrite = new ClosingOwner.ClosingReadWrite();
+        HeldLocks.acquired(self);
+        HeldLocks.acquired(readWrite, false);
+
+        HeldLocks.ownerClosed(self);
+        HeldLocks.ownerClosed(new ClosingOwner.ClosingReadWrite());
+
+        assertFalse(HeldLocks.holds(self), "the lock closed itself");
+        assertFalse(HeldLocks.holds(readWrite),
+                "the views' owner is a closeable of the class closed, as LockLeakDetector matches the views");
     }
 
     @Test
@@ -460,5 +568,128 @@ class HeldLocksTest {
             }
         }
         assertFalse(HeldLocks.heldUnseen(instance), "not held at all");
+    }
+
+    @Test
+    @DisplayName("a monitor a call names counts while it is held, also across a woven re-entry (#2269)")
+    void aCalledMonitorCountsAcrossAWovenReentry() {
+        Object map = new Object();
+        HeldLocks.callLocking(map);
+        assertEquals(0L, HeldLocks.lockFingerprint(true), "the call has not taken it yet");
+        synchronized (map) { // the JDK's, not woven
+            long inTheCall = HeldLocks.lockFingerprint(true);
+            assertTrue(inTheCall != 0L);
+            try (var woven = HeldLocks.holding(map)) {
+                for (int i = 0; i < 40; i++) {
+                    assertEquals(inTheCall, HeldLocks.lockFingerprint(true), "one monitor, counted once");
+                }
+                assertEquals(1, HeldLocks.intersect(null, new Object()).length);
+            }
+            assertEquals(inTheCall, HeldLocks.lockFingerprint(true), "the call goes on after the inner block");
+        }
+        assertEquals(0L, HeldLocks.lockFingerprint(true), "the call is over");
+    }
+
+    @Test
+    @DisplayName("a monitor many reads did not find held is forgotten until a call names it again (#2269)")
+    void aCalledMonitorIsForgotten() {
+        Object map = new Object();
+        HeldLocks.callLocking(map);
+        for (int i = 0; i < 17; i++) {
+            assertEquals(0L, HeldLocks.lockFingerprint(true));
+        }
+        synchronized (map) {
+            assertEquals(0L, HeldLocks.lockFingerprint(true), "forgotten");
+            HeldLocks.callLocking(map);
+            assertTrue(HeldLocks.lockFingerprint(true) != 0L, "named again");
+        }
+    }
+
+    @Test
+    @DisplayName("a second call that takes the same monitor is a new hold, not one kept since the first (#2269)")
+    void aSecondCallIsANewHold() {
+        Object map = new Object();
+        HeldLocks.callLocking(map);
+        long mark;
+        synchronized (map) {
+            assertTrue(HeldLocks.lockFingerprint(true) != 0L);
+            mark = HeldLocks.acquisitionMark();
+            assertEquals(1, heldSince(mark), "held at the mark and since");
+        }
+        HeldLocks.callLocking(map); // nothing read the lockset between the two calls
+        synchronized (map) {
+            assertEquals(0, heldSince(mark), "free in between");
+        }
+    }
+
+    @Test
+    @DisplayName("a woven block that takes the monitor again is a new hold too, though a call in it names the monitor (#2269)")
+    void aSecondWovenBlockIsANewHold() {
+        Object table = new Object();
+        long mark;
+        synchronized (table) {
+            try (var woven = HeldLocks.holding(table)) {
+                HeldLocks.callLocking(table);
+                assertTrue(HeldLocks.lockFingerprint(true) != 0L);
+                mark = HeldLocks.acquisitionMark();
+            }
+        }
+        assertEquals(0, heldSinceIn(table, mark), "free between the two blocks");
+        HeldLocks.callLocking(table);
+        synchronized (table) { // a call that takes it itself
+            assertTrue(HeldLocks.lockFingerprint(true) != 0L);
+            mark = HeldLocks.acquisitionMark();
+        }
+        assertEquals(0, heldSinceIn(table, mark), "free after the call");
+    }
+
+    /** What is held since {@code mark} in a woven block on {@code table}, which is free before it. */
+    private static int heldSinceIn(Object table, long mark) {
+        var woven = HeldLocks.holding(table);
+        synchronized (table) {
+            try {
+                HeldLocks.callLocking(table);
+                return heldSince(mark);
+            } finally {
+                woven.close();
+            }
+        }
+    }
+
+    private static int heldSince(long mark) {
+        long previous = HeldLocks.countOnlyHeldSince(mark, false);
+        try {
+            return HeldLocks.intersect(null, new Object()).length;
+        } finally {
+            HeldLocks.countOnlyHeldSince(previous);
+        }
+    }
+
+    @Test
+    @DisplayName("locks declared and never released stop at the depth a set keeps")
+    void unseenLocksAreBounded() {
+        HeldLocks.clear();
+        int[] asked = new int[1];
+        for (int i = 0; i < 1000; i++) {
+            int identity = -1 - i;
+            HeldLocks.mayHoldUnseen(new HeldLocks.UnseenLock() {
+                @Override
+                public int identity() {
+                    return identity;
+                }
+
+                @Override
+                public boolean heldNow() {
+                    asked[0]++;
+                    return true;
+                }
+            });
+        }
+        try {
+            HeldLocks.lockFingerprint(true);
+            assertTrue(asked[0] >= 1 && asked[0] <= HeldLocks.MAX_DEPTH, "asked " + asked[0]);
+        } finally {
+            HeldLocks.clear();
+        }
     }
 }

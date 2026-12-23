@@ -52,6 +52,23 @@ public final class DetectorFeeds {
     private static final Set<DetectorType> AGENT_FED = EnumSet.of(
             DetectorType.ATOMICITY_VIOLATIONS,
             DetectorType.SHARED_COLLECTIONS,
+            // Files.exists, notExists and File.exists, the Files reads, and the Files writes, copies and
+            // moves (#2034, #1975): each with its path, in the order they happened.
+            DetectorType.FILE_CHECK_THEN_ACT,
+            // Cleaner.register (#2233): the action runs marked, and a woven sleep, wait, join, database or
+            // network call, or a contended lock, reports it when it runs on the Cleaner's own thread.
+            DetectorType.BLOCKING_CLEANER_ACTION,
+            // submit, execute, supplyAsync and runAsync on a ThreadPoolExecutor (#2234): the pool is asked
+            // for its sizes and its queue right after the call.
+            DetectorType.UNREACHABLE_MAX_POOL_SIZE,
+            // iterator, stream, findFirst and reload on one ServiceLoader (#2235).
+            DetectorType.SHARED_SERVICE_LOADER,
+            // submit, supplyAsync and runAsync on a ThreadPoolExecutor, and the get or join that waits
+            // (#2232): the pool, its queue and the future are asked whether the task can still run.
+            DetectorType.DISCARDED_TASK_FUTURE,
+            // synchronized (lock), condition.wait() and the lock and condition calls (#2231): the monitor
+            // and the API of one synchronizer are both seen, so using both is seen too.
+            DetectorType.INTRINSIC_MONITOR_ON_SYNCHRONIZER,
             // The lock substitutions were reaching HeldLocks only, which answers "was this
             // access guarded". These three ask different questions of the same event stream and
             // were reachable by hand-written record calls alone, so attaching the agent and
@@ -194,7 +211,38 @@ public final class DetectorFeeds {
             DetectorType.BLOCKING_ON_NON_BLOCKING_THREAD,
             // Every woven kotlinx Mutex lock, unlock and tryLock, matched by name, since kotlinx may
             // not be on the agent's class path (#1007).
-            DetectorType.KOTLIN_MUTEX_REENTRANCY);
+            DetectorType.KOTLIN_MUTEX_REENTRANCY,
+            // File, socket, HTTP, DNS and JDBC calls woven in AgentIoHooks (#2185), judged against
+            // the lockset the woven monitors and Lock calls already kept.
+            DetectorType.BLOCKING_IO_UNDER_LOCK,
+            // FileChannel and AsynchronousFileChannel lock calls woven in AgentIoHooks (#2188), the
+            // file read from the channel itself.
+            DetectorType.NIO_FILE_LOCK_CONCURRENCY,
+            // Selector, SelectableChannel.register and SelectionKey interest setters woven in
+            // AgentIoHooks (#2189).
+            DetectorType.NIO_SELECTOR_CONCURRENCY,
+            // Asynchronous channel reads and writes, group factories and woven ByteBuffer calls,
+            // through AgentIoHooks (#2190).
+            DetectorType.NIO_ASYNC_CHANNEL_CONCURRENCY,
+            // FileChannel.map, truncate, the ByteBuffer views and accessors, and
+            // Unsafe.invokeCleaner, through AgentIoHooks (#2191).
+            DetectorType.MAPPED_BYTE_BUFFER_LIFECYCLE_RACE,
+            // The functional-interface dispatches made under a lock open its callback frames, and
+            // the woven lock acquisitions and blocking calls inside reach it (#2184).
+            DetectorType.ALIEN_CALL_UNDER_LOCK,
+            // A woven orTimeout, completeOnTimeout or timed get puts a deadline on the task a woven
+            // supplyAsync or runAsync handed over, and its woven writes to state it was handed reach
+            // it (#2186).
+            DetectorType.DEADLINE_OUTLIVED_MUTATION,
+            // A woven executor hand-off carries its submitter's MDC and inheritable thread-locals on
+            // the task, and the woven MDC.get and InheritableThreadLocal.get inside it reach it (#2187).
+            DetectorType.ASYNC_CONTEXT_PROPAGATION_LOSS,
+            DetectorType.COROUTINE_CANCELLATION_SWALLOWING,
+            DetectorType.UNSTRUCTURED_COROUTINE_LEAK,
+            DetectorType.KOTLIN_FLOW_AND_CHANNEL_CONCURRENCY,
+            DetectorType.VIRTUAL_THREAD_NATIVE_CARRIER_HOLD,
+            DetectorType.CONCURRENT_CLOSE_RACE,
+            DetectorType.POOLED_OBJECT_USE_AFTER_RETURN);
 
     /**
      * Fed by the JVM and the harness with no recording call.

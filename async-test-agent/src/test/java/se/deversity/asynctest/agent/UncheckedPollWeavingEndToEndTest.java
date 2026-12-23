@@ -51,6 +51,10 @@ class UncheckedPollWeavingEndToEndTest {
     private static final PollOneQueueBean UNCHECKED_IN_A_CATCH =
             PollOneQueueBean.ofCloseables(new java.util.concurrent.LinkedTransferQueue<>(), 1_000);
 
+    private static final PollOneQueueBean UNCHECKED_THEN_INTERRUPTED = PollOneQueueBean.ofThreads(
+            new java.util.concurrent.PriorityBlockingQueue<>(11, java.util.Comparator.comparingInt(System::identityHashCode)),
+            1_000);
+
     private static final CyclicBarrier BETWEEN = new CyclicBarrier(THREADS);
 
     @BeforeAll
@@ -96,6 +100,11 @@ class UncheckedPollWeavingEndToEndTest {
     }
 
     @AsyncTest(threads = THREADS, invocations = 10, detectAll = true)
+    void uncheckedPollThenInterrupt() {
+        UNCHECKED_THEN_INTERRUPTED.pollOneUncheckedAndInterrupt(UncheckedPollWeavingEndToEndTest::meet);
+    }
+
+    @AsyncTest(threads = THREADS, invocations = 10, detectAll = true)
     void checkedPoll() {
         CHECKED.pollOneChecked(UncheckedPollWeavingEndToEndTest::meet);
     }
@@ -126,6 +135,9 @@ class UncheckedPollWeavingEndToEndTest {
             assertTrue(isEmptyThenPollReportedOn("ArrayBlockingQueue"),
                     "the polled job's close() hands it to a woven hook (#1986), which must not read "
                             + "as a test of it: " + findings.violations());
+            assertTrue(isEmptyThenPollReportedOn("PriorityBlockingQueue"),
+                    "the interrupt weaver hands the polled thread to a hook before interrupt() (#2098), "
+                            + "which must not read as a test of it: " + findings.violations());
             assertTrue(isEmptyThenPollReportedOn("LinkedTransferQueue"),
                     "the catch's hook raises the stack depth; the poll analysis must still read the "
                             + "method (#1964 review): " + findings.violations());

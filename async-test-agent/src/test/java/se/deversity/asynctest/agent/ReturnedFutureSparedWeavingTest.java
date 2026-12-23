@@ -42,6 +42,8 @@ class ReturnedFutureSparedWeavingTest {
     void gettersLosersAndCompletedFutures() {
         bean.lookup(false);
         bean.send().replyFuture();
+        bean.lookupGenerically(false);
+        bean.send().replyAsObject();
         bean.cached("key");
     }
 

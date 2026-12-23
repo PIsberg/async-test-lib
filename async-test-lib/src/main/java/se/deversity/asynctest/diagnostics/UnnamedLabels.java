@@ -60,6 +60,17 @@ final class UnnamedLabels {
     }
 
     /**
+     * {@return the label of {@code object}, named after its class} An anonymous class, such as an LRU
+     * {@code LinkedHashMap}, has no simple name of its own and gives its superclass's.
+     *
+     * @param object the unnamed object
+     */
+    String ofType(Object object) {
+        Class<?> type = object.getClass();
+        return of(object, (type.isAnonymousClass() ? type.getSuperclass() : type).getSimpleName());
+    }
+
+    /**
      * As {@link #of(Object, String)}, for a caller that already holds the object's key, which
      * looks the label up without allocating; what is stored is a weak key, never this one.
      *

@@ -48,6 +48,10 @@ val coroutineFields = tasks.register<Test>("coroutineFields") {
         includeTestsMatching("se.deversity.asynctest.fixture.KotlinCoroutineStepsTest")
         // A tryLock in a non-suspend helper is named by the marked coroutine step (#1236).
         includeTestsMatching("se.deversity.asynctest.fixture.KotlinMutexReentrancyAfterHelperTryLockTest")
+        // A coroutine catching its own cancellation, settled by the woven coroutine step (#2192).
+        includeTestsMatching("se.deversity.asynctest.fixture.KotlinCancellationSwallowingTest")
+        // Overlapping emits and a producer left in send, ended by the woven coroutine step (#2194).
+        includeTestsMatching("se.deversity.asynctest.fixture.KotlinFlowAndChannelConcurrencyTest")
     }
     doFirst {
         jvmArgs(
@@ -57,11 +61,27 @@ val coroutineFields = tasks.register<Test>("coroutineFields") {
     }
 }
 
+// The same flows and channels with kotlinx outside includes= and no collections=true (#2205). The
+// maven twin is the coroutine-starts surefire execution in kotlin/pom.xml.
+val coroutineStarts = tasks.register<Test>("coroutineStarts") {
+    description = "Runs KotlinFlowAndChannelConcurrencyTest with only its own package woven (#2205)."
+    testClassesDirs = sourceSets.test.get().output.classesDirs
+    classpath = sourceSets.test.get().runtimeClasspath
+    filter {
+        includeTestsMatching("se.deversity.asynctest.fixture.KotlinFlowAndChannelConcurrencyTest")
+    }
+    doFirst {
+        jvmArgs("-javaagent:${asyncTestAgent.singleFile}=includes=com.example.kotlincoroutines,fields=true")
+    }
+}
+
 tasks.named<Test>("test") {
     filter {
         excludeTestsMatching("com.example.kotlinrunner.RunnerDefaultAttachTest")
         excludeTestsMatching("se.deversity.asynctest.fixture.KotlinCoroutineStepsTest")
         excludeTestsMatching("se.deversity.asynctest.fixture.KotlinMutexReentrancyAfterHelperTryLockTest")
+        excludeTestsMatching("se.deversity.asynctest.fixture.KotlinCancellationSwallowingTest")
+        excludeTestsMatching("se.deversity.asynctest.fixture.KotlinFlowAndChannelConcurrencyTest")
         // Nested classes are fixtures run through the launcher from the test around them, such as
         // KotlinSuspendAsyncTestFailsTest's suspend body (#1146), not tests of their own. Surefire
         // never selects them (its default excludes **/*$*); Gradle hands every class to JUnit.
@@ -69,6 +89,7 @@ tasks.named<Test>("test") {
     }
     dependsOn(runnerDefaultAttach)
     dependsOn(coroutineFields)
+    dependsOn(coroutineStarts)
     // doFirst so the configuration is resolved when the task runs rather than while the build is
     // being configured. includes= is scoped to the bean package so the two race-condition
     // fixtures next door keep running unwoven; kotlinx.coroutines is woven too, so the start of a

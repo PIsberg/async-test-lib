@@ -63,7 +63,7 @@ public final class ClassInitHooks {
     }
 
     /** {@return whether the calling thread is running a woven static initializer} */
-    static boolean inside() {
+    public static boolean inside() {
         if (INSIDE.get() == 0) {
             return false;
         }

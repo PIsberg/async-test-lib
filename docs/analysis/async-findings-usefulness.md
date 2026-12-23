@@ -21,7 +21,7 @@ No mode fails a run on a finding (`failOn = NONE`), so each test's own assertion
 | 1 thread | 3 | 1 | 20 | 20 of 200 |
 | Plain threads | 7 | 1 | 16 | 0 of 180 |
 | @AsyncTest defaults | 14 | 1 | 9 | 0 of 200 |
-| Defaults + agent | 14 | 1 | 9 | 0 of 200 |
+| Defaults + agent | 13 | 2 | 9 | 0 of 200 |
 | As pinned | 24 | 0 | 0 | 0 of 200 |
 
 ## Every finding
@@ -33,9 +33,9 @@ No mode fails a run on a finding (`failOn = NONE`), so each test's own assertion
 | #1877 | CommonsConfigurationLibraryDefectTest.getListThrowsWhileAnotherThreadAdds | EXCEPTION | 0/10 | 10/10 | 10/10 | 10/10 | 10/10 |
 | #1878 | InterruptSwallowingLibraryDefectTest.eclipseCollectionsResizeIsReported | DETECTOR | 0/10 | 0/10 | 0/10 | 0/10 | 10/10 |
 | #1879 | CacheLimitLibraryDefectTest.jsonPathsCacheGoesOverItsLimit | INVARIANT | 0/10 | 10/10 | 10/10 | 10/10 | 10/10 |
-| #1880 | PrometheusClientLibraryDefectTest.incRacingClearThrowsOrLosesLaterIncrements | EXCEPTION | 0/10 | 9/10 | 10/10 | 10/10 | 10/10 |
+| #1880 | PrometheusClientLibraryDefectTest.incRacingClearThrowsOrLosesLaterIncrements | EXCEPTION | 0/10 | 7/10 | 10/10 | 9/10 | 10/10 |
 | #1881 | InterruptSwallowingLibraryDefectTest.nettyHashedWheelTimerStartIsReported | DETECTOR | 0/10 | 0/10 | 0/10 | 0/10 | 10/10 |
-| #1882 | QuartzLibraryDefectTest.deleteJobThrowsWhenItsTriggerCompletesDuringTheCall | EXCEPTION | 2/10 | 10/10 | 10/10 | 10/10 | 10/10 |
+| #1882 | QuartzLibraryDefectTest.deleteJobThrowsWhenItsTriggerCompletesDuringTheCall | EXCEPTION | 1/10 | 10/10 | 10/10 | 10/10 | 10/10 |
 | #1883 | DropwizardMetricsLibraryDefectTest.counterRacingRemoveThrowsAFalseTypeError | EXCEPTION | 0/10 | 10/10 | 10/10 | 10/10 | 10/10 |
 | #1885 | AgentPairLibraryDefectTest.jgroupsSendersRaceOnNakack2sPlainCounter | DETECTOR | 0/10 | 0/10 | 0/10 | 0/10 | 10/10 |
 | #1886 | AgentPairLibraryDefectTest.minaWritersShareTheSessionsCharsetEncoder | DETECTOR | 0/10 | 0/10 | 0/10 | 0/10 | 10/10 |
@@ -46,7 +46,7 @@ No mode fails a run on a finding (`failOn = NONE`), so each test's own assertion
 | #1891 | InterruptSwallowingLibraryDefectTest.flywaySchemaCreationIsReported | DETECTOR | 0/10 | 0/10 | 0/10 | 0/10 | 10/10 |
 | #1892 | LiquibaseLibraryDefectTest.concurrentUpdatesLeaveLocksHeld | INVARIANT | 0/10 | 10/10 | 10/10 | 10/10 | 10/10 |
 | #1895 | ConnectionPoolLibraryDefectTest.agroalCommitsTheTransactionItCloses | SPEC | 10/10 | no check | 10/10 | 10/10 | 10/10 |
-| #1896 | ConnectionPoolLibraryDefectTest.agroalLendsABrokenOrSharedConnectionAfterAConcurrentClose | INVARIANT | 0/10 | 0/10 | 8/10 | 8/10 | 10/10 |
+| #1896 | ConnectionPoolLibraryDefectTest.agroalLendsABrokenOrSharedConnectionAfterAConcurrentClose | INVARIANT | 0/10 | 0/10 | 7/10 | 7/10 | 10/10 |
 | #1898 | ConnectionPoolLibraryDefectTest.viburLendsTheOpenTransactionToTheNextBorrower | SPEC | 10/10 | no check | 10/10 | 10/10 | 10/10 |
 | #1908 | JGitLibraryDefectTest.sharedReftableRepositoryLetsTwoUpdatesWinOneTip | SPEC | 0/10 | no check | 10/10 | 10/10 | 10/10 |
 | #1913 | VelocityLibraryDefectTest.duckTypeCacheIsReported | DETECTOR | 0/10 | 0/10 | 0/10 | 0/10 | 10/10 |
@@ -57,12 +57,12 @@ No mode fails a run on a finding (`failOn = NONE`), so each test's own assertion
 
 Findings that plain threads caught in at least as many runs as the pinned test. The bodies each needed to catch it say whether the library still caught it sooner:
 
-- #1877 (CommonsConfigurationLibraryDefectTest.getListThrowsWhileAnotherThreadAdds): plain 10, pinned 10; bodies to the catch, median: plain 72, pinned 102
+- #1877 (CommonsConfigurationLibraryDefectTest.getListThrowsWhileAnotherThreadAdds): plain 10, pinned 10; bodies to the catch, median: plain 48, pinned 96
 - #1879 (CacheLimitLibraryDefectTest.jsonPathsCacheGoesOverItsLimit): plain 10, pinned 10; bodies to the catch, median: plain 6, pinned 6
-- #1882 (QuartzLibraryDefectTest.deleteJobThrowsWhenItsTriggerCompletesDuringTheCall): plain 10, pinned 10; bodies to the catch, median: plain 66, pinned 60
+- #1882 (QuartzLibraryDefectTest.deleteJobThrowsWhenItsTriggerCompletesDuringTheCall): plain 10, pinned 10; bodies to the catch, median: plain 78, pinned 60
 - #1883 (DropwizardMetricsLibraryDefectTest.counterRacingRemoveThrowsAFalseTypeError): plain 10, pinned 10; bodies to the catch, median: plain 6, pinned 6
 - #1890 (SpringSecurityLibraryDefectTest.simultaneousLoginsExceedTheSessionLimit): plain 10, pinned 10; bodies to the catch, median: plain 6, pinned 6
-- #1892 (LiquibaseLibraryDefectTest.concurrentUpdatesLeaveLocksHeld): plain 10, pinned 10; bodies to the catch, median: plain 6, pinned 18
+- #1892 (LiquibaseLibraryDefectTest.concurrentUpdatesLeaveLocksHeld): plain 10, pinned 10; bodies to the catch, median: plain 6, pinned 12
 - #1928 (HollowLibraryDefectTest.sparseSetLosesIdsThatWereNeverRemoved): plain 10, pinned 10; bodies to the catch, median: plain 180, pinned 180
 
 ## Bodies until the catch
@@ -73,12 +73,12 @@ How many bodies had started when the defect's test caught it: those started by t
 |---|---|---|---|---|---|
 | #1874 | - | - | - | - | 240 |
 | #1876 | - | - | 1800 | 1800 | 1800 |
-| #1877 | - | 72 | 108 | 42 | 102 |
+| #1877 | - | 48 | 114 | 60 | 96 |
 | #1878 | - | - | - | - | 240 |
 | #1879 | - | 6 | 6 | 6 | 6 |
-| #1880 | - | 702 | 306 | 612 | 6 |
+| #1880 | - | 414 | 318 | 624 | 6 |
 | #1881 | - | - | - | - | 120 |
-| #1882 | 162 | 66 | 60 | 48 | 60 |
+| #1882 | 39 | 78 | 60 | 54 | 60 |
 | #1883 | - | 6 | 6 | 6 | 6 |
 | #1885 | - | - | - | - | 240 |
 | #1886 | - | - | - | - | 240 |
@@ -87,9 +87,9 @@ How many bodies had started when the defect's test caught it: those started by t
 | #1889 | - | - | - | - | 40 |
 | #1890 | - | 6 | 6 | 6 | 6 |
 | #1891 | - | - | - | - | 12 |
-| #1892 | - | 6 | 6 | 6 | 18 |
+| #1892 | - | 6 | 6 | 6 | 12 |
 | #1895 | 10 | - | 40 | 40 | 40 |
-| #1896 | - | - | 162 | 684 | 12 |
+| #1896 | - | - | 150 | 408 | 12 |
 | #1898 | 10 | - | 40 | 40 | 40 |
 | #1908 | - | - | 200 | 200 | 200 |
 | #1913 | - | - | - | - | 240 |
@@ -154,33 +154,257 @@ The same bodies made correct; a cell is how many runs passed. A twin that assert
 | SpringSecurityLibraryDefectTest.oneLoginAtATimeKeepsTheLimit | 10/10 | 10/10 | 10/10 | 10/10 | 10/10 |
 | VelocityLibraryDefectTest.renderingUnderALockDrawsNoDuckTypeFinding | 10/10 | 10/10 | 10/10 | 10/10 | 10/10 |
 
+## The regression builds
+
+The tagged tests of the 52 regression builds under `async-findings/regressions/`, up to 3 runs per mode (a cell gives its own count), measured on CI (`findings-regressions.yml` dispatched with `usefulness-runs`, which runs `async-findings/usefulness-regressions.sh` per build) on Linux, 4 cores; JDK 21.0.13.1 for 46 builds, JDK 25.0.5.1 for 5 builds, JDK 27.0.1.1 for helidon; #1922 (rdf4j) on Windows 11, 16 cores, JDK 25.0.5.1, by hand with the same script, since its leg's OS skips the test. The same runners as above but four: the builds do not carry the agent, so there is no defaults-with-agent run, and as pinned is each build's own settings. lmdbjava attaches the agent itself, in every mode. A build may pin one defect with several methods; a run caught it when any of them did.
+
+### Summary of the regression builds
+
+| Mode | Caught in every run | In some runs | Never | Not run | Twin runs that failed |
+|---|---|---|---|---|---|
+| 1 thread | 21 | 1 | 47 | 0 | 162 of 234 |
+| Plain threads | 54 | 0 | 15 | 0 | 6 of 234 |
+| @AsyncTest defaults | 65 | 1 | 3 | 0 | 9 of 234 |
+| As pinned | 69 | 0 | 0 | 0 | 0 of 234 |
+
+### Every regression finding
+
+| Finding | Build | Caught by | 1 thread | Plain threads | @AsyncTest defaults | As pinned |
+|---|---|---|---|---|---|---|
+| #1875 | dropwizard-metrics | INVARIANT | 0/3 | 3/3 | 2/3 | 3/3 |
+| #1893 | axon | INVARIANT | 3/3 | 3/3 | 3/3 | 3/3 |
+| #1894 | artemis | INVARIANT | 0/3 | 3/3 | 3/3 | 3/3 |
+| #1897 | openjpa | INVARIANT | 0/3 | 3/3 | 3/3 | 3/3 |
+| #1899 | spring-batch | SPEC | 0/3 | no check | 3/3 | 3/3 |
+| #1900 | spring-integration-jdbc | INVARIANT | 0/3 | 3/3 | 3/3 | 3/3 |
+| #1901 | spring-integration-jdbc | INVARIANT | 0/3 | 3/3 | 3/3 | 3/3 |
+| #1902 | spring-modulith | SPEC | 0/3 | no check | 3/3 | 3/3 |
+| #1903 | ebean | INVARIANT | 0/3 | 3/3 | 3/3 | 3/3 |
+| #1904 | jberet | SPEC | 0/3 | no check | 3/3 | 3/3 |
+| #1905 | cayenne | INVARIANT | 0/3 | 3/3 | 3/3 | 3/3 |
+| #1906 | datanucleus | INVARIANT | 0/3 | 3/3 | 3/3 | 3/3 |
+| #1907 | spring-statemachine | SPEC | 0/3 | no check | 3/3 | 3/3 |
+| #1909 | delta-kernel | INVARIANT | 0/3 | 3/3 | 3/3 | 3/3 |
+| #1911 | moquette | INVARIANT | 3/3 | 3/3 | 3/3 | 3/3 |
+| #1915 | orientdb | SPEC | 0/3 | no check | 3/3 | 3/3 |
+| #1916 | sofa-jraft | INVARIANT | 0/3 | 3/3 | 3/3 | 3/3 |
+| #1917 | ignite3 | SPEC | 3/3 | no check | 3/3 | 3/3 |
+| #1918 | rocketmq | INVARIANT | 3/3 | 3/3 | 3/3 | 3/3 |
+| #1919 | paimon | INVARIANT | 0/3 | 3/3 | 3/3 | 3/3 |
+| #1920 | hudi | INVARIANT | 0/3 | 3/3 | 3/3 | 3/3 |
+| #1921 | rdf4j | INVARIANT | 3/3 | 3/3 | 3/3 | 3/3 |
+| #1922 | rdf4j | INVARIANT | 0/3 | 3/3 | 0/3 | 3/3 |
+| #1923 | rdf4j | INVARIANT | 0/3 | 3/3 | 3/3 | 3/3 |
+| #1924 | rdf4j | INVARIANT | 0/3 | 3/3 | 3/3 | 3/3 |
+| #1925 | rdf4j-milestone | INVARIANT | 0/3 | 3/3 | 3/3 | 3/3 |
+| #1926 | janusgraph | INVARIANT | 0/3 | 3/3 | 3/3 | 3/3 |
+| #1927 | janusgraph | INVARIANT | 0/3 | 3/3 | 3/3 | 3/3 |
+| #1929 | qpid-broker | SPEC | 0/3 | no check | 3/3 | 3/3 |
+| #1930 | tinkerpop | INVARIANT | 0/3 | 3/3 | 3/3 | 3/3 |
+| #1931 | tinkerpop | INVARIANT | 0/3 | 3/3 | 3/3 | 3/3 |
+| #1932 | tinkerpop | INVARIANT | 0/3 | 3/3 | 3/3 | 3/3 |
+| #1933 | tupl | INVARIANT | 3/3 | 3/3 | 3/3 | 3/3 |
+| #1934 | tupl | INVARIANT | 0/3 | 3/3 | 3/3 | 3/3 |
+| #1948 | milo | SPEC | 3/3 | no check | 3/3 | 3/3 |
+| #1951 | hivemq-client | SPEC | 3/3 | no check | 3/3 | 3/3 |
+| #1953 | rsocket | SPEC | 3/3 | no check | 3/3 | 3/3 |
+| #1988 | jedis | INVARIANT | 3/3 | 3/3 | 3/3 | 3/3 |
+| #1990 | neo4j | INVARIANT | 0/3 | 3/3 | 3/3 | 3/3 |
+| #1991 | lmdbjava | INVARIANT | 0/3 | 0/3 | 3/3 | 3/3 |
+| #1994 | coherence | INVARIANT | 0/3 | 3/3 | 3/3 | 3/3 |
+| #1995 | cxf | INVARIANT | 0/3 | 3/3 | 3/3 | 3/3 |
+| #1996 | solr | SPEC | 0/3 | no check | 0/3 | 3/3 |
+| #2000 | micronaut | INVARIANT | 0/3 | 3/3 | 3/3 | 3/3 |
+| #2001 | micronaut | INVARIANT | 0/3 | 3/3 | 3/3 | 3/3 |
+| #2002 | helidon | INVARIANT | 0/3 | 3/3 | 3/3 | 3/3 |
+| #2003 | helidon | INVARIANT | 3/3 | 3/3 | 3/3 | 3/3 |
+| #2004 | helidon | INVARIANT | 3/3 | 3/3 | 3/3 | 3/3 |
+| #2005 | shardingsphere | INVARIANT | 0/3 | 3/3 | 3/3 | 3/3 |
+| #2006 | shardingsphere | INVARIANT | 0/3 | 3/3 | 3/3 | 3/3 |
+| #2007 | shardingsphere | INVARIANT | 3/3 | 3/3 | 3/3 | 3/3 |
+| #2011 | quarkus-arc | INVARIANT | 0/3 | 3/3 | 3/3 | 3/3 |
+| #2012 | dubbo | SPEC | 0/3 | no check | 0/3 | 3/3 |
+| #2014 | ignite | INVARIANT | 0/3 | 3/3 | 3/3 | 3/3 |
+| #2016 | r2dbc-pool | INVARIANT | 3/3 | 3/3 | 3/3 | 3/3 |
+| #2017 | r2dbc-pool | INVARIANT | 3/3 | 3/3 | 3/3 | 3/3 |
+| #2018 | smallrye-fault-tolerance | INVARIANT | 3/3 | 3/3 | 3/3 | 3/3 |
+| #2019 | smallrye-fault-tolerance | SPEC | 2/3 | no check | 3/3 | 3/3 |
+| #2020 | calcite | INVARIANT | 0/3 | 3/3 | 3/3 | 3/3 |
+| #2025 | openfeign | SPEC | 3/3 | no check | 3/3 | 3/3 |
+| #2026 | openfeign | INVARIANT | 0/3 | 3/3 | 3/3 | 3/3 |
+| #2027 | angus-mail | INVARIANT | 3/3 | 3/3 | 3/3 | 3/3 |
+| #2029 | jersey | INVARIANT | 3/3 | 3/3 | 3/3 | 3/3 |
+| #2030 | geode | INVARIANT | 0/3 | 3/3 | 3/3 | 3/3 |
+| #2031 | opennlp | INVARIANT | 0/3 | 3/3 | 3/3 | 3/3 |
+| #2035 | arrow | INVARIANT | 0/3 | 3/3 | 3/3 | 3/3 |
+| #2037 | thrift | INVARIANT | 3/3 | 3/3 | 3/3 | 3/3 |
+| #2038 | thrift | INVARIANT | 0/3 | 3/3 | 3/3 | 3/3 |
+| #2039 | thrift | INVARIANT | 3/3 | 3/3 | 3/3 | 3/3 |
+
+### Bodies until the catch in the regression builds
+
+As above: the median over the runs that caught it, here the fewest bodies any of the finding's methods needed in a run; a dash where no run caught it.
+
+| Finding | 1 thread | Plain threads | @AsyncTest defaults | As pinned |
+|---|---|---|---|---|
+| #1875 | - | 596 | 24 | 624 |
+| #1893 | 1 | 4 | 4 | 4 |
+| #1894 | - | 8 | 8 | 8 |
+| #1897 | - | 2 | 2 | 2 |
+| #1899 | - | - | 2 | 2 |
+| #1900 | - | 2 | 2 | 2 |
+| #1901 | - | 2 | 2 | 2 |
+| #1902 | - | - | 2 | 2 |
+| #1903 | - | 2 | 2 | 2 |
+| #1904 | - | - | 2 | 2 |
+| #1905 | - | 2 | 2 | 2 |
+| #1906 | - | 8 | 8 | 8 |
+| #1907 | - | - | 2 | 2 |
+| #1909 | - | 4 | 8 | 4 |
+| #1911 | 1 | 4 | 4 | 4 |
+| #1915 | - | - | 2 | 2 |
+| #1916 | - | 8 | 8 | 8 |
+| #1917 | 1 | - | 4 | 4 |
+| #1918 | 1 | 8 | 8 | 8 |
+| #1919 | - | 16 | 16 | 16 |
+| #1920 | - | 8 | 8 | 12 |
+| #1921 | 1 | 8 | 8 | 8 |
+| #1922 | - | 2 | - | 2 |
+| #1923 | - | 24 | 16 | 32 |
+| #1924 | - | 24 | 24 | 80 |
+| #1925 | - | 8 | 8 | 8 |
+| #1926 | - | 2 | 2 | 2 |
+| #1927 | - | 8 | 8 | 8 |
+| #1929 | - | - | 8 | 8 |
+| #1930 | - | 2 | 2 | 2 |
+| #1931 | - | 2 | 2 | 2 |
+| #1932 | - | 1768 | 208 | 2128 |
+| #1933 | 1 | 4 | 4 | 4 |
+| #1934 | - | 40 | 30 | 26 |
+| #1948 | 1 | - | 1 | 1 |
+| #1951 | 1 | - | 1 | 1 |
+| #1953 | 1 | - | 1 | 1 |
+| #1988 | 1 | 8 | 8 | 8 |
+| #1990 | - | 2 | 2 | 2 |
+| #1991 | - | - | 50 | 92 |
+| #1994 | - | 4 | 4 | 4 |
+| #1995 | - | 22 | 98 | 136 |
+| #1996 | - | - | - | 1 |
+| #2000 | - | 8 | 16 | 8 |
+| #2001 | - | 8 | 8 | 8 |
+| #2002 | - | 400 | 400 | 400 |
+| #2003 | 1 | 2 | 2 | 2 |
+| #2004 | 1 | 4 | 4 | 4 |
+| #2005 | - | 8 | 8 | 8 |
+| #2006 | - | 18 | 9 | 9 |
+| #2007 | 1 | 4 | 4 | 4 |
+| #2011 | - | 2 | 2 | 2 |
+| #2012 | - | - | - | 8 |
+| #2014 | - | 2 | 2 | 2 |
+| #2016 | 1 | 4 | 4 | 4 |
+| #2017 | 1 | 4 | 4 | 4 |
+| #2018 | 1 | 8 | 8 | 8 |
+| #2019 | 97 | - | 8 | 8 |
+| #2020 | - | 8 | 8 | 8 |
+| #2025 | 3 | - | 12 | 12 |
+| #2026 | - | 8 | 8 | 8 |
+| #2027 | 1 | 8 | 8 | 8 |
+| #2029 | 1 | 4 | 4 | 4 |
+| #2030 | - | 8 | 8 | 8 |
+| #2031 | - | 2 | 2 | 2 |
+| #2035 | - | 4 | 4 | 4 |
+| #2037 | 1 | 2 | 2 | 2 |
+| #2038 | - | 6 | 4 | 4 |
+| #2039 | 1 | 2 | 2 | 2 |
+
+### Regression twins that failed
+
+Twins with a failed run in some mode; a cell is how many runs passed. Every other twin passed every run.
+
+| Build | Test | 1 thread | Plain threads | @AsyncTest defaults | As pinned |
+|---|---|---|---|---|---|
+| angus-mail | StopBeforeStartTest.aStopAfterTheSelectTaskStartedEndsIt | 0/3 | 3/3 | 3/3 | 3/3 |
+| arrow | RefusedAllocationTest.requestsUnderOneLockAreGrantedWhenTheyFit | 0/3 | 3/3 | 3/3 | 3/3 |
+| artemis | AutoCommitDuplicateIdTest.sendsOneAtATimeDeliverTheIdOnce | 0/3 | 3/3 | 3/3 | 3/3 |
+| artemis | TransactedDuplicateIdTest.sendAndCommitOneSessionAtATimeDeliversTheIdOnce | 0/3 | 3/3 | 3/3 | 3/3 |
+| axon | ClosedStreamTest.anOpenStreamIsCalledBackByTheCommit | 0/3 | 3/3 | 3/3 | 3/3 |
+| calcite | SharedConnectionStatementsTest.aConnectionPerWorkerAnswersEveryQuery | 0/3 | 3/3 | 3/3 | 3/3 |
+| coherence | InvokeAllLostUpdateTest.concurrentInvokeAllOnTheServiceThreadKeepsEveryUpdate | 0/3 | 3/3 | 3/3 | 3/3 |
+| cxf | ContentLengthAfterCloseTest.contentLengthUnderThePublishersMonitorNeverThrows | 0/3 | 3/3 | 3/3 | 3/3 |
+| datanucleus | EvictedCacheLostCommitTest.withTheSecondLevelCacheOffEveryCommittedIncrementIsInTheRow | 0/3 | 3/3 | 3/3 | 3/3 |
+| delta-kernel | ConcurrentCommitsTest.commitsSerializedByTheApplicationAreAllInTheTable | 0/3 | 3/3 | 3/3 | 3/3 |
+| dropwizard-metrics | ReservoirBoundTest.updatesUnderOneLockKeepEveryReservoirAtItsBound | 0/3 | 3/3 | 0/3 | 3/3 |
+| dubbo | ActiveLimitInterruptTest.anInterruptibleApplicationLimitPassesTheInterruptOn | 0/3 | 0/3 | 0/3 | 3/3 |
+| ebean | StaleBeanCacheTest.withoutTheBeanCacheTheSameOverlapLeavesFindAndUpdateCorrect | 0/3 | 3/3 | 3/3 | 3/3 |
+| geode | ConditionalRemoveTest.conditionalRemovesUnderOneLockTellExactlyOneCaller | 0/3 | 3/3 | 3/3 | 3/3 |
+| helidon | ClientWhenCompleteTest.aSpanEndedAroundProceedEndsOnEveryReadTimeout | 0/3 | 3/3 | 3/3 | 3/3 |
+| helidon | ConfigListenersTest.listenersRegisteredUnderOneLockAreAllCalled | 0/3 | 3/3 | 3/3 | 3/3 |
+| helidon | ContextSupplierTest.registeringAValueBuiltEagerlyLeavesRegisterFree | 0/3 | 3/3 | 3/3 | 3/3 |
+| helidon | ContextSupplierTest.registeringTheSiblingAfterGetReturnsHoldsBothValues | 0/3 | 3/3 | 3/3 | 3/3 |
+| hudi | PostCommitCleanTest.ignoringPostCommitFailuresKeepsOneRowPerKey | 0/3 | 3/3 | 3/3 | 3/3 |
+| ignite | InterruptedPutOfNewClassTest.anInterruptedPutOfAClassRegisteredFirstStoresItsValue | 0/3 | 3/3 | 3/3 | 3/3 |
+| ignite3 | CommitAfterTimeoutTest.commitWithinTheTimeoutStoresEveryWrite | 0/3 | 3/3 | 3/3 | 3/3 |
+| janusgraph | InterruptedReaderTest.aReaderStoppedByAFlagLeavesTheGraphWorking | 0/3 | 3/3 | 3/3 | 3/3 |
+| janusgraph | ThreadedTransactionSchemaTest.namesDefinedBeforehandKeepEveryCallAndCommitWhole | 0/3 | 3/3 | 3/3 | 3/3 |
+| jedis | ConcurrentSubscribeTest.subscribeCallsUnderOneLockAllReachTheServer | 0/3 | 3/3 | 3/3 | 3/3 |
+| jersey | SseBurstTest.theSameEventsSentThroughTheSinkAllArrive | 0/3 | 3/3 | 3/3 | 3/3 |
+| lmdbjava | ConcurrentEnvCloseTest.closesSerializedByALockReachTheNativeCloseOnce | 0/3 | 3/3 | 3/3 | 3/3 |
+| micronaut | ConcurrentRegistrationTest.registrationsAndLookupsUnderOneLockAllSucceed | 0/3 | 3/3 | 3/3 | 3/3 |
+| micronaut | RefreshableFirstTouchTest.firstCallsUnderOneLockBuildOneTargetPerRefresh | 0/3 | 3/3 | 3/3 | 3/3 |
+| neo4j | InterruptedBeginTxTest.anInterruptedWaitOfTheApplicationKeepsTheFlagAndThenCommits | 0/3 | 3/3 | 3/3 | 3/3 |
+| openjpa | StaleQueryAfterOwnCommitTest.withTheQueryCacheOffEveryQueryAfterTheCommitSeesIt | 0/3 | 3/3 | 3/3 | 3/3 |
+| opennlp | ConcurrentModelDownloadTest.callersUnderOneLockBothLoadTheModel | 0/3 | 3/3 | 3/3 | 3/3 |
+| orientdb | UpdateOfDeletedRecordTest.anUpdateOfARecordAnotherTransactionUpdatedIsRefusedWhole | 0/3 | 3/3 | 3/3 | 3/3 |
+| paimon | RerunAfterConflictingCommitTest.writeOnlyCommitsNeverConflictAndEveryJobIsThereOnce | 0/3 | 3/3 | 3/3 | 3/3 |
+| qpid-broker | RejectedInTransactionTest.withSynchronousSendsTheRejectedTransactionIsRolledBackWhole | 0/3 | 3/3 | 3/3 | 3/3 |
+| quarkus-arc | ShutdownDuringCreationTest.aSingletonCreatedBeforeShutdownIsDestroyed | 0/3 | 3/3 | 3/3 | 3/3 |
+| quarkus-arc | ShutdownDuringCreationTest.anApplicationScopedBeanCreatedBeforeShutdownIsDestroyed | 0/3 | 3/3 | 3/3 | 3/3 |
+| r2dbc-pool | CancelledCloseTest.waitingForCloseReturnsTheSlotAfterTheRollback | 0/3 | 3/3 | 3/3 | 3/3 |
+| r2dbc-pool | ValidationThrowTest.aFailureSignalledByTheStatementReleasesTheSlot | 0/3 | 3/3 | 3/3 | 3/3 |
+| rdf4j | LmdbReopenTest.storeWithTripleIndexesSetOpensAgain | 0/3 | 3/3 | 3/3 | 3/3 |
+| rdf4j | SnapshotReadTest.serializableReadersSeeOneValue | 0/3 | 3/3 | 3/3 | 3/3 |
+| rocketmq | CompactedTopicUnderWritesTest.theSameSwapUnderThePutLockKeepsTheNewestValueOfEveryKey | 0/3 | 3/3 | 3/3 | 3/3 |
+| shardingsphere | ConcurrentDdlTest.withEachCycleUnderOneLockEveryCycleCompletes | 0/3 | 3/3 | 3/3 | 3/3 |
+| shardingsphere | InterruptedSelectTest.clearingTheFlagAroundTheQueryReturnsEveryRow | 0/3 | 3/3 | 3/3 | 3/3 |
+| shardingsphere | SnowflakeKeyAfterDdlTest.withoutDdlEveryKeyIsUnique | 0/3 | 3/3 | 3/3 | 3/3 |
+| smallrye-fault-tolerance | TimeoutEdgeInterruptTest.aTimeoutWithAMarginLetsEveryCallReturnItsValue | 0/3 | 3/3 | 3/3 | 3/3 |
+| smallrye-fault-tolerance | TimeoutEdgeInterruptTest.anInterruptThatArrivesOnTimeEndsNoCallEarly | 0/3 | 3/3 | 3/3 | 3/3 |
+| sofa-jraft | ConditionalWritesInOneBatchTest.oneCompareAndPutCallerWinsEachKeyOnMemoryStorage | 0/3 | 3/3 | 3/3 | 3/3 |
+| sofa-jraft | ConditionalWritesInOneBatchTest.oneGetAndPutCallerSeesTheOldValueOnMemoryStorage | 0/3 | 3/3 | 3/3 | 3/3 |
+| sofa-jraft | ConditionalWritesInOneBatchTest.onePutIfAbsentCallerCreatesEachKeyOnMemoryStorage | 0/3 | 3/3 | 3/3 | 3/3 |
+| solr | InterruptedCommitTest.aCommitOnAThreadNobodyInterruptsPassesTheInterruptOn | 0/3 | 0/3 | 0/3 | 3/3 |
+| spring-integration-jdbc | InterruptedTryLockTest.anInterruptedLockInterruptiblyThrowsInterruptedException | 0/3 | 3/3 | 3/3 | 3/3 |
+| thrift | AsyncManagerStopTest.stoppingAfterTheCallbackRanLosesNoCall | 0/3 | 3/3 | 3/3 | 3/3 |
+| thrift | InterruptedServeTest.stoppingAfterAnInterruptedServeEndsItsIoThreads | 0/3 | 3/3 | 3/3 | 3/3 |
+| thrift | StopBeforeServingTest.aStopAfterTheServerIsServingEndsServe | 0/3 | 3/3 | 3/3 | 3/3 |
+
 ## Does the printed seed replay the failing round
 
-A failing run prints the failing round's seed, and under `controlledSchedule = true` says pasting it into `replaySeed` replays the interleaving (#1943). Each defect's test ran once more with its pinned settings and agent plus `controlledSchedule = true`. When a round failed, the test ran 10 more times with every round on the printed seed, as a user pasting the line would, and 10 times with every round on another seed; each run counts when the test catches the defect, in its first round (a body throws there) or in any. Every round of a replay runs the printed seed's schedule, so a seed that replays its round fails at once; a failure that needs state earlier rounds left can only come back in a later round. A seed replays its failing round when every replay catches the defect in round 1 and at most half the other seeds do, and replays the catch when every replay catches it in some round and at most half the other seeds do; when most other seeds catch it in some round as well, the runs cannot tell. Bodies that choose at random draw from `LibraryDefectRuns.random()`, which the round's seed decides, as a test that wants its seed to replay must. A defect caught by a detector's report, with no round failing, prints no seed, and neither does a check the test makes after the run returns (a ready-made check's verdict, or its own assertion on what the bodies left; #2106). An escape is a time a worker stopped outside a scheduling point (blocked, slept or waited) and left the schedule; the printed line says so when its round had any. One run, date=2026-12-11 jdk=27.0.1.1 cores=16 os=Windows 11.
+A failing run prints the failing round's seed, and under `controlledSchedule = true` says pasting it into `replaySeed` replays the interleaving (#1943). Each defect's test ran once more with its pinned settings and agent plus `controlledSchedule = true`. When a round failed, the test ran 10 more times with every round on the printed seed, as a user pasting the line would, and 10 times with every round on another seed; each run counts when the test catches the defect, in its first round (a body throws there) or in any. Every round of a replay runs the printed seed's schedule, so a seed that replays its round fails at once; a failure that needs state earlier rounds left can only come back in a later round. A seed replays its failing round when every replay catches the defect in round 1 and at most half the other seeds do, and replays the catch when every replay catches it in some round and at most half the other seeds do; when most other seeds catch it in some round as well, the runs cannot tell. Bodies that choose at random draw from `LibraryDefectRuns.random()`, which the round's seed decides, as a test that wants its seed to replay must. A defect caught by a detector's report, with no round failing, prints no round's seed, and neither does a check the test makes after the run returns (a ready-made check's verdict, or its own assertion on what the bodies left; #2106). Such a run prints the seed of the whole run, for `runSeed`, since 1.17.0; replaying that is measured separately, with `RUN_SEED=1 async-findings/replay-compare.sh` (#2216). An escape is a time a worker stopped outside a scheduling point (blocked, slept or waited) and left the schedule; the printed line says so when its round had any. One run, date=2026-12-23 jdk=27.0.1.1 cores=16 os=Windows 11.
 
-Of 24 defects, the controlled run missed 1, caught 9 through a detector's report and 7 through a check after the run, neither with a seed printed. Of the 7 that printed one, 4 replay their failing round, 1 replay the catch in a later round, 2 cannot tell, since most other seeds catch it too, and 0 do not replay every time.
+Of 24 defects, the controlled run missed 0, caught 9 through a detector's report and 7 through a check after the run, neither with a round's seed printed. Of the 8 that printed one, 3 replay their failing round, 2 replay the catch in a later round, 1 cannot tell, since most other seeds catch it too, and 2 do not replay every time.
 
 | Finding | Test | Caught by | Controlled run caught it | Seed printed | Escapes in that round | Failing round | Replays caught in round 1 | Other seeds caught in round 1 | Replays caught | Other seeds caught |
 |---|---|---|---|---|---|---|---|---|---|---|
 | #1874 | InterruptSwallowingLibraryDefectTest.hdrHistogramFlipPhaseIsReported | DETECTOR | yes | none | - | - | - | - | - | - |
 | #1876 | CommonsJcsLibraryDefectTest.putSafeLetsTwoCallersWinOneKey | SPEC | yes | none | - | - | - | - | - | - |
-| #1877 | CommonsConfigurationLibraryDefectTest.getListThrowsWhileAnotherThreadAdds | EXCEPTION | yes | yes | 0 | run 1, round 2 | 10/10 | 2/10 | 10/10 | 10/10 |
+| #1877 | CommonsConfigurationLibraryDefectTest.getListThrowsWhileAnotherThreadAdds | EXCEPTION | yes | yes | 0 | run 1, round 3 | 0/10 | 0/10 | 10/10 | 10/10 |
 | #1878 | InterruptSwallowingLibraryDefectTest.eclipseCollectionsResizeIsReported | DETECTOR | yes | none | - | - | - | - | - | - |
-| #1879 | CacheLimitLibraryDefectTest.jsonPathsCacheGoesOverItsLimit | INVARIANT | yes | yes | 0 | run 1, round 1 | 10/10 | 4/10 | 10/10 | 10/10 |
-| #1880 | PrometheusClientLibraryDefectTest.incRacingClearThrowsOrLosesLaterIncrements | EXCEPTION | yes | yes | 8 | run 1, round 116 | 10/10 | 0/10 | 10/10 | 0/10 |
+| #1879 | CacheLimitLibraryDefectTest.jsonPathsCacheGoesOverItsLimit | INVARIANT | yes | yes | 0 | run 1, round 1 | 10/10 | 2/10 | 10/10 | 7/10 |
+| #1880 | PrometheusClientLibraryDefectTest.incRacingClearThrowsOrLosesLaterIncrements | EXCEPTION | yes | yes | 0 | run 1, round 49 | 4/10 | 0/10 | 10/10 | 0/10 |
 | #1881 | InterruptSwallowingLibraryDefectTest.nettyHashedWheelTimerStartIsReported | DETECTOR | yes | none | - | - | - | - | - | - |
-| #1882 | QuartzLibraryDefectTest.deleteJobThrowsWhenItsTriggerCompletesDuringTheCall | EXCEPTION | yes | yes | 0 | run 1, round 13 | 9/10 | 0/10 | 10/10 | 8/10 |
-| #1883 | DropwizardMetricsLibraryDefectTest.counterRacingRemoveThrowsAFalseTypeError | EXCEPTION | yes | yes | 2 | run 1, round 469 | 0/10 | 0/10 | 10/10 | 7/10 |
+| #1882 | QuartzLibraryDefectTest.deleteJobThrowsWhenItsTriggerCompletesDuringTheCall | EXCEPTION | yes | yes | 0 | run 1, round 171 | 10/10 | 1/10 | 10/10 | 3/10 |
+| #1883 | DropwizardMetricsLibraryDefectTest.counterRacingRemoveThrowsAFalseTypeError | EXCEPTION | yes | yes | 1 | run 1, round 424 | 0/10 | 0/10 | 4/10 | 5/10 |
 | #1885 | AgentPairLibraryDefectTest.jgroupsSendersRaceOnNakack2sPlainCounter | DETECTOR | yes | none | - | - | - | - | - | - |
 | #1886 | AgentPairLibraryDefectTest.minaWritersShareTheSessionsCharsetEncoder | DETECTOR | yes | none | - | - | - | - | - | - |
 | #1887 | LinearizabilityLibraryDefectTest.nimbusCachedKeysAreNotLinearizable | SPEC | yes | none | - | - | - | - | - | - |
 | #1888 | LinearizabilityLibraryDefectTest.mybatisSecondLevelCacheIsNotLinearizable | SPEC | yes | none | - | - | - | - | - | - |
 | #1889 | InterruptSwallowingLibraryDefectTest.sshdWaitsAreReported | DETECTOR | yes | none | - | - | - | - | - | - |
-| #1890 | SpringSecurityLibraryDefectTest.simultaneousLoginsExceedTheSessionLimit | INVARIANT | yes | yes | 0 | run 1, round 6 | 10/10 | 0/10 | 10/10 | 0/10 |
+| #1890 | SpringSecurityLibraryDefectTest.simultaneousLoginsExceedTheSessionLimit | INVARIANT | yes | yes | 0 | run 1, round 21 | 10/10 | 2/10 | 10/10 | 3/10 |
 | #1891 | InterruptSwallowingLibraryDefectTest.flywaySchemaCreationIsReported | DETECTOR | yes | none | - | - | - | - | - | - |
-| #1892 | LiquibaseLibraryDefectTest.concurrentUpdatesLeaveLocksHeld | INVARIANT | timed out | none | - | - | - | - | - | - |
+| #1892 | LiquibaseLibraryDefectTest.concurrentUpdatesLeaveLocksHeld | INVARIANT | yes | yes | 237 | run 1, round 11 | 0/10 | 0/10 | 6/10 | 4/10 |
 | #1895 | ConnectionPoolLibraryDefectTest.agroalCommitsTheTransactionItCloses | SPEC | yes | none | - | - | - | - | - | - |
-| #1896 | ConnectionPoolLibraryDefectTest.agroalLendsABrokenOrSharedConnectionAfterAConcurrentClose | INVARIANT | yes | yes | 0 | run 1, round 3 | 0/10 | 0/10 | 10/10 | 0/10 |
+| #1896 | ConnectionPoolLibraryDefectTest.agroalLendsABrokenOrSharedConnectionAfterAConcurrentClose | INVARIANT | yes | yes | 0 | run 1, round 143 | 0/10 | 0/10 | 10/10 | 0/10 |
 | #1898 | ConnectionPoolLibraryDefectTest.viburLendsTheOpenTransactionToTheNextBorrower | SPEC | yes | none | - | - | - | - | - | - |
 | #1908 | JGitLibraryDefectTest.sharedReftableRepositoryLetsTwoUpdatesWinOneTip | SPEC | yes | none | - | - | - | - | - | - |
 | #1913 | VelocityLibraryDefectTest.duckTypeCacheIsReported | DETECTOR | yes | none | - | - | - | - | - | - |
@@ -189,6 +413,5 @@ Of 24 defects, the controlled run missed 1, caught 9 through a detector's report
 
 ## Not measured here
 
-- The 48 isolated regression builds under `async-findings/regressions/`, about 69 findings: #2083.
 - The lines a plain test would need to replace a ready-made check: neither written nor counted.
 - The recorded miss (#1884, DataSketches): no runner catches it, which is what its test pins.

@@ -46,7 +46,7 @@ jobs:
       has-secrets: ${{ steps.secrets.outputs.has-secrets }}
     steps:
       - name: Harden the runner (Block egress, allowlist only)
-        uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
+        uses: step-security/harden-runner@2729a7c62761011636927c1fdd6ae297c79cf96c # v2.24.1
         with:
           egress-policy: block
           allowed-endpoints: >
@@ -73,7 +73,7 @@ jobs:
 
     steps:
       - name: Harden the runner (Block unexpected outbound calls)
-        uses: step-security/harden-runner@a0aec960f8e7f7f2a0335a089fb53d28a4bedeab # v2.24.0
+        uses: step-security/harden-runner@2729a7c62761011636927c1fdd6ae297c79cf96c # v2.24.1
         with:
           egress-policy: block
           # api.keygen.sh is the point of the job: the Keygen test validates the real key there.
@@ -94,7 +94,22 @@ jobs:
         with:
           java-version: '21'
           distribution: 'temurin'
-          cache: maven
+      # The maven-<os>-shared- entry, one per OS, which the jobs without a dependency set of their own
+      # read, saved from main only: setup-java's cache: maven saved from any pom-changing pull request
+      # (#2128).
+      - name: Restore the shared Maven dependencies
+        id: maven-cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.m2/repository
+            !~/.m2/repository/se/deversity
+          key: maven-${{ runner.os }}-shared-${{ hashFiles('**/pom.xml') }}
+          restore-keys: |
+            maven-${{ runner.os }}-shared-
+      - name: "Drop locally built versions of this library from the restored cache (#890, #2151)"
+        shell: bash
+        run: bash .github/scripts/drop-restored-library.sh
 
       - name: Write the issued offline licence file
         env:
@@ -132,3 +147,13 @@ jobs:
             echo "::error::Expected 5 real-licence E2E tests run and 0 skipped; got $ran run, $skipped skipped."
             exit 1
           fi
+
+      # WorkflowMavenCacheTest for why a pull request does not save.
+      - name: Save the shared Maven dependencies (main only)
+        if: github.ref == 'refs/heads/main' && steps.maven-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.m2/repository
+            !~/.m2/repository/se/deversity
+          key: ${{ steps.maven-cache.outputs.cache-primary-key }}

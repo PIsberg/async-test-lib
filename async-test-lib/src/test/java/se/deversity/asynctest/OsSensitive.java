@@ -9,11 +9,11 @@ import org.junit.jupiter.api.Tag;
 
 /**
  * Marks a test class that can only fail on some operating systems: the defect it guards behaves
- * differently on Windows or macOS than on the Ubuntu runner every pull request uses.
+ * differently on Windows than on the Ubuntu runner every pull request uses.
  *
- * <p>The Windows and macOS legs of the full suite are advisory (#484), so a test like this would
+ * <p>The Windows legs of the full suite are advisory (#484), so a test like this would
  * otherwise have no leg that blocks a merge. Tests & Build's {@code OS-Sensitive Tests} job runs
- * {@code -Dgroups=os-sensitive} on Windows and macOS on every pull request, without
+ * {@code -Dgroups=os-sensitive} on Windows on every pull request, without
  * {@code continue-on-error} (#907). Tag a class when its failure depends on the platform's file
  * system, process or scheduling semantics, and keep the set small: every tagged class runs on two
  * extra runners per push.

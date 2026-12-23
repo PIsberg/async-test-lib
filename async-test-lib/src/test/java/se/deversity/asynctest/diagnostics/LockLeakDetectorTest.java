@@ -686,7 +686,7 @@ public class LockLeakDetectorTest {
                 .map(se.deversity.asynctest.report.Violation::message).toList());
         for (se.deversity.asynctest.report.Violation violation : report.structuredViolations) {
             assertEquals("LockLeaks", violation.detector(), violation.toString());
-            assertEquals(IssueSeverity.CRITICAL, violation.severity(), violation.toString());
+            assertEquals(IssueSeverity.HIGH, violation.severity(), violation.toString());
         }
     }
 
@@ -911,5 +911,297 @@ public class LockLeakDetectorTest {
         } finally {
             ctx.lock.unlock();
         }
+    }
+
+    /** Starts a thread that takes {@code lock}, records it, and holds it until {@code release}. */
+    private static Thread holdLock(LockLeakDetector detector, ReentrantLock lock,
+                                   java.util.concurrent.CountDownLatch taken,
+                                   java.util.concurrent.CountDownLatch release) {
+        Thread holder = new Thread(() -> {
+            lock.lock();
+            detector.recordLockAcquired(lock, "stuck-lock");
+            try {
+                taken.countDown();
+                release.await();
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+            } finally {
+                lock.unlock();
+                detector.recordLockReleased(lock, "stuck-lock");
+            }
+        });
+        holder.start();
+        return holder;
+    }
+
+    @Test
+    @org.junit.jupiter.api.DisplayName("after a timeout, a lock a still-running worker holds is not a leak, and is still shown as held (#1849)")
+    void aLockHeldByAStuckWorkerIsNotALeakAfterATimeout() throws Exception {
+        LockLeakDetector detector = new LockLeakDetector();
+        ReentrantLock lock = new ReentrantLock();
+        java.util.concurrent.CountDownLatch taken = new java.util.concurrent.CountDownLatch(1);
+        java.util.concurrent.CountDownLatch release = new java.util.concurrent.CountDownLatch(1);
+        Thread holder = holdLock(detector, lock, taken, release);
+        try {
+            taken.await();
+            detector.markRoundTimedOut();
+
+            LockLeakDetector.LockLeakReport report = detector.analyze();
+
+            assertTrue(report.lockLeaks.isEmpty(), "the worker is still inside its try, holding a lock it "
+                    + "would release in finally; the round was stopped, so nothing has leaked: " + report);
+            assertFalse(report.heldLocks.isEmpty(), "that the lock is held is still context on a stuck run: "
+                    + report);
+        } finally {
+            release.countDown();
+            holder.join();
+        }
+    }
+
+    @Test
+    @org.junit.jupiter.api.DisplayName("without a timeout, a lock a running thread holds is a potential leak as before")
+    void withoutATimeoutAHeldLockIsAPotentialLeak() throws Exception {
+        LockLeakDetector detector = new LockLeakDetector();
+        ReentrantLock lock = new ReentrantLock();
+        java.util.concurrent.CountDownLatch taken = new java.util.concurrent.CountDownLatch(1);
+        java.util.concurrent.CountDownLatch release = new java.util.concurrent.CountDownLatch(1);
+        Thread holder = holdLock(detector, lock, taken, release);
+        try {
+            taken.await();
+
+            assertFalse(detector.analyze().lockLeaks.isEmpty(), "a run that did not time out is judged as before");
+        } finally {
+            release.countDown();
+            holder.join();
+        }
+    }
+
+    @Test
+    @org.junit.jupiter.api.DisplayName("after a timeout, a thread that ended holding a lock still leaked it")
+    void aThreadThatEndedHoldingALockStillLeaksAfterATimeout() throws Exception {
+        LockLeakDetector detector = new LockLeakDetector();
+        ReentrantLock lock = new ReentrantLock();
+        Thread leaker = new Thread(() -> {
+            lock.lock();
+            detector.recordLockAcquired(lock, "leaked-lock");
+        });
+        leaker.start();
+        leaker.join();
+        detector.markRoundTimedOut();
+
+        LockLeakDetector.LockLeakReport report = detector.analyze();
+
+        assertTrue(report.lockLeaks.stream().anyMatch(l -> l.contains("acquired 1 times but released only 0 times")),
+                "the thread ended without its unlock, timeout or not: " + report);
+    }
+
+    @Test
+    @org.junit.jupiter.api.DisplayName("after a timeout, only the stuck worker's hold is excused, not another thread's leak")
+    void aStuckWorkerExcusesOnlyItsOwnHold() throws Exception {
+        LockLeakDetector detector = new LockLeakDetector();
+        java.util.concurrent.locks.Lock lock = new java.util.concurrent.locks.Lock() {
+            // Counts only: a lock two threads can each hold, so both holds are recorded.
+            @Override public void lock() { }
+            @Override public void lockInterruptibly() { }
+            @Override public boolean tryLock() { return true; }
+            @Override public boolean tryLock(long time, java.util.concurrent.TimeUnit unit) { return true; }
+            @Override public void unlock() { }
+            @Override public java.util.concurrent.locks.Condition newCondition() {
+                throw new UnsupportedOperationException();
+            }
+        };
+        Thread leaker = new Thread(() -> detector.recordLockAcquired(lock, "shared"));
+        leaker.start();
+        leaker.join();
+        java.util.concurrent.CountDownLatch taken = new java.util.concurrent.CountDownLatch(1);
+        java.util.concurrent.CountDownLatch release = new java.util.concurrent.CountDownLatch(1);
+        Thread stuck = new Thread(() -> {
+            detector.recordLockAcquired(lock, "shared");
+            taken.countDown();
+            try {
+                release.await();
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+            }
+        });
+        stuck.start();
+        try {
+            taken.await();
+            detector.markRoundTimedOut();
+
+            LockLeakDetector.LockLeakReport report = detector.analyze();
+
+            assertTrue(report.lockLeaks.stream().anyMatch(l -> l.contains("(1 potential leaks")),
+                    "two acquires, no release: the ended thread's is a leak, the stuck one's is not: " + report);
+        } finally {
+            release.countDown();
+            stuck.join();
+        }
+    }
+
+    @Test
+    @org.junit.jupiter.api.DisplayName("after a timeout, a hold a live thread opened in an earlier, completed round is still a leak")
+    void aHoldLeakedInAnEarlierRoundIsStillALeakAfterATimeout() throws Exception {
+        LockLeakDetector detector = new LockLeakDetector();
+        java.util.concurrent.locks.Lock lock = new java.util.concurrent.locks.Lock() {
+            // Counts only: a lock that never blocks, so the leaker can go on to a later round.
+            @Override public void lock() { }
+            @Override public void lockInterruptibly() { }
+            @Override public boolean tryLock() { return true; }
+            @Override public boolean tryLock(long time, java.util.concurrent.TimeUnit unit) { return true; }
+            @Override public void unlock() { }
+            @Override public java.util.concurrent.locks.Condition newCondition() {
+                throw new UnsupportedOperationException();
+            }
+        };
+        java.util.concurrent.CountDownLatch leaked = new java.util.concurrent.CountDownLatch(1);
+        java.util.concurrent.CountDownLatch release = new java.util.concurrent.CountDownLatch(1);
+        detector.markInvocationStart(); // round 1
+        Thread worker = new Thread(() -> {
+            detector.recordLockAcquired(lock, "pool-lock"); // round 1 completes without its unlock
+            leaked.countDown();
+            try {
+                release.await(); // stuck in round 2, in code that has nothing to do with the lock
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+            }
+        });
+        worker.start();
+        try {
+            leaked.await();
+            detector.markInvocationStart(); // round 2
+            detector.markRoundTimedOut();
+
+            LockLeakDetector.LockLeakReport report = detector.analyze();
+
+            assertTrue(report.lockLeaks.stream().anyMatch(l -> l.contains("(1 potential leaks)")),
+                    "the hold was opened in round 1, which ended without its release; that the "
+                            + "worker is stuck in round 2 does not excuse it: " + report);
+        } finally {
+            release.countDown();
+            worker.join();
+        }
+    }
+
+    // ---- where the hold began, as the agent wove it (#1828) --------------------------------------
+
+    private static final String TAKEN = "com.example.Orders#place(Orders.java:42)";
+    private static final String TAKEN_AGAIN = "com.example.Orders#audit(Orders.java:77)";
+
+    @Test
+    void aLeakNamesWhereItsOpenHoldBegan() {
+        LockLeakDetector detector = new LockLeakDetector();
+        ReentrantLock lock = new ReentrantLock();
+        lock.lock();
+        detector.recordLockAcquired(lock, "orders", TAKEN_AGAIN);
+        detector.recordLockReleased(lock, "orders");
+        detector.recordLockAcquired(lock, "orders", TAKEN);
+        lock.lock();
+        detector.recordLockAcquired(lock, "orders", TAKEN_AGAIN);
+        lock.unlock();
+        detector.recordLockReleased(lock, "orders");
+        try {
+            LockLeakDetector.LockLeakReport report = detector.analyze();
+            String text = report.toString();
+            assertTrue(text.contains("accessed at: held since Orders.place(Orders.java:42)"), text);
+            assertFalse(text.contains("Orders.audit"),
+                    "a hold that ended and the re-entry both name another line, and neither is where "
+                            + "the open hold began: " + text);
+            assertEquals(List.of(new SiteCapture.Site("com.example.Orders", "place", "Orders.java", 42)),
+                    report.structuredViolations.get(0).sites());
+        } finally {
+            lock.unlock();
+        }
+    }
+
+    @Test
+    void aHoldRecordedByHandNamesNoPlace() {
+        LockLeakDetector detector = new LockLeakDetector();
+        ReentrantLock lock = new ReentrantLock();
+        detector.recordLockAcquired(lock, "orders", TAKEN);
+        detector.recordLockReleased(lock, "orders");
+        detector.recordLockAcquired(lock, "orders");
+
+        LockLeakDetector.LockLeakReport report = detector.analyze();
+        assertTrue(report.hasIssues(), report.toString());
+        assertFalse(report.toString().contains("accessed at"),
+                "the released hold's place is not this hold's: " + report);
+    }
+
+    @Test
+    void twoLeakedLocksOfOneClassEachNameTheirOwnPlace() {
+        LockLeakDetector detector = new LockLeakDetector();
+        ReentrantLock orders = new ReentrantLock();
+        ReentrantLock audit = new ReentrantLock();
+        // The agent has no name but the class, so both findings read the same.
+        detector.recordLockAcquired(orders, ReentrantLock.class.getName(), TAKEN);
+        detector.recordLockAcquired(audit, ReentrantLock.class.getName(), TAKEN_AGAIN);
+
+        LockLeakDetector.LockLeakReport report = detector.analyze();
+        String text = report.toString();
+        assertTrue(text.contains("held since Orders.place(Orders.java:42)"), text);
+        assertTrue(text.contains("held since Orders.audit(Orders.java:77)"), text);
+        assertEquals(java.util.Set.of(42, 77), report.structuredViolations.stream()
+                .flatMap(v -> v.sites().stream()).map(SiteCapture.Site::lineNumber)
+                .collect(java.util.stream.Collectors.toSet()), text);
+    }
+
+    @Test
+    void aHelperThatLeaksWithoutAPlaceDoesNotNameItsEarlierHold() throws InterruptedException {
+        LockLeakDetector detector = new LockLeakDetector();
+        ReentrantLock lock = new ReentrantLock();
+        Thread helper = new Thread(() -> {
+            lock.lock();
+            detector.recordHelperAcquired(lock, "orders", TAKEN);
+            lock.unlock();
+            detector.recordHelperReleased(lock);
+            lock.lock();
+            detector.recordHelperAcquired(lock, "orders");
+        });
+        helper.start();
+        helper.join();
+
+        LockLeakDetector.LockLeakReport report = detector.analyze();
+        assertTrue(report.hasIssues(), "premise: the helper ended holding the lock");
+        assertFalse(report.toString().contains("accessed at"), report.toString());
+    }
+
+    @Test
+    void aConfirmedLeakNamesOnlyTheHoldersPlace() throws InterruptedException {
+        LockLeakDetector detector = new LockLeakDetector();
+        ReentrantLock lock = new ReentrantLock();
+        Thread releasedUnseen = new Thread(() -> {
+            lock.lock();
+            detector.recordLockAcquired(lock, "orders", TAKEN_AGAIN);
+            lock.unlock(); // in code nothing recorded
+        });
+        releasedUnseen.start();
+        releasedUnseen.join();
+        Thread leaker = new Thread(() -> {
+            lock.lock();
+            detector.recordLockAcquired(lock, "orders", TAKEN);
+        });
+        leaker.start();
+        leaker.join();
+
+        String text = detector.analyze().toString();
+        assertTrue(text.contains("isLocked() confirms it"), "premise: the lock named its holder: " + text);
+        assertTrue(text.contains("held since Orders.place(Orders.java:42)"), text);
+        assertFalse(text.contains("Orders.audit"), "that thread gave the lock back: " + text);
+    }
+
+    @Test
+    void aHelpersLeakNamesWhereItTookTheLock() throws InterruptedException {
+        LockLeakDetector detector = new LockLeakDetector();
+        ReentrantLock lock = new ReentrantLock();
+        Thread helper = new Thread(() -> {
+            lock.lock();
+            detector.recordHelperAcquired(lock, "orders", TAKEN);
+        });
+        helper.start();
+        helper.join();
+
+        String text = detector.analyze().toString();
+        assertTrue(text.contains("accessed at: held since Orders.place(Orders.java:42)"), text);
     }
 }

@@ -318,6 +318,78 @@ class AgentHappensBeforeFeedTest {
                 () -> unwoven.elements().nextElement()), "the unwoven elements() received nothing");
     }
 
+    @Test
+    @DisplayName("replace, putAll and Properties.setProperty publish what a woven read receives (#2095)")
+    void wovenReplacePutAllAndSetPropertyPublish() throws InterruptedException {
+        ConcurrentHashMap<Object, Object> replaced = new ConcurrentHashMap<>(Map.of("k", "placeholder"));
+        assertFalse(containerHandOffReported(b -> AgentCollectionHooks.mapReplace(replaced, "k", b),
+                () -> AgentCollectionHooks.mapGet(replaced, "k")), "replace(k, v)");
+        ConcurrentHashMap<Object, Object> swapped = new ConcurrentHashMap<>(Map.of("k", "placeholder"));
+        assertFalse(containerHandOffReported(b -> AgentCollectionHooks.mapReplace(swapped, "k", "placeholder", b),
+                () -> AgentCollectionHooks.mapGet(swapped, "k")), "replace(k, old, new)");
+        ConcurrentHashMap<Object, Object> all = new ConcurrentHashMap<>();
+        assertFalse(containerHandOffReported(b -> AgentCollectionHooks.mapPutAll(all, Map.of("k", b)),
+                () -> AgentCollectionHooks.mapGet(all, "k")), "putAll");
+        ConcurrentHashMap<Object, Object> unwoven = new ConcurrentHashMap<>();
+        assertTrue(containerHandOffReported(b -> unwoven.putAll(Map.of("k", b)),
+                () -> AgentCollectionHooks.mapGet(unwoven, "k")), "the unwoven putAll published nothing");
+        ConcurrentHashMap<Object, Object> refused = new ConcurrentHashMap<>(Map.of("k", "placeholder"));
+        assertTrue(containerHandOffReported(b -> {
+            AgentCollectionHooks.mapReplace(refused, "k", "not what is there", b); // refused: stores nothing
+            refused.put("k", b);                                                  // the real store, unwoven
+        }, () -> AgentCollectionHooks.mapGet(refused, "k")), "a refused replace published nothing");
+    }
+
+    @Test
+    @DisplayName("Properties.setProperty publishes what a woven getProperty receives (#2095)")
+    void wovenPropertiesPublish() throws InterruptedException {
+        // The box goes in unwoven, so only the property orders it: a fresh String, so its release
+        // and acquire are its own and no other test's literal.
+        java.util.Properties props = new java.util.Properties();
+        String ready = new String("yes"); // NOPMD StringInstantiation - its own instance, released and acquired
+        assertFalse(containerHandOffReported(b -> {
+            props.put("box", b);
+            AgentCollectionHooks.propertiesSetProperty(props, "ready", ready);
+        }, () -> {
+            AgentCollectionHooks.propertiesGetProperty(props, "ready");
+            return props.get("box");
+        }), "setProperty then getProperty ordered the unwoven put before it");
+        java.util.Properties defaulted = new java.util.Properties();
+        String readyToo = new String("yes"); // NOPMD StringInstantiation - its own instance
+        assertFalse(containerHandOffReported(b -> {
+            defaulted.put("box", b);
+            AgentCollectionHooks.propertiesSetProperty(defaulted, "ready", readyToo);
+        }, () -> {
+            AgentCollectionHooks.propertiesGetProperty(defaulted, "ready", "no");
+            return defaulted.get("box");
+        }), "the two-argument getProperty receives too");
+        java.util.Properties unwoven = new java.util.Properties();
+        assertTrue(containerHandOffReported(b -> {
+            unwoven.put("box", b);
+            unwoven.setProperty("ready", new String("yes")); // NOPMD StringInstantiation - its own instance
+        }, () -> {
+            AgentCollectionHooks.propertiesGetProperty(unwoven, "ready");
+            return unwoven.get("box");
+        }), "the unwoven setProperty published nothing");
+    }
+
+    @Test
+    @DisplayName("a getProperty that returned its default receives nothing (#2095)")
+    void aReturnedDefaultIsNotReceived() throws InterruptedException {
+        // The producer releases the very default instance through another map: a getProperty that
+        // returns it as the default took nothing out of the properties and must order nothing.
+        String fallback = new String("no"); // NOPMD StringInstantiation - its own instance
+        ConcurrentHashMap<Object, Object> elsewhere = new ConcurrentHashMap<>();
+        java.util.Properties props = new java.util.Properties();
+        assertTrue(containerHandOffReported(b -> {
+            props.put("box", b);
+            AgentCollectionHooks.mapPut(elsewhere, "k", fallback);
+        }, () -> {
+            AgentCollectionHooks.propertiesGetProperty(props, "absent", fallback);
+            return props.get("box");
+        }), "nothing came out of the properties, so nothing is received");
+    }
+
     /** The first key a for-each over {@code map.keySet()} sees, through the woven calls. */
     private static Object firstKey(Map<Object, Object> map) {
         return AgentCollectionHooks.iterableIterator(AgentCollectionHooks.mapKeySet(map)).next();

@@ -161,7 +161,7 @@ public interface SequentialSpec<M> {
             public boolean accepts(Set<Object> state, String operation, @Nullable Object argument,
                                    @Nullable Object result) {
                 return switch (operation) {
-                    case "borrow" -> result == null || state.size() < limit && state.add(result);
+                    case "borrow" -> result == null || (state.size() < limit && state.add(result));
                     case "giveBack" -> state.remove(argument);
                     default -> throw new IllegalArgumentException(
                             "loans knows borrow() and giveBack(item), not " + operation);
@@ -214,7 +214,7 @@ public interface SequentialSpec<M> {
                     throw new IllegalArgumentException("cleanLoans needs borrow to return a SequentialSpec.Lent "
                             + "(the item and whether it was clean when lent), not " + result);
                 }
-                return lent.item() == null || lent.clean() && loans.accepts(state, operation, argument, lent.item());
+                return lent.item() == null || (lent.clean() && loans.accepts(state, operation, argument, lent.item()));
             }
         };
     }

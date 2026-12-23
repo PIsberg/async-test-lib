@@ -354,7 +354,7 @@ public class StructuredTaskScopeMisuseDetector {
         private final List<String> confinementIssues;
         private final List<String> missingJoinIssues;
         private final List<String> resultAfterTimeoutIssues;
-        /** The findings as Violations, at the severity the text resolved to (#801). */
+        /** The findings as Violations, at the severity this detector states. */
         public final List<Violation> structuredViolations = new ArrayList<>();
 
         /** Adds a Violation per finding (#801); called once by the detector before it returns the report. */
@@ -362,9 +362,8 @@ public class StructuredTaskScopeMisuseDetector {
             if (!hasIssues()) {
                 return;
             }
-            // The severity the failOn gate read from this text before #801: a marker in it,
-            // else the value DetectorDefaultSeverity declared for the detector.
-            IssueSeverity severity = IssueSeverity.markedIn(toString()).orElse(IssueSeverity.HIGH);
+            // Stated here, never read back from the text, which holds names and messages of the test (#2259).
+            IssueSeverity severity = severity();
                 for (String finding : forkAfterJoinIssues) {
                     structuredViolations.add(new Violation("StructuredTaskScopeMisuse", severity,
                             finding, List.of(), Map.of(), Instant.now()));
@@ -462,6 +461,15 @@ public class StructuredTaskScopeMisuseDetector {
          */
         public int          getTotalForks()               { return totalForks; }
 
+        /** {@return how bad the worst finding here is}, for its Violations and the report's label alike */
+        private IssueSeverity severity() {
+            if (!confinementIssues.isEmpty() || !forkAfterJoinIssues.isEmpty()
+                    || !resultBeforeJoinIssues.isEmpty() || !resultAfterTimeoutIssues.isEmpty()) {
+                return IssueSeverity.CRITICAL;
+            }
+            return missingJoinIssues.isEmpty() ? IssueSeverity.LOW : IssueSeverity.HIGH;
+        }
+
         @Override
         public String toString() {
             if (!hasIssues() && timeoutSwallowedWarnings.isEmpty()) {
@@ -474,13 +482,13 @@ public class StructuredTaskScopeMisuseDetector {
                 || !forkAfterJoinIssues.isEmpty()
                 || !resultBeforeJoinIssues.isEmpty()
                 || !resultAfterTimeoutIssues.isEmpty()) {
-                sb.append(IssueSeverity.CRITICAL.format())
+                sb.append(severity().format())
                   .append(": StructuredTaskScope lifecycle violated (will throw at runtime)\n");
             } else if (!missingJoinIssues.isEmpty()) {
-                sb.append(IssueSeverity.HIGH.format())
+                sb.append(severity().format())
                   .append(": StructuredTaskScope subtasks abandoned (missing join)\n");
             } else {
-                sb.append(IssueSeverity.LOW.format())
+                sb.append(severity().format())
                   .append(": StructuredTaskScope timeout-handling warnings\n");
             }
 

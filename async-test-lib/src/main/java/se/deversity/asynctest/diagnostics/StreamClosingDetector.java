@@ -195,10 +195,8 @@ public class StreamClosingDetector {
         }
 
         if (report.hasIssues()) {
-            // The severity the failOn gate read from this text before #801: a marker in it,
-            // else the value DetectorDefaultSeverity declared for the detector.
-            IssueSeverity severity = IssueSeverity.markedIn(report.toString())
-                    .orElse(IssueSeverity.MEDIUM);
+            // Stated here, never read back from the text, which holds names and messages of the test (#2259).
+            IssueSeverity severity = IssueSeverity.MEDIUM;
             for (String finding : report.unclosedStreams) {
                 report.structuredViolations.add(new Violation("StreamClosing", severity,
                         finding, List.of(), Map.of(), Instant.now()));
@@ -224,7 +222,7 @@ public class StreamClosingDetector {
         int totalClosed;
         int maxConcurrentOpen;
         final List<String> unclosedStreams = new ArrayList<>();
-        /** The findings as Violations, at the severity the text resolved to (#801). */
+        /** The findings as Violations, at the severity this detector states. */
         public final List<Violation> structuredViolations = new ArrayList<>();
         final List<String> crossThreadClosing = new ArrayList<>();
         final List<String> resourceExhaustionRisk = new ArrayList<>();

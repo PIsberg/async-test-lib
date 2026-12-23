@@ -73,11 +73,15 @@ echo "Module diagram: the Maven reactor ..."
 # checkout keeps ignored third-party sources (async-findings/src-cache/ holds Jackson's,
 # Lucene's and others' module-info.java): run on the tree, the diagram became those
 # libraries' modules, a 1,394-line diff nobody meant to commit. CI never had that directory.
+#
+# A module-info.java counts only in one of the reactor's own modules. A fixture may have one to run
+# on the module path (consumer-fixture-langs/kotlin-modulepath, #1572), and one is enough to replace
+# the reactor with that fixture's modules.
 modules_input=$(mktemp -d)
 trap 'rm -rf "$modules_input"' EXIT
 git ls-files --cached --others --exclude-standard -- \
         '*pom.xml' '*settings.gradle' '*settings.gradle.kts' '*build.gradle' '*build.gradle.kts' \
-        '*module-info.java' \
+        'async-test-*/src/main/java/module-info.java' \
     | tar -cf - -T - | (cd "$modules_input" && tar -xf -)
 java -jar "$CK_JAR" --input "$modules_input" --output "$OUT_DIR" --modules-only \
                     --output-name modules-diagram.svg --layout "$LAYOUT"

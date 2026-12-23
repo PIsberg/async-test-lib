@@ -302,6 +302,12 @@ class TelemetryRegistryHooksMatchTheJdkTest {
             add("compareAndSetLongUpdater(" + expected + ", 7)", bean,
                     b -> TelemetryRegistry.compareAndSetLongUpdater(LONG_UPDATER, b, expected, 7L),
                     b -> LONG_UPDATER.compareAndSet(b, expected, 7L), state);
+            add("weakCompareAndSetLongUpdater(" + expected + ", 7)", bean,
+                    b -> expected == big
+                            ? untilWon(() -> TelemetryRegistry.weakCompareAndSetLongUpdater(LONG_UPDATER, b, expected, 7L))
+                            : TelemetryRegistry.weakCompareAndSetLongUpdater(LONG_UPDATER, b, expected, 7L),
+                    b -> expected == big ? untilWon(() -> LONG_UPDATER.weakCompareAndSet(b, expected, 7L))
+                            : LONG_UPDATER.weakCompareAndSet(b, expected, 7L), state);
         }
         add("getAndSetLongUpdater", bean, b -> TelemetryRegistry.getAndSetLongUpdater(LONG_UPDATER, b, 7L),
                 b -> LONG_UPDATER.getAndSet(b, 7L), state);
@@ -437,6 +443,15 @@ class TelemetryRegistryHooksMatchTheJdkTest {
         add("getAcquireAtomicLong", total, TelemetryRegistry::getAcquireAtomicLong, AtomicLong::getAcquire, totalState);
         add("longValueAtomicLong", total, TelemetryRegistry::longValueAtomicLong, AtomicLong::longValue, totalState);
         add("intValueAtomicLong", total, TelemetryRegistry::intValueAtomicLong, AtomicLong::intValue, totalState);
+        // The plain and opaque stores, woven for the drain gate (#2105).
+        addStore("setPlainAtomicLong", total, t -> TelemetryRegistry.setPlainAtomicLong(t, 7L), t -> t.setPlain(7L),
+                totalState);
+        addStore("setOpaqueAtomicLong", total, t -> TelemetryRegistry.setOpaqueAtomicLong(t, 7L), t -> t.setOpaque(7L),
+                totalState);
+        addStore("setPlainAtomicLongUnrelated", total, t -> TelemetryRegistry.setPlainAtomicLongUnrelated(t, 7L),
+                t -> t.setPlain(7L), totalState);
+        addStore("setOpaqueAtomicLongUnrelated", total, t -> TelemetryRegistry.setOpaqueAtomicLongUnrelated(t, 7L),
+                t -> t.setOpaque(7L), totalState);
         long big = (1L << 40) + 5L;
         add("getAndSetAtomicLong", total, t -> TelemetryRegistry.getAndSetAtomicLong(t, 7L), t -> t.getAndSet(7L),
                 totalState);
@@ -463,6 +478,13 @@ class TelemetryRegistryHooksMatchTheJdkTest {
                             : TelemetryRegistry.weakCompareAndSetReleaseAtomicLong(t, expected, 7L),
                     t -> expected == big ? untilWon(() -> t.weakCompareAndSetRelease(expected, 7L))
                             : t.weakCompareAndSetRelease(expected, 7L), totalState);
+            // The deprecated weakCompareAndSet is weakCompareAndSetPlain's semantics (#2105).
+            add("weakCompareAndSetAtomicLong" + e, total,
+                    t -> expected == big
+                            ? untilWon(() -> TelemetryRegistry.weakCompareAndSetAtomicLong(t, expected, 7L))
+                            : TelemetryRegistry.weakCompareAndSetAtomicLong(t, expected, 7L),
+                    t -> expected == big ? untilWon(() -> t.weakCompareAndSetPlain(expected, 7L))
+                            : t.weakCompareAndSetPlain(expected, 7L), totalState);
         }
         add("getAndUpdateAtomicLong", total, t -> TelemetryRegistry.getAndUpdateAtomicLong(t, x -> x * 3),
                 t -> t.getAndUpdate(x -> x * 3), totalState);
@@ -636,6 +658,27 @@ class TelemetryRegistryHooksMatchTheJdkTest {
                     s -> expected == A ? untilWon(() -> s.weakCompareAndSetVolatile(expected, C))
                             : s.weakCompareAndSetVolatile(expected, C), state);
         }
+        // The acquire and release flavours (#1336).
+        for (Object expected : new Object[] {A, B}) {
+            add("compareAndExchangeAcquireAtomicReference(" + expected + ")", slot,
+                    s -> TelemetryRegistry.compareAndExchangeAcquireAtomicReference(s, expected, C),
+                    s -> s.compareAndExchangeAcquire(expected, C), state);
+            add("weakCompareAndSetAcquireAtomicReference(" + expected + ")", slot,
+                    s -> expected == A
+                            ? untilWon(() -> TelemetryRegistry.weakCompareAndSetAcquireAtomicReference(s, expected, C))
+                            : TelemetryRegistry.weakCompareAndSetAcquireAtomicReference(s, expected, C),
+                    s -> expected == A ? untilWon(() -> s.weakCompareAndSetAcquire(expected, C))
+                            : s.weakCompareAndSetAcquire(expected, C), state);
+            add("compareAndExchangeReleaseAtomicReference(" + expected + ")", slot,
+                    s -> TelemetryRegistry.compareAndExchangeReleaseAtomicReference(s, expected, C),
+                    s -> s.compareAndExchangeRelease(expected, C), state);
+            add("weakCompareAndSetReleaseAtomicReference(" + expected + ")", slot,
+                    s -> expected == A
+                            ? untilWon(() -> TelemetryRegistry.weakCompareAndSetReleaseAtomicReference(s, expected, C))
+                            : TelemetryRegistry.weakCompareAndSetReleaseAtomicReference(s, expected, C),
+                    s -> expected == A ? untilWon(() -> s.weakCompareAndSetRelease(expected, C))
+                            : s.weakCompareAndSetRelease(expected, C), state);
+        }
     }
 
     // ---- AtomicReferenceFieldUpdater -----------------------------------------------------------
@@ -724,6 +767,27 @@ class TelemetryRegistryHooksMatchTheJdkTest {
                             : TelemetryRegistry.weakCompareAndSetVolatileReferenceArray(s, 1, expected, C),
                     s -> expected == A ? untilWon(() -> s.weakCompareAndSetVolatile(1, expected, C))
                             : s.weakCompareAndSetVolatile(1, expected, C), state);
+        }
+        // The acquire and release flavours (#1336).
+        for (Object expected : new Object[] {A, B}) {
+            add("compareAndExchangeAcquireReferenceArray(" + expected + ")", slots,
+                    s -> TelemetryRegistry.compareAndExchangeAcquireReferenceArray(s, 1, expected, C),
+                    s -> s.compareAndExchangeAcquire(1, expected, C), state);
+            add("weakCompareAndSetAcquireReferenceArray(" + expected + ")", slots,
+                    s -> expected == A
+                            ? untilWon(() -> TelemetryRegistry.weakCompareAndSetAcquireReferenceArray(s, 1, expected, C))
+                            : TelemetryRegistry.weakCompareAndSetAcquireReferenceArray(s, 1, expected, C),
+                    s -> expected == A ? untilWon(() -> s.weakCompareAndSetAcquire(1, expected, C))
+                            : s.weakCompareAndSetAcquire(1, expected, C), state);
+            add("compareAndExchangeReleaseReferenceArray(" + expected + ")", slots,
+                    s -> TelemetryRegistry.compareAndExchangeReleaseReferenceArray(s, 1, expected, C),
+                    s -> s.compareAndExchangeRelease(1, expected, C), state);
+            add("weakCompareAndSetReleaseReferenceArray(" + expected + ")", slots,
+                    s -> expected == A
+                            ? untilWon(() -> TelemetryRegistry.weakCompareAndSetReleaseReferenceArray(s, 1, expected, C))
+                            : TelemetryRegistry.weakCompareAndSetReleaseReferenceArray(s, 1, expected, C),
+                    s -> expected == A ? untilWon(() -> s.weakCompareAndSetRelease(1, expected, C))
+                            : s.weakCompareAndSetRelease(1, expected, C), state);
         }
     }
 
@@ -852,6 +916,27 @@ class TelemetryRegistryHooksMatchTheJdkTest {
                     b -> expected == A ? untilWon(() -> (boolean) REF.weakCompareAndSet(b, expected, C))
                             : (boolean) REF.weakCompareAndSet(b, expected, C), state);
         }
+        // The acquire and release flavours (#1336).
+        for (Object expected : new Object[] {A, B}) {
+            add("compareAndExchangeAcquireReferenceHandle(" + expected + ")", bean,
+                    b -> TelemetryRegistry.compareAndExchangeAcquireReferenceHandle(REF, b, expected, C),
+                    b -> (Object) REF.compareAndExchangeAcquire(b, expected, C), state);
+            add("weakCompareAndSetAcquireReferenceHandle(" + expected + ")", bean,
+                    b -> expected == A
+                            ? untilWon(() -> TelemetryRegistry.weakCompareAndSetAcquireReferenceHandle(REF, b, expected, C))
+                            : TelemetryRegistry.weakCompareAndSetAcquireReferenceHandle(REF, b, expected, C),
+                    b -> expected == A ? untilWon(() -> (boolean) REF.weakCompareAndSetAcquire(b, expected, C))
+                            : (boolean) REF.weakCompareAndSetAcquire(b, expected, C), state);
+            add("compareAndExchangeReleaseReferenceHandle(" + expected + ")", bean,
+                    b -> TelemetryRegistry.compareAndExchangeReleaseReferenceHandle(REF, b, expected, C),
+                    b -> (Object) REF.compareAndExchangeRelease(b, expected, C), state);
+            add("weakCompareAndSetReleaseReferenceHandle(" + expected + ")", bean,
+                    b -> expected == A
+                            ? untilWon(() -> TelemetryRegistry.weakCompareAndSetReleaseReferenceHandle(REF, b, expected, C))
+                            : TelemetryRegistry.weakCompareAndSetReleaseReferenceHandle(REF, b, expected, C),
+                    b -> expected == A ? untilWon(() -> (boolean) REF.weakCompareAndSetRelease(b, expected, C))
+                            : (boolean) REF.weakCompareAndSetRelease(b, expected, C), state);
+        }
     }
 
     private void staticReferenceHandleCases() {
@@ -898,6 +983,27 @@ class TelemetryRegistryHooksMatchTheJdkTest {
                     h -> expected == A ? untilWon(() -> (boolean) STATIC_REF.weakCompareAndSet(expected, C))
                             : (boolean) STATIC_REF.weakCompareAndSet(expected, C), state);
         }
+        // The acquire and release flavours (#1336).
+        for (Object expected : new Object[] {A, B}) {
+            add("compareAndExchangeAcquireStaticReferenceHandle(" + expected + ")", field,
+                    h -> TelemetryRegistry.compareAndExchangeAcquireStaticReferenceHandle(STATIC_REF, expected, C),
+                    h -> (Object) STATIC_REF.compareAndExchangeAcquire(expected, C), state);
+            add("weakCompareAndSetAcquireStaticReferenceHandle(" + expected + ")", field,
+                    h -> expected == A
+                            ? untilWon(() -> TelemetryRegistry.weakCompareAndSetAcquireStaticReferenceHandle(STATIC_REF, expected, C))
+                            : TelemetryRegistry.weakCompareAndSetAcquireStaticReferenceHandle(STATIC_REF, expected, C),
+                    h -> expected == A ? untilWon(() -> (boolean) STATIC_REF.weakCompareAndSetAcquire(expected, C))
+                            : (boolean) STATIC_REF.weakCompareAndSetAcquire(expected, C), state);
+            add("compareAndExchangeReleaseStaticReferenceHandle(" + expected + ")", field,
+                    h -> TelemetryRegistry.compareAndExchangeReleaseStaticReferenceHandle(STATIC_REF, expected, C),
+                    h -> (Object) STATIC_REF.compareAndExchangeRelease(expected, C), state);
+            add("weakCompareAndSetReleaseStaticReferenceHandle(" + expected + ")", field,
+                    h -> expected == A
+                            ? untilWon(() -> TelemetryRegistry.weakCompareAndSetReleaseStaticReferenceHandle(STATIC_REF, expected, C))
+                            : TelemetryRegistry.weakCompareAndSetReleaseStaticReferenceHandle(STATIC_REF, expected, C),
+                    h -> expected == A ? untilWon(() -> (boolean) STATIC_REF.weakCompareAndSetRelease(expected, C))
+                            : (boolean) STATIC_REF.weakCompareAndSetRelease(expected, C), state);
+        }
     }
 
     private void arrayReferenceHandleCases() {
@@ -939,6 +1045,27 @@ class TelemetryRegistryHooksMatchTheJdkTest {
                             : TelemetryRegistry.weakCompareAndSetArrayReferenceHandle(ARRAY, a, 1, expected, C),
                     a -> expected == A ? untilWon(() -> (boolean) ARRAY.weakCompareAndSet(a, 1, expected, C))
                             : (boolean) ARRAY.weakCompareAndSet(a, 1, expected, C), state);
+        }
+        // The acquire and release flavours (#1336).
+        for (Object expected : new Object[] {A, B}) {
+            add("compareAndExchangeAcquireArrayReferenceHandle(" + expected + ")", array,
+                    a -> TelemetryRegistry.compareAndExchangeAcquireArrayReferenceHandle(ARRAY, a, 1, expected, C),
+                    a -> (Object) ARRAY.compareAndExchangeAcquire(a, 1, expected, C), state);
+            add("weakCompareAndSetAcquireArrayReferenceHandle(" + expected + ")", array,
+                    a -> expected == A
+                            ? untilWon(() -> TelemetryRegistry.weakCompareAndSetAcquireArrayReferenceHandle(ARRAY, a, 1, expected, C))
+                            : TelemetryRegistry.weakCompareAndSetAcquireArrayReferenceHandle(ARRAY, a, 1, expected, C),
+                    a -> expected == A ? untilWon(() -> (boolean) ARRAY.weakCompareAndSetAcquire(a, 1, expected, C))
+                            : (boolean) ARRAY.weakCompareAndSetAcquire(a, 1, expected, C), state);
+            add("compareAndExchangeReleaseArrayReferenceHandle(" + expected + ")", array,
+                    a -> TelemetryRegistry.compareAndExchangeReleaseArrayReferenceHandle(ARRAY, a, 1, expected, C),
+                    a -> (Object) ARRAY.compareAndExchangeRelease(a, 1, expected, C), state);
+            add("weakCompareAndSetReleaseArrayReferenceHandle(" + expected + ")", array,
+                    a -> expected == A
+                            ? untilWon(() -> TelemetryRegistry.weakCompareAndSetReleaseArrayReferenceHandle(ARRAY, a, 1, expected, C))
+                            : TelemetryRegistry.weakCompareAndSetReleaseArrayReferenceHandle(ARRAY, a, 1, expected, C),
+                    a -> expected == A ? untilWon(() -> (boolean) ARRAY.weakCompareAndSetRelease(a, 1, expected, C))
+                            : (boolean) ARRAY.weakCompareAndSetRelease(a, 1, expected, C), state);
         }
     }
 

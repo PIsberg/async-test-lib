@@ -13,14 +13,16 @@ rerun on the current build.
 | Tier | Phase | Reports | Right | Benign | Wrong | Not determined | Precision | Floor |
 |---|---|---|---|---|---|---|---|---|
 | VERDICT | before | 63 | 16 | 13 | 25 | 9 | 30% | 25% |
-| VERDICT | after | 43 | 16 | 13 | 5 | 9 | 47% | 37% |
+| VERDICT | after | 39 | 16 | 13 | 1 | 9 | 53% | 41% |
 | FACT | before | 35 | 20 | 2 | 8 | 5 | 73% | 63% |
 | FACT | after | 29 | 21 | 2 | 1 | 5 | 96% | 79% |
 
 - **Before** is what the reports saw: async-test-lib 1.14.x main builds for reports 01 to 24, 1.15.0
   from Maven Central for the rest.
-- **After** is this repository at `40e0b42c7` (main plus PR #2070). A wrong row drops out when the
-  control that reproduced it is silent on that build, and turns right when the finding's text was
+- **After** is this repository at `40e0b42c7` (main plus PR #2070), and the 1.15.2 release for four
+  [#2080](https://github.com/PIsberg/async-test-lib/issues/2080) rows. A wrong row drops out when the
+  control that reproduced it no longer makes a `VERDICT` or `FACT` report on that build (it is
+  silent, or regraded to `PROMPT`, which this table does not count), and turns right when the finding's text was
   corrected; see [What was rerun](#what-was-rerun).
 - **Precision** is right over determined reports. A `VERDICT` says "the code is wrong", so a report
   on correct code that the reader called benign (an accurate pattern with no harm, almost always a
@@ -28,15 +30,18 @@ rerun on the current build.
   call", so an accurate observation counts for it either way.
 - **Floor** counts every report the reader could not settle as wrong.
 
-So on real libraries a `VERDICT` was right 30% of the time when 1.15.0 shipped and 47% now; a
+So on real libraries a `VERDICT` was right 30% of the time when 1.15.0 shipped and 53% now; a
 `FACT` 73% then and 96% now. The remaining `VERDICT` noise is two shapes. Thirteen reports are a
 miss-only fill of a cache with fresh, equivalent values, still graded `VERDICT`
 ([#1693](https://github.com/PIsberg/async-test-lib/issues/1693), raised to P2 on this
-measurement). Five are threads a class-scoped fixture stops in `@AfterAll`
-([#2080](https://github.com/PIsberg/async-test-lib/issues/2080), filed from this measurement; after the
-fix, rerun with `precision-rerun.sh` on the 1.15.2 working build, the jeromq, UnboundID, Ratis
-and Zipkin probes report `ThreadLeakDetector` as `PROMPT`, and the Kafka Streams probe timed out
-under fields mode without reporting it, so the rows below still show the measurement at `40e0b42c7`).
+measurement; graded `PROMPT` on the working build after the fix, not yet rerun here). Five were threads a class-scoped fixture stops in `@AfterAll`
+([#2080](https://github.com/PIsberg/async-test-lib/issues/2080), filed from this measurement). Four of
+them are rerun on the 1.15.2 release, which carries the fix: the jeromq, UnboundID, Ratis and Zipkin
+probes report `ThreadLeakDetector` as `PROMPT`, so those rows drop out
+([#2085](https://github.com/PIsberg/async-test-lib/issues/2085)). The Kafka Streams probe gave no valid
+run (measured on Windows only: fields mode and the agent off both ran about 1,220 s, timed out a
+round and failed two of the probe's own count assertions, without a `ThreadLeakDetector` line), so
+its row still shows the measurement at `40e0b42c7`.
 Fixing both would put the `VERDICT` row at 16 of 16 determined, which says more about how few
 `VERDICT` reports the hunt recorded than about a 100% rate.
 
@@ -63,7 +68,9 @@ Each control is the smallest code that reproduced a report, copied out of
 [async-findings/probes](../../async-findings/probes/) with only the async-test-lib version changed,
 and run with `mvn -B test -Dtest=<control>` from `async-findings/precision-rerun.sh`. 1.15.0 is the
 artifact on Maven Central (SHA-1 checked against Central); HEAD is `40e0b42c7` installed into an
-isolated local repository.
+isolated local repository. The #2080 controls were rerun on 2026-12-14 against the 1.15.2 release,
+resolved from Maven Central into an empty local repository (SHA-1 of both jars checked against
+Central): a repository that had installed this build would have served it under the same version.
 
 | Control (probe) | Issue | Agent | At the report | 1.15.0 | HEAD |
 |---|---|---|---|---|---|
@@ -80,7 +87,9 @@ isolated local repository.
 | `SneakyRethrowTest` (rheakv) | [#1821](https://github.com/PIsberg/async-test-lib/issues/1821) | default | FACT | FACT | silent |
 | `BufferTwinTest`, `BufferTwinCtorTest` (californium) | [#1966](https://github.com/PIsberg/async-test-lib/issues/1966) | fields | VERDICT | VERDICT | silent |
 | `DaemonTest` (sentinel) | [#1963](https://github.com/PIsberg/async-test-lib/issues/1963) | off | VERDICT | VERDICT | silent |
-| `ClaimTest` (jeromq) | [#2080](https://github.com/PIsberg/async-test-lib/issues/2080) | fields | VERDICT | VERDICT | VERDICT |
+| `ClaimTest` (jeromq) | [#2080](https://github.com/PIsberg/async-test-lib/issues/2080) | fields | VERDICT | VERDICT | VERDICT; `PROMPT` on 1.15.2 |
+| `LdapPoolProbeTest` (unboundid), `ClusterProbeTest` (ratis), `ReportTest` (zipkin-reporter) | [#2080](https://github.com/PIsberg/async-test-lib/issues/2080) | fields | VERDICT | VERDICT | VERDICT; `PROMPT` on 1.15.2 |
+| `StreamsProbeTest` (kafkastreams) | [#2080](https://github.com/PIsberg/async-test-lib/issues/2080) | fields | VERDICT | VERDICT | VERDICT; no valid run on 1.15.2, fields or off ([#2085](https://github.com/PIsberg/async-test-lib/issues/2085)) |
 | `MemoPlainControlTest` (E39), `MemoViaDefaultComputeControlTest` (E38) (controls-1150) | [#1693](https://github.com/PIsberg/async-test-lib/issues/1693) | fields | VERDICT | not run | VERDICT |
 
 The first five were fixed before 1.15.0 shipped, which is why 1.15.0 is already silent; the reports
@@ -101,8 +110,8 @@ Recall, the other direction: four right rows were rerun on HEAD and still fire.
 ## Every report
 
 The summary above is derived from this table by `AsyncFindingsPrecisionTableTest`, which fails when
-a row changes and the summary does not. **After** is one of: `silent (measured)`, the control is
-silent on HEAD; `silent (closed, not rerun)`, the issue is closed and the probe was not rerun;
+a row changes and the summary does not. **After** is one of: `silent (measured)`, the control makes
+no `VERDICT` or `FACT` report on the After build; `silent (closed, not rerun)`, the issue is closed and the probe was not rerun;
 `right (measured)`; `same (measured)`; `same (open)`, the issue is still open; `same (not rerun)`.
 
 | # | Report | Library | Detector | Tier | Outcome | Issue | After | Note |
@@ -137,7 +146,7 @@ silent on HEAD; `silent (closed, not rerun)`, the issue is closed and the probe 
 | 28 | [44](../../async-findings/reports/44-mybatis-xmlsec.md) | MyBatis 3.6.0 | `NonAtomicConcurrentMapUpdateDetector` | VERDICT | benign | [#1693](https://github.com/PIsberg/async-test-lib/issues/1693) | same (measured) | OgnlCache.parseExpression memoization |
 | 29 | [45](../../async-findings/reports/45-unboundid-sshd.md) | Apache MINA SSHD 2.20.1 | `InterruptSwallowingDetector` | FACT | right | [#1889](https://github.com/PIsberg/async-test-lib/issues/1889) | same (not rerun) | ClientChannel.waitFor drops the interrupt; 5 of 5 without agent |
 | 30 | [45](../../async-findings/reports/45-unboundid-sshd.md) | Apache MINA SSHD 2.20.1 | `SpuriousWakeupDetector` | FACT | wrong | [#1725](https://github.com/PIsberg/async-test-lib/issues/1725) | silent (measured) | guarded wait loop whose back edge tests the deadline |
-| 31 | [45](../../async-findings/reports/45-unboundid-sshd.md) | UnboundID LDAP SDK 7.0.6 | `ThreadLeakDetector` | VERDICT | wrong | [#2080](https://github.com/PIsberg/async-test-lib/issues/2080) | same (measured) | class-scoped pool closed in @AfterAll; detector looks after @AfterEach |
+| 31 | [45](../../async-findings/reports/45-unboundid-sshd.md) | UnboundID LDAP SDK 7.0.6 | `ThreadLeakDetector` | VERDICT | wrong | [#2080](https://github.com/PIsberg/async-test-lib/issues/2080) | silent (measured) | class-scoped pool closed in @AfterAll; detector looks after @AfterEach; 1.15.2 grades it `PROMPT` (#2085) |
 | 32 | [46](../../async-findings/reports/46-spring-security-tink.md) | Spring Security | `NonAtomicConcurrentMapUpdateDetector` | VERDICT | right |  | same (not rerun) | SessionRegistryImpl: probe mock sessions shared ids; detector right about what it saw |
 | 33 | [49](../../async-findings/reports/49-hibernate-jdbi.md) | Jdbi 3.55.0 | `CompletableFutureCompletionLeakDetector` | VERDICT | wrong | [#1735](https://github.com/PIsberg/async-test-lib/issues/1735) | silent (measured) | futures that lost a putIfAbsent race and were never visible |
 | 34 | [49](../../async-findings/reports/49-hibernate-jdbi.md) | Hibernate ORM 7.4.17 | `NonAtomicConcurrentMapUpdateDetector` | VERDICT | benign | [#1693](https://github.com/PIsberg/async-test-lib/issues/1693) | same (measured) | HQL interpretation cache memoization |
@@ -158,7 +167,7 @@ silent on HEAD; `silent (closed, not rerun)`, the issue is closed and the probe 
 | 49 | [66](../../async-findings/reports/66-datanucleus.md) | DataNucleus | `SharedDecimalFormatDetector` | VERDICT | right |  | same (not rerun) | Localiser formats shared MessageFormat unsynchronized (read) |
 | 50 | [66](../../async-findings/reports/66-datanucleus.md) | DataNucleus | `NonAtomicConcurrentMapUpdateDetector` | VERDICT | not determined |  | same (not rerun) | not examined |
 | 51 | [67](../../async-findings/reports/67-ratis.md) | Apache Ratis | `CompletableFutureCompletionLeakDetector` | VERDICT | wrong | [#1735](https://github.com/PIsberg/async-test-lib/issues/1735) | silent (measured) | 1201 replyFutures nobody waits on |
-| 52 | [67](../../async-findings/reports/67-ratis.md) | Apache Ratis | `ThreadLeakDetector` | VERDICT | wrong | [#2080](https://github.com/PIsberg/async-test-lib/issues/2080) | same (measured) | JvmPauseMonitor threads running on purpose until @AfterAll |
+| 52 | [67](../../async-findings/reports/67-ratis.md) | Apache Ratis | `ThreadLeakDetector` | VERDICT | wrong | [#2080](https://github.com/PIsberg/async-test-lib/issues/2080) | silent (measured) | JvmPauseMonitor threads running on purpose until @AfterAll; 1.15.2 grades it `PROMPT` (#2085) |
 | 53 | [70](../../async-findings/reports/70-redisson.md) | Redisson 4.8.0 | `SemaphoreMisuseDetector` | VERDICT | not determined |  | same (not rerun) | pool permits at the @AfterAll snapshot; likely jedis-mock artifact |
 | 54 | [70](../../async-findings/reports/70-redisson.md) | Redisson 4.8.0 | `CompletableFutureCompletionLeakDetector` | VERDICT | not determined |  | same (not rerun) | 222 pub/sub futures; likely jedis-mock artifact |
 | 55 | [70](../../async-findings/reports/70-redisson.md) | Redisson 4.8.0 | `InterruptSwallowingDetector` | FACT | benign |  | same (not rerun) | RedissonLock.lock absorbs the interrupt as Lock.lock() specifies |
@@ -169,7 +178,7 @@ silent on HEAD; `silent (closed, not rerun)`, the issue is closed and the probe 
 | 60 | [81](../../async-findings/reports/81-rocketmq.md) | Apache RocketMQ | `InterruptMonitor` | FACT | right |  | same (not rerun) | MQClientInstance:1017 only logs (read) |
 | 61 | [82](../../async-findings/reports/82-paimon.md) | Apache Paimon | `NonAtomicConcurrentMapUpdateDetector` | VERDICT | not determined |  | same (not rerun) | shaded Parquet codec cache; source not read |
 | 62 | [82](../../async-findings/reports/82-paimon.md) | Apache Paimon | `VirtualThreadPinningDetector` | FACT | not determined |  | same (not rerun) | 3 pinned virtual threads; not traced |
-| 63 | [95](../../async-findings/reports/95-jeromq.md) | JeroMQ | `ThreadLeakDetector` | VERDICT | wrong | [#2080](https://github.com/PIsberg/async-test-lib/issues/2080) | same (measured) | iothread and reaper alive until @AfterAll closes the static context |
+| 63 | [95](../../async-findings/reports/95-jeromq.md) | JeroMQ | `ThreadLeakDetector` | VERDICT | wrong | [#2080](https://github.com/PIsberg/async-test-lib/issues/2080) | silent (measured) | iothread and reaper alive until @AfterAll closes the static context; 1.15.2 grades it `PROMPT` (#2085) |
 | 64 | [96](../../async-findings/reports/96-sentinel.md) | Alibaba Sentinel 1.8.10 | `ThreadLeakDetector` | VERDICT | wrong | [#1963](https://github.com/PIsberg/async-test-lib/issues/1963) | silent (measured) | leak on a static daemon thread |
 | 65 | [97](../../async-findings/reports/97-wisp.md) | Wisp 2.5.0 | `CompletableFutureCompletionLeakDetector` | VERDICT | right |  | right (measured) | cancel promise never completes (finding 1); silent on the patch |
 | 66 | [97](../../async-findings/reports/97-wisp.md) | Wisp 2.5.0 | `NonAtomicConcurrentMapUpdateDetector` | VERDICT | right |  | right (measured) | get-then-remove loses a scheduled job (finding 2); silent on the patch |
@@ -178,7 +187,7 @@ silent on HEAD; `silent (closed, not rerun)`, the issue is closed and the probe 
 | 69 | [99](../../async-findings/reports/99-californium.md) | Eclipse Californium 3.14.0 | `LatchMisuseDetector` | VERDICT | wrong | [#1767](https://github.com/PIsberg/async-test-lib/issues/1767) | silent (measured) | probe latch counted down once per notification |
 | 70 | [114](../../async-findings/reports/114-tinylog.md) | tinylog | `SynchronizedNonFinalDetector` | VERDICT | right | [#1976](https://github.com/PIsberg/async-test-lib/issues/1976) | same (not rerun) | RollingFileWriter.writer replaced under its own monitor: the defect |
 | 71 | [115](../../async-findings/reports/115-jboss-logmanager.md) | JBoss LogManager | `ThreadLeakDetector` | VERDICT | not determined |  | same (not rerun) | not examined |
-| 72 | [117](../../async-findings/reports/117-zipkin-reporter.md) | Zipkin Reporter | `ThreadLeakDetector` | VERDICT | wrong | [#2080](https://github.com/PIsberg/async-test-lib/issues/2080) | same (measured) | flusher thread running at test end by design |
+| 72 | [117](../../async-findings/reports/117-zipkin-reporter.md) | Zipkin Reporter | `ThreadLeakDetector` | VERDICT | wrong | [#2080](https://github.com/PIsberg/async-test-lib/issues/2080) | silent (measured) | flusher thread running at test end by design; 1.15.2 grades it `PROMPT` (#2085) |
 | 73 | [121](../../async-findings/reports/121-dnsjava.md) | dnsjava | `ThreadLeakDetector` | VERDICT | wrong | [#1963](https://github.com/PIsberg/async-test-lib/issues/1963) | silent (measured) | lazily started NIO selector thread kept by design |
 | 74 | [125](../../async-findings/reports/125-okio.md) | Okio | `ThreadLeakDetector` | VERDICT | wrong | [#1963](https://github.com/PIsberg/async-test-lib/issues/1963) | silent (measured) | lazily started watchdog daemon |
 | 75 | [126](../../async-findings/reports/126-jsch.md) | JSch 2.28.9 | `InterruptSwallowingDetector` | FACT | right |  | same (not rerun) | Session.write:1888 and sendChannelOpen:821 empty catches (read) |
@@ -186,7 +195,7 @@ silent on HEAD; `silent (closed, not rerun)`, the issue is closed and the probe 
 | 77 | [130](../../async-findings/reports/130-neo4j.md) | Neo4j | `InterruptSwallowingDetector` | FACT | right | [#1990](https://github.com/PIsberg/async-test-lib/issues/1990) | same (not rerun) | fields mode named the interrupt catch |
 | 78 | [130](../../async-findings/reports/130-neo4j.md) | Neo4j | `CompletableFutureCompletionLeakDetector` | VERDICT | wrong | [#1735](https://github.com/PIsberg/async-test-lib/issues/1735) | silent (measured) | never-published future reported as a leak (fixed on main after 1.15.0) |
 | 79 | [130](../../async-findings/reports/130-neo4j.md) | Neo4j | `NonAtomicConcurrentMapUpdateDetector` | VERDICT | not determined |  | same (not rerun) | 5 maps, owner not identified |
-| 80 | [131](../../async-findings/reports/131-kafkastreams.md) | Kafka Streams | `ThreadLeakDetector` | VERDICT | wrong | [#2080](https://github.com/PIsberg/async-test-lib/issues/2080) | same (measured) | fixture StreamThreads alive at run end by design |
+| 80 | [131](../../async-findings/reports/131-kafkastreams.md) | Kafka Streams | `ThreadLeakDetector` | VERDICT | wrong | [#2080](https://github.com/PIsberg/async-test-lib/issues/2080) | same (measured) | fixture StreamThreads alive at run end by design; no valid run on 1.15.2 (#2085) |
 | 81 | [134](../../async-findings/reports/134-cxf.md) | Apache CXF | `InterruptSwallowingDetector` | FACT | right |  | same (not rerun) | waitForResponseCode:700 and setupConnection:482 (read) |
 | 82 | [134](../../async-findings/reports/134-cxf.md) | Apache CXF | `NonAtomicConcurrentMapUpdateDetector` | VERDICT | benign | [#1693](https://github.com/PIsberg/async-test-lib/issues/1693) | same (measured) | URITemplate cache filled with equal fresh templates |
 | 83 | [135](../../async-findings/reports/135-solr.md) | Apache Solr | `InterruptSwallowingDetector` | FACT | right | [#1996](https://github.com/PIsberg/async-test-lib/issues/1996) | same (not rerun) | all four lost-interrupt catches |
@@ -210,5 +219,5 @@ silent on HEAD; `silent (closed, not rerun)`, the issue is closed and the probe 
 
 When a probe report names a `VERDICT` or `FACT` report, add its row here with the outcome the
 report reached, and run `AsyncFindingsPrecisionTableTest`: it prints the summary table the rows now
-give. When an issue fixes a wrong row, rerun its control on the fixed build and change **After** to
-`silent (measured)`.
+give. When an issue fixes a wrong row, rerun its control on the fixed build and, when it makes no `VERDICT` or
+`FACT` report there, change **After** to `silent (measured)`.

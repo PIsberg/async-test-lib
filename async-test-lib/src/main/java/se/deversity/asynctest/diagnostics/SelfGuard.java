@@ -4,6 +4,8 @@ import org.apiguardian.api.API;
 import org.apiguardian.api.API.Status;
 import org.jspecify.annotations.Nullable;
 
+import se.deversity.asynctest.AgentPoolHooks;
+
 import java.lang.ref.WeakReference;
 import java.lang.reflect.Field;
 import java.util.Arrays;
@@ -134,12 +136,14 @@ public final class SelfGuard {
      * {@link java.util.LinkedHashMap} in access order, the usual LRU cache, which relinks the entry
      * it returns (#807)}
      *
-     * <p>The order is a private field of {@code java.util}, read when that package is already open
-     * to this library, for example by {@code --add-opens java.base/java.util=ALL-UNNAMED}; the
-     * library never opens it. On a default JVM the agent supplies it instead, for a map built in a
-     * woven class by the three-argument constructor, the only one that can set access order.
-     * Otherwise the order is unknown and this is {@code false}, so a read lock held over the
-     * {@code get} still guards it, as it did before the order could be read.
+     * <p>The order is a package-private field of {@code java.util}, read when that package was open
+     * to this library as this class first asked, by {@code --add-opens java.base/java.util=ALL-UNNAMED}
+     * or an agent with {@code collections=true} attached before it, and otherwise from the first
+     * {@link LinkedHashMapOrder#ofOpened} after the agent opened it (#2103); the library itself never
+     * opens it. Otherwise the agent supplies it for a map built in a woven class by the three-argument
+     * constructor, the only one that can set access order. Otherwise the order is unknown and this
+     * is {@code false}, so a read lock held over the {@code get} still guards it, as it did before the
+     * order could be read.
      *
      * @param map the map a {@code get} or {@code getOrDefault} reads
      */
@@ -179,8 +183,19 @@ public final class SelfGuard {
         /** A {@code get} only reads. */
         static final int INSERTION = 2;
 
-        /** The private {@code accessOrder} field, or {@code null} when it cannot be read. */
+        /**
+         * The package-private {@code accessOrder} field, or {@code null} on a JDK without it. It is
+         * made accessible when this class initialises with {@code java.util} open, or else by the
+         * first {@link #ofOpened} after the agent opened it, since the agent may attach after this
+         * class was first asked (#2103 review).
+         */
         private static final @Nullable Field ACCESS_ORDER = accessOrderField();
+
+        /**
+         * Whether {@link #ACCESS_ORDER} has been made accessible; once true it stays true. Asked once
+         * here, for a JVM started with {@code java.util} open, then again only by {@link #ofOpened}.
+         */
+        private static volatile boolean accessOrderReadable = ACCESS_ORDER != null && readable(ACCESS_ORDER);
 
         /**
          * The order of each map the agent saw built, by identity; {@code true} for access order.
@@ -204,11 +219,26 @@ public final class SelfGuard {
          * @param map the object whose order is asked for
          */
         static int of(@Nullable Object map) {
+            return of(map, false);
+        }
+
+        /**
+         * {@return the order of {@code map}, as {@link #of}, first asking again whether the field
+         * can be read} For a path only the agent reaches after opening {@code java.util}; record
+         * paths call {@link #of}, which never pays for the access check while the package is closed.
+         *
+         * @param map the object whose order is asked for
+         */
+        static int ofOpened(@Nullable Object map) {
+            return of(map, true);
+        }
+
+        private static int of(@Nullable Object map, boolean retryAccess) {
             if (!(map instanceof java.util.LinkedHashMap)) {
                 return UNKNOWN;
             }
             Field field = ACCESS_ORDER;
-            if (field != null) {
+            if (field != null && (accessOrderReadable || (retryAccess && readable(field)))) {
                 try {
                     return field.getBoolean(map) ? ACCESS : INSERTION;
                 } catch (IllegalAccessException e) { // NOPMD - unreadable here, the agent may know it
@@ -237,12 +267,31 @@ public final class SelfGuard {
             BUILT.put(new IdentityKey.Weak(map, COLLECTED), accessOrder);
         }
 
+        /**
+         * {@return whether {@code field} can be read now} trySetAccessible answers false, and opens
+         * nothing, until {@code java.util} is open to this library's module; it is asked again until
+         * it answers true.
+         */
+        private static boolean readable(Field field) {
+            if (accessOrderReadable) {
+                return true;
+            }
+            boolean now;
+            try {
+                now = field.trySetAccessible();
+            } catch (RuntimeException e) { // NOPMD - a security manager's refusal reads as closed
+                now = false;
+            }
+            if (now) {
+                accessOrderReadable = true;
+            }
+            return now;
+        }
+
         private static @Nullable Field accessOrderField() {
             try {
                 Field field = java.util.LinkedHashMap.class.getDeclaredField("accessOrder");
-                // trySetAccessible answers false, and opens nothing, unless java.util is already
-                // open to this library's module.
-                return field.getType() == boolean.class && field.trySetAccessible() ? field : null;
+                return field.getType() == boolean.class ? field : null;
             } catch (NoSuchFieldException | RuntimeException e) { // NOPMD - unreadable is unknown
                 return null;
             }
@@ -387,7 +436,8 @@ public final class SelfGuard {
         /**
          * {@return the calling thread's scope, or {@code null} outside a run}: a worker's bound
          * scope, else one lent for a handed task, else that of the run whose thread started this
-         * one (#834)
+         * one (#834), else, opted in, that of the run that takes threads no run owns while it is
+         * alone (#2253)
          */
         static @Nullable Scope current() {
             Scope scope = BOUND.get();
@@ -395,11 +445,52 @@ public final class SelfGuard {
                 return scope;
             }
             scope = LENT.get();
-            if (scope != null || SPAWNED.isEmpty()) {
+            if (scope != null) {
                 return scope;
             }
-            WeakReference<Scope> spawnedInto = SPAWNED.get(Thread.currentThread().threadId());
-            return spawnedInto == null ? null : spawnedInto.get();
+            if (!SPAWNED.isEmpty()) {
+                WeakReference<Scope> spawnedInto = SPAWNED.get(Thread.currentThread().threadId());
+                scope = spawnedInto == null ? null : spawnedInto.get();
+                if (scope != null) {
+                    return scope;
+                }
+            }
+            Unowned unowned = UNOWNED;
+            return unowned == null ? null : unowned.scopeFor(Thread.currentThread().threadId());
+        }
+
+        /**
+         * The run a thread no run owns works for, opted in with
+         * {@code -Dasynctest.attributeUnownedThreads=true} (#2096, #2253): its scope while
+         * {@code alone} says no other run has been in progress, for any thread but the runner's own.
+         */
+        private record Unowned(Scope scope, java.util.function.BooleanSupplier alone, long runnerThreadId) {
+            @Nullable Scope scopeFor(long threadId) {
+                return threadId != runnerThreadId && alone.getAsBoolean() ? scope : null;
+            }
+        }
+
+        /** The run that takes threads no run owns, or {@code null}: at most one, the last to opt in. */
+        private static volatile @Nullable Unowned UNOWNED;
+
+        /**
+         * Makes {@code scope} the one a thread no run owns reads while {@code alone} answers true,
+         * except on the runner's thread (#2253); {@code alone == null} stops it, if {@code scope} is
+         * still the one. Called by {@code AsyncTestContext.attributeUnownedThreads}.
+         *
+         * @param scope          the run's scope
+         * @param alone          whether no other run has been in progress at any moment of this one, or {@code null} to stop
+         * @param runnerThreadId the runner's thread, never attributed
+         */
+        public static void attributeUnowned(Scope scope, java.util.function.@Nullable BooleanSupplier alone, long runnerThreadId) {
+            if (alone != null) {
+                UNOWNED = new Unowned(scope, alone, runnerThreadId);
+                return;
+            }
+            Unowned unowned = UNOWNED;
+            if (unowned != null && unowned.scope == scope) { // NOPMD CompareObjectsWithEquals - one scope per run
+                UNOWNED = null;
+            }
         }
 
         /** Starts the next round. Called from {@code AsyncTestContext.markInvocationStart()}. */
@@ -652,7 +743,7 @@ public final class SelfGuard {
             if (latest == null) {
                 return new Segment(stamp, locks, wrote, null, 1);
             }
-            if (latest.depth >= MAX_KEPT || latest.wrote == wrote && Arrays.equals(latest.locks, locks)) {
+            if (latest.depth >= MAX_KEPT || (latest.wrote == wrote && Arrays.equals(latest.locks, locks))) {
                 return new Segment(stamp, retain(latest.locks, locks), latest.wrote || wrote,
                         latest.previous, latest.depth);
             }
@@ -960,6 +1051,7 @@ public final class SelfGuard {
         final void noteAccess(@Nullable Object instance, boolean forWrite, long threadId) {
             noteRunLockset(instance, forWrite);
             noteRound(instance, forWrite, forWrite || readWrites(instance), threadId);
+            AgentPoolHooks.accessStamped(); // inside a pool's returnObject, still before the next borrow (#2208)
         }
 
         /**
@@ -983,8 +1075,8 @@ public final class SelfGuard {
          * @param instance the instance being read
          */
         static boolean readWrites(@Nullable Object instance) {
-            return instance instanceof java.util.LinkedHashMap
-                            && LinkedHashMapOrder.of(instance) != LinkedHashMapOrder.INSERTION
+            return (instance instanceof java.util.LinkedHashMap
+                            && LinkedHashMapOrder.of(instance) != LinkedHashMapOrder.INSERTION)
                     || instance instanceof java.util.Calendar;
         }
 

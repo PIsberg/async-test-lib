@@ -28,11 +28,11 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * unnoticed through eight release candidates because no gate ever attached the
  * packaged jar standalone.
  *
- * <p>Runs under Maven Failsafe only (needs the packaged jar, so it must run after
- * {@code package}). Failsafe is configured with {@code useManifestOnlyJar=false}
- * so {@code java.class.path} holds the real entries — a manifest-only booter jar
- * would smuggle Byte Buddy past the filter below. The Gradle build excludes
- * {@code *IT} from its test task.
+ * <p>Runs against the packaged jar, so after {@code package}: under Maven Failsafe, which is
+ * configured with {@code useManifestOnlyJar=false} so {@code java.class.path} holds the real
+ * entries (a manifest-only booter jar would smuggle Byte Buddy past the filter below), and in the
+ * Gradle build as {@code :async-test-agent:agentJarIntegrationTest}, which CI runs (#2094); the
+ * Gradle {@code test} task excludes {@code *IT}.
  */
 class AgentJarPremainIT {
 
@@ -119,7 +119,7 @@ class AgentJarPremainIT {
 
     private static String packagedAgentJar() {
         String agentJar = System.getProperty("agent.jar");
-        assertNotNull(agentJar, "agent.jar system property not set — run via Maven Failsafe");
+        assertNotNull(agentJar, "agent.jar system property not set: run via Maven Failsafe or ./gradlew :async-test-agent:agentJarIntegrationTest");
         assertTrue(new File(agentJar).isFile(), "packaged agent jar missing: " + agentJar);
         return agentJar;
     }

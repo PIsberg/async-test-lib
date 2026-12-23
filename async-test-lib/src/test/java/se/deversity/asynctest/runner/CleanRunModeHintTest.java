@@ -32,6 +32,7 @@ class CleanRunModeHintTest {
 
         assertTrue(hint.contains("collections=true"), hint);
         assertTrue(!hint.contains("fields=true"), hint);
+        assertTrue(!hint.contains("lock calls"), "fields=true weaves the lock calls (#1869): " + hint);
     }
 
     @Test
