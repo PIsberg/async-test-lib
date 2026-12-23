@@ -114,6 +114,8 @@ import org.jspecify.annotations.Nullable;
  *       and retries has, until its own store, published to a reader of the winner's value.
  *   <li>Since #1445: the step that brings such a counter to zero, when it was only ever lowered
  *       or is a reference count (#2266), acquires what the earlier steps released ({@link #counted}).
+ *       So does whoever compares a count that only ever went up with N and finds it there
+ *       ({@link #countReached}).
  *   <li>Since #1247, with {@code fields=true}: a plain reference stored into a field under an
  *       exclusive lock, and a load of the same field of the same object under the same lock that
  *       returned that very object ({@link #releaseGuarded}, {@link #acquireGuarded}). The load
@@ -609,19 +611,14 @@ public final class HappensBefore {
         if (owner == null || field == null || next == seen) {
             return;
         }
-        FieldClock clock = fieldClock(CLOCKS.get(), owner, field);
-        if (clock.raised) {
-            return;
+        ThreadClock me = CLOCKS.get();
+        FieldClock clock = fieldClock(me, owner, field);
+        if (next > seen) {
+            me.counting = clock;
+            me.countedFrom = seen;
+            me.countedTo = next;
         }
-        if (next < seen) {
-            if (next > 0L && !clock.lowered) {
-                clock.lowered = true;
-            }
-        } else if (seen == 1L && !clock.lowered) {
-            clock.references = true;
-        } else if (seen <= 0L || !clock.references) {
-            clock.raised = true;
-        }
+        clock.moving(seen, next);
     }
 
     /**
@@ -651,8 +648,33 @@ public final class HappensBefore {
         }
         ThreadClock me = CLOCKS.get();
         FieldClock clock = fieldClock(me, owner, field);
-        if (!clock.raised) {
+        if (!clock.isGauge()) {
             acquireStamp(me, clock.publishedBy(next, null, false));
+        }
+    }
+
+    /**
+     * This thread compared what its last raise of a counter returned with {@code value}, and they were
+     * equal: {@code if (done.incrementAndGet() == parties)} (#2266). When nobody ever lowered the counter
+     * ({@link #raising}), whoever finds that acquires what every earlier step released, since the one that
+     * brings a count to N comes after the other N - 1 in every schedule. A counter that was lowered is a
+     * gauge and passes N by the luck of one schedule. So does one more parties count on than N: those
+     * that come later are ordered before nobody, and one that came earlier in this schedule is.
+     *
+     * @param value the number the count was compared with; anything but what this thread's last raise
+     *              started from or stored is ignored
+     * @since 1.17.0
+     */
+    @API(status = Status.INTERNAL)
+    public static void countReached(long value) {
+        ThreadClock me = CLOCKS.get();
+        FieldClock clock = me.counting;
+        if (clock == null || (value != me.countedFrom && value != me.countedTo)) {
+            return;
+        }
+        me.counting = null;
+        if (clock.onlyWentUp()) {
+            acquireStamp(me, clock.publishedBy(me.countedTo, null, false));
         }
     }
 
@@ -1965,7 +1987,7 @@ public final class HappensBefore {
      * The clock of one volatile field of one object: what its writes published, with the value
      * each write stored, so a read takes what the write it saw published (#742).
      */
-    private static final class FieldClock {
+    private static final class FieldClock extends CounterKind {
 
         private static final AtomicReferenceFieldUpdater<FieldClock, Release> LATEST =
                 AtomicReferenceFieldUpdater.newUpdater(FieldClock.class, Release.class, "latest");
@@ -2000,15 +2022,6 @@ public final class HappensBefore {
          * HappensBefore#releaseGuarded}); set once, never cleared.
          */
         volatile boolean guarded;
-
-        /** Whether a counter kept here is a gauge, so no countdown; set once, never cleared (#1445). */
-        volatile boolean raised;
-
-        /** Whether a counter kept here was ever lowered; set once, never cleared (#2266). */
-        volatile boolean lowered;
-
-        /** Whether the first step of a counter kept here raised it from 1, a retain (#2266). */
-        volatile boolean references;
 
         /**
          * For a guarded field, the last release of each object that has left the window, by the
@@ -2634,6 +2647,17 @@ public final class HappensBefore {
         @Nullable FieldClock lastVolatileClock;
 
         @Nullable Release lastVolatileRelease;
+
+        /**
+         * The counter this thread raised last, until it compared the count ({@link
+         * HappensBefore#countReached}), and that raise's two values (#2266). Read and written by the
+         * owning thread only.
+         */
+        @Nullable FieldClock counting;
+
+        long countedFrom;
+
+        long countedTo;
 
         /**
          * The volatile field clocks this thread used last, a lookup cache for

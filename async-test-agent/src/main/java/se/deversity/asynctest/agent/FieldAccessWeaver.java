@@ -664,12 +664,14 @@ final class FieldAccessWeaver {
                     if (synchronizer && !overwriteThis.contains(name + descriptor)) {
                         delegate = SynchronizerBracket.around(delegate, access, name, descriptor);
                     }
-                    return new FieldAccessMethodVisitor(delegate,
-                            weaveFieldInstructions && !typeInitializer, typePool,
+                    boolean weaveInstructions = weaveFieldInstructions && !typeInitializer;
+                    MethodVisitor accesses = new FieldAccessMethodVisitor(delegate,
+                            weaveInstructions, typePool,
                             "<init>".equals(name), monitorLoadsFromThis, staticMethod,
                             internalName, classConstantsUsable, verdicts,
                             caches.getOrDefault(name + descriptor, Set.of()),
                             flagTakes.getOrDefault(name + descriptor, NO_TAKES));
+                    return weaveInstructions ? new CountedUpWeaver(accesses) : accesses; // (#2266)
                 }
             };
         }

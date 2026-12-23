@@ -101,6 +101,9 @@ Releases 1.13.2 and older are in [CHANGELOG-ARCHIVE.md](CHANGELOG-ARCHIVE.md).
   was only ever lowered. A gauge that is raised and lowered reaches zero by chance and still orders nothing.
   The last release of a reference count, a counter raised from 1 first and never from zero, is ordered the
   same way, so freeing a buffer after `refCnt.decrementAndGet() == 0` is not read as a race (#2266).
+  So is whoever completes a count: `if (done.incrementAndGet() == parties)` on an `AtomicInteger` or an
+  `AtomicIntegerFieldUpdater` nobody lowered may read what the others wrote. A limit check (`> max`)
+  orders nobody.
 
 - **`LoopbackLink.cutClientSide()` leaves the server a half-open connection** (#1953). A plain cut tells
   both ends, so a server that makes a resuming client wait until the old connection dies passed it;

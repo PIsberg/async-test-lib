@@ -238,6 +238,27 @@ class AtomicCountdownOrderTest {
         assertTrue(knows(last, first), "every party of the second batch counted down before zero");
     }
 
+    @Test
+    @DisplayName("a count that is found complete orders its finder, once and only for that count (#2266)")
+    void aCompleteCountOrdersItsFinder() throws InterruptedException {
+        AtomicInteger done = new AtomicInteger();
+        Party first = after(() -> TelemetryRegistry.incrementAndGetAtomicInteger(done));
+        Party unequal = after(() -> TelemetryRegistry.countCompared(
+                TelemetryRegistry.incrementAndGetAtomicInteger(done), 9));
+        Party another = after(() -> {
+            TelemetryRegistry.incrementAndGetAtomicInteger(done);
+            TelemetryRegistry.countCompared(9, 9); // two other numbers, equal
+        });
+        Party last = after(() -> TelemetryRegistry.countCompared(
+                4, TelemetryRegistry.incrementAndGetAtomicInteger(done)));
+        Party stranger = after(() -> TelemetryRegistry.countCompared(4, 4));
+
+        assertFalse(knows(unequal, first), "nothing was complete");
+        assertFalse(knows(another, first), "the count was not what was compared");
+        assertTrue(knows(last, first), "all four had arrived");
+        assertFalse(knows(stranger, first), "a thread that counted nothing knows nothing");
+    }
+
     /** One thread, its clock at what it wrote before {@code step}, and its clock after it. */
     private record Party(long threadId, HappensBefore.Stamp wrote, HappensBefore.Stamp then) {
     }

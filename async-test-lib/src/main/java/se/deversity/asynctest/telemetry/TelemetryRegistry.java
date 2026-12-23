@@ -3324,6 +3324,20 @@ public final class TelemetryRegistry {
         }
     }
 
+    /**
+     * Weaves a comparison of the value an {@code AtomicInteger} increment returned with another number,
+     * in the forms whoever completes a count writes (#2266): see {@link HappensBefore#countReached}.
+     *
+     * @param one one side of the comparison
+     * @param other the other side
+     * @since 1.17.0
+     */
+    public static void countCompared(int one, int other) {
+        if (one == other) {
+            HappensBefore.countReached(one);
+        }
+    }
+
     /** {@link HappensBefore#counted} for a field an updater swapped, when its name is known (#1445). */
     private static void slotCounted(@Nullable Object receiver, @Nullable String field, long seen, long next) {
         if (field != null) {
