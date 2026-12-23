@@ -50,9 +50,10 @@ class ReopenAfterRollbackTest {
 
     /**
      * Well past the 100 ms a round writes for. With one thread nobody stops the writer, and one that
-     * wrote until the run timed out filled the CI runner's disk (#2216).
+     * wrote until the run timed out filled the CI runner's disk (#2216). Short enough that reopening
+     * replays it well within {@link #OPEN_SECONDS}, or a slow machine would pass that off as the hang.
      */
-    private static final long WRITE_SECONDS = 10;
+    private static final long WRITE_SECONDS = 1;
 
     /**
      * Not a {@code @TempDir}: a hung {@code open} keeps its round's files open for the rest of the
