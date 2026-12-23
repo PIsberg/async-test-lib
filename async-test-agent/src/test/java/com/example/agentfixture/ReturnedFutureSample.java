@@ -21,6 +21,16 @@ public final class ReturnedFutureSample {
         return kept;
     }
 
+    /** {@return a future built here, under the type a generic method compiles to (#1804)} */
+    public Object builtAsObject() {
+        return new CompletableFuture<String>();
+    }
+
+    /** {@return the future the constructor built, under the type a generic method compiles to} */
+    public Object heldAsObject() {
+        return kept;
+    }
+
     /**
      * {@return the kept future, or one built here}
      *

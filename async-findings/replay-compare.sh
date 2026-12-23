@@ -8,13 +8,16 @@
 # wants at least 10.
 #
 # Usage: async-findings/replay-compare.sh [REPLAYS]     (default 10)
+# RUN_SEED=1 replays each defect's whole run from the run seed it printed instead (#2216), prints the
+# rows and leaves the page alone; FINDINGS="1896 1876" limits it to those findings.
 # MAVEN_ARGS and REGRESSION_ROWS as for usefulness-compare.sh. Install the branch first.
 set -euo pipefail
 
 replays="${1:-10}"
 root="$(cd "$(dirname "$0")/.." && pwd)"
 out="$root/corpus-eval/target/usefulness"
-if ! ls "$out"/pinned-*.tsv >/dev/null 2>&1; then
+mkdir -p "$out"
+if [ -z "${RUN_SEED:-}" ] && ! ls "$out"/pinned-*.tsv >/dev/null 2>&1; then
     echo "no runner rows in $out; run async-findings/usefulness-compare.sh first" >&2
     exit 1
 fi
@@ -37,11 +40,24 @@ if [ -z "$agent" ]; then
     exit 1
 fi
 
-start=$(date +%s)
-if ! java -Dlicense.mock.mode=true -Dasync-test.strict-detectors=true -Djdk.attach.allowAttachSelf=true \
+measure() {
+    java -Dlicense.mock.mode=true -Dasync-test.strict-detectors=true -Djdk.attach.allowAttachSelf=true \
         -Dasyncfindings.mode=library "-javaagent:$agent=fields=true,collections=true" \
-        -Dasynctest.agent=fields=true,collections=true -cp "$cp" com.example.corpus.UsefulnessComparison \
-        replay "$(native "$out/replay.tsv")" "$replays" > "$out/replay.log" 2>&1; then
+        -Dasynctest.agent=fields=true,collections=true -cp "$cp" com.example.corpus.UsefulnessComparison "$@"
+}
+
+if [ -n "${RUN_SEED:-}" ]; then
+    # shellcheck disable=SC2086
+    if ! measure runseed "$(native "$out/runseed.tsv")" "$replays" ${FINDINGS:-} > "$out/runseed.log" 2>&1; then
+        echo "the run seed step failed; see $out/runseed.log" >&2
+        exit 1
+    fi
+    cat "$out/runseed.tsv"
+    exit 0
+fi
+
+start=$(date +%s)
+if ! measure replay "$(native "$out/replay.tsv")" "$replays" > "$out/replay.log" 2>&1; then
     echo "the replay step failed; see $out/replay.log" >&2
     exit 1
 fi

@@ -328,6 +328,238 @@ class StructuredViolationCoverageTest {
                         d.holderAmong(mutex, List.of(new Object(), holder)), Thread.currentThread());
                 return d.analyze();
             }),
+            new Path("ConcurrentCloseRaceDetector", "a teardown started while another thread's was running", () -> {
+                var d = new ConcurrentCloseRaceDetector();
+                Object resource = new Object();
+                Thread first = new Thread(() -> d.recordCloseStart(resource), "closer-1");
+                first.start();
+                try {
+                    first.join();
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                    throw new IllegalStateException(e);
+                }
+                d.recordCloseStart(resource);
+                return d.analyze();
+            }),
+            new Path("PooledObjectUseAfterReturnDetector", "an object borrowed while still lent", () -> {
+                var d = new PooledObjectUseAfterReturnDetector();
+                Object pooled = new Object();
+                d.recordBorrowed(null, pooled);
+                d.recordBorrowed(null, pooled);
+                return d.analyze();
+            }),
+            new Path("AlienCallUnderLockDetector", "a listener that blocks under its notifier's monitor", () -> {
+                var d = new AlienCallUnderLockDetector();
+                Object owner = new Object();
+                synchronized (owner) {
+                    d.enterCallback(owner, "listener");
+                    d.recordBlocking("Future.get");
+                    d.exitCallback();
+                }
+                return d.analyze();
+            }),
+            new Path("BlockingIoUnderLockDetector", "a blocking read inside a held monitor", () -> {
+                var d = new BlockingIoUnderLockDetector();
+                Object cache = new Object();
+                synchronized (cache) {
+                    d.recordBlockingIo(cache, new Object(), "read");
+                }
+                return d.analyze();
+            }),
+            new Path("DeadlineOutlivedMutationDetector", "a write recorded after the attempt's deadline", () -> {
+                var d = new DeadlineOutlivedMutationDetector();
+                Object attempt = new Object();
+                d.recordDeadlineExpired(attempt);
+                d.recordMutation(attempt, "ledger");
+                return d.analyze();
+            }),
+            new Path("AsyncContextPropagationLossDetector", "a task that finds its submitter's tenant missing", () -> {
+                var d = new AsyncContextPropagationLossDetector();
+                Object task = new Object();
+                d.recordHandOff(task, "tenantId", "acme");
+                d.recordRead(task, "tenantId", null);
+                return d.analyze();
+            }),
+            new Path("IntrinsicMonitorOnSynchronizerDetector", "synchronized on a ReentrantLock", () -> {
+                var d = new IntrinsicMonitorOnSynchronizerDetector();
+                d.recordObservedMonitorEnter(new java.util.concurrent.locks.ReentrantLock());
+                return d.analyze();
+            }),
+            new Path("DiscardedTaskFutureDetector", "a full pool with DiscardPolicy", () -> {
+                var d = new DiscardedTaskFutureDetector();
+                var gate = new java.util.concurrent.CountDownLatch(1);
+                var pool = new java.util.concurrent.ThreadPoolExecutor(1, 1, 1,
+                        java.util.concurrent.TimeUnit.SECONDS, new java.util.concurrent.SynchronousQueue<>(),
+                        new java.util.concurrent.ThreadPoolExecutor.DiscardPolicy());
+                try {
+                    pool.execute(() -> {
+                        try {
+                            gate.await();
+                        } catch (InterruptedException e) {
+                            Thread.currentThread().interrupt();
+                        }
+                    });
+                    d.recordSubmitted(pool, pool.submit(() -> "dropped"), "loader");
+                    gate.countDown();
+                    return d.analyze();
+                } finally {
+                    pool.shutdownNow();
+                }
+            }),
+            new Path("SharedServiceLoaderDetector", "one loader, two threads", () -> {
+                var d = new SharedServiceLoaderDetector();
+                var loader = java.util.ServiceLoader.load(java.nio.file.spi.FileSystemProvider.class);
+                d.recordAccess(loader, "providers", "iterator");
+                Thread other = new Thread(() -> d.recordAccess(loader, "providers", "iterator"));
+                other.start();
+                try {
+                    other.join();
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                }
+                return d.analyze();
+            }),
+            new Path("BlockingCleanerActionDetector", "an action that blocks its Cleaner's thread", () -> {
+                var d = new BlockingCleanerActionDetector();
+                var ran = new java.util.concurrent.CountDownLatch(1);
+                java.lang.ref.Cleaner.create().register(new Object(), () -> {
+                    d.recordBlockingCall("Thread.sleep");
+                    ran.countDown();
+                });
+                try {
+                    for (int i = 0; i < 500 && ran.getCount() > 0; i++) {
+                        System.gc();
+                        ran.await(20, java.util.concurrent.TimeUnit.MILLISECONDS);
+                    }
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                }
+                return d.analyze();
+            }),
+            new Path("FileCheckThenActDetector", "a write after another thread's", () -> {
+                var d = new FileCheckThenActDetector();
+                var model = java.nio.file.Path.of("model.bin");
+                d.recordCheckedAbsent(model);
+                Thread other = new Thread(() -> d.recordWrite(model));
+                other.start();
+                try {
+                    other.join();
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                }
+                d.recordWrite(model);
+                return d.analyze();
+            }),
+            new Path("UnreachableMaxPoolSizeDetector", "a backlog on an unbounded queue", () -> {
+                var d = new UnreachableMaxPoolSizeDetector();
+                var gate = new java.util.concurrent.CountDownLatch(1);
+                var running = new java.util.concurrent.CountDownLatch(1);
+                var pool = new java.util.concurrent.ThreadPoolExecutor(1, 4, 1,
+                        java.util.concurrent.TimeUnit.SECONDS, new java.util.concurrent.LinkedBlockingQueue<>());
+                try {
+                    pool.execute(() -> {
+                        running.countDown();
+                        try {
+                            gate.await();
+                        } catch (InterruptedException e) {
+                            Thread.currentThread().interrupt();
+                        }
+                    });
+                    running.await();
+                    pool.execute(() -> { });
+                    d.recordTaskSubmitted(pool, "orders");
+                    return d.analyze();
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                    return d.analyze();
+                } finally {
+                    gate.countDown();
+                    pool.shutdownNow();
+                }
+            }),
+            new Path("VirtualThreadNativeCarrierHoldDetector", "a virtual thread held in a native call 12 ms", () -> {
+                var d = new VirtualThreadNativeCarrierHoldDetector();
+                Thread vt = Thread.ofVirtual().start(() -> {
+                    d.recordNativeEnter("fsync");
+                    try {
+                        Thread.sleep(12);
+                    } catch (InterruptedException e) {
+                        Thread.currentThread().interrupt();
+                    } finally {
+                        d.recordNativeExit("fsync");
+                    }
+                });
+                try {
+                    vt.join();
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                }
+                return d.analyze();
+            }),
+            new Path("KotlinFlowAndChannelConcurrencyDetector", "two emitters inside emit on one collector", () -> {
+                var d = new KotlinFlowAndChannelConcurrencyDetector();
+                Object collector = new Object();
+                d.recordEmitStart(collector, "a");
+                d.recordEmitStart(collector, "b");
+                return d.analyze();
+            }),
+            new Path("UnstructuredCoroutineLeakDetector", "a launched job still active when the run ends", () -> {
+                var d = new UnstructuredCoroutineLeakDetector();
+                d.recordLaunched(new ActiveJob(), "GlobalScope.launch");
+                return d.analyze();
+            }),
+            new Path("CoroutineCancellationSwallowingDetector", "a cancelled job that caught its cancellation and went on", () -> {
+                var d = new CoroutineCancellationSwallowingDetector();
+                java.util.concurrent.CompletableFuture<Void> job = new java.util.concurrent.CompletableFuture<>();
+                job.cancel(false);
+                d.recordCaught(job, new java.util.concurrent.CancellationException());
+                d.recordContinued(job, "poll");
+                return d.analyze();
+            }),
+            new Path("MappedByteBufferLifecycleRaceDetector", "a mapping used after its unmap", () -> {
+                var d = new MappedByteBufferLifecycleRaceDetector();
+                java.nio.ByteBuffer mapping = java.nio.ByteBuffer.allocateDirect(64);
+                d.recordMapped(java.nio.file.Path.of("segment.log"), mapping, 0);
+                d.recordUnmap(mapping);
+                d.recordAccess(mapping);
+                return d.analyze();
+            }),
+            new Path("NioAsyncChannelConcurrencyDetector", "a second write while one is pending", () -> {
+                var d = new NioAsyncChannelConcurrencyDetector();
+                Object channel = new Object();
+                d.recordWrite(channel, java.nio.ByteBuffer.allocate(8));
+                d.recordWrite(channel, java.nio.ByteBuffer.allocate(8));
+                return d.analyze();
+            }),
+            new Path("NioSelectorConcurrencyDetector", "a key set read off the selecting thread", () -> {
+                var d = new NioSelectorConcurrencyDetector();
+                try (java.nio.channels.Selector selector = java.nio.channels.Selector.open()) {
+                    d.recordSelect(selector);
+                    Thread other = new Thread(() -> d.recordKeySetAccess(selector));
+                    other.start();
+                    other.join();
+                    return d.analyze();
+                } catch (java.io.IOException e) {
+                    throw new java.io.UncheckedIOException(e);
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                    return d.analyze();
+                }
+            }),
+            new Path("NioFileLockConcurrencyDetector", "two threads locking one file's whole range", () -> {
+                var d = new NioFileLockConcurrencyDetector();
+                java.nio.file.Path file = java.nio.file.Path.of("journal.bin");
+                d.recordLockAttempt(file, 0, Long.MAX_VALUE);
+                Thread other = new Thread(() -> d.recordLockAttempt(file, 0, Long.MAX_VALUE));
+                other.start();
+                try {
+                    other.join();
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                }
+                return d.analyze();
+            }),
             new Path("LockUpgradeDeadlockDetector", "write lock attempted under the read lock", () -> {
                 var d = new LockUpgradeDeadlockDetector();
                 var lock = new ReentrantReadWriteLock();
@@ -1476,8 +1708,7 @@ class StructuredViolationCoverageTest {
      * The severity each detector structured in #801 resolved to from its text before, measured with
      * a probe over the drivers above on the commit that added them: the severity marker in the
      * report's text where it carried one, else its {@code DetectorDefaultSeverity} entry, which the
-     * migration then deleted. The structured findings must state the same, or the change moved what
-     * a {@code failOn} gate fails on.
+     * migration then deleted. An entry that differs says why.
      */
     private static final java.util.Map<String, IssueSeverity> SEVERITY_KEPT_IN_801 = java.util.Map.ofEntries(
             java.util.Map.entry("SynchronizedOnLiteralDetector", IssueSeverity.HIGH),
@@ -1525,9 +1756,12 @@ class StructuredViolationCoverageTest {
             java.util.Map.entry("SynchronizerMonitor", IssueSeverity.CRITICAL),
             java.util.Map.entry("ParallelStreamDetector", IssueSeverity.HIGH),
             java.util.Map.entry("LazyInitRaceDetector", IssueSeverity.HIGH),
-            java.util.Map.entry("LockLeakDetector", IssueSeverity.CRITICAL),
+            // CRITICAL before #801. Its grades have been judged at HIGH since then, and #1583 made the
+            // structured findings say what the gate judges.
+            java.util.Map.entry("LockLeakDetector", IssueSeverity.HIGH),
             java.util.Map.entry("HttpClientConcurrencyDetector", IssueSeverity.HIGH),
-            java.util.Map.entry("BlockingQueueDetector", IssueSeverity.MEDIUM),
+            // MEDIUM before #801, HIGH at the gate since (#1583).
+            java.util.Map.entry("BlockingQueueDetector", IssueSeverity.HIGH),
             java.util.Map.entry("BusyWaitDetector", IssueSeverity.MEDIUM),
             java.util.Map.entry("CacheConcurrencyDetector", IssueSeverity.HIGH),
             java.util.Map.entry("CompletableFutureChainDetector", IssueSeverity.HIGH),
@@ -1560,7 +1794,8 @@ class StructuredViolationCoverageTest {
             java.util.Map.entry("CyclicBarrierDetector", IssueSeverity.CRITICAL),
             java.util.Map.entry("PhaserDetector", IssueSeverity.CRITICAL),
             java.util.Map.entry("WaitTimeoutDetector", IssueSeverity.CRITICAL),
-            java.util.Map.entry("ThreadLeakDetector", IssueSeverity.MEDIUM),
+            // MEDIUM before #801, HIGH at the gate since (#1583).
+            java.util.Map.entry("ThreadLeakDetector", IssueSeverity.HIGH),
             java.util.Map.entry("SleepInLockDetector", IssueSeverity.MEDIUM),
             java.util.Map.entry("UnboundedQueueDetector", IssueSeverity.MEDIUM),
             java.util.Map.entry("VolatileArrayDetector", IssueSeverity.HIGH),
@@ -1690,6 +1925,37 @@ class StructuredViolationCoverageTest {
                         + "so the failOn gate falls back to reading the text for exactly this "
                         + "finding. Add a Violation beside the text line, at the severity the text "
                         + "resolves to:\n  " + String.join("\n  ", textOnly));
+    }
+
+    /**
+     * The gate judges a graded report by its grades, a listener gets the most severe structured
+     * finding, and the JSON and SARIF output with it. Two values for one finding fail a build at
+     * HIGH over something the report calls MEDIUM (#1583).
+     */
+    @Test
+    @DisplayName("a graded report tells listeners the severity the failOn gate judges")
+    void gradesAndStructuredFindingsStateOneSeverity() {
+        List<String> disagreeing = new ArrayList<>();
+        int graded = 0;
+        for (Path path : PATHS) {
+            Object report = drive(path);
+            Optional<IssueSeverity> gate = report instanceof GradedFindings findings
+                    ? findings.grades().stream().map(GradedFindings.Grade::severity).min(java.util.Comparator.naturalOrder())
+                    : Optional.empty();
+            if (gate.isEmpty()) {
+                continue;
+            }
+            graded++;
+            Optional<IssueSeverity> structured = DetectorDefaultSeverity.structuredIn(report);
+            if (!structured.equals(gate)) {
+                disagreeing.add(path + ": the gate judges " + gate.get() + ", listeners read "
+                        + structured.map(Enum::name).orElse("nothing"));
+            }
+        }
+        assertTrue(graded > 0, "no driven report is graded, so this test compared nothing");
+        assertTrue(disagreeing.isEmpty(),
+                "The most severe grade and the most severe structured finding must agree:\n  "
+                        + String.join("\n  ", disagreeing));
     }
 
     @Test
@@ -1861,5 +2127,12 @@ class StructuredViolationCoverageTest {
 
         @SuppressWarnings("unused")
         volatile int count;
+    }
+
+    /** A job that stays active, as a kotlinx Job read through its public isActive(). */
+    public static final class ActiveJob {
+        public boolean isActive() {
+            return true;
+        }
     }
 }

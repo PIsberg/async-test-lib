@@ -17,6 +17,7 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeoutException;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.BiFunction;
 import java.util.function.Consumer;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -888,6 +889,27 @@ class AgentMapCheckThenActHooksTest {
     }
 
     @Test
+    @DisplayName("a poll typed BlockingQueue that returned a job withdraws the check as Queue.poll does (#2206 review)")
+    @SuppressWarnings("unchecked")
+    void aBlockingQueuePollThatFoundAJobWithdrawsTheCheck() throws Exception {
+        AsyncTestContext context = newContext();
+        Map<Object, Object> jobs = new ConcurrentHashMap<>();
+        java.util.concurrent.BlockingQueue<Object> queue = new java.util.concurrent.LinkedBlockingQueue<>();
+        jobs.put("k", queue);
+        try (Role drainer = new Role("drainer", context); Role producer = new Role("producer", context)) {
+            drainer.run(() -> assertTrue(AgentCollectionHooks.queueIsEmpty(
+                    (java.util.Queue<Object>) AgentCollectionHooks.mapGet(jobs, "k"))));
+            producer.run(() -> offerAndReadBack(jobs, "job-1"));
+            drainer.run(() -> assertTrue("job-1".equals(AgentConcurrencyUtilHooks.poll(queue))));
+            producer.run(() -> offerAndReadBack(jobs, "job-2"));
+            drainer.run(() -> assertTrue(AgentCollectionHooks.mapRemove(jobs, "k", queue)));
+        }
+        NonAtomicConcurrentMapUpdateDetector.Report report = reportOf(context);
+        assertFalse(report.hasIssues(), "the drainer took a job after its check, so dropping the queue was "
+                + "a discard on purpose: " + report);
+    }
+
+    @Test
     @DisplayName("a woven peek that saw a job after the isEmpty() withdraws the check (#2115)")
     @SuppressWarnings("unchecked")
     void aPeekThatSawAJobWithdrawsTheCheck() throws Exception {
@@ -1663,6 +1685,356 @@ class AgentMapCheckThenActHooksTest {
         }
     }
 
+    /**
+     * A loader misses {@code key} and stores after {@code other} ran on a second thread, the order a
+     * cache is left stale by (#1945).
+     */
+    private static NonAtomicConcurrentMapUpdateDetector.Report writeBackAround(
+            Map<Object, Object> cache, Runnable other, Runnable afterwards) throws InterruptedException {
+        AsyncTestContext context = newContext();
+        java.util.concurrent.atomic.AtomicInteger roles = new java.util.concurrent.atomic.AtomicInteger();
+        together(context, meet -> {
+            boolean loads = roles.getAndIncrement() == 0;
+            if (loads) {
+                AgentCollectionHooks.mapGet(cache, "user-1");
+            }
+            meet.run();
+            if (!loads) {
+                other.run();
+            }
+            meet.run();
+            if (loads) {
+                afterwards.run();
+            }
+        });
+        return reportOf(context);
+    }
+
+    private static boolean staleWriteBack(NonAtomicConcurrentMapUpdateDetector.Report report) {
+        return report.violations.stream().anyMatch(v -> v.startsWith("Stale write-back"));
+    }
+
+    @Test
+    @DisplayName("a value put back after another thread's remove of the missed key is reported (#1945)")
+    void aPutOverAnInvalidationThatFoundNothingIsReported() throws InterruptedException {
+        for (Map<Object, Object> cache : List.of(new ConcurrentHashMap<>(), new HashMap<>())) {
+            NonAtomicConcurrentMapUpdateDetector.Report report = writeBackAround(cache,
+                    () -> AgentCollectionHooks.mapRemove(cache, "user-1"),
+                    () -> AgentCollectionHooks.mapPut(cache, "user-1", "old"));
+            assertTrue(staleWriteBack(report), "miss, remove by another thread, put: " + report);
+            int at = report.violations.indexOf(report.violations.stream()
+                    .filter(v -> v.startsWith("Stale write-back")).findFirst().orElseThrow());
+            assertTrue(report.violations.get(at).contains("'user-1'"), report.violations.get(at));
+            assertEquals(TrustTier.PROMPT, report.grades().get(at).tier(),
+                    "the order was seen; when the value was read was not");
+        }
+    }
+
+    @Test
+    @DisplayName("a value put back, or offered with putIfAbsent, after another thread's clear is reported (#1945)")
+    void aPutOverAClearIsReported() throws InterruptedException {
+        Map<Object, Object> cache = new ConcurrentHashMap<>();
+        assertTrue(staleWriteBack(writeBackAround(cache, () -> AgentCollectionHooks.mapClear(cache),
+                () -> AgentCollectionHooks.mapPut(cache, "user-1", "old"))), "put after a clear");
+        Map<Object, Object> offered = new ConcurrentHashMap<>();
+        assertTrue(staleWriteBack(writeBackAround(offered, () -> AgentCollectionHooks.mapClear(offered),
+                () -> AgentCollectionHooks.mapPutIfAbsent(offered, "user-1", "old"))),
+                "putIfAbsent stores as well once the map is empty, so it does not help here");
+    }
+
+    @Test
+    @DisplayName("an anonymous map is named by its class and a few threads stand for many (#1945)")
+    void aLongRunReadsWell() throws Exception {
+        Map<Object, Object> lru = new java.util.LinkedHashMap<>(16, 0.75f, true) {
+            private static final long serialVersionUID = 1L;
+
+            @Override
+            protected boolean removeEldestEntry(Map.Entry<Object, Object> eldest) {
+                return size() > 100;
+            }
+        };
+        assertNamedAndShort(lru, "LinkedHashMap@");
+        assertNamedAndShort(new ConcurrentHashMap<>() {
+            private static final long serialVersionUID = 1L;
+        }, "ConcurrentHashMap@");
+    }
+
+    private static void assertNamedAndShort(Map<Object, Object> lru, String name) throws Exception {
+        AsyncTestContext context = newContext();
+        for (int i = 0; i < 8; i++) {
+            String key = "user-" + i;
+            try (Role loader = new Role("loader-" + i, context); Role clearer = new Role("clearer-" + i, context)) {
+                loader.run(() -> AgentCollectionHooks.mapGet(lru, key));
+                clearer.run(() -> AgentCollectionHooks.mapClear(lru));
+                loader.run(() -> AgentCollectionHooks.mapPut(lru, key, "old"));
+            }
+        }
+        String finding = reportOf(context).violations.stream()
+                .filter(v -> v.startsWith("Stale write-back")).findFirst().orElseThrow();
+        assertTrue(finding.startsWith("Stale write-back on " + name), finding);
+        assertTrue(finding.contains("8 time(s)"), finding);
+        assertEquals(5, finding.split("loader-", -1).length - 1, finding);
+        assertEquals(5, finding.split("clearer-", -1).length - 1, finding);
+    }
+
+    @Test
+    @DisplayName("misses in other maps during the load do not make the detector forget the first (#1945)")
+    void missesInOtherMapsDuringTheLoadChangeNothing() throws InterruptedException {
+        Map<Object, Object> cache = new ConcurrentHashMap<>();
+        assertTrue(staleWriteBack(writeBackAround(cache, () -> AgentCollectionHooks.mapClear(cache), () -> {
+            for (int i = 0; i < 50; i++) { // a query looks in many maps of its own: MyBatis's does
+                AgentCollectionHooks.mapGet(new HashMap<>(), "setting-" + i);
+            }
+            AgentCollectionHooks.mapPut(cache, "user-1", "old");
+        })));
+    }
+
+    @Test
+    @DisplayName("a load that looks again after the invalidation is silent (#1945)")
+    void aLoadStartedAfterTheInvalidationIsSilent() throws InterruptedException {
+        Map<Object, Object> cache = new ConcurrentHashMap<>();
+        assertFalse(staleWriteBack(writeBackAround(cache, () -> AgentCollectionHooks.mapClear(cache), () -> {
+            AgentCollectionHooks.mapGet(cache, "user-1");
+            AgentCollectionHooks.mapPut(cache, "user-1", "new");
+        })), "the value put was loaded after the clear");
+        Map<Object, Object> computed = new ConcurrentHashMap<>();
+        assertFalse(staleWriteBack(writeBackAround(computed, () -> AgentCollectionHooks.mapRemove(computed, "user-1"),
+                () -> AgentCollectionHooks.mapComputeIfAbsent(computed, "user-1", k -> "new"))),
+                "computeIfAbsent loads inside the call, which is the fix");
+    }
+
+    @Test
+    @DisplayName("a loader that saw the new value before it put is silent (#1945)")
+    void aPutAfterReadingTheNewValueIsSilent() throws InterruptedException {
+        for (Map<Object, Object> cache : List.of(new ConcurrentHashMap<>(), new HashMap<>())) {
+            Runnable replace = () -> {
+                AgentCollectionHooks.mapClear(cache);
+                AgentCollectionHooks.mapPut(cache, "user-1", "new");
+            };
+            for (Runnable sees : List.<Runnable>of(
+                    () -> AgentCollectionHooks.mapGet(cache, "user-1"),
+                    () -> AgentCollectionHooks.mapContainsKey(cache, "user-1"),
+                    () -> AgentCollectionHooks.mapGetOrDefault(cache, "user-1", "none"),
+                    () -> AgentCollectionHooks.mapPutAll(cache, Map.of("user-1", "newest")),
+                    () -> AgentCollectionHooks.mapRemove(cache, "user-1"),
+                    () -> AgentCollectionHooks.mapPutIfAbsent(cache, "user-1", "old"),
+                    () -> AgentCollectionHooks.mapComputeIfAbsent(cache, "user-1", k -> "old"),
+                    () -> AgentCollectionHooks.mapMerge(cache, "user-1", "old", (a, b) -> a))) {
+                cache.clear();
+                assertFalse(staleWriteBack(writeBackAround(cache, replace, () -> {
+                    sees.run();
+                    AgentCollectionHooks.mapPut(cache, "user-1", "newer");
+                })), "the put follows a look at the value the invalidation left: " + cache.getClass());
+            }
+        }
+    }
+
+    @Test
+    @DisplayName("a clear right after size() bounds the map and is silent (#1945)")
+    void aClearThatBoundsTheMapIsSilent() throws InterruptedException {
+        Map<Object, Object> memo = new ConcurrentHashMap<>();
+        assertFalse(staleWriteBack(writeBackAround(memo, () -> {
+            if (AgentCollectionHooks.mapSize(memo) >= 0) {
+                AgentCollectionHooks.mapClear(memo);
+            }
+        }, () -> AgentCollectionHooks.mapPut(memo, "user-1", "pure"))));
+        Map<Object, Object> cache = new ConcurrentHashMap<>();
+        assertTrue(staleWriteBack(writeBackAround(cache, () -> {
+            AgentCollectionHooks.mapSize(cache);
+            AgentCollectionHooks.mapGet(cache, "user-2");
+            AgentCollectionHooks.mapClear(cache);
+        }, () -> AgentCollectionHooks.mapPut(cache, "user-1", "old"))), "a size asked earlier decides nothing");
+    }
+
+    /** A key a sorted map orders by {@code id}, whose own equality must not be asked. */
+    private record Hostile(String id) {
+        @Override
+        public int hashCode() {
+            throw new IllegalStateException("a sorted map never asks");
+        }
+
+        @Override
+        public boolean equals(Object o) {
+            throw new IllegalStateException("a sorted map never asks");
+        }
+    }
+
+    @Test
+    @DisplayName("a key's own equals and hashCode are not called for a map that does not call them (#1945)")
+    void aKeysOwnEqualityIsNotAskedForAMapThatDoesNotAskIt() throws InterruptedException {
+        Hostile key = new Hostile("a");
+        Hostile twin = new Hostile("a");
+        Map<Object, Object> sorted = new java.util.concurrent.ConcurrentSkipListMap<>(
+                java.util.Comparator.comparing(k -> ((Hostile) k).id()));
+        AsyncTestContext context = newContext();
+        java.util.concurrent.atomic.AtomicInteger roles = new java.util.concurrent.atomic.AtomicInteger();
+        together(context, meet -> {
+            boolean loads = roles.getAndIncrement() == 0;
+            if (loads) {
+                AsyncTestContext.nonAtomicConcurrentMapUpdateDetector().agentMissed(sorted, twin);
+                AsyncTestContext.nonAtomicConcurrentMapUpdateDetector().agentMissed(sorted, key);
+            }
+            meet.run();
+            if (!loads) {
+                AgentCollectionHooks.mapRemove(new java.util.TreeMap<>(
+                        java.util.Comparator.comparing(k -> ((Hostile) k).id())), key);
+                AsyncTestContext.nonAtomicConcurrentMapUpdateDetector().agentInvalidated(sorted, key, false,
+                        AsyncTestContext.nonAtomicConcurrentMapUpdateDetector().agentPosition());
+            }
+            meet.run();
+            if (loads) {
+                AsyncTestContext.nonAtomicConcurrentMapUpdateDetector().agentStored(sorted, key,
+                        AsyncTestContext.nonAtomicConcurrentMapUpdateDetector().agentNow());
+            }
+        });
+    }
+
+    @Test
+    @DisplayName("an IdentityHashMap of keys that contain each other is walked as before (#1945)")
+    void cyclicKeysOfAnIdentityMapAreNotHashed() {
+        List<Object> p = new ArrayList<>();
+        List<Object> q = new ArrayList<>();
+        p.add(q);
+        q.add(p);
+        AsyncTestContext context = newContext();
+        AsyncTestContext.install(context);
+        try {
+            Map<Object, Object> visited = new java.util.IdentityHashMap<>();
+            assertNull(AgentCollectionHooks.mapGet(visited, p));
+            assertNull(AgentCollectionHooks.mapGet(visited, q));
+            assertNull(AgentCollectionHooks.mapRemove(visited, p));
+            assertNull(AgentCollectionHooks.mapPut(visited, q, "seen"));
+        } finally {
+            AsyncTestContext.uninstall();
+        }
+    }
+
+    /** A key whose {@code equals} casts without asking, as hand-written ones do. */
+    private record Casting(int hash) {
+        @Override
+        public int hashCode() {
+            return hash;
+        }
+
+        @Override
+        public boolean equals(Object o) {
+            return ((Casting) o).hash == hash;
+        }
+    }
+
+    @Test
+    @DisplayName("a key's equals that throws on another absent key stays inside the detector (#1945)")
+    void anEqualsThatThrowsIsNotTheProgramsToSee() {
+        AsyncTestContext context = newContext();
+        AsyncTestContext.install(context);
+        try {
+            Map<Object, Object> empty = new HashMap<>();
+            assertNull(AgentCollectionHooks.mapGet(empty, new Casting(7)));
+            assertNull(AgentCollectionHooks.mapGet(empty, 7));
+            assertNull(AgentCollectionHooks.mapGet(empty, new Casting(7)));
+            assertNull(AgentCollectionHooks.mapRemove(empty, 7));
+            assertNull(AgentCollectionHooks.mapRemove(empty, new Casting(7)));
+        } finally {
+            AsyncTestContext.uninstall();
+        }
+    }
+
+    @Test
+    @DisplayName("an invalidation that returned after the store left nothing stale (#1945)")
+    void aClearAfterTheStoreIsSilent() throws Exception {
+        AsyncTestContext context = newContext();
+        java.util.concurrent.atomic.AtomicReference<Runnable> afterTheStore = new AtomicReference<>();
+        Map<Object, Object> cache = new ConcurrentHashMap<>() {
+            private static final long serialVersionUID = 1L;
+
+            @Override
+            public Object putIfAbsent(Object key, Object value) {
+                Object present = super.putIfAbsent(key, value);
+                afterTheStore.get().run(); // before the hook sees the call return
+                return present;
+            }
+        };
+        try (Role loader = new Role("loader", context); Role clearer = new Role("clearer", context)) {
+            afterTheStore.set(() -> {
+                try {
+                    clearer.run(() -> AgentCollectionHooks.mapClear(cache));
+                } catch (Exception e) {
+                    throw new IllegalStateException(e);
+                }
+            });
+            loader.run(() -> AgentCollectionHooks.mapGet(cache, "user-1"));
+            loader.run(() -> AgentCollectionHooks.mapPutIfAbsent(cache, "user-1", "loaded"));
+        }
+        assertTrue(cache.isEmpty(), "the clear came last");
+        assertFalse(staleWriteBack(reportOf(context)));
+    }
+
+    @Test
+    @DisplayName("a missed WeakHashMap key is not kept alive (#1945)")
+    void aMissedKeyOfAWeakMapIsNotKeptAlive() throws InterruptedException {
+        AsyncTestContext context = newContext();
+        AsyncTestContext.install(context);
+        try {
+            Map<Object, Object> weak = new java.util.WeakHashMap<>();
+            java.lang.ref.WeakReference<Object> key = missedIn(weak);
+            for (int i = 0; i < 100 && key.get() != null; i++) {
+                System.gc();
+                Thread.sleep(10);
+            }
+            assertNull(key.get(), "the detector's memory of the miss keeps the key");
+        } finally {
+            AsyncTestContext.uninstall();
+        }
+    }
+
+    private static java.lang.ref.WeakReference<Object> missedIn(Map<Object, Object> map) {
+        Object key = new Object();
+        AgentCollectionHooks.mapGet(map, key);
+        return new java.lang.ref.WeakReference<>(key);
+    }
+
+    @Test
+    @DisplayName("an equal key built anew is the same key of a hashing map (#1945)")
+    void anEqualKeyIsTheSameKeyOfAHashMap() throws InterruptedException {
+        record Id(String table, long row) { }
+        Map<Object, Object> cache = new ConcurrentHashMap<>();
+        AsyncTestContext context = newContext();
+        java.util.concurrent.atomic.AtomicInteger roles = new java.util.concurrent.atomic.AtomicInteger();
+        together(context, meet -> {
+            boolean loads = roles.getAndIncrement() == 0;
+            if (loads) {
+                AgentCollectionHooks.mapGet(cache, new Id("user", 1));
+            }
+            meet.run();
+            if (!loads) {
+                AgentCollectionHooks.mapRemove(cache, new Id("user", 1));
+            }
+            meet.run();
+            if (loads) {
+                AgentCollectionHooks.mapPut(cache, new Id("user", 1), "old");
+            }
+        });
+        assertTrue(staleWriteBack(reportOf(context)));
+    }
+
+    @Test
+    @DisplayName("an eviction, another key's removal and the loader's own removal are silent (#1945)")
+    void whatInvalidatesNothingUnderWayIsSilent() throws InterruptedException {
+        Map<Object, Object> evicting = new ConcurrentHashMap<>();
+        assertFalse(staleWriteBack(writeBackAround(evicting, () -> {
+            AgentCollectionHooks.mapPut(evicting, "user-1", "theirs");
+            AgentCollectionHooks.mapRemove(evicting, "user-1");
+        }, () -> AgentCollectionHooks.mapPut(evicting, "user-1", "mine"))), "the removal found an entry");
+        Map<Object, Object> other = new ConcurrentHashMap<>();
+        assertFalse(staleWriteBack(writeBackAround(other, () -> AgentCollectionHooks.mapRemove(other, "user-2"),
+                () -> AgentCollectionHooks.mapPut(other, "user-1", "mine"))), "another key");
+        Map<Object, Object> own = new ConcurrentHashMap<>();
+        assertFalse(staleWriteBack(writeBackAround(own, () -> { }, () -> {
+            AgentCollectionHooks.mapRemove(own, "user-1");
+            AgentCollectionHooks.mapPut(own, "user-1", "mine");
+        })), "the loader removed the key itself");
+    }
+
     /** A concurrent map outside the JDK that counts its gets. */
     private static final class CountingMap extends ConcurrentHashMap<Object, Object> {
         private static final long serialVersionUID = 1L;
@@ -1701,5 +2073,309 @@ class AgentMapCheckThenActHooksTest {
         } finally {
             AsyncTestContext.uninstall();
         }
+    }
+
+    /**
+     * A walker takes a view of {@code map} and clears it after {@code other} ran on a second thread and
+     * {@code before} on its own, the order an entry is thrown away unseen by (#2013).
+     */
+    private static NonAtomicConcurrentMapUpdateDetector.Report clearAfterAWalk(
+            Map<Object, Object> map, Consumer<Map<Object, Object>> walk, Runnable other, Runnable before)
+            throws InterruptedException {
+        AsyncTestContext context = newContext();
+        java.util.concurrent.atomic.AtomicInteger roles = new java.util.concurrent.atomic.AtomicInteger();
+        together(context, meet -> {
+            boolean walks = roles.getAndIncrement() == 0;
+            if (walks) {
+                walk.accept(map);
+            }
+            meet.run();
+            if (!walks) {
+                other.run();
+            }
+            meet.run();
+            if (walks) {
+                before.run();
+                AgentCollectionHooks.mapClear(map);
+            }
+        });
+        return reportOf(context);
+    }
+
+    private static boolean clearedAfterAWalk(NonAtomicConcurrentMapUpdateDetector.Report report) {
+        return report.violations.stream().anyMatch(v -> v.startsWith("Cleared after a walk"));
+    }
+
+    private static Map<Object, Object> open() {
+        Map<Object, Object> open = new ConcurrentHashMap<>();
+        open.put("first", "open");
+        return open;
+    }
+
+    private static final Consumer<Map<Object, Object>> VALUES = map -> AgentCollectionHooks.mapValues(map).forEach(v -> { });
+
+    @Test
+    @DisplayName("an entry put in between a walk and the walker's clear is reported, however either is made (#2013)")
+    void anEntryClearedUnseenIsReported() throws InterruptedException {
+        List<Consumer<Map<Object, Object>>> walks = List.of(VALUES,
+                map -> AgentCollectionHooks.mapEntrySet(map).forEach(e -> { }),
+                map -> AgentCollectionHooks.mapKeySet(map).forEach(k -> { }),
+                map -> AgentCollectionHooks.mapForEach(map, (k, v) -> { }));
+        List<Consumer<Map<Object, Object>>> puts = List.of(
+                map -> AgentCollectionHooks.mapPut(map, "late", "open"),
+                map -> AgentCollectionHooks.mapPutIfAbsent(map, "late", "open"),
+                map -> AgentCollectionHooks.mapComputeIfAbsent(map, "late", k -> "open"),
+                map -> AgentCollectionHooks.mapCompute(map, "late", (k, held) -> "open"),
+                map -> AgentCollectionHooks.mapMerge(map, "late", "open", (held, more) -> more),
+                map -> AgentCollectionHooks.mapPutAll(map, Map.of("late", "open", "first", "again")));
+        for (Consumer<Map<Object, Object>> walk : walks) {
+            for (Consumer<Map<Object, Object>> put : puts) {
+                Map<Object, Object> open = open();
+                NonAtomicConcurrentMapUpdateDetector.Report report =
+                        clearAfterAWalk(open, walk, () -> put.accept(open), () -> { });
+                String found = report.violations.stream().filter(v -> v.startsWith("Cleared after a walk"))
+                        .findFirst().orElse("");
+                assertTrue(found.contains("'late'") && !found.contains("'first'"),
+                        "walk " + walks.indexOf(walk) + ", put " + puts.indexOf(put) + ": " + report);
+                assertEquals(TrustTier.PROMPT, report.grades().get(report.violations.indexOf(found)).tier(),
+                        "the order was seen; what the walk is for was not");
+            }
+        }
+    }
+
+    @Test
+    @DisplayName("one place that clears a new map each time is one finding (#2013)")
+    void onePlaceIsOneFinding() throws InterruptedException {
+        AsyncTestContext context = newContext();
+        java.util.concurrent.atomic.AtomicInteger roles = new java.util.concurrent.atomic.AtomicInteger();
+        List<Map<Object, Object>> maps = List.of(open(), open(), open());
+        together(context, meet -> {
+            boolean walks = roles.getAndIncrement() == 0;
+            for (Map<Object, Object> map : maps) {
+                if (walks) {
+                    VALUES.accept(map);
+                }
+                meet.run();
+                if (!walks) {
+                    AgentCollectionHooks.mapPut(map, "late", "open");
+                }
+                meet.run();
+                if (walks) {
+                    AgentCollectionHooks.mapClear(map);
+                }
+            }
+        });
+        List<String> found = reportOf(context).violations.stream()
+                .filter(v -> v.startsWith("Cleared after a walk")).toList();
+        assertEquals(1, found.size(), found.toString());
+        assertTrue(found.get(0).contains("3 time(s)") && found.get(0).contains("AgentMapCheckThenActHooksTest"),
+                found.get(0));
+    }
+
+    /** A map that lets another store in just after an update of a key it does not hold. */
+    private static final class LateMap extends ConcurrentHashMap<Object, Object> {
+        private static final long serialVersionUID = 1L;
+
+        @Override
+        public Object computeIfPresent(Object key, BiFunction<? super Object, ? super Object, ?> remapping) {
+            Object current = super.computeIfPresent(key, remapping);
+            AgentCollectionHooks.mapPut(this, "late", "open");
+            return current;
+        }
+
+        @Override
+        public Object compute(Object key, BiFunction<? super Object, ? super Object, ?> remapping) {
+            Object current = super.compute(key, remapping);
+            AgentCollectionHooks.mapPut(this, "late", "open");
+            return current;
+        }
+    }
+
+    @Test
+    @DisplayName("an update that found nothing to remove does not hide an entry put in after it (#2013)")
+    void anUpdateThatRemovedNothingHidesNoLateEntry() throws InterruptedException {
+        for (Consumer<Map<Object, Object>> update : List.<Consumer<Map<Object, Object>>>of(
+                map -> AgentCollectionHooks.mapComputeIfPresent(map, "late", (k, held) -> null),
+                map -> AgentCollectionHooks.mapCompute(map, "late", (k, held) -> null))) {
+            Map<Object, Object> open = new LateMap();
+            assertTrue(clearedAfterAWalk(clearAfterAWalk(open, VALUES, () -> update.accept(open), () -> { })));
+        }
+    }
+
+    @Test
+    @DisplayName("a clear that took nothing unseen is silent (#2013)")
+    void aClearThatLostNothingIsSilent() throws InterruptedException {
+        Map<Object, Object> replaced = open();
+        assertFalse(clearedAfterAWalk(clearAfterAWalk(replaced, VALUES,
+                () -> AgentCollectionHooks.mapPut(replaced, "first", "again"), () -> { })), "no new entry");
+        Map<Object, Object> refused = open();
+        assertFalse(clearedAfterAWalk(clearAfterAWalk(refused, VALUES, () -> {
+            AgentCollectionHooks.mapPutIfAbsent(refused, "first", "again");
+            AgentCollectionHooks.mapComputeIfAbsent(refused, "first", k -> "again");
+            AgentCollectionHooks.mapCompute(refused, "first", (k, held) -> "again");
+            AgentCollectionHooks.mapCompute(refused, "late", (k, held) -> null);
+            AgentCollectionHooks.mapMerge(refused, "first", "again", (held, more) -> more);
+            AgentCollectionHooks.mapPutAll(refused, Map.of("first", "again"));
+        }, () -> { })), "nor here");
+        Map<Object, Object> unasked = Collections.synchronizedMap(open()); // the clear cannot ask it either
+        assertFalse(clearedAfterAWalk(clearAfterAWalk(unasked, VALUES, () -> {
+            AgentCollectionHooks.mapCompute(unasked, "first", (k, held) -> "again");
+            AgentCollectionHooks.mapCompute(unasked, "late", (k, held) -> null);
+            AgentCollectionHooks.mapMerge(unasked, "first", "again", (held, more) -> more);
+            AgentCollectionHooks.mapPutAll(unasked, Map.of("first", "again"));
+        }, () -> { })), "nor on a wrapper, where the hook alone decides");
+        for (Consumer<Map<Object, Object>> takes : List.<Consumer<Map<Object, Object>>>of(
+                map -> AgentCollectionHooks.mapRemove(map, "late"),
+                map -> AgentCollectionHooks.mapRemove(map, "late", "open"),
+                map -> AgentCollectionHooks.mapCompute(map, "late", (k, held) -> null),
+                map -> AgentCollectionHooks.mapComputeIfPresent(map, "late", (k, held) -> null),
+                map -> AgentCollectionHooks.mapMerge(map, "late", "open", (held, more) -> null))) {
+            Map<Object, Object> taken = Collections.synchronizedMap(open()); // asked nothing at the clear
+            assertFalse(clearedAfterAWalk(clearAfterAWalk(taken, VALUES, () -> {
+                AgentCollectionHooks.mapPut(taken, "late", "open");
+                takes.accept(taken);
+            }, () -> { })), "taken out again by its owner");
+        }
+        Map<Object, Object> drained = open();
+        assertFalse(clearedAfterAWalk(clearAfterAWalk(drained, VALUES,
+                () -> AgentCollectionHooks.mapPut(drained, "late", "open"),
+                () -> drained.entrySet().removeIf(e -> true))), "taken out where no hook sees the key");
+        Map<Object, Object> early = open();
+        assertFalse(clearedAfterAWalk(clearAfterAWalk(early, map -> { },
+                () -> AgentCollectionHooks.mapPut(early, "late", "open"),
+                () -> VALUES.accept(early))), "the walk came after the entry");
+        Map<Object, Object> cache = open();
+        assertFalse(clearedAfterAWalk(clearAfterAWalk(cache, map -> { },
+                () -> AgentCollectionHooks.mapPut(cache, "late", "open"), () -> { })), "an invalidation walks nothing");
+    }
+
+    @Test
+    @DisplayName("a view taken before the lock and walked under it with the clear is silent (#2013)")
+    void aWalkAndClearUnderTheLockIsSilent() throws InterruptedException {
+        Map<Object, Object> map = Collections.synchronizedMap(open());
+        AsyncTestContext context = newContext();
+        java.util.concurrent.atomic.AtomicInteger roles = new java.util.concurrent.atomic.AtomicInteger();
+        together(context, meet -> {
+            boolean walks = roles.getAndIncrement() == 0;
+            Iterable<Object> view = walks ? iterable(AgentCollectionHooks.mapValues(map)) : List.of();
+            meet.run();
+            if (!walks) {
+                AgentCollectionHooks.mapPut(map, "late", "open");
+            }
+            meet.run();
+            if (walks) {
+                synchronized (map) {
+                    AgentCollectionHooks.iterableIterator(view).forEachRemaining(v -> { });
+                    AgentCollectionHooks.mapClear(map);
+                }
+            }
+        });
+        assertFalse(clearedAfterAWalk(reportOf(context)), "the walk under the lock saw the late entry");
+    }
+
+    private static Iterable<Object> iterable(java.util.Collection<Object> view) {
+        return view;
+    }
+
+    /** A key whose hash collides with every other's, and whose {@code equals} fails once {@code armed}. */
+    private static final class Fragile {
+        static final java.util.concurrent.atomic.AtomicBoolean ARMED = new java.util.concurrent.atomic.AtomicBoolean();
+
+        @Override
+        public int hashCode() {
+            return 1;
+        }
+
+        @Override
+        public boolean equals(Object o) {
+            if (ARMED.get()) {
+                throw new IllegalStateException("a clear never asks");
+            }
+            return this == o;
+        }
+    }
+
+    @Test
+    @DisplayName("a clear asks no key anything that can reach the caller (#2013)")
+    void aThrowingEqualsDoesNotStopTheClear() throws InterruptedException {
+        Map<Object, Object> map = new ConcurrentHashMap<>();
+        Fragile late = new Fragile();
+        clearAfterAWalk(map, VALUES, () -> {
+            AgentCollectionHooks.mapPut(map, late, "open");
+            AgentCollectionHooks.mapPut(map, new Fragile(), "open");
+            map.remove(late); // where no hook sees it, so the clear is asked about a key it must compare
+        }, () -> Fragile.ARMED.set(true));
+        Fragile.ARMED.set(false);
+        assertTrue(map.isEmpty(), "the clear ran");
+    }
+
+    @Test
+    @DisplayName("a walker that used the map for something else before its clear is silent (#2013)")
+    void aWalkThatIsOverIsSilent() throws InterruptedException {
+        List<Consumer<Map<Object, Object>>> uses = List.of(
+                map -> AgentCollectionHooks.mapGet(map, "absent"),
+                AgentCollectionHooks::mapSize,
+                map -> AgentCollectionHooks.mapPut(map, "mine", "open"));
+        for (Consumer<Map<Object, Object>> use : uses) {
+            Map<Object, Object> map = open();
+            assertFalse(clearedAfterAWalk(clearAfterAWalk(map, VALUES,
+                    () -> AgentCollectionHooks.mapPut(map, "late", "open"), () -> use.accept(map))),
+                    "use " + uses.indexOf(use));
+        }
+        Map<Object, Object> removing = open();
+        assertTrue(clearedAfterAWalk(clearAfterAWalk(removing, VALUES,
+                () -> AgentCollectionHooks.mapPut(removing, "late", "open"),
+                () -> AgentCollectionHooks.mapRemove(removing, "first"))), "a removal is the walk's own work");
+    }
+
+    @Test
+    @DisplayName("a walk over the keys that gets each value is a walk, and an entry it got is not unseen (#2013)")
+    void aWalkThatGetsEachValueIsAWalk() throws InterruptedException {
+        Map<Object, Object> open = open();
+        Consumer<Map<Object, Object>> gets = map ->
+                AgentCollectionHooks.mapKeySet(map).forEach(k -> AgentCollectionHooks.mapGet(map, k));
+        assertTrue(clearedAfterAWalk(clearAfterAWalk(open, gets,
+                () -> AgentCollectionHooks.mapPut(open, "late", "open"),
+                () -> AgentCollectionHooks.mapGet(open, "first"))), "the loop's own get ended its walk");
+        Map<Object, Object> seen = open();
+        assertFalse(clearedAfterAWalk(clearAfterAWalk(seen, gets,
+                () -> AgentCollectionHooks.mapPut(seen, "late", "open"),
+                () -> AgentCollectionHooks.mapGet(seen, "late"))), "the walk reached the late entry");
+    }
+
+    @Test
+    @DisplayName("a view asked for one element, and the view of a WeakHashMap, are no walks (#2013)")
+    void whatIsNoWalkIsSilent() throws InterruptedException {
+        Map<Object, Object> asked = open();
+        assertFalse(clearedAfterAWalk(clearAfterAWalk(asked,
+                map -> AgentCollectionHooks.collectionContains(AgentCollectionHooks.mapKeySet(map), "first"),
+                () -> AgentCollectionHooks.mapPut(asked, "late", "open"), () -> { })), "a lookup through the view");
+        Map<Object, Object> weakKeys = new java.util.WeakHashMap<>(open());
+        assertFalse(clearedAfterAWalk(clearAfterAWalk(weakKeys, VALUES,
+                () -> AgentCollectionHooks.mapPut(weakKeys, "late", "open"), () -> { })), "its keys would be kept alive");
+    }
+
+    @Test
+    @DisplayName("an entry taken out where no hook names its key is no loss, whichever JDK map held it (#2013)")
+    void anEntryTakenThroughAViewOrAPollIsSilent() throws InterruptedException {
+        for (Map<Object, Object> map : List.<Map<Object, Object>>of(new HashMap<>(open()),
+                new java.util.LinkedHashMap<>(open()), new java.util.concurrent.ConcurrentSkipListMap<>(open()))) {
+            assertTrue(clearedAfterAWalk(clearAfterAWalk(map, VALUES,
+                    () -> AgentCollectionHooks.mapPut(map, "late", "open"), () -> { })), "left in " + map.getClass());
+            map.put("first", "open");
+            assertFalse(clearedAfterAWalk(clearAfterAWalk(map, VALUES,
+                    () -> AgentCollectionHooks.mapPut(map, "late", "open"),
+                    () -> map.keySet().remove("late"))), "taken from " + map.getClass());
+        }
+    }
+
+    @Test
+    @DisplayName("an entry another thread's clear had taken already is no loss of the walker's (#2013)")
+    void anEntryAnotherClearTookIsSilent() throws InterruptedException {
+        Map<Object, Object> map = new HashMap<>(open()); // no question to a map that is not a ConcurrentHashMap
+        assertFalse(clearedAfterAWalk(clearAfterAWalk(map, VALUES, () -> {
+            AgentCollectionHooks.mapPut(map, "late", "open");
+            AgentCollectionHooks.mapClear(map);
+        }, () -> { })));
     }
 }

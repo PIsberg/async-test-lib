@@ -29,8 +29,8 @@ model, which is somebody else's. In both, the maintainer cannot easily prove the
 
 ## The rules, and the failure each one prevents
 
-**Sweep the published artifact, never the working tree.** The repo's pom stays on the version it
-just released, so a local `mvn install` writes a jar into `~/.m2` under the *release's*
+**Sweep the published artifact, never the working tree.** Before #2130 the repo's pom stayed on the
+version it just released (a tree at a release tag still does), so a local `mvn install` writes a jar into `~/.m2` under the *release's*
 coordinates. Every consumer on the machine then resolves the working tree instead of the artifact
 its users get. On 2026-08-08 that produced a confident, wrong account of which release removed a
 detector constant - the sweep's central finding, derived from the wrong bytes. The preflight now

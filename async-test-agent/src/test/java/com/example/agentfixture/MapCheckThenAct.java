@@ -52,6 +52,37 @@ public final class MapCheckThenAct {
         return value;
     }
 
+    /**
+     * Loads {@code key} on a miss and puts the value back; {@code between} runs after the miss, where
+     * another caller's {@link #invalidate} leaves a stale value behind (#1945).
+     */
+    public static void loadAndPutBack(Map<String, Object> map, String key, Runnable between) {
+        if (map.get(key) == null) {
+            Object loaded = new Object();
+            between.run();
+            map.put(key, loaded);
+        }
+    }
+
+    /** {@link #loadAndPutBack}, reading the key again before it loads: nothing stale goes in (#1945). */
+    public static void lookAgainAndPut(Map<String, Object> map, String key, Runnable between) {
+        if (map.get(key) == null) {
+            between.run();
+            if (map.get(key) == null) {
+                map.put(key, new Object());
+            }
+        }
+    }
+
+    /** Drops {@code key}, or everything when {@code all} is set, because the data behind it changed. */
+    public static void invalidate(Map<String, Object> map, String key, boolean all) {
+        if (all) {
+            map.clear();
+        } else {
+            map.remove(key);
+        }
+    }
+
     /** {@return the value under {@code key}, built once however many callers race}: the fix */
     public static Object buildOnce(Map<String, Object> map, String key) {
         return map.computeIfAbsent(key, k -> new Object());

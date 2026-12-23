@@ -26,6 +26,7 @@ set -euo pipefail
 VERSION="${1:?usage: build-javadoc-site.sh <version> <output-dir>}"
 OUT="${2:?usage: build-javadoc-site.sh <version> <output-dir>}"
 
+
 GROUP_PATH="se/deversity/async-test-lib"
 CENTRAL="https://repo1.maven.org/maven2/${GROUP_PATH}"
 MODULES=(async-test-lib async-test-agent async-test-analysis)
@@ -97,7 +98,13 @@ done
 # --- latest ------------------------------------------------------------------------
 
 versions=$(ls -1 "${OUT}/api" | sort -V)
-latest=$(echo "$versions" | tail -1)
+# Main builds the next -SNAPSHOT between releases (#2130), and sort -V ranks 1.17.0-SNAPSHOT above
+# 1.16.0: latest is the newest release, so a pull request's check builds the site it would deploy.
+# javadoc.yml refuses to deploy from a -SNAPSHOT at all.
+latest=$(echo "$versions" | grep -v -- '-SNAPSHOT$' | tail -1 || true)
+if [[ -z "$latest" ]]; then
+  latest=$(echo "$versions" | tail -1)
+fi
 cp -r "${OUT}/api/${latest}" "${OUT}/api/latest"
 echo "latest   -> ${latest}"
 

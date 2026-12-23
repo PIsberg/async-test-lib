@@ -686,7 +686,7 @@ public class LockLeakDetectorTest {
                 .map(se.deversity.asynctest.report.Violation::message).toList());
         for (se.deversity.asynctest.report.Violation violation : report.structuredViolations) {
             assertEquals("LockLeaks", violation.detector(), violation.toString());
-            assertEquals(IssueSeverity.CRITICAL, violation.severity(), violation.toString());
+            assertEquals(IssueSeverity.HIGH, violation.severity(), violation.toString());
         }
     }
 
@@ -1081,5 +1081,127 @@ public class LockLeakDetectorTest {
             release.countDown();
             worker.join();
         }
+    }
+
+    // ---- where the hold began, as the agent wove it (#1828) --------------------------------------
+
+    private static final String TAKEN = "com.example.Orders#place(Orders.java:42)";
+    private static final String TAKEN_AGAIN = "com.example.Orders#audit(Orders.java:77)";
+
+    @Test
+    void aLeakNamesWhereItsOpenHoldBegan() {
+        LockLeakDetector detector = new LockLeakDetector();
+        ReentrantLock lock = new ReentrantLock();
+        lock.lock();
+        detector.recordLockAcquired(lock, "orders", TAKEN_AGAIN);
+        detector.recordLockReleased(lock, "orders");
+        detector.recordLockAcquired(lock, "orders", TAKEN);
+        lock.lock();
+        detector.recordLockAcquired(lock, "orders", TAKEN_AGAIN);
+        lock.unlock();
+        detector.recordLockReleased(lock, "orders");
+        try {
+            LockLeakDetector.LockLeakReport report = detector.analyze();
+            String text = report.toString();
+            assertTrue(text.contains("accessed at: held since Orders.place(Orders.java:42)"), text);
+            assertFalse(text.contains("Orders.audit"),
+                    "a hold that ended and the re-entry both name another line, and neither is where "
+                            + "the open hold began: " + text);
+            assertEquals(List.of(new SiteCapture.Site("com.example.Orders", "place", "Orders.java", 42)),
+                    report.structuredViolations.get(0).sites());
+        } finally {
+            lock.unlock();
+        }
+    }
+
+    @Test
+    void aHoldRecordedByHandNamesNoPlace() {
+        LockLeakDetector detector = new LockLeakDetector();
+        ReentrantLock lock = new ReentrantLock();
+        detector.recordLockAcquired(lock, "orders", TAKEN);
+        detector.recordLockReleased(lock, "orders");
+        detector.recordLockAcquired(lock, "orders");
+
+        LockLeakDetector.LockLeakReport report = detector.analyze();
+        assertTrue(report.hasIssues(), report.toString());
+        assertFalse(report.toString().contains("accessed at"),
+                "the released hold's place is not this hold's: " + report);
+    }
+
+    @Test
+    void twoLeakedLocksOfOneClassEachNameTheirOwnPlace() {
+        LockLeakDetector detector = new LockLeakDetector();
+        ReentrantLock orders = new ReentrantLock();
+        ReentrantLock audit = new ReentrantLock();
+        // The agent has no name but the class, so both findings read the same.
+        detector.recordLockAcquired(orders, ReentrantLock.class.getName(), TAKEN);
+        detector.recordLockAcquired(audit, ReentrantLock.class.getName(), TAKEN_AGAIN);
+
+        LockLeakDetector.LockLeakReport report = detector.analyze();
+        String text = report.toString();
+        assertTrue(text.contains("held since Orders.place(Orders.java:42)"), text);
+        assertTrue(text.contains("held since Orders.audit(Orders.java:77)"), text);
+        assertEquals(java.util.Set.of(42, 77), report.structuredViolations.stream()
+                .flatMap(v -> v.sites().stream()).map(SiteCapture.Site::lineNumber)
+                .collect(java.util.stream.Collectors.toSet()), text);
+    }
+
+    @Test
+    void aHelperThatLeaksWithoutAPlaceDoesNotNameItsEarlierHold() throws InterruptedException {
+        LockLeakDetector detector = new LockLeakDetector();
+        ReentrantLock lock = new ReentrantLock();
+        Thread helper = new Thread(() -> {
+            lock.lock();
+            detector.recordHelperAcquired(lock, "orders", TAKEN);
+            lock.unlock();
+            detector.recordHelperReleased(lock);
+            lock.lock();
+            detector.recordHelperAcquired(lock, "orders");
+        });
+        helper.start();
+        helper.join();
+
+        LockLeakDetector.LockLeakReport report = detector.analyze();
+        assertTrue(report.hasIssues(), "premise: the helper ended holding the lock");
+        assertFalse(report.toString().contains("accessed at"), report.toString());
+    }
+
+    @Test
+    void aConfirmedLeakNamesOnlyTheHoldersPlace() throws InterruptedException {
+        LockLeakDetector detector = new LockLeakDetector();
+        ReentrantLock lock = new ReentrantLock();
+        Thread releasedUnseen = new Thread(() -> {
+            lock.lock();
+            detector.recordLockAcquired(lock, "orders", TAKEN_AGAIN);
+            lock.unlock(); // in code nothing recorded
+        });
+        releasedUnseen.start();
+        releasedUnseen.join();
+        Thread leaker = new Thread(() -> {
+            lock.lock();
+            detector.recordLockAcquired(lock, "orders", TAKEN);
+        });
+        leaker.start();
+        leaker.join();
+
+        String text = detector.analyze().toString();
+        assertTrue(text.contains("isLocked() confirms it"), "premise: the lock named its holder: " + text);
+        assertTrue(text.contains("held since Orders.place(Orders.java:42)"), text);
+        assertFalse(text.contains("Orders.audit"), "that thread gave the lock back: " + text);
+    }
+
+    @Test
+    void aHelpersLeakNamesWhereItTookTheLock() throws InterruptedException {
+        LockLeakDetector detector = new LockLeakDetector();
+        ReentrantLock lock = new ReentrantLock();
+        Thread helper = new Thread(() -> {
+            lock.lock();
+            detector.recordHelperAcquired(lock, "orders", TAKEN);
+        });
+        helper.start();
+        helper.join();
+
+        String text = detector.analyze().toString();
+        assertTrue(text.contains("accessed at: held since Orders.place(Orders.java:42)"), text);
     }
 }

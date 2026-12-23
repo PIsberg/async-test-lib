@@ -6,7 +6,7 @@ Real-world examples demonstrating common Java concurrency bugs that `@AsyncTest`
 
 Most examples ship the buggy service, a sequential `@Test` that passes on it, and an
 `@AsyncTest` that exposes the bug. **Those `@AsyncTest` demonstrations are `@Disabled`**: 96 of
-the 151 examples have one. That is deliberate: they demonstrate code that fails, so enabling
+the 171 examples have one. That is deliberate: they demonstrate code that fails, so enabling
 them would make the examples pipeline permanently red. Each carries a reason saying so, and
 removing the annotation is the intended way to watch the bug surface.
 
@@ -18,7 +18,7 @@ rather than only that the example compiles. Forty-one examples are written this 
 example from 136 onwards is.
 
 The distinction matters when reading the pipeline's green tick. For the disabled majority, the
-examples pipeline builds all 151 and runs their enabled tests, so it proves those examples
+examples pipeline builds all 171 and runs their enabled tests, so it proves those examples
 **compile and keep working against the current library** — it does not prove any detector
 fires. The check that does that for the library itself is `DetectionCoverageTest` in
 `async-test-lib`, which runs real buggy code through a real `@AsyncTest` and asserts on the
@@ -94,7 +94,7 @@ JavaBean accessors and feeds the detectors for you, see [../docs/AGENT.md](../do
 | 54 | [JDBC Connection Shared](54-jdbc-connection-shared/) | `JdbcConnectionSharedDetector` | Single `Connection` shared across threads — concurrent queries corrupt each other | 🔴 Critical |
 | 55 | [Lazy Init Race](55-lazy-init-race/) | `LazyInitRaceDetector` | Unsynchronized null-check lazy init — multiple threads create separate instances | 🔴 Critical |
 | 56 | [Lock Downgrade](56-lock-downgrade/) | `LockDowngradeDetector` | Write lock released before read lock acquired, so another thread can write in the gap. Reported when a writer is observed inside the gap; the shape alone is also correct code (#355) | 🔴 Critical |
-| 57 | [Lock Leak](57-lock-leak/) | `LockLeakDetector` | Exception between `lock()` and `unlock()` leaves lock permanently held | 🔴 Critical |
+| 57 | [Lock Leak](57-lock-leak/) | `LockLeakDetector` | Exception between `lock()` and `unlock()` leaves lock permanently held | 🟡 High |
 | 58 | [Missed Signal](58-missed-signal/) | `MissedSignalDetector` | `notify()` fired before `wait()` — signal lost, waiter blocks forever | 🔴 Critical |
 | 59 | [Mutable Map Key](59-mutable-map-key/) | `MutableMapKeyDetector` | Mutable object used as `HashMap` key; mutation after insertion makes entry unreachable | 🟡 High |
 | 60 | [Nested Monitor Lockout](60-nested-monitor-lockout/) | `NestedMonitorLockoutDetector` | Thread holds monitor A and calls `wait()` on B; another holds B and notifies A — circular deadlock | 🔴 Critical |
@@ -190,6 +190,26 @@ JavaBean accessors and feeds the detectors for you, see [../docs/AGENT.md](../do
 | 150 | [Process Stream Starvation](150-process-stream-starvation/) | `ProcessStreamStarvationDetector` | `Process.waitFor()` before anyone reads the child's output returns on a quiet command and hangs forever once a verbose one fills its pipe |
 | 151 | [Blocking On A Non-Blocking Thread](151-blocking-on-non-blocking-thread/) | `BlockingOnNonBlockingThreadDetector` | a slow lookup on an event-loop thread answers one quote fine and stalls every quote queued behind it under load | 🟡 Medium |
 | 152 | [Kotlin Mutex Reentrancy](152-kotlin-mutex-reentrancy/) | `KotlinMutexReentrancyDetector` | a `withLock` inside the `withContext` block of the same `withLock` waits for the outer lock, which waits for the block - kotlinx `Mutex` is not reentrant, so the refresh never returns and nothing throws |
+| 153 | [Concurrent Close Race](153-concurrent-close-race/) | `ConcurrentCloseRaceDetector` | a `close()` guarded by a plain `boolean` returns a connection's buffer to the pool twice when two threads close it, and frees it under a reader that already passed the open check | 🔴 High |
+| 154 | [Pooled Object Use After Return](154-pooled-object-use-after-return/) | `PooledObjectUseAfterReturnDetector` | a connection released in both a `catch` and a `finally` sits on a last-in-first-out pool's idle stack twice, and the next two borrowers share one socket | 🔴 Critical |
+| 155 | [Alien Call Under Lock](155-alien-call-under-lock/) | `AlienCallUnderLockDetector` | an event bus that calls its listeners inside its own monitor lends it to a listener that takes the audit log's lock: a deadlock on the first call in the other order | 🟠 High |
+| 156 | [Blocking I/O Under Lock](156-blocking-io-under-lock/) | `BlockingIoUnderLockDetector` | a settings cache that reads its file inside its own monitor makes every lookup, hits included, wait for whichever thread is on the disk | 🟠 High |
+| 157 | [Deadline Outlived Mutation](157-deadline-outlived-mutation/) | `DeadlineOutlivedMutationDetector` | a payment whose first attempt outlives `orTimeout` still writes the ledger beside its retry, so the order is charged twice | 🟠 High |
+| 158 | [Async Context Propagation Loss](158-async-context-propagation-loss/) | `AsyncContextPropagationLossDetector` | an audit task handed to a pool reads the tenant from a `ThreadLocal` the pool thread never had, so the line goes out with no tenant | 🟠 High |
+| 159 | [NIO File Lock Concurrency](159-nio-file-lock-concurrency/) | `NioFileLockConcurrencyDetector` | two threads appending to one journal each take a `FileLock`, which belongs to the whole JVM, so overlapping holds throw `OverlappingFileLockException` | 🟠 High |
+| 160 | [NIO Selector Concurrency](160-nio-selector-concurrency/) | `NioSelectorConcurrencyDetector` | a channel registered with a selecting event loop from another thread, with no `wakeup()`, is not seen until the loop wakes on its own | 🟠 High |
+| 161 | [NIO Async Channel Concurrency](161-nio-async-channel-concurrency/) | `NioAsyncChannelConcurrencyDetector` | four threads write one `AsynchronousSocketChannel`, which allows one pending write; a retry on `WritePendingException` hides the collisions | 🔴 Critical |
+| 162 | [Mapped Byte Buffer Lifecycle Race](162-mapped-byte-buffer-lifecycle-race/) | `MappedByteBufferLifecycleRaceDetector` | a reader passes a closed-flag check on a mapped log segment and reads a slice after the segment was unmapped, which crashes the JVM | 🔴 Critical |
+| 163 | [Coroutine Cancellation Swallowing](163-coroutine-cancellation-swallowing/) | `CoroutineCancellationSwallowingDetector` | a Kotlin poll loop whose catch (e: Exception) catches its own cancellation and keeps turning after cancel() | 🟠 High |
+| 164 | [Unstructured Coroutine Leak](164-unstructured-coroutine-leak/) | `UnstructuredCoroutineLeakDetector` | a Kotlin price refresher launched on GlobalScope keeps polling after close() and after the test | 🟠 High |
+| 165 | [Kotlin Flow and Channel Concurrency](165-kotlin-flow-and-channel-concurrency/) | `KotlinFlowAndChannelConcurrencyDetector` | two coroutines emit into one hand-written FlowCollector at once, and a producer is left suspended in send after its consumer walked away | 🟠 High |
+| 166 | [Virtual Thread Native Carrier Hold](166-virtual-thread-native-carrier-hold/) | `VirtualThreadNativeCarrierHoldDetector` | virtual threads call a blocking native binding directly and hold their carriers for the whole call | 🟠 High |
+| 167 | [Intrinsic Monitor On Synchronizer](167-intrinsic-monitor-on-synchronizer/) | `IntrinsicMonitorOnSynchronizerDetector` | one method guards stock with `lock.lock()`, another with `synchronized (lock)`, and the two exclude nobody | 🔴 High |
+| 168 | [Discarded Task Future](168-discarded-task-future/) | `DiscardedTaskFutureDetector` | a full pool with `DiscardPolicy` drops the task and leaves its future incomplete, so `get()` never returns | 🔴 High |
+| 169 | [Shared Service Loader](169-shared-service-loader/) | `SharedServiceLoaderDetector` | a cached `ServiceLoader` iterated by every request thread, which its contract forbids | 🔴 High |
+| 170 | [Unreachable Max Pool Size](170-unreachable-max-pool-size/) | `UnreachableMaxPoolSizeDetector` | a pool of 1 to 4 threads with an unbounded queue never starts its second thread | 🟡 Medium |
+| 171 | [Blocking Cleaner Action](171-blocking-cleaner-action/) | `BlockingCleanerActionDetector` | a Cleaner action waits for a flush, and every other cleanup waits behind it | 🟡 Medium |
+| 172 | [File Check Then Act](172-file-check-then-act/) | `FileCheckThenActDetector` | two requests both find a model file missing and both write it in place | 🟡 Medium |
 
 > Examples 114–119 target JDK 24–26 concurrency features. The detectors work off recorded
 > `String`-key + `Thread` events, so they compile and run on the Java 21 baseline while

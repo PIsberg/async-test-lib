@@ -79,6 +79,58 @@ that happened, since only a round without such an escape is guaranteed to replay
 `runner.schedule.round` event at DEBUG carries the same count as `escapes=`, and `fallbacks=`, the
 times every ready worker waited on a lock the schedule saw held, so it ran one of them anyway.
 
+#### Repeating the whole run
+
+A round's seed replays that round. It cannot bring back a failure that needs what earlier rounds left
+behind, such as a pool damaged in round 3 that a borrow trips over in round 40: `replaySeed` puts
+every round on one seed. So when a round after the first fails, a second line names the run's seed,
+which every round's seed was drawn from:
+
+```
+[AsyncTest] 39 round(s) of 8 thread(s) completed before the failure, on seeds drawn from runSeed=5528190034417L. If the failure needs what they left behind, paste into @AsyncTest(runSeed=..., controlledSchedule = true) to replay the run from its first round.
+```
+
+A check the test makes after the run (a ready-made check's verdict, or your own assertion on what the
+bodies left) has no failing round to name. A controlled run whose rounds all completed therefore
+prints its run seed as well, so there is something to paste if such a check fails next:
+
+```
+[AsyncTest] Every round of 8 thread(s) completed under controlledSchedule, on seeds drawn from runSeed=5528190034417L. If a check after the run fails, paste into @AsyncTest(runSeed=..., controlledSchedule = true) to replay the run.
+```
+
+A run that timed out prints the same seed, since no round's seed is printed for a timeout. A run that
+already sets `runSeed` does not print it again; when it fails, a line says to put `replaySeed` in its place
+to replay the failed round alone.
+
+Keep `threads`, `invocations`, `controlledSchedule` and `scheduleDepth` as they were (a line names a depth that is not 3); the line gives the thread count,
+which tells one `threadCounts` entry's run from another's. Either line says so when a worker
+left the schedule at any time in the run, since the replay may then interleave differently. Without
+`controlledSchedule` a run that completed prints nothing; `runner.config` at DEBUG logs `runSeed=` for
+every run. `runSeed` and `replaySeed` cannot both be set.
+
+#### Is it a race?
+
+A run whose body fails also names the control run that helps answer it:
+
+```
+[AsyncTest] Is it a race? Rerun with -Dasynctest.serialBodies=true, which runs the same bodies one at a time: a failure that goes away each time points to an overlap. To rule out the agent's weaving, rerun without it: take its -javaagent: off the test JVM, or pass -Dasynctest.agent=off where the runner attached it.
+```
+
+With `-Dasynctest.serialBodies=true` (1.17.0+, #1708) every round starts with all its workers as usual, and
+their bodies then take turns, so each check that counts bodies, per round or per run, still holds. A
+failure that stays is an ordinary bug, a race inside one body between threads it starts itself, or a body
+that waits for a peer and gives up. The agent sentence is printed only when the agent is attached. Rerun
+a few times before trusting a pass: a rare failure can also stay away by chance.
+
+- `controlledSchedule`, `perturb` and `injectInterrupts` are left out of such a run, so a failure an
+  injected interrupt causes goes away too, and an enumerated linearizability check sees no interleavings.
+- A body that waits for another worker cannot finish; the timeout says so.
+- `threads` bodies share one round's budget in turn, so a slow body may need a larger `timeoutMs`.
+- A pass prints that nothing overlapped, so a property left on by mistake does not read as a clean run.
+
+Pass it to the test JVM: Maven forwards `-D` from the command line; Gradle needs
+`systemProperty 'asynctest.serialBodies', 'true'` on the test task.
+
 When a test fails, the library provides detailed diagnostics:
 
 ```

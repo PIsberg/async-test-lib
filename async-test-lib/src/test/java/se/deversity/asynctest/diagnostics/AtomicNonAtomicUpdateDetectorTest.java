@@ -999,6 +999,63 @@ public class AtomicNonAtomicUpdateDetectorTest {
     }
 
     @Test
+    void aHolderWhoseModuleIsClosedToTheLibraryIsNamed() throws InterruptedException {
+        var d = new AtomicNonAtomicUpdateDetector();
+        Breaker b = new Breaker();
+        java.util.concurrent.Phaser closed = new java.util.concurrent.Phaser(); // AtomicReference fields java.base does not open
+        on("publisher", () -> {
+            swap(d, b.state, "CLOSED", "OPEN");
+            AtomicNonAtomicUpdateDetector.volatileWritten(closed, "java.util.concurrent.Phaser.state");
+        });
+        assertEquals("java.util.concurrent.Phaser", d.unreadableHolder(),
+                "its AtomicReference fields could not be read, so it may hold the slot unseen (#2100)");
+    }
+
+    @Test
+    void aHolderIsJudgedByItsReadableFieldBeforeItsClosedOnesCount() throws InterruptedException {
+        var d = new AtomicNonAtomicUpdateDetector();
+        PhaserBreaker b = new PhaserBreaker();
+        on("publisher", () -> {
+            swap(d, b.state, "CLOSED", "OPEN");
+            AtomicNonAtomicUpdateDetector.volatileWritten(b, NEXT_RETRY);
+        });
+        on("reader", () -> readStateThenField(d, b.state, b));
+        assertNull(d.unreadableHolder(), "its own readable field holds the slot, so its closed ones do not matter");
+    }
+
+    @Test
+    void aClosedFieldIsNamedByTheClassThatDeclaresIt() throws InterruptedException {
+        var d = new AtomicNonAtomicUpdateDetector();
+        Breaker b = new Breaker();
+        on("publisher", () -> {
+            swap(d, b.state, "CLOSED", "OPEN");
+            AtomicNonAtomicUpdateDetector.volatileWritten(new PhaserBreaker(), NEXT_RETRY);
+        });
+        assertEquals("java.util.concurrent.Phaser", d.unreadableHolder(),
+                "the package to open is Phaser's, not the subclass's");
+    }
+
+    /** Readable state of its own, over the {@code AtomicReference} fields java.base keeps closed. */
+    static final class PhaserBreaker extends java.util.concurrent.Phaser {
+        final java.util.concurrent.atomic.AtomicReference<String> state =
+                new java.util.concurrent.atomic.AtomicReference<>("CLOSED");
+        volatile long nextRetry;
+    }
+
+    @Test
+    void aHolderTheLibraryCanReadIsNotNamed() throws InterruptedException {
+        var d = new AtomicNonAtomicUpdateDetector();
+        Breaker b = new Breaker();
+        on("publisher", () -> {
+            swap(d, b.state, "CLOSED", "OPEN");
+            AtomicNonAtomicUpdateDetector.volatileWritten(new Breaker(), NEXT_RETRY); // read: it holds another slot
+        });
+        on("bystander", () -> AtomicNonAtomicUpdateDetector.volatileWritten(
+                new java.util.concurrent.Phaser(), "java.util.concurrent.Phaser.state")); // in no window
+        assertNull(d.unreadableHolder(), "a readable holder is ruled out, and one written in no window is never asked");
+    }
+
+    @Test
     void findingsOfEveryRoundAreKept() throws InterruptedException {
         var d = new AtomicNonAtomicUpdateDetector();
         for (int round = 0; round < 2; round++) {

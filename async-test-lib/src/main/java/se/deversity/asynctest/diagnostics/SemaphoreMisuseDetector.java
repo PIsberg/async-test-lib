@@ -1,5 +1,6 @@
 package se.deversity.asynctest.diagnostics;
 
+import org.jspecify.annotations.Nullable;
 import se.deversity.asynctest.DetectorFailurePolicy;
 import se.deversity.asynctest.report.Violation;
 import java.time.Instant;
@@ -73,6 +74,11 @@ public class SemaphoreMisuseDetector extends AbstractInstanceDetector<SemaphoreM
          */
         volatile boolean releasedBeforeAcquired;
 
+        /** How many releases returned at least {@link #GATE_EXTRA} permits nobody took and were counted (#1776). */
+        final AtomicInteger largeReleases = new AtomicInteger();
+        /** The latest of them that could open the semaphore for good if it is the last, or {@code null}. */
+        volatile @Nullable LargeRelease largeRelease;
+
         /**
          * Per thread, the permits it acquired and released (#1292). A thread that returns more
          * than it took is the over-release; a thread that releases without ever having acquired
@@ -130,15 +136,38 @@ public class SemaphoreMisuseDetector extends AbstractInstanceDetector<SemaphoreM
     /** How many times over those extra permits must outnumber everything taken so far. */
     private static final long GATE_FACTOR = 100;
 
+    /** The same for a release no permit is taken after, which is the other sign of a gate (#1776). */
+    private static final long LAST_GATE_FACTOR = 10;
+
+    /** {@return every permit the run and its helper threads took so far} */
+    private static long taken(SemaphoreState state) {
+        return state.acquireCount.get() + state.drainedCount.get() + state.helperAcquireCount.get();
+    }
+
     /**
      * {@return whether one release of {@code extra} permits nobody took opens the semaphore for good}
      * Code that closes down lets every waiter through by releasing a number no permit count needs
      * (#1763). A mistake returns about as many permits as were taken, so a call has to pass both
-     * limits; one that does not is still reported.
+     * limits; one that does not is still reported, unless it turns out to be the last
+     * ({@link #openedAtTheEnd}).
      */
-    private static boolean opensForGood(SemaphoreState state, long extra) {
-        long taken = state.acquireCount.get() + state.drainedCount.get() + state.helperAcquireCount.get();
+    private static boolean opensForGood(long taken, long extra) {
         return extra >= Math.max(GATE_EXTRA, GATE_FACTOR * taken);
+    }
+
+    /** One release too large for a slip and too small for {@link #opensForGood}, and what was taken before it. */
+    record LargeRelease(long extra, long takenBefore) {
+    }
+
+    /**
+     * {@return the extra permits of the run's one large release, when nobody took a permit after it, or
+     * 0} A run that took many permits before it closed the semaphore down leaves the ratio too small for
+     * {@link #opensForGood} (#1776). That nobody takes one afterwards, and that it happened once, stands
+     * in for part of it.
+     */
+    private static long openedAtTheEnd(SemaphoreState state) {
+        LargeRelease last = state.largeRelease;
+        return last != null && state.largeReleases.get() == 1 && last.takenBefore() == taken(state) ? last.extra() : 0;
     }
 
     @Override
@@ -242,8 +271,15 @@ public class SemaphoreMisuseDetector extends AbstractInstanceDetector<SemaphoreM
         long own = Math.min(permits, mine.held.get());
         mine.held.addAndGet(-own);
         long extra = permits - own;
-        if (mine.acquiredBefore && !opensForGood(state, extra)) {
+        long taken = taken(state);
+        if (mine.acquiredBefore && !opensForGood(taken, extra)) {
             mine.returnedTwice.addAndGet(extra);
+            if (extra >= GATE_EXTRA) {
+                state.largeReleases.incrementAndGet();
+                if (extra >= LAST_GATE_FACTOR * taken) {
+                    state.largeRelease = new LargeRelease(extra, taken);
+                }
+            }
         }
         state.releasingThreads.add(Thread.currentThread().threadId());
         state.currentAcquires.addAndGet(-permits);
@@ -438,8 +474,9 @@ public class SemaphoreMisuseDetector extends AbstractInstanceDetector<SemaphoreM
                 // And only beyond what the run acquired in all: a thread that returns a permit
                 // another thread took held none itself, which counted as returning twice, though
                 // the run's acquisitions and releases balance (#1501).
-                long extra = Math.min(returnedTwice(state) - takenByHelpers,
-                        releases - acquires - drained - takenByHelpers);
+                long opened = openedAtTheEnd(state);
+                long extra = Math.min(returnedTwice(state) - opened - takenByHelpers,
+                        releases - opened - acquires - drained - takenByHelpers);
                 if (extra > 0) {
                     report.overReleases.add(String.format(
                         "%s: a thread released more permits than it acquired (%d extra release%s)",
@@ -466,10 +503,8 @@ public class SemaphoreMisuseDetector extends AbstractInstanceDetector<SemaphoreM
         }
 
         if (report.hasIssues()) {
-            // The severity the failOn gate read from this text before #801: a marker in it,
-            // else the value DetectorDefaultSeverity declared for the detector.
-            IssueSeverity severity = IssueSeverity.markedIn(report.toString())
-                    .orElse(IssueSeverity.HIGH);
+            // Stated here, never read back from the text, which holds names and messages of the test (#2259).
+            IssueSeverity severity = IssueSeverity.HIGH;
             for (String finding : report.permitLeaks) {
                 report.structuredViolations.add(new Violation("Semaphore", severity,
                         finding, List.of(), Map.of(), Instant.now()));
@@ -492,7 +527,7 @@ public class SemaphoreMisuseDetector extends AbstractInstanceDetector<SemaphoreM
     public static class SemaphoreMisuseReport {
         private boolean enabled = true;
         final List<String> permitLeaks = new ArrayList<>();
-        /** The findings as Violations, at the severity the text resolved to (#801). */
+        /** The findings as Violations, at the severity this detector states. */
         public final List<Violation> structuredViolations = new ArrayList<>();
         final List<String> overReleases = new ArrayList<>();
         final List<String> unreleasedPermits = new ArrayList<>();

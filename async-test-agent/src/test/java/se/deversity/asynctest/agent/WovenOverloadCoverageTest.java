@@ -80,6 +80,30 @@ class WovenOverloadCoverageTest {
         decided("java.util.concurrent.ConcurrentHashMap#forEach(java.util.function.BiConsumer)",
                 "Map.forEach, which the Map row weaves: a call site typed to this class is "
                         + "assignable to it, and the map runs it on the caller alone");
+        decided("java.util.Scanner#hasNext(java.lang.String)",
+                "a pattern or radix overload of a Scanner read (#2206): only the plain forms are followed for "
+                        + "CONCURRENT_CLOSE_RACE, which is what a line or token reader calls");
+        decided("java.util.Scanner#hasNext(java.util.regex.Pattern)",
+                "a pattern or radix overload of a Scanner read (#2206): only the plain forms are followed for "
+                        + "CONCURRENT_CLOSE_RACE, which is what a line or token reader calls");
+        decided("java.util.Scanner#next(java.lang.String)",
+                "a pattern or radix overload of a Scanner read (#2206): only the plain forms are followed for "
+                        + "CONCURRENT_CLOSE_RACE, which is what a line or token reader calls");
+        decided("java.util.Scanner#next(java.util.regex.Pattern)",
+                "a pattern or radix overload of a Scanner read (#2206): only the plain forms are followed for "
+                        + "CONCURRENT_CLOSE_RACE, which is what a line or token reader calls");
+        decided("java.util.Scanner#hasNextInt(int)",
+                "a pattern or radix overload of a Scanner read (#2206): only the plain forms are followed for "
+                        + "CONCURRENT_CLOSE_RACE, which is what a line or token reader calls");
+        decided("java.util.Scanner#nextInt(int)",
+                "a pattern or radix overload of a Scanner read (#2206): only the plain forms are followed for "
+                        + "CONCURRENT_CLOSE_RACE, which is what a line or token reader calls");
+        decided("java.util.Scanner#hasNextLong(int)",
+                "a pattern or radix overload of a Scanner read (#2206): only the plain forms are followed for "
+                        + "CONCURRENT_CLOSE_RACE, which is what a line or token reader calls");
+        decided("java.util.Scanner#nextLong(int)",
+                "a pattern or radix overload of a Scanner read (#2206): only the plain forms are followed for "
+                        + "CONCURRENT_CLOSE_RACE, which is what a line or token reader calls");
         decided("java.text.NumberFormat#format(java.lang.Object)",
                 "inherited from java.text.Format, where it is woven: a call site typed to this "
                         + "class is assignable to the Format.format(Object) entry, whose hook "
@@ -127,10 +151,37 @@ class WovenOverloadCoverageTest {
                         + "java.text.FieldPosition)",
                 "the Format SPI; same reason as the Date form");
 
+        for (String redeclared : List.of("read(java.nio.ByteBuffer)",
+                "read(java.nio.ByteBuffer, java.lang.Object, java.nio.channels.CompletionHandler)",
+                "write(java.nio.ByteBuffer)",
+                "write(java.nio.ByteBuffer, java.lang.Object, java.nio.channels.CompletionHandler)")) {
+            decided("java.nio.channels.AsynchronousSocketChannel#" + redeclared,
+                    "woven through the AsynchronousByteChannel entry: AsynchronousSocketChannel only "
+                            + "redeclares it, and a call site typed as the socket channel is assignable "
+                            + "to that entry (#2190)");
+        }
+        decided("java.nio.channels.SelectionKey#interestOps()",
+                "the getter changes nothing; only the setter interestOps(int) can leave a "
+                        + "selection in progress blind, which is what the selector feed records (#2189)");
         decided("java.util.Queue#remove(java.lang.Object)",
                 "inherited from Collection, where it is woven: a call site typed to Queue is "
                         + "assignable to the Collection.remove(Object) entry, and collectionRemove "
                         + "records the take when its receiver is a Queue (#692)");
+
+        // PreparedStatement redeclares nothing under these names that takes SQL text: the
+        // String forms are Statement's, inherited, and woven there (#2185).
+        for (String inherited : List.of("execute(java.lang.String)", "execute(java.lang.String, [I)",
+                "execute(java.lang.String, [Ljava.lang.String;)", "execute(java.lang.String, int)",
+                "executeQuery(java.lang.String)",
+                "executeUpdate(java.lang.String)", "executeUpdate(java.lang.String, [I)",
+                "executeUpdate(java.lang.String, [Ljava.lang.String;)", "executeUpdate(java.lang.String, int)",
+                "executeLargeUpdate(java.lang.String)", "executeLargeUpdate(java.lang.String, [I)",
+                "executeLargeUpdate(java.lang.String, [Ljava.lang.String;)",
+                "executeLargeUpdate(java.lang.String, int)")) {
+            decided("java.sql.PreparedStatement#" + inherited,
+                    "inherited from Statement, where it is woven: a call site typed to "
+                            + "PreparedStatement is assignable to the Statement entry (#2185)");
+        }
 
         for (String untimed : List.of("offerFirst(java.lang.Object)", "offerLast(java.lang.Object)",
                 "pollFirst()", "pollLast()")) {
@@ -141,13 +192,22 @@ class WovenOverloadCoverageTest {
         }
 
         for (String absolute : List.of(
-                "get(int)", "get(int, [B)", "get(int, [B, int, int)",
-                "put(int, byte)", "put(int, [B)", "put(int, [B, int, int)",
-                "put(int, java.nio.ByteBuffer, int, int)",
-                "getInt(int)", "putInt(int, int)", "getLong(int)", "putLong(int, long)")) {
+                "get(int, [B)", "get(int, [B, int, int)",
+                "put(int, [B)", "put(int, [B, int, int)",
+                "put(int, java.nio.ByteBuffer, int, int)")) {
             decided("java.nio.ByteBuffer#" + absolute,
                     "absolute index access does not read or advance position, which is the safe "
-                            + "alternative SharedByteBufferDetector recommends");
+                            + "alternative SharedByteBufferDetector recommends; the single-value "
+                            + "absolute forms are woven for the mapped-buffer detector (#2191), and "
+                            + "a bulk copy out of a mapping reads it through one of those or a view");
+        }
+        if (methodExists("java.nio.channels.FileChannel#map(java.nio.channels.FileChannel$MapMode, "
+                + "long, long, java.lang.foreign.Arena)")) {
+            decided("java.nio.channels.FileChannel#map(java.nio.channels.FileChannel$MapMode, long, "
+                            + "long, java.lang.foreign.Arena)",
+                    "returns a MemorySegment its Arena closes, with no cleaner to race; "
+                            + "SharedMemorySegmentRaceDetector and ConfinedArenaThreadEscapeDetector own "
+                            + "segments (#2191)");
         }
 
         // KNOWN_GAP is deliberately empty. The three entries it held - Thread.sleep(Duration),

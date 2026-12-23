@@ -145,6 +145,7 @@ class AsyncTestConfigBuildResolutionTest {
         assertFalse(cfg.useVirtualThreads);
         assertEquals("HIGH", cfg.virtualThreadStressMode);
         assertEquals(99L, cfg.replaySeed);
+        assertEquals(98L, AsyncTestConfig.builder().runSeed(98L).build().runSeed);
         assertSame(FailOn.HIGH, cfg.failOn);
         assertTrue(cfg.enableBenchmarking);
     }

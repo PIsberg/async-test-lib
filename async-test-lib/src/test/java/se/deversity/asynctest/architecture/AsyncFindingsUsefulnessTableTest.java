@@ -226,7 +226,7 @@ class AsyncFindingsUsefulnessTableTest {
             }
         }
         String sentence = "Of " + rows.size() + " defects, the controlled run missed " + missed + ", caught " + byReport
-                + " through a detector's report and " + afterRun + " through a check after the run, neither with a seed"
+                + " through a detector's report and " + afterRun + " through a check after the run, neither with a round's seed"
                 + " printed. Of the " + (round + later + unclear + not) + " that printed one, " + round + " replay their failing"
                 + " round, " + later + " replay the catch in a later round, " + unclear + " cannot tell, since most other seeds"
                 + " catch it too, and " + not + " do not replay every time.";
@@ -292,7 +292,16 @@ class AsyncFindingsUsefulnessTableTest {
             Matcher m = MARK.matcher(src);
             List<String> marks = new ArrayList<>();
             while (m.find()) {
-                marks.add(m.group(1));
+                if ("MISS".equals(m.group(2))) {
+                    // Nothing catches it, so it is no row of the comparison, and must not count as a twin.
+                    if (!src.contains("    @Test\n    @Tag(\"recorded-miss\")\n")
+                            && !src.contains("    @Test\r\n    @Tag(\"recorded-miss\")\r\n")) {
+                        problems.add(name + ": #" + m.group(1) + " is a MISS with no @Tag(\"recorded-miss\")"
+                                + " on the line after its @Test");
+                    }
+                } else {
+                    marks.add(m.group(1));
+                }
             }
             List<String> tags = TAG_ON_TEST.matcher(src).results().map(r -> r.group(1)).toList();
             if (TAG.matcher(src).results().count() != tags.size()) {

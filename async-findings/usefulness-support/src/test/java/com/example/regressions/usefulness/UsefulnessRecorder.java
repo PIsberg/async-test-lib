@@ -33,13 +33,16 @@ import java.util.concurrent.ConcurrentHashMap;
  * naming the file. Rows are appended, so the forks of one build share one file. A test disabled or
  * aborted where it runs is SKIP, not a miss; a class whose {@code @BeforeAll} failed gets an ERROR
  * row for every test method it never ran (SKIP when an assumption aborted it), which the page lists
- * and does not count as a run: the test checked nothing.
+ * and does not count as a run: the test checked nothing. A test tagged {@code recorded-miss} pins that
+ * nothing reports its defect (a {@code MISS} caught-by line) and gets no row.
  */
 public final class UsefulnessRecorder implements BeforeEachCallback, TestWatcher, AfterAllCallback {
 
     /** The system property naming the file rows are appended to. */
     public static final String OUT = "asyncfindings.out";
     private static final String TAG = "async-finding-";
+    /** Marks a test that pins that nothing reports its defect: neither a catch to count nor a twin. */
+    private static final String RECORDED_MISS = "recorded-miss";
     private static final ExtensionContext.Namespace NS = ExtensionContext.Namespace.create(UsefulnessRecorder.class);
 
     @Override
@@ -79,7 +82,8 @@ public final class UsefulnessRecorder implements BeforeEachCallback, TestWatcher
         Method[] methods = context.getRequiredTestClass().getDeclaredMethods();
         Arrays.sort(methods, Comparator.comparing(Method::getName));
         for (Method m : methods) {
-            if (m.isAnnotationPresent(Test.class) && !recorded.contains(m.getName())) {
+            if (m.isAnnotationPresent(Test.class) && !recorded.contains(m.getName())
+                    && Arrays.stream(m.getAnnotationsByType(Tag.class)).noneMatch(t -> RECORDED_MISS.equals(t.value()))) {
                 String finding = Arrays.stream(m.getAnnotationsByType(Tag.class)).map(Tag::value)
                         .filter(t -> t.startsWith(TAG)).map(t -> t.substring(TAG.length())).findFirst().orElse("twin");
                 // Neither a catch nor a miss: the test never ran. An assumption is a skip.
@@ -91,7 +95,7 @@ public final class UsefulnessRecorder implements BeforeEachCallback, TestWatcher
     }
 
     private static void record(ExtensionContext context, String outcome, String why) {
-        if (System.getProperty(OUT) == null) {
+        if (System.getProperty(OUT) == null || context.getTags().contains(RECORDED_MISS)) {
             return;
         }
         Long start = context.getStore(NS).get("start", Long.class);

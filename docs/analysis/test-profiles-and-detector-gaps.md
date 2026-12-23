@@ -159,7 +159,9 @@ Verified absent means a grep for the listed JDK types returns nothing in `src/ma
    ThreadMXBean dump the deadlock detector already takes. Extends the family the accuracy
    eval rates trustworthy in both directions. Rarer in the wild, hence rank 5.
 6. **`SHARED_SERVICE_LOADER`** - `ServiceLoader` is not thread-safe and nothing covers it;
-   observed-sharing family, MEDIUM with conditional wording. Niche, lowest priority.
+   observed-sharing family, MEDIUM with conditional wording. Niche, lowest priority. **Built
+   2026-12-20** as entry 166, agent-fed through the woven `iterator`, `stream`, `findFirst` and
+   `reload`, `HIGH`, tier `FACT` (#2235).
 
 ### Cost of adding any of these
 

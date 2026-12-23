@@ -59,7 +59,7 @@ class AbandonedDrainWeavingTest {
         AsyncTestAgent.selfAttach("includes=com.example.agentfixture,fields=true,collections=true");
         findings = AsyncFindings.collect();
         loop = Executors.newSingleThreadExecutor();
-        acks = new HeldAcks(THREADS);
+        acks = new HeldAcks(THREADS, 2);
         fixedLoop = Executors.newSingleThreadExecutor();
         fixedAcks = Executors.newSingleThreadExecutor();
         stalled = new WindowedPublisher(loop, acks, 2, false);

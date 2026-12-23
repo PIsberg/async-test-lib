@@ -3,6 +3,7 @@ package se.deversity.asynctest.telemetry;
 import edu.umd.cs.findbugs.annotations.SuppressFBWarnings;
 import org.jspecify.annotations.Nullable;
 import se.deversity.asynctest.diagnostics.HappensBefore;
+import se.deversity.asynctest.diagnostics.HeldLocks;
 
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.atomic.AtomicLongArray;
@@ -61,6 +62,10 @@ final class RepeatedReads {
     private long token;
     private @Nullable Read pending;
 
+    /** What this thread asks at every access, kept so that {@link #MINE} is the one lookup of the thread (#1798). */
+    private HappensBefore.@Nullable OfThread clock;
+    private HeldLocks.@Nullable OfThread held;
+
     /** One published read. */
     private static final class Read {
         private int identity;
@@ -80,6 +85,26 @@ final class RepeatedReads {
     /** {@return the calling thread's instance} */
     static RepeatedReads mine() {
         return MINE.get();
+    }
+
+    /** {@return the calling thread's clock now, as {@link HappensBefore#current} answers it} */
+    HappensBefore.Stamp stamp() {
+        HappensBefore.OfThread mine = clock;
+        if (mine == null) {
+            mine = HappensBefore.ofThread();
+            clock = mine;
+        }
+        return mine.stamp();
+    }
+
+    /** {@return the locks the calling thread holds now, which a cleared set must not answer for} */
+    HeldLocks.OfThread held() {
+        HeldLocks.OfThread mine = held;
+        if (mine == null || mine.cleared()) {
+            mine = HeldLocks.ofThread();
+            held = mine;
+        }
+        return mine;
     }
 
     /** {@return how many reads were left out in this JVM, a little short} */

@@ -63,7 +63,8 @@ The presets are `ALL`, `ESSENTIALS`, `STRICT`, `CI_FAST` and `NONE`.
 ## Upgrading between versions
 
 A release that breaks the public API gets a guide of its own in `docs/migration/`,
-linked from that release's [CHANGELOG.md](CHANGELOG.md) entry.
+linked from that release's changelog entry, in [CHANGELOG.md](CHANGELOG.md) or, for 1.13.2 and older,
+[CHANGELOG-ARCHIVE.md](CHANGELOG-ARCHIVE.md).
 
 | Upgrading to | Guide |
 |---|---|

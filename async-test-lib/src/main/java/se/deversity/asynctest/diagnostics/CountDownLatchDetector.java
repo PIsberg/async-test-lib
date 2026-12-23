@@ -152,7 +152,7 @@ public class CountDownLatchDetector {
         private final Map<CountDownLatch, LatchInfo> latchRegistry;
         private final Set<CountDownLatch> timedOutLatches;
         private final Set<CountDownLatch> extraCountDownLatches;
-        /** The findings as Violations, at the severity the text resolved to (#801). */
+        /** The findings as Violations, at the severity this detector states. */
         public final List<Violation> structuredViolations = new ArrayList<>();
         /**
          * Creates a CountDownLatchReport.
@@ -174,8 +174,7 @@ public class CountDownLatchDetector {
         /** Adds a Violation per finding, worded as its text line (#801); once, from {@code analyze()}. */
         void fillStructuredViolations() {
             if (hasIssues()) {
-                // The severity the failOn gate read from this text before #801: a marker in it,
-                // else the value DetectorDefaultSeverity declared for the detector.
+                // Stated here, never read back from the text, which holds names and messages of the test (#2259).
                 for (CountDownLatch latch : this.timedOutLatches) {
                     structuredViolations.add(new Violation("CountDownLatch", timeoutSeverity(),
                             timeoutText(latch), List.of(), Map.of(), Instant.now()));
@@ -188,7 +187,7 @@ public class CountDownLatchDetector {
         }
 
         private IssueSeverity timeoutSeverity() {
-            return IssueSeverity.markedIn(toString()).orElse(IssueSeverity.CRITICAL);
+            return IssueSeverity.CRITICAL;
         }
 
         private String timeoutText(CountDownLatch latch) {

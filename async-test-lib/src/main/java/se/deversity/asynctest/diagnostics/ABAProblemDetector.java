@@ -59,6 +59,12 @@ import java.util.concurrent.atomic.AtomicStampedReference;
  * it, and it is not. The window ends at the next round start ({@link #markInvocationStart()}),
  * because the harness orders its rounds.
  *
+ * <p><strong>A store of the thread's own.</strong> A thread that put A there itself after its read,
+ * and then compares against A, relies on that store: what others did before it is no ABA, and what they
+ * did after it is (#1622). The store's recorded old value places it: a store that followed the change
+ * recorded before it found that change's value there, so one that found another was recorded late and
+ * counts for nothing, as does a store of A over A, which could have run on either side of a toggle.
+ *
  * <p><strong>Limits.</strong> The verdict assumes every change to the variable is recorded. An
  * unrecorded write that takes the variable off the value a compare-and-set wrote hides the one
  * witness that a toggle recorded after it really followed it, so that toggle is reported. The
@@ -89,18 +95,25 @@ import java.util.concurrent.atomic.AtomicStampedReference;
  * Nothing behind a harmless value can have changed while it was away, so a state machine's A-B-A is silent.
  * A value that can carry state is then asked whether it did (#1325): the mutable fields of its own
  * are read when a thread reads the value and again when that thread's compare-and-set finds it
- * back, and a value that came back holding what it held is silent. So a stack that allocates a
- * node per push is silent when a push and a pop above the head bring the head back, since the
- * node's {@code next} is what the popping thread read, while a stack that pushes a popped node
- * back over a different {@code next} is reported. Only the value's own fields are compared, by
- * identity for a reference: a compare-and-set whose new value was derived from something two
- * references away is not seen to be stale. An array, a value whose fields cannot be opened (a
- * JDK collection) and a value whose fields are all final but reach mutable state cannot be
- * compared, and are reported as before. An {@code AtomicStampedReference} is not asked: a pair
- * that came back reused a stamp, which is the defect whatever the value holds. The agent's records
- * keep no history, only each thread's last read, what the value held then, and whether the value
- * left it and came back since, so a hot atomic costs one entry per thread. They are reported under the atomic's class and identity,
- * apart from the named variables above.
+ * back, and a value that came back holding what it held is silent. So a stack that allocates a node
+ * per push is silent when a push and a pop above the head bring the head back, since the node's
+ * {@code next} is what the popping thread read, while a stack that pushes a popped node back over a
+ * different {@code next} is reported. Its own fields are compared by identity for a reference. A
+ * new value the read found one link further, over two fields of the node's own type, is asked for
+ * too (#1326): a pop of two nodes that installs {@code head.next.next} is reported when the value
+ * came back holding what it held but that path no longer leads to the new value. A swap to
+ * something found through a holder object or computed from deeper state (a new node, a sum,
+ * {@code null}) leaves no such path and is not seen to be stale, and a node that came back exactly
+ * as it was is silent, also for a caller to whom its having left matters. A push, whose new value
+ * leads to the expected one along one link within eight nodes, does not depend on where the
+ * expected node's links lead, so those are not compared, except one whose old target the pushed
+ * node took over. An array, a value whose fields cannot be opened (a JDK collection) and a value
+ * whose fields are all final but reach mutable state cannot be compared, and are reported as
+ * before. An {@code AtomicStampedReference} is not asked: a pair that came back reused a stamp,
+ * which is the defect whatever the value holds. The agent's records keep no history, only each
+ * thread's last read, what the value held then, and whether the value left it and came back since,
+ * so a hot atomic costs one entry per thread. They are reported under the atomic's class and
+ * identity, apart from the named variables above.
  *
  * <p>A value going A to B and back to A is not a finding on its own. One thread pushing and
  * then popping, a flag set and cleared, a counter incremented and decremented: each is an
@@ -269,7 +282,9 @@ public class ABAProblemDetector implements RoundScoped {
      *
      * <p>A successful attempt is an ABA finding when this thread's last recorded read of the
      * variable in this round saw {@code expectedValue}, and after that read other threads recorded
-     * a change away from it and a change back to it (see the class documentation).
+     * a change away from it and a change back to it (see the class documentation). When this
+     * thread recorded a store of {@code expectedValue} after the read, only what others did after
+     * that store counts.
      *
      * @param variableName a label identifying the variable in the report
      * @param expectedValue the value the compare-and-set expected to find
@@ -297,7 +312,7 @@ public class ABAProblemDetector implements RoundScoped {
                 // Sequence taken under the lock, so every change already recorded precedes it.
                 seq = sequence.incrementAndGet();
                 // Detect ABA: the value moved away and came back while this thread held a stale read
-                aba = abaReturn(history.changes, expectedValue, premise.seq(), tid) != 0;
+                aba = abaReturn(history, history.changes, expectedValue, newValue, premise.seq(), tid, seq) != 0;
             }
             attempt = new CASAttempt(expectedValue, newValue, tid, seq, premise.seq(), aba);
         } else {
@@ -350,14 +365,21 @@ public class ABAProblemDetector implements RoundScoped {
      * thread's read at {@code readSeq} another thread recorded a change away from it and a thread
      * other than the attempting one then recorded a change back; 0 when none did.
      *
-     * <p>The attempting thread's own changes do not count: a thread cannot be surprised by a
-     * toggle it made itself, and its own compare-and-set is recorded as a change too.
+     * <p>The attempting thread's own changes are no part of the toggle: a thread cannot be surprised
+     * by a toggle it made itself, and its own compare-and-set is recorded as a change too. A store
+     * that put {@code expected} there replaces the read ({@link #ownStoreReplacingTheRead}).
      *
      * <p>Call it holding the history's changes lock: the list is appended to concurrently.
+     *
+     * @param written the value the compare-and-set wrote
+     * @param casSeq  the attempt's record position
      */
-    private static long abaReturn(List<ValueChange> changes, Object expected, long readSeq, long casThread) {
+    private static long abaReturn(AtomicValueHistory history, List<ValueChange> changes, Object expected,
+                                  Object written, long readSeq, long casThread, long casSeq) {
         boolean movedAway = false;
-        for (int i = firstAfter(changes, readSeq); i < changes.size(); i++) {
+        int first = firstAfter(changes, readSeq);
+        for (int i = ownStoreReplacingTheRead(history, changes, first, expected, written, casThread, casSeq);
+                i < changes.size(); i++) {
             ValueChange change = changes.get(i);
             if (change.threadId == casThread) {
                 continue;
@@ -369,6 +391,51 @@ public class ABAProblemDetector implements RoundScoped {
             }
         }
         return 0;
+    }
+
+    /**
+     * {@return where to start looking for a toggle: after the last store of the attempting thread's
+     * own, when that store put {@code expected} there, else at {@code first}} A thread that stored
+     * the value it then compares against relies on its store and not on its older read, so a toggle
+     * before the store cannot have hurt it (#1622).
+     *
+     * <p>The compare-and-set's own change, {@code expected} to {@code written}, is not such a store,
+     * on whichever side of the attempt it was recorded, and neither is one recorded after it. A store
+     * whose old value is not what was there by the records before it was recorded late: it may have run
+     * before the toggle, so it replaces nothing. Nor does a store of {@code expected} over itself,
+     * which says the same on either side of a toggle.
+     */
+    private static int ownStoreReplacingTheRead(AtomicValueHistory history, List<ValueChange> changes, int first,
+                                                Object expected, Object written, long casThread, long casSeq) {
+        for (int i = changes.size() - 1; i >= first; i--) {
+            ValueChange change = changes.get(i);
+            if (change.threadId != casThread || change.seq > casSeq
+                    || (sameValue(change.oldValue, expected)
+                            && (sameValue(change.newValue, written) || sameValue(change.newValue, expected)))) {
+                continue;
+            }
+            boolean replaces = sameValue(change.newValue, expected)
+                    && (i == first || leftBehind(history, changes.get(i - 1), change));
+            return replaces ? i + 1 : first;
+        }
+        return first;
+    }
+
+    /**
+     * {@return whether the value {@code store} found is the one {@code before} left there, or one a
+     * compare-and-set recorded between the two wrote} A test may record a compare-and-set as an
+     * attempt only, with no change beside it.
+     */
+    private static boolean leftBehind(AtomicValueHistory history, ValueChange before, ValueChange store) {
+        if (sameValue(before.newValue, store.oldValue)) {
+            return true;
+        }
+        for (CASAttempt attempt : history.casAttempts.values()) {
+            if (attempt.seq > before.seq && attempt.seq < store.seq && sameValue(attempt.newValue, store.oldValue)) {
+                return true;
+            }
+        }
+        return false;
     }
 
     /** {@return the index of the first change recorded after {@code seq}; the list is in record order} */
@@ -411,8 +478,8 @@ public class ABAProblemDetector implements RoundScoped {
                     return false; // so did this change, whoever made it
                 }
             }
-            long back = abaReturn(changes.subList(0, end), attempt.expectedValue,
-                    attempt.premiseSeq, attempt.threadId);
+            long back = abaReturn(history, changes.subList(0, end), attempt.expectedValue,
+                    attempt.newValue, attempt.premiseSeq, attempt.threadId, attempt.seq);
             return back > attempt.seq;
         }
     }
@@ -762,9 +829,10 @@ public class ABAProblemDetector implements RoundScoped {
                                      @Nullable Object expected, @Nullable Object update, SlotSwap swap) {
             // Outside the lock, as in compareAndSet(AtomicReference, ...): it may load classes.
             boolean stateful = canCarryState(expected);
+            boolean push = stateful && leadsTo(update, expected);
             synchronized (lock) {
                 boolean swapped = swap.swap(holder, selector, index, expected, update);
-                judgeCompareAndSet(expected, update, swapped, stateful);
+                judgeCompareAndSet(expected, update, swapped, stateful, push);
                 return swapped;
             }
         }
@@ -857,7 +925,7 @@ public class ABAProblemDetector implements RoundScoped {
                 boolean swapped = weak
                         ? atomic.weakCompareAndSet(expected, update, expectedStamp, newStamp)
                         : atomic.compareAndSet(expected, update, expectedStamp, newStamp);
-                judgeCompareAndSet(expected, expectedStamp, update, newStamp, swapped, stateful, true);
+                judgeCompareAndSet(expected, expectedStamp, update, newStamp, swapped, stateful, true, false);
                 return swapped;
             }
         }
@@ -886,8 +954,8 @@ public class ABAProblemDetector implements RoundScoped {
         /** Judges a compare-and-set against the caller's premise and records it. Call holding {@link #lock}. */
         @SuppressWarnings("ReferenceEquality") // the slot compares identity, so this does too
         private void judgeCompareAndSet(@Nullable Object expected, @Nullable Object update,
-                                        boolean swapped, boolean stateful) {
-            judgeCompareAndSet(expected, 0, update, 0, swapped, stateful, false);
+                                        boolean swapped, boolean stateful, boolean push) {
+            judgeCompareAndSet(expected, 0, update, 0, swapped, stateful, false, push);
         }
 
         /**
@@ -897,12 +965,13 @@ public class ABAProblemDetector implements RoundScoped {
         @SuppressWarnings("ReferenceEquality") // the slot compares identity, so this does too
         private void judgeCompareAndSet(@Nullable Object expected, int expectedStamp,
                                         @Nullable Object update, int newStamp,
-                                        boolean swapped, boolean stateful, boolean stamped) {
+                                        boolean swapped, boolean stateful, boolean stamped,
+                                        boolean push) {
             Premise mine = premiseOf(Thread.currentThread().threadId());
             if (mine != null && mine.live) {
                 if (swapped && mine.cameBack && mine.value == expected // NOPMD CompareObjectsWithEquals - identity, as the slot compares
                         && mine.stamp == expectedStamp
-                        && stateful && (stamped || !mine.stateIsAsRead(expected))
+                        && stateful && (stamped || !mine.stillSupports(expected, update, push))
                         && findings.size() < MAX_FINDINGS) {
                     findings.add(stamped
                             ? new Object[] {expected, update, expectedStamp, newStamp}
@@ -931,6 +1000,17 @@ public class ABAProblemDetector implements RoundScoped {
             Field @Nullable [] stateFields;
             /** What {@link #stateFields} held just after the read. Touched only by this premise's thread. */
             @Nullable Object @Nullable [] state;
+            /**
+             * The objects {@link #value} led to two references deep just after the read (#1326), the
+             * first {@link #farCount} entries: {@code far[i]} was {@code value.farVia[i].farField[i]}.
+             * Touched only by this premise's thread.
+             */
+            @Nullable Object @Nullable [] far;
+            Field @Nullable [] farVia;
+            Field @Nullable [] farField;
+            int farCount;
+            /** Whether one of {@link #far} led back to {@link #value} at the read, as in a ring or by a {@code prev}. */
+            boolean farLedBack;
 
             Premise(long thread) {
                 this.thread = thread;
@@ -964,15 +1044,144 @@ public class ABAProblemDetector implements RoundScoped {
                 }
                 state = values;
                 stateFields = fields;
+                rememberFarOf(read);
+            }
+
+            /**
+             * Reads what {@code read} leads to over two links between nodes of its kind, the first
+             * {@value #FAR} found. Other fields are left out: an object they reach is not a place
+             * a swap takes its new value from, and it may be one the swapping thread owns.
+             */
+            private void rememberFarOf(Object read) {
+                try {
+                    for (Field via : REFERENCE_FIELDS.get(read.getClass()).fields()) {
+                        Object near = linksKind(via, read) ? via.get(read) : null;
+                        if (near == null) {
+                            continue;
+                        }
+                        for (Field field : REFERENCE_FIELDS.get(near.getClass()).fields()) {
+                            Object found = linksKind(field, near) ? field.get(near) : null;
+                            if (found == null) {
+                                continue;
+                            }
+                            if (farCount == FAR) {
+                                return;
+                            }
+                            rememberFar(via, field, found, leadsTo(found, read));
+                        }
+                    }
+                } catch (IllegalAccessException | RuntimeException unreadable) {
+                    forgetFar();
+                }
+            }
+
+            /** Drops what an earlier read found, so the slot does not keep it reachable. */
+            void forgetFar() {
+                if (far != null) {
+                    Arrays.fill(far, 0, farCount, null);
+                }
+                farCount = 0;
+            }
+
+            private void rememberFar(Field via, Field field, Object found, boolean ledBack) {
+                @Nullable Object[] values = far;
+                Field[] first = farVia;
+                Field[] second = farField;
+                if (values == null || first == null || second == null) {
+                    values = new Object[FAR];
+                    first = new Field[FAR];
+                    second = new Field[FAR];
+                    far = values;
+                    farVia = first;
+                    farField = second;
+                }
+                values[farCount] = found;
+                first[farCount] = via;
+                second[farCount] = field;
+                farLedBack = farCount == 0 ? ledBack : farLedBack || ledBack;
+                farCount++;
+            }
+
+            /**
+             * {@return whether what this thread read behind {@code expected} still supports swapping
+             * it for {@code update}}
+             *
+             * @param push whether {@code update} refers to {@code expected}, as a pushed node does
+             */
+            boolean stillSupports(@Nullable Object expected, @Nullable Object update, boolean push) {
+                boolean pushed = push && !readBehind(update);
+                return stateIsAsRead(expected, pushed ? update : null)
+                        && (pushed || !movedFrom(expected, update));
+            }
+
+            /**
+             * {@return whether the read found {@code update} behind the value and leading back to it}
+             * The next nodes of a doubly linked list or a ring do, and installing one is a pop.
+             */
+            @SuppressWarnings("ReferenceEquality") // a field that names another object names it by identity
+            private boolean readBehind(@Nullable Object update) {
+                @Nullable Object[] values = state;
+                if (stateFields == null || values == null) {
+                    return false;
+                }
+                for (Object then : values) {
+                    if (then == update) { // NOPMD CompareObjectsWithEquals - identity
+                        return true;
+                    }
+                }
+                for (int i = 0; farLedBack && far != null && i < farCount; i++) {
+                    if (far[i] == update) { // NOPMD CompareObjectsWithEquals - identity
+                        return true;
+                    }
+                }
+                return false;
+            }
+
+            /**
+             * {@return whether {@code update} is what the read found two references behind
+             * {@code expected}, and no longer is} (#1326). False when a field of {@code expected}
+             * holds it, since that is where the swap may have taken it from. Call when the fields of
+             * {@code expected} are as read, so its first references lead where they led.
+             */
+            @SuppressWarnings("ReferenceEquality") // a field that names another object names it by identity
+            private boolean movedFrom(@Nullable Object expected, @Nullable Object update) {
+                @Nullable Object[] values = far;
+                Field[] first = farVia;
+                Field[] second = farField;
+                if (values == null || first == null || second == null || expected == null || update == null) {
+                    return false;
+                }
+                boolean moved = false;
+                try {
+                    if (holds(expected, update)) {
+                        return false;
+                    }
+                    for (int i = 0; i < farCount; i++) {
+                        Object near = first[i].get(expected);
+                        if (values[i] == update && near != null) { // NOPMD CompareObjectsWithEquals - identity
+                            if (second[i].get(near) == update) { // NOPMD CompareObjectsWithEquals - identity
+                                return false;
+                            }
+                            moved = true;
+                        }
+                    }
+                } catch (IllegalAccessException | RuntimeException unreadable) {
+                    return false;
+                }
+                return moved;
             }
 
             /**
              * {@return whether every mutable field of {@code expected} holds what it held when this
              * thread read it} A reference field is compared by identity and a primitive by value.
              * False when the state was not read.
+             *
+             * @param pushed the node pushed over {@code expected}, or {@code null}: a push does not
+             *               depend on where the links of {@code expected} lead, except on one whose
+             *               old target the new node took over (#1326)
              */
             @SuppressWarnings("ReferenceEquality") // a field that names another object names it by identity
-            boolean stateIsAsRead(@Nullable Object expected) {
+            private boolean stateIsAsRead(@Nullable Object expected, @Nullable Object pushed) {
                 Field[] fields = stateFields;
                 @Nullable Object[] values = state;
                 if (fields == null || values == null || expected == null) {
@@ -982,6 +1191,9 @@ public class ABAProblemDetector implements RoundScoped {
                     for (int i = 0; i < fields.length; i++) {
                         Object now = fields[i].get(expected);
                         Object then = values[i];
+                        if (pushed != null && linksKind(fields[i], expected) && !holds(pushed, then)) {
+                            continue;
+                        }
                         boolean same = fields[i].getType().isPrimitive()
                                 ? now.equals(then)
                                 : now == then; // NOPMD CompareObjectsWithEquals - identity
@@ -1104,9 +1316,10 @@ public class ABAProblemDetector implements RoundScoped {
             // Outside the lock: the first answer for a class reads its fields, which may load
             // classes, and nothing that can load a class runs under this lock.
             boolean stateful = canCarryState(expected);
+            boolean push = stateful && leadsTo(update, expected);
             synchronized (lock) {
                 boolean swapped = atomic.compareAndSet(expected, update);
-                judgeCompareAndSet(expected, update, swapped, stateful);
+                judgeCompareAndSet(expected, update, swapped, stateful, push);
                 return swapped;
             }
         }
@@ -1137,6 +1350,7 @@ public class ABAProblemDetector implements RoundScoped {
             mine.movedAway = false;
             mine.cameBack = false;
             mine.stateFields = null;
+            mine.forgetFar();
             return mine;
         }
 
@@ -1283,10 +1497,10 @@ public class ABAProblemDetector implements RoundScoped {
     }
 
     /**
-     * The reference fields of each {@link Shape#FINAL} class, opened for reading; a class with one
-     * that cannot be opened counts as carrying state.
+     * The reference fields of each class, final or not, opened for reading. A {@link Shape#FINAL}
+     * class with one that cannot be opened counts as carrying state.
      */
-    private static final ClassValue<References> FINAL_REFERENCES = new ClassValue<>() {
+    private static final ClassValue<References> REFERENCE_FIELDS = new ClassValue<>() {
         @Override
         protected References computeValue(Class<?> type) {
             List<Field> references = new ArrayList<>();
@@ -1360,6 +1574,61 @@ public class ABAProblemDetector implements RoundScoped {
         return carriesState(value, 0);
     }
 
+    /** How many objects two references behind a read value {@link AgentSlot} remembers (#1326). */
+    private static final int FAR = 12;
+
+    /** {@return whether {@code field} can link {@code node} to another of its kind, as {@code next} does} */
+    private static boolean linksKind(Field field, Object node) {
+        return field.getType() != Object.class && field.getType().isInstance(node);
+    }
+
+    /** How many nodes {@link #leadsTo} follows. */
+    private static final int BATCH = 8;
+
+    /**
+     * {@return whether following one linking field from {@code update} reaches {@code expected}
+     * within {@value #BATCH} nodes} The {@code next} of a pushed node holds the head it was pushed
+     * over, and the last of several nodes pushed at once does. Called before a slot's lock is
+     * taken, for the reason {@link #canCarryState} is.
+     */
+    @SuppressWarnings("ReferenceEquality") // a field that names another object names it by identity
+    private static boolean leadsTo(@Nullable Object update, @Nullable Object expected) {
+        if (update == null || expected == null || update == expected) { // NOPMD CompareObjectsWithEquals - identity
+            return false;
+        }
+        try {
+            for (Field field : REFERENCE_FIELDS.get(update.getClass()).fields()) {
+                if (!linksKind(field, expected)) {
+                    continue;
+                }
+                Object node = update;
+                for (int i = 0; i < BATCH && field.getDeclaringClass().isInstance(node); i++) {
+                    node = field.get(node);
+                    if (node == expected) { // NOPMD CompareObjectsWithEquals - identity
+                        return true;
+                    }
+                }
+            }
+        } catch (IllegalAccessException | RuntimeException unreadable) {
+            return false;
+        }
+        return false;
+    }
+
+    /** {@return whether a field of {@code node} holds {@code target}, which is not {@code null}} */
+    @SuppressWarnings("ReferenceEquality") // a field that names another object names it by identity
+    private static boolean holds(Object node, @Nullable Object target) throws IllegalAccessException {
+        if (target == null) {
+            return false;
+        }
+        for (Field field : REFERENCE_FIELDS.get(node.getClass()).fields()) {
+            if (field.get(node) == target) { // NOPMD CompareObjectsWithEquals - identity
+                return true;
+            }
+        }
+        return false;
+    }
+
     private static boolean carriesState(@Nullable Object value, int depth) {
         if (value == null) {
             return false;
@@ -1371,7 +1640,7 @@ public class ABAProblemDetector implements RoundScoped {
         if (depth >= REACH) {
             return false;
         }
-        References references = FINAL_REFERENCES.get(value.getClass());
+        References references = REFERENCE_FIELDS.get(value.getClass());
         if (!references.readable()) {
             return true; // a field that cannot be read may reach anything
         }
@@ -1427,7 +1696,7 @@ public class ABAProblemDetector implements RoundScoped {
             return !successfulABACases.isEmpty();
         }
         
-        /** The findings as Violations, at the severity the text resolved to (#801). */
+        /** The findings as Violations, at the severity this detector states. */
         public final List<Violation> structuredViolations = new ArrayList<>();
 
         /** Adds a Violation per finding, worded as its text line (#801); called once before the report is returned. */
@@ -1435,9 +1704,8 @@ public class ABAProblemDetector implements RoundScoped {
             if (!hasIssues()) {
                 return;
             }
-            // The severity the failOn gate read from this text before #801: a marker in it,
-            // else the value DetectorDefaultSeverity declared for the detector.
-            IssueSeverity severity = IssueSeverity.markedIn(toString()).orElse(IssueSeverity.HIGH);
+            // HIGH, as grades() states it for the failOn gate, whatever a name in the text spells (#1583).
+            IssueSeverity severity = IssueSeverity.HIGH;
             for (String cas : successfulABACases) {
                 structuredViolations.add(new Violation("ABAProblem", severity,
                         cas, List.of(), Map.of(), Instant.now()));

@@ -7,7 +7,7 @@
     <parent>
         <groupId>se.deversity.async-test-lib</groupId>
         <artifactId>async-test-parent</artifactId>
-        <version>1.15.3</version>
+        <version>1.17.0-SNAPSHOT</version>
     </parent>
 
     <!-- Deliberately unchanged: this is the coordinate every existing consumer depends on. -->
@@ -15,7 +15,7 @@
     <packaging>jar</packaging>
 
     <name>Async Test Library</name>
-    <description>Enterprise-grade JUnit 5 concurrency testing library with 149 problem detectors for detecting deadlocks, visibility issues, false sharing, livelocks, and other subtle concurrency bugs.</description>
+    <description>Enterprise-grade JUnit 5 concurrency testing library with 169 problem detectors for detecting deadlocks, visibility issues, false sharing, livelocks, and other subtle concurrency bugs.</description>
 
     <licenses>
         <license>
@@ -143,7 +143,7 @@
                          through 1.9.1), so every API added since 1.6.0 - the offline-licensing
                          surface, DetectorFailurePolicy, the lock-awareness API, the listener and
                          telemetry additions - did not exist in the baseline and could have been
-                         broken or deleted without the gate noticing. docs/CHANGELOG.md for 1.9.1
+                         broken or deleted without the gate noticing. docs/CHANGELOG-ARCHIVE.md for 1.9.1
                          claimed "japicmp green against 1.9.0"; the gate was comparing 1.6.0, so
                          that published compatibility statement had never been machine-checked.
 
@@ -157,7 +157,7 @@
                         <dependency>
                             <groupId>se.deversity.async-test-lib</groupId>
                             <artifactId>async-test-lib</artifactId>
-                            <version>1.15.2</version>
+                            <version>1.16.0</version>
                             <type>jar</type>
                         </dependency>
                     </oldVersion>

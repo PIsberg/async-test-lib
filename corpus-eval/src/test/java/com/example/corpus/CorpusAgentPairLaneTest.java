@@ -57,6 +57,9 @@ import java.util.Map;
 import java.util.SplittableRandom;
 import java.util.zip.CRC32;
 import java.util.zip.Deflater;
+import java.util.zip.ZipEntry;
+import java.util.zip.ZipFile;
+import java.util.zip.ZipOutputStream;
 
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
@@ -227,9 +230,12 @@ class CorpusAgentPairLaneTest {
         SERVICE_LEFT_RUNNING.stopAsync();
         LEAKING_SERVICE.stopAsync();
         LEFT_RUNNING.forEach(ExecutorService::shutdownNow);
+        GLOBAL_LAUNCHES.forEach(job -> job.cancel((java.util.concurrent.CancellationException) null));
+        WAITING_SENDERS.forEach(job -> job.cancel((java.util.concurrent.CancellationException) null));
         System.clearProperty(PROPERTY);
         SHARED_POOL.shutdownNow();
         SHARED_SCHEDULER.shutdownNow();
+        NATIVE_CALLS_OFF_THE_CARRIER.shutdownNow();
         CorpusRecorder.uninstall();
         SHARED_FORMATTER.close();
         SHARED_DEFLATER.end();
@@ -458,6 +464,44 @@ class CorpusAgentPairLaneTest {
         Thread.sleep(1);
     }
 
+    /** A small file the blocking I/O pair reads (#2185). */
+    private static final Path SETTINGS_FILE = settingsFile();
+
+    private static Path settingsFile() {
+        try {
+            Path file = java.nio.file.Files.createTempFile("corpus-settings", ".properties");
+            java.nio.file.Files.writeString(file, "timeout=30\n");
+            file.toFile().deleteOnExit();
+            return file;
+        } catch (IOException e) {
+            throw new UncheckedIOException(e);
+        }
+    }
+
+    private static String lastSettings = "";
+
+    /** Reads the settings file with this class's monitor held, which is the finding. */
+    private static synchronized void readSettingsHoldingTheClassMonitor() {
+        try {
+            lastSettings = java.nio.file.Files.readString(SETTINGS_FILE);
+        } catch (IOException e) {
+            throw new UncheckedIOException(e);
+        }
+    }
+
+    /** The same read before the monitor is taken, only to publish what was read. */
+    private static void readSettingsThenPublish() {
+        String text;
+        try {
+            text = java.nio.file.Files.readString(SETTINGS_FILE);
+        } catch (IOException e) {
+            throw new UncheckedIOException(e);
+        }
+        synchronized (CorpusAgentPairLaneTest.class) {
+            lastSettings = text;
+        }
+    }
+
     // --- Semaphore ---------------------------------------------------------------------------
 
     /**
@@ -656,6 +700,418 @@ class CorpusAgentPairLaneTest {
         counted(CorpusAgentPairLaneTest::sleepHoldingNothing);
     }
 
+    // --- Blocking I/O under a lock (#2185) ------------------------------------------------------
+
+    /**
+     * Reads a file inside a synchronized method, so every other caller waits on the disk.
+     *
+     * <p>As with the sleep pair, the two rows differ only in where the monitor is taken: the woven
+     * {@code Files.readString} is the same call site in both.
+     */
+    @AsyncTest(threads = THREADS, invocations = INVOCATIONS, timeoutMs = 20_000, detectAll = true)
+    void agent_blockingIo_fileReadHoldingTheMonitor() {
+        counted(CorpusAgentPairLaneTest::readSettingsHoldingTheClassMonitor);
+    }
+
+    /** The same read made before the monitor is taken to publish it. */
+    @AsyncTest(threads = THREADS, invocations = INVOCATIONS, timeoutMs = 20_000, detectAll = true)
+    void agent_blockingIo_fileReadBeforeTheMonitor() {
+        counted(CorpusAgentPairLaneTest::readSettingsThenPublish);
+    }
+
+    // --- Writes on one asynchronous socket from every thread (#2190) --------------------------
+
+    /** The connected pair the asynchronous-channel rows write through; the server end drains it. */
+    private static final java.nio.channels.AsynchronousSocketChannel ASYNC_WRITER = asyncWriter();
+
+    /** The lock the silent twin writes under: a ReentrantLock, so a JDK 21 worker is not pinned. */
+    private static final ReentrantLock ASYNC_WRITERS = new ReentrantLock();
+
+    private static java.nio.channels.AsynchronousSocketChannel asyncWriter() {
+        try {
+            java.nio.channels.ServerSocketChannel server = java.nio.channels.ServerSocketChannel.open()
+                    .bind(new java.net.InetSocketAddress(java.net.InetAddress.getLoopbackAddress(), 0));
+            java.nio.channels.AsynchronousSocketChannel channel = java.nio.channels.AsynchronousSocketChannel.open();
+            channel.connect(server.getLocalAddress()).get(10, java.util.concurrent.TimeUnit.SECONDS);
+            java.nio.channels.SocketChannel peer = server.accept();
+            Thread drain = new Thread(() -> {
+                java.nio.ByteBuffer sink = java.nio.ByteBuffer.allocate(8192);
+                try {
+                    while (peer.read(sink) >= 0) {
+                        sink.clear();
+                    }
+                } catch (IOException e) {
+                    // the JVM is ending
+                }
+            }, "corpus-async-drain");
+            drain.setDaemon(true);
+            drain.start();
+            return channel;
+        } catch (IOException e) {
+            throw new UncheckedIOException(e);
+        } catch (InterruptedException | java.util.concurrent.ExecutionException
+                 | java.util.concurrent.TimeoutException e) {
+            throw new IllegalStateException(e);
+        }
+    }
+
+    /** Writes one frame and waits for it. */
+    private static void writeFrameAndWait() {
+        try {
+            ASYNC_WRITER.write(java.nio.ByteBuffer.wrap(new byte[] {1, 2, 3, 4}))
+                    .get(10, java.util.concurrent.TimeUnit.SECONDS);
+        } catch (java.nio.channels.WritePendingException e) {
+            lastSettings = "overlapped"; // the writes met; the finding does not depend on it
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+        } catch (java.util.concurrent.ExecutionException | java.util.concurrent.TimeoutException e) {
+            throw new IllegalStateException(e);
+        }
+    }
+
+    /**
+     * Every thread writes a frame to one asynchronous socket and waits for it, with nothing keeping
+     * another thread from writing meanwhile: one write may be pending per channel.
+     */
+    @AsyncTest(threads = THREADS, invocations = INVOCATIONS, timeoutMs = 20_000, detectAll = true)
+    void agent_asyncChannel_everyThreadWritesTheSocket() {
+        counted(CorpusAgentPairLaneTest::writeFrameAndWait);
+    }
+
+    /** The same awaited writes, each inside one lock every thread shares. */
+    @AsyncTest(threads = THREADS, invocations = INVOCATIONS, timeoutMs = 20_000, detectAll = true)
+    void agent_asyncChannel_writesUnderOneLock() {
+        counted(() -> {
+            ASYNC_WRITERS.lock();
+            try {
+                writeFrameAndWait();
+            } finally {
+                ASYNC_WRITERS.unlock();
+            }
+        });
+    }
+
+    // --- An attempt that writes after its deadline (#2186) ------------------------------------
+
+    /** The ledger the bounded attempts are handed. */
+    private static final java.util.Map<String, Integer> PAYMENTS = new java.util.concurrent.ConcurrentHashMap<>();
+
+    /**
+     * Charges through an attempt bounded by a 2 ms {@code orTimeout} that takes 40 ms, waits for the
+     * attempt to finish, and lets it write the ledger unless {@code checks} and its future is done.
+     */
+    /** A thread per payment attempt, so no attempt queues behind another one's sleep (#2186). */
+    private static final java.util.concurrent.ExecutorService ATTEMPTS =
+            java.util.concurrent.Executors.newCachedThreadPool(r -> {
+                Thread attempt = new Thread(r, "corpus-payment-attempt");
+                attempt.setDaemon(true);
+                return attempt;
+            });
+
+    private static void chargeBounded(boolean checks) {
+        java.util.concurrent.atomic.AtomicReference<java.util.concurrent.CompletableFuture<String>> self =
+                new java.util.concurrent.atomic.AtomicReference<>();
+        java.util.concurrent.CountDownLatch started = new java.util.concurrent.CountDownLatch(1);
+        java.util.concurrent.CountDownLatch finished = new java.util.concurrent.CountDownLatch(1);
+        java.util.concurrent.CompletableFuture<String> attempt = java.util.concurrent.CompletableFuture.supplyAsync(() -> {
+            started.countDown();
+            try {
+                Thread.sleep(60);
+                boolean late = self.get() != null && self.get().isDone();
+                if (!checks || !late) {
+                    PAYMENTS.merge(Thread.currentThread().getName(), 1, Integer::sum);
+                }
+                return "charged";
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                return "interrupted";
+            } finally {
+                finished.countDown();
+            }
+        }, ATTEMPTS);
+        // The deadline goes on once the attempt runs: a future its timeout completes before the
+        // task starts never runs the supplier at all (AsyncSupply skips a completed dependent).
+        try {
+            started.await(5, java.util.concurrent.TimeUnit.SECONDS);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+        }
+        java.util.concurrent.CompletableFuture<String> bounded = attempt.orTimeout(5, java.util.concurrent.TimeUnit.MILLISECONDS);
+        self.set(bounded);
+        try {
+            bounded.join();
+        } catch (java.util.concurrent.CompletionException timedOut) {
+            // The caller gives up; the attempt runs on.
+        }
+        try {
+            finished.await(5, java.util.concurrent.TimeUnit.SECONDS);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+        }
+    }
+
+    /** The tenant a request keeps in an inheritable thread-local (#2187). */
+    private static final InheritableThreadLocal<String> TENANT = new InheritableThreadLocal<>();
+
+    /** One long-lived audit worker, started before any request set a tenant (#2187). */
+    private static final java.util.concurrent.ExecutorService AUDIT_POOL = auditPool();
+
+    /**
+     * The worker is started with {@code prestartAllCoreThreads}, not by submitting a task: this runs
+     * in the class's static initializer, and a lambda of this class run on the worker would wait
+     * for that initializer to finish while the initializer waits for the task.
+     */
+    private static java.util.concurrent.ExecutorService auditPool() {
+        java.util.concurrent.ThreadPoolExecutor pool = new java.util.concurrent.ThreadPoolExecutor(1, 1,
+                0L, java.util.concurrent.TimeUnit.MILLISECONDS, new java.util.concurrent.LinkedBlockingQueue<>(), r -> {
+                    Thread worker = new Thread(r, "corpus-audit");
+                    worker.setDaemon(true);
+                    return worker;
+                });
+        pool.prestartAllCoreThreads();
+        return pool;
+    }
+
+    /**
+     * Sets this request's tenant and audits on the long-lived pool; with {@code propagates} the task
+     * first sets the tenant its submitter captured, as a propagating executor wrapper does.
+     */
+    private static void auditTenant(boolean propagates) {
+        String tenant = Thread.currentThread().getName();
+        TENANT.set(tenant);
+        try {
+            AUDIT_POOL.submit(() -> {
+                if (propagates) {
+                    TENANT.set(tenant);
+                }
+                return "audit for " + TENANT.get();
+            }).get(5, java.util.concurrent.TimeUnit.SECONDS);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+        } catch (java.util.concurrent.ExecutionException | java.util.concurrent.TimeoutException e) {
+            throw new IllegalStateException(e);
+        } finally {
+            TENANT.remove();
+        }
+    }
+
+    /** Each request's audit task reads a tenant the pool's worker never inherited. */
+    @AsyncTest(threads = THREADS, invocations = INVOCATIONS, timeoutMs = 20_000, detectAll = true)
+    void agent_contextLoss_auditTaskReadsTheInheritableTenant() {
+        counted(() -> auditTenant(false));
+    }
+
+    /** The same audit task sets the tenant its submitter captured before reading it. */
+    @AsyncTest(threads = THREADS, invocations = INVOCATIONS, timeoutMs = 20_000, detectAll = true)
+    void agent_contextLoss_auditTaskRestoresTheTenant() {
+        counted(() -> auditTenant(true));
+    }
+
+    /** Every thread's attempt merges into the ledger it was handed after its caller gave up. */
+    @AsyncTest(threads = THREADS, invocations = INVOCATIONS, timeoutMs = 20_000, detectAll = true)
+    void agent_deadline_attemptWritesAfterItsOrTimeout() {
+        counted(() -> chargeBounded(false));
+    }
+
+    /** The same attempt asks its bounded future first and skips the write once the caller gave up. */
+    @AsyncTest(threads = THREADS, invocations = INVOCATIONS, timeoutMs = 20_000, detectAll = true)
+    void agent_deadline_attemptChecksItsFutureFirst() {
+        counted(() -> chargeBounded(true));
+    }
+
+    // --- A listener from another class notified under the dispatcher's monitor (#2184) --------
+
+    /** The bus every thread of the alien-call pair publishes on, with a listener from another package. */
+    private static final CorpusListenerBus BUS = new CorpusListenerBus(
+            com.example.corpus.audit.CorpusAuditListener.create());
+
+    /**
+     * Every thread publishes on a bus that notifies its listener under the bus's monitor; the
+     * listener, declared in another package, takes a lock of its own there.
+     */
+    @AsyncTest(threads = THREADS, invocations = INVOCATIONS, timeoutMs = 20_000, detectAll = true)
+    void agent_alienCall_listenerNotifiedUnderTheBusMonitor() {
+        counted(BUS::publishUnderTheLock);
+    }
+
+    /** The same bus and listener, notified from a copy after the bus's monitor was released. */
+    @AsyncTest(threads = THREADS, invocations = INVOCATIONS, timeoutMs = 20_000, detectAll = true)
+    void agent_alienCall_listenerNotifiedAfterTheMonitor() {
+        counted(BUS::publishAfterTheLock);
+    }
+
+    // --- A mapped segment unmapped after a reader thread's use (#2191) ------------------------
+
+    private static final sun.misc.Unsafe UNSAFE = theUnsafe();
+
+    private static sun.misc.Unsafe theUnsafe() {
+        try {
+            java.lang.reflect.Field field = sun.misc.Unsafe.class.getDeclaredField("theUnsafe");
+            field.setAccessible(true);
+            return (sun.misc.Unsafe) field.get(null);
+        } catch (ReflectiveOperationException e) {
+            throw new IllegalStateException(e);
+        }
+    }
+
+    /**
+     * Maps a fresh segment, has a reader thread read it, waits for that thread with
+     * {@code waitForReader}, and unmaps the segment through the cleaner.
+     */
+    private static void mapReadAndUnmap(java.util.function.Consumer<Thread> waitForReader) {
+        java.nio.MappedByteBuffer segment;
+        try {
+            java.nio.file.Path file = java.nio.file.Files.createTempFile("corpus-segment", ".bin");
+            file.toFile().deleteOnExit();
+            try (java.nio.channels.FileChannel channel = java.nio.channels.FileChannel.open(file,
+                    java.nio.file.StandardOpenOption.READ, java.nio.file.StandardOpenOption.WRITE)) {
+                segment = channel.map(java.nio.channels.FileChannel.MapMode.READ_WRITE, 0, 64);
+            }
+        } catch (IOException e) {
+            throw new UncheckedIOException(e);
+        }
+        Thread reader = new Thread(() -> {
+            if (segment.getInt(0) != 0) {
+                throw new IllegalStateException("a fresh segment reads zeros");
+            }
+        }, "corpus-segment-reader");
+        reader.start();
+        waitForReader.accept(reader);
+        UNSAFE.invokeCleaner(segment);
+    }
+
+    /**
+     * The closer waits until the reader's state reads TERMINATED and then unmaps: the read has
+     * finished, so nothing faults here, but Thread.getState is no synchronization action, so no
+     * happens-before edge orders the unmap after the read. A closer that waits a pause, or polls a
+     * status nothing publishes, is the same unordered unmap with the fault left to the schedule.
+     */
+    @AsyncTest(threads = THREADS, invocations = INVOCATIONS, timeoutMs = 20_000, detectAll = true)
+    void agent_mappedBuffer_unmapsOnceTheReaderLooksDone() {
+        counted(() -> mapReadAndUnmap(reader -> {
+            while (reader.getState() != Thread.State.TERMINATED) {
+                Thread.onSpinWait();
+            }
+        }));
+    }
+
+    /**
+     * The same segment and the same state wait, after joining the reader: the join orders the unmap
+     * after the read, and the wait then passes at once.
+     */
+    @AsyncTest(threads = THREADS, invocations = INVOCATIONS, timeoutMs = 20_000, detectAll = true)
+    void agent_mappedBuffer_unmapsAfterJoiningTheReader() {
+        counted(() -> mapReadAndUnmap(reader -> {
+            try {
+                reader.join();
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                throw new IllegalStateException(e);
+            }
+            while (reader.getState() != Thread.State.TERMINATED) {
+                Thread.onSpinWait();
+            }
+        }));
+    }
+
+    // --- One selector's key set used from every thread (#2189) --------------------------------
+
+    /** The selector every thread of the selector pair polls. */
+    private static final java.nio.channels.Selector SHARED_SELECTOR = sharedSelector();
+
+    /** The monitor the silent twin polls the selector under. */
+    private static final Object SELECTOR_LOOP = new Object();
+
+    private static java.nio.channels.Selector sharedSelector() {
+        try {
+            return java.nio.channels.Selector.open();
+        } catch (IOException e) {
+            throw new UncheckedIOException(e);
+        }
+    }
+
+    /** Selects without blocking and clears the selected keys, as an event loop's tick does. */
+    private static void pollSharedSelector() {
+        try {
+            SHARED_SELECTOR.selectNow();
+            SHARED_SELECTOR.selectedKeys().clear();
+        } catch (IOException e) {
+            throw new UncheckedIOException(e);
+        }
+    }
+
+    /**
+     * Every thread ticks the same selector's loop: a selector's key sets are not thread-safe, so a
+     * clear on one thread while another selects corrupts the set or throws.
+     */
+    @AsyncTest(threads = THREADS, invocations = INVOCATIONS, timeoutMs = 20_000, detectAll = true)
+    void agent_selector_everyThreadTicksTheLoop() {
+        counted(CorpusAgentPairLaneTest::pollSharedSelector);
+    }
+
+    /** The same ticks taken only inside one monitor every thread shares. */
+    @AsyncTest(threads = THREADS, invocations = INVOCATIONS, timeoutMs = 20_000, detectAll = true)
+    void agent_selector_ticksUnderOneMonitor() {
+        counted(() -> {
+            synchronized (SELECTOR_LOOP) {
+                pollSharedSelector();
+            }
+        });
+    }
+
+    // --- File locks two threads of one JVM take (#2188) ---------------------------------------
+
+    /** The file the file-lock pair locks. */
+    private static final Path JOURNAL_FILE = journalFile();
+
+    /** The JVM lock the silent twin serializes its file locks with. */
+    private static final ReentrantLock JOURNAL_WRITERS = new ReentrantLock();
+
+    private static Path journalFile() {
+        try {
+            Path file = java.nio.file.Files.createTempFile("corpus-journal", ".log");
+            file.toFile().deleteOnExit();
+            return file;
+        } catch (IOException e) {
+            throw new UncheckedIOException(e);
+        }
+    }
+
+    /** Locks the whole journal through a channel of this call's own, as each appender does. */
+    private static void lockJournalThroughOwnChannel() {
+        try (java.nio.channels.FileChannel channel = java.nio.channels.FileChannel.open(JOURNAL_FILE,
+                java.nio.file.StandardOpenOption.WRITE);
+             java.nio.channels.FileLock lock = channel.lock()) {
+            lastSettings = lock.isValid() ? "locked" : "";
+        } catch (java.nio.channels.OverlappingFileLockException e) {
+            lastSettings = "overlapped"; // the race itself; the finding does not depend on hitting it
+        } catch (IOException e) {
+            throw new UncheckedIOException(e);
+        }
+    }
+
+    /**
+     * Every thread locks the journal through its own channel with no JVM lock in common: a
+     * {@code FileLock} belongs to the JVM, so the holds throw whenever they meet.
+     */
+    @AsyncTest(threads = THREADS, invocations = INVOCATIONS, timeoutMs = 20_000, detectAll = true)
+    void agent_fileLock_ownChannelPerThread() {
+        counted(CorpusAgentPairLaneTest::lockJournalThroughOwnChannel);
+    }
+
+    /** The same file locks taken only inside a {@code ReentrantLock} every thread shares. */
+    @AsyncTest(threads = THREADS, invocations = INVOCATIONS, timeoutMs = 20_000, detectAll = true)
+    void agent_fileLock_underOneJvmLock() {
+        counted(() -> {
+            JOURNAL_WRITERS.lock();
+            try {
+                lockJournalThroughOwnChannel();
+            } finally {
+                JOURNAL_WRITERS.unlock();
+            }
+        });
+    }
+
     // --- A JCTools hand-off, through netty's shaded copy (#692) --------------------------------
 
     /** What changes hands. Its field is woven because this file is. */
@@ -735,6 +1191,58 @@ class CorpusAgentPairLaneTest {
     @AsyncTest(threads = THREADS, invocations = INVOCATIONS, timeoutMs = 20_000, detectAll = true)
     void agent_jctoolsHandOff_offererLetsGo() {
         counted(() -> handOver(false));
+    }
+
+    // --- A reference count that frees what its holders wrote (#2266) ---------------------------
+
+    /** A buffer its first holder made, with one part for each worker of the round. */
+    private static final class CountedBuffer {
+        final AtomicInteger references = new AtomicInteger(1);
+        final HandedOver[] parts = new HandedOver[THREADS];
+
+        CountedBuffer() {
+            for (int i = 0; i < THREADS; i++) {
+                parts[i] = new HandedOver();
+            }
+        }
+    }
+
+    private static final ConcurrentMap<Integer, CountedBuffer> COUNTED_BUFFERS = new ConcurrentHashMap<>();
+
+    private static final AtomicInteger COUNTED_BUFFER_TICKETS = new AtomicInteger();
+
+    private static final ConcurrentMap<Integer, CountedBuffer> EARLY_FREED_BUFFERS = new ConcurrentHashMap<>();
+
+    private static final AtomicInteger EARLY_FREED_BUFFER_TICKETS = new AtomicInteger();
+
+    /** Five workers retain the round's buffer, all write a part and release, and one resets every part. */
+    private static void freeWhatTheHoldersWrote(ConcurrentMap<Integer, CountedBuffer> buffers, AtomicInteger tickets,
+                                                int freedAt) throws InterruptedException {
+        int ticket = tickets.getAndIncrement();
+        CountedBuffer buffer = buffers.computeIfAbsent(ticket / THREADS, round -> new CountedBuffer());
+        everyWorkerIsHere();
+        if (ticket % THREADS != 0) {
+            buffer.references.incrementAndGet();
+        }
+        everyWorkerIsHere();
+        buffer.parts[ticket % THREADS].touched++;
+        if (buffer.references.decrementAndGet() == freedAt) {
+            for (HandedOver part : buffer.parts) {
+                part.touched++;
+            }
+        }
+    }
+
+    /** The buffer is reset with one holder left, which may still be writing its part. */
+    @AsyncTest(threads = THREADS, invocations = INVOCATIONS, timeoutMs = 20_000, detectAll = true)
+    void agent_referenceCount_freedOneReleaseEarly() {
+        counted(() -> freeWhatTheHoldersWrote(EARLY_FREED_BUFFERS, EARLY_FREED_BUFFER_TICKETS, 1));
+    }
+
+    /** The last release resets the buffer, after every other holder in any schedule. */
+    @AsyncTest(threads = THREADS, invocations = INVOCATIONS, timeoutMs = 20_000, detectAll = true)
+    void agent_referenceCount_freedByTheLastRelease() {
+        counted(() -> freeWhatTheHoldersWrote(COUNTED_BUFFERS, COUNTED_BUFFER_TICKETS, 0));
     }
 
     // --- Object.wait and notifyAll -----------------------------------------------------------
@@ -1005,6 +1513,63 @@ class CorpusAgentPairLaneTest {
         counted(() -> abaRound(CorpusAgentPairLaneTest::pushAFreshNodeAndPopIt, false));
     }
 
+    private static final AbaNode PAIR_D = new AbaNode("D", null);
+
+    private static final AbaNode PAIR_C = new AbaNode("C", PAIR_D);
+
+    private static final AbaNode PAIR_B = new AbaNode("B", PAIR_C);
+
+    private static final AbaNode PAIR_A = new AbaNode("A", PAIR_B);
+
+    /** The head of the two rows whose second node changes (#1326). */
+    private static final AtomicReference<AbaNode> PAIR_HEAD = new AtomicReference<>(PAIR_A);
+
+    private static final AtomicInteger PAIR_TICKETS = new AtomicInteger();
+
+    /**
+     * One round in which one worker pops A, B and C and pushes B back over D and A back over B,
+     * while the others hold a read of the head. The head and its {@code next} are then what they
+     * were and {@code B.next} is not. {@code popTwo} says whether a swap installs
+     * {@code head.next.next}, as a pop of two nodes does, or {@code head.next}.
+     */
+    private static void secondNodeRound(boolean popTwo) throws InterruptedException {
+        boolean toggler = PAIR_TICKETS.getAndIncrement() % THREADS == 0;
+        everyWorkerIsHere();
+        AbaNode seen = PAIR_HEAD.get();
+        AbaNode update = popTwo ? seen.next.next : seen.next;
+        everyWorkerIsHere();
+        if (toggler) {
+            PAIR_HEAD.compareAndSet(PAIR_A, PAIR_B);
+            PAIR_HEAD.compareAndSet(PAIR_B, PAIR_C);
+            PAIR_HEAD.compareAndSet(PAIR_C, PAIR_D);
+            PAIR_B.next = PAIR_D;
+            PAIR_HEAD.compareAndSet(PAIR_D, PAIR_B);
+            PAIR_HEAD.compareAndSet(PAIR_B, PAIR_A);
+        }
+        everyWorkerIsHere();
+        if (!toggler) {
+            PAIR_HEAD.compareAndSet(seen, update);
+        }
+        everyWorkerIsHere();
+        if (toggler) {
+            PAIR_B.next = PAIR_C;
+            PAIR_HEAD.set(PAIR_A);
+        }
+        everyWorkerIsHere();
+    }
+
+    /** A pop of two nodes whose second no longer leads where it did: the popped C is back (#1326). */
+    @AsyncTest(threads = THREADS, invocations = INVOCATIONS, timeoutMs = 20_000, detectAll = true)
+    void agent_abaStack_twoPoppedAfterTheSecondNodeMoved() {
+        counted(() -> secondNodeRound(true));
+    }
+
+    /** The same history and a pop of one node, whose {@code next} is what the swap read (#1326). */
+    @AsyncTest(threads = THREADS, invocations = INVOCATIONS, timeoutMs = 20_000, detectAll = true)
+    void agent_abaStack_onePoppedAfterTheSecondNodeMoved() {
+        counted(() -> secondNodeRound(false));
+    }
+
     // --- synchronized on a non-final instance field (#793) --------------------------------------
 
     /**
@@ -1110,6 +1675,109 @@ class CorpusAgentPairLaneTest {
     @AsyncTest(threads = THREADS, invocations = INVOCATIONS, timeoutMs = 20_000, detectAll = true)
     void agent_concurrentMap_containsKeyThenPutUnderItsMonitor() {
         counted(() -> fillTheRoundsKey(GUARDED_FILL, GUARDED_FILL_TICKETS, true));
+    }
+
+    // --- a value put back over an invalidation (#1945) ----------------------------------------
+
+    private static final ConcurrentMap<String, Object> STALE_CACHE = new ConcurrentHashMap<>();
+
+    private static final AtomicInteger STALE_CACHE_TICKETS = new AtomicInteger();
+
+    private static final ConcurrentMap<String, Object> RELOADED_CACHE = new ConcurrentHashMap<>();
+
+    private static final AtomicInteger RELOADED_CACHE_TICKETS = new AtomicInteger();
+
+    /**
+     * One worker a round misses the round's key and puts what it loaded, and the other five remove
+     * the key, or clear the map every other round, between the two. When {@code looksAgain} is set
+     * the loader reads the key again after them, so its load is newer than the invalidation.
+     */
+    private static void loadAroundAnInvalidation(ConcurrentMap<String, Object> cache, AtomicInteger tickets,
+                                                 boolean looksAgain) throws InterruptedException {
+        int ticket = tickets.getAndIncrement();
+        boolean loader = ticket % THREADS == 0;
+        int round = ticket / THREADS;
+        String key = "round-" + round;
+        everyWorkerIsHere();
+        boolean missed = loader && cache.get(key) == null;
+        everyWorkerIsHere();
+        if (!loader) {
+            if (round % 2 == 0) {
+                cache.remove(key);
+            } else {
+                cache.clear();
+            }
+        }
+        everyWorkerIsHere();
+        if (missed && (!looksAgain || cache.get(key) == null)) {
+            cache.put(key, new Object());
+        }
+    }
+
+    /** The value loaded before the invalidation is put back after it, as MyBatis did (#1945). */
+    @AsyncTest(threads = THREADS, invocations = INVOCATIONS, timeoutMs = 20_000, detectAll = true)
+    void agent_cacheMap_putBackOverAnInvalidation() {
+        counted(() -> loadAroundAnInvalidation(STALE_CACHE, STALE_CACHE_TICKETS, false));
+    }
+
+    /** The same calls with a second look after the invalidation, so nothing stale goes in (#1945). */
+    @AsyncTest(threads = THREADS, invocations = INVOCATIONS, timeoutMs = 20_000, detectAll = true)
+    void agent_cacheMap_loadedAgainAfterAnInvalidation() {
+        counted(() -> loadAroundAnInvalidation(RELOADED_CACHE, RELOADED_CACHE_TICKETS, true));
+    }
+
+    // --- an entry a clear throws away unseen (#2013) ------------------------------------------
+
+    private static final ConcurrentMap<String, AtomicInteger> CLEARED_SESSIONS = new ConcurrentHashMap<>();
+
+    private static final AtomicInteger CLEARED_SESSIONS_TICKETS = new AtomicInteger();
+
+    private static final ConcurrentMap<String, AtomicInteger> LOCKED_SESSIONS = new ConcurrentHashMap<>();
+
+    private static final AtomicInteger LOCKED_SESSIONS_TICKETS = new AtomicInteger();
+
+    private static void closeAll(ConcurrentMap<String, AtomicInteger> sessions) {
+        for (AtomicInteger session : sessions.values()) {
+            session.set(0);
+        }
+    }
+
+    /** The clear takes sessions opened after the walk, as Quarkus ArC's destroy took beans (#2013). */
+    @AsyncTest(threads = THREADS, invocations = INVOCATIONS, timeoutMs = 20_000, detectAll = true)
+    void agent_sessionMap_walkedThenCleared() {
+        counted(() -> {
+            int ticket = CLEARED_SESSIONS_TICKETS.getAndIncrement();
+            boolean closes = ticket % THREADS == 0;
+            everyWorkerIsHere();
+            if (closes) {
+                closeAll(CLEARED_SESSIONS);
+            }
+            everyWorkerIsHere();
+            if (!closes) {
+                CLEARED_SESSIONS.put("session-" + ticket, new AtomicInteger(1));
+            }
+            everyWorkerIsHere();
+            if (closes) {
+                CLEARED_SESSIONS.clear();
+            }
+        });
+    }
+
+    /** Walk and clear are one step to whoever opens a session, so none goes unclosed (#2013). */
+    @AsyncTest(threads = THREADS, invocations = INVOCATIONS, timeoutMs = 20_000, detectAll = true)
+    void agent_sessionMap_walkedAndClearedUnderTheLock() {
+        counted(() -> {
+            int ticket = LOCKED_SESSIONS_TICKETS.getAndIncrement();
+            everyWorkerIsHere();
+            synchronized (LOCKED_SESSIONS) {
+                if (ticket % THREADS == 0) {
+                    closeAll(LOCKED_SESSIONS);
+                    LOCKED_SESSIONS.clear();
+                } else {
+                    LOCKED_SESSIONS.put("session-" + ticket, new AtomicInteger(1));
+                }
+            }
+        });
     }
 
     // --- An executor the body creates, and a future it discards -------------------------------
@@ -1898,6 +2566,645 @@ class CorpusAgentPairLaneTest {
                     mutex.unlock(null);
                     return unlockBetween ? kotlin.Unit.INSTANCE : again;
                 });
+    }
+
+    /** The coroutines {@link #launchOnGlobalScope} left waiting, cancelled once the lane is over. */
+    private static final Queue<kotlinx.coroutines.Job> GLOBAL_LAUNCHES = new ConcurrentLinkedQueue<>();
+
+    /** Every worker launches a coroutine on GlobalScope that outlives the test (#2193). */
+    @AsyncTest(threads = THREADS, invocations = INVOCATIONS, timeoutMs = 20_000, detectAll = true)
+    void agent_coroutineLaunch_globalScopeOutlivesTheTest() {
+        counted(() -> GLOBAL_LAUNCHES.add(launchOnGlobalScope()));
+    }
+
+    /** Every worker launches the same coroutine as a child of runBlocking, which waits for it. */
+    @AsyncTest(threads = THREADS, invocations = INVOCATIONS, timeoutMs = 20_000, detectAll = true)
+    void agent_coroutineLaunch_childOfRunBlocking() {
+        counted(() -> GLOBAL_LAUNCHES.add(launchAsAChildOfRunBlocking()));
+    }
+
+    /** {@return the child runBlocking launched, finished by the time runBlocking returns} */
+    private static kotlinx.coroutines.Job launchAsAChildOfRunBlocking() {
+        return kotlinx.coroutines.BuildersKt.runBlockingK(
+                kotlin.coroutines.EmptyCoroutineContext.INSTANCE,
+                (scope, continuation) -> kotlinx.coroutines.BuildersKt.launch(scope,
+                        kotlin.coroutines.EmptyCoroutineContext.INSTANCE, kotlinx.coroutines.CoroutineStart.DEFAULT,
+                        (child, childContinuation) -> kotlin.Unit.INSTANCE));
+    }
+
+    /**
+     * Launches on GlobalScope, unconfined, a coroutine that waits until it is cancelled: it runs on
+     * the caller until it suspends and holds no thread or timer while it waits, so nothing but the
+     * coroutine itself outlives the test. The launch is the INVOKESTATIC of {@code launch} a Kotlin
+     * {@code GlobalScope.launch(Dispatchers.Unconfined, CoroutineStart.DEFAULT) { awaitCancellation() }}
+     * compiles to (javac cannot see the synthetic {@code launch$default} a call with a default
+     * argument uses, which the weaver matches too), and the woven call site is the real one.
+     */
+    @SuppressWarnings({"unchecked", "rawtypes"}) // awaitCancellation takes a Continuation<Nothing>
+    private static kotlinx.coroutines.Job launchOnGlobalScope() {
+        return kotlinx.coroutines.BuildersKt.launch(kotlinx.coroutines.GlobalScope.INSTANCE,
+                kotlinx.coroutines.Dispatchers.getUnconfined(), kotlinx.coroutines.CoroutineStart.DEFAULT,
+                (scope, continuation) -> kotlinx.coroutines.DelayKt.awaitCancellation(
+                        (kotlin.coroutines.Continuation) continuation));
+    }
+
+    /** Every worker's two launches emit into one collector, the second while the first is inside emit (#2194). */
+    @AsyncTest(threads = THREADS, invocations = INVOCATIONS, timeoutMs = 20_000, detectAll = true)
+    void agent_flowEmit_twoLaunchesIntoOneCollector() {
+        counted(() -> emitFromTwoLaunches(true));
+    }
+
+    /** The same two launches, each emitting into a collector of its own. */
+    @AsyncTest(threads = THREADS, invocations = INVOCATIONS, timeoutMs = 20_000, detectAll = true)
+    void agent_flowEmit_oneCollectorPerLaunch() {
+        counted(() -> emitFromTwoLaunches(false));
+    }
+
+    /**
+     * A hand-written FlowCollector whose emit adds to a list and then suspends, as a collector that
+     * writes somewhere slow does: a second emitter entering meanwhile runs it concurrently.
+     */
+    static final class Tally implements kotlinx.coroutines.flow.FlowCollector<Integer> {
+        final List<Integer> items = new ArrayList<>();
+
+        @Override
+        public Object emit(Integer value, kotlin.coroutines.Continuation<? super kotlin.Unit> continuation) {
+            items.add(value);
+            return kotlinx.coroutines.DelayKt.delay(20, continuation);
+        }
+    }
+
+    /**
+     * Inside runBlocking, launches two coroutines that each emit one value, into one shared
+     * collector or into one each. They take turns on runBlocking's thread, so with one collector the
+     * second enters emit while the first is suspended inside it. The emit is the INVOKEINTERFACE of
+     * FlowCollector.emit kotlinc compiles a call through the interface to.
+     */
+    private static void emitFromTwoLaunches(boolean shared) {
+        kotlinx.coroutines.BuildersKt.<kotlin.Unit>runBlockingK(
+                kotlin.coroutines.EmptyCoroutineContext.INSTANCE, (scope, continuation) -> {
+                    kotlinx.coroutines.flow.FlowCollector<Integer> first = new Tally();
+                    kotlinx.coroutines.flow.FlowCollector<Integer> second = shared ? first : new Tally();
+                    kotlinx.coroutines.BuildersKt.launch(scope, kotlin.coroutines.EmptyCoroutineContext.INSTANCE,
+                            kotlinx.coroutines.CoroutineStart.DEFAULT, (child, c) -> first.emit(1, c));
+                    kotlinx.coroutines.BuildersKt.launch(scope, kotlin.coroutines.EmptyCoroutineContext.INSTANCE,
+                            kotlinx.coroutines.CoroutineStart.DEFAULT, (child, c) -> second.emit(2, c));
+                    return kotlin.Unit.INSTANCE;
+                });
+    }
+
+    /** The senders {@link #sendNobodyReceives} left suspended, cancelled once the lane is over. */
+    private static final Queue<kotlinx.coroutines.Job> WAITING_SENDERS = new ConcurrentLinkedQueue<>();
+
+    /** Every worker leaves a coroutine suspended in send on a channel nobody receives from or closes (#2194). */
+    @AsyncTest(threads = THREADS, invocations = INVOCATIONS, timeoutMs = 20_000, detectAll = true)
+    void agent_channelSend_leftWaiting() {
+        counted(() -> sendNobodyReceives(false));
+    }
+
+    /** The same sender, and the worker cancels the channel once it stops consuming. */
+    @AsyncTest(threads = THREADS, invocations = INVOCATIONS, timeoutMs = 20_000, detectAll = true)
+    void agent_channelSend_channelCancelled() {
+        counted(() -> sendNobodyReceives(true));
+    }
+
+    /** The platform threads the silent native-call row hands its sleep to: the detector's own remedy. */
+    private static final ExecutorService NATIVE_CALLS_OFF_THE_CARRIER = Executors.newFixedThreadPool(THREADS);
+
+    /** Every virtual worker sleeps 20 ms in a JNI call, holding its carrier the whole time (#2195). */
+    @AsyncTest(threads = THREADS, invocations = INVOCATIONS, timeoutMs = 20_000, detectAll = true)
+    void agent_jniCall_sleepOnTheVirtualWorker() {
+        counted(NativeSleep::sleep20);
+    }
+
+    /** The same JNI call, handed to a platform thread while the virtual worker waits for it and parks. */
+    @AsyncTest(threads = THREADS, invocations = INVOCATIONS, timeoutMs = 20_000, detectAll = true)
+    void agent_jniCall_sleepOnAPlatformThread() {
+        counted(() -> {
+            try {
+                NATIVE_CALLS_OFF_THE_CARRIER.submit(NativeSleep::sleep20).get();
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+            } catch (ExecutionException e) {
+                throw new IllegalStateException(e.getCause());
+            }
+        });
+    }
+
+    // --- ZipFile close race (#2180) --------------------------------------------------------------
+
+    /** A one-entry zip, written once; every round opens it afresh. */
+    private static final Path ZIP_FIXTURE = writeZipFixture();
+
+    /** This round's zip, opened by the barrier action once every worker of the round has arrived. */
+    private static volatile ZipFile roundZip;
+    private static volatile CountDownLatch roundZipClosed = new CountDownLatch(1);
+    private static final AtomicBoolean ROUND_ZIP_CLOSER = new AtomicBoolean();
+    private static final CyclicBarrier ZIP_ROUND_START = new CyclicBarrier(THREADS, CorpusAgentPairLaneTest::openRoundZip);
+    private static final CyclicBarrier ZIP_READS_DONE = new CyclicBarrier(THREADS);
+
+    private static Path writeZipFixture() {
+        try {
+            Path file = java.nio.file.Files.createTempFile("corpus-zip", ".zip");
+            file.toFile().deleteOnExit();
+            try (java.io.OutputStream out = java.nio.file.Files.newOutputStream(file);
+                 ZipOutputStream zip = new ZipOutputStream(out)) {
+                zip.putNextEntry(new ZipEntry("a.txt"));
+                zip.write('a');
+                zip.closeEntry();
+            }
+            return file;
+        } catch (IOException e) {
+            throw new UncheckedIOException(e);
+        }
+    }
+
+    private static void openRoundZip() {
+        try {
+            roundZip = new ZipFile(ZIP_FIXTURE.toFile());
+        } catch (IOException e) {
+            throw new UncheckedIOException(e);
+        }
+        roundZipClosed = new CountDownLatch(1);
+        ROUND_ZIP_CLOSER.set(false);
+    }
+
+    private static void awaitZip(CyclicBarrier gate) {
+        try {
+            gate.await(10, TimeUnit.SECONDS);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            throw new IllegalStateException(e);
+        } catch (BrokenBarrierException | TimeoutException e) {
+            throw new IllegalStateException(e);
+        }
+    }
+
+    /**
+     * One worker of each round closes the round's shared zip, and the others read it once the close
+     * has returned. The JDK refuses the read ("zip file closed"); nothing told the readers the zip
+     * was gone. Nothing is recorded: the woven getEntry and close() are the feed.
+     */
+    @AsyncTest(threads = THREADS, invocations = INVOCATIONS, timeoutMs = 20_000, detectAll = true)
+    void agent_zipFile_readAfterAnotherWorkerClosedIt() throws Exception {
+        awaitZip(ZIP_ROUND_START);
+        ZipFile zip = roundZip;
+        if (ROUND_ZIP_CLOSER.compareAndSet(false, true)) {
+            zip.close();
+            roundZipClosed.countDown();
+            return;
+        }
+        if (!roundZipClosed.await(10, TimeUnit.SECONDS)) {
+            throw new IllegalStateException("the round's closer never closed");
+        }
+        try {
+            zip.getEntry("a.txt");
+        } catch (IllegalStateException closed) {
+            // what the race costs a real reader
+        }
+    }
+
+    /**
+     * Every worker reads the round's zip and all reads end at a barrier; then one worker claims the
+     * close, as in the bug, and the others close it again once it has. A ZipFile's close is
+     * idempotent, so the closes after the first tear nothing down, and no read follows any of them.
+     */
+    @AsyncTest(threads = THREADS, invocations = INVOCATIONS, timeoutMs = 20_000, detectAll = true)
+    void agent_zipFile_everyReadEndsBeforeAnyClose() throws Exception {
+        awaitZip(ZIP_ROUND_START);
+        ZipFile zip = roundZip;
+        assertTrue(zip.getEntry("a.txt") != null, "fixture entry missing");
+        awaitZip(ZIP_READS_DONE);
+        if (ROUND_ZIP_CLOSER.compareAndSet(false, true)) {
+            zip.close();
+            roundZipClosed.countDown();
+            return;
+        }
+        if (!roundZipClosed.await(10, TimeUnit.SECONDS)) {
+            throw new IllegalStateException("the round's closer never closed");
+        }
+        zip.close();
+    }
+
+    // --- A lock used through its monitor (#2231) ------------------------------------------------
+
+    private static final ReentrantLock MONITORED_LOCK = new ReentrantLock();
+    private static final ReentrantLock LOCK_BESIDE_A_MONITOR = new ReentrantLock();
+    private static final Object MONITOR_BESIDE_A_LOCK = new Object();
+    private static final AtomicInteger MONITOR_PAIR_COUNT = new AtomicInteger();
+
+    /** synchronized (lock) and lock.lock() on one ReentrantLock: the two exclude nobody. */
+    @AsyncTest(threads = THREADS, invocations = INVOCATIONS, timeoutMs = 20_000, detectAll = true)
+    void agent_monitor_onALockAlsoLocked() {
+        synchronized (MONITORED_LOCK) {
+            MONITOR_PAIR_COUNT.incrementAndGet();
+        }
+        MONITORED_LOCK.lock();
+        try {
+            MONITOR_PAIR_COUNT.incrementAndGet();
+        } finally {
+            MONITORED_LOCK.unlock();
+        }
+    }
+
+    /** The same two regions, with a plain object as the monitor. */
+    @AsyncTest(threads = THREADS, invocations = INVOCATIONS, timeoutMs = 20_000, detectAll = true)
+    void agent_monitor_onAnObjectBesideTheLock() {
+        synchronized (MONITOR_BESIDE_A_LOCK) {
+            MONITOR_PAIR_COUNT.incrementAndGet();
+        }
+        LOCK_BESIDE_A_MONITOR.lock();
+        try {
+            MONITOR_PAIR_COUNT.incrementAndGet();
+        } finally {
+            LOCK_BESIDE_A_MONITOR.unlock();
+        }
+    }
+
+    // --- DiscardedTaskFuture (#2232) ------------------------------------------------------------
+
+    /**
+     * Gives a discarding pool of one thread and {@code slots} queue slots three tasks, waits briefly
+     * for the third, then lets the pool finish.
+     */
+    private static void submitAThirdTask(int slots) throws Exception {
+        java.util.concurrent.CountDownLatch running = new java.util.concurrent.CountDownLatch(1);
+        java.util.concurrent.CountDownLatch gate = new java.util.concurrent.CountDownLatch(1);
+        java.util.concurrent.ThreadPoolExecutor pool = new java.util.concurrent.ThreadPoolExecutor(1, 1, 1, java.util.concurrent.TimeUnit.SECONDS,
+                new java.util.concurrent.ArrayBlockingQueue<>(slots),
+                new java.util.concurrent.ThreadPoolExecutor.DiscardPolicy());
+        try {
+            pool.execute(() -> {
+                running.countDown();
+                try {
+                    gate.await();
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                }
+            });
+            running.await();
+            pool.execute(() -> { });
+            java.util.concurrent.Future<String> third = pool.submit(() -> "third");
+            try {
+                third.get(10, java.util.concurrent.TimeUnit.MILLISECONDS);
+            } catch (java.util.concurrent.TimeoutException e) {
+                // what a caller with no timeout would wait for, for ever
+            }
+        } finally {
+            gate.countDown();
+            pool.shutdown();
+            pool.awaitTermination(10, java.util.concurrent.TimeUnit.SECONDS);
+        }
+    }
+
+    /** The pool drops the third task and its future never completes. */
+    @AsyncTest(threads = THREADS, invocations = INVOCATIONS, timeoutMs = 20_000, detectAll = true)
+    void agent_submit_aFullPoolDiscards() throws Exception {
+        submitAThirdTask(1);
+    }
+
+    /** The third task has a slot, so it runs after the caller gave up waiting. */
+    @AsyncTest(threads = THREADS, invocations = INVOCATIONS, timeoutMs = 20_000, detectAll = true)
+    void agent_submit_aPoolWithRoomQueues() throws Exception {
+        submitAThirdTask(2);
+    }
+
+    // --- SharedServiceLoader (#2235) ------------------------------------------------------------
+
+    private static final java.util.ServiceLoader<java.nio.file.spi.FileSystemProvider> SHARED_LOADER =
+            java.util.ServiceLoader.load(java.nio.file.spi.FileSystemProvider.class);
+
+    private static void firstProvider(java.util.ServiceLoader<java.nio.file.spi.FileSystemProvider> loader) {
+        try {
+            loader.findFirst();
+        } catch (RuntimeException | java.util.ServiceConfigurationError raced) {
+            // what the race costs a real caller
+        }
+    }
+
+    /** One loader, asked by every thread. */
+    @AsyncTest(threads = THREADS, invocations = INVOCATIONS, timeoutMs = 20_000, detectAll = true)
+    void agent_serviceLoader_sharedByEveryThread() {
+        firstProvider(SHARED_LOADER);
+    }
+
+    /** A loader of the body's own. */
+    @AsyncTest(threads = THREADS, invocations = INVOCATIONS, timeoutMs = 20_000, detectAll = true)
+    void agent_serviceLoader_onePerThread() {
+        firstProvider(java.util.ServiceLoader.load(java.nio.file.spi.FileSystemProvider.class));
+    }
+
+    // --- UnreachableMaxPoolSize (#2234) ---------------------------------------------------------
+
+    /** Gives a pool of 1 to 4 threads three tasks that hold their threads, then lets it finish. */
+    private static void loadAGrowingPool(java.util.concurrent.BlockingQueue<Runnable> queue) throws Exception {
+        java.util.concurrent.CountDownLatch running = new java.util.concurrent.CountDownLatch(1);
+        java.util.concurrent.CountDownLatch gate = new java.util.concurrent.CountDownLatch(1);
+        java.util.concurrent.ThreadPoolExecutor pool = new java.util.concurrent.ThreadPoolExecutor(1, 4, 1,
+                java.util.concurrent.TimeUnit.SECONDS, queue);
+        Runnable task = () -> {
+            running.countDown();
+            try {
+                gate.await();
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+            }
+        };
+        try {
+            pool.execute(task);
+            running.await();
+            for (int i = 0; i < 2; i++) {
+                pool.execute(task);
+            }
+        } finally {
+            gate.countDown();
+            pool.shutdown();
+            pool.awaitTermination(10, java.util.concurrent.TimeUnit.SECONDS);
+        }
+    }
+
+    /** Two tasks wait, and the pool stays at one thread. */
+    @AsyncTest(threads = THREADS, invocations = INVOCATIONS, timeoutMs = 20_000, detectAll = true)
+    void agent_pool_unboundedQueueKeepsItAtCoreSize() throws Exception {
+        loadAGrowingPool(new java.util.concurrent.LinkedBlockingQueue<>());
+    }
+
+    /** One task waits, and the third starts a thread. */
+    @AsyncTest(threads = THREADS, invocations = INVOCATIONS, timeoutMs = 20_000, detectAll = true)
+    void agent_pool_boundedQueueLetsItGrow() throws Exception {
+        loadAGrowingPool(new java.util.concurrent.ArrayBlockingQueue<>(1));
+    }
+
+    // --- BlockingCleanerAction (#2233) ----------------------------------------------------------
+
+    /** Set by the one body that waits for a collection; one finding needs one, and each costs a full GC. */
+    private static final java.util.concurrent.atomic.AtomicBoolean COLLECTED =
+            new java.util.concurrent.atomic.AtomicBoolean();
+
+    private static java.lang.ref.Cleaner.Cleanable registerASleepyAction(java.util.concurrent.CountDownLatch ran) {
+        return java.lang.ref.Cleaner.create().register(new Object(), () -> {
+            try {
+                Thread.sleep(1);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+            }
+            ran.countDown();
+        });
+    }
+
+    private static void dropAndCollect() throws InterruptedException {
+        java.util.concurrent.CountDownLatch ran = new java.util.concurrent.CountDownLatch(1);
+        registerASleepyAction(ran);
+        if (COLLECTED.compareAndSet(false, true)) {
+            for (int i = 0; i < 500 && ran.getCount() > 0; i++) {
+                System.gc();
+                ran.await(20, java.util.concurrent.TimeUnit.MILLISECONDS);
+            }
+        }
+    }
+
+    /** The object is dropped, and the Cleaner runs its action. */
+    @AsyncTest(threads = THREADS, invocations = INVOCATIONS, timeoutMs = 20_000, detectAll = true)
+    void agent_cleaner_actionSleepsOnItsThread() throws Exception {
+        dropAndCollect();
+    }
+
+    /** The caller runs the same action itself. */
+    @AsyncTest(threads = THREADS, invocations = INVOCATIONS, timeoutMs = 20_000, detectAll = true)
+    void agent_cleaner_actionSleepsOnTheCaller() throws Exception {
+        registerASleepyAction(new java.util.concurrent.CountDownLatch(1)).clean();
+    }
+
+    // --- FileCheckThenAct (#2034) ---------------------------------------------------------------
+
+    /** Two threads each write one file if they find it missing: in step, or one after the other. */
+    private static void writeIfMissing(boolean underOneLock) throws Exception {
+        java.nio.file.Path dir = java.nio.file.Files.createTempDirectory("corpus");
+        java.nio.file.Path file = dir.resolve("model.bin");
+        java.util.concurrent.CyclicBarrier bothChecked = new java.util.concurrent.CyclicBarrier(2);
+        java.util.concurrent.locks.ReentrantLock lock = new java.util.concurrent.locks.ReentrantLock();
+        Runnable body = () -> {
+            if (underOneLock) {
+                lock.lock();
+            }
+            try {
+                if (!java.nio.file.Files.exists(file)) {
+                    if (!underOneLock) {
+                        bothChecked.await();
+                    }
+                    java.nio.file.Files.write(file, new byte[8]);
+                }
+            } catch (java.io.IOException | java.util.concurrent.BrokenBarrierException e) {
+                throw new IllegalStateException(e);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+            } finally {
+                if (underOneLock) {
+                    lock.unlock();
+                }
+            }
+        };
+        Thread one = new Thread(body);
+        Thread two = new Thread(body);
+        one.start();
+        two.start();
+        one.join();
+        two.join();
+        java.nio.file.Files.delete(file);
+        java.nio.file.Files.delete(dir);
+    }
+
+    /** Both find no file, and both write it. */
+    @AsyncTest(threads = THREADS, invocations = INVOCATIONS, timeoutMs = 20_000, detectAll = true)
+    void agent_files_bothThreadsWriteTheMissingFile() throws Exception {
+        writeIfMissing(false);
+    }
+
+    /** One writes it, and the other finds it. */
+    @AsyncTest(threads = THREADS, invocations = INVOCATIONS, timeoutMs = 20_000, detectAll = true)
+    void agent_files_oneLockOverCheckAndWrite() throws Exception {
+        writeIfMissing(true);
+    }
+
+    // --- commons-pool2 use after return (#2183) -------------------------------------------------
+
+    /** A pooled connection whose state is a plain field, read and written by woven field instructions. */
+    static final class PooledConn {
+        int rows;
+    }
+
+    /**
+     * Resets each connection as it comes back, on the returning thread, as a real factory does (#2141),
+     * and again as it goes out, on the borrowing thread inside borrowObject (#2208).
+     */
+    static final class PooledConnFactory
+            extends org.apache.commons.pool2.BasePooledObjectFactory<PooledConn> {
+        @Override
+        public PooledConn create() {
+            return new PooledConn();
+        }
+
+        @Override
+        public org.apache.commons.pool2.PooledObject<PooledConn> wrap(PooledConn conn) {
+            return new org.apache.commons.pool2.impl.DefaultPooledObject<>(conn);
+        }
+
+        @Override
+        public void passivateObject(org.apache.commons.pool2.PooledObject<PooledConn> pooled) {
+            pooled.getObject().rows = 0;
+        }
+
+        @Override
+        public void activateObject(org.apache.commons.pool2.PooledObject<PooledConn> pooled) {
+            pooled.getObject().rows = 0;
+        }
+    }
+
+    private static final org.apache.commons.pool2.impl.GenericObjectPool<PooledConn> CONN_POOL = connPool();
+
+    private static org.apache.commons.pool2.impl.GenericObjectPool<PooledConn> connPool() {
+        var pool = new org.apache.commons.pool2.impl.GenericObjectPool<>(new PooledConnFactory());
+        pool.setMaxTotal(THREADS);
+        return pool;
+    }
+
+    /**
+     * Each worker borrows a connection, writes it, returns it and then reads it: the read lands on a
+     * connection that is idle again, or already another worker's. Nothing is recorded: the woven
+     * borrowObject, returnObject and field read are the feed.
+     */
+    @AsyncTest(threads = THREADS, invocations = INVOCATIONS, timeoutMs = 20_000, detectAll = true)
+    void agent_genericObjectPool_readAfterReturn() throws Exception {
+        PooledConn conn = CONN_POOL.borrowObject();
+        conn.rows = 7;
+        CONN_POOL.returnObject(conn);
+        if (conn.rows < 0) {
+            throw new IllegalStateException("unreachable: keeps the read");
+        }
+    }
+
+    /**
+     * The same borrow, write and return, with the read before the return. The factory still
+     * writes the connection inside returnObject on the returning thread and inside borrowObject on
+     * the borrowing one; those writes are the pool's.
+     */
+    @AsyncTest(threads = THREADS, invocations = INVOCATIONS, timeoutMs = 20_000, detectAll = true)
+    void agent_genericObjectPool_readBeforeReturn() throws Exception {
+        PooledConn conn = CONN_POOL.borrowObject();
+        conn.rows = 7;
+        if (conn.rows < 0) {
+            throw new IllegalStateException("unreachable: keeps the read");
+        }
+        CONN_POOL.returnObject(conn);
+    }
+
+    /**
+     * A 20 ms sleep in the kernel through a JNI call: JNA direct mapping binds this class's own
+     * {@code static native} methods to the C library's {@code usleep}, or to kernel32's
+     * {@code Sleep} on Windows, so the call in {@link #sleep20} is the {@code INVOKESTATIC} of a
+     * native method of the woven class that {@code NativeCallWeaver} rewrites.
+     */
+    static final class NativeSleep {
+        private static final boolean WINDOWS = com.sun.jna.Platform.isWindows();
+
+        static {
+            com.sun.jna.Native.register(WINDOWS ? WindowsSleep.class : PosixSleep.class,
+                    WINDOWS ? "kernel32" : com.sun.jna.Platform.C_LIBRARY_NAME);
+        }
+
+        private NativeSleep() {
+        }
+
+        static void sleep20() {
+            if (WINDOWS) {
+                WindowsSleep.sleep(20);
+            } else {
+                PosixSleep.sleep(20);
+            }
+        }
+    }
+
+    /** kernel32's {@code Sleep}, bound by {@link NativeSleep}. */
+    static final class WindowsSleep {
+        private WindowsSleep() {
+        }
+
+        @SuppressWarnings("MethodName") // the C function's own name: direct mapping binds by it
+        static native void Sleep(int milliseconds);
+
+        static void sleep(int milliseconds) {
+            Sleep(milliseconds);
+        }
+    }
+
+    /** The C library's {@code usleep}, bound by {@link NativeSleep}. */
+    static final class PosixSleep {
+        private PosixSleep() {
+        }
+
+        static native int usleep(int microseconds);
+
+        static void sleep(int milliseconds) {
+            usleep(milliseconds * 1000);
+        }
+    }
+
+    /**
+     * Launches, unconfined, a coroutine that sends on a fresh rendezvous channel: it runs on the
+     * worker until the send suspends, since nobody receives. With {@code cancel} the worker then
+     * cancels the channel, which resumes the sender with a CancellationException.
+     */
+    private static void sendNobodyReceives(boolean cancel) {
+        kotlinx.coroutines.channels.Channel<Integer> channel = kotlinx.coroutines.channels.ChannelKt.Channel(
+                0, kotlinx.coroutines.channels.BufferOverflow.SUSPEND, null);
+        WAITING_SENDERS.add(kotlinx.coroutines.BuildersKt.launch(kotlinx.coroutines.GlobalScope.INSTANCE,
+                kotlinx.coroutines.Dispatchers.getUnconfined(), kotlinx.coroutines.CoroutineStart.DEFAULT,
+                (scope, continuation) -> channel.send(1, continuation)));
+        if (cancel) {
+            channel.cancel((java.util.concurrent.CancellationException) null);
+        }
+    }
+
+    /** Every worker's coroutine cancels itself, catches the cancellation and returns (#2192). */
+    @AsyncTest(threads = THREADS, invocations = INVOCATIONS, timeoutMs = 20_000, detectAll = true)
+    void agent_coroutineCancel_caughtAndReturned() {
+        counted(() -> catchOwnCancellation(false));
+    }
+
+    /** The same catch, rethrowing what it caught. */
+    @AsyncTest(threads = THREADS, invocations = INVOCATIONS, timeoutMs = 20_000, detectAll = true)
+    void agent_coroutineCancel_caughtAndRethrown() {
+        counted(() -> catchOwnCancellation(true));
+    }
+
+    /**
+     * Inside runBlocking, cancels the coroutine's own Job, catches the CancellationException
+     * ensureActive() then throws, and returns or rethrows it. Called from Java, the block is a
+     * method whose last parameter is the continuation, the shape of a suspend function, so its
+     * handler is woven like kotlinc's, and the coroutine step that runs it is kotlin stdlib's own.
+     * runBlocking reports the cancelled coroutine either way.
+     */
+    private static void catchOwnCancellation(boolean rethrow) {
+        try {
+            kotlinx.coroutines.BuildersKt.<kotlin.Unit>runBlockingK(
+                    kotlin.coroutines.EmptyCoroutineContext.INSTANCE, (scope, continuation) -> {
+                        kotlinx.coroutines.Job job = scope.getCoroutineContext().get(kotlinx.coroutines.Job.Key);
+                        if (job == null) {
+                            throw new AssertionError("runBlocking's coroutine has no Job");
+                        }
+                        job.cancel((java.util.concurrent.CancellationException) null);
+                        try {
+                            kotlinx.coroutines.JobKt.ensureActive(job);
+                        } catch (java.util.concurrent.CancellationException cancelled) {
+                            if (rethrow) {
+                                throw cancelled;
+                            }
+                        }
+                        return kotlin.Unit.INSTANCE;
+                    });
+        } catch (java.util.concurrent.CancellationException expected) {
+            // The coroutine was cancelled; runBlocking says so whether its block returned or threw.
+        }
     }
 
     /** Every worker writes one byte into a fresh pipe and reads it back on the same thread. */

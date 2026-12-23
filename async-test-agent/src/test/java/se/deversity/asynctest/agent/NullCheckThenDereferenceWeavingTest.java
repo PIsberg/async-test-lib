@@ -25,9 +25,10 @@ import static org.junit.jupiter.api.Assumptions.assumeTrue;
  * so a fix that copies the field to a local once is still reported; the fix that holds the
  * closer's lock is not, which the twin pins, with a canary that shows the twin's class is woven.
  *
- * <p>The third case pins a documented limit (#2096): the same reads in a task handed to a pool by
+ * <p>The third case pins a documented default (#2096): the same reads in a task handed to a pool by
  * code the agent does not weave, as the JDK's HttpClient hands a body publisher to its executor,
- * run on a thread no run owns, and nothing is reported.
+ * run on a thread no run owns, and nothing is reported unless
+ * {@code -Dasynctest.attributeUnownedThreads=true} is set ({@code UnownedThreadAttributionWeavingTest}).
  */
 @Tag("e2e")
 class NullCheckThenDereferenceWeavingTest {
@@ -146,8 +147,9 @@ class NullCheckThenDereferenceWeavingTest {
                             + "positive on the fix. Findings were: " + findings.violations());
             assertFalse(anyFindingNames(NullingStreamPublisher.OnAPool.class.getName() + ".stream"),
                     "reads in a task unwoven code hands to a pool run on a thread no run owns, and are "
-                            + "dropped: the limit docs/agent/limitations.md states (#2096). If this is "
-                            + "now reported, update that page and close #2096. Findings were: "
+                            + "dropped unless -Dasynctest.attributeUnownedThreads=true is set, which "
+                            + "UnownedThreadAttributionWeavingTest covers: the default docs/agent/"
+                            + "limitations.md states (#2096). Findings were: "
                             + findings.violations());
         } finally {
             findings.close();

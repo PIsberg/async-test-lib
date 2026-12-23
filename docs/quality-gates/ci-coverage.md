@@ -15,21 +15,21 @@ Underneath, which legs run depends on the event:
 |---|---|---|
 | Consumer Fixture (JDK 21, 25, 26, 27) | every PR and push | Resolves the built artifact from a local repo and drives it through the public API only, one `@AsyncTest` fixture per `DetectorType` |
 | Examples Shard (PR) | PRs that change `examples/**` **or** library sources | See below |
-| Examples Reactor | push to `main`/`develop`, and nightly | All 151 example projects, four shards |
+| Examples Reactor | push to `main`/`develop`, and nightly | All 171 example projects, four shards |
 | Examples on JDK 25 | every PR and push, and nightly | The examples that carry a JDK 24+ profile, which the JDK 21 legs above never activate: example 116's real-`Gatherer` test (#893). Fails if that test did not run |
 
 **The PR filter used to ask the wrong question.** It watched `examples/**` only, so it answered
 "did you edit an example?" when what matters is "could you have broken the examples?", and the
-151 examples all consume the built artifact. A library-only PR therefore ran zero of them and went
+171 examples all consume the built artifact. A library-only PR therefore ran zero of them and went
 green, with any breakage surfacing after merge or overnight.
 
 `examples-detect` now also watches `async-test-*/src/main/**` and the root build files. A library
-change runs a deterministic every-4th sample, 38 of the 151 examples, rather than the full
+change runs a deterministic every-4th sample, 43 of the 171 examples, rather than the full
 reactor: enough to catch a systemic break at PR time, cheap enough to afford on every library PR.
 A PR that changes both gets the union, deduplicated. `gradle-tests.yml` mirrors this exactly.
 
 The sample is a sample, not coverage. The full reactor on push and nightly is still what proves
-all 151 examples build; this only moves discovery of the common failure earlier.
+all 171 examples build; this only moves discovery of the common failure earlier.
 
 ## What a docs-only change runs
 
@@ -39,8 +39,13 @@ issue template, so since #484 they skip a diff that touches only `docs/**`, `**/
 `copilot-review.yml` and `dependency-review.yml`. `e2e-tests.yml` keeps that filter on `push`
 only: it reports the required `E2E Tests` context, so a docs-only pull request runs it (#910).
 `findings-regressions.yml` is filtered the other way: a pull request runs it only when it touches
-`async-findings/regressions/**`, `versions/pom.xml` or the workflow itself. It is not required; it also
-runs nightly and on demand, which is where a library change that stops catching a pinned defect shows.
+`async-findings/regressions/**`, `async-findings/usefulness-support/**`, `versions/pom.xml`,
+`.github/scripts/findings_legs.py` or the workflow itself, and then only the builds it can change
+(#2129): that script picks a build whose directory changed or whose pom reads a changed version, one
+build per JDK for a change that reaches them all, and one build for a change that reaches none. Each leg resolves a
+third-party project's whole dependency tree, and all of them on every push drew 429s from Maven Central
+that failed required workflows. It is not required; every build also runs nightly and on demand, which
+is where a library change that stops catching a pinned defect shows.
 
 `tests.yml`, `gradle-tests.yml` and `guardrails.yml` are deliberately **not** filtered. With
 `e2e-tests.yml` and `corpus.yml` they report the eleven contexts `main` requires, and GitHub does
@@ -59,7 +64,7 @@ required.
 ## How long a test job may run
 
 On Ubuntu each suite runs as a `Test Shard` job in `tests.yml`, which stops after 75 minutes, and
-its "Run the suite" step after 60; the Windows and macOS legs run the whole suite unsplit, and
+its "Run the suite" step after 60; the Windows legs run the whole suite unsplit, and
 their `Test Suite` job stops after 90 minutes and its "Run library tests and install artifact" step
 after 75 (#1516). A shard is at most about a third of the whole suite, so it keeps the whole suite's
 margin. Without a bound, a test that hangs holds the runner for GitHub's

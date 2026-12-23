@@ -57,6 +57,26 @@ class HeldCarriersTest {
     }
 
     @Test
+    void aRunTooWideForPlatformThreadsSaysWhoHoldsTheCarriersInsteadOfTimingOut() throws Exception {
+        List<String> lines = inAJvmWith(1, "wide");
+        assertTrue(lines.stream().anyMatch(l -> l.startsWith("second failed No virtual thread could start")
+                && l.contains("(first)") && l.contains("300 threads")),
+                "the second run cannot start, and must name the test to fix (#1790): " + lines);
+        assertTrue(lines.contains("third passed virtual=true"), "with the carriers free it runs: " + lines);
+    }
+
+    @Test
+    void aTimeoutBesideSpinningThreadsTheBodyStartedSaysTheCarriersAreHeld() throws Exception {
+        List<String> lines = inAJvmWith(1, "own");
+        assertTrue(lines.contains("first passed virtual=true"), "its body only started the thread: " + lines);
+        assertTrue(lines.stream().anyMatch(l -> l.startsWith("second failed")
+                && l.contains("No new virtual thread can start")),
+                "nobody but the body knows that thread, yet the reader must see why the run hung (#1790): " + lines);
+        assertTrue(lines.stream().anyMatch(l -> l.startsWith("third failed")
+                && !l.contains("No new virtual thread can start")), "free carriers are not blamed: " + lines);
+    }
+
+    @Test
     void aParkedWorkerIsNotBlamedAndAnEndedOneIsForgotten() throws Exception {
         Thread parked = Thread.ofVirtual().start(LockSupport::park);
         while (parked.getState() != Thread.State.WAITING) {
@@ -104,6 +124,18 @@ class HeldCarriersTest {
         }
 
         public static void main(String[] args) throws Throwable {
+            if ("own".equals(args[0])) {
+                run("first", 1, 4_000, () -> Thread.ofVirtual().start(() -> {
+                    while (!stop) {
+                        Thread.onSpinWait();
+                    }
+                }));
+                run("second", 2, 500, () -> { });
+                stop = true;
+                Thread.sleep(500);
+                run("third", 2, 500, () -> Thread.sleep(30_000));
+                System.exit(0);
+            }
             boolean park = "park".equals(args[0]);
             run("first", 2, 500, () -> {
                 while (!stop) {
@@ -119,7 +151,7 @@ class HeldCarriersTest {
                 run("second", 2, 500, () -> Thread.sleep(30_000));
                 System.exit(0);
             }
-            run("second", 2, 4_000, () -> { });
+            run("second", "wide".equals(args[0]) ? 300 : 2, 4_000, () -> { });
             stop = true;
             Thread.sleep(500);
             run("third", 2, 4_000, () -> { });

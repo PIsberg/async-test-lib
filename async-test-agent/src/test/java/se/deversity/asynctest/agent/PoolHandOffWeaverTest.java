@@ -7,6 +7,7 @@ import org.junit.jupiter.api.Test;
 import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -20,6 +21,55 @@ class PoolHandOffWeaverTest {
     private static final String POOL = "org/apache/commons/pool2/impl/GenericObjectPool";
 
     private static final String KEYED = "org/apache/commons/pool2/impl/GenericKeyedObjectPool";
+
+    /** The factory callbacks a borrow runs, and where each keeps its {@code PooledObject} (#2208). */
+    @Test
+    void theBorrowSideFactoryCallbacksAreRecognisedByTheirWrapper() {
+        String wrapper = "Lorg/apache/commons/pool2/PooledObject;";
+        assertEquals(1, PoolHandOffWeaver.callbackWrapper("activateObject", "(" + wrapper + ")V"));
+        assertEquals(1, PoolHandOffWeaver.callbackWrapper("validateObject", "(" + wrapper + ")Z"));
+        assertEquals(2, PoolHandOffWeaver.callbackWrapper("activateObject", "(Ljava/lang/Object;" + wrapper + ")V"));
+        assertEquals(2, PoolHandOffWeaver.callbackWrapper("validateObject", "([B" + wrapper + ")Z"));
+        assertEquals(1, PoolHandOffWeaver.callbackWrapper("activateObject",
+                "(Lorg/apache/tomcat/dbcp/pool2/PooledObject;)V"), "Tomcat's repackaged copy");
+
+        assertEquals(-1, PoolHandOffWeaver.callbackWrapper("passivateObject", "(" + wrapper + ")V"),
+                "runs on the returning thread");
+        assertEquals(-1, PoolHandOffWeaver.callbackWrapper("activateObject", "(Ljava/lang/Object;)V"),
+                "commons-pool 1.x hands over the object itself");
+        assertEquals(-1, PoolHandOffWeaver.callbackWrapper("activateObject", "(J" + wrapper + ")V"),
+                "a primitive first argument is no key");
+        assertEquals(-1, PoolHandOffWeaver.callbackWrapper("activateObject", "()V"));
+    }
+
+    /**
+     * The hook's INVOKESTATIC is the last instruction before the {@code returnObject} call, in
+     * every return form and both hook flavours: {@code AgentPoolHooks} finds the pool call at the
+     * hook's bytecode index plus 3 (#2141), and anything inserted after the hook would make every
+     * factory callback's write read as a race again.
+     */
+    @Test
+    void theOfferHookIsTheLastInstructionBeforeTheReturn() {
+        for (String descriptor : List.of("(Ljava/lang/Object;)V", "(Ljava/lang/Object;Ljava/lang/Object;)V")) {
+            for (boolean confirm : new boolean[] {false, true}) {
+                List<String> emitted = new java.util.ArrayList<>();
+                PoolHandOffWeaver.offerReturned(new MethodVisitor(Opcodes.ASM9) {
+                    @Override
+                    public void visitInsn(int opcode) {
+                        emitted.add("insn " + opcode);
+                    }
+
+                    @Override
+                    public void visitMethodInsn(int opcode, String owner, String name, String desc, boolean itf) {
+                        emitted.add((opcode == Opcodes.INVOKESTATIC ? "invokestatic " : "call ") + owner + "." + name);
+                    }
+                }, descriptor, confirm);
+                assertTrue(emitted.get(emitted.size() - 1).equals("invokestatic se/deversity/asynctest/telemetry/TelemetryRegistry."
+                                + (confirm ? "ownershipOfferedToPool" : "ownershipOffered")),
+                        descriptor + " confirm=" + confirm + " must end on the hook's INVOKESTATIC: " + emitted);
+            }
+        }
+    }
 
     @Test
     void everyRecognisedKeyedBorrowAndReturnHasACopy() {

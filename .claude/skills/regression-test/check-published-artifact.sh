@@ -10,8 +10,9 @@
 #
 # Why this exists, and why it is step one of the regression sweep:
 #
-# This repository's pom stays on the version it just released, so a plain `mvn install` in
-# the working tree writes a jar into ~/.m2 under the coordinates of the RELEASE. Every
+# Main builds the next -SNAPSHOT between releases (#2130), but a tree checked out at a release
+# tag (or a main from before #2130) builds the released number, and a plain `mvn install` in
+# it writes a jar into ~/.m2 under the coordinates of the RELEASE. Every
 # downstream repo on the machine then silently resolves the working tree instead of the
 # artifact its users get. A sweep run in that state proves nothing: it is green against
 # uncommitted code.

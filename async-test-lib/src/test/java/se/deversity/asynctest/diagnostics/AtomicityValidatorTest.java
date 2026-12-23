@@ -667,4 +667,132 @@ public class AtomicityValidatorTest {
         assertTrue(lockedWorkersThenCallerReadReported(false),
                 "with no join edge the unlocked read is ordered after neither worker's write");
     }
+
+    private static void agentAccess(AtomicityValidator validator, Object owner, String field,
+                                    boolean write, long thread) {
+        validator.recordFieldAccessUnderLocks(field, null, write, thread, 0L, 0, 0, false,
+                Integer.MIN_VALUE, System.identityHashCode(owner), 0, owner, null, 0L);
+    }
+
+    /** One thread builds {@code node}, a second reads it, and the next round's threads read it again. */
+    private static void builtThenHandedOver(AtomicityValidator validator, Object node) {
+        agentAccess(validator, node, "Node.next", true, 101L);
+        agentAccess(validator, node, "Node.next", false, 202L);
+        validator.markInvocationStart();
+        agentAccess(validator, node, "Node.next", false, 202L);
+        agentAccess(validator, node, "Node.next", false, 303L);
+    }
+
+    /** Two threads read another field of {@code other}, which ends its construction. */
+    private static void sharedBefore(AtomicityValidator validator, Object other) {
+        agentAccess(validator, other, "Node.value", false, 101L);
+        agentAccess(validator, other, "Node.value", false, 202L);
+    }
+
+    /**
+     * #2127: whether an object is still under construction was kept per identity hash, so a fresh
+     * node whose hash equals that of an object two threads already share was never seen as under
+     * construction, and the builder's own write read as racing the first reader.
+     */
+    @Test
+    void aFreshObjectIsUnderConstructionWhateverASharedOneWithItsHashHasSeen() {
+        java.util.List<Object> colliding = IdentityCollisions.pair(Object::new);
+        AtomicityValidator validator = new AtomicityValidator();
+        validator.markInvocationStart();
+        sharedBefore(validator, colliding.get(0));
+        builtThenHandedOver(validator, colliding.get(1));
+        assertFalse(validator.analyzeAtomicity().hasIssues(),
+                "the other object's readers say nothing about this one's construction");
+    }
+
+    @Test
+    void theSameHandOverIsSilentWithoutACollision() {
+        AtomicityValidator validator = new AtomicityValidator();
+        validator.markInvocationStart();
+        sharedBefore(validator, new Object());
+        builtThenHandedOver(validator, new Object());
+        assertFalse(validator.analyzeAtomicity().hasIssues(), "the control: only the hash differs");
+    }
+
+    /** A take names only the hash, so it must still give a colliding object to its taker. */
+    @Test
+    void aTakeStillHandsOverAnObjectWhoseHashCollides() {
+        assertFalse(takenFromItsBuilder(new Object(), new Object()), "the control: no collision");
+        java.util.List<Object> colliding = IdentityCollisions.pair(Object::new);
+        assertFalse(takenFromItsBuilder(colliding.get(0), colliding.get(1)),
+                "each write was made by the thread that owned the node then");
+    }
+
+    /** {@return whether a node written by its builder and then by its taker is reported} */
+    private static boolean takenFromItsBuilder(Object other, Object node) {
+        AtomicityValidator validator = new AtomicityValidator();
+        validator.markInvocationStart();
+        sharedBefore(validator, other);
+        agentAccess(validator, node, "Node.next", true, 101L);
+        validator.recordOwnershipTaken(System.identityHashCode(node), 202L);
+        agentAccess(validator, node, "Node.next", true, 202L);
+        return validator.analyzeAtomicity().hasIssues();
+    }
+
+    @Test
+    void aSharedObjectIsStillReportedWhenItsHashCollides() {
+        java.util.List<Object> colliding = IdentityCollisions.pair(Object::new);
+        AtomicityValidator validator = new AtomicityValidator();
+        validator.markInvocationStart();
+        sharedBefore(validator, colliding.get(0));
+        builtThenHandedOver(validator, colliding.get(1));
+        agentAccess(validator, colliding.get(1), "Node.next", true, 202L);
+        assertTrue(validator.analyzeAtomicity().hasIssues(),
+                "a write after the hand-over races the other thread's read, collision or not");
+    }
+
+    /** What the agent sends for an access to a field its method caches a computed value in (#1252). */
+    private static final int SINGLE_CHECK_CACHE = Integer.MIN_VALUE + 1;
+
+    private static void cacheAccess(AtomicityValidator validator, Object owner, boolean write, long threadId,
+                                    int value) {
+        validator.recordFieldAccessUnderLocks("Name.hash", null, write, threadId, 0L, 0, 0, false,
+                SINGLE_CHECK_CACHE, System.identityHashCode(owner), write ? value : 0, owner, null, 0L);
+    }
+
+    /** Two threads that both missed: {@code 101} cached {@code 7}, {@code 202} cached {@code second}. */
+    private static AtomicityValidator bothMissedAndCached(Object owner, int second) {
+        AtomicityValidator validator = new AtomicityValidator();
+        validator.markInvocationStart();
+        cacheAccess(validator, owner, false, 101L, 0);
+        cacheAccess(validator, owner, false, 202L, 0);
+        cacheAccess(validator, owner, true, 101L, 7);
+        cacheAccess(validator, owner, true, 202L, second);
+        return validator;
+    }
+
+    @Test
+    void threadsThatCacheTheSameComputedValueLoseNothing() {
+        AtomicityValidator validator = bothMissedAndCached(new Object(), 7);
+        assertFalse(validator.analyzeAtomicity().hasIssues(), "the lost store held the value that stayed");
+        assertEquals(java.util.Map.of("sameComputedValue", 1), validator.verdictCounts("Name.hash"));
+    }
+
+    @Test
+    void threadsThatCacheDifferentValuesAreReported() {
+        assertTrue(bothMissedAndCached(new Object(), 8).analyzeAtomicity().hasIssues(),
+                "the callers hold different answers for good");
+    }
+
+    @Test
+    void oneAccessOutsideTheCachingMethodEndsTheExcuse() {
+        Object owner = new Object();
+        AtomicityValidator validator = bothMissedAndCached(owner, 7);
+        agentAccess(validator, owner, "Name.hash", false, 303L);
+        assertTrue(validator.analyzeAtomicity().hasIssues(), "a plain getter can return 0 after the store");
+    }
+
+    @Test
+    void anAccessWithNoLockInformationEndsTheExcuse() {
+        Object owner = new Object();
+        AtomicityValidator validator = bothMissedAndCached(owner, 7);
+        validator.recordFieldAccessOn(owner, "Name.hash", 9, true);
+        cacheAccess(validator, owner, true, 202L, 7);
+        assertTrue(validator.analyzeAtomicity().hasIssues(), "a store the weaver did not mark is no cache fill");
+    }
 }

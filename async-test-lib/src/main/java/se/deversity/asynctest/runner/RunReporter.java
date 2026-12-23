@@ -137,7 +137,9 @@ final class RunReporter {
             missed.add("fields=true (plain field reads and writes outside getters and setters)");
         }
         if (off.contains("collections")) {
-            missed.add("collections=true (collection calls, lock calls and swallowed interrupts)");
+            // With fields=true the lock calls were analysed (#1869).
+            missed.add(off.contains("fields") ? "collections=true (collection calls, lock calls and swallowed interrupts)"
+                    : "collections=true (collection calls and swallowed interrupts)");
         }
         if (missed.isEmpty()) {
             return "";
@@ -145,6 +147,34 @@ final class RunReporter {
         return "[AsyncTest] No findings, but the agent ran without " + String.join(" and ", missed)
                 + "; those were not analysed. Add them to the -javaagent arguments to check."
                 + " Printed once per JVM.";
+    }
+
+    /** Whether {@link #announceAgentArguments} has printed in this JVM. */
+    static final AtomicBoolean AGENT_ARGUMENTS_ANNOUNCED = new AtomicBoolean();
+
+    /** Prints, once per JVM, the agent arguments the first full reports were made with (#2047). */
+    private static void announceAgentArguments() {
+        String line = agentArgumentsLine(TelemetryRegistry.agentArguments());
+        if (!line.isEmpty() && AGENT_ARGUMENTS_ANNOUNCED.compareAndSet(false, true)) {
+            System.err.println(line);
+        }
+    }
+
+    /**
+     * {@return the line saying how to attach the agent so that a rerun reports the same, or the empty
+     * string when no agent is attached}
+     *
+     * @param arguments what {@link TelemetryRegistry#agentArguments()} answered
+     */
+    static String agentArgumentsLine(@Nullable String arguments) {
+        if (arguments == null) {
+            return "";
+        }
+        return "[AsyncTest] The agent made the reports above "
+                + (arguments.isBlank() ? "with no arguments; to see them again, attach it with -javaagent:<async-test-agent jar>"
+                        : "with the arguments " + arguments + " ; to see them again, attach it with"
+                                + " -javaagent:<async-test-agent jar>=" + arguments)
+                + " . Printed once per JVM.";
     }
 
     /**
@@ -163,6 +193,7 @@ final class RunReporter {
         boolean fingerprinting = baseline.size() > 0 || Baseline.updateMode();
         boolean fullReports = Boolean.getBoolean(FULL_REPORT_PROPERTY);
         int folded = 0;
+        boolean inFull = false;
         int suppressed = 0;
         List<String> failing = new ArrayList<>();
         Map<String, List<String>> failingFingerprints = new LinkedHashMap<>();
@@ -209,6 +240,7 @@ final class RunReporter {
                 } else {
                     System.err.println(trustBanner(e.getKey(), grades));
                     System.err.println(onConsole(e.getValue()));
+                    inFull = true;
                 }
                 AsyncTestListenerRegistry.fireDetectorReport(e.getKey(), e.getValue(), structuredSeverity, grades);
                 if (trips) {
@@ -218,6 +250,9 @@ final class RunReporter {
             }
         } finally {
             strict = AsyncTestListenerRegistry.releaseListenerAssertions(outerStrict);
+        }
+        if (inFull) {
+            announceAgentArguments();
         }
         if (folded > 0) {
             System.err.println("[AsyncTest] " + folded + " PROMPT/ADVISORY report(s) shown as one line each;"
@@ -270,16 +305,22 @@ final class RunReporter {
      * on the success path: a test that already failed does not need a second, synthetic
      * failure from detector findings on top of its own. The caller quiesces the workers first.
      *
+     * @param depth       the controlled schedule's depth, which the seed's line names when it is not the default
+     * @param runSeedHint the line about the run's seed, or {@code null} when the round's is enough
      * @return what listeners threw while the reports were delivered, for the caller to attach to
      *         the failure it throws as suppressed, so the run's own failure stays the failure (#1579)
      */
     static List<AssertionError> reportFailure(Throwable failure, long seed,
-                                      ControlledSchedule.@Nullable Summary schedule,
+                                      ControlledSchedule.@Nullable Summary schedule, int depth,
+                                      @Nullable String runSeedHint,
                                       Phase2Analysis phase2Analysis) {
         // Surface the seed of the failing round, and say what pasting it into
         // @AsyncTest(replaySeed=N) replays: on its own only the seed's random choices, under a
         // controlled schedule the interleaving too, unless a worker escaped the schedule.
-        System.err.println(replayHint(seed, schedule));
+        System.err.println(replayHint(seed, schedule, depth));
+        if (runSeedHint != null) {
+            System.err.println(runSeedHint);
+        }
         AsyncTestListenerRegistry.fireTestFailed(failure);
         return printPhase2Reports(phase2Analysis);
     }
@@ -288,19 +329,77 @@ final class RunReporter {
      * The line a failing run prints about its seed. It used to say the seed reproduced the
      * failure, which only a controlled schedule with no escapes makes true.
      */
-    static String replayHint(long seed, ControlledSchedule.@Nullable Summary schedule) {
+    static String replayHint(long seed, ControlledSchedule.@Nullable Summary schedule, int depth) {
         String head = "[AsyncTest] Failure with replaySeed=" + seed + "L — ";
         if (schedule == null) {
             return head + "paste into @AsyncTest(replaySeed=...) to replay the seed's random choices;"
                     + " add controlledSchedule = true to replay the interleaving too.";
         }
         if (schedule.escapes() == 0) {
-            return head + "paste into @AsyncTest(replaySeed=..., controlledSchedule = true) to replay"
+            return head + "paste into @AsyncTest(replaySeed=..., " + depthArgument(depth) + "controlledSchedule = true) to replay"
                     + " this interleaving.";
         }
-        return head + "under controlledSchedule = true, but " + schedule.escapes() + " time(s) a worker"
+        return head + "under " + depthArgument(depth) + "controlledSchedule = true, but " + schedule.escapes() + " time(s) a worker"
                 + " stopped without reaching a scheduling point (blocked, slept or waited) and left the"
                 + " schedule, so a replay may interleave differently.";
+    }
+
+    /**
+     * The line a run that failed after its first round prints about its run seed: the failing round's
+     * own seed does not bring back what the rounds before it left behind (#2108).
+     *
+     * @param threads how many workers each round ran, which a replay needs too and {@code threadCounts}
+     *                changes between runs of one test
+     */
+    static String failedRunSeedHint(long runSeed, int roundsBefore, int threads, boolean controlled, int depth,
+                                    long escapes) {
+        return "[AsyncTest] " + roundsBefore + " round(s) of " + threads + " thread(s) completed before the failure,"
+                + " on seeds drawn from runSeed=" + runSeed + "L. If the failure needs what they left behind, "
+                + pasteRunSeed(controlled, depth, escapes);
+    }
+
+    /** The line a run that timed out prints about its run seed, since no round's seed is printed for it. */
+    static String timedOutRunSeedHint(long runSeed, int roundsBefore, int threads, boolean controlled, int depth,
+                                      long escapes) {
+        return "[AsyncTest] The run timed out after " + roundsBefore + " completed round(s) of " + threads
+                + " thread(s), on seeds drawn from runSeed=" + runSeed + "L. To try for the same timeout, "
+                + pasteRunSeed(controlled, depth, escapes);
+    }
+
+    /** The line a failed run prints when the test pins {@code runSeed}: the round's own seed cannot join it. */
+    static String pinnedRunSeedHint() {
+        return "[AsyncTest] This run repeats the runSeed the test sets. To replay the failed round alone, put"
+                + " replaySeed in its place; build() refuses both together.";
+    }
+
+    /**
+     * {@return the depth as an annotation argument, or ""} for the default, which the seed needs no word
+     * about (#2111). Corpus-eval reads these lines, and {@code ReplaySeedTapTest} holds it to both shapes.
+     */
+    private static String depthArgument(int depth) {
+        return depth == ControlledSchedule.DEPTH ? "" : "scheduleDepth = " + depth + ", ";
+    }
+
+    private static String pasteRunSeed(boolean controlled, int depth, long escapes) {
+        return "paste into @AsyncTest(runSeed=..."
+                + (controlled ? ", " + depthArgument(depth) + "controlledSchedule = true) to replay the run from its first round."
+                        : ") to repeat the random choices of every round.")
+                + escapeNote(escapes);
+    }
+
+    /**
+     * The line a controlled run prints once its rounds have all completed, for a check made after the
+     * run to have a seed to paste (#2106).
+     */
+    static String completedRunSeedHint(long runSeed, int threads, int depth, long escapes) {
+        return "[AsyncTest] Every round of " + threads + " thread(s) completed under controlledSchedule, on seeds"
+                + " drawn from runSeed=" + runSeed + "L. If a check after the run fails, paste into @AsyncTest(runSeed=..., "
+                + depthArgument(depth) + "controlledSchedule = true) to replay the run." + escapeNote(escapes);
+    }
+
+    private static String escapeNote(long escapes) {
+        return escapes == 0 ? "" : " Over the run, " + escapes + " time(s) a worker stopped without reaching a"
+                + " scheduling point and left the schedule, so a replay may interleave differently.";
     }
 
     /**
@@ -539,9 +638,10 @@ final class RunReporter {
         Map<String, List<GradedFindings.Grade>> graded = phase2Analysis.grades();
         Map<String, IssueSeverity> structured = phase2Analysis.severities();
         List<AssertionError> held;
+        Map<String, String> reports = phase2Analysis.get();
         @Nullable List<AssertionError> outer = AsyncTestListenerRegistry.holdListenerAssertions();
         try {
-            for (Map.Entry<String, String> finding : phase2Analysis.get().entrySet()) {
+            for (Map.Entry<String, String> finding : reports.entrySet()) {
                 List<GradedFindings.Grade> grades = graded.getOrDefault(finding.getKey(), List.of());
                 System.err.println("\n" + trustBanner(finding.getKey(), grades));
                 System.err.println(onConsole(finding.getValue()));
@@ -551,6 +651,9 @@ final class RunReporter {
         } finally {
             // Released in a finally, so a throwing report cannot leave the thread holding.
             held = AsyncTestListenerRegistry.releaseListenerAssertions(outer);
+        }
+        if (!reports.isEmpty()) {
+            announceAgentArguments();
         }
         return held;
     }

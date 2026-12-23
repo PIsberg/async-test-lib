@@ -465,7 +465,7 @@ public class VirtualThreadPinningDetector {
             return events.stream().filter(PinningEventSnapshot::isObsoleteOnCurrentJdk).count();
         }
 
-        /** The findings as Violations, at the severity the text resolved to (#801). */
+        /** The findings as Violations, at the severity this detector states. */
         public final List<Violation> structuredViolations = new ArrayList<>();
 
         /** One grade per entry of {@link #structuredViolations}, in the same order. */
@@ -482,9 +482,8 @@ public class VirtualThreadPinningDetector {
             if (!hasIssues()) {
                 return;
             }
-            // The severity the failOn gate read from this text before #801: a marker in it,
-            // else the value DetectorDefaultSeverity declared for the detector.
-            IssueSeverity severity = IssueSeverity.markedIn(toString()).orElse(IssueSeverity.HIGH);
+            // Stated here, never read back from the text, which holds names and messages of the test (#2259).
+            IssueSeverity severity = IssueSeverity.MEDIUM;
             for (PinningEventSnapshot event : events) {
                 // hasIssues() counts only events that still pin on this JDK; the rest are history.
                 if (!event.isObsoleteOnCurrentJdk()) {

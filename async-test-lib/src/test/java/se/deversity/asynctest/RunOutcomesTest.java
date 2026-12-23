@@ -1,5 +1,6 @@
 package se.deversity.asynctest;
 
+import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
@@ -7,6 +8,9 @@ import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.ScheduledExecutorService;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicLong;
 
 import org.junit.jupiter.api.AfterAll;
@@ -182,6 +186,208 @@ class RunOutcomesTest {
     @Test
     void oneAnswerPerCallIsNot() throws Throwable {
         answerEachCallFromTwoThreads(true).assertCalledBackOnce();
+    }
+
+    // --- no callback after its cancel returned (#1971)
+
+    @Test
+    void aCallbackAfterTheCancelReturnedIsNamed() {
+        RunOutcomes outcomes = new RunOutcomes();
+        outcomes.recordCallback("kept", "response");
+        outcomes.recordCallback("retried", "response");
+        outcomes.recordCancelled("kept");
+        outcomes.recordCancelled("retried");
+        outcomes.recordCallback("retried", "timeout");
+        outcomes.recordCallback("never cancelled", "response");
+        AssertionError e = assertThrows(AssertionError.class,
+                () -> outcomes.assertNotCalledBackAfterCancel(Duration.ZERO));
+        assertTrue(e.getMessage().startsWith("1 of 2 cancelled calls"), e.getMessage());
+        assertTrue(e.getMessage().contains("retried (timeout after "), e.getMessage());
+    }
+
+    @Test
+    void aCallbackWithinTheGraceIsAllowed() {
+        RunOutcomes outcomes = new RunOutcomes();
+        outcomes.recordCancelled("a");
+        outcomes.recordCallback("a", "response"); // on its way when the cancel returned
+        assertDoesNotThrow(() -> outcomes.assertNotCalledBackAfterCancel(Duration.ofHours(1)));
+    }
+
+    /** The second cancel of a call must not restart the clock, or it would hide what came between. */
+    @Test
+    void theFirstCancelCounts() throws InterruptedException {
+        RunOutcomes outcomes = new RunOutcomes();
+        outcomes.recordCancelled("a");
+        Thread.sleep(60);
+        outcomes.recordCancelled("a");
+        outcomes.recordCallback("a", "timeout");
+        assertThrows(AssertionError.class, () -> outcomes.assertNotCalledBackAfterCancel(Duration.ofMillis(50)));
+    }
+
+    @Test
+    void aRunThatCancelledNothingIsNotAPass() {
+        RunOutcomes outcomes = new RunOutcomes();
+        outcomes.recordCallback("a", "response");
+        AssertionError e = assertThrows(AssertionError.class,
+                () -> outcomes.assertNotCalledBackAfterCancel(Duration.ZERO));
+        assertTrue(e.getMessage().contains("nothing was checked"), e.getMessage());
+        assertThrows(IllegalArgumentException.class,
+                () -> outcomes.assertNotCalledBackAfterCancel(Duration.ofMillis(-1)));
+        assertThrows(NullPointerException.class, () -> outcomes.recordCancelled(null));
+    }
+
+    /** A request that arms a retry when it is sent; {@code disarm} says whether cancel stops it. */
+    private static RunOutcomes cancelEachRequest(boolean disarm) throws Throwable {
+        RunOutcomes outcomes = new RunOutcomes();
+        AtomicLong bodies = new AtomicLong();
+        ScheduledExecutorService timer = Executors.newScheduledThreadPool(2);
+        try {
+            AsyncTestRunner.run(AsyncTestConfig.builder().threads(4).invocations(3)
+                    .timeoutMs(60_000).licenseMockMode(true).build(), () -> {
+                long call = bodies.getAndIncrement();
+                Future<?> retry = timer.schedule(() -> outcomes.recordCallback(call, "timeout"), 300,
+                        TimeUnit.MILLISECONDS);
+                outcomes.recordCallback(call, "response");
+                if (disarm) {
+                    retry.cancel(false);
+                }
+                outcomes.recordCancelled(call);
+            });
+        } finally {
+            timer.shutdown(); // runs the timers still armed
+            assertTrue(timer.awaitTermination(30, TimeUnit.SECONDS));
+        }
+        return outcomes;
+    }
+
+    @Test
+    void aRetryLeftArmedByTheCancelIsReported() throws Throwable {
+        AssertionError e = assertThrows(AssertionError.class,
+                () -> cancelEachRequest(false).assertNotCalledBackAfterCancel(Duration.ofMillis(20)));
+        assertTrue(e.getMessage().contains("of 12 cancelled calls were called back"), e.getMessage());
+    }
+
+    @Test
+    void aRetryTheCancelStopsIsNot() throws Throwable {
+        cancelEachRequest(true).assertNotCalledBackAfterCancel(Duration.ofMillis(20));
+    }
+
+    // --- state changes in an order they can happen in (#2023)
+
+    private enum Breaker { CLOSED, OPEN, HALF_OPEN }
+
+    private static final Map<Breaker, Set<Breaker>> BREAKER = Map.of(
+            Breaker.CLOSED, Set.of(Breaker.OPEN),
+            Breaker.OPEN, Set.of(Breaker.HALF_OPEN),
+            Breaker.HALF_OPEN, Set.of(Breaker.OPEN, Breaker.CLOSED));
+
+    @Test
+    void anImpossibleOrderIsNamed() {
+        RunOutcomes outcomes = new RunOutcomes();
+        for (Breaker told : List.of(Breaker.OPEN, Breaker.HALF_OPEN, Breaker.CLOSED, Breaker.OPEN)) {
+            outcomes.recordState("fine", told);
+        }
+        for (Breaker told : List.of(Breaker.OPEN, Breaker.OPEN, Breaker.HALF_OPEN, Breaker.HALF_OPEN)) {
+            outcomes.recordState("swapped", told);
+        }
+        AssertionError e = assertThrows(AssertionError.class,
+                () -> outcomes.assertStateOrder(Breaker.CLOSED, BREAKER));
+        assertTrue(e.getMessage().startsWith("1 of 2 subjects"), e.getMessage());
+        assertTrue(e.getMessage().contains("swapped (told OPEN after OPEN as change 2, 2 of 4 impossible)"),
+                e.getMessage());
+    }
+
+    @Test
+    void theFirstChangeIsJudgedAgainstTheInitialState() {
+        RunOutcomes outcomes = new RunOutcomes();
+        outcomes.recordState("b", Breaker.HALF_OPEN);
+        AssertionError e = assertThrows(AssertionError.class,
+                () -> outcomes.assertStateOrder(Breaker.CLOSED, BREAKER));
+        assertTrue(e.getMessage().contains("HALF_OPEN after CLOSED"), e.getMessage());
+        assertDoesNotThrow(() -> outcomes.assertStateOrder(Breaker.OPEN, BREAKER));
+        assertThrows(AssertionError.class, () -> outcomes.assertStateOrder(Breaker.OPEN, Map.of()),
+                "a state with no entry is final");
+    }
+
+    @Test
+    void theLastStateToldIsComparedWithTheActualOne() {
+        RunOutcomes outcomes = new RunOutcomes();
+        AssertionError never = assertThrows(AssertionError.class, () -> outcomes.assertLastState("b", Breaker.OPEN));
+        assertTrue(never.getMessage().contains("never told any state"), never.getMessage());
+        outcomes.recordState("b", Breaker.HALF_OPEN);
+        outcomes.recordState("b", Breaker.OPEN);
+        assertDoesNotThrow(() -> outcomes.assertLastState("b", Breaker.OPEN));
+        AssertionError stale = assertThrows(AssertionError.class,
+                () -> outcomes.assertLastState("b", Breaker.HALF_OPEN));
+        assertTrue(stale.getMessage().contains("b is HALF_OPEN, but its observer was last told OPEN"),
+                stale.getMessage());
+        assertThrows(NullPointerException.class, () -> outcomes.assertLastState("other", null),
+                "a null actual state would match a subject whose observer was told nothing");
+    }
+
+    @Test
+    void subjectsThatPrintAlikeAreCountedApart() {
+        RunOutcomes outcomes = new RunOutcomes();
+        for (int i = 0; i < 3; i++) {
+            Object breaker = new Object() {
+                @Override
+                public String toString() {
+                    return "db";
+                }
+            };
+            outcomes.recordState(breaker, Breaker.OPEN);
+            outcomes.recordState(breaker, Breaker.OPEN);
+        }
+        AssertionError e = assertThrows(AssertionError.class,
+                () -> outcomes.assertStateOrder(Breaker.CLOSED, BREAKER));
+        assertTrue(e.getMessage().contains("3 of 3 subjects"), e.getMessage());
+    }
+
+    @Test
+    void aRunThatRecordedNoStateIsNotAPass() {
+        RunOutcomes outcomes = new RunOutcomes();
+        AssertionError e = assertThrows(AssertionError.class,
+                () -> outcomes.assertStateOrder(Breaker.CLOSED, BREAKER));
+        assertTrue(e.getMessage().contains("nothing was checked"), e.getMessage());
+        assertThrows(NullPointerException.class, () -> outcomes.recordState(null, Breaker.OPEN));
+        assertThrows(NullPointerException.class, () -> outcomes.recordState("b", null));
+    }
+
+    /** Two workers move one switch off, on, off, ... and tell its observer after or inside the change. */
+    private static RunOutcomes toggle(boolean tellUnderTheLock) throws Throwable {
+        RunOutcomes outcomes = new RunOutcomes();
+        AtomicLong switched = new AtomicLong();
+        Object lock = new Object();
+        AsyncTestRunner.run(AsyncTestConfig.builder().threads(2).invocations(50).useVirtualThreads(false)
+                .timeoutMs(60_000).licenseMockMode(true).build(), () -> {
+            if (tellUnderTheLock) {
+                synchronized (lock) {
+                    outcomes.recordState("switch", switched.getAndIncrement() % 2 == 0 ? "on" : "off");
+                }
+            } else {
+                boolean on = switched.getAndIncrement() % 2 == 0;
+                AsyncTestContext.rendezvous(); // both have switched before either tells
+                if (on) {
+                    Thread.sleep(2);
+                }
+                outcomes.recordState("switch", on ? "on" : "off");
+            }
+        });
+        return outcomes;
+    }
+
+    private static final Map<String, Set<String>> SWITCH = Map.of("off", Set.of("on"), "on", Set.of("off"));
+
+    @Test
+    void anObserverToldAfterTheChangeIsReported() throws Throwable {
+        AssertionError e = assertThrows(AssertionError.class,
+                () -> toggle(false).assertStateOrder("off", SWITCH));
+        assertTrue(e.getMessage().contains("off after off"), e.getMessage());
+    }
+
+    @Test
+    void anObserverToldInsideTheChangeIsNot() throws Throwable {
+        toggle(true).assertStateOrder("off", SWITCH);
     }
 
     // --- at most once per submission (#1939)

@@ -11,9 +11,9 @@ java {
 }
 
 repositories {
-    mavenCentral()
     // Resolves the locally published async-test-lib artifact (run publishToMavenLocal first)
     mavenLocal()
+    mavenCentral()
 }
 
 val asyncTestVersion = libs.versions.async.test.version.get()

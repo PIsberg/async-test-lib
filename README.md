@@ -2,7 +2,7 @@
 
 # @AsyncTest - Asynchronous Testing Library for Java
 
-**JUnit 5 & 6 concurrency stress testing — one annotation, 149 detectors**
+**JUnit 5 & 6 concurrency stress testing — one annotation, 169 detectors**
 
 [![Maven Central](https://img.shields.io/maven-central/v/se.deversity.async-test-lib/async-test-lib)](https://central.sonatype.com/artifact/se.deversity.async-test-lib/async-test-lib)
 [![Javadoc](https://img.shields.io/badge/javadoc-latest-blue)](https://pisberg.github.io/async-test-lib/api/latest/)
@@ -31,10 +31,10 @@
 ## Why async-test?
 
 - **One annotation** — `@AsyncTest` runs your test body on N threads × M rounds, collided on a `CyclicBarrier` so every round starts at the same instant. No executor boilerplate, no `CountDownLatch`, no `Thread.join` loops.
-- **149 detectors** — deadlocks, race conditions, virtual-thread pinning, lifecycle bugs, misused JDK types and more; a bare `@AsyncTest` runs the 12 in `Preset.ESSENTIALS` and `detectAll = true` runs them all. See [Detectors](#detectors) for what feeds them.
+- **169 detectors** — deadlocks, race conditions, virtual-thread pinning, lifecycle bugs, misused JDK types and more; a bare `@AsyncTest` runs the 12 in `Preset.ESSENTIALS` and `detectAll = true` runs them all. See [Detectors](#detectors) for what feeds them.
 - **JUnit native, 5 and 6** — a plain `@TestTemplate`: no JVM flags, no required configuration, and it works from Kotlin, Groovy, Scala and Clojure. Jupiter 5.9.3 through 6.1.2, verified per release ([compatibility table](docs/BUILDING.md#junit-compatibility), [language notes](docs/JVM_LANGUAGES.md)).
 - **Every finding says how far to trust it** — each detector carries a trust tier, so `failOn` can gate a merge on the measured end of the scale while everything else is still reported ([the tiers](docs/DETECTOR_CATALOG.md#trust-tiers), [Evidence](#evidence-what-has-been-measured-and-on-whose-code)).
-- **Optional agent** — `async-test-agent` rewrites field accesses, collection and lock calls, shared JDK objects, coordination primitives, `Object.wait` and `notify`, `Thread.sleep`, `System.gc`, `Thread.start` and `Thread.setDaemon`, and the monitor of `synchronized (owner.field)`, with Byte Buddy, so **59 of them can see code you did not modify** instead of 5. Being able to see is not the same as firing: on 82 third-party subjects two of the 21 exposed at the time produced every finding, and the other nineteen were correctly silent because nothing in that corpus writes the idiom they model. Not needed for default use, and the core artifact does not depend on Byte Buddy ([docs/AGENT.md](docs/AGENT.md)).
+- **Optional agent** — `async-test-agent` rewrites field accesses, collection and lock calls, shared JDK objects, coordination primitives, `Object.wait` and `notify`, `Thread.sleep`, `System.gc`, `Thread.start` and `Thread.setDaemon`, the monitor of `synchronized (owner.field)`, and blocking file, socket, HTTP, DNS and JDBC calls, with Byte Buddy, so **79 of them can see code you did not modify** instead of 5. Being able to see is not the same as firing: on 82 third-party subjects two of the 21 exposed at the time produced every finding, and the other nineteen were correctly silent because nothing in that corpus writes the idiom they model. Not needed for default use, and the core artifact does not depend on Byte Buddy ([docs/AGENT.md](docs/AGENT.md)).
 - **CI-ready out of the box** — JUnit XML, machine-readable JSON, SARIF, or plain `AssertionError` fail-gates, straight into GitHub Actions, Jenkins and GitLab CI.
 
 <div align="center">
@@ -78,9 +78,9 @@ out when rerun on 1.15.2 on 2026-12-14, which reports them as a `PROMPT` until `
 valid run (#2085). Every row, and what was rerun, is in
 [the precision table](docs/analysis/async-findings-precision.md).
 
-Most of these defects were not named by a detector. Of the 92 with a pinned test, a detector reports 9 (five of them lost
-interrupts), a ready-made check such as `SequentialSpec.winners`, `RunOutcomes.assertRunAtMostOnce` or `injectInterrupts` fails 16,
-and for 63 it is an assertion the test's author wrote, with `@AsyncTest` supplying the threads, the rendezvous and the report.
+Most of these defects were not named by a detector. Of the 94 with a pinned test, a detector reports 9 (five of them lost
+interrupts), a ready-made check such as `SequentialSpec.winners`, `RunOutcomes.assertRunAtMostOnce` or `injectInterrupts` fails 20,
+and for 61 it is an assertion the test's author wrote, with `@AsyncTest` supplying the threads, the rendezvous and the report.
 Each test declares which, and [the attribution scorecard](docs/analysis/async-findings-attribution.md) counts them.
 
 Against a threaded test written without the library, measured so far on the 24 defects pinned in corpus-eval (each
@@ -89,10 +89,10 @@ with its defaults 14 and 1, and the pinned settings, with the agent and every de
 never caught, 9 are caught only by a detector's finding, which a test without the library cannot read, 6 by a
 ready-made check it does not have, and #1896 by the author's invariant, which plain threads did not reach in 10 runs;
 whether a hand-written check would catch the first 15 is not measured. Where plain threads do catch a defect, speed
-varies: the pinned test catches #1880 within a median of 6 bodies where plain threads need 702 (in the 9 of 10 runs
-that caught it), but needs 18 for #1892 where plain threads need 6. These counts move by a run or two between batches
-of 10. [The usefulness comparison](docs/analysis/async-findings-usefulness.md) has every row; the regression builds are
-not in it yet (#2083).
+varies: the pinned test catches #1880 within a median of 6 bodies where plain threads need 414 (in the 7 of 10 runs
+that caught it), but needs 12 for #1892 where plain threads need 6. These counts move by a run or two between batches
+of 10. [The usefulness comparison](docs/analysis/async-findings-usefulness.md) has every row, also for the
+isolated regression builds, which it measures on CI.
 
 Try it on your own code. One annotation is enough to start:
 
@@ -157,7 +157,7 @@ only 21 of the 146 shipped when this was first measured could see anything at al
 those produced every finding in the corpus. Saying so is the difference between a measurement and a marketing number. Two more
 lanes exist for exactly that reason. One records what the body did, the way a user following
 `AsyncTestContext` would; the other attaches the agent and writes the bug next to its fix. Between
-them 149 of the 149 detectors are paired with a case that must fire and a twin that must stay
+them 169 of the 169 detectors are paired with a case that must fire and a twin that must stay
 silent, and a detector with no pair fails the build. 31 of those pairs are what let their detectors
 carry `VERDICT`, the tier a build can fail on; a pair alone is not enough, because the detector
 must also decide from something other than the test's own record call. HikariCP joins the corpus
@@ -170,7 +170,7 @@ above, and the correct idioms the happens-before model does not see yet are list
 with the reason, so that a fix flips them visibly.
 
 The library agent pairs put the woven JDK call inside Guava, Jackson, HikariCP, Spring, commons-lang3
-or Groovy instead of the test file, so 21 of the 54 agent-fed detectors are measured on a call site
+or Groovy instead of the test file, so 21 of the 74 agent-fed detectors are measured on a call site
 nobody here compiled; `EXPLICIT_GC`, `COMPLETABLE_FUTURE_OBTRUDE_ABUSE`, `MISSED_SIGNAL`,
 `ABA_PROBLEM`, `SYNCHRONIZED_NON_FINAL`, `CONCURRENT_MAP_CHECK_THEN_ACT`, `EXECUTOR_SHUTDOWN`,
 `FUTURE_IGNORED`, the three `CompletableFuture` detectors, the two interrupt detectors and
@@ -246,13 +246,13 @@ one sweep exercised eleven new detectors and the whole agent lockset overhaul at
    <dependency>
        <groupId>se.deversity.async-test-lib</groupId>
        <artifactId>async-test-lib</artifactId>
-       <version>1.15.3</version>
+       <version>1.16.0</version>
        <scope>test</scope>
    </dependency>
    <dependency>
        <groupId>se.deversity.async-test-lib</groupId>
        <artifactId>async-test-agent</artifactId>
-       <version>1.15.3</version>
+       <version>1.16.0</version>
        <scope>test</scope>
    </dependency>
    ```
@@ -351,8 +351,8 @@ one sweep exercised eleven new detectors and the whole agent lockset overhaul at
    }
 
    dependencies {
-       testImplementation("se.deversity.async-test-lib:async-test-lib:1.15.3")
-       asyncTestAgent("se.deversity.async-test-lib:async-test-agent:1.15.3")
+       testImplementation("se.deversity.async-test-lib:async-test-lib:1.16.0")
+       asyncTestAgent("se.deversity.async-test-lib:async-test-agent:1.16.0")
    }
 
    tasks.test {
@@ -441,7 +441,7 @@ After the run, the **detector registry** analyses what was observed and reports 
 
 ## Detectors
 
-149 detectors. A bare `@AsyncTest` runs the curated `ESSENTIALS` preset; one flag turns on every detector, or cherry-pick:
+169 detectors. A bare `@AsyncTest` runs the curated `ESSENTIALS` preset; one flag turns on every detector, or cherry-pick:
 
 ```java
 // The default: Preset.ESSENTIALS, 12 high-signal detectors
@@ -463,7 +463,7 @@ job, pass `-Dasync-test.detectAll=true` (`mvn test -Dasync-test.detectAll=true`;
 on every `@AsyncTest`: `includes` still select exactly their list and `excludes` still apply.
 
 **What feeds them.** Four read the JVM and the harness directly and need no configuration at
-all. With the agent attached that becomes 58, because the woven streams carry what 54 more
+all. With the agent attached that becomes 78, because the woven streams carry what 74 more
 detectors need without a line of instrumentation. The remaining 90 observe what the test body
 records explicitly through `AsyncTestContext`, and the catalog says which of three reasons
 keeps each of them there. When a detector is
@@ -523,7 +523,9 @@ Full parameter reference: [docs/USAGE.md](docs/USAGE.md)
     excludes     = { DetectorType.FALSE_SHARING },  // prune even from a preset/includes
     failOn       = FailOn.HIGH,              // findings at/above this severity fail the test
     replaySeed   = 0L,                       // 0 = fresh per round; set on failure to replay it
+    runSeed      = 0L,                       // 0 = fresh per run; set to repeat every round of a run
     controlledSchedule = false,              // true: the seed decides the interleaving too
+    scheduleDepth = 3,                       // controlledSchedule: random switches per round, plus one
     perturb      = false,                    // true: pause a worker inside check-then-act windows
     injectInterrupts = false                 // true: interrupt a waiting worker, fail if it is lost
 )
@@ -543,9 +545,11 @@ Full parameter reference: [docs/USAGE.md](docs/USAGE.md)
 | `excludeIds` | `{}` | Detectors to skip by id: a third-party detector's own `id()`, or a built-in's `DetectorType` name (1.13.0+) |
 | `failOn` | `FailOn.NONE` | Severity gate: findings at/above this level (`LOW`/`MEDIUM`/`HIGH`/`CRITICAL`) fail the test; `NONE` = report-only |
 | `replaySeed` | 0 | Per-round seed. `0` = fresh per round (printed on failure); set explicitly to replay the seed's random choices, and with `controlledSchedule` the interleaving too |
+| `runSeed` | 0 | Seed the rounds' seeds are drawn from. Set it to the one a failing run printed when the failure needs what earlier rounds left behind, or when a check made after the run failed; every round then draws the seed it had. Cannot be combined with `replaySeed` (1.17.0+) |
 | `controlledSchedule` | false | Run each round's workers one at a time, switching only at scheduling points (woven field accesses and substituted collection and atomic calls, `AsyncTestContext.schedulePoint()`) in an order the replay seed decides, so a failing seed replays its interleaving (1.13.2+, experimental) |
+| `scheduleDepth` | 3 | Under `controlledSchedule`, a round makes `scheduleDepth - 1` random switches of its own. 4 reaches a window that needs one worker switched out twice; a higher depth is not better in general. A seed replays only at its own depth (1.17.0+) |
 | `perturb` | false | Pause a worker, or a thread or pool task it starts (agent with `collections=true`), for 20 µs to 1 ms inside a race window (a woven write after the same worker's read of that field, a map key's write after its read with `collections=true`, or `AsyncTestContext.schedulePoint()`) while the others run on; at most 3 pauses per body, and a shared budget of 3 per worker for the threads and tasks the workers start. Not combinable with `controlledSchedule` (1.15.2+) |
-| `injectInterrupts` | false | Interrupt one worker per round while it waits in its body, and fail the round when the body returns normally with the flag cleared (the interrupt was lost). Throwing, or returning with the flag set, passes. A run that interrupted nobody fails. Not combinable with `controlledSchedule` or `perturb` (1.15.2+) |
+| `injectInterrupts` | false | Interrupt one worker per round while it waits in its body, and fail the round when the body returns normally with the flag cleared (the interrupt was lost). Throwing, or returning with the flag set, passes. A run that interrupted nobody fails. With the agent, a `Callable` or `Supplier` the worker hands to a JDK executor is interrupted in alternate rounds and fails when it returns its value with the flag cleared (1.17.0+). Not combinable with `controlledSchedule` or `perturb` (1.15.2+) |
 
 `@AsyncTest` can also be placed on a **class** (shared config for all `@TestTemplate`
 methods; method-level `@AsyncTest` wins) or on an **annotation** to compose reusable
@@ -737,6 +741,11 @@ class LostUpdateTest {
 }
 ```
 
+A round's seed cannot bring back a failure that needs what earlier rounds left behind, or one a check
+found after the run. For those the runner prints the seed all the rounds' seeds were drawn from:
+`@AsyncTest(runSeed = N)`, with `threads`, `invocations`, `controlledSchedule` and `scheduleDepth` as they were, runs
+the same rounds again in the same order.
+
 Workers run one at a time, so a controlled round explores interleavings, not memory-model
 reorderings. A worker that blocks without reaching a point (a lock its paused peer holds, a sleep,
 a `get`) leaves the schedule until its next point; the failure line says when that happened, since
@@ -773,7 +782,7 @@ void capture_findings_for_one_test() {
 
 More examples with runnable code: [examples/](examples/)
 
-Release notes: [docs/CHANGELOG.md](docs/CHANGELOG.md)
+Release notes: [docs/CHANGELOG.md](docs/CHANGELOG.md), and [docs/CHANGELOG-ARCHIVE.md](docs/CHANGELOG-ARCHIVE.md) for 1.13.2 and older
 
 ---
 
@@ -884,7 +893,8 @@ rest is documentation and tooling around them.
 | [docs/USAGE.md](docs/USAGE.md) | Full `@AsyncTest` parameter reference, all detectors, examples |
 | [docs/CI_INTEGRATION.md](docs/CI_INTEGRATION.md) | GitHub Actions, Jenkins, GitLab CI setup |
 | [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) | Execution flow, detector phases, extension points |
-| [docs/CHANGELOG.md](docs/CHANGELOG.md) | Version history |
+| [docs/CHANGELOG.md](docs/CHANGELOG.md) | Version history, 1.14.0 and newer |
+| [docs/CHANGELOG-ARCHIVE.md](docs/CHANGELOG-ARCHIVE.md) | Version history, 1.13.2 and older |
 | [examples/](examples/) | 30+ runnable example projects |
 | [intellij-plugin/README.md](intellij-plugin/README.md) | IntelliJ plugin setup |
 | [docs/INDEX.md](docs/INDEX.md) | Documentation index — every document mapped to what it is for |

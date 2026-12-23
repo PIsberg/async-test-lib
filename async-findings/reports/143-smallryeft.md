@@ -71,4 +71,4 @@ Patched controls: compile `patch/timeout` (Timeout, TimeoutExecution) or `patch/
 
 ## Upstream
 
-Defect 2 (breaker notifications) reported upstream on 2026-12-07 as [smallrye/smallrye-fault-tolerance#1393](https://github.com/smallrye/smallrye-fault-tolerance/issues/1393) with an asserting `CircuitBreakerObserverTest`. Defect 1 (timeout interrupt) is still not reported: no asserting test reproduces it. See [the upstream reports list](../upstream-reports.md).
+Defect 2 (breaker notifications) reported upstream on 2026-12-07 as [smallrye/smallrye-fault-tolerance#1393](https://github.com/smallrye/smallrye-fault-tolerance/issues/1393) with an asserting `CircuitBreakerObserverTest`. Defect 1 (timeout interrupt) is still not reported. It had no asserting test that failed on every run; since 2026-12-18 `TimeoutEdgeInterruptTest` in [regressions/smallrye-fault-tolerance](../regressions/smallrye-fault-tolerance) is one, red on 7.1.1 and clean with `patch/timeout` (#2075). See [the upstream reports list](../upstream-reports.md).
