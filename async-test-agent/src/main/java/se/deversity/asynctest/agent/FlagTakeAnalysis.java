@@ -31,6 +31,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.regex.Pattern;
 
 /**
  * Finds the stores that take a boolean flag: {@code busy = true} where the method has just found
@@ -42,7 +43,7 @@ import java.util.Set;
  * fetched it, or a field or array element loaded from such an object. What was found is forgotten
  * <ul>
  *   <li>at anything that may let another thread change the flag under the lock, or take the lock only then: a
- *       {@code synchronized} block, a wait, a lock's own methods and any call outside {@code java.*};</li>
+ *       {@code synchronized} block, a wait, a lock's own methods, any call outside {@code java.*} and one that is given a callback;</li>
  *   <li>at a store to that field, whichever object it is in;</li>
  *   <li>where two paths meet that do not agree, the way back to the start of a loop and the ways into a
  *       {@code catch} included.</li>
@@ -50,9 +51,13 @@ import java.util.Set;
  *
  * <p>A store of a constant to an object made in the same method, with none of that since, takes the flag too
  * when the class has a store of the same value that takes the same field: a pool that lends what it has just
- * added. A method that cannot be analysed has no such store, which can report an access and never hide one.
+ * added. Where the class looks before it stores the other value as well, a checked give-back, only
+ * {@code true} does. A method that cannot be analysed has no such store, which can report an access and never hide one.
  */
 final class FlagTakeAnalysis {
+
+    private static final Pattern CALLBACK =
+            Pattern.compile("Ljava/(util/function/|lang/Runnable;|util/concurrent/Callable;|util/Comparator;).*\\)");
 
     private FlagTakeAnalysis() { }
 
@@ -93,7 +98,9 @@ final class FlagTakeAnalysis {
         }
         Map<String, BitSet> takes = new HashMap<>();
         for (Store store : stores) {
-            if (store.looked() || (store.isNew() && taken.contains(store.field() + store.value()))) {
+            // Where both values are stored after a look, a give-back checks too, and true is what takes.
+            if (store.looked() || (store.isNew() && taken.contains(store.field() + store.value())
+                    && (store.value() == 1 || !taken.contains(store.field() + 1)))) {
                 takes.computeIfAbsent(store.method(), name -> new BitSet()).set(store.ordinal());
             }
         }
@@ -193,6 +200,9 @@ final class FlagTakeAnalysis {
                 || "java/util/concurrent/Callable".equals(call.owner)) {
             return true;
         }
+        if (CALLBACK.matcher(call.desc).find()) {
+            return true; // runs code of the user's
+        }
         return call.name.startsWith("wait") || call.name.startsWith("await") || call.name.startsWith("acquire")
                 || call.name.startsWith("tryAcquire") || "join".equals(call.name)
                 || ("get".equals(call.name) && call.owner.contains("Future"));
@@ -237,8 +247,8 @@ final class FlagTakeAnalysis {
             return "@" + code.indexOf(insn) + ';';
         }
 
-        private String since() {
-            return at == null ? "" : at.since;
+        private String since(FieldInsnNode loaded) {
+            return at == null ? "" : loaded.desc.length() == 1 ? at.numbersSince : at.since;
         }
 
         private @Nullable Known known(@Nullable BasicValue type, AbstractInsnNode insn) {
@@ -272,7 +282,7 @@ final class FlagTakeAnalysis {
                 return new Known(type, "const" + opcode + ';', opcode - Opcodes.ICONST_0, null, -1);
             }
             if (insn instanceof FieldInsnNode field) {
-                return new Known(type, field.owner + '.' + field.name + since() + ';');
+                return new Known(type, field.owner + '.' + field.name + since(field) + ';');
             }
             return new Known(type, here(insn));
         }
@@ -295,7 +305,7 @@ final class FlagTakeAnalysis {
                 if ("Z".equals(field.desc)) {
                     return new Known(type, here(insn), -1, keyOf(value, field), code.indexOf(insn));
                 }
-                return new Known(type, value.source + '.' + field.name + since() + ';');
+                return new Known(type, value.source + '.' + field.name + since(field) + ';');
             }
             return new Known(type, here(insn));
         }
@@ -305,7 +315,7 @@ final class FlagTakeAnalysis {
                 throws AnalyzerException {
             BasicValue type = types.binaryOperation(insn, first.type, second.type);
             if (insn.getOpcode() == Opcodes.AALOAD) {
-                return new Known(type, first.source + '[' + second.source + since() + ';');
+                return new Known(type, first.source + '[' + second.source + (at == null ? "" : at.since) + ';');
             }
             return known(type, insn);
         }
@@ -373,6 +383,8 @@ final class FlagTakeAnalysis {
         private final Set<String> made = new HashSet<>();
         /** Where a field or an array element may last have got another reference. */
         private String since = "";
+        /** The same for a primitive field, such as the index of an array element. */
+        private String numbersSince = "";
         /** The flag the branch being executed tests. */
         private @Nullable String tested;
         private final int id;
@@ -425,6 +437,7 @@ final class FlagTakeAnalysis {
                 made.clear();
                 made.addAll(other.made);
                 since = other.since;
+                numbersSince = other.numbersSince;
             }
         }
 
@@ -433,6 +446,7 @@ final class FlagTakeAnalysis {
             loads.clear();
             made.clear();
             since = where;
+            numbersSince = where;
         }
 
         /** The analyzer empties the stack of a state only to hand it to a handler. */
@@ -480,6 +494,8 @@ final class FlagTakeAnalysis {
                 if ("Z".equals(field.desc)) {
                     loads.clear(); // any object may be the one stored to
                     found.keySet().removeIf(key -> key.endsWith('#' + field.name));
+                } else {
+                    numbersSince = here;
                 }
                 return;
             }
@@ -555,7 +571,8 @@ final class FlagTakeAnalysis {
                 }
             }
             return found.equals(other.found) && loads.equals(other.loads) && made.equals(other.made)
-                    && since.equals(other.since);
+                    && since.equals(other.since)
+                    && numbersSince.equals(other.numbersSince);
         }
 
         /** Keeps of this state what {@code other} agrees with. */
@@ -571,6 +588,9 @@ final class FlagTakeAnalysis {
             made.retainAll(other.made);
             if (!since.equals(other.since)) {
                 since = meeting;
+            }
+            if (!numbersSince.equals(other.numbersSince)) {
+                numbersSince = meeting;
             }
         }
 

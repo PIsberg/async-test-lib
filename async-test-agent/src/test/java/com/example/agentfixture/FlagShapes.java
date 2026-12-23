@@ -2,12 +2,17 @@ package com.example.agentfixture;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import java.util.concurrent.locks.Condition;
 import java.util.concurrent.locks.ReentrantLock;
 
 /** Ways to look at a boolean field and to store it; read as bytecode, never run (#2270). */
 @SuppressWarnings("all")
 public class FlagShapes {
+
+    static class Lent {
+        boolean out;
+    }
 
     static class Item {
         boolean inUse;
@@ -18,6 +23,8 @@ public class FlagShapes {
     boolean busy;
     boolean closed;
     int warnings;
+    int head;
+    static int sharedHead;
     Item slot = new Item();
     Item[] slots = {new Item()};
     final List<Item> items = new ArrayList<>();
@@ -115,7 +122,99 @@ public class FlagShapes {
         return added;
     }
 
+    synchronized boolean takesWithACounterInBetween() {
+        if (busy) {
+            return false;
+        }
+        warnings++;
+        busy = true;
+        return true;
+    }
+
+    synchronized Item takesAtTheHead() {
+        if (slots[head].inUse) {
+            return null;
+        }
+        slots[head].inUse = true;
+        return slots[head];
+    }
+
+    synchronized Lent takesANewOneToLend() {
+        Lent added = new Lent();
+        added.out = true;
+        return added;
+    }
+
+    synchronized Lent takesOneToLend(Lent lent) {
+        if (lent.out) {
+            return null;
+        }
+        lent.out = true;
+        return lent;
+    }
+
+    synchronized void takesNothingButChecksWhatComesBack(Lent lent) {
+        if (!lent.out) {
+            throw new IllegalStateException();
+        }
+        lent.out = false;
+    }
+
     // None of these does.
+
+    synchronized Lent notANewOneThatIsFree() {
+        Lent added = new Lent();
+        added.out = false;
+        return added;
+    }
+
+    synchronized Item notTheOneAfterTheHead() {
+        if (slots[head].inUse) {
+            return null;
+        }
+        head = (head + 1) % slots.length;
+        slots[head].inUse = true;
+        return slots[head];
+    }
+
+    synchronized Item notTheOneAfterTheSharedHead() {
+        if (slots[sharedHead].inUse) {
+            return null;
+        }
+        sharedHead++;
+        slots[sharedHead].inUse = true;
+        return slots[sharedHead];
+    }
+
+    synchronized Item notTheOneThatMayBeAfterTheHead(boolean next) {
+        if (slots[head].inUse) {
+            return null;
+        }
+        if (next) {
+            head++;
+        }
+        slots[head].inUse = true;
+        return slots[head];
+    }
+
+    synchronized void notAfterACallback(List<Runnable> callbacks) {
+        if (busy) {
+            return;
+        }
+        callbacks.forEach(Runnable::run);
+        busy = true;
+    }
+
+    synchronized void notAfterACompute(Map<String, String> map) {
+        if (busy) {
+            return;
+        }
+        map.computeIfAbsent("key", key -> {
+            helper();
+            return key;
+        });
+        busy = true;
+    }
 
     synchronized void notWithoutALook() {
         busy = true;
