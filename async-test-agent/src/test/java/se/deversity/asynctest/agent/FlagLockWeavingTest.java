@@ -64,6 +64,16 @@ class FlagLockWeavingTest {
     }
 
     @AsyncTest(threads = 4, invocations = 40, detectAll = true, useVirtualThreads = false)
+    void anOwnedLock() throws InterruptedException {
+        CODE.underAnOwnedLock();
+    }
+
+    @AsyncTest(threads = 4, invocations = 40, detectAll = true, useVirtualThreads = false)
+    void theLastVisitor() {
+        CODE.asTheLastVisitor();
+    }
+
+    @AsyncTest(threads = 4, invocations = 40, detectAll = true, useVirtualThreads = false)
     void anIndicator() {
         CODE.underAnIndicator();
     }
@@ -114,10 +124,10 @@ class FlagLockWeavingTest {
         try {
             String found = findings.violationsFrom("AtomicityValidator").toString();
             List<Executable> checks = new ArrayList<>();
-            for (String raced : List.of(".indicatorCount", ".tooEarlyCount", ".skippedCount", ".goesOnCount")) {
+            for (String raced : List.of(".indicatorCount", ".visitorCount", ".tooEarlyCount", ".skippedCount", ".goesOnCount")) {
                 checks.add(() -> assertTrue(found.contains(raced), raced + " is guarded by no flag: " + found));
             }
-            for (String guarded : List.of(".lentCount", ".permitCount", ".runCount", ".grownCount")) {
+            for (String guarded : List.of(".lentCount", ".permitCount", ".runCount", ".grownCount", ".ownedCount")) {
                 checks.add(() -> assertFalse(found.contains(guarded), guarded + " has one user at a time: " + found));
             }
             String builders = findings.violationsFrom("StringBuilderDetector").toString();

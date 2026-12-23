@@ -175,6 +175,44 @@ public final class FlagGuarded {
         }
     }
 
+    /** A lock that can be entered twice, kept as its owner and a count of holds. */
+    public static final class OwnedLock {
+        private Thread owner;
+        private int holds;
+        private int ownedCount;
+
+        synchronized void enter() throws InterruptedException {
+            while (owner != null && owner != Thread.currentThread()) {
+                wait();
+            }
+            owner = Thread.currentThread();
+            holds++;
+        }
+
+        synchronized void leave() {
+            if (--holds == 0) {
+                owner = null;
+                notify();
+            }
+        }
+    }
+
+    /** Notes who was here last, and keeps nobody out. */
+    public static final class LastVisitor {
+        private Thread visitor;
+        private int visitorCount;
+
+        synchronized void note() {
+            if (visitor != Thread.currentThread()) {
+                visitor = Thread.currentThread();
+            }
+        }
+
+        synchronized void forget() {
+            visitor = null;
+        }
+    }
+
     /** Looks at the flag, notes that it is set, and goes on all the same. */
     public static final class LooksAndGoesOn {
         private boolean entered;
@@ -251,6 +289,8 @@ public final class FlagGuarded {
     private final GrowingPool growing = new GrowingPool();
     private final LooksAndGoesOn goesOn = new LooksAndGoesOn();
     private final LooksTooEarly early = new LooksTooEarly();
+    private final OwnedLock owned = new OwnedLock();
+    private final LastVisitor visited = new LastVisitor();
     private final OneAtATime skipped = new OneAtATime();
     private int skippedCount;
 
@@ -281,6 +321,21 @@ public final class FlagGuarded {
                 single.end();
             }
         }
+    }
+
+    public void underAnOwnedLock() throws InterruptedException {
+        owned.enter();
+        owned.enter();
+        owned.ownedCount++;
+        owned.leave();
+        owned.ownedCount++;
+        owned.leave();
+    }
+
+    public void asTheLastVisitor() {
+        visited.note();
+        visited.visitorCount++;
+        visited.forget();
     }
 
     public void underAnIndicator() {

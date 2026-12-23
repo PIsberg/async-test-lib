@@ -167,6 +167,47 @@ class FlagLocksTest {
         assertFalse(first == HeldLocks.lockFingerprint(true));
     }
 
+    /** A store of {@code holder} in the slot's owner field (#2273). */
+    private void own(Thread holder, boolean checked) {
+        try (HeldLocks.Guard held = HeldLocks.holding(pool)) {
+            FlagLocks.owning(slot, holder, "Slot.owner", checked);
+        }
+    }
+
+    @Test
+    @DisplayName("a thread that stores itself as the owner has the object until it stores null, twice in or not")
+    void anOwner() throws InterruptedException {
+        own(Thread.currentThread(), true);
+        assertTrue(guarded());
+        own(Thread.currentThread(), true);
+        assertTrue(guarded(), "it was the owner already");
+        assertEquals(0L, onAnotherThread(() -> HeldLocks.lockFingerprint(true)), "by this thread only");
+        own(null, false);
+        assertFalse(guarded(), "given back");
+        own(Thread.currentThread(), true);
+        assertTrue(guarded(), "and taken again");
+    }
+
+    @Test
+    @DisplayName("an owner field that is overwritten, or handed to another thread, is no lock")
+    void anOwnerThatIsNone() throws InterruptedException {
+        own(Thread.currentThread(), true);
+        onAnotherThread(() -> {
+            own(Thread.currentThread(), false);
+            return null;
+        });
+        assertFalse(guarded(), "somebody else came in");
+
+        FlagLocks.clear();
+        own(Thread.currentThread(), true);
+        own(new Thread(() -> { }), true);
+        assertFalse(guarded(), "handed on while in use");
+
+        FlagLocks.clear();
+        own(new Thread(() -> { }), true);
+        assertFalse(guarded(), "never this thread's");
+    }
+
     @Test
     @DisplayName("a flag that no object ever gives back marks something done, and is no lock")
     void aFlagSetOnce() {

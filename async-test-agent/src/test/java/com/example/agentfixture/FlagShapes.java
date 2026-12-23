@@ -23,6 +23,9 @@ public class FlagShapes {
         boolean verbose;
     }
 
+    Thread owner;
+    Thread next;
+    int holds;
     boolean busy;
     boolean closed;
     int warnings;
@@ -170,7 +173,97 @@ public class FlagShapes {
         lent.out = false;
     }
 
+    // A thread kept as the owner is a flag too (#2273).
+
+    synchronized boolean takesAsOwner() {
+        if (owner != null) {
+            return false;
+        }
+        owner = Thread.currentThread();
+        return true;
+    }
+
+    synchronized void takesAsOwnerAfterWaiting() throws InterruptedException {
+        Thread me = Thread.currentThread();
+        while (owner != null) {
+            wait();
+        }
+        owner = me;
+    }
+
+    synchronized void takesAsOwnerAgain() throws InterruptedException {
+        while (owner != null && owner != Thread.currentThread()) {
+            wait();
+        }
+        owner = Thread.currentThread();
+        holds++;
+    }
+
+    synchronized void takesAsOwnerOnceItIsNot() throws InterruptedException {
+        Thread me = Thread.currentThread();
+        if (me == owner) {
+            holds++;
+            return;
+        }
+        while (owner != null) {
+            wait();
+        }
+        owner = me;
+        holds = 1;
+    }
+
     // None of these does.
+
+    synchronized void notWhenItGivesUpOwning() {
+        if (owner != Thread.currentThread()) {
+            throw new IllegalMonitorStateException();
+        }
+        owner = null;
+    }
+
+    synchronized void notForAnotherThread(Thread other) {
+        if (owner == null) {
+            owner = other;
+        }
+    }
+
+    synchronized void notWhenAnotherOwnsIt() {
+        if (owner != Thread.currentThread()) {
+            owner = Thread.currentThread();
+        }
+    }
+
+    synchronized void notAsOwnerWithoutALook() {
+        owner = Thread.currentThread();
+    }
+
+    synchronized void notAsOwnerWhenTheLookChangesNothing() {
+        if (owner != null) {
+            warnings++;
+        }
+        owner = Thread.currentThread();
+    }
+
+    synchronized void notAsOwnerAfterWaitingOnce() throws InterruptedException {
+        if (owner != null) {
+            wait();
+        }
+        owner = Thread.currentThread();
+    }
+
+    synchronized void notAsTheOtherOwner() {
+        if (next == null) {
+            owner = Thread.currentThread();
+        }
+    }
+
+    synchronized void notAsOwnerAfterAnotherStore(Thread other) {
+        if (owner != null) {
+            return;
+        }
+        owner = other;
+        owner = Thread.currentThread();
+    }
 
     synchronized Item notTheOneAfterTheHead() {
         if (slots[head].inUse) {

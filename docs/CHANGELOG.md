@@ -441,6 +441,10 @@ Releases 1.13.2 and older are in [CHANGELOG-ARCHIVE.md](CHANGELOG-ARCHIVE.md).
   takes it and the holder's store that gives it back, as long as nothing seen of it says otherwise: a flag
   that is set without a look at it, cleared by another thread or stored under no common lock guards nothing.
 
+- **A hand-written lock that keeps its owner counts as a lock** (#2273). With `fields=true`, a plain
+  `Thread owner` field that a method sets to the current thread after finding it `null`, or its own already,
+  now guards what that thread does until it stores `null`, as a `boolean` flag does.
+
 - **A mutex written on `AbstractQueuedSynchronizer` counts as a lock** (#2271, #2272), as a class that
   implements `Lock` always did: through `acquire`, through a `tryLock` that calls `tryAcquire`, and around a
   wait on its condition. What it guards was reported with `fields=true`.

@@ -383,6 +383,19 @@ public final class TelemetryRegistry {
     }
 
     /**
+     * {@link #flagStore} for a plain {@code Thread} field, which lends an object to the thread it names (#2273).
+     *
+     * @param owner  the object the field belongs to
+     * @param holder what is stored
+     * @param field  combined {@code declaringClass.field} identifier
+     * @param takes  whether the method had just found {@code null} or the current thread there
+     * @since 1.17.0
+     */
+    public static void ownerStore(@Nullable Object owner, @Nullable Thread holder, String field, boolean takes) {
+        FlagLocks.owning(owner, holder, field, takes);
+    }
+
+    /**
      * {@link #flagStore} where the storing method made {@code owner} itself, as a pool that grows does: the
      * store takes the flag when it changes it (#2270).
      *
