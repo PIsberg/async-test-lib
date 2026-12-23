@@ -18,10 +18,13 @@ import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ForkJoinPool;
+import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assumptions.assumeTrue;
@@ -208,6 +211,25 @@ class TerminationEdgeWeavingTest {
         assertFalse(mentionsTheBox(findings),
                 "A pool that says it has terminated has ended every task, as after awaitTermination "
                         + "(#2278). Findings were: " + findings);
+    }
+
+    @Test
+    @DisplayName("a pool's own isTerminated is asked as often as the code asks")
+    void isTerminatedAsksThePoolOnce() throws InterruptedException {
+        AtomicInteger asked = new AtomicInteger();
+        ExecutorService pool = new ThreadPoolExecutor(2, 2, 0, TimeUnit.SECONDS, new LinkedBlockingQueue<>()) {
+            @Override
+            public boolean isTerminated() {
+                asked.incrementAndGet();
+                return super.isTerminated();
+            }
+        };
+        pool.shutdown();
+        assertTrue(pool.awaitTermination(10, TimeUnit.SECONDS), "an empty pool terminates at once");
+        asked.set(0);
+        onAWorker(() -> new TerminationBean().submitNothingAndPoll(pool));
+
+        assertEquals(1, asked.get(), "the hook must not ask a pool's own override again");
     }
 
     @Test

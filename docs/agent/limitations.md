@@ -151,7 +151,7 @@ or `lock::lock` compiles to an `invokedynamic`, and the JVM makes the call from 
   whose `false` nobody read, and a value swapped out and back (`THREAD_LEAKS`,
   `DAEMON_THREAD_HYGIENE`, `BLOCKING_QUEUE`, `ABA_PROBLEM`) count on such a thread too (#2277), the last
   only when the task, stage function, run of a periodic task or coroutine step that swaps is the one that
-  read (#2280), and so do
+  read, inline work included on a worker alone (#2280), and so do
   nested locks, which `LOCK_ORDER` judges by what orders the two threads (#2276). Two detectors that judge what a thread left
   behind follow it with a condition, because a started thread may outlive the run: a
   `ReentrantLock` such a thread still holds is reported only when the lock itself names a holder

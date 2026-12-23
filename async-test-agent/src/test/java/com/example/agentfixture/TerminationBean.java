@@ -68,6 +68,14 @@ public class TerminationBean {
         return updateAll();
     }
 
+    /** Polls a pool that has already terminated. */
+    public int submitNothingAndPoll(ExecutorService pool) throws InterruptedException {
+        while (!pool.isTerminated()) {
+            Thread.sleep(1);
+        }
+        return updateAll();
+    }
+
     /** Submits to a virtual-thread executor in a try-with-resources block, then updates. */
     public int submitInsideTryWithResources() {
         try (ExecutorService pool = Executors.newVirtualThreadPerTaskExecutor()) {

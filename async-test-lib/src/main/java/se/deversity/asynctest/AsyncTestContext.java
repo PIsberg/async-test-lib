@@ -3179,9 +3179,10 @@ public final class AsyncTestContext {
 
     /**
      * {@return what tells the work the calling thread does now from other work on it: the id of the handed
-     * task it runs, 0 on a started thread, and the number of the loan for a stage function, a timer task
-     * or a coroutine step, which have no id} Always 0 on a worker: a task that runs there, handed back by
-     * a full pool for one, is part of the body that submitted it.
+     * task it runs, the number of the loan for a stage function, a timer task or a coroutine step, which have
+     * no id, and 0 for a started thread's own code} Always 0 on a worker: a task that runs there, handed
+     * back by a full pool for one, is part of the body that submitted it. On a started thread it is not,
+     * since such a thread may be a hand-written pool's.
      */
     private static long workAtHand() {
         if (CURRENT.get() != null) {

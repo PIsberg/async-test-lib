@@ -132,6 +132,9 @@ class StartedThreadsFeedDetectorsTest {
     @Test
     void aCheckAndItsActPairWithinOneStageFunctionOnly() throws InterruptedException {
         assertTrue(answer(StartedThreadWorkBean::aStageActsOnAnOvertakenCheck, StartedThreadsFeedDetectorsTest::queues));
+        assertTrue(answer(StartedThreadWorkBean::aStageActsOnACheckMadeBeforeAnInlineStage,
+                        StartedThreadsFeedDetectorsTest::queues),
+                "a function that ran inline in between does not make it other work");
         assertFalse(answer(StartedThreadWorkBean::aStageActsAfterAnothersCheck, StartedThreadsFeedDetectorsTest::queues),
                 "the later function relied on no check");
     }

@@ -148,6 +148,25 @@ public class StartedThreadWorkBean {
         }
     }
 
+    /** As {@link #aStageActsOnAnOvertakenCheck}, with another function run inline between the check and the act. */
+    public void aStageActsOnACheckMadeBeforeAnInlineStage() throws InterruptedException, ExecutionException {
+        Queue<String> queue = new ConcurrentLinkedQueue<>(List.of("first", "second"));
+        ExecutorService pool = Executors.newFixedThreadPool(1);
+        try {
+            CompletableFuture.completedFuture(queue).thenAcceptAsync(q -> {
+                if (!q.isEmpty()) {
+                    CompletableFuture<String> inline = new CompletableFuture<>();
+                    inline.thenAccept("done"::equals);
+                    inline.complete("done");
+                    takeOnAnotherThread(q);
+                    q.remove();
+                }
+            }, pool).get();
+        } finally {
+            pool.shutdown();
+        }
+    }
+
     /** One stage function looks at the queue, and a later one on the same thread takes what is there. */
     public void aStageActsAfterAnothersCheck() throws InterruptedException, ExecutionException {
         Queue<String> queue = new ConcurrentLinkedQueue<>(List.of("first", "second"));
