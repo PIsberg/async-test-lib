@@ -1,0 +1,62 @@
+--- a/implementation/core/src/main/java/io/smallrye/faulttolerance/core/circuit/breaker/CircuitBreaker.java
++++ b/implementation/core/src/main/java/io/smallrye/faulttolerance/core/circuit/breaker/CircuitBreaker.java
+@@ -35,6 +35,7 @@
+     private final Timer timer;
+ 
+     private final AtomicReference<State> state;
++    private final Object transitionLock = new Object(); // PATCH
+ 
+     public CircuitBreaker(FaultToleranceStrategy<V> delegate, String description, ExceptionDecision exceptionDecision,
+             long delayInMillis, int requestVolumeThreshold, double failureRatio, int successThreshold,
+@@ -176,20 +177,28 @@
+     }
+ 
+     void toClosed(FaultToleranceContext<V> ctx, State state) {
+-        State newState = State.closed(rollingWindowSize, failureThreshold);
+-        boolean moved = this.state.compareAndSet(state, newState);
++        // PATCH: the CAS and the notification are one step, so observers see transitions in the order they happened
++        synchronized (transitionLock) {
++            State newState = State.closed(rollingWindowSize, failureThreshold);
++            boolean moved = this.state.compareAndSet(state, newState);
+ 
+-        if (moved) {
+-            ctx.fireEvent(CircuitBreakerEvents.StateTransition.TO_CLOSED);
++            if (moved) {
++                ctx.fireEvent(CircuitBreakerEvents.StateTransition.TO_CLOSED);
++            }
+         }
+     }
+ 
+     void toOpen(FaultToleranceContext<V> ctx, State state) {
+         State newState = State.open(stopwatch);
+-        boolean moved = this.state.compareAndSet(state, newState);
++        boolean moved;
++        synchronized (transitionLock) { // PATCH
++            moved = this.state.compareAndSet(state, newState);
++            if (moved) {
++                ctx.fireEvent(CircuitBreakerEvents.StateTransition.TO_OPEN);
++            }
++        }
+ 
+         if (moved) {
+-            ctx.fireEvent(CircuitBreakerEvents.StateTransition.TO_OPEN);
+ 
+             // this is not necessary for correct functioning of the circuit breaker itself, because
+             // all the necessary state transitions happen synchronously (during invocations)
+@@ -213,11 +222,13 @@
+     }
+ 
+     void toHalfOpen(FaultToleranceContext<V> ctx, State state) {
+-        State newState = State.halfOpen();
+-        boolean moved = this.state.compareAndSet(state, newState);
++        synchronized (transitionLock) { // PATCH
++            State newState = State.halfOpen();
++            boolean moved = this.state.compareAndSet(state, newState);
+ 
+-        if (moved) {
+-            ctx.fireEvent(CircuitBreakerEvents.StateTransition.TO_HALF_OPEN);
++            if (moved) {
++                ctx.fireEvent(CircuitBreakerEvents.StateTransition.TO_HALF_OPEN);
++            }
+         }
+     }

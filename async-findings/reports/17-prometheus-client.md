@@ -93,3 +93,7 @@ The fast path stays lock-free. An `inc()` racing a `clear()` can still land on t
 - Verified with shadowing copies of `StatefulMetric` in `probes/prometheus-fix/` (agent) and `probes/prometheus-fix-noagent/`: 5 of 5 passes each, and 0 `NullPointerException` lines in the no-agent logs. The originals failed 3 of 3 with the agent and showed the NPE in 3 of 3 without it.
 - The shadow drops the `@StableApi` and `@Nullable` annotations because their jars are not on the probe's classpath. Behaviour is unchanged.
 - Labelled metrics (`labelValues(...)` on a `ConcurrentHashMap`) were not probed against `clear()`. They may keep a reference to a cleared point the same way when a caller caches the returned data point. Not tested.
+
+## Upstream
+
+Reported upstream on 2026-12-07 as [prometheus/client_java#2751](https://github.com/prometheus/client_java/issues/2751), see [the upstream reports list](../upstream-reports.md). The search that day found #971 (closed by #972), which fixed the single-threaded case of the same field.

@@ -12,3 +12,7 @@
 # Same trap, and these are executed directly by their shebang in the workflows, so a
 # carriage return on the interpreter line would break them outright.
 .github/scripts/*.sh text eol=lf
+
+# The async-findings scripts are run by their shebang too (usefulness-compare.sh execs
+# replay-compare.sh), so a CRLF checkout on Windows would break them the same way.
+async-findings/*.sh text eol=lf

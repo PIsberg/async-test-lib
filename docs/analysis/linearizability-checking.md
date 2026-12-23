@@ -5,7 +5,7 @@ failures reported as their shortest impossible prefix since 2026-10-17.
 
 ## The gap
 
-The 149 detectors recognise known race shapes: a shared `SimpleDateFormat`, a check-then-act on a
+The 169 detectors recognise known race shapes: a shared `SimpleDateFormat`, a check-then-act on a
 `ConcurrentMap`, a lock taken in two orders. A data structure that returns a wrong answer without
 matching any of those shapes passes. A concurrent counter whose increment is a read followed by a
 write can hand two threads the same value, and unless the test author asserts on that exact
@@ -218,7 +218,7 @@ named below: the check cannot make a narrow race happen. `corpus-eval`'s
 ## Ready-made specs (#1719)
 
 `SequentialSpec.latestWrite` covers caches and shared loaders, and `SequentialSpec.loans` covers
-pools; [ASYNC_ASSERT.md](../ASYNC_ASSERT.md#ready-made-specs-1160) says how to use them. The loader
+pools; [ASYNC_ASSERT.md](../ASYNC_ASSERT.md#ready-made-specs-1151) says how to use them. The loader
 rule is the cache rule: a waiter that takes an older fetch is a read that misses a finished write.
 `loans` needed `accepts`, since any idle item is a right answer to a `borrow`.
 
@@ -228,8 +228,50 @@ holds only once the workers are done, where one assertion checks it.
 `LinearizabilityReadyMadeSpecTest` runs each spec both ways on a small cache, loader and pool. On
 real libraries, MyBatis and nimbus above use `latestWrite`. JsonPath 3.0.0's `LRUCache(8)` went
 over its limit in 20 of 20 runs within 1 round on 16 cores, and in 20 of 20 within 10 rounds on 2
-(2026-12-03, JDK 27, no agent, 6 threads, 50 lookups each); `CacheLimitLibraryDefectTest` pins it. No
-broken library pool was at hand, so `loans` has run only on the small pool.
+(2026-12-03, JDK 27, no agent, 6 threads, 50 lookups each); `CacheLimitLibraryDefectTest` pins it. For
+pools, `ConnectionPoolLoansTest` runs the rules on two real ones (#1744), fed the database session
+behind the wrapper, since both hand out a new wrapper per borrow. Six threads close one handle at once, then
+borrow. HikariCP 7.1.0 passes `loans(6)`, and the same history fails `loans(5)`, so the rule did look.
+Agroal 3.3 then lends connections that are already closed: 28 to 131 in each of 16 runs of 150 rounds that hit
+the race (2026-12-19, JDK 21, 16 cores). `loans` has nothing to say about those, and no run lent one session
+twice, so there `cleanLoans` catches it, with "clean" meaning that the connection works. No pool that lends one
+item twice has turned up in a real library, so that half of `loans` still has only the small broken pool. Which rule
+catches which hunt finding is counted in [async-findings-attribution.md](async-findings-attribution.md).
+
+`SequentialSpec.cleanLoans(limit)` (#1941) adds to `loans` that every item lent is clean. The
+model cannot look at an item, and by check time the item has moved on, so the test probes it inside
+the recorded `borrow` and returns `new Lent(item, clean)`. For connection pools one probe covered
+both hunt defects: whether the balances add up as seen through the borrowed connection. Vibur DBCP
+lends the debit of an abandoned transfer still open, Agroal has committed it, and HikariCP has
+rolled it back. `ConnectionPoolLibraryDefectTest` reports the first two and passes the third;
+`LinearizabilityReadyMadeSpecTest` runs a pool that lends what the last borrower left beside one that
+wipes it, and with the clean flag ignored 2 of its cases fail.
+
+`SequentialSpec.winners(limit)` (#1940) covers a claim: at most `limit` callers hold one key at
+once. Six hunt defects (Commons JCS, JGit, SOFAJRaft RheaKV, Artemis, RDF4J, Spring Security) each
+kept a per-key win count by hand. A loss is always accepted, so the rule is the safety half only,
+and a spuriously failing `tryLock` fits it. `CommonsJcsLibraryDefectTest` and
+`JGitLibraryDefectTest` now record each `putSafe` and each reftable compare-and-swap as a claim
+and check `winners(1)` after the run, in place of their hand-kept counts; both fail on the library
+and pass on their locked twins (4 lanes, 2026-12-08). `LinearizabilityReadyMadeSpecTest` runs a
+check-then-put map both ways; with the limit removed, 4 of its cases fail.
+
+## The object as its own model (#2043)
+
+`OperationHistory.sequentialRuns()` takes the model from the object: its state is the list of
+operations applied so far, and `apply` builds a fresh object from the history's supplier, replays
+that list with the declared actions, runs the new operation and returns its result. It is exact for
+an object that is correct sequentially and deterministic, and that is all it assumes. The cost is a
+replay per search step, quadratic in a key's operations; the 64-operation cap per search bounds it.
+Memoization still works, since the state is a list of (name, argument) pairs compared by value, but
+two orders that reach the same object state are not merged, so the search prunes less than a
+hand-written model would. `LinearizabilitySequentialRunsTest` covers a racing counter in a run, its
+locked twin, and Geode's double-successful `remove(key, value)` history (#2030) against a
+`ConcurrentHashMap`. On Geode 2.0.4 itself (2026-12-08, JDK 27, agent off, a LOCAL region as its own
+model, 8 workers drawing 2 of `putIfAbsent`/`remove(k, v)` per round, 50 rounds) round 1 was
+reported, with 2 creates and 3 successful removes; the run built 5,820 throwaway regions and took 61 s
+with the shrink attempt. The same test over a `ConcurrentHashMap` passed all 50 rounds in 6.6 s. The
+probe test lived in a scratch copy of `async-findings/probes/geode`, which pins the published 1.15.0.
 
 ### The smallest failing scenario (#1025)
 

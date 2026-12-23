@@ -80,6 +80,6 @@ public enum TrustTier {
      * @param floor the minimum tier to accept; {@code null} means no floor
      */
     public boolean atLeast(TrustTier floor) {
-        return floor == null || ordinal() >= floor.ordinal();
+        return floor == null || compareTo(floor) >= 0;
     }
 }

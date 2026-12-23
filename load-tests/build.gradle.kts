@@ -102,7 +102,10 @@ jmh {
     // Scope a run to one class or method while iterating on a benchmark; a full jmh run is
     // ~20 minutes, which is too slow a loop to check whether a change moved the number.
     //   ./gradlew -p load-tests jmh -PjmhIncludes=DetectorLifecycleBenchmark
-    (project.findProperty("jmhIncludes") as String?)?.let {
-        includes.addAll(it.split(","))
+    //   ./gradlew -p load-tests jmh -PjmhIncludes=DetectorLifecycleBenchmark,AsyncTestBenchmark
+    // Several names become one alternation, A|B: handed over as two includes entries, the
+    // plugin (0.7.4) made JMH match no benchmark at all (#1683).
+    (project.findProperty("jmhIncludes") as String?)?.let { names ->
+        includes.add(names.split(",").map { it.trim() }.filter { it.isNotEmpty() }.joinToString("|"))
     }
 }

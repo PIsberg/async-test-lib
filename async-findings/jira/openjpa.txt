@@ -1,0 +1,186 @@
+Project: OPENJPA (component: datacache)
+Issue type: Bug
+Affects version: 4.2.0
+Summary: Query cache keeps a result older than a committed transaction: endStoreManagerTransaction evicts before the JDBC commit and never after
+
+---- Description (Jira wiki markup) ----
+
+With {{openjpa.DataCache}} and {{openjpa.QueryCache}} on (the default {{sjvm}} remote commit provider), a JPQL query can return a value older than the caller's own committed transaction, and keeps returning it after all writing has stopped, until the next write to that type. {{find}} is not affected; plain JDBC reads the new row. In an unarranged program (one writer, one reader) it happened in 5 of 6,100 trials; the test below makes the window deterministic. OPENJPA-1967 is about the data cache, not this.
+
+h3. Cause
+
+{{BrokerImpl.endStoreManagerTransaction}} (4.2.0) calls {{queryCache.onTypesChanged(...)}} for the changed types and only then {{_store.commit()}}. A query that misses the cache between the two reads the old row through another connection and caches it. With {{sjvm}}, {{SingleJVMRemoteCommitProvider.broadcast}} skips its own provider, so nothing evicts again after the commit.
+
+h3. Reproducer
+
+Two workers per round, ordered by {{AsyncTestContext.rendezvous()}}. The writer adds one to a counter and commits; a {{JDBCListener}} ({{CommitWindow}}, 32 lines, holds the commit after the eviction, as a slow commit would) keeps it in the window while the reader queries and gets 0, which the test checks so it cannot pass without the overlap. Then the writer queries its own counter and must see 1. 5 rounds. ({{Counter}} is a two-field entity, {{Runs.config}} builds the {{AsyncTestConfig}}; I can attach both.)
+
+{code:java}
+package com.example.regressions.openjpa;
+
+import jakarta.persistence.EntityManager;
+import jakarta.persistence.EntityManagerFactory;
+import jakarta.persistence.Persistence;
+import org.junit.jupiter.api.Test;
+import se.deversity.asynctest.AsyncTestContext;
+import se.deversity.asynctest.AsyncTestRunner;
+
+import java.util.Map;
+import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.atomic.AtomicInteger;
+
+import static com.example.regressions.openjpa.Runs.config;
+import static org.junit.jupiter.api.Assertions.assertEquals;
+
+/**
+ * Apache OpenJPA 4.2.0 with its data cache and query cache on: a JPQL query returns a value older
+ * than the caller's own commit, and keeps returning it after all writing has stopped
+ * (async-findings report 60, #1897). The report measured it in 5 of 6100 unarranged trials and
+ * left the cause open. Read in the 4.2.0 sources: {@code BrokerImpl.endStoreManagerTransaction}
+ * evicts the changed types from the query cache and only then commits the JDBC connection, and with
+ * the {@code sjvm} commit provider nothing evicts again after the commit. A query that misses the
+ * cache inside that window reads the old row and caches it until the next write to the type. The
+ * window is confirmed in the bytecode and this test widens it; that the report's unarranged
+ * failures came from this window rather than another is inferred, not shown.
+ *
+ * <p>Two workers per round, one counter per round, ordered by rendezvous. The writer adds one to the
+ * counter and commits; {@link CommitWindow}, a {@code JDBCListener}, holds its commit after the
+ * eviction, as a slow commit would. The reader runs the query in that window and reads total 0,
+ * which every run checks so neither test can pass without the overlap. Then the writer queries:
+ * the invariant is that a query after a caller's commit returns at least what it committed, here 1.
+ * This probe asserts the invariant with the query cache on: red on 4.2.0, green with the candidate that notifies the
+ * query cache again after the commit.
+ */
+class StaleQueryWindowProbeTest {
+
+    private static final int ROUNDS = 5;
+    private static final String QUERY = "select c.total from Counter c where c.id = :id";
+
+    private static long query(EntityManagerFactory factory, long id) {
+        try (EntityManager em = factory.createEntityManager()) {
+            return em.createQuery(QUERY, Long.class).setParameter("id", id).getSingleResult();
+        }
+    }
+
+    private static long row(EntityManagerFactory factory, long id) {
+        try (EntityManager em = factory.createEntityManager()) {
+            return ((Number) em.createNativeQuery("select total from Counter where id = " + id).getSingleResult()).longValue();
+        }
+    }
+
+    private static EntityManagerFactory open(boolean queryCache, String database) {
+        return Persistence.createEntityManagerFactory("regression", Map.of(
+                "jakarta.persistence.jdbc.url", "jdbc:h2:mem:" + database + ";DB_CLOSE_DELAY=-1;LOCK_TIMEOUT=20000",
+                "openjpa.QueryCache", String.valueOf(queryCache)));
+    }
+
+    /** Runs the rounds on a factory {@link #open} built; the caller closes it. */
+    private static void run(EntityManagerFactory factory) throws Throwable {
+        AtomicInteger bodies = new AtomicInteger();
+        AtomicInteger checked = new AtomicInteger();
+        Set<Long> created = ConcurrentHashMap.newKeySet();
+        AsyncTestRunner.run(config(2, ROUNDS).timeoutMs(60_000).build(), () -> {
+            int body = bodies.getAndIncrement();
+            boolean writer = body % 2 == 0;
+            long id = body / 2 + 1;
+            if (writer) {
+                try (EntityManager em = factory.createEntityManager()) {
+                    em.getTransaction().begin();
+                    em.persist(new Counter(id));
+                    em.getTransaction().commit();
+                }
+                created.add(id);
+            }
+            AsyncTestContext.rendezvous(); // the counter exists with total 0
+            if (writer) {
+                try (EntityManager em = factory.createEntityManager()) {
+                    em.getTransaction().begin();
+                    em.find(Counter.class, id).add();
+                    CommitWindow.armForThisThread();
+                    em.getTransaction().commit(); // waits in CommitWindow for the reader's query
+                }
+            } else {
+                AsyncTestContext.rendezvous(); // the writer is inside its commit window
+                long inWindow = query(factory, id);
+                AsyncTestContext.rendezvous(); // the query has returned
+                if (inWindow != 0) {
+                    throw new AssertionError("the reader's query did not run before the commit in round " + id
+                            + ": it returned " + inWindow);
+                }
+            }
+            AsyncTestContext.rendezvous(); // the writer's commit of total 1 is done
+            if (writer) {
+                long afterOwnCommit = query(factory, id);
+                if (afterOwnCommit < 1) {
+                    long again = query(factory, id);
+                    throw new AssertionError("a query after this worker's own commit of total 1 returned "
+                            + afterOwnCommit + " in round " + id + "; with no writer left it still returns " + again
+                            + " while the row holds " + row(factory, id));
+                }
+                checked.incrementAndGet();
+            }
+        });
+        assertEquals(ROUNDS, created.size(), "rounds that created their counter");
+        assertEquals(ROUNDS, checked.get(), "rounds whose writer read its own commit back");
+    }
+
+    @Test
+    void withTheQueryCacheOnAQueryAfterTheCallersOwnCommitSeesIt() throws Throwable {
+        EntityManagerFactory factory = open(true, "query-cache-on");
+        try {
+            run(factory);
+        } finally {
+            factory.close();
+        }
+    }
+}
+{code}
+
+h3. Results
+
+Agent off, JDK 21.0.13, Windows 11, two runs each:
+
+||openjpa||result||
+|4.2.0|fails in both runs, round 1: "a query after this worker's own commit of total 1 returned 0; with no writer left it still returns 0 while the row holds 1"|
+|4.2.0 with the candidate|passes in both runs, all 5 rounds|
+|4.2.0, query cache off (control)|passes|
+
+h3. Candidate fix
+
+Keep the early notification (it stops serving the cached result while the commit runs) and notify again after the commit. {{QueryCacheStoreQuery}} already drops a result when a types-changed event arrives while its query runs, so a query still running loses its result, and one that cached in the window is evicted:
+
+{noformat}
+--- a/org/apache/openjpa/kernel/BrokerImpl.java
++++ b/org/apache/openjpa/kernel/BrokerImpl.java
+@@ -1548,6 +1548,7 @@
+                     // and notify the query cache.  notify in one batch to reduce synch
+                     QueryCache queryCache = getConfiguration().
+                     getDataCacheManagerInstance().getSystemQueryCache();
++                    Collection<Class<?>> changedTypes = null;
+                     if (queryCache != null) {
+                         Collection<Class<?>> pers = getPersistedTypes();
+                         Collection<Class<?>> del = getDeletedTypes();
+@@ -1559,9 +1560,15 @@
+                             types.addAll(del);
+                             types.addAll(up);
+                             queryCache.onTypesChanged(new TypesChangedEvent(this, types));
++                            changedTypes = types;
+                         }
+                     }
+                     _store.commit();
++                    // a query that missed the cache between the notification above and the commit read the old
++                    // rows and may have cached them: notify again now that the new rows are visible
++                    if (changedTypes != null) {
++                        queryCache.onTypesChanged(new TypesChangedEvent(this, changedTypes));
++                    }
+                 }
+             } else {
+                 releaseConn = _connRetainMode == CONN_RETAIN_TRANS;
+{noformat}
+
+Not checked: your test suite; a clustered remote commit provider (TCP, JMS); evict policies other than the default; whether the query-cache {{put}} should instead compare a type timestamp, which would also cover a query whose result is put after the second event.
+
+h3. About the test
+
+The test uses [async-test-lib|https://github.com/PIsberg/async-test-lib], a JUnit 5 extension I maintain for testing concurrent code. I found this in a concurrency sweep of Java libraries with it. An {{@AsyncTest}} method runs its body on many threads at once, releases them together from a barrier so they really collide, and repeats that for many rounds. An ordinary assertion then checks the invariant. The test is red on the release and green with the candidate above, so it can serve as the regression test for whatever fix you choose. It needs only {{se.deversity.async-test-lib:async-test-lib:1.15.0}} in test scope; the results above are without its optional bytecode agent.

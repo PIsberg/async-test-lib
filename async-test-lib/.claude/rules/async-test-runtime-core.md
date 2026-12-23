@@ -80,6 +80,10 @@ When modifying these elements, audit for:
 ## Load-Bearing Oddity
 - **Rule**: This looks removable but is deliberate. Refactor only while the invariant holds.
 
+### se.deversity.asynctest.extension.AsyncTestInvocationInterceptor.HeldUntilAfterAll
+- **Invariant**: Implements both AutoCloseable and the deprecated ExtensionContext.Store.CloseableResource.
+- **Breaks if changed**: The deprecated interface is dropped as cleanup. Jupiter 5.9 to 5.12, which the library supports, close only a CloseableResource, so the judgement held until after @AfterAll never runs there: a thread or pool the class leaks is reported only as a prompt and never fails failOn (ConsumerClassTeardownTest on the junit-compatibility matrix, #2080).
+
 ### se.deversity.asynctest.extension.AsyncTestInvocationInterceptor.interceptTestTemplateMethod(org.junit.jupiter.api.extension.InvocationInterceptor.Invocation<java.lang.Void>,org.junit.jupiter.api.extension.ReflectiveInvocationContext<java.lang.reflect.Method>,org.junit.jupiter.api.extension.ExtensionContext)
 - **Invariant**: This method calls invocation.skip() and never invocation.proceed().
 - **Breaks if changed**: Someone 'fixes' the apparently-dropped invocation by calling proceed(). The test body then runs once on the JUnit thread, outside the CyclicBarrier and outside AsyncTestContext, so no detector observes it — and because that single run usually passes, the suite goes green while every concurrency check has silently stopped running.

@@ -49,6 +49,8 @@ That the held GETs use up the shared client's per-host slots is inferred from th
 
 netty-socketio writes events sent in a connect listener before the `40` packet (`Wire`). `Socket.emitBuffered` in socket.io-client-java then passes the whole array, name included, to the listener (read in 2.1.2 and `main`; seen in `Upgrade`).
 
+Reported upstream on 2026-12-07 as [mrniko/netty-socketio#1069](https://github.com/mrniko/netty-socketio/issues/1069), see [the upstream reports list](../upstream-reports.md).
+
 ## What held
 
 WebSocket only: 20 of 20 bursts complete, and 400 of 400 streams exact with no connect failures. The 1 and 8 thread `Rooms` controls lost 0 and 2 memberships respectively, none with a single thread; leaving never left a member or an empty room behind.

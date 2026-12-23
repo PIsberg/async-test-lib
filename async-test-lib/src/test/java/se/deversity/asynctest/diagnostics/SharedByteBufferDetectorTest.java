@@ -2,9 +2,13 @@ package se.deversity.asynctest.diagnostics;
 
 import org.junit.jupiter.api.Test;
 
+import se.deversity.asynctest.AsyncTestContext;
 import se.deversity.asynctest.report.Violation;
 
 import java.nio.ByteBuffer;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.locks.ReentrantLock;
 
 import static org.junit.jupiter.api.Assertions.*;
 
@@ -159,6 +163,95 @@ class SharedByteBufferDetectorTest {
         assertEquals(
                 first.structuredViolations.get(0).attributes(),
                 second.structuredViolations.get(0).attributes());
+    }
+
+    /**
+     * A buffer its creator fills under one lock and publishes, which every thread then uses only
+     * under another lock, is not a race: the fill happens before every other thread's first
+     * access, so it cannot overlap any of them (#1966). The creator going on to use the buffer
+     * itself, after the publication and before the other thread arrives, is what made the fill
+     * count against the shared window.
+     */
+    @Test
+    void aFillOrderedBeforeEveryOtherThreadIsNotHeldAgainstItsLaterLock() throws Exception {
+        assertFalse(fillThenPublish(true, true).hasIssues(),
+                "the other thread acquired the publication, so the fill under the first lock is "
+                        + "ordered before it; every access that may overlap held the second lock");
+    }
+
+    /** The twin without the acquire: nothing orders the fill, so the two locks are a race. */
+    @Test
+    void aFillNothingOrdersStillCountsAgainstTheLaterLock() throws Exception {
+        assertTrue(fillThenPublish(false, true).hasIssues(),
+                "with no acquire the fill under one lock may overlap a use under another");
+    }
+
+    /** The twin whose other thread takes no lock: the uses after the fill still race. */
+    @Test
+    void anUnlockedUseAfterAnOrderedFillIsStillARace() throws Exception {
+        assertTrue(fillThenPublish(true, false).hasIssues(),
+                "the creator's use under a lock and the other thread's unlocked use overlap");
+    }
+
+    private static SharedByteBufferDetector.Report fillThenPublish(boolean userAcquires,
+                                                                   boolean userLocks)
+            throws InterruptedException {
+        var d = new SharedByteBufferDetector();
+        var buffer = ByteBuffer.allocate(16);
+        var store = new ReentrantLock();
+        var status = new ReentrantLock();
+        Object publication = new Object();
+        CountDownLatch published = new CountDownLatch(1);
+        CountDownLatch used = new CountDownLatch(1);
+        Thread creator = new Thread(() -> {
+            underLock(store, () -> {
+                d.recordPositionalAccess(buffer, "put");
+                d.recordPositionalAccess(buffer, "flip");
+                HappensBefore.release(publication);
+            });
+            underLock(status, () -> d.recordPositionalAccess(buffer, "get"));
+            published.countDown();
+            awaitQuietly(used);
+            underLock(status, () -> d.recordPositionalAccess(buffer, "get"));
+        }, "buffer-creator");
+        Thread user = new Thread(() -> {
+            awaitQuietly(published);
+            if (userAcquires) {
+                HappensBefore.acquire(publication);
+            }
+            Runnable use = () -> d.recordPositionalAccess(buffer, "get");
+            if (userLocks) {
+                underLock(status, use);
+            } else {
+                use.run();
+            }
+            used.countDown();
+        }, "buffer-user");
+        creator.start();
+        user.start();
+        creator.join();
+        user.join();
+        return d.analyze();
+    }
+
+    private static void underLock(ReentrantLock lock, Runnable body) {
+        try (var held = AsyncTestContext.holdingLock(lock)) {
+            lock.lock();
+            try {
+                body.run();
+            } finally {
+                lock.unlock();
+            }
+        }
+    }
+
+    private static void awaitQuietly(CountDownLatch latch) {
+        try {
+            assertTrue(latch.await(10, TimeUnit.SECONDS), "the other thread never got there");
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            throw new IllegalStateException(e);
+        }
     }
 
     /** The detector releases a subject the code under test dropped (#918). */

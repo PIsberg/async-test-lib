@@ -50,6 +50,7 @@ The documentation ([`concurrency-control.md`](https://github.com/apache/paimon/b
 - [apache/paimon#11693](https://github.com/apache/paimon/issues/11693), opened 2026-12-04, the day of this run, reports the same two-snapshot failure for Spark V2 copy-on-write on a fixed-bucket append table, where one commit conflicts with itself. Its author's [PR #11694](https://github.com/apache/paimon/pull/11694) makes that Spark path write-only; its file list has no core file. So the mechanism is partly known. No report found of the case here: separate batch jobs, primary-key tables, and rows doubled by the rerun.
 - [#11102](https://github.com/apache/paimon/pull/11102) (open) is about a streaming restore that loses the second snapshot. [#11624](https://github.com/apache/paimon/issues/11624) asks for a readable conflict message. [#2164](https://github.com/apache/paimon/issues/2164) is an old Spark overwrite conflict.
 - Searched the GitHub tracker only, not the mailing lists.
+- Reported upstream on 2026-12-06 as [apache/paimon#11719](https://github.com/apache/paimon/issues/11719), linking #11693; see [the upstream reports list](../upstream-reports.md).
 
 ## What held
 

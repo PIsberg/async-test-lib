@@ -1,11 +1,14 @@
 package com.example.regressions.orientdb;
 
+// caught-by #1915: SPEC RunOutcomes.assertAcknowledgedApplied
+
+import com.example.regressions.usefulness.Usefulness;
 import com.orientechnologies.orient.core.db.ODatabaseSession;
 import com.orientechnologies.orient.core.id.ORID;
 import com.orientechnologies.orient.core.record.OElement;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
-import se.deversity.asynctest.AsyncTestContext;
-import se.deversity.asynctest.AsyncTestRunner;
+import se.deversity.asynctest.RunOutcomes;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -26,7 +29,9 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * <p>Two workers per round, each with its own pooled session on one in-memory database, ordered by
  * rendezvous: both begin a transaction and load record k, the first deletes it and commits, the
  * second sets {@code v = 42}, inserts a {@code Log} record and commits. The invariant is
- * atomicity: a commit that returns has stored all of its writes, and a refused one none. The twin
+ * atomicity: a commit that returns has stored all of its writes, and a refused one none, which
+ * {@link RunOutcomes#assertAcknowledgedApplied} checks with the update and the log record as the
+ * transaction's two effects (#1938). The twin
  * is the control the report ran: the first transaction updates the record instead of deleting it,
  * which OrientDB's optimistic check refuses with {@code OConcurrentModificationException}, and no
  * log record is stored.
@@ -44,7 +49,7 @@ class UpdateOfDeletedRecordTest {
                 docs.add(db.rid("select from Doc where k = " + k));
             }
             AtomicInteger bodies = new AtomicInteger();
-            AsyncTestRunner.run(config(2, ROUNDS).build(), () -> {
+            Usefulness.run(config(2, ROUNDS).build(), () -> {
                 int body = bodies.getAndIncrement();
                 int round = body / 2;
                 boolean first = body % 2 == 0;
@@ -53,7 +58,7 @@ class UpdateOfDeletedRecordTest {
                 try (ODatabaseSession s = db.session()) {
                     s.begin();
                     OElement doc = s.load(id);
-                    AsyncTestContext.rendezvous(); // both transactions have loaded the record
+                    Usefulness.meet(); // both transactions have loaded the record
                     if (first) {
                         if (firstDeletes) {
                             doc.delete();
@@ -63,7 +68,7 @@ class UpdateOfDeletedRecordTest {
                         }
                         s.commit();
                     }
-                    AsyncTestContext.rendezvous(); // the first transaction is committed
+                    Usefulness.meet(); // the first transaction is committed
                     if (first) {
                         return;
                     }
@@ -77,12 +82,22 @@ class UpdateOfDeletedRecordTest {
                 }
                 long logs = db.count("select count(*) as n from Log where about = " + round);
                 long updated = db.count("select count(*) as n from Doc where k = " + round + " and v = 42");
-                if (!refused && updated == 0) {
-                    throw new AssertionError("a committed transaction lost its update of record k=" + round
-                            + " while its log record was stored (" + logs + ") in round " + round);
+                RunOutcomes outcomes = new RunOutcomes();
+                RunOutcomes.Ack told = refused ? RunOutcomes.Ack.FAILED : RunOutcomes.Ack.ACKED;
+                outcomes.recordAck("update of k=" + round, told);
+                outcomes.recordAck("log of round " + round, told);
+                List<String> found = new ArrayList<>();
+                if (updated > 0) {
+                    found.add("update of k=" + round);
                 }
-                if (refused && logs != 0) {
-                    throw new AssertionError("a refused transaction stored its log record in round " + round);
+                for (long i = 0; i < logs; i++) {
+                    found.add("log of round " + round);
+                }
+                try {
+                    outcomes.assertAcknowledgedApplied(found);
+                } catch (AssertionError e) {
+                    throw new AssertionError("a " + (refused ? "refused" : "committed") + " transaction in round "
+                            + round + ": " + e.getMessage(), e);
                 }
                 if (!firstDeletes && !refused) {
                     throw new AssertionError("the twin's second update of record k=" + round
@@ -93,10 +108,12 @@ class UpdateOfDeletedRecordTest {
     }
 
     @Test
+    @Tag("async-finding-1915")
     void anUpdateOfARecordAnotherTransactionDeletedCommitsAndIsDiscarded() {
         Throwable thrown = assertThrows(Throwable.class, () -> run(true));
         String chain = causeChain(thrown);
-        assertTrue(chain.contains("a committed transaction lost its update of record") && chain.contains("was stored (1)"), chain);
+        assertTrue(chain.contains("a committed transaction in round ")
+                && chain.contains("1 of 2 acknowledged effects are missing: update of k="), chain);
     }
 
     @Test

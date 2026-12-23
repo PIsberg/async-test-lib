@@ -1,5 +1,8 @@
 package com.example.regressions.openfeign;
 
+// caught-by #2025: SPEC RunOutcomes.assertNotCalledBackAfterCancel
+
+import com.example.regressions.usefulness.Usefulness;
 import feign.AsyncFeign;
 import feign.FeignException;
 import feign.Param;
@@ -8,9 +11,11 @@ import feign.RetryableException;
 import feign.Retryer;
 import feign.codec.ErrorDecoder;
 import feign.http2client.Http2Client;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
-import se.deversity.asynctest.AsyncTestRunner;
+import se.deversity.asynctest.RunOutcomes;
 
+import java.time.Duration;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -31,15 +36,20 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  *
  * <p>Four workers each call an endpoint that always answers 503, which the error decoder makes
  * retryable, with {@code Retryer.Default(400, 400, 5)} as in the report. A worker waits for the first
- * request to reach the server, waits 100 ms more, so the retryer is asleep, and cancels. In the next
- * 2 s the server must get no request for that call. The twin is the same workload with a retryer
+ * request to reach the server, waits 100 ms more, so the retryer is asleep, and cancels. The server
+ * records each request as a callback of its call, and {@code assertNotCalledBackAfterCancel} fails a
+ * call whose request came more than {@value #GRACE_MS} ms after the cancel returned (#1971); the
+ * retry is due 300 ms after it. The twin is the same workload with a retryer
  * that, once the caller has cancelled, propagates instead of retrying; its calls must have reached
  * the server and been cancelled.
  */
 class CancelDuringRetrySleepTest {
 
     private static final int THREADS = 4;
-    private static final long WATCH_MS = 2_000;
+    /** How long a request already on the wire at the cancel may take to be recorded. */
+    private static final long GRACE_MS = 100;
+    /** How long a body waits after its cancel, for the retry that is due 300 ms after it. */
+    private static final long WATCH_MS = 1_500;
 
     interface Unavailable {
         @RequestLine("GET /unavailable/{id}")
@@ -76,9 +86,10 @@ class CancelDuringRetrySleepTest {
 
     private static void run(boolean stopOnCancel) throws Throwable {
         AtomicInteger bodies = new AtomicInteger();
-        try (EchoServer server = new EchoServer()) {
+        RunOutcomes outcomes = new RunOutcomes();
+        try (EchoServer server = new EchoServer(path -> outcomes.recordCallback(path, "request"))) {
             Http2Client client = new Http2Client();
-            AsyncTestRunner.run(config(THREADS, 3).build(), () -> {
+            Usefulness.run(config(THREADS, 3).build(), () -> {
                 int body = bodies.getAndIncrement();
                 String id = "call-" + body;
                 String path = "/unavailable/" + id;
@@ -96,29 +107,23 @@ class CancelDuringRetrySleepTest {
                     Thread.sleep(5);
                 }
                 Thread.sleep(100); // the 503 is back and the retryer sleeps 400 ms
-                int atCancel = server.hits(path);
                 cancelled.set(true);
                 boolean wasCancelled = call.cancel(true);
-                long watchUntil = System.nanoTime() + WATCH_MS * 1_000_000L;
-                while (server.hits(path) == atCancel && System.nanoTime() < watchUntil) {
-                    Thread.sleep(10);
-                }
-                int after = server.hits(path);
-                if (after > atCancel) {
-                    throw new AssertionError("the server got request " + after + " of " + id + " after cancel() at request "
-                            + atCancel + " (cancel returned " + wasCancelled + ")");
-                }
+                outcomes.recordCancelled(path);
+                Thread.sleep(WATCH_MS);
                 if (!wasCancelled || !call.isCancelled()) {
                     throw new AssertionError(id + " was not cancelled: cancel returned " + wasCancelled);
                 }
             });
         }
+        outcomes.assertNotCalledBackAfterCancel(Duration.ofMillis(GRACE_MS));
     }
 
     @Test
+    @Tag("async-finding-2025")
     void aCancelDuringTheRetrySleepStillSendsAnotherRequest() {
         Throwable thrown = assertThrows(Throwable.class, () -> run(false));
-        assertTrue(causeChain(thrown).contains("after cancel() at request"), causeChain(thrown));
+        assertTrue(causeChain(thrown).contains("were called back after the cancel had returned"), causeChain(thrown));
     }
 
     @Test

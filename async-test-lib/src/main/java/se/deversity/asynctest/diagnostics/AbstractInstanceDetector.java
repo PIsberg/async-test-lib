@@ -111,9 +111,56 @@ abstract class AbstractInstanceDetector<S> {
         return states.get(IdentityKey.lookup(instance));
     }
 
+    /**
+     * States with something to close at the next round start, queued by their first use in the round. A
+     * round start stops every worker, and one that walked every state cost the square of the run's
+     * length on a body that makes collections (#1658). Held weakly: {@link #states} keeps a state that
+     * matters, and one let go in {@link #releaseCollected} must not live on here.
+     */
+    private final java.util.Queue<java.lang.ref.WeakReference<S>> used = new java.util.concurrent.ConcurrentLinkedQueue<>();
+
+    /** Counts the {@link #closeRound} calls, from 1, so a state never used is in no round. */
+    private final java.util.concurrent.atomic.AtomicInteger roundInProgress =
+            new java.util.concurrent.atomic.AtomicInteger(1);
+
+    /**
+     * {@return the number of the round in progress} A state keeps the number of the round that last used
+     * it, and a use that finds another one there stores this and calls {@link #usedThisRound}. It asks
+     * <em>after</em> it wrote what the round must close: a use that a round start overlaps is then
+     * closed by it, or is the first of the next round.
+     */
+    final int roundInProgress() {
+        return roundInProgress.get();
+    }
+
+    /** Queues {@code state}, which the round in progress has not used before, for the next {@link #closeRound}. */
+    final void usedThisRound(S state) {
+        used.add(new java.lang.ref.WeakReference<>(state));
+    }
+
+    /**
+     * Starts the next round, closes the last one for each state used in it, and leaves the others alone.
+     *
+     * @param close clears what the round left in a state
+     */
+    final void closeRound(Consumer<? super S> close) {
+        // Counted before the round changes: a thread a test left running may go on queueing, and a state
+        // it queues for the new round must wait for that round's close.
+        int queued = used.size();
+        roundInProgress.incrementAndGet();
+        for (int left = queued; left > 0; left--) {
+            java.lang.ref.WeakReference<S> next = used.poll();
+            S state = next == null ? null : next.get();
+            if (state != null) {
+                close.accept(state);
+            }
+        }
+    }
+
     /** Forgets every registered state, for a detector's {@code reset()}. */
     final void clearStates() {
         states.clear();
+        used.clear();
         released.set(0);
     }
 

@@ -40,12 +40,16 @@ of `X.Y.0-RCn`):
 
 | Option | Result | When |
 | --- | --- | --- |
+| Release the SNAPSHOT | `X.Y.0` | current version is `X.Y.0-SNAPSHOT`, the usual case on main (#2130): new detectors and features since the last release |
+| Patch the last release | `X.(Y-1).(Z+1)` | current version is `X.Y.0-SNAPSHOT` and only fixes landed since the last release `X.(Y-1).Z` |
 | Promote RC to final | `X.Y.0` | current version is an RC and it's ready |
 | Next RC | `X.Y.0-RC(n+1)` | more changes needed before final |
 | Minor | `X.(Y+1).0` | new detectors / backward-compatible features |
 | Major | `(X+1).0.0` | breaking change to public API |
 
-Patch (`X.Y.(Z+1)`) applies when the current version is already final. Skip options that don't
+Main sits on the next minor's `-SNAPSHOT` between releases (step 8), so "Minor" and "Major" are
+relative to the last release, not to the SNAPSHOT: from `1.17.0-SNAPSHOT`, a minor is `1.17.0`, not
+`1.18.0`. Patch (`X.Y.(Z+1)`) of a version that is already final applies as before. Skip options that don't
 make sense for the current version rather than offering nonsense.
 
 Sanity-check the answer: the tag `v<version>` must not already exist, and the version must
@@ -57,10 +61,12 @@ sort above the latest tag.
 bash .claude/skills/release/bump-version.sh <new-version>
 ```
 
-The script rewrites the exact current version string where it is a pin, in an allowlist:
-`pom.xml` and the three module poms, `versions/pom.xml`, the fixtures' and the corpus's own
-`<version>` and the language modules' `<parent><version>`, `README.md`, `docs/USAGE.md`,
-`docs/QUICK_REFERENCE.md`, `docs/DISTRIBUTION.md`, `.claude/SKILL.md`.
+The script rewrites the version where it is a pin, in an allowlist: `pom.xml` and the three module
+poms, `versions/pom.xml`, the fixtures' and the corpus's own `<version>` and the language modules'
+`<parent><version>` move from the current version; `README.md`, `docs/USAGE.md`,
+`docs/QUICK_REFERENCE.md`, `docs/DISTRIBUTION.md` and `.claude/SKILL.md` move from the release
+README's install snippet names when the current version is a `-SNAPSHOT`, and stay where they are
+on a bump to a `-SNAPSHOT` (#2130).
 
 `versions/pom.xml`'s `<async-test.version>` is the one pin every build outside the reactor
 resolves: the 151 examples, both consumer fixtures and the corpus inherit it, and their Gradle
@@ -68,11 +74,11 @@ builds read it. It must move with the release. Those builds resolve `mavenLocal(
 `mavenCentral()`, and CI publishes the working tree there before building them, so a pin left on
 an older version silently resolves that **old release from Central** and passes while proving
 nothing about the current build. `SatelliteVersionsTest` fails if it disagrees with the reactor
-version.
+version, and if a Gradle build lists `mavenCentral()` before `mavenLocal()`.
 
 Two things the script leaves alone, and you must not work around:
 
-- **`docs/CHANGELOG.md` version headings** — they are history.
+- **`docs/CHANGELOG.md` and `docs/CHANGELOG-ARCHIVE.md` version headings** — they are history.
 - **Minimum-version prose** ("requires async-test-lib 1.7.0+") — a floor, not a pin.
 - **The japicmp `<oldVersion>` baseline** in `async-test-lib/pom.xml` — see below.
 
@@ -110,11 +116,33 @@ If `[Unreleased]` is empty, don't invent entries — derive them from
 ## 5. Verify locally
 
 The tag triggers a publish, so a red build after tagging means a yanked release. Run the
-same gates CI runs, and **report failures verbatim rather than working around them**:
+same gates CI runs, on the publish's JDK, and **report failures verbatim rather than working around them**:
+
+In Git Bash:
 
 ```bash
+export JAVA_HOME="<a JDK 21>"   # publish.yml's JDK (Temurin there); not the machine default
+mvn -v | grep -q "Java version: 21" || { echo "run the verify on JDK 21, as publish.yml does"; exit 1; }
 mvn --batch-mode clean verify "-Dlicense.mock.mode=true"
 ```
+
+In PowerShell, where `export` and `|| { }` do not work and the Bash lines above fail open:
+
+```powershell
+$env:JAVA_HOME = "<a JDK 21>"
+if (-not ((mvn -v) -match 'Java version: 21')) { throw "run the verify on JDK 21, as publish.yml does" }
+mvn --batch-mode clean verify "-Dlicense.mock.mode=true"
+```
+
+**Run it on JDK 21.** `publish.yml` builds, tests and deploys on 21 only, and SpotBugs and Error
+Prone do not report the same things on every JDK: on 2026-12-10 SpotBugs reported
+`CT_CONSTRUCTOR_THROW` on every CI job that builds the library on 21 while the same static chain
+was green locally on 27 (PR #2088). A verify that passed only on the machine's default JDK (27 here)
+can pass locally and go red after the push. `tests.yml` also runs 25, 26 and 27 as parallel legs,
+and some tests have failed only on 25 and later, so a local verify on 21 does not replace watching
+those legs go green. `mvn -v` is the check that counts: it prints the JDK Maven itself will use,
+which is `JAVA_HOME`, not the `java` on `PATH`. Both gates were tried on this machine: they stop
+with `JAVA_HOME` at JDK 27 and pass at 21.
 
 - Quote every `-D` arg in PowerShell or Maven parses it as a lifecycle phase.
 - The full suite (~133 classes, ~5 min) always runs; `-Dtest=` filters are ignored here.
@@ -151,7 +179,7 @@ git push origin "v<version>"     # this is what triggers the publish
 
 Push the commit **before** the tag, so the workflow builds a commit that exists on `main`.
 
-## 7. Watch the publish
+## 7. Watch the publish (then step 8)
 
 ```bash
 gh run watch "$(gh run list --workflow=publish.yml --limit 1 --json databaseId -q '.[0].databaseId')"
@@ -179,6 +207,31 @@ plugin id that is the portal's manual approval, which the user checks at
 
 An `ECONNREFUSED` in the workflow is harden-runner blocking an egress host — add it to
 `allowed-endpoints` in `publish.yml`, in the job that failed, not a flake to retry.
+
+## 8. Open the next development version
+
+Once the publish is green and Central serves the release, move main to the next `-SNAPSHOT` on a
+branch and open a PR (#2130):
+
+```bash
+bash .claude/skills/release/bump-version.sh <X.(Y+1).0>-SNAPSHOT   # 1.17.0-SNAPSHOT after 1.16.0 or 1.16.1
+```
+
+Then re-pin the japicmp `<oldVersion>` in `async-test-lib/pom.xml` to the version just
+released: it is now the newest release below the version main builds, which
+`JapicmpBaselineIsThePreviousReleaseTest` checks. Add a fresh empty `## [Unreleased]` to the
+changelog if step 4 did not.
+
+**Why main never stays on a released number.** A `mvn install` from main writes its jar to
+`~/.m2` under the coordinate it builds. On a released number that jar shadows the one Central
+serves for every consumer on the machine: during the 1.15.2 release a local build installed a
+1.15.2 jar whose sha1 differed from Central's, and on 2026-08-08 a downstream sweep drew a wrong
+conclusion from local 1.6.0 to 1.7.3 jars. A `-SNAPSHOT` coordinate is never on Central.
+
+A `-SNAPSHOT` target leaves `README.md`, `docs/USAGE.md`, `docs/QUICK_REFERENCE.md`,
+`docs/DISTRIBUTION.md` and `.claude/SKILL.md` on the last release, since users copy from them;
+the release bump in step 3 moves them from the release README's install snippet names. `publish.yml` refuses a tag
+whose version is not the poms' version, and a `-SNAPSHOT` pom, before it signs or deploys anything.
 
 ## If the publish fails
 

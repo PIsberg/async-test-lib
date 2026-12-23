@@ -18,7 +18,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * GitHub's default of 360 minutes (#1516).
  *
  * <p>Measured over the last twelve green runs of tests.yml (2026-11-28): the test step took 11 to
- * 21 minutes on Ubuntu and up to 30 on the Windows and macOS legs; a starved Ubuntu runner on PR
+ * 21 minutes on Ubuntu and up to 30 on the Windows legs (macOS, off since 2026-12-15, took as long); a starved Ubuntu runner on PR
  * #1515 took 59 minutes and passed. The bounds sit above that run so a slow runner still passes,
  * and far below six hours so a hang costs one runner-hour and shows its log.
  */
@@ -35,20 +35,23 @@ class TestSuiteTimeoutTest {
     private static final Pattern TIMEOUT = Pattern.compile("(?m)^\\s*timeout-minutes:\\s*(\\d+)\\s*$");
 
     @Test
-    @DisplayName("the library test step has a timeout between the slowest correct run and GitHub's default")
+    @DisplayName("the steps that run the library's tests have a timeout between the slowest correct run and GitHub's default")
     void theTestStepIsBounded() {
-        assertBounded(stepBody("Run library tests and install artifact"), "the test step");
+        assertBounded(stepBody("Run library tests and install artifact"), "the Windows test step");
+        assertBounded(stepBody("Run the suite"), "the shard's test step");
     }
 
     @Test
-    @DisplayName("the Test Suite job has a timeout of its own, covering set-up and the uploads too")
+    @DisplayName("the jobs that run the library's tests have a timeout of their own, covering set-up and the uploads too")
     void theJobIsBounded() {
         String workflow = read(repoRoot().resolve(WORKFLOW));
-        Matcher jobStart = Pattern.compile("(?m)^  test:\\s*$").matcher(workflow);
-        assertTrue(jobStart.find(), "no 'test' job in " + WORKFLOW);
-        int job = jobStart.start();
-        int steps = workflow.indexOf("\n    steps:", job);
-        assertBounded(workflow.substring(job, steps), "the test job");
+        for (String id : java.util.List.of("test-shard", "test-other-os")) {
+            Matcher jobStart = Pattern.compile("(?m)^  " + id + ":\\s*$").matcher(workflow);
+            assertTrue(jobStart.find(), "no '" + id + "' job in " + WORKFLOW);
+            int job = jobStart.start();
+            int steps = workflow.indexOf("\n    steps:", job);
+            assertBounded(workflow.substring(job, steps), "the " + id + " job");
+        }
     }
 
     private static void assertBounded(String block, String what) {

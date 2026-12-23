@@ -37,3 +37,7 @@ No new defect. The probe's own assertion caught the duplicate; no detector repor
 - One JVM: two Spring contexts stand in for two instances. PostgreSQL ran as the embedded Windows binaries, and only with the plain program.
 - The fix in #1972 was not built or run.
 - JPA, MongoDB and Neo4j repositories were not run. The deprecated `IncompleteEventPublications` and republication on restart were not run.
+
+## Upstream
+
+On 2026-12-07 `ResubmitProbeTest` was run against the open upstream fix [spring-modulith#1972](https://github.com/spring-projects/spring-modulith/pull/1972#issuecomment-7487572711) applied to 2.2.0: 16 and 7 of 400 events handled twice on the release, 0 and 0 with the PR; see [the upstream reports list](../upstream-reports.md).

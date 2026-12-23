@@ -2,7 +2,7 @@
 
 ## Quartz: confirmed defect
 
-**Verdict:** confirmed defect (**[P2]**: `deleteJob` throws false `SchedulerException` when a one-shot trigger completes concurrently). `Scheduler.deleteJob(jobKey)` throws `SchedulerException: Unable to unschedule trigger [...] while deleting job [...]` when the job's trigger completes between `deleteJob` listing the triggers and removing them. A one-shot job that is firing just as the application deletes it is the ordinary case. Without the agent it threw 9, 10 and 5 times in 3 runs of 1200 scheduled jobs. A one-condition fix passed 3 of 3 runs with the agent and 3 of 3 without. Not submitted upstream. I did not search Quartz's issue tracker.
+**Verdict:** confirmed defect (**[P2]**: `deleteJob` throws false `SchedulerException` when a one-shot trigger completes concurrently). `Scheduler.deleteJob(jobKey)` throws `SchedulerException: Unable to unschedule trigger [...] while deleting job [...]` when the job's trigger completes between `deleteJob` listing the triggers and removing them. A one-shot job that is firing just as the application deletes it is the ordinary case. Without the agent it threw 9, 10 and 5 times in 3 runs of 1200 scheduled jobs. A one-condition fix passed 3 of 3 runs with the agent and 3 of 3 without. Reported upstream on 2026-12-07 (see Upstream below).
 
 ### How @AsyncTest was used
 
@@ -75,3 +75,7 @@ Control `E23ConcurrentCyclicIteratorTest` is an `Iterator<String>` whose `next()
 ## Mutiny 3.3.1: clean
 
 `probes/mutiny/MutinyEmitterProbeTest`: one `Multi.createFrom().emitter(...)` subscriber, with `emit` from the six worker threads. Every item was delivered exactly once, and `onItem` never overlapped (Reactive Streams rule 1.3) over 1800 items. No detector output.
+
+## Upstream
+
+Reported upstream on 2026-12-07 as [quartz-scheduler/quartz#1564](https://github.com/quartz-scheduler/quartz/issues/1564), see [the upstream reports list](../upstream-reports.md).

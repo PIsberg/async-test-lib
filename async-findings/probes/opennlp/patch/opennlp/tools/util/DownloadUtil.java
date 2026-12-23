@@ -27,6 +27,7 @@ import java.net.URISyntaxException;
 import java.net.URL;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.AtomicMoveNotSupportedException;
+import java.nio.file.FileAlreadyExistsException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.Paths;
@@ -162,7 +163,7 @@ public class DownloadUtil {
     if (!Files.exists(localFile)) {
       logger.debug("Downloading model to {}.", localFile);
 
-      // PATCH: download to a temporary name, verify there, then publish with one atomic move
+      // PATCH: download to a temporary name, verify there, then publish it with one move
       final Path temporary = Files.createTempFile(homeDirectory, filename, TEMP_EXTENSION);
       try {
         try (final InputStream in = url.openStream()) {
@@ -171,11 +172,12 @@ public class DownloadUtil {
         final String checksumFile = downloadChecksumFile(url + CHECKSUM_EXTENSION, temporary);
         verifyChecksum(temporary, parseChecksum(checksumFile));
         try {
-          Files.move(temporary, localFile, StandardCopyOption.ATOMIC_MOVE);
-        } catch (AtomicMoveNotSupportedException e) {
-          Files.move(temporary, localFile, StandardCopyOption.REPLACE_EXISTING);
+          // the first verified copy wins; never replace a file another caller may already be reading
+          Files.move(temporary, localFile);
+          storeChecksumFile(localFile, checksumFile);
+        } catch (FileAlreadyExistsException e) {
+          logger.debug("Model file '{}' was published by another caller meanwhile.", filename);
         }
-        storeChecksumFile(localFile, checksumFile);
       } finally {
         Files.deleteIfExists(temporary);
       }

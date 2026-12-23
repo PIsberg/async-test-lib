@@ -194,7 +194,7 @@ public class CalendarDetector extends AbstractInstanceDetector<CalendarDetector.
         // A get recomputes the fields a set or add left, which is a write; it consumes that work,
         // so the gets after it read (#807). Checked before the swap to keep plain reads read-only.
         state.noteAccess(calendar, !get
-                || state.fieldsPending.get() && state.fieldsPending.getAndSet(false));
+                || (state.fieldsPending.get() && state.fieldsPending.getAndSet(false)));
         if (!get) {
             state.fieldsPending.set(leavesFieldsPending);
         }
@@ -250,10 +250,8 @@ public class CalendarDetector extends AbstractInstanceDetector<CalendarDetector.
         }
 
         if (report.hasIssues()) {
-            // The severity the failOn gate read from this text before #801: a marker in it,
-            // else the value DetectorDefaultSeverity declared for the detector.
-            IssueSeverity severity = IssueSeverity.markedIn(report.toString())
-                    .orElse(IssueSeverity.HIGH);
+            // Stated here, never read back from the text, which holds names and messages of the test (#2259).
+            IssueSeverity severity = IssueSeverity.HIGH;
             for (String finding : report.sharedCalendars) {
                 report.structuredViolations.add(new Violation("Calendar", severity,
                         finding, List.of(), Map.of(), Instant.now()));
@@ -377,7 +375,7 @@ public class CalendarDetector extends AbstractInstanceDetector<CalendarDetector.
 
         int totalCalendars = 0;
         final List<String> sharedCalendars  = new ArrayList<>();
-        /** The findings as Violations, at the severity the text resolved to (#801). */
+        /** The findings as Violations, at the severity this detector states. */
         public final List<Violation> structuredViolations = new ArrayList<>();
         final List<String> calendarErrors   = new ArrayList<>();
         final Map<String, String>   calendarActivity  = new ConcurrentHashMap<>();
@@ -407,7 +405,7 @@ public class CalendarDetector extends AbstractInstanceDetector<CalendarDetector.
             if (!hasIssues()) {
                 return List.of();
             }
-            IssueSeverity severity = DetectorDefaultSeverity.of(CalendarDetector.class.getSimpleName(), toString());
+            IssueSeverity severity = IssueSeverity.HIGH;
             List<GradedFindings.Grade> out = new ArrayList<>();
             for (String shared : sharedCalendars) {
                 out.add(new GradedFindings.Grade(severity, TrustTier.VERDICT, shared, DetectorTrust.Evidence.CONTEXTUAL));

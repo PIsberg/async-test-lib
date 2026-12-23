@@ -46,7 +46,7 @@ class ResubmitProbeTest {
         }
         Thread.sleep(3000);
         long twice = Shop.shipped.values().stream().filter(n -> n.get() > 1).count();
-        System.out.println("PROBE modulith events=" + orders.get() + " handled=" + Shop.shipped.size() + " handledMoreThanOnce=" + twice
+        System.out.println("RESULT modulith events=" + orders.get() + " handled=" + Shop.shipped.size() + " handledMoreThanOnce=" + twice
                 + " invocationsOverlapping=" + Shop.overlapping.get() + " " + Shop.statuses(first));
         assertEquals(0, twice, "publications handled successfully more than once");
     }

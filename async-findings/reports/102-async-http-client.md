@@ -25,6 +25,8 @@ Picked for severity: a common async HTTP client; the pooled-connection and cance
 
 GitHub issue search in `AsyncHttpClient/async-http-client` for cancel after completion and `CancellationException` found no match. Nothing was filed upstream.
 
+Reported upstream on 2026-12-07 as [AsyncHttpClient/async-http-client#2428](https://github.com/AsyncHttpClient/async-http-client/issues/2428), see [the upstream reports list](../upstream-reports.md).
+
 ## What held
 
 - No wrong body: 60,000 requests over keep-alive connections with 16 threads, a request timeout equal to the server delay, and 10% of them cancelled, each response matched its own path (`Mixup`, `LateCancel`).

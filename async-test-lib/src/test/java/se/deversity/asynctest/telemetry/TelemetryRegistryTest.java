@@ -42,6 +42,39 @@ class TelemetryRegistryTest {
         assertNull(hookField.get(null));
     }
 
+    /**
+     * #2054: the runner flushes before every round, and a flush with nothing new to drain still
+     * waited for the drain thread. It now settles only what was published since the last one.
+     */
+    @Test
+    void aFlushWithNothingNewPublishedDoesNotSettleAgain() {
+        java.util.concurrent.atomic.AtomicInteger settles = new java.util.concurrent.atomic.AtomicInteger();
+        List<String> seen = Collections.synchronizedList(new ArrayList<>());
+        TelemetryRegistry.start(new TelemetryEventBuffer.DrainCallback() {
+            @Override
+            public void onEvent(long threadId, String targetField, boolean isWrite) {
+                seen.add(targetField);
+            }
+
+            @Override
+            public void onFlush() {
+                settles.incrementAndGet();
+            }
+        });
+        TelemetryRegistry.flush();
+        int afterFirst = settles.get();
+
+        TelemetryRegistry.flush();
+        TelemetryRegistry.flush();
+        assertEquals(afterFirst, settles.get(), "nothing was published, so there is nothing to settle");
+
+        TelemetryRegistry.recordAccess(Thread.currentThread().threadId(), "FlushService", "setA");
+        TelemetryRegistry.flush();
+        assertEquals(afterFirst + 1, settles.get(), "a new event is drained and settled");
+        assertTrue(seen.stream().anyMatch(f -> f != null && f.startsWith("FlushService")),
+                "the event reached the callback before flush returned: " + seen);
+    }
+
     @Test
     void recordAccessAfterStopIsDiscardedInsteadOfBuffered() {
         TelemetryRegistry.start();

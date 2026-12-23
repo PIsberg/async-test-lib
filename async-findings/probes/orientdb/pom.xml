@@ -5,6 +5,8 @@
   <artifactId>probe-orientdb</artifactId>
   <version>0</version>
   <properties>
+    <!-- -Dprobe.agent= turns the agent off -->
+    <probe.agent>-javaagent:${se.deversity.async-test-lib:async-test-agent:jar}=fields=true;collections=true;includes=com.example;com.orientechnologies</probe.agent>
     <maven.compiler.release>21</maven.compiler.release>
     <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
   </properties>
@@ -24,7 +26,7 @@
       <plugin>
         <groupId>org.apache.maven.plugins</groupId><artifactId>maven-surefire-plugin</artifactId><version>3.6.1</version>
         <configuration>
-          <argLine>-javaagent:${se.deversity.async-test-lib:async-test-agent:jar}=fields=true;collections=true;includes=com.example;com.orientechnologies -Dlicense.mock.mode=true -Dasync-test.report.full=true</argLine>
+          <argLine>${probe.agent} -Dlicense.mock.mode=true -Dasync-test.report.full=true</argLine>
         </configuration>
       </plugin>
     </plugins>

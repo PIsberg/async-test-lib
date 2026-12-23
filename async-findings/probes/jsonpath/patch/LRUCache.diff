@@ -1,0 +1,64 @@
+--- a/json-path/src/main/java/com/jayway/jsonpath/spi/cache/LRUCache.java
++++ b/json-path/src/main/java/com/jayway/jsonpath/spi/cache/LRUCache.java
+@@ -35,23 +35,33 @@
+     }
+ 
+     public void put(String key, JsonPath value) {
+-        JsonPath oldValue = map.put(key, value);
+-        if (oldValue != null) {
+-            removeThenAddKey(key);
+-        } else {
+-            addKey(key);
+-        }
+-        if (map.size() > limit) {
+-            map.remove(removeLast());
++        lock.lock();
++        try {
++            JsonPath oldValue = map.put(key, value);
++            if (oldValue != null) {
++                removeThenAddKey(key);
++            } else {
++                addKey(key);
++            }
++            if (map.size() > limit) {
++                map.remove(removeLast());
++            }
++        } finally {
++            lock.unlock();
+         }
+     }
+ 
+     public JsonPath get(String key) {
+-        JsonPath jsonPath = map.get(key);
+-        if(jsonPath != null){
+-            removeThenAddKey(key);
++        lock.lock();
++        try {
++            JsonPath jsonPath = map.get(key);
++            if(jsonPath != null){
++                removeThenAddKey(key);
++            }
++            return jsonPath;
++        } finally {
++            lock.unlock();
+         }
+-        return jsonPath;
+     }
+ 
+     private void addKey(String key) {
+@@ -98,8 +108,13 @@
+     }
+ 
+     public void remove(String key) {
+-        removeFirstOccurrence(key);
+-        map.remove(key);
++        lock.lock();
++        try {
++            removeFirstOccurrence(key);
++            map.remove(key);
++        } finally {
++            lock.unlock();
++        }
+     }
+ 
+     public int size() {

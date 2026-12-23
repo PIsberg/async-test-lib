@@ -1,0 +1,66 @@
+--- a/langchain4j/src/main/java/dev/langchain4j/memory/chat/MessageWindowChatMemory.java
++++ b/langchain4j/src/main/java/dev/langchain4j/memory/chat/MessageWindowChatMemory.java
+@@ -51,6 +51,7 @@
+     private final Function<Object, Integer> maxMessagesProvider;
+     private final ChatMemoryStore store;
+     private final boolean alwaysKeepSystemMessageFirst;
++    private final Object lock = new Object();
+ 
+     private MessageWindowChatMemory(Builder builder) {
+         this.id = ensureNotNull(builder.id, "id");
+@@ -67,9 +68,11 @@
+ 
+     @Override
+     public void add(ChatMessage message) {
+-        List<ChatMessage> messages = messages();
+-        if (appendMessage(messages, message)) {
+-            store.updateMessages(id, messages);
++        synchronized (lock) {
++            List<ChatMessage> messages = messages();
++            if (appendMessage(messages, message)) {
++                store.updateMessages(id, messages);
++            }
+         }
+     }
+ 
+@@ -131,11 +134,13 @@
+     }
+ 
+     private void set(List<ChatMessage> messages) {
+-        Integer maxMessages = this.maxMessagesProvider.apply(this.id);
+-        ensureGreaterThanZero(maxMessages, "maxMessages");
+-        messages = new ArrayList<>(messages);
+-        ensureCapacity(messages, maxMessages);
+-        store.updateMessages(id, messages);
++        synchronized (lock) {
++            Integer maxMessages = this.maxMessagesProvider.apply(this.id);
++            ensureGreaterThanZero(maxMessages, "maxMessages");
++            messages = new ArrayList<>(messages);
++            ensureCapacity(messages, maxMessages);
++            store.updateMessages(id, messages);
++        }
+     }
+ 
+     @Override
+@@ -155,7 +160,9 @@
+ 
+     @Override
+     public List<ChatMessage> messages() {
+-        return windowed(store.getMessages(id));
++        synchronized (lock) {
++            return windowed(store.getMessages(id));
++        }
+     }
+ 
+     @Override
+@@ -193,7 +200,9 @@
+ 
+     @Override
+     public void clear() {
+-        store.deleteMessages(id);
++        synchronized (lock) {
++            store.deleteMessages(id);
++        }
+     }
+ 
+     public static Builder builder() {

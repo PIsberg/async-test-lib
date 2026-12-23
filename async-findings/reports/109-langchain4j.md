@@ -27,6 +27,8 @@ No exception, log line or warning accompanies the loss. The adjacent-same-kind c
 
 Issues search on the repository found #7254 (open) for this exact defect and #5250 (closed) for a related creation race. Not re-filed.
 
+Reported upstream on 2026-12-07 as a comment on the open fix [langchain4j/langchain4j#7311](https://github.com/langchain4j/langchain4j/pull/7311#issuecomment-7486729943) (its locking turns `ConcurrentAddProbeTest` green on 1.24.1), with an asserting `@AsyncTest` and a candidate diff, see [the upstream reports list](../upstream-reports.md).
+
 ## What held
 
 Per-conversation memories (`Services`) and `InMemoryEmbeddingStore` under mixed add and search.

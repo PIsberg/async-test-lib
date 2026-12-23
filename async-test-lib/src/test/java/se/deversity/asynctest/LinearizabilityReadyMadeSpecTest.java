@@ -357,4 +357,176 @@ class LinearizabilityReadyMadeSpecTest {
     void aPoolThatTakesItInOneStepIsNot() throws Throwable {
         borrowAndGiveBack(true).assertNotReported("Linearizability");
     }
+
+    // --- winners: one winner per key (#1940)
+
+    private static final SequentialSpec<?> ONE_WINNER = SequentialSpec.winners(1);
+
+    @Test
+    void twoClaimsOfOneKeyBothWonAreReported() {
+        assertEquals(Verdict.NOT_LINEARIZABLE, check(ONE_WINNER,
+                op("claim", "k", true, 1, 3), op("claim", "k", true, 2, 4)));
+        assertEquals(Verdict.LINEARIZABLE, check(ONE_WINNER,
+                op("claim", "k", true, 1, 3), op("claim", "k", false, 2, 4)));
+    }
+
+    @Test
+    void aReleaseLetsTheNextClaimWin() {
+        assertEquals(Verdict.LINEARIZABLE, check(ONE_WINNER, op("claim", "k", true, 1, 2),
+                op("release", "k", null, 3, 4), op("claim", "k", true, 5, 6)));
+        assertEquals(Verdict.NOT_LINEARIZABLE, check(ONE_WINNER, op("release", "k", null, 1, 2)));
+    }
+
+    @Test
+    void eachKeyHasItsOwnWinnersAndALimitAboveOneIsKept() {
+        assertEquals(Verdict.LINEARIZABLE, check(ONE_WINNER,
+                op("claim", "a", true, 1, 2), op("claim", "b", true, 3, 4)));
+        SequentialSpec<?> two = SequentialSpec.winners(2);
+        assertEquals(Verdict.LINEARIZABLE, check(two,
+                op("claim", "k", true, 1, 4), op("claim", "k", true, 2, 5)));
+        assertEquals(Verdict.NOT_LINEARIZABLE, check(two, op("claim", "k", true, 1, 4),
+                op("claim", "k", true, 2, 5), op("claim", "k", true, 3, 6)));
+    }
+
+    @Test
+    void aNewIdIsAWinAndNullIsALoss() {
+        assertEquals(Verdict.NOT_LINEARIZABLE, check(ONE_WINNER,
+                op("claim", "k", 41L, 1, 3), op("claim", "k", 42L, 2, 4)));
+        assertEquals(Verdict.LINEARIZABLE, check(ONE_WINNER,
+                op("claim", "k", 41L, 1, 3), op("claim", "k", null, 2, 4)));
+    }
+
+    @Test
+    void aClaimThatThrewWonNothing() {
+        assertEquals(Verdict.LINEARIZABLE, check(ONE_WINNER,
+                op("claim", "k", "meaningless", 1, NO_RESPONSE), op("claim", "k", true, 2, 3)));
+    }
+
+    @Test
+    void aLimitBelowOneIsRefused() {
+        assertThrows(IllegalArgumentException.class, () -> SequentialSpec.winners(0));
+    }
+
+    /** A claim on a map that checks, waits for its peer, then puts, or puts if absent in one step. */
+    private static final class Claims {
+        private final boolean atomic;
+        private final Map<Object, Object> taken = new ConcurrentHashMap<>();
+
+        Claims(boolean atomic) {
+            this.atomic = atomic;
+        }
+
+        boolean claim(Object key) {
+            if (atomic) {
+                boolean won = taken.putIfAbsent(key, key) == null;
+                AsyncTestContext.rendezvous();
+                return won;
+            }
+            boolean free = !taken.containsKey(key);
+            AsyncTestContext.rendezvous(); // both workers have looked
+            if (free) {
+                taken.put(key, key);
+            }
+            return free;
+        }
+    }
+
+    private static AsyncFindings claimOneKey(boolean atomic) throws Throwable {
+        OperationHistory<Claims> history =
+                OperationHistory.of(() -> new Claims(atomic)).verifiedAgainst(SequentialSpec.winners(1));
+        return run(() -> {
+            Claims claims = history.subject();
+            history.call("claim", "k", () -> claims.claim("k"));
+        });
+    }
+
+    @Test
+    void aCheckThenPutThatLetsTwoCallersWinIsReported() throws Throwable {
+        assertNotLinearizable(claimOneKey(false));
+    }
+
+    @Test
+    void aPutIfAbsentIsNot() throws Throwable {
+        claimOneKey(true).assertNotReported("Linearizability");
+    }
+
+    // --- cleanLoans: what is lent is clean (#1941)
+
+    private static final SequentialSpec<?> CLEAN = SequentialSpec.cleanLoans(2);
+
+    private static SequentialSpec.Lent lent(Object item, boolean clean) {
+        return new SequentialSpec.Lent(item, clean);
+    }
+
+    @Test
+    void aDirtyLendIsReportedAndACleanOneIsNot() {
+        Object item = new Object();
+        assertEquals(Verdict.NOT_LINEARIZABLE, check(CLEAN, op("borrow", null, lent(item, false), 1, 2)));
+        assertEquals(Verdict.LINEARIZABLE, check(CLEAN, op("borrow", null, lent(item, true), 1, 2),
+                op("giveBack", item, null, 3, 4), op("borrow", null, lent(item, true), 5, 6)));
+    }
+
+    @Test
+    void cleanLoansKeepsTheLoansRules() {
+        Object item = new Object();
+        assertEquals(Verdict.NOT_LINEARIZABLE, check(CLEAN,
+                op("borrow", null, lent(item, true), 1, 2), op("borrow", null, lent(item, true), 3, 4)));
+        assertEquals(Verdict.LINEARIZABLE, check(CLEAN, op("borrow", null, null, 1, 2),
+                op("borrow", null, lent(null, false), 3, 4)));
+    }
+
+    @Test
+    void aBorrowThatDoesNotSayWhetherItIsCleanIsRefused() {
+        IllegalArgumentException e = assertThrows(IllegalArgumentException.class, () -> check(CLEAN,
+                op("borrow", null, new Object(), 1, 2)));
+        assertTrue(e.getMessage().contains("Lent"), e.getMessage());
+    }
+
+    /** A pool of one item that a borrower dirties; the clean one wipes it when it comes back. */
+    private static final class DirtyingPool {
+        private final boolean cleans;
+        private final StringBuilder item = new StringBuilder();
+
+        DirtyingPool(boolean cleans) {
+            this.cleans = cleans;
+        }
+
+        synchronized StringBuilder borrow() {
+            return item;
+        }
+
+        synchronized void giveBack(StringBuilder returned) {
+            if (cleans) {
+                returned.setLength(0);
+            }
+        }
+    }
+
+    private static AsyncFindings lendAfterUse(boolean cleans) throws Throwable {
+        OperationHistory<DirtyingPool> history =
+                OperationHistory.of(() -> new DirtyingPool(cleans)).verifiedAgainst(SequentialSpec.cleanLoans(1));
+        Object turn = new Object();
+        return run(() -> {
+            DirtyingPool pool = history.subject();
+            synchronized (turn) { // one borrower at a time: only the lend's state is under test
+                SequentialSpec.Lent lend = history.call("borrow", null, () -> {
+                    StringBuilder b = pool.borrow();
+                    return lent(b, b.length() == 0);
+                });
+                StringBuilder item = (StringBuilder) Objects.requireNonNull(lend.item());
+                item.append("left behind");
+                history.run("giveBack", item, () -> pool.giveBack(item));
+            }
+        });
+    }
+
+    @Test
+    void aPoolThatLendsWhatTheLastBorrowerLeftIsReported() throws Throwable {
+        assertNotLinearizable(lendAfterUse(false));
+    }
+
+    @Test
+    void aPoolThatCleansWhatComesBackIsNot() throws Throwable {
+        lendAfterUse(true).assertNotReported("Linearizability");
+    }
 }

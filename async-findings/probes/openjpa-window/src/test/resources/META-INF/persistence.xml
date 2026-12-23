@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<persistence xmlns="https://jakarta.ee/xml/ns/persistence" version="3.0">
+  <!-- The report's configuration: data cache and query cache on, single-JVM commit provider.
+       Embedded H2; the test sets the URL and, for the twin, turns the query cache off. -->
+  <persistence-unit name="regression" transaction-type="RESOURCE_LOCAL">
+    <provider>org.apache.openjpa.persistence.PersistenceProviderImpl</provider>
+    <class>com.example.regressions.openjpa.Counter</class>
+    <exclude-unlisted-classes>true</exclude-unlisted-classes>
+    <shared-cache-mode>ALL</shared-cache-mode>
+    <properties>
+      <property name="jakarta.persistence.jdbc.driver" value="org.h2.Driver"/>
+      <property name="jakarta.persistence.jdbc.url" value="jdbc:h2:mem:openjpa;DB_CLOSE_DELAY=-1;LOCK_TIMEOUT=20000"/>
+      <property name="openjpa.jdbc.SynchronizeMappings" value="buildSchema(ForeignKeys=true)"/>
+      <property name="openjpa.DataCache" value="true"/>
+      <property name="openjpa.QueryCache" value="true"/>
+      <property name="openjpa.RemoteCommitProvider" value="sjvm"/>
+      <property name="openjpa.RuntimeUnenhancedClasses" value="unsupported"/>
+      <property name="openjpa.jdbc.JDBCListeners" value="com.example.regressions.openjpa.CommitWindow"/>
+      <property name="openjpa.Log" value="none"/>
+    </properties>
+  </persistence-unit>
+</persistence>

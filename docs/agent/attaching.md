@@ -111,6 +111,14 @@ method generically, which fails on the static `-impl` methods kotlinc gives a ge
 ([#1467](https://github.com/PIsberg/async-test-lib/issues/1467)). A dynamic attach redefines
 classes and never had the failure.
 
+In both modes the agent describes only the methods a class declares, not the ones it inherits: no
+weaver overrides or implements a method, so the inherited-method graph was never read, and building
+it resolved every supertype's generic signature. A shaded or minimized library can leave a signature
+that passes type arguments to a supertype that no longer declares them. Armeria's shaded Guava
+(`MapMakerInternalMap$WeakKeyStrongValueEntry`) was left unwoven that way, with
+`Failed to instrument ... MalformedParameterizedTypeException` on every start, before 1.15.1
+([#1985](https://github.com/PIsberg/async-test-lib/issues/1985)).
+
 ### 3.2 Launch flag with arguments
 
 ```
@@ -137,6 +145,17 @@ includes=com.myapp;com.other        # two include roots
 includes=com.myapp,debug=true        # include + a flag
 ```
 
+An `includes=` entry that has woven no class by the end of a run is named once per JVM in a
+stderr line beside the reports ([diagnostics](diagnostics.md), #2044, #2066): a typo there otherwise
+produces a run that is clean because nothing was looked at. Likewise, the first run with no findings
+in a JVM whose agent has `fields=true` or `collections=true` off prints one stderr line naming what
+was therefore not analysed (#2045).
+
+Lock calls (`ReentrantLock`, `ReadWriteLock`, `StampedLock` and anything else used as a
+`java.util.concurrent.locks.Lock`) are woven with `fields=true`, `arrays=true` or `collections=true` (#1869),
+and so is a close that releases a lock its owner held. A field or an array element guarded by such a lock is
+therefore read as guarded in each of these modes.
+
 **`fields=true`: what it buys and what it costs.** Accessor weaving binds `Advice` to method
 entry, so it can only see a field reached *through* a getter or setter. A bare `count++` inside a
 method compiles to `GETFIELD` / `PUTFIELD` with no method call to bind to, and that is the most
@@ -162,18 +181,16 @@ every one of those uses. That holds in every schedule: once the object is out of
 can load it from there to change it
 ([#1814](https://github.com/PIsberg/async-test-lib/issues/1814)). A thread that only reads the
 object and leaves it in the field gets nothing from this, since another add may still follow.
-The same holds for an array: a reference element store (`AASTORE`) and load (`AALOAD`) in a
-`synchronized` method, or after a `synchronized` block has begun in its method, get a call around
-them, so an object put into an array under a lock and taken from the same array under the same
+The same holds for an array: a reference element store (`AASTORE`) and load (`AALOAD`) get a call
+around them, so an object put into an array under a lock and taken from the same array under the same
 lock is ordered after everything its last owner did. That is how an object pool kept in an array
 hands its objects over (greenrobot EventBus's `FIND_STATE_POOL`, Apache Velocity's `SimplePool`),
 and any element of the array counts, since a pool puts an object back in whichever slot is free
-([#1596](https://github.com/PIsberg/async-test-lib/issues/1596)). The same calls are placed after a
-call named `lock`, `lockInterruptibly` or `tryLock`, and in every method of a class that declares or
-inherits a `java.util.concurrent.locks` field, since its helpers may run under that lock
-([#1723](https://github.com/PIsberg/async-test-lib/issues/1723)). Other methods pay nothing for
-the array calls, so an array pool whose take and put-back run in a helper of another class is not
-ordered yet. With `collections=true`, the same goes for a plain list or map, one that orders nothing by
+([#1596](https://github.com/PIsberg/async-test-lib/issues/1596)). The calls go around every one, like
+the field's, since a helper in another class may run under its caller's lock
+([#1815](https://github.com/PIsberg/async-test-lib/issues/1815)). That costs about 1 ns per access:
+sorting 1,000 elements held in local variables went from 48 to 100 microseconds, and a heap kept in a
+field, whose field calls cost far more, did not change. With `collections=true`, the same goes for a plain list or map, one that orders nothing by
 itself, such as an `ArrayList`, `LinkedList` or `HashMap`
 ([#1752](https://github.com/PIsberg/async-test-lib/issues/1752)). An object put in under a lock
 (`add`, `add(int, E)`, `set`, `put`, `putIfAbsent`) and taken out of the same list or map under
@@ -191,10 +208,92 @@ locks, its ordering clock, the round, any access of the object by another thread
 read to the detectors again, because they would drop it
 ([#1729](https://github.com/PIsberg/async-test-lib/issues/1729)). What is left is the cost of looking.
 Measured on 2026-12-04 (Windows 11, JDK 27): a Spring Security BCrypt hash of strength 6, which
-does little but read fields, took about 1,100 ms in a run before this and takes about 150 ms now;
-without the agent it takes 7 to 9 ms. So a loop that only reads fields is still slowed down a lot.
+does little but read fields, took about 1,100 ms in a run before this and about 150 ms after it;
+without the agent it takes 7 to 9 ms. Looking the thread up once per read instead of three times or more
+([#1798](https://github.com/PIsberg/async-test-lib/issues/1798)) took off about another tenth: medians of
+176 and 161 ms over eight JVMs each, alternated (2026-12-22, same machine). A profile shows no single hot
+spot after that, so a loop that only reads fields is still slowed down a lot.
 
-With `fields=true` the agent also weaves one call in kotlin stdlib, whatever `includes=` says:
+Code that writes many fields from many threads pays most, because every field event is analysed on
+one thread ([#1973](https://github.com/PIsberg/async-test-lib/issues/1973)). Eight workers each
+scanning the classpath with ClassGraph 6.0.3 (`includes=` the test and ClassGraph's packages, 25
+rounds) took 8.6 s with the agent off and 8.0 s at default. With `fields=true` they took 178 s
+(measured 2026-12-08, Windows 11, JDK 27, 16 cores), about 20 times as long. A JFR profile of that
+run put 39,381 of 61,005 samples in worker threads waiting for room in the event buffer (16,384
+slots), while the drain thread that feeds the detectors was busy throughout, spread over many map
+lookups in `AtomicityValidator` with no single hot spot. A budget sized for the plain run then
+ends in a `RoundTimeoutError` that reads like starvation. Give such a run about 20 times its usual
+`timeoutMs`, or keep `fields=true` to your own packages with `includes=`. Since 1.17.0 the validator
+records an event in about half the time, which the 178 s predate; making the drain faster is
+[#2068](https://github.com/PIsberg/async-test-lib/issues/2068).
+
+With `collections=true` every `launch` and `async` in `includes=` is followed, so a coroutine still
+active after the test's teardown is reported (`UNSTRUCTURED_COROUTINE_LEAK`,
+[#2193](https://github.com/PIsberg/async-test-lib/issues/2193)). One launched inside a static
+initializer, a Kotlin `object`'s for example, is left out: it lives as long as its class. So is a
+coroutine whose `Job` has that one among its parents, launched later on a thread of the run (1.17.0,
+[#2214](https://github.com/PIsberg/async-test-lib/issues/2214)); one it launches in a scope of its own is not
+recognised without `fields=true`.
+
+With `collections=true` every call to a `native` method in `includes=`, and every call through a
+handle a `Linker.downcallHandle` there made, is timed on the virtual thread that makes it, so a
+virtual thread holding its carrier in a blocking JNI call or FFM downcall is reported
+(`VIRTUAL_THREAD_NATIVE_CARRIER_HOLD`, [#2195](https://github.com/PIsberg/async-test-lib/issues/2195)).
+The JDK's own native methods are left alone. Whether a call is native is read from the type the
+call names and its superclasses, so a native method a subclass inherits is timed through it, but a
+call typed to a supertype whose method is not `native` is not timed even when it
+reaches a native override (sqlite-jdbc's `DB.step`, implemented natively in `NativeDB`). That is an
+accepted limit ([#2198](https://github.com/PIsberg/async-test-lib/issues/2198)): timing the override
+itself would mean renaming the native method, which breaks JNA's direct mapping of that class.
+Bracket such a call with `recordNativeEnter` and `recordNativeExit`.
+
+With `collections=true` every call in `includes=` to a `ZipFile`'s or `JarFile`'s operations and
+`close()` is bracketed, so a zip read after, or during, another thread's close is reported
+(`CONCURRENT_CLOSE_RACE`, [#2180](https://github.com/PIsberg/async-test-lib/issues/2180)). A zip's
+close is idempotent, so two closes are never a finding on their own. A `Deflater` or `Inflater` is
+bracketed the same way, `end()` (or JDK 25's `close()`) being its idempotent close, so one used after or while another
+thread ends it is reported too ([#2200](https://github.com/PIsberg/async-test-lib/issues/2200)). So is a
+`RandomAccessFile` one thread closes under another's `seek`, `length` or any
+read or write of its own (not one through `getChannel()`), whose
+`IOException` a store that logs it turns into a lost write
+([#2206](https://github.com/PIsberg/async-test-lib/issues/2206)). So is a `Scanner` one thread closes
+while another calls its `hasNext`, `next`, `hasNextLine`, `nextLine` or `int` and `long` reads, which
+then throw `IllegalStateException`. So is a `Formatter` closed while another thread calls its `format`,
+`flush`, `out`, `locale` or `toString` through a variable typed `Formatter`, which then throw
+`FormatterClosedException` (`String.valueOf`, string concatenation and a `Flushable`-typed `flush` are not followed). Any of the six closed through a
+`Closeable` or `AutoCloseable`, as a `closeQuietly(Closeable)` helper in `includes=` does, counts as
+closed. A subclass's close does not count, save that of a `ZipFile` subclass that inherits it; other streams and channels need their own records.
+
+With `fields=true` a commons-pool2 pool's woven `borrowObject` and `returnObject` and every woven
+access to a field of the object it lent are a lease and its uses, so a connection read after it was
+returned is reported (`POOLED_OBJECT_USE_AFTER_RETURN`,
+[#2183](https://github.com/PIsberg/async-test-lib/issues/2183)). The pool's own factory callbacks
+inside those calls are left out. Without `fields=true`, the default mode included, the calls on an
+object whose class is in `includes=` are its uses instead: its getters and setters
+([#2201](https://github.com/PIsberg/async-test-lib/issues/2201)) and its other non-private instance
+methods ([#2207](https://github.com/PIsberg/async-test-lib/issues/2207)), so a `query()` on a
+returned session is reported. `toString`, `equals`, `hashCode`, `compareTo`, `finalize` and a `close()`
+with no argument are no use: a caller may log, compare or close what it gave back. A field read
+directly needs `fields=true`, and a class outside `includes=`, a driver's connection say, has to be
+named there. In every mode the pool itself is asked before a use is reported, since a borrow through
+`pool::borrowObject` or outside `includes=` is not seen. On a module path the agent opens the pool's
+`pool2.impl` package to the library for that (1.17.0,
+[#2211](https://github.com/PIsberg/async-test-lib/issues/2211)). A pool that still cannot be read, a release
+that keeps its objects another way for instance, reports nothing, and the run names it once in
+`runner.telemetry.pool-unreadable` at INFO. Nor is a use reported while another thread holds the next
+lease, which that thread may have handed on.
+The hook at a method's entry costs one volatile read until a commons-pool2 pool has lent an object in
+the JVM; from then until the JVM ends, 2 to 4 ns a call on a run's thread (Windows, 16 cores, a method
+of 1.3 ns).
+
+With `fields=true` every kotlinx `FlowCollector.emit`, `send`, `receive`, `close` and `cancel` in
+`includes=` is followed across its suspension, so two coroutines inside one collector's `emit` and a
+coroutine left suspended on a channel nobody closed are reported
+(`KOTLIN_FLOW_AND_CHANNEL_CONCURRENCY`, [#2194](https://github.com/PIsberg/async-test-lib/issues/2194)).
+
+With `fields=true` the agent also weaves the handlers of suspend functions in `includes=`, so a
+coroutine that catches its own cancellation and goes on is reported (`COROUTINE_CANCELLATION_SWALLOWING`,
+[#2192](https://github.com/PIsberg/async-test-lib/issues/2192)), and one call in kotlin stdlib, whatever `includes=` says:
 `BaseContinuationImpl.resumeWith` calls `invokeSuspend` to run every step of every coroutine,
 and that call goes through a library hook that marks which coroutine the thread is running for the
 step's length. `AtomicityValidator` then reports a lost update between two coroutines that share
@@ -203,7 +302,16 @@ one thread, a read, a suspension and a write after another coroutine's write
 accesses held the monitor of the field's owner, which is how kotlinx guards its own event-loop
 state ([#1574](https://github.com/PIsberg/async-test-lib/issues/1574)). The coroutines' own code must be in
 `includes=` for its field accesses to be recorded, and kotlinx.coroutines too when they run on
-its dispatchers, whose threads are handed to the run through kotlinx's woven `execute`. Where
+its dispatchers, whose threads are handed to the run through kotlinx's woven `execute`. A step on a
+shared `Dispatchers.Default` or `IO` worker that works for no run is lent the run its coroutine, or
+its nearest remembered ancestor, was built or first stepped in on one of the run's threads, or the
+run whose thread a `runBlocking(Dispatchers.Default)` holds, so the coroutine feeds above hear it too;
+a coroutine keeps the run that built it, one a static initializer starts belongs to no run, and
+nothing is lent once that run's analysis has started
+([#2202](https://github.com/PIsberg/async-test-lib/issues/2202)). The start is seen in kotlinx itself,
+in `AbstractCoroutine.start`, again whatever `includes=` says, so a `produce`, a `launchIn` or a
+`flowOn` counts as much as a `launch`
+([#2205](https://github.com/PIsberg/async-test-lib/issues/2205)). Where
 kotlin stdlib sits in a named module (`kotlin.stdlib` on a module path), the agent first gives it a
 read edge to the library and opens `kotlin.coroutines.jvm.internal` to the library's module alone,
 since the hook opens the protected `invokeSuspend` to make the call; if it cannot, the class is
@@ -226,13 +334,28 @@ the same way with no field access between them
 `ReentrantLock` or a write lock are points that name the lock, and the schedule knows which worker
 holds it, so a worker paused inside a critical section is never handed a peer that would only
 block on it: a `synchronized` or locked increment replays with no escape
-([#1022](https://github.com/PIsberg/async-test-lib/issues/1022)). Read locks, other `Lock`
-implementations and `StampedLock` are plain points, since they may be shared. A woven
+([#1022](https://github.com/PIsberg/async-test-lib/issues/1022)). A `synchronized` method takes its
+monitor before its first woven call, so a peer can still block entering one; the schedule sees it
+blocked on a monitor a paused worker holds, hands the monitor over at that worker's release and
+lets the peer go on only at its turn, so two workers contending a `synchronized` method replay
+too
+([#2112](https://github.com/PIsberg/async-test-lib/issues/2112)). Two or more blocked on one
+monitor at once, or a worker that enters it again before the one it was handed to wakes, count as
+escapes, since the JVM decides who gets it. Read locks, other `Lock`
+implementations and `StampedLock` are plain points, since they may be shared. With `fields=true` or `arrays=true` and no `collections=true`
+the schedule leaves lock calls out: `Condition.await` is woven only with `collections=true`, so it could
+not tell when a waiter has let its lock go (#1869). `Object.wait` is woven there too, for the
+schedule alone, since monitor entries are ([#2218](https://github.com/PIsberg/async-test-lib/issues/2218)). A woven
 `Object.wait` or `Condition.await` hands the waiter's hold back for the wait, and a worker
 re-confirms its own holds at each point, which catches a monitor left by an exception out of a
-`synchronized` method ([#1048](https://github.com/PIsberg/async-test-lib/issues/1048)). A hold the
-table still gets wrong (a wait in code that is not woven, a write lock's condition) cannot stall
-the round: when no ready worker can proceed, the round is handed out anyway, and
+`synchronized` method ([#1048](https://github.com/PIsberg/async-test-lib/issues/1048)). A
+wait the agent does not weave (a class outside `includes=`, a `super.wait()`, a write lock's condition) is
+noticed once the waiting worker has escaped, and its hold is dropped until it is back
+([#2220](https://github.com/PIsberg/async-test-lib/issues/2220)); the exception is a monitor waited on by a
+virtual thread the body started, which keeps the monitor from its peers while any other worker can run.
+No public JDK call names the monitor a virtual thread waits on, so this stays: put the class that waits
+inside `includes=`, where the wait is woven and hands the monitor back itself
+([#2222](https://github.com/PIsberg/async-test-lib/issues/2222)). When no ready worker can proceed, the round is handed out anyway, and
 `runner.schedule.round` counts it as `fallbacks=`. A thread the body starts with a
 woven `Thread.start` (or a `Thread.Builder`) joins the round at its first point, under a slot the
 order of the starts decides, and an untimed `join` on it waits inside the schedule, so a worker
@@ -356,7 +479,8 @@ classes were silent for exactly this reason ([corpus eval](../analysis/corpus-ev
 ```
 
 What is rewritten is an explicit table in `CollectionAccessWeaver`: `Map.put/get/remove/containsKey`,
-`Map.size/isEmpty`, `Map.compute/computeIfPresent/computeIfAbsent/merge`,
+`Map.size/isEmpty/clear`, `Map.compute/computeIfPresent/computeIfAbsent/merge`, `Map.replace/putAll/replaceAll`, `List.sort/replaceAll`, `Collections.sort` and
+`Properties.getProperty/setProperty` (#2095),
 `Collection.add/addAll/remove/removeIf/contains/clear`, `List.get/set`,
 `Queue.offer/poll/peek/remove/isEmpty/element`,
 and the `Deque` end-specific offers and takes. Each call becomes a
@@ -364,6 +488,24 @@ call to a hook that records and then performs the original operation, so behavio
 `CollectionWeavingEndToEndTest` pins that a woven program still computes the same values.
 `EnumMap.put` has a row of its own, because the class narrows the key to `Enum` and a call compiled
 against `EnumMap` carries a descriptor the `Map.put` row does not match.
+
+The same option rewrites the blocking I/O calls `BLOCKING_IO_UNDER_LOCK` judges (#2185): `Files`
+reads and writes, host-name lookups, `HttpClient.send`, `Socket.connect`, `FileChannel` I/O, JDBC
+`DataSource.getConnection` and `execute*`, and reads and writes on a file or socket stream. Each is
+recorded only while the thread holds a lock, and a call outside any lock costs one field read. A
+stream behind a wrapper such as `BufferedInputStream`, and `Reader`/`Writer` calls, are not seen.
+The `FileChannel` and `AsynchronousFileChannel` lock calls are rewritten too, for
+`NIO_FILE_LOCK_CONCURRENCY` (#2188); to name the file a channel locks, the agent opens `sun.nio.ch`
+to the library. So are the `Selector` calls, `SelectableChannel.register` and the `SelectionKey`
+interest setters, for `NIO_SELECTOR_CONCURRENCY` (#2189), and the asynchronous channel reads,
+writes and group factories, for `NIO_ASYNC_CHANNEL_CONCURRENCY` (#2190), and the mapped buffer
+map, view, accessor, truncate and cleaner calls, for `MAPPED_BYTE_BUFFER_LIFECYCLE_RACE` (#2191), and the
+functional-interface calls made under a lock, for `ALIEN_CALL_UNDER_LOCK` (#2184), and
+`CompletableFuture.orTimeout` and `completeOnTimeout`, for `DEADLINE_OUTLIVED_MUTATION` (#2186), and
+SLF4J's `MDC.get`, `put`, `putCloseable`, `remove`, `clear` and `setContextMap`, for
+`ASYNC_CONTEXT_PROPAGATION_LOSS` (#2187), which also reads the `InheritableThreadLocal` calls the
+`ThreadLocal` rows already rewrite and, on JDK 25 and later, `ScopedValue.where`, `get`,
+`isBound`, `orElse` and `orElseThrow`.
 
 A static initializer's collection calls are not rewritten, as its field accesses are not under
 `fields=true`. The JVM runs it once, under the class's initialization lock, and no other thread
@@ -397,7 +539,9 @@ A map whose calls are each atomic, a `ConcurrentHashMap`, a `Hashtable` or a
 loses an update. The map hooks hand those pairs to `NonAtomicConcurrentMapUpdateDetector` with no
 recording call: a `containsKey` that found the key absent, or any `get`, is held as the calling
 thread's pending check, and a `put` or `remove` on the same map and key in the same round completes
-it. The pair is reported when two threads complete it in one round with no lock held across both
+it. A `replace(k, v)` that stored acts as a `put` does; `replace(k, old, new)` never completes a pair,
+being the compare-and-swap that fixes one, and `Properties.getProperty` and `setProperty` are a
+`get` and a `put` (#2095). The pair is reported when two threads complete it in one round with no lock held across both
 calls; under the map's own monitor it is atomic and stays silent
 (`CheckThenActWeavingEndToEndTest`). A round whose callers all put one shared object is excused;
 a boxed primitive such as `Integer.valueOf(1)` or an enum constant is not, since it is the same
@@ -405,13 +549,233 @@ instance only because its value is (#996). A round whose every pair followed a c
 the key absent, and whose callers all put equal values, is graded `PROMPT`, not `VERDICT`
 (#1604): that is a memoizing cache filled on a miss, which only computes an equal value twice,
 unless the check also decided other work done once, which the agent cannot see. Callers that each
-put their own unequal instance, and a `get` that found a value and put one derived from it, stay
-`VERDICT`. A `size` or `isEmpty` is a check that names no key
+put a new instance of a class with no `equals` of its own, with no change afterwards that the
+detector could see (it reads a JDK collection's size, never an object's fields), are `PROMPT` too
+(#1693): a cache of built objects, such as Avro's `RecordReader`. Values that differ by their own
+`equals` or an array's content, a value used after the put (a bare `Object` or a lock, an
+atomic, a future, a synchronizer, an `Appendable`), a JDK collection or map whose size changed
+after the put (a multimap's list), and a `get` that found a value and put one derived from it,
+stay `VERDICT`. A `size` or `isEmpty` is a check that names no key
 (#1249): `if (map.size() < LIMIT) map.put(k, v)` overfills a bounded map when two threads pass the
 check together. The thread's next `put` or `remove` on the same map in the same round completes it,
 and it is reported when another thread's `put` or `remove` on the map landed between the two with
 no lock held from the check through the act, graded `PROMPT`, since the agent cannot see that the
 act depended on the check. Under the map's own monitor it stays silent.
+
+A value put back over an invalidation is reported too, on any `Map` (#1945): a thread's `get` or
+`containsKey` finds a key absent, another thread's `remove` of that key finds nothing, or it calls
+`clear`, and the first thread then `put`s the key, or stores it with `putIfAbsent`, all in one round. A
+removal that found an entry does not count, since an eviction is one, nor does a `clear` after the
+same thread's `size()` with no keyed call between, which bounds the map, nor the loader's own. A loader that has read a value for the
+key since, or let the map compute it, is silent.
+
+Reported on any `Map` as well is an entry a `clear` may throw away unseen (#2013): a thread takes `values()`, `entrySet()` or
+`keySet()` of a map, or walks it with `forEach`, another thread adds an entry (`put`, `putIfAbsent`,
+`computeIfAbsent`, `compute`, `merge`, or `putAll` on a concurrent map of the JDK), and the first thread
+clears the map without having stored, looked up a missing key or asked the size in between.
+
+A collection held as a map's value is followed through the same hooks (#1955), on a map whose
+`get` has no effect: a JDK `ConcurrentMap`, a `Hashtable`, or a `Collections.synchronizedMap`
+wrapper over a `HashMap`, a `TreeMap` in natural order, an `EnumMap`, a `Hashtable` or a
+`LinkedHashMap` in insertion order, each of the exact class (#2103; the wrapper's backing map and a
+`LinkedHashMap`'s order are fields of `java.util`, which `collections=true` opens). On a
+`Hashtable` and a `synchronizedMap` wrapper the read before a removal is taken under the map's own
+monitor, with the removal. A map class of your own, an access-ordered `LinkedHashMap` (it reorders
+on `get`), a `LinkedHashMap` whose order cannot be read, and a cache's `asMap()` view are not
+followed. On those maps, a `get`, `putIfAbsent` or `computeIfAbsent` that returns a collection
+notes it for the calling thread, an add to that collection is numbered before it stores (`add`,
+`List.add(int, E)`, a queue's `offer`, `put` and `add`, a deque's `offerFirst`, `offerLast`,
+`addFirst`, `addLast`, `putFirst`, `putLast` and `push`, a `Stack`'s `push`, and `addAll`,
+which numbers its first element, #2102), and a
+conditional `remove(key, value)` whose value is a collection is numbered and then reads the live
+entry, so the removal makes one `get` the code did not. When the removal succeeds, a member still in
+the unlinked collection is reported when its adder added it after the removal began, read the
+collection back afterwards under the same map and key, and the compared value does not hold it:
+netty-socketio's `join` against a `leave` that drops the room with
+`remove(room, Collections.emptySet())` (`LostRoomMemberWeavingTest`, whose twin reads the room back
+after the removal and retries). A member added before the removal began would have made the
+comparison fail, so an older mark, or a collection swapped in under the key between the read and the
+removal, counts nothing. The same rule drops an add numbered just before the removal began but stored
+after the map compared: a real loss, missed on purpose (#2104, accepted; 2 of 18 losses measured
+over three runs of the netty-socketio probe), since letting such adds count brought back 120 to 239
+false members per run. A map class outside the JDK and a cache's `asMap()` view stay unfollowed
+(#2103, accepted): the read before a removal could reorder, refresh or create an entry there, which
+would change the program under test, and no real case of either has been met. Not followed either: a
+collection read under a second map or key, `List.addAll(int, c)`, and a `remove(key)` without a
+value. A thread's `addAll` counts as one add of its first element, so of a batch lost whole one
+member is reported. A JDK queue or deque other than `LinkedList` compares by identity, so the only
+removal of one that succeeds is `remove(key, liveQueue)`, which discards on purpose and is not
+counted, unless the removing thread found that queue empty through a woven `isEmpty()` called on
+`Queue`, `Deque` or a queue class, after its last read of the entry, in the same round, and with
+no `poll` or `peek` that returned an element and no add of its own since (#2115): the
+`isEmpty()`-then-`remove(key, sameQueue)` idiom meant to drop an empty queue, so each member added
+after the check is counted as if the removal had compared with an empty one, and only when it is
+still in the queue at analysis, so a drainer that runs what is left in the queue it dropped loses
+nothing. Not seen as an emptiness check: `size() == 0`, `poll() == null`, `peek() == null`, and
+`isEmpty()` called on `Collection`, a set or a list; with those the removal counts nothing. A join that never reads the collection
+back is reported at analysis instead (#2101), as a member lost unless rechecked at `MEDIUM`, when
+its thread never added under the same key again after the add. A join that finds its collection
+gone and retries adds again, through a `get`, `putIfAbsent` or `computeIfAbsent` that returns
+the new collection, and stays silent; a thread that only reads the key again, as a leave does, is
+still reported. So is a retry that adds to a collection the hooks do not follow, such as one built
+and added to inside `compute`, and a later add of any member under the key counts as a retry. A map
+that orders its keys with a comparator is not judged this way, since `equals` does not say which
+keys it holds as one. Up to 4,096 collections, held weakly, 256 threads per collection, 4,096 keys,
+4,096 live adders per key and 4,096 unread members are followed per run. A finding names how many
+collections went unfollowed past that, and an unread-member finding how many members; adders and
+keys past their cap are dropped without a count.
+
+A work-in-progress drain is followed when both options are on (#1950): `fields=true` weaves the
+`AtomicInteger` add forms (`incrementAndGet`, `getAndIncrement`, `decrementAndGet`,
+`getAndDecrement`, `addAndGet`, `getAndAdd`). On a counter one of those already gates, its swaps
+and updates count too (#2105): a `compareAndSet`, `weakCompareAndSet*` or `compareAndExchange*`
+that landed moves it from `expected` to `update`, `getAndSet` from the value it returned, and
+`getAndUpdate`, `updateAndGet` and the accumulate forms from the value they replaced, so a drain
+that takes its work off through a `compareAndSet` loop or `updateAndGet` is judged. A swap opens
+no gate and is not remembered for the schedule after it: swaps are how a state machine (NEW,
+SCHEDULED, RUNNING, DONE), a flag, a spin lock or a one-shot guard moves, none of which owes a
+drain, so a counter moved only by swaps is not followed. A failed swap, and one that stores the
+value it found, moves nothing. And `collections=true` weaves `Executor.execute`,
+both `ExecutorService.submit(Runnable)` forms and `ScheduledExecutorService.schedule(Runnable, ...)`
+(#2105). A `schedule` with a positive delay gates nothing: the drain waits out its delay on no
+stack, which reads as a lost one. It, and a `Callable` submit or schedule, a periodic schedule,
+`runAsync`, `supplyAsync`, every `*Async` stage method (`thenApplyAsync`, `whenCompleteAsync` and
+the rest, on a `CompletableFuture` or another `CompletionStage`), `invokeAll` and `invokeAny`,
+answer the add before them once the call returned, without opening, judging or withdrawing any
+gate. A call that throws answers nothing, so a fallback `execute` in its catch is still gated,
+except that an `invokeAll` or `invokeAny` throwing an `ExecutionException`, `TimeoutException` or
+`InterruptedException` had accepted its tasks (some may have been cancelled unrun) and answers it,
+and an `invokeAll` of no tasks, or a timed one whose timeout had already elapsed on
+`AbstractExecutorService`'s own `invokeAll`, or on `newSingleThreadExecutor()`, which delegates to
+one (`ForkJoinPool`, the virtual-thread executor and other delegating wrappers count as handing
+every task over first), accepted none and answers nothing.
+A stage method whose executor rejects the task does not throw: the JDK completes the returned
+stage exceptionally. A stage that comes back already failed by a `RejectedExecutionException` is
+treated as a call that threw, so the add stays for a fallback `execute` (#2154). Two other calls
+read the same: a stage task that itself failed with that exception before the call returned, and a
+stage whose upstream had already failed with it and that ends failed with it (`thenApply`,
+`thenAccept`, `thenRun`, `thenCompose` and the either-forms fail it without calling the executor;
+`whenComplete`, `handle`, `exceptionally`, `exceptionallyCompose` and the both-forms hand it to
+the executor first). A delayed
+`schedule` the scheduler accepted is the drain re-arming itself when its task is the very object a
+gate drains, or is declared in the drain's class (a fresh lambda, method reference or task object)
+and the scheduling thread took from that gate with no add to a gated counter, gated schedule or
+other delayed schedule since; that gate is not judged stalled until the delay, at most 10 minutes, and the 2 s have passed. Another drain of the
+same class, a sibling, stays judged, and a re-arm the scheduler refuses defers nothing. A delayed task
+of the drain's class scheduled after a take, with neither between, is taken for a re-arm. So is one
+scheduled from inside a pass of the drain, taken or not, after a gated hand-off or a timeout of
+another class (#2148). The pass knows its gate only on the JDK's own executors: a task the woven
+`execute` or `submit(Runnable)` wraps carries it (`ForkJoinPool`, `ScheduledThreadPoolExecutor`,
+the virtual-thread executor, a `ThreadPoolExecutor` inside a run, and `Executors` wrappers of
+them), and on the exact `ScheduledThreadPoolExecutor`, directly or behind `Executors` wrappers, an
+immediate `schedule` and every re-arm carry it to the pass they start; a hand-off that opens no
+gate of its own (a timer handing the drain to a pool, a re-trigger while the counter is above 0)
+passes the running pass's gate on. No other executor, a Netty event loop for one, is handed a
+wrapper, so a pass there cannot say which gate it runs for: a delayed task of the drain's class,
+scheduled outside any pass that can, counts as the re-arm of each drain of that class such an executor
+was given (#2156). Such a deferral ends 2 s after the gate's last
+take or add from 0, since a timeout or heartbeat of the drain's own class cannot be told from a
+re-arm: an abandoned drain beside one is reported 4 s after its last take instead of 2 s. A drain
+whose passes kept re-arming it, twice or more since its last take or add from 0, each re-arm made
+once the earliest one before it was half way due (so the timers one pass schedules, in any order,
+are one re-arm, and a delay under 1 ms never counts), the latest due past that 2 s and no more than 2 s before the
+analysis, is reported in a list of its own, "kept re-arming itself without taking", at `MEDIUM`
+rather than as a lost wake-up: a correct drain backing off for longer than 2 s with nothing taken
+and an abandoned drain beside a heartbeat of its class leave the same calls (#2148). A single long
+re-arm, several timers one pass schedules at once, a drain that backed off and then gave up (once
+its last re-arm is 2 s past due; a last pass that scheduled a timer of its class far out keeps it
+`MEDIUM` until that timer is due, at most 10 minutes), and schedules made outside any pass on an executor that cannot name the pass are still an abandoned
+drain. On those executors a pass's take window ends with the pass (a pass run
+inline inside another puts back the outer pass's window, or keeps its own take when both run for
+one gate), so a later task of the drain's class on the same pool thread is no re-arm; a take
+outside such a pass keeps its window until the thread's next add to a gated counter, gated schedule
+or delayed schedule, or the next such pass it runs at top level, which starts with no window.
+An add that finds a counter at 0, followed on the same thread by an `execute`, a `submit(Runnable)`
+or an immediate `schedule` with no other counter add between them, marks the counter as that task's gate; from then on every add to it is noted, from
+any thread, so a Netty event loop started before the run still counts. The schedule is noted before
+the call, since a task the executor runs inline takes before the call returns, and a refused
+schedule withdraws its gate. `MISSED_SIGNAL` reports the counter when a run's threads added to it
+and, at analysis, it is above 0, nothing has taken from it and no add has found it at 0 for 2 s,
+and no thread's stack is inside the task (`AbandonedDrainWeavingTest`, whose twin reschedules on
+acknowledgement). The first take must be made inside the task, and the same task scheduled again
+after an add that found the counter above 0 makes it a count of tasks in flight; either way the
+counter is no gate. A counter class that extends `AtomicInteger` (RxJava's `BasicIntQueueDisposable`, for example) is
+followed too (#2105): the weaver resolves a call's owner through the type pool and substitutes the
+`final` forms it inherits; `intValue` and `longValue`, which a subclass may override, stay as they
+are (`AbandonedDrainSubclassWeavingTest`). RxJava schedules its drains with `Worker.schedule`, which
+is not followed, so its own operators still draw no finding. A `volatile int` field an
+`AtomicIntegerFieldUpdater` moves is a counter too (#2105), the way Reactor's operators and
+hand-rolled drains keep `WIP`: the object and the updater together are the counter, so two
+counter fields of one object are two counters, and the updater's add, swap and update forms count
+as an `AtomicInteger`'s do (`AbandonedDrainSwapWeavingTest`). An `AtomicLong` and a `volatile long`
+field an `AtomicLongFieldUpdater` moves are counters the same way, with the same add, swap and
+update forms (#2105); a gate reads a `long` count clamped to the `int` range, which decides
+nothing it judges (whether work is still counted) and caps only the count a finding prints. The
+plain `weakCompareAndSet` of both (deprecated on `AtomicLong`) is woven too, its hook releasing
+nothing, so a drain taking through it is judged, and a class that extends `AtomicLong` is followed
+like one that extends `AtomicInteger`, through the `final` forms it inherits
+(`AbandonedDrainLongSubclassWeavingTest`). Through such a subclass every store and arithmetic
+update makes no check-then-act claim: `if (get() == 0) set(1)` on `this` is not judged as one. A Reactive Streams demand counter kept in a `long` (`requested`) that
+schedules its emitter on the request that finds 0 and is lowered as items go out has the same shape:
+a source that ends with demand left leaves it above 0, which may be reported as a drain that stopped
+with work counted, the family of #2157 (not measured on a real library). Reactor's own schedulers (parallel,
+single, boundedElastic, `fromExecutorService`, and `fromExecutor` given an `ExecutorService`)
+hand work over through `submit(Callable)` and `schedule(Callable)`, which open no gate, so its
+operators on them still draw no finding; only `Schedulers.fromExecutor` given an `Executor` that
+is not an `ExecutorService` reaches `execute`. There, an operator that completes or is cancelled
+returns from its drain without taking its counter back to 0 (`publishOn` does), which reads as a
+drain that stopped with work counted and may be reported 2 s after its last take (#2157, read from
+bytecode; a probe on Reactor 3.9.0 drew no finding). Each woven
+thread remembers the counter of its last add until its next add or schedule, so an idle pool
+thread keeps that object (for a field counter, the whole object that holds the field) reachable
+until then: a test asserting that such an object is collected can fail only with the agent. A reference count that starts a task on its first acquire
+(`if (refs.getAndIncrement() == 0) executor.execute(this::start)`) and is released by a
+`compareAndSet` loop in the same class reads as a drain once the release runs inside the task's
+class, and is reported if it rests above 0 for 2 s; the same code released with
+`decrementAndGet` already was. A `set` on a gated counter and its ordered forms (`lazySet`, `setPlain`, `setOpaque`,
+`setRelease`, and an updater's `set` and `lazySet`) count like a swap from the value the hook reads
+just before the store: a plain read on the atomics, and on the updaters a volatile `get` the
+happens-before model does not record. An add that lands between that read and the store makes the
+take look smaller, never a take an add. A direct write to a `volatile` field an updater moves
+(`this.wip = 0`) counts the same way, once an add through that updater has found the field at 0:
+the field is matched by name to the updater whose add last found it at 0, on an object of the
+field's declaring class. Not followed: a
+counter that only swaps move (a `compareAndSet` loop on the producer side too), a `Callable` or a
+scheduler outside the JDK's interfaces
+(RxJava's `Worker.schedule`), and an add that finds 0 on
+one thread whose schedule is made by another (#2105). These stay, accepted: a swap on a counter
+cannot be told from a swap on a state machine, a flag, a spin lock or a one-shot guard, none of which
+owes a drain, so following swap-only counters would judge those too;
+a disposed RxJava worker drops its task without throwing, so a correctly cancelled drain would read
+as abandoned until a finished drain can be told from an abandoned one (#2157); and no real case of
+an add and its schedule on different threads has been met. A stall shorter than 2 s at analysis is not
+reported.
+Up to 64 counters are followed at once, held weakly; past that the one with the oldest add from 0,
+take or creation is let go, and a counter let go is not judged.
+
+A woven store of `0` or `1` to an `int`-shaped `volatile` field (`int`, `boolean`, `byte`,
+`short`, `char`), and a woven read of one that returns `0` or `1`, also go to `MISSED_SIGNAL` for
+the lost stop (#2046): `TelemetryRegistry.volatileStore` and `volatileLoad` pass them on, and the
+detector keeps only a field declared `boolean` (looked up once per class and field, since the JVM
+stores a `boolean` as an `int`; a field whose lookup fails, a type missing at run time among them,
+is no flag). A set records the setter and its clock; a clear by another thread, before any thread
+but the setter read the flag `true` and with no happens-before from the set, is a candidate, which
+the clearing thread confirms by reading the flag back `false` twice, or, on a field named like a
+stop, once in a method it is still running when the round ends (its stack is read then, on the
+runner thread, and matched against the frame above the library's hooks that made the read, #2261).
+A later set by any thread, or a read of `true` by the clearing thread, cancels it. Confirmed
+candidates are reported when the round ends or at analysis (`LostStopWeavingTest`,
+`LostStopBlockedWeavingTest`; the twins in `LostStopKeptWeavingTest` leave the flag alone, or start
+the clearing loop only after the stop). A field named like a running loop is followed the other way
+round too (#2262): a `false` stored by a stop-named method while the flag is not set, by a thread that
+knew of the loop's launch (its woven `Thread.start` or submission), and then the loop's own `true`
+with nothing ordering the two, which the loop confirms by reading `true` in the method that stored it
+or one that method calls (`LostStopRunningFlagWeavingTest`). Such a store walks the stack once to find the method. Until any thread of the JVM has set a followed flag, a store of
+`0` and every read return after one volatile read; after that, each pays the lookup of the
+calling thread's run. Both threads must belong to the run: a thread started from code the agent
+does not weave is not followed (with `collections=true` the woven `Thread.start` attributes it),
+and a read of `true` by a thread outside the run does not count as seen. Each round follows the
+flags of its first 1,024 objects; a set on a further object is not followed.
 
 A queue has the same shape (#1249): `if (!queue.isEmpty()) queue.remove()` on a
 `ConcurrentLinkedQueue` or a `BlockingQueue` throws `NoSuchElementException` when another consumer
@@ -456,6 +820,38 @@ copies the receiver off the stack and hands it to `JdbcConnectionSharedDetector`
 handle two threads held at once; a `close()` lets it go. Calls with more than two arguments, or a
 `long` or `double` one, are left alone (`PersistenceHandleWeavingTest`,
 `PersistenceHandleSparesOnePerThreadTest`).
+
+A lock its owner releases on close is credited (#1986). Chronicle Map's query context releases its
+write lock in its own `close()` and nothing calls `unlock()`, so `LockOwnerCloseWeaver` hands the
+receiver of each `close()` whose call-site owner is outside the JDK, or is `AutoCloseable` or
+`Closeable`, to `LockLeakDetector`. That ends the closing thread's holds of each lock whose class
+is declared in the closed object's class or a superclass, and an `unlock()` that follows counts as
+the same release (`LockOwnerCloseWeavingTest`, `LockOwnerCloseWeaverTest`). It is the innermost
+weaver, so the poll and store analyses never see its call (`UncheckedPollWeavingEndToEndTest`).
+The limits, each a leak missed and never one invented:
+- The match is by class, not instance. A thread holding two such contexts' locks and closing one is
+  credited both, and a hold leaked in one body execution is ended by a close in a later one.
+- The close must be a direct `close()` call in woven code; one made by unwoven code (a framework's
+  close, a method reference) is not seen. The close of a user subclass of `ExecutorService`,
+  `ZipFile` or `RandomAccessFile` (and on JDK 25 and later `Deflater` or `Inflater`), which
+  another table substitutes, is credited by that table's hook, by the receiver's runtime class, also
+  through a method reference such as `pool::close` (#2250).
+- A JDK lock (`java.*`), a `ReentrantLock` or subclass (analysis asks it directly), and a
+  top-level, local or anonymous lock class are never released this way.
+
+The same close ends the hold in `HeldLocks`, the lockset every race verdict reads, and in
+`LockOrderValidator` (#2097), by the same class match, and also when the lock, or the
+`ReadWriteLock` behind a view, is the object closed (`LockOwnerCloseLocksetWeavingTest`). A
+`ReentrantReadWriteLock` is exempt like a `ReentrantLock`, and a monitor is never dropped. For
+these two the limits cut both ways:
+- A close that ends a hold too early, one that did not release the lock, the outer of two
+  same-class contexts, or the body of `close()` itself, which still holds the lock when the hook
+  runs before it, makes an access under the lock read as unguarded: a race can be reported on
+  guarded code, and a hand-off published under the lock is not credited. In `LockOrderValidator`
+  a hold dropped early is a missed inversion, never an invented one.
+- A close the agent does not see, the limits listed above, keeps the hold: on this thread every
+  later access looks guarded by a lock nobody holds, which hides a race, the direction this
+  library otherwise never takes.
 
 Kotlin's `runBlocking` is watched by name as well (#1007). Kotlin compiles `runBlocking { }` to a
 static call on `kotlinx.coroutines.BuildersKt`, named `runBlockingK` or `runBlockingK$default` by
@@ -606,7 +1002,11 @@ itself as it returns: a dry replay of the buffered method finds which waits a ma
 encloses, and the emitting replay puts a `loopWaitReturned()` call right after each (#1555). A method
 that awaits a `Condition` gets the dry replay too (#1732); a loop around a helper that awaits still
 gets no mark. The back-edge marks themselves are unchanged, and a library without that hook is woven without the
-call. A notify that found no waiter counts against an
+call. The same dry replay settles each loop once, at its last jump back, and every jump back to that
+head gets the same answer (#1733). Judged at the first of two, a `continue` before the rest of the
+body, a test after the wait that jumped forward to code still inside the loop looked like one that
+leaves it, so `for (;;) { wait(t); if (!done) { if (more) continue; } work(); }`, which waits again
+after `done` is set, was taken for a correct loop. A notify that found no waiter counts against an
 agent-observed wait only in the round it was made in.
 
 A compiler that rotates loops emits `goto test; body; test: if (...) goto body`, so its `while`
@@ -651,7 +1051,8 @@ the event, since the drain thread's own clock orders nothing. The edges are the 
 model names for the woven calls: an element offered to and taken from a `java.util.concurrent` queue
 (or any `BlockingQueue` or `ConcurrentMap`, and the synchronized wrappers), where an offer the queue
 refused publishes nothing, and a `BlockingQueue.drainTo` takes each element it moved, into a
-`List` (#1295) or any other collection (#1294), a value put into and read back from such a map,
+`List` (#1295) or any other collection (#1294), a value put into and read back from such a map
+(with `put`, `replace`, `putAll` or `Properties.setProperty`, #2095),
 an element added to such a collection with `add`, `addAll` or `List.set` and read back with
 `List.get`, `Queue.peek` or `element`, `Deque.peekFirst` or `peekLast`, or a for-each, `forEach`
 or `stream()` over it, a value stored with `putIfAbsent` and one read with `getOrDefault` or
@@ -723,9 +1124,17 @@ wrapped for only inside a run (#1155), where the woven forms of those three call
 the caller's own task. `PoolTaskWeaver` rewrites a subclass's `beforeExecute` and `afterExecute`, and
 a handler class's `rejectedExecution`, to be handed that task too: it inserts a call at the method's
 entry that stores the task the wrapper holds back into the parameter, and tells the library which
-classes it rewrote (#1173). A subclass overriding `execute`, `remove` or `shutdownNow`, a lambda or
-method-reference handler, an override outside `includes=`, and an executor outside the JDK are not
-wrapped for, and give no edge (#1238). With `fields=true`, a volatile write releases that field
+classes it rewrote (#1173). A handler written as a lambda, or as a reference to a method of the class
+that makes it which nothing can override, is handed that task the same way (#1238). A subclass's own
+`execute`, `remove` and `shutdownNow` are handed and given the caller's tasks, since the wrapping and
+unwrapping happen at their super calls, which the agent rewrites (#1238). A task such an `execute` puts
+into the pool's queue itself once the pool refused it, as Dubbo's eager pool does, is wrapped there, and
+so is one a woven rejection handler puts back (#2229).
+A pool is wrapped for only if
+its queue is, or extends, one of the JDK's first-in-first-out queues: a `PriorityBlockingQueue` compares
+its tasks, so it is given the caller's own (#2227). A handler that refers to another class's method or
+to one a subclass can override, an override or handler outside `includes=`, and an executor outside
+the JDK are not wrapped for, and give no edge (#1238). With `fields=true`, a volatile write releases that field
 of its object, and a read of the same field acquires at the read what the write whose value it
 returned published: reading one volatile field receives nothing a write of another published, and
 a read that returned an older value receives nothing the later write published (#742). The acquire
@@ -739,12 +1148,14 @@ and a volatile write in a constructor releases once the super constructor has ru
 read out of another slot receives nothing. Its `updateAndGet`, `getAndUpdate`, `accumulateAndGet`,
 `getAndAccumulate`, `compareAndExchange` and `weakCompareAndSetVolatile` run as that `get` and that
 `compareAndSet` (#1334), so an object built in an update function is published to the thread that reads
-it through the slot; `weakCompareAndSetPlain`, the deprecated `weakCompareAndSet`, and the acquire and
-release flavours of the exchange and the weak swap are not woven and order nothing. So is a reference slot reached through an `AtomicReferenceFieldUpdater`,
+it through the slot; `weakCompareAndSetPlain`, the deprecated `weakCompareAndSet` are
+not woven and order nothing. The acquire and release flavours of the exchange and the weak swap order
+the side they name (#1336): a won release swap publishes what it stored and acquires nothing, and an
+acquire swap acquires what the store of the reference it read published, won or lost, and publishes nothing. So is a reference slot reached through an `AtomicReferenceFieldUpdater`,
 an `AtomicReferenceArray` element or a `VarHandle` (since #741): their volatile, release and successful
 compare-and-set stores release the slot, and an updater `get`, an array `get` or `getAcquire`, or a
-handle's `getVolatile` or `getAcquire` acquires. Since 1.14.4 (#1336) an array element's `updateAndGet`, `getAndUpdate`, `accumulateAndGet`, `getAndAccumulate`, `compareAndExchange` and `weakCompareAndSetVolatile`, and an updater's four update and accumulate forms, run as that `get` and that `compareAndSet`, as the `AtomicReference` ones do; so do a reference `VarHandle`'s `compareAndExchange` and `weakCompareAndSet` on an instance field, a static field or an array element. `weakCompareAndSetPlain` and the acquire and release flavours on every slot kind are not woven yet and order nothing. An `AtomicStampedReference` is a slot too (#817): its
-`set` and successful swaps release, its `get` and `getReference` acquire. An `AtomicBoolean`, `AtomicInteger` or `AtomicLong` used as a completion flag or counter is modelled the same way (#1315): `set`, `getAndSet`, `compareAndSet` and the increment, decrement and add forms release the atomic, and a `get` acquires what the store whose value it returned published, so a field written before `done.set(true)` is ordered before a read made after `done.get()` returned `true`, and one written after the `set` is not. A `compareAndSet` that loses publishes nothing. Since 1.14.4 (#1317) `lazySet`, `setRelease`, the update and accumulate forms of an `AtomicInteger`, and a won `compareAndExchange`, `compareAndExchangeRelease`, `weakCompareAndSetVolatile` or `weakCompareAndSetRelease` release too, and the previous value a `getAndSet` returns and the witness of a `compareAndExchange` or `compareAndExchangeAcquire` acquire. The value an increment, add, update or accumulate returns acquires nothing, so a counter every thread bumps does not hand every bumper's clock to each of them; read it with `get` to order after what it published. `getAcquire` on all three, and `intValue` and `longValue` on an `AtomicInteger` or `AtomicLong`, acquire like `get` (#1317). An `AtomicLong`'s `getAndSet`, `compareAndExchange` and its acquire and release flavours, acquire and release weak swaps, and update and accumulate forms are modelled as an `AtomicInteger`'s: each releases what it stores (the release flavours and a won swap only), and a returned previous value or witness acquires (the acquire flavour and the volatile forms only). An `AtomicIntegerFieldUpdater` is modelled the same way under its field's own name, so its stores release and its `get` acquires, and an updater store and a direct volatile read of the same field (or the other way round) order each other; an updater whose field cannot be resolved orders nothing (#1317). An `AtomicLongFieldUpdater` is modelled the same way, and so is an `int` or `long` instance-field `VarHandle`: its volatile and release stores and won swaps release, its `getVolatile`, `getAcquire` and the previous value or witness of its volatile and acquire swaps acquire, and its add and bitwise updates run as a releasing compare-and-set loop. An `AtomicIntegerArray` or `AtomicLongArray` element is a slot of its own, modelled as an `AtomicInteger` is, so a store to one element publishes nothing to a read of another. The plain and opaque forms, `weakCompareAndSetPlain`, `getPlain`, `getOpaque`, and a static or array-element primitive `VarHandle` still order nothing (#1317). The slot is the field the updater or handle reaches,
+handle's `getVolatile` or `getAcquire` acquires. Since 1.14.4 (#1336) an array element's `updateAndGet`, `getAndUpdate`, `accumulateAndGet`, `getAndAccumulate`, `compareAndExchange` and `weakCompareAndSetVolatile`, and an updater's four update and accumulate forms, run as that `get` and that `compareAndSet`, as the `AtomicReference` ones do; so do a reference `VarHandle`'s `compareAndExchange` and `weakCompareAndSet` on an instance field, a static field or an array element. The acquire and release flavours on an array element and on a handle order the side they name, as the `AtomicReference` ones do; `weakCompareAndSetPlain` is not woven and orders nothing. An `AtomicStampedReference` is a slot too (#817): its
+`set` and successful swaps release, its `get` and `getReference` acquire. An `AtomicBoolean`, `AtomicInteger` or `AtomicLong` used as a completion flag or counter is modelled the same way (#1315): `set`, `getAndSet`, `compareAndSet` and the increment, decrement and add forms release the atomic, and a `get` acquires what the store whose value it returned published, so a field written before `done.set(true)` is ordered before a read made after `done.get()` returned `true`, and one written after the `set` is not. A `compareAndSet` that loses publishes nothing. Since 1.14.4 (#1317) `lazySet`, `setRelease`, the update and accumulate forms of an `AtomicInteger`, and a won `compareAndExchange`, `compareAndExchangeRelease`, `weakCompareAndSetVolatile` or `weakCompareAndSetRelease` release too, and the previous value a `getAndSet` returns and the witness of a `compareAndExchange` or `compareAndExchangeAcquire` acquire. The value an increment, add, update or accumulate returns acquires nothing, so a counter every thread bumps does not order the bodies by who happened to bump first; read it with `get` to order after what it published. The exception is a countdown: a counter that was set and only ever lowered, whose step to zero acquires what the earlier steps published, since the last of N comes after the other N - 1 in every schedule (1.17.0, [#1445](https://github.com/PIsberg/async-test-lib/issues/1445)). So does the last release of a reference count, a counter raised from 1 (the first `retain`) before any release left something of it, and never raised from zero ([#2266](https://github.com/PIsberg/async-test-lib/issues/2266)). So does counting up to N: whoever finds the value an `incrementAndGet`, `getAndIncrement`, `addAndGet` or `getAndAdd` returned equal to the number it is compared with (`done.incrementAndGet() == parties`, or `>=` for what an `incrementAndGet` or `addAndGet` returned), on a counter nobody ever lowered, acquires what the earlier steps published. A limit check (`> max`, or `getAndIncrement() >= max`) orders nobody. Any other counter that is raised, by an increment or a swap, is a gauge and orders nothing at zero. Five limits: a permit count that starts full looks like a countdown until its first permit comes back, so in that one schedule the taker of the last permit is ordered after the earlier takers; a gauge that starts at 1 and is raised first, a pool's size, looks like a reference count until it is raised from zero; a counter that more than N parties raise orders whoever comes Nth after the N - 1 that happened to come first, or after a later one that lost a race for an earlier value; a method that calls itself between a count and its comparison, on another counter that returns the same number, takes the one for the other; and some true counts still order nothing: one kept in an `AtomicLong`, compared with a `long`, in a `switch`, with a `c ? a : b`, through a second local or in another method, compared after the thread counted something else or after arithmetic on it (`getAndIncrement() + 1 == n`), or set back with a `compareAndSet`, as well as a countdown armed with a swap and a reference count that starts above 1 or is released before its first `retain`. This covers `AtomicInteger`, `AtomicLong` and their field updaters, not array elements or `VarHandle`s. `getAcquire` on all three, and `intValue` and `longValue` on an `AtomicInteger` or `AtomicLong`, acquire like `get` (#1317). An `AtomicLong`'s `getAndSet`, `compareAndExchange` and its acquire and release flavours, acquire and release weak swaps, and update and accumulate forms are modelled as an `AtomicInteger`'s: each releases what it stores (the release flavours and a won swap only), and a returned previous value or witness acquires (the acquire flavour and the volatile forms only). An `AtomicIntegerFieldUpdater` is modelled the same way under its field's own name, so its stores release and its `get` acquires, and an updater store and a direct volatile read of the same field (or the other way round) order each other; an updater whose field cannot be resolved orders nothing (#1317). An `AtomicLongFieldUpdater` is modelled the same way, and so is an `int` or `long` instance-field `VarHandle`: its volatile and release stores and won swaps release, its `getVolatile`, `getAcquire` and the previous value or witness of its volatile and acquire swaps acquire, and its add and bitwise updates run as a releasing compare-and-set loop. An `AtomicIntegerArray` or `AtomicLongArray` element is a slot of its own, modelled as an `AtomicInteger` is, so a store to one element publishes nothing to a read of another. The plain and opaque forms, `weakCompareAndSetPlain`, `getPlain`, `getOpaque`, and a static or array-element primitive `VarHandle` still order nothing (#1317). The slot is the field the updater or handle reaches,
 the same clock a direct access to that field uses, or the element's index. A plain or opaque access
 orders nothing, and an updater's field is named only while `java.util.concurrent.atomic` is open to the
 library, which `fields=true` arranges. The value is compared as a primitive's bits or a
@@ -785,6 +1196,8 @@ Three limits worth knowing before switching it on:
   was read from (#793): javac compiles it to a load of the owner into a local, a read of the field
   and the entry, and the weaver reloads the owner from that local, so a lock that one instance
   reassigns is reported with no recording call, and a non-final lock per instance stays silent.
+  This one entry is woven in every mode, the default mode included (#1976): there the field is named
+  by the class the instruction names, which for an inherited field may be the subclass.
 - **Spinlocks and hand-offs are exclusion too (with `fields=true`).** A won
   `VarHandle.compareAndSet(this, 0, 1)` on an `int` field is a spinlock: the weaver replaces the
   call with a hook that performs it and declares a lock on that receiver's flag, released by a
@@ -809,11 +1222,63 @@ Three limits worth knowing before switching it on:
   is read. A release through a call the weaver does not substitute (`Unsafe`, JNI, reflection, a
   `VarHandle` call site with an `Object` or `long` result, unwoven code) therefore drops the lock before the
   next access is recorded instead of leaving it declared, which would make every later write on
-  that thread look guarded. One narrow window survives for those forms: a release landing between
+  that thread look guarded. A flag field swapped from 0 to 1 32 times with no release of it ever
+  observed is a one-shot state flag, a `subscribed` or `initialized` marker, and not a spinlock:
+  its swaps declare nothing from then on, and the holds already declared drop at the next re-check
+  (#2056). An `AtomicBoolean` or `AtomicInteger` lock is pooled under one key, so it is judged per
+  thread instead: a thread holding more than 16 of them at once has its oldest hold taken for a
+  one-shot flag and dropped from its lockset (#2063). One narrow window survives for those forms: a release landing between
   another thread's check of the flag and its swap leaves the old holder passing that re-check until
-  the new holder records itself (#658; the forms are listed in `SpinLocks`). Separately, the
+  the new holder records itself (#658; the forms are listed in `SpinLocks`). A thread's lockset keeps at most 64 holds (nested
+  locks, re-entries and holds whose release was never seen); an acquisition past that is not
+  recorded, so accesses under it look unguarded. The run then logs
+  `runner.telemetry.lockset-overflow` at INFO with how many acquisitions were dropped, and an
+  atomicity report with findings ends with a "Caveat" line giving the count (#2065). Separately, the
   object a reference `getAndSet` returns, or a `Queue.poll` or JCTools `MessagePassingQueue`
-  `poll`/`relaxedPoll` hands back, is reported as taken. A queue that orders nothing itself, an
+  `poll`/`relaxedPoll` hands back, is reported as taken. So is the object a commons-pool2
+  `GenericObjectPool.borrowObject()` lends, or a timed `borrowObject(Duration)` or `borrowObject(long)`
+  (#2058), or a `GenericKeyedObjectPool` lends under a key in the same three forms (its `Duration`
+  one from commons-pool2 2.13.0), or a `SoftReferenceObjectPool` lends untimed (#2121), including a
+  shaded copy that keeps the `pool2.impl` package tail, Tomcat's repackaged
+  `org.apache.tomcat.dbcp.pool2.impl` copy among them (#2140), a subclass's own `super` call and a
+  call site typed by a subclass that does not declare the method itself (#2121), and a call typed by
+  the `ObjectPool` or `KeyedObjectPool` interface or by `BaseObjectPool`, the way commons-dbcp2's
+  `PoolingDataSource` and `PoolableConnection` and Tomcat's copies of them borrow and return
+  (#2121). Those calls may reach any implementation, so their hooks record the hand-off only when
+  the pool's class at run time is one of the three pools, or a subclass declaring neither
+  `borrowObject` nor `returnObject`. A borrow typed by a pool class that runs a woven override of
+  `borrowObject` hands the object over only when that override makes a borrow of its own, a `super` call
+  or a method reference it creates itself for instance, or when the pool itself made a loan meanwhile and has the object on
+  loan, so a borrow a helper class outside `includes=` makes from the same pool counts too: an override
+  that lends by itself hands nothing over, and races through it are reported (1.17.0, #2209, #2217). An
+  object the pool lent before the override was entered, one kept ready by an earlier call for instance, is
+  not a loan this call made, so a correct pool of that kind may be reported; so is one whose helper borrows
+  from another pool. The pool is taken to have made the loan when its count of loans moved and its table
+  cannot be read, and a `SoftReferenceObjectPool`, which keeps no count, when the object is on loan at all.
+  An override outside `includes=` is taken to pass the call on, so a race through
+  one that does not stays hidden. What a pool factory does to the object inside `returnObject` on
+  the returning thread, a `passivateObject` resetting it or a `validateObject` reading it, is part
+  of the hand-off (#2141): a field or array element access, or a call on a collection, a
+  `StringBuilder` or another shared instance the agent follows (#2208), made in that callback, called directly by the
+  `returnObject` the woven call site just released the object to, is released again with the
+  object, as the pool's idle deque orders it before the next borrow. Work the pool does after the
+  object is idle again (a keyed pool's `reuseCapacity`), another pool's `returnObject` the agent
+  did not see, and a write after `returnObject` has returned stay outside it and are still
+  reported. An `activateObject` or `validateObject` that one of those pools calls inside `borrowObject`,
+  on the borrowing thread, is part of the hand-off too, in every mode (#2208): the idle deque has
+  already handed the object over, so the woven callback takes what its last owner published before
+  its first access. The factory's class must be in `includes=`; a woven class written from an
+  unwoven factory's callback, and a callback the evictor or other code calls, are not covered. Where
+  the stack cannot say which return a
+  callback belongs to, nothing is released and the finding stays: more than four returns nested in
+  each other's callbacks, a return made again from the same instruction inside its own callback, an
+  access more than 64 frames above the call site, a thread whose walk was cut at 64 frames (it
+  marks no return until a walk reaches the bottom of its stack), and the rest of a callback that
+  returned something to a pool overriding `borrowObject` or `returnObject` (#2208). These limits are accepted: each keeps a reported write in a factory callback that is in fact handed on, a false positive of the opt-in `fields=true` mode, but only for shapes no real pool has shown. Removing them means replacing the woven `returnObject` call with a hook that makes the call itself and pops its mark in a `finally`, a rework of the return marks to do once such a case is met. Its `returnObject` publishes what the returning
+  thread did to the next borrower, through the pool's idle deque or its monitor (#1983). The queue
+  and slot takes need `fields=true` or `collections=true`; the pool's two call sites are woven in
+  every mode, the default mode included (#2057). A sub-interface of `ObjectPool` is not resolved, and an
+  implementation of the interface that is none of the three pools records nothing (#2121). A queue that orders nothing itself, an
   unsynchronized `java.util` collection such as an `ArrayDeque`, does not count when the offer and the
   poll held no lock in common, a side with no lock sharing none: an unguarded deque, one guarded on
   one side only, and one guarded by two different locks hand nothing over (#751). A `synchronized`

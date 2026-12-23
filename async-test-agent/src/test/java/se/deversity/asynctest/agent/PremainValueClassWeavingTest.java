@@ -39,4 +39,25 @@ class PremainValueClassWeavingTest {
         assertTrue(agentOutput.contains("Instrumented " + ValueClassShape.NAME),
                 "the class was not woven:\n" + agentOutput);
     }
+
+    @Test
+    @DisplayName("a class whose signature gives its superclass a type argument it does not declare is woven (#1985)")
+    void aClassWithAMalformedSuperclassSignatureIsWoven() throws Exception {
+        Instrumentation inst;
+        try {
+            inst = ByteBuddyAgent.install();
+        } catch (Throwable t) { // NOPMD - broad by design: any attach failure means "unsupported"
+            inst = null;
+        }
+        assumeTrue(inst != null, "self-attach not permitted (run with -Djdk.attach.allowAttachSelf=true)");
+        // The same arguments as the test above: the agent installs once per JVM, whichever runs first.
+        AsyncTestAgent.premain("includes=" + ValueClassShape.PACKAGE + ",fields=true,collections=true,debug=true", inst);
+
+        String agentOutput = MalformedSignatureShape.loadAndCaptureAgentOutput();
+
+        assertFalse(agentOutput.contains("Failed to instrument " + MalformedSignatureShape.NAME),
+                "the agent could not describe the class and left it unwoven:\n" + agentOutput);
+        assertTrue(agentOutput.contains("Instrumented " + MalformedSignatureShape.NAME),
+                "the class was not woven:\n" + agentOutput);
+    }
 }

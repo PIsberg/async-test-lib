@@ -1,0 +1,131 @@
+Project: VELOCITY
+Issue type: Bug
+Affects version: 2.5 (also 2.4.1)
+Summary: DuckType$Types.cache is a plain HashMap written by every rendering thread without a lock
+
+---- Description (Jira wiki markup) ----
+
+{{org.apache.velocity.util.DuckType}} caches, for each {{Types}} value, the method it found per class in a plain {{HashMap}}. Every thread that renders a template reaches it, for example through {{#if}} truthiness and emptiness checks ({{DuckType.asBoolean}}, {{asEmpty}}), and writes it with no lock. Concurrent puts into a {{HashMap}} lose entries, and can damage the table while it resizes. In my runs the effect was lost entries, which only means the method is looked up again; I saw no wrong answers or exceptions. I'd rate it low, but it is a data race on a shared structure in the rendering path.
+
+h3. Cause
+
+{{DuckType.Types}} (2.5): {{final Map<Class<?>, Object> cache = new HashMap<>();}} with {{set}} and {{get}} called from {{DuckType.get(Object, Types)}} on every rendering thread.
+
+h3. Reproducer
+
+Each round clears the cache, then 8 threads evaluate {{DuckType.asEmpty}} on the same 256 objects of 256 different classes (generated in the test), each thread starting at a random offset; 200 rounds. Afterwards the EMPTY cache must hold all 256 classes, and every answer must be "not empty". The test reads the cache by reflection; that is the only place the lost writes are visible. The 256 one-line nested classes are elided below.
+
+{code:java}
+package com.example;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+
+import java.lang.reflect.Field;
+import java.util.Map;
+import java.util.concurrent.ThreadLocalRandom;
+import java.util.concurrent.atomic.AtomicInteger;
+import org.apache.velocity.util.DuckType;
+import org.junit.jupiter.api.AfterAll;
+import org.junit.jupiter.api.BeforeAll;
+import se.deversity.asynctest.AfterEachInvocation;
+import se.deversity.asynctest.AsyncTest;
+import se.deversity.asynctest.BeforeEachInvocation;
+
+/**
+ * DuckType caches, per Types value, the method it found for each class in a plain HashMap that every rendering thread
+ * reads and writes. Each round clears the cache, then 8 threads evaluate #if-style emptiness (DuckType.asEmpty) of
+ * the same 256 objects of 256 different classes, each starting at a random offset. Afterwards the EMPTY cache must
+ * hold all 256 classes, and every answer must have been "not empty".
+ */
+class DuckTypeCacheProbeTest {
+    public static final class C0 { public boolean isEmpty() { return false; } }
+    // ... C1 to C255, the same
+
+    static final Object[] VALUES = {new C0(), new C1(), /* ... */ new C255()};
+    static Map<?, ?> emptyCache;
+    static final AtomicInteger rounds = new AtomicInteger(), roundsWithLostEntries = new AtomicInteger(), lostEntries = new AtomicInteger(),
+            wrongAnswers = new AtomicInteger(), errors = new AtomicInteger();
+
+    @BeforeAll
+    static void findTheCache() throws Exception {
+        Class<?> types = Class.forName("org.apache.velocity.util.DuckType$Types");
+        Field cache = types.getDeclaredField("cache");
+        cache.setAccessible(true);
+        for (Object type : types.getEnumConstants()) {
+            if (((Enum<?>) type).name().equals("EMPTY")) {
+                emptyCache = (Map<?, ?>) cache.get(type);
+            }
+        }
+    }
+
+    @BeforeEachInvocation
+    void clearTheCache() {
+        DuckType.clearCache();
+    }
+
+    @AsyncTest(threads = 8, invocations = 200, timeoutMs = 300_000)
+    void evaluateEmptiness() {
+        int start = ThreadLocalRandom.current().nextInt(VALUES.length);
+        for (int i = 0; i < VALUES.length; i++) {
+            try {
+                if (DuckType.asEmpty(VALUES[(start + i) % VALUES.length])) {
+                    wrongAnswers.incrementAndGet();
+                }
+            } catch (RuntimeException e) {
+                errors.incrementAndGet();
+            }
+        }
+    }
+
+    @AfterEachInvocation
+    void everyClassIsCached() {
+        rounds.incrementAndGet();
+        int lost = VALUES.length - emptyCache.size();
+        if (lost != 0) {
+            roundsWithLostEntries.incrementAndGet();
+            lostEntries.addAndGet(lost);
+        }
+    }
+
+    @AfterAll
+    static void report() {
+        System.out.println("RESULT rounds=" + rounds + " roundsWithLostCacheEntries=" + roundsWithLostEntries + " lostEntries=" + lostEntries
+                + " wrongAnswers=" + wrongAnswers + " errors=" + errors);
+        assertEquals(0, wrongAnswers.get() + errors.get(), "wrong answers or exceptions from DuckType.asEmpty");
+        assertEquals(0, roundsWithLostEntries.get(), "rounds in which concurrent puts lost DuckType cache entries");
+    }
+}
+{code}
+
+h3. Results
+
+Agent off, JDK 21.0.13, Windows 11, two runs each:
+
+||velocity-engine-core||rounds that lost cache entries, of 200||entries lost||wrong answers or exceptions||
+|2.5|191, 187 (fails)|533, 668|0, 0|
+|2.5 with the candidate|0, 0 (passes)|0, 0|0, 0|
+
+h3. Candidate fix
+
+The cached values are never null (a {{Method}} or {{NO_METHOD}}), so a {{ConcurrentHashMap}} is a drop-in replacement:
+
+{noformat}
+--- a/org/apache/velocity/util/DuckType.java
++++ b/org/apache/velocity/util/DuckType.java
+@@ -47,7 +47,8 @@
+         SIZE("size");
+ 
+         final String name;
+-        final Map<Class<?>, Object> cache = new HashMap<>();
++        // read and written by every rendering thread
++        final Map<Class<?>, Object> cache = new java.util.concurrent.ConcurrentHashMap<>();
+ 
+         Types(String name)
+         {
+{noformat}
+
+Not checked: your test suite; whether other per-class caches in Velocity have the same shape.
+
+h3. About the test
+
+The test uses [async-test-lib|https://github.com/PIsberg/async-test-lib], a JUnit 5 extension I maintain for testing concurrent code. I found this in a concurrency sweep of Java libraries with it. An {{@AsyncTest}} method runs its body on many threads at once, releases them together from a barrier so they really collide, and repeats that for many rounds. An ordinary assertion then checks the invariant. The test is red on the release and green with the candidate above, so it can serve as the regression test for whatever fix you choose. It needs only {{se.deversity.async-test-lib:async-test-lib:1.15.0}} in test scope; the results above are without its optional bytecode agent.

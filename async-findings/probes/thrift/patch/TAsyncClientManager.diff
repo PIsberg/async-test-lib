@@ -1,0 +1,49 @@
+--- a/org/apache/thrift/async/TAsyncClientManager.java
++++ b/org/apache/thrift/async/TAsyncClientManager.java
+@@ -52,6 +52,10 @@
+     }
+     method.prepareMethodCall();
+     pendingCalls.add(method);
++    // the select thread may have ended between isRunning() and add(): then nobody will run the call
++    if (selectThread.closed && pendingCalls.remove(method)) {
++      throw new TException("SelectThread is not running");
++    }
+     selectThread.getSelector().wakeup();
+   }
+ 
+@@ -66,6 +70,7 @@
+   private class SelectThread extends Thread {
+     private final Selector selector;
+     private volatile boolean running;
++    private volatile boolean closed;
+     private final TreeSet<TAsyncMethodCall<?>> timeoutWatchSet =
+         new TreeSet<>(new TAsyncMethodCallTimeoutComparator());
+ 
+@@ -118,6 +123,27 @@
+         }
+       }
+ 
++      // every call still pending, in flight or waiting for its timeout gets onError exactly once, so no caller waits
++      // for a callback that can no longer come
++      closed = true;
++      java.util.Set<TAsyncMethodCall<?>> outstanding =
++          java.util.Collections.newSetFromMap(new java.util.IdentityHashMap<>());
++      TAsyncMethodCall<?> pending;
++      while ((pending = pendingCalls.poll()) != null) {
++        outstanding.add(pending);
++      }
++      outstanding.addAll(timeoutWatchSet);
++      timeoutWatchSet.clear();
++      for (SelectionKey key : selector.keys()) {
++        if (key.attachment() instanceof TAsyncMethodCall) {
++          outstanding.add((TAsyncMethodCall<?>) key.attachment());
++          key.attach(null);
++        }
++      }
++      for (TAsyncMethodCall<?> call : outstanding) {
++        call.onError(new TException("TAsyncClientManager stopped"));
++      }
++
+       try {
+         selector.close();
+       } catch (IOException ex) {

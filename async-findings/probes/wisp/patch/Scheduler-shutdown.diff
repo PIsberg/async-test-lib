@@ -1,0 +1,14 @@
+--- a/src/main/java/com/coreoz/wisp/Scheduler.java
++++ b/src/main/java/com/coreoz/wisp/Scheduler.java
+@@ -510,6 +510,11 @@
+ 		}
+ 
+ 		if(shuttingDown) {
++			// a cancel() of this run waits for it to return; a shutdown must not leave that promise pending
++			CompletableFuture<Job> pending = cancelHandles.remove(jobToRun.name());
++			if(pending != null) {
++				pending.complete(jobToRun);
++			}
+ 			return;
+ 		}
+ 		synchronized (this) {

@@ -1,0 +1,26 @@
+--- a/eclipse-collections/src/main/java/org/eclipse/collections/impl/map/mutable/ConcurrentHashMap.java
++++ b/eclipse-collections/src/main/java/org/eclipse/collections/impl/map/mutable/ConcurrentHashMap.java
+@@ -1937,6 +1937,7 @@
+             }
+             if (this.resizers.get() > 0)
+             {
++                boolean interrupted = false;
+                 synchronized (this)
+                 {
+                     while (this.resizers.get() > 0)
+@@ -1947,10 +1948,15 @@
+                         }
+                         catch (InterruptedException e)
+                         {
+-                            // ignore
++                            // keep waiting for the resize, and restore the caller's interrupt afterwards
++                            interrupted = true;
+                         }
+                     }
+                 }
++                if (interrupted)
++                {
++                    Thread.currentThread().interrupt();
++                }
+             }
+         }

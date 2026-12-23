@@ -1,20 +1,23 @@
 package com.example.regressions.faulttolerance;
 
+// caught-by #2019: SPEC RunOutcomes.assertStateOrder
+
+import com.example.regressions.usefulness.Usefulness;
 import io.smallrye.faulttolerance.api.CircuitBreakerState;
 import io.smallrye.faulttolerance.api.Guard;
 import org.eclipse.microprofile.faulttolerance.exceptions.CircuitBreakerOpenException;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
-import se.deversity.asynctest.AsyncTestContext;
-import se.deversity.asynctest.AsyncTestRunner;
+import se.deversity.asynctest.RunOutcomes;
 
 import java.time.temporal.ChronoUnit;
 import java.util.List;
 import java.util.Map;
 import java.util.Queue;
+import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ConcurrentLinkedQueue;
 import java.util.concurrent.atomic.AtomicInteger;
-import java.util.concurrent.atomic.AtomicReference;
 
 import static com.example.regressions.faulttolerance.Runs.causeChain;
 import static com.example.regressions.faulttolerance.Runs.config;
@@ -31,8 +34,9 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * The report saw 12,628 of 273,000 arrivals out of order.
  *
  * <p>Each round has a breaker of its own (request volume 2, failure ratio 1, success threshold 1,
- * as in the report) and an observer that compares each state it is told with the one before: the
- * breaker only moves CLOSED to OPEN, OPEN to HALF_OPEN, and HALF_OPEN to OPEN or CLOSED. Eight
+ * as in the report) and an observer that records each state it is told, and
+ * {@code assertStateOrder} (#2023) fails the round when one cannot follow the one before: the breaker
+ * only moves CLOSED to OPEN, OPEN to HALF_OPEN, and HALF_OPEN to OPEN or CLOSED. Eight
  * workers call it with a failing action for 40 ms. With delay 0, as in the report, transitions follow
  * each other at once, and every arrival must still be legal; this allows 300 rounds, and the runner
  * stops at the first failing round. The twin is the same workload with a 500 ms delay, longer than
@@ -44,12 +48,16 @@ class CircuitBreakerObserverTest {
     private static final int THREADS = 8;
     private static final long CALLING_NANOS = 40_000_000L;
 
+    /** What may follow each state of the breaker. */
+    private static final Map<CircuitBreakerState, Set<CircuitBreakerState>> LEGAL = Map.of(
+            CircuitBreakerState.CLOSED, Set.of(CircuitBreakerState.OPEN),
+            CircuitBreakerState.OPEN, Set.of(CircuitBreakerState.HALF_OPEN),
+            CircuitBreakerState.HALF_OPEN, Set.of(CircuitBreakerState.OPEN, CircuitBreakerState.CLOSED));
+
     private static final class Episode {
         final String name;
-        final AtomicReference<CircuitBreakerState> last = new AtomicReference<>(CircuitBreakerState.CLOSED);
+        final RunOutcomes outcomes = new RunOutcomes();
         final Queue<CircuitBreakerState> arrivals = new ConcurrentLinkedQueue<>();
-        final AtomicReference<String> firstImpossible = new AtomicReference<>();
-        final AtomicInteger impossible = new AtomicInteger();
         final Guard guard;
 
         Episode(String name, long delayMs) {
@@ -59,17 +67,8 @@ class CircuitBreakerObserverTest {
         }
 
         private void told(CircuitBreakerState state) {
-            CircuitBreakerState before = last.getAndSet(state);
+            outcomes.recordState(name, state);
             arrivals.add(state);
-            boolean possible = switch (before) {
-                case CLOSED -> state == CircuitBreakerState.OPEN;
-                case OPEN -> state == CircuitBreakerState.HALF_OPEN;
-                case HALF_OPEN -> state != CircuitBreakerState.HALF_OPEN;
-            };
-            if (!possible) {
-                impossible.incrementAndGet();
-                firstImpossible.compareAndSet(null, state + " after " + before);
-            }
         }
 
         void callUntil(long end) {
@@ -86,36 +85,32 @@ class CircuitBreakerObserverTest {
             }
         }
 
-        void everyArrivalWasPossible(int round) {
-            if (impossible.get() > 0) {
-                throw new AssertionError("in round " + round + " the breaker's observer was told " + firstImpossible.get()
-                        + ", an order the breaker cannot take (" + impossible.get() + " of " + arrivals.size()
-                        + " arrivals)");
-            }
+        void everyArrivalWasPossible() {
+            outcomes.assertStateOrder(CircuitBreakerState.CLOSED, LEGAL);
         }
     }
 
     private static void run(String prefix, long delayMs, int rounds) throws Throwable {
         AtomicInteger bodies = new AtomicInteger();
         Map<Integer, Episode> episodes = new ConcurrentHashMap<>();
-        AsyncTestRunner.run(config(THREADS, rounds).build(), () -> {
+        Usefulness.run(config(THREADS, rounds).build(), () -> {
             int body = bodies.getAndIncrement();
             int round = body / THREADS;
             Episode episode = episodes.computeIfAbsent(round, r -> new Episode(prefix + "-" + r, delayMs));
-            AsyncTestContext.rendezvous(); // every worker has the round's breaker
+            Usefulness.meet(); // every worker has the round's breaker
             episode.callUntil(System.nanoTime() + CALLING_NANOS);
-            AsyncTestContext.rendezvous(); // nobody calls the breaker any more
+            Usefulness.meet(); // nobody calls the breaker any more
             if (body % THREADS == 0) {
                 try {
                     if (delayMs == 0) {
                         Thread.sleep(50); // a notification still on its way
-                        episode.everyArrivalWasPossible(round);
+                        episode.everyArrivalWasPossible();
                     } else {
                         long deadline = System.nanoTime() + 5 * delayMs * 1_000_000L;
                         while (episode.arrivals.size() < 2 && System.nanoTime() < deadline) {
                             Thread.sleep(10);
                         }
-                        episode.everyArrivalWasPossible(round);
+                        episode.everyArrivalWasPossible();
                         List<CircuitBreakerState> told = List.copyOf(episode.arrivals);
                         if (!told.equals(List.of(CircuitBreakerState.OPEN, CircuitBreakerState.HALF_OPEN))) {
                             throw new AssertionError("in round " + round + " the twin's observer was told " + told
@@ -130,9 +125,10 @@ class CircuitBreakerObserverTest {
     }
 
     @Test
+    @Tag("async-finding-2019")
     void transitionsInQuickSuccessionReachTheObserverInAnImpossibleOrder() {
         Throwable thrown = assertThrows(Throwable.class, () -> run("delay-0", 0, 300));
-        assertTrue(causeChain(thrown).contains("an order the breaker cannot take"), causeChain(thrown));
+        assertTrue(causeChain(thrown).contains("in an order they cannot take"), causeChain(thrown));
     }
 
     @Test

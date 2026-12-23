@@ -1,14 +1,19 @@
 package com.example.corpus;
 
+// caught-by #1895: SPEC SequentialSpec.cleanLoans
+// caught-by #1896: INVARIANT each borrower after the closes gets a working, unshared session
+// caught-by #1898: SPEC SequentialSpec.cleanLoans
+
 import com.zaxxer.hikari.HikariDataSource;
 import io.agroal.api.AgroalDataSource;
 import io.agroal.api.configuration.supplier.AgroalDataSourceConfigurationSupplier;
 import io.agroal.api.security.NamePrincipal;
 import io.agroal.api.security.SimplePassword;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.vibur.dbcp.ViburDBCPDataSource;
-import se.deversity.asynctest.AsyncTestContext;
-import se.deversity.asynctest.AsyncTestRunner;
+import se.deversity.asynctest.OperationHistory;
+import se.deversity.asynctest.SequentialSpec;
 
 import javax.sql.DataSource;
 import java.sql.Connection;
@@ -25,7 +30,7 @@ import java.util.concurrent.locks.ReentrantLock;
 
 import static com.example.corpus.LibraryDefectRuns.causeChain;
 import static com.example.corpus.LibraryDefectRuns.config;
-import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -46,10 +51,14 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * </ul>
  *
  * <p>No detector names any of them; the tests assert what an application would notice. The
- * first two need no race: a transfer fails between its debit and its credit and is closed by
- * try-with-resources, which every pool must undo. The run supplies borrowers in parallel, as an
+ * first two need no race: a transfer fails between its debit and its credit and is closed, which
+ * every pool must undo. Each lend is recorded with what a probe saw through the borrowed
+ * connection, whether the balances still add up, and checked against
+ * {@code SequentialSpec.cleanLoans(1)} (#1941): Vibur lends the open debit, Agroal has committed
+ * it, and HikariCP rolled it back. The run supplies borrowers in parallel, as an
  * application would. The double close does need the race: every worker of a round closes the same
- * handle at once, then they all borrow and compare sessions.
+ * handle at once, then they all borrow and compare sessions. {@link ConnectionPoolLoansTest} judges
+ * that one by the ready-made pool rules.
  */
 class ConnectionPoolLibraryDefectTest {
 
@@ -58,7 +67,7 @@ class ConnectionPoolLibraryDefectTest {
 
     enum Pool { AGROAL, VIBUR, HIKARI }
 
-    private static DataSource pool(Pool kind, String url, int size) {
+    static DataSource pool(Pool kind, String url, int size) {
         switch (kind) {
             case AGROAL:
                 try {
@@ -90,7 +99,7 @@ class ConnectionPoolLibraryDefectTest {
     }
 
     /** Closes the pool and drops its in-memory database, without hiding a failure of the run. */
-    private static void close(DataSource pool, String url, Throwable failure) throws Throwable {
+    static void close(DataSource pool, String url, Throwable failure) throws Throwable {
         try {
             ((AutoCloseable) pool).close();
             try (Connection c = DriverManager.getConnection(url, "sa", ""); Statement s = c.createStatement()) {
@@ -107,17 +116,42 @@ class ConnectionPoolLibraryDefectTest {
         }
     }
 
-    private static int total(String url) throws SQLException {
-        try (Connection c = DriverManager.getConnection(url, "sa", ""); Statement s = c.createStatement();
-                ResultSet r = s.executeQuery("select sum(balance) from account")) {
+    /** {@return the sum of the balances as {@code c} sees them, its own open transaction included} */
+    private static int total(Connection c) throws SQLException {
+        try (Statement s = c.createStatement(); ResultSet r = s.executeQuery("select sum(balance) from account")) {
             r.next();
             return r.getInt(1);
         }
     }
 
+    /** Borrows a connection, recorded with whether the balances add up through it when it is lent. */
+    private static Connection borrow(OperationHistory<DataSource> history, DataSource pool) {
+        SequentialSpec.Lent lent = history.call("borrow", null, () -> {
+            try {
+                Connection c = pool.getConnection();
+                return new SequentialSpec.Lent(c, total(c) == TOTAL);
+            } catch (SQLException e) {
+                throw new IllegalStateException(e);
+            }
+        });
+        return (Connection) lent.item();
+    }
+
+    /** Closes {@code c}, recorded as giving it back. */
+    private static void giveBack(OperationHistory<DataSource> history, Connection c) {
+        history.run("giveBack", c, () -> {
+            try {
+                c.close();
+            } catch (SQLException e) {
+                throw new IllegalStateException(e);
+            }
+        });
+    }
+
     /**
      * Every body moves one unit from account 1 to account 2 and fails between the two updates,
-     * then borrows again and commits an unrelated row. The two balances must still add up.
+     * then borrows again and commits an unrelated row. Every connection lent must see the two
+     * balances add up.
      */
     private static void halfTransfers(Pool kind) throws Throwable {
         String url = "jdbc:h2:mem:pool" + DATABASES.incrementAndGet() + ";DB_CLOSE_DELAY=-1";
@@ -127,23 +161,30 @@ class ConnectionPoolLibraryDefectTest {
             s.execute("insert into account values (1, " + TOTAL + "), (2, 0)");
         }
         DataSource pool = pool(kind, url, 1);
+        OperationHistory<DataSource> history = OperationHistory.of(() -> pool);
         Throwable failure = null;
         try {
-            AsyncTestRunner.run(config(4, 10).build(), () -> {
-                try (Connection c = pool.getConnection(); Statement s = c.createStatement()) {
-                    c.setAutoCommit(false);
+            LibraryDefectRuns.run(config(4, 10).build(), () -> {
+                Connection transfer = borrow(history, pool);
+                try (Statement s = transfer.createStatement()) {
+                    transfer.setAutoCommit(false);
                     s.executeUpdate("update account set balance = balance - 1 where id = 1");
                     throw new IllegalStateException("the receiving account is frozen");
                 } catch (IllegalStateException refused) {
                     // the transfer failed before its credit; commit was never called
+                } finally {
+                    giveBack(history, transfer);
                 }
-                try (Connection c = pool.getConnection(); Statement s = c.createStatement()) {
-                    c.setAutoCommit(false);
+                Connection audit = borrow(history, pool);
+                try (Statement s = audit.createStatement()) {
+                    audit.setAutoCommit(false);
                     s.executeUpdate("insert into audit values ('unrelated')");
-                    c.commit();
+                    audit.commit();
+                } finally {
+                    giveBack(history, audit);
                 }
-                assertEquals(TOTAL, total(url), "half a transfer was committed");
             });
+            history.assertLinearizable(SequentialSpec.cleanLoans(1));
         } catch (Throwable t) {
             failure = t;
         }
@@ -151,15 +192,17 @@ class ConnectionPoolLibraryDefectTest {
     }
 
     @Test
+    @Tag("async-finding-1895")
     void agroalCommitsTheTransactionItCloses() {
         Throwable thrown = assertThrows(Throwable.class, () -> halfTransfers(Pool.AGROAL));
-        assertTrue(causeChain(thrown).contains("half a transfer was committed"), causeChain(thrown));
+        assertTrue(causeChain(thrown).contains("is not linearizable"), causeChain(thrown));
     }
 
     @Test
+    @Tag("async-finding-1898")
     void viburLendsTheOpenTransactionToTheNextBorrower() {
         Throwable thrown = assertThrows(Throwable.class, () -> halfTransfers(Pool.VIBUR));
-        assertTrue(causeChain(thrown).contains("half a transfer was committed"), causeChain(thrown));
+        assertTrue(causeChain(thrown).contains("is not linearizable"), causeChain(thrown));
     }
 
     @Test
@@ -167,7 +210,7 @@ class ConnectionPoolLibraryDefectTest {
         halfTransfers(Pool.HIKARI);
     }
 
-    private static int session(Connection c) throws SQLException {
+    static int session(Connection c) throws SQLException {
         try (Statement s = c.createStatement(); ResultSet r = s.executeQuery("select session_id()")) {
             r.next();
             return r.getInt(1);
@@ -189,7 +232,7 @@ class ConnectionPoolLibraryDefectTest {
         Lock lock = new ReentrantLock();
         Throwable failure = null;
         try {
-            AsyncTestRunner.run(config(threads, serialized ? 30 : 150).build(), () -> {
+            LibraryDefectRuns.run(config(threads, serialized ? 30 : 150).build(), () -> {
                 int round = bodies.getAndIncrement() / threads;
                 Connection handle = handles.computeIfAbsent(round, r -> {
                     try {
@@ -198,7 +241,7 @@ class ConnectionPoolLibraryDefectTest {
                         throw new IllegalStateException(e);
                     }
                 });
-                AsyncTestContext.rendezvous(); // every worker of the round has the handle
+                LibraryDefectRuns.meet(); // every worker of the round has the handle
                 if (serialized) {
                     lock.lock();
                 }
@@ -211,12 +254,12 @@ class ConnectionPoolLibraryDefectTest {
                         lock.unlock();
                     }
                 }
-                AsyncTestContext.rendezvous(); // every close has returned
+                LibraryDefectRuns.meet(); // every close has returned
                 try (Connection mine = pool.getConnection()) {
                     int session = session(mine);
                     Thread other = holders.putIfAbsent(session, Thread.currentThread());
                     assertNull(other, "two borrowers hold database session " + session);
-                    AsyncTestContext.rendezvous(); // all hold their connection at once
+                    LibraryDefectRuns.meet(); // all hold their connection at once
                     holders.remove(session, Thread.currentThread());
                 } catch (SQLException broken) {
                     // borrowing, using or returning: a pool undamaged by the closes does none of these wrong
@@ -229,9 +272,25 @@ class ConnectionPoolLibraryDefectTest {
         close(pool, url, failure);
     }
 
+    /**
+     * The closes overlap by chance: a run of 150 rounds missed the race about once in 22 (#2067),
+     * and a miss fails this required corpus check for a bug that simply did not fire. Up to three
+     * runs, stopping at the first that breaks, bring that to about one in 10,000 and cost nothing
+     * when the first run fires, which it almost always does. The serialized twin below still has to
+     * pass every round of its one run.
+     */
     @Test
+    @Tag("async-finding-1896")
     void agroalLendsABrokenOrSharedConnectionAfterAConcurrentClose() {
-        Throwable thrown = assertThrows(Throwable.class, () -> doubleCloses(false));
+        Throwable thrown = null;
+        for (int run = 0; run < 3 && thrown == null; run++) {
+            try {
+                doubleCloses(false);
+            } catch (Throwable t) {
+                thrown = t;
+            }
+        }
+        assertNotNull(thrown, "three runs of concurrent closes never broke the Agroal pool");
         String chain = causeChain(thrown);
         assertTrue(chain.contains("two borrowers hold") || chain.contains("lent a closed connection"), chain);
     }

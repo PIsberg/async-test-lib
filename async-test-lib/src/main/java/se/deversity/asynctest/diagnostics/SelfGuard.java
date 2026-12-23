@@ -4,6 +4,8 @@ import org.apiguardian.api.API;
 import org.apiguardian.api.API.Status;
 import org.jspecify.annotations.Nullable;
 
+import se.deversity.asynctest.AgentPoolHooks;
+
 import java.lang.ref.WeakReference;
 import java.lang.reflect.Field;
 import java.util.Arrays;
@@ -92,7 +94,10 @@ import java.util.concurrent.atomic.AtomicReference;
  * always lock it is consistent locking (#746). That holds only while every later access is
  * ordered after the hand-off: one that is not may overlap the accesses before it, and from then
  * on the lockset starts at the latest earlier hand-off that access is ordered after, or at the
- * start of the window when there is none (#792). The same lockset answers
+ * start of the window when there is none (#792). The owner hands the instance to itself the same
+ * way: a thread ordered after the owner's accesses at an earlier clock, though not after its
+ * latest, cannot overlap those, so a fill under one lock before a publication is not held against
+ * the lock every later access takes (#1966). The same lockset answers
  * {@link TrackedInstance#sawUnguardedRound()}, so one lock before a hand-off and another after
  * it lose no update either: nothing after the hand-off can land between a read and a write
  * before it.
@@ -131,12 +136,14 @@ public final class SelfGuard {
      * {@link java.util.LinkedHashMap} in access order, the usual LRU cache, which relinks the entry
      * it returns (#807)}
      *
-     * <p>The order is a private field of {@code java.util}, read when that package is already open
-     * to this library, for example by {@code --add-opens java.base/java.util=ALL-UNNAMED}; the
-     * library never opens it. On a default JVM the agent supplies it instead, for a map built in a
-     * woven class by the three-argument constructor, the only one that can set access order.
-     * Otherwise the order is unknown and this is {@code false}, so a read lock held over the
-     * {@code get} still guards it, as it did before the order could be read.
+     * <p>The order is a package-private field of {@code java.util}, read when that package was open
+     * to this library as this class first asked, by {@code --add-opens java.base/java.util=ALL-UNNAMED}
+     * or an agent with {@code collections=true} attached before it, and otherwise from the first
+     * {@link LinkedHashMapOrder#ofOpened} after the agent opened it (#2103); the library itself never
+     * opens it. Otherwise the agent supplies it for a map built in a woven class by the three-argument
+     * constructor, the only one that can set access order. Otherwise the order is unknown and this
+     * is {@code false}, so a read lock held over the {@code get} still guards it, as it did before the
+     * order could be read.
      *
      * @param map the map a {@code get} or {@code getOrDefault} reads
      */
@@ -176,8 +183,19 @@ public final class SelfGuard {
         /** A {@code get} only reads. */
         static final int INSERTION = 2;
 
-        /** The private {@code accessOrder} field, or {@code null} when it cannot be read. */
+        /**
+         * The package-private {@code accessOrder} field, or {@code null} on a JDK without it. It is
+         * made accessible when this class initialises with {@code java.util} open, or else by the
+         * first {@link #ofOpened} after the agent opened it, since the agent may attach after this
+         * class was first asked (#2103 review).
+         */
         private static final @Nullable Field ACCESS_ORDER = accessOrderField();
+
+        /**
+         * Whether {@link #ACCESS_ORDER} has been made accessible; once true it stays true. Asked once
+         * here, for a JVM started with {@code java.util} open, then again only by {@link #ofOpened}.
+         */
+        private static volatile boolean accessOrderReadable = ACCESS_ORDER != null && readable(ACCESS_ORDER);
 
         /**
          * The order of each map the agent saw built, by identity; {@code true} for access order.
@@ -201,11 +219,26 @@ public final class SelfGuard {
          * @param map the object whose order is asked for
          */
         static int of(@Nullable Object map) {
+            return of(map, false);
+        }
+
+        /**
+         * {@return the order of {@code map}, as {@link #of}, first asking again whether the field
+         * can be read} For a path only the agent reaches after opening {@code java.util}; record
+         * paths call {@link #of}, which never pays for the access check while the package is closed.
+         *
+         * @param map the object whose order is asked for
+         */
+        static int ofOpened(@Nullable Object map) {
+            return of(map, true);
+        }
+
+        private static int of(@Nullable Object map, boolean retryAccess) {
             if (!(map instanceof java.util.LinkedHashMap)) {
                 return UNKNOWN;
             }
             Field field = ACCESS_ORDER;
-            if (field != null) {
+            if (field != null && (accessOrderReadable || (retryAccess && readable(field)))) {
                 try {
                     return field.getBoolean(map) ? ACCESS : INSERTION;
                 } catch (IllegalAccessException e) { // NOPMD - unreadable here, the agent may know it
@@ -234,12 +267,31 @@ public final class SelfGuard {
             BUILT.put(new IdentityKey.Weak(map, COLLECTED), accessOrder);
         }
 
+        /**
+         * {@return whether {@code field} can be read now} trySetAccessible answers false, and opens
+         * nothing, until {@code java.util} is open to this library's module; it is asked again until
+         * it answers true.
+         */
+        private static boolean readable(Field field) {
+            if (accessOrderReadable) {
+                return true;
+            }
+            boolean now;
+            try {
+                now = field.trySetAccessible();
+            } catch (RuntimeException e) { // NOPMD - a security manager's refusal reads as closed
+                now = false;
+            }
+            if (now) {
+                accessOrderReadable = true;
+            }
+            return now;
+        }
+
         private static @Nullable Field accessOrderField() {
             try {
                 Field field = java.util.LinkedHashMap.class.getDeclaredField("accessOrder");
-                // trySetAccessible answers false, and opens nothing, unless java.util is already
-                // open to this library's module.
-                return field.getType() == boolean.class && field.trySetAccessible() ? field : null;
+                return field.getType() == boolean.class ? field : null;
             } catch (NoSuchFieldException | RuntimeException e) { // NOPMD - unreadable is unknown
                 return null;
             }
@@ -384,7 +436,8 @@ public final class SelfGuard {
         /**
          * {@return the calling thread's scope, or {@code null} outside a run}: a worker's bound
          * scope, else one lent for a handed task, else that of the run whose thread started this
-         * one (#834)
+         * one (#834), else, opted in, that of the run that takes threads no run owns while it is
+         * alone (#2253)
          */
         static @Nullable Scope current() {
             Scope scope = BOUND.get();
@@ -392,11 +445,52 @@ public final class SelfGuard {
                 return scope;
             }
             scope = LENT.get();
-            if (scope != null || SPAWNED.isEmpty()) {
+            if (scope != null) {
                 return scope;
             }
-            WeakReference<Scope> spawnedInto = SPAWNED.get(Thread.currentThread().threadId());
-            return spawnedInto == null ? null : spawnedInto.get();
+            if (!SPAWNED.isEmpty()) {
+                WeakReference<Scope> spawnedInto = SPAWNED.get(Thread.currentThread().threadId());
+                scope = spawnedInto == null ? null : spawnedInto.get();
+                if (scope != null) {
+                    return scope;
+                }
+            }
+            Unowned unowned = UNOWNED;
+            return unowned == null ? null : unowned.scopeFor(Thread.currentThread().threadId());
+        }
+
+        /**
+         * The run a thread no run owns works for, opted in with
+         * {@code -Dasynctest.attributeUnownedThreads=true} (#2096, #2253): its scope while
+         * {@code alone} says no other run has been in progress, for any thread but the runner's own.
+         */
+        private record Unowned(Scope scope, java.util.function.BooleanSupplier alone, long runnerThreadId) {
+            @Nullable Scope scopeFor(long threadId) {
+                return threadId != runnerThreadId && alone.getAsBoolean() ? scope : null;
+            }
+        }
+
+        /** The run that takes threads no run owns, or {@code null}: at most one, the last to opt in. */
+        private static volatile @Nullable Unowned UNOWNED;
+
+        /**
+         * Makes {@code scope} the one a thread no run owns reads while {@code alone} answers true,
+         * except on the runner's thread (#2253); {@code alone == null} stops it, if {@code scope} is
+         * still the one. Called by {@code AsyncTestContext.attributeUnownedThreads}.
+         *
+         * @param scope          the run's scope
+         * @param alone          whether no other run has been in progress at any moment of this one, or {@code null} to stop
+         * @param runnerThreadId the runner's thread, never attributed
+         */
+        public static void attributeUnowned(Scope scope, java.util.function.@Nullable BooleanSupplier alone, long runnerThreadId) {
+            if (alone != null) {
+                UNOWNED = new Unowned(scope, alone, runnerThreadId);
+                return;
+            }
+            Unowned unowned = UNOWNED;
+            if (unowned != null && unowned.scope == scope) { // NOPMD CompareObjectsWithEquals - one scope per run
+                UNOWNED = null;
+            }
         }
 
         /** Starts the next round. Called from {@code AsyncTestContext.markInvocationStart()}. */
@@ -544,18 +638,37 @@ public final class SelfGuard {
          */
         final @Nullable Readers readers;
 
-        Window(long key, long owner, HappensBefore.@Nullable Stamp ownerStamp, boolean shared,
-               int[] locks, int[] windowLocks, @Nullable HandOff handOff, boolean wrote,
-               boolean windowWrote) {
-            // A window starts at one access, so its latest write is that access or none.
-            this(key, owner, ownerStamp, shared, locks, windowLocks, handOff, wrote, windowWrote, null,
-                    owner, windowWrote ? ownerStamp : null);
-        }
+        /**
+         * The locks held at every access the owner made with its current clock, while the window
+         * is unshared; what {@code locks} reads once {@code segments} is set aside (#1966).
+         */
+        final int[] ownLocks;
+
+        /** Whether one of the accesses {@code ownLocks} covers was a write. */
+        final boolean ownWrote;
+
+        /**
+         * The owner's earlier clocks since {@code handOff} or the start of the window, newest
+         * first, while the window is unshared; {@code null} before the owner's clock first changed
+         * and once the window is shared.
+         */
+        final @Nullable Segment segments;
 
         Window(long key, long owner, HappensBefore.@Nullable Stamp ownerStamp, boolean shared,
                int[] locks, int[] windowLocks, @Nullable HandOff handOff, boolean wrote,
+               boolean windowWrote) {
+            // A window starts at one access, so its latest write is that access or none, and its
+            // owner has had one clock.
+            this(key, owner, ownerStamp, shared, locks, windowLocks, handOff, wrote, windowWrote, null,
+                    owner, windowWrote ? ownerStamp : null, locks, wrote, null);
+        }
+
+        @SuppressWarnings("PMD.ExcessiveParameterList") // one immutable value, built in one place
+        Window(long key, long owner, HappensBefore.@Nullable Stamp ownerStamp, boolean shared,
+               int[] locks, int[] windowLocks, @Nullable HandOff handOff, boolean wrote,
                boolean windowWrote, @Nullable Readers readers, long writer,
-               HappensBefore.@Nullable Stamp writeStamp) {
+               HappensBefore.@Nullable Stamp writeStamp, int[] ownLocks, boolean ownWrote,
+               @Nullable Segment segments) {
             this.key = key;
             this.owner = owner;
             this.ownerStamp = ownerStamp;
@@ -568,6 +681,73 @@ public final class SelfGuard {
             this.readers = readers;
             this.writer = writer;
             this.writeStamp = writeStamp;
+            this.ownLocks = ownLocks;
+            this.ownWrote = ownWrote;
+            this.segments = segments;
+        }
+    }
+
+    /**
+     * The accesses the owner of an unshared window made with one clock, with the ones before it
+     * (#1966).
+     *
+     * <p>An owner that fills an instance under one lock, publishes it, and goes on using it under
+     * another lock before a second thread arrives has one window with both locks in it, and the
+     * second thread, ordered after the publication but not after the owner's latest access,
+     * shared that window and emptied its lockset. Yet nothing it does can overlap the fill: it is
+     * ordered after every access the owner made with the clock it published. So when a second
+     * thread is ordered after one of these, the window is handed off there, as if the owner had
+     * handed the instance to itself, and the verdict reads only the locks held since; the walk
+     * back an unordered access already makes through the hand-offs then needs nothing new.
+     *
+     * <p>Immutable, allocated when the owner's clock changes, which a release makes. A segment
+     * whose locks and writes equal the one before it is merged into it, which loses nothing:
+     * falling back past either reads the same locks. Past {@link #MAX_KEPT} the newest two merge
+     * whatever they hold, which can only add a finding.
+     */
+    private static final class Segment {
+
+        /** How many of the owner's clocks one window keeps. Chosen as generous, not measured. */
+        static final int MAX_KEPT = 8;
+
+        /** The owner's clock at these accesses. */
+        final HappensBefore.Stamp stamp;
+
+        /** The locks held at every one of these accesses, and of any segment merged into them. */
+        final int[] locks;
+
+        /** Whether one of them was a write. */
+        final boolean wrote;
+
+        /** The segment before this one, {@code null} for the first kept. */
+        final @Nullable Segment previous;
+
+        /** How many segments this one and those before it keep. */
+        final int depth;
+
+        private Segment(HappensBefore.Stamp stamp, int[] locks, boolean wrote,
+                        @Nullable Segment previous, int depth) {
+            this.stamp = stamp;
+            this.locks = locks;
+            this.wrote = wrote;
+            this.previous = previous;
+            this.depth = depth;
+        }
+
+        /**
+         * {@return the segments after the owner's accesses at {@code stamp}, holding {@code locks}
+         * and writing when {@code wrote}, are closed onto {@code latest}}
+         */
+        static Segment close(@Nullable Segment latest, HappensBefore.Stamp stamp, int[] locks,
+                             boolean wrote) {
+            if (latest == null) {
+                return new Segment(stamp, locks, wrote, null, 1);
+            }
+            if (latest.depth >= MAX_KEPT || (latest.wrote == wrote && Arrays.equals(latest.locks, locks))) {
+                return new Segment(stamp, retain(latest.locks, locks), latest.wrote || wrote,
+                        latest.previous, latest.depth);
+            }
+            return new Segment(stamp, locks, wrote, latest, latest.depth + 1);
         }
     }
 
@@ -871,6 +1051,7 @@ public final class SelfGuard {
         final void noteAccess(@Nullable Object instance, boolean forWrite, long threadId) {
             noteRunLockset(instance, forWrite);
             noteRound(instance, forWrite, forWrite || readWrites(instance), threadId);
+            AgentPoolHooks.accessStamped(); // inside a pool's returnObject, still before the next borrow (#2208)
         }
 
         /**
@@ -894,8 +1075,8 @@ public final class SelfGuard {
          * @param instance the instance being read
          */
         static boolean readWrites(@Nullable Object instance) {
-            return instance instanceof java.util.LinkedHashMap
-                            && LinkedHashMapOrder.of(instance) != LinkedHashMapOrder.INSERTION
+            return (instance instanceof java.util.LinkedHashMap
+                            && LinkedHashMapOrder.of(instance) != LinkedHashMapOrder.INSERTION)
                     || instance instanceof java.util.Calendar;
         }
 
@@ -1011,8 +1192,23 @@ public final class SelfGuard {
             boolean readAfterLastWrite = false;
             long writer = current.writer;
             HappensBefore.@Nullable Stamp writeStamp = current.writeStamp;
+            int[] ownLocks = current.ownLocks;
+            boolean ownWrote = current.ownWrote;
+            Segment segments = current.segments;
+            Segment orderedAfter = null;
             if (!shared) {
                 if (threadId == owner) {
+                    if (stamp != null && ownerStamp != null
+                            && stamp != ownerStamp) { // NOPMD CompareObjectsWithEquals - a clock is replaced, never mutated
+                        // The owner's clock moved on, at a release: a later thread may be ordered
+                        // after the accesses it made with the old one, and those alone (#1966).
+                        segments = Segment.close(segments, ownerStamp, ownLocks, ownWrote);
+                        ownLocks = probe(null, instance, forWrite);
+                        ownWrote = writes;
+                    } else {
+                        ownLocks = ownLocks.length == 0 ? ownLocks : probe(ownLocks, instance, forWrite);
+                        ownWrote = ownWrote || writes;
+                    }
                     ownerStamp = stamp;
                 } else if (HappensBefore.ordered(owner, ownerStamp, threadId, stamp)) {
                     // Ordered after the owner's latest access, and so, by transitivity, after
@@ -1035,6 +1231,7 @@ public final class SelfGuard {
                     readers = current.windowWrote || writes
                             ? null
                             : Readers.of(owner, ownerStamp, threadId, stamp);
+                    orderedAfter = latestOrderedBefore(segments, owner, threadId, stamp);
                 }
             } else if (readers != null) {
                 readers = current.windowWrote || writes ? null : readers.with(threadId, stamp);
@@ -1063,6 +1260,37 @@ public final class SelfGuard {
                         current.wrote);
                 locks = probe(null, instance, forWrite);
                 wrote = writes;
+                ownLocks = locks;
+                ownWrote = writes;
+                segments = null;
+            } else if (orderedAfter != null) {
+                // Ordered after the owner's accesses with an earlier clock, though not after its
+                // latest: none of those, nor any before them, can overlap this access or anything
+                // ordered after it, so the owner handed the instance on there, to itself (#1966).
+                // The lockset and the writes are those of the owner's accesses since, and this
+                // one's; an access ordered after none of the owner's clocks walks back past the
+                // hand-off as it would past any other.
+                int[] since = current.ownLocks.length == 0
+                        ? current.ownLocks
+                        : probe(current.ownLocks, instance, forWrite);
+                boolean wroteSince = current.ownWrote || writes;
+                // The newer segments: orderedAfter is one of them, so the walk ends before null.
+                Segment later = Objects.requireNonNull(segments);
+                while (later != orderedAfter) { // NOPMD CompareObjectsWithEquals - a segment is replaced, never mutated
+                    since = retain(since, later.locks);
+                    wroteSince = wroteSince || later.wrote;
+                    later = Objects.requireNonNull(later.previous);
+                }
+                int[] before = orderedAfter.locks;
+                boolean wroteBefore = orderedAfter.wrote;
+                for (Segment earlier = orderedAfter.previous; earlier != null; earlier = earlier.previous) {
+                    before = retain(before, earlier.locks);
+                    wroteBefore = wroteBefore || earlier.wrote;
+                }
+                handOff = HandOff.after(current.handOff, current.owner, orderedAfter.stamp, before,
+                        wroteBefore);
+                locks = since;
+                wrote = wroteSince;
             } else if (readAfterLastWrite) {
                 // The lockset goes on from the previous hand-off rather than starting again, since
                 // it must still cover the owner's reads since the write: a later write has to
@@ -1117,11 +1345,36 @@ public final class SelfGuard {
                     && windowWrote == current.windowWrote
                     && readers == current.readers // NOPMD CompareObjectsWithEquals - with() returns itself when nothing changed
                     && writer == current.writer
-                    && writeStamp == current.writeStamp) { // NOPMD CompareObjectsWithEquals - a clock is replaced, never mutated
+                    && writeStamp == current.writeStamp // NOPMD CompareObjectsWithEquals - a clock is replaced, never mutated
+                    && ownLocks == current.ownLocks // NOPMD CompareObjectsWithEquals - intersect returns its input when nothing dropped
+                    && ownWrote == current.ownWrote
+                    && segments == current.segments) { // NOPMD CompareObjectsWithEquals - a segment is replaced, never mutated
                 return current;
             }
             return new Window(current.key, owner, ownerStamp, shared, locks, windowLocks,
-                    handOff, wrote, windowWrote, readers, writer, writeStamp);
+                    handOff, wrote, windowWrote, readers, writer, writeStamp, ownLocks, ownWrote,
+                    segments);
+        }
+
+        /**
+         * {@return the latest of the owner's earlier clocks the access by {@code threadId} at
+         * {@code stamp} is ordered after, or {@code null} for none}
+         *
+         * <p>Newest first, so the first one ordered is the latest: the owner's clock only grows,
+         * and an access ordered after a later one is ordered after every one before it.
+         */
+        private static @Nullable Segment latestOrderedBefore(@Nullable Segment segments, long owner,
+                                                             long threadId,
+                                                             HappensBefore.@Nullable Stamp stamp) {
+            if (stamp == null) {
+                return null;
+            }
+            for (Segment segment = segments; segment != null; segment = segment.previous) {
+                if (HappensBefore.ordered(owner, segment.stamp, threadId, stamp)) {
+                    return segment;
+                }
+            }
+            return null;
         }
 
         private static int[] probe(int @Nullable [] candidate, @Nullable Object instance,

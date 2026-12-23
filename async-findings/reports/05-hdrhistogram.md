@@ -68,8 +68,12 @@ if (interrupted) {
 Restoring the flag inside the loop would make every later sleep throw at once and spin. Restoring it after the loop does not.
 
 - Verified: the repro above fails on the released 2.2.2 code and passes with this change, using a shadowing copy in the probe.
-- Not verified: the rest of HdrHistogram's tests with the change. It has not been submitted upstream.
+- Not verified: the rest of HdrHistogram's tests with the change. Reported upstream on 2026-12-07 (see Upstream below).
 
 **In async-test-lib:** nothing needed. The detector's finding is correct for this code.
 
 **Test gate for the upstream change:** the repro is the test. It should go into HdrHistogram's own suite, in its style.
+
+## Upstream
+
+Reported upstream on 2026-12-07 as [HdrHistogram/HdrHistogram#231](https://github.com/HdrHistogram/HdrHistogram/issues/231), see [the upstream reports list](../upstream-reports.md).

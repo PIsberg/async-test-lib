@@ -1,0 +1,12 @@
+--- a/org/apache/tinkerpop/gremlin/tinkergraph/structure/TinkerTransaction.java
++++ b/org/apache/tinkerpop/gremlin/tinkergraph/structure/TinkerTransaction.java
+@@ -182,8 +182,8 @@
+             if (edgeIndex != null) edgeIndex.commit(changedEdges);
+ 
+             // commit all changes
+-            changedVertices.forEach(v -> v.commit(txVersion));
+             changedEdges.forEach(e -> e.commit(txVersion));
++            changedVertices.forEach(v -> v.commit(txVersion));
+         } catch (TransactionException ex) {
+             // rollback on error
+             changedVertices.forEach(v -> v.rollback());

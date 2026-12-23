@@ -105,6 +105,44 @@ class FieldWeavingFlowTest {
     }
 
     @Test
+    @DisplayName("an OutputStream's flush that stores an int into local 0 still loads (#1982)")
+    void aStreamThatOverwritesLocalZeroLoads() throws Exception {
+        String name = "com/example/generated/OverwritingStream";
+        ClassWriter writer = new ClassWriter(ClassWriter.COMPUTE_MAXS);
+        writer.visit(Opcodes.V21, Opcodes.ACC_PUBLIC | Opcodes.ACC_SUPER, name, null, "java/io/OutputStream", null);
+        MethodVisitor init = writer.visitMethod(Opcodes.ACC_PUBLIC, "<init>", "()V", null, null);
+        init.visitCode();
+        init.visitVarInsn(Opcodes.ALOAD, 0);
+        init.visitMethodInsn(Opcodes.INVOKESPECIAL, "java/io/OutputStream", "<init>", "()V", false);
+        init.visitInsn(Opcodes.RETURN);
+        init.visitMaxs(0, 0);
+        init.visitEnd();
+        for (String method : List.of("flush", "close")) {
+            MethodVisitor m = writer.visitMethod(Opcodes.ACC_PUBLIC, method, "()V", null, null);
+            m.visitCode();
+            if (method.equals("flush")) {
+                m.visitInsn(Opcodes.ICONST_5);
+                m.visitVarInsn(Opcodes.ISTORE, 0);
+            }
+            m.visitInsn(Opcodes.RETURN);
+            m.visitMaxs(0, 0);
+            m.visitEnd();
+        }
+        MethodVisitor write = writer.visitMethod(Opcodes.ACC_PUBLIC, "write", "(I)V", null, null);
+        write.visitCode();
+        write.visitInsn(Opcodes.RETURN);
+        write.visitMaxs(0, 0);
+        write.visitEnd();
+        writer.visitEnd();
+
+        Class<?> loaded = loadWoven(name, writer.toByteArray(), AsyncTestAgent.fieldWeaving());
+        java.io.OutputStream stream = (java.io.OutputStream) loaded.getConstructor().newInstance();
+        stream.write(1);
+        stream.flush();
+        stream.close();
+    }
+
+    @Test
     @DisplayName("a Thread subclass constructor that stores an int into local 0 still loads")
     void aThreadSubclassThatOverwritesLocalZeroLoads() throws Exception {
         String name = "com/example/generated/OverwritingThread";

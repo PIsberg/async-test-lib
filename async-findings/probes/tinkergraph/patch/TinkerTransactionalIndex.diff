@@ -1,0 +1,42 @@
+--- a/org/apache/tinkerpop/gremlin/tinkergraph/structure/TinkerTransactionalIndex.java
++++ b/org/apache/tinkerpop/gremlin/tinkergraph/structure/TinkerTransactionalIndex.java
+@@ -151,18 +151,11 @@
+     }
+ 
+     private void put(final String key, final Object value, final TinkerElementContainer<T> container) {
+-        Map<Object, Set<TinkerElementContainer<T>>> keyMap = index.get(key);
+-        if (null == keyMap) {
+-            index.putIfAbsent(key, new ConcurrentHashMap<>());
+-            keyMap = index.get(key);
+-        }
+-        final Object indexableValue = indexable(value);
+-        Set<TinkerElementContainer<T>> objects = keyMap.get(indexableValue);
+-        if (null == objects) {
+-            keyMap.putIfAbsent(indexableValue, ConcurrentHashMap.newKeySet());
+-            objects = keyMap.get(indexableValue);
+-        }
+-        objects.add(container);
++        index.computeIfAbsent(key, k -> new ConcurrentHashMap<>()).compute(indexable(value), (v, objects) -> {
++            final Set<TinkerElementContainer<T>> set = null == objects ? ConcurrentHashMap.newKeySet() : objects;
++            set.add(container);
++            return set;
++        });
+     }
+ 
+     private void addContainer(final TinkerElementContainer<T> container) {
+@@ -228,12 +221,10 @@
+             final Map<Object, Set<TinkerElementContainer<T>>> keyMap = index.get(p.key());
+             final Object indexableValue = indexable(p.value());
+             if (null != keyMap) {
+-                final Set<TinkerElementContainer<T>> objects = keyMap.get(indexableValue);
+-                if (null != objects) {
++                keyMap.computeIfPresent(indexableValue, (v, objects) -> {
+                     objects.remove(container);
+-                    if (objects.isEmpty())
+-                        keyMap.remove(indexableValue);
+-                }
++                    return objects.isEmpty() ? null : objects;
++                });
+             }
+         });
+     }

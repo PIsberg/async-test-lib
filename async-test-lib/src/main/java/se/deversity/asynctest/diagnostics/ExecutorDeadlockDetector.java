@@ -218,7 +218,7 @@ public class ExecutorDeadlockDetector extends AbstractInstanceDetector<ExecutorD
     public static class ExecutorDeadlockReport {
         /** Tasks that blocked waiting for another task on the same single-threaded executor. */
         public final Set<String> selfDeadlocks = new HashSet<>();
-        /** The findings as Violations, at the severity the text resolved to (#801). */
+        /** The findings as Violations, at the severity this detector states. */
         public final List<Violation> structuredViolations = new ArrayList<>();
 
         /**

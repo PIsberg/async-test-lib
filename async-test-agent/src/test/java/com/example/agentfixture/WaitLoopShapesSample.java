@@ -254,6 +254,33 @@ public class WaitLoopShapesSample {
         }
     }
 
+    private boolean isReady() {
+        return ready;
+    }
+
+    /**
+     * {@link #deadlineLastLoop} with its predicate read through a call (#2117 review): the shape a
+     * call inserted between the receiver's load and the call, as the interrupt weaver's probe is,
+     * could cost its mark. One mark.
+     */
+    public void calledPredicateDeadlineLast() throws InterruptedException {
+        synchronized (monitor) {
+            long deadline = System.nanoTime() + 20_000_000L;
+            if (isReady()) {
+                return;
+            }
+            for (;;) {
+                monitor.wait(5);
+                if (isReady()) {
+                    return;
+                }
+                if (System.nanoTime() - deadline > 0) {
+                    return;
+                }
+            }
+        }
+    }
+
     /**
      * A guard, then two exits after the wait, the predicate and last the deadline, whose test is
      * the back-edge (#1725). The predicate is read before the first wait and after each one. One mark.
@@ -780,5 +807,52 @@ public class WaitLoopShapesSample {
     /** Declared after its caller on purpose: a single pass cannot know this waits. */
     private void awaitOnce(long millis) throws InterruptedException {
         monitor.wait(millis);
+    }
+
+    /**
+     * Guarded once, then a loop with two jumps back to its head: a {@code continue} in the middle
+     * and the closing one after {@code work()}. A wakeup with {@code ready} set falls through to
+     * {@code work()} and waits again, so the predicate does not cover every wait (#1733). Judged at
+     * the first jump back, the code after it was not yet visited and the test on {@code ready}
+     * looked like one that leaves.
+     */
+    public void continueBeforeTheWork() throws InterruptedException {
+        synchronized (monitor) {
+            if (ready) {
+                return;
+            }
+            for (;;) {
+                monitor.wait(5);
+                if (!ready) {
+                    if (bail) {
+                        continue;
+                    }
+                }
+                bail = !bail;
+            }
+        }
+    }
+
+    /**
+     * The twin of {@link #continueBeforeTheWork} that is correct: the test after the wait leaves,
+     * so every wait is covered, and both jumps back (the {@code continue} and the closing one) are
+     * marked (#1733).
+     */
+    public void continueAfterTheTest() throws InterruptedException {
+        synchronized (monitor) {
+            if (ready) {
+                return;
+            }
+            for (;;) {
+                monitor.wait(5);
+                if (ready) {
+                    return;
+                }
+                if (bail) {
+                    continue;
+                }
+                bail = !bail;
+            }
+        }
     }
 }

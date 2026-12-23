@@ -1,6 +1,6 @@
 # async-test-lib — Usage Guide
 
-**async-test-lib** is a JUnit 5 extension for stress-testing concurrent Java code. It forces real thread collisions using a `CyclicBarrier`, then runs 149 specialized detectors across 18 phases to identify exactly what went wrong — including six JDK 25/26 detectors (Phases 16 and 18: `StableValue`, `StructuredTaskScope`, parallel `Gatherer`, `LazyConstant`, final-field mutation, shared `KDF`) you can also drive directly via AsyncTestContext accessors.
+**async-test-lib** is a JUnit 5 extension for stress-testing concurrent Java code. It forces real thread collisions using a `CyclicBarrier`, then runs 169 specialized detectors across 18 phases to identify exactly what went wrong — including six JDK 25/26 detectors (Phases 16 and 18: `StableValue`, `StructuredTaskScope`, parallel `Gatherer`, `LazyConstant`, final-field mutation, shared `KDF`) you can also drive directly via AsyncTestContext accessors.
 
 - Replaces `@Test` with `@AsyncTest` — zero other changes needed
 - Requires Java 21 and JUnit 5 (Jupiter 6.0.3+)
@@ -15,14 +15,14 @@
 <dependency>
     <groupId>se.deversity.async-test-lib</groupId>
     <artifactId>async-test-lib</artifactId>
-    <version>1.15.0</version>
+    <version>1.16.0</version>
     <scope>test</scope>
 </dependency>
 ```
 
 **Gradle (Kotlin DSL)**
 ```kotlin
-testImplementation("se.deversity.async-test-lib:async-test-lib:1.15.0")
+testImplementation("se.deversity.async-test-lib:async-test-lib:1.16.0")
 ```
 
 ---
@@ -64,6 +64,7 @@ class CounterTest {
 | `excludes` | DetectorType[] | `{}` | Detectors to skip — layers on top of any preset |
 | `excludeIds` | String[] | `{}` | Detectors to skip by id: a third-party detector's own id, or a built-in's `DetectorType` name (1.13.0+) |
 | `replaySeed` | long | 0 | **Per-round RNG seed.** `0` = fresh seed per round, printed on failure for paste-and-reproduce. Set explicitly to reproduce a failing schedule (1.6.0+) |
+| `runSeed` | long | 0 | **Seed the rounds' seeds are drawn from.** Set it to the printed one to repeat a whole run: for a failure that needs earlier rounds' state, or a check made after the run. Not with `replaySeed` (1.17.0+) |
 | `enableBenchmarking` | boolean | false | Record timing data for regression detection |
 | `benchmarkRegressionThreshold` | double | 0.2 | Regression threshold as a decimal (0.2 = 20%) |
 | `failOnBenchmarkRegression` | boolean | false | Fail the test if a regression is detected |
@@ -176,7 +177,7 @@ static void linearizable() {
     HISTORY.assertLinearizable(SequentialSpec.of(() -> new int[1], int[]::clone, (s, op, arg) -> ++s[0]));
 }
 ```
-Fails when no real-time-consistent order of a round's operations gives the results the workers saw, and lists that round's operations with their tickets. Use it when the bug's shape is unknown and no detector would recognise it. At most 64 operations per search; an undecided search and an empty history fail rather than pass. For a map, `assertLinearizable(perKeySpec, (op, arg) -> keyOf(arg))` checks each key on its own, so a round may record up to 1,024 operations with at most 64 per key. To let the runner choose the order, declare `.operation(name, random -> arg, (subject, arg) -> result)` once and call `HISTORY.generate(n)` in the body; each worker draws its own sequence from the replay seed. `.verifiedAgainst(spec)` on the history reports a failing round as a `Linearizability` finding (HIGH, FACT) through `failOn` and the reports, with no `@AfterAll` needed. Since 1.16.0 two specs are ready-made: `SequentialSpec.latestWrite(key -> initial)` for caches and shared loaders (record `write` with `Map.entry(key, value)` and `read` with the key) and `SequentialSpec.loans(limit)` for pools (record `borrow` and `giveBack`). Override `accepts` when more than one answer is right.
+Fails when no real-time-consistent order of a round's operations gives the results the workers saw, and lists that round's operations with their tickets. Use it when the bug's shape is unknown and no detector would recognise it. At most 64 operations per search; an undecided search and an empty history fail rather than pass. For a map, `assertLinearizable(perKeySpec, (op, arg) -> keyOf(arg))` checks each key on its own, so a round may record up to 1,024 operations with at most 64 per key. To let the runner choose the order, declare `.operation(name, random -> arg, (subject, arg) -> result)` once and call `HISTORY.generate(n)` in the body; each worker draws its own sequence from the replay seed. `.verifiedAgainst(spec)` on the history reports a failing round as a `Linearizability` finding (HIGH, FACT) through `failOn` and the reports, with no `@AfterAll` needed. Since 1.15.1 two specs are ready-made: `SequentialSpec.latestWrite(key -> initial)` for caches and shared loaders (record `write` with `Map.entry(key, value)` and `read` with the key) and `SequentialSpec.loans(limit)` for pools (record `borrow` and `giveBack`). Override `accepts` when more than one answer is right.
 
 ### Reproduce a flaky failure with `replaySeed` (1.6.0+)
 ```java

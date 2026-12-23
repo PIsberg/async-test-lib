@@ -42,7 +42,7 @@ import java.util.Optional;
  * admit a finding the library cannot stand behind. That rule under-rated the split detectors, so a
  * report may now grade its findings individually by implementing
  * {@link GradedFindings}; the gate then asks whether any single finding clears the thresholds
- * rather than judging the detector as a block. Seven detectors do this today. The row's tier stays
+ * rather than judging the detector as a block. Twenty-four detectors do this today. The row's tier stays
  * the answer for everything ungraded, and for the console banner when a report carries no grades.
  *
  * <p>Third-party detectors arriving through the SPI are unknown to this table and resolve to
@@ -68,7 +68,7 @@ import java.util.Optional;
 public final class DetectorTrust {
 
     /** Number of built-in detectors classified here; equals {@code DetectorType.values().length}. */
-    public static final int DETECTOR_COUNT = 149;
+    public static final int DETECTOR_COUNT = 169;
 
     /**
      * One detector's classification.
@@ -183,7 +183,10 @@ public final class DetectorTrust {
      * finding beside a threshold, a recorded error or an opt-in count, and is classified by the
      * primary path while its row keeps the weaker path's tier. Latch misuse (#1767) and countdown
      * latch (#1771) grade too: a latch that never reached zero is a verdict, and extra countdowns are a
-     * prompt.
+     * prompt. Lock order grades since #1972: an inversion or a cycle is a verdict, a lock held through
+     * a wait that another thread blocked on is a prompt. Interrupt mishandling's row keeps the PROMPT
+     * of its heuristic findings (a cleanup loop's handler, a loop stopped by its own interrupt) under
+     * its FACT ones.
      *
      * <p>The last column is the {@link Evidence} class, read from each detector's record path and
      * {@code analyze()} on 2026-09-26. A graded detector is classified by the path behind its
@@ -193,7 +196,11 @@ public final class DetectorTrust {
      * probe are verdicts, while a use after a recorded close and two recorded executions on one
      * thread are {@link Evidence#ASSERTED} facts. Memory-segment race and static-init deadlock stay
      * {@link Evidence#ASSERTED}, since neither has a finding above FACT: the one close either sees is
-     * a recorded one, and a cycle of recorded init requests is the recording's claim. Lock leak is
+     * a recorded one, and a cycle of recorded init requests is the recording's claim. Pooled object use after return is
+     * {@link Evidence#OBSERVED} since #2183: a use a woven field access, or without fields=true a woven method call (#2201, #2207), drew is observed, a recorded
+     * one an {@link Evidence#ASSERTED} fact. Concurrent close race is
+     * {@link Evidence#OBSERVED} since #2180: a span the agent wove around a {@code ZipFile}'s, {@code Deflater}'s, {@code Inflater}'s (#2200), {@code RandomAccessFile}'s, {@code Scanner}'s or {@code Formatter}'s (#2206) own call
+     * is observed, while a span a test recorded stays an {@link Evidence#ASSERTED} fact. Lock leak is
      * {@link Evidence#OBSERVED} since #837: a counted leak the {@code ReentrantLock} still holds for
      * a holder that has stopped working is a verdict, and the counts alone stay facts. Blocking queue
      * stays {@link Evidence#ASSERTED}: a discarded {@code false} is an event in the past that no
@@ -217,7 +224,7 @@ public final class DetectorTrust {
             row(DetectorType.WAKEUP_ISSUES, "WakeupDetector", "WakeupIssues", TrustTier.PROMPT, Evidence.ASSERTED),
             row(DetectorType.CONSTRUCTOR_SAFETY, "ConstructorSafetyValidator", "ConstructorSafety", TrustTier.PROMPT, Evidence.OBSERVED),
             row(DetectorType.ABA_PROBLEM, "ABAProblemDetector", "ABAProblem", TrustTier.FACT, Evidence.OBSERVED),
-            row(DetectorType.LOCK_ORDER, "LockOrderValidator", "LockOrder", TrustTier.VERDICT, Evidence.OBSERVED),
+            row(DetectorType.LOCK_ORDER, "LockOrderValidator", "LockOrder", TrustTier.PROMPT, Evidence.OBSERVED),
             row(DetectorType.SYNCHRONIZERS, "SynchronizerMonitor", "Synchronizers", TrustTier.PROMPT, Evidence.ASSERTED),
             row(DetectorType.THREAD_POOL, "ThreadPoolMonitor", "ThreadPool", TrustTier.PROMPT, Evidence.OBSERVED),
             row(DetectorType.MEMORY_ORDERING, "MemoryOrderingMonitor", "MemoryOrdering", TrustTier.PROMPT, Evidence.CONTEXT_FREE),
@@ -256,7 +263,7 @@ public final class DetectorTrust {
             row(DetectorType.THREAD_LOCAL_LEAKS, "ThreadLocalMonitor", "ThreadLocalLeaks", TrustTier.PROMPT, Evidence.HEURISTIC),
             row(DetectorType.BUSY_WAITING, "BusyWaitDetector", "BusyWaiting", TrustTier.PROMPT, Evidence.HEURISTIC),
             row(DetectorType.ATOMICITY_VIOLATIONS, "AtomicityValidator", "AtomicityViolations", TrustTier.PROMPT, Evidence.ASSERTED),
-            row(DetectorType.INTERRUPT_MISHANDLING, "InterruptMonitor", "InterruptMishandling", TrustTier.FACT, Evidence.ASSERTED),
+            row(DetectorType.INTERRUPT_MISHANDLING, "InterruptMonitor", "InterruptMishandling", TrustTier.PROMPT, Evidence.ASSERTED),
             row(DetectorType.THREAD_LEAKS, "ThreadLeakDetector", "ThreadLeaks", TrustTier.PROMPT, Evidence.OBSERVED),
             row(DetectorType.SLEEP_IN_LOCK, "SleepInLockDetector", "SleepInLock", TrustTier.VERDICT, Evidence.OBSERVED),
             row(DetectorType.UNBOUNDED_QUEUE, "UnboundedQueueDetector", "UnboundedQueue", TrustTier.PROMPT, Evidence.HEURISTIC),
@@ -358,7 +365,27 @@ public final class DetectorTrust {
             row(DetectorType.LAZY_COLLECTION_MISUSE, "LazyCollectionMisuseDetector", "LazyCollectionMisuse", TrustTier.PROMPT, Evidence.HEURISTIC),
             row(DetectorType.PROCESS_STREAM_STARVATION, "ProcessStreamStarvationDetector", "ProcessStreamStarvation", TrustTier.PROMPT, Evidence.ASSERTED),
             row(DetectorType.BLOCKING_ON_NON_BLOCKING_THREAD, "BlockingOnNonBlockingThreadDetector", "BlockingOnNonBlockingThread", TrustTier.PROMPT, Evidence.OBSERVED),
-            row(DetectorType.KOTLIN_MUTEX_REENTRANCY, "KotlinMutexReentrancyDetector", "KotlinMutexReentrancy", TrustTier.VERDICT, Evidence.OBSERVED)
+            row(DetectorType.KOTLIN_MUTEX_REENTRANCY, "KotlinMutexReentrancyDetector", "KotlinMutexReentrancy", TrustTier.VERDICT, Evidence.OBSERVED),
+            row(DetectorType.CONCURRENT_CLOSE_RACE, "ConcurrentCloseRaceDetector", "ConcurrentCloseRace", TrustTier.FACT, Evidence.OBSERVED),
+            row(DetectorType.POOLED_OBJECT_USE_AFTER_RETURN, "PooledObjectUseAfterReturnDetector", "PooledObjectUseAfterReturn", TrustTier.FACT, Evidence.OBSERVED),
+            row(DetectorType.ALIEN_CALL_UNDER_LOCK, "AlienCallUnderLockDetector", "AlienCallUnderLock", TrustTier.FACT, Evidence.CONTEXTUAL),
+            row(DetectorType.BLOCKING_IO_UNDER_LOCK, "BlockingIoUnderLockDetector", "BlockingIoUnderLock", TrustTier.FACT, Evidence.CONTEXTUAL),
+            row(DetectorType.DEADLINE_OUTLIVED_MUTATION, "DeadlineOutlivedMutationDetector", "DeadlineOutlivedMutation", TrustTier.FACT, Evidence.OBSERVED),
+            row(DetectorType.ASYNC_CONTEXT_PROPAGATION_LOSS, "AsyncContextPropagationLossDetector", "AsyncContextPropagationLoss", TrustTier.FACT, Evidence.OBSERVED),
+            row(DetectorType.NIO_FILE_LOCK_CONCURRENCY, "NioFileLockConcurrencyDetector", "NioFileLockConcurrency", TrustTier.FACT, Evidence.CONTEXTUAL),
+            row(DetectorType.NIO_SELECTOR_CONCURRENCY, "NioSelectorConcurrencyDetector", "NioSelectorConcurrency", TrustTier.FACT, Evidence.CONTEXTUAL),
+            row(DetectorType.NIO_ASYNC_CHANNEL_CONCURRENCY, "NioAsyncChannelConcurrencyDetector", "NioAsyncChannelConcurrency", TrustTier.FACT, Evidence.CONTEXTUAL),
+            row(DetectorType.MAPPED_BYTE_BUFFER_LIFECYCLE_RACE, "MappedByteBufferLifecycleRaceDetector", "MappedByteBufferLifecycleRace", TrustTier.FACT, Evidence.CONTEXTUAL),
+            row(DetectorType.COROUTINE_CANCELLATION_SWALLOWING, "CoroutineCancellationSwallowingDetector", "CoroutineCancellationSwallowing", TrustTier.FACT, Evidence.OBSERVED),
+            row(DetectorType.UNSTRUCTURED_COROUTINE_LEAK, "UnstructuredCoroutineLeakDetector", "UnstructuredCoroutineLeak", TrustTier.FACT, Evidence.OBSERVED),
+            row(DetectorType.KOTLIN_FLOW_AND_CHANNEL_CONCURRENCY, "KotlinFlowAndChannelConcurrencyDetector", "KotlinFlowAndChannelConcurrency", TrustTier.FACT, Evidence.OBSERVED),
+            row(DetectorType.VIRTUAL_THREAD_NATIVE_CARRIER_HOLD, "VirtualThreadNativeCarrierHoldDetector", "VirtualThreadNativeCarrierHold", TrustTier.ADVISORY, Evidence.OBSERVED),
+            row(DetectorType.INTRINSIC_MONITOR_ON_SYNCHRONIZER, "IntrinsicMonitorOnSynchronizerDetector", "IntrinsicMonitorOnSynchronizer", TrustTier.FACT, Evidence.OBSERVED),
+            row(DetectorType.DISCARDED_TASK_FUTURE, "DiscardedTaskFutureDetector", "DiscardedTaskFuture", TrustTier.FACT, Evidence.OBSERVED),
+            row(DetectorType.SHARED_SERVICE_LOADER, "SharedServiceLoaderDetector", "SharedServiceLoader", TrustTier.FACT, Evidence.OBSERVED),
+            row(DetectorType.UNREACHABLE_MAX_POOL_SIZE, "UnreachableMaxPoolSizeDetector", "UnreachableMaxPoolSize", TrustTier.FACT, Evidence.OBSERVED),
+            row(DetectorType.BLOCKING_CLEANER_ACTION, "BlockingCleanerActionDetector", "BlockingCleanerAction", TrustTier.PROMPT, Evidence.OBSERVED),
+            row(DetectorType.FILE_CHECK_THEN_ACT, "FileCheckThenActDetector", "FileCheckThenAct", TrustTier.PROMPT, Evidence.OBSERVED)
     );
 
     private static final List<Row> ROWS = List.copyOf(TABLE.stream().map(Classified::row).toList());

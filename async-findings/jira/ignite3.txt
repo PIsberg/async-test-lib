@@ -1,0 +1,150 @@
+Post as a COMMENT on IGNITE-24233 (open since 2025-01-16), not as a new issue.
+Affects version: 3.1.0
+
+---- Comment (Jira wiki markup) ----
+
+A reproducer and a candidate fix for this issue, plus cases the description does not mention: {{runInTransaction}} and {{runInTransactionAsync}} also report success after the timeout rollback, so does the thin client, so does the default 30 s timeout with no options, and so does a {{put}} that waited past the timeout for another transaction's lock (the {{put}} and the {{commit}} both return normally). Under contention this loses committed increments: 8 threads doing get-then-put on one counter, 3 rounds, gave 75 commits for a value of 73, 73 for 71, 79 for 78. {{ItTxTimeoutOneNodeTest}} still has the matching assertions commented out with a TODO naming this issue, at 3.1.0 and on main.
+
+h3. Cause
+
+{{TransactionExpirationRegistry}} calls {{rollbackTimeoutExceededAsync}}, which sets {{finishFuture}}. {{ReadWriteTransactionImpl.finish}} returns that future for any later finish, so a later commit completes with the rollback's success. The class already records the timeout ({{isRolledBackWithTimeoutExceeded()}}); operations use it, commit does not.
+
+h3. Reproducer
+
+One embedded node. 8 threads, 4 rounds: each execution writes its own row in {{runInTransaction}} with a 500 ms timeout and a closure that takes 1.5 s. No contention. Every write the caller was told succeeded must be stored; a write the caller was told failed must not be. (The class also holds a control, SQL increments under contention, which passes on both. {{Node}} starts the embedded node with Ignite's own {{--add-opens}}; I can attach it.)
+
+{code:java}
+package com.example;
+
+import static com.example.Node.key;
+import static com.example.Node.value;
+import static org.junit.jupiter.api.Assertions.assertEquals;
+
+import java.util.concurrent.ThreadLocalRandom;
+import java.util.concurrent.atomic.AtomicInteger;
+import org.apache.ignite.tx.Transaction;
+import org.apache.ignite.tx.TransactionOptions;
+import org.junit.jupiter.api.AfterAll;
+import org.junit.jupiter.api.BeforeAll;
+import org.junit.jupiter.api.MethodOrderer;
+import org.junit.jupiter.api.Order;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.TestMethodOrder;
+import se.deversity.asynctest.AsyncTest;
+
+/** Eight threads against one embedded Ignite 3 node. */
+@TestMethodOrder(MethodOrderer.OrderAnnotation.class)
+class Ignite3ProbeTest {
+    static Node node;
+    static final AtomicInteger increments = new AtomicInteger();
+    static final AtomicInteger tickets = new AtomicInteger();
+    static final AtomicInteger acknowledged = new AtomicInteger();
+
+    @BeforeAll
+    static void start() throws Exception {
+        node = Node.start();
+        Plain.node = node;
+        Plain.accounts("counter", 1, 0);
+        Plain.accounts("slow", 64, 0);
+    }
+
+    @AfterAll
+    static void stop() {
+        node.close();
+    }
+
+    /** Control: SQL increments under contention, retried until they commit. */
+    @Order(1)
+    @AsyncTest(threads = 8, invocations = 10, timeoutMs = 600_000)
+    void increment() {
+        for (int attempt = 0; attempt < 500; attempt++) {
+            Transaction tx = node.ignite.transactions().begin();
+            try {
+                node.ignite.sql().execute(tx, "UPDATE counter SET v = v + 1 WHERE id = 0").close();
+                tx.commit();
+                increments.incrementAndGet();
+                return;
+            } catch (RuntimeException e) {
+                tx.rollback();
+                Plain.pause(1 + ThreadLocalRandom.current().nextInt(20));
+            }
+        }
+        throw new IllegalStateException("never committed");
+    }
+
+    @Order(2)
+    @Test
+    void everyIncrementIsThere() {
+        assertEquals(increments.get(), node.number(null, "SELECT v FROM counter WHERE id = 0"));
+    }
+
+    /**
+     * Each execution writes its own row in a transaction that takes longer than its timeout. No contention. Every write
+     * the caller was told succeeded must be stored; a write the caller was told failed must not be.
+     */
+    @Order(3)
+    @AsyncTest(threads = 8, invocations = 4, timeoutMs = 600_000)
+    void slowTransaction() {
+        int id = tickets.getAndIncrement();
+        try {
+            node.ignite.transactions().runInTransaction(tx -> {
+                node.kv("slow").put(tx, key(id), value(1));
+                Plain.pause(1_500);
+            }, new TransactionOptions().timeoutMillis(500));
+            acknowledged.incrementAndGet();
+        } catch (RuntimeException e) {
+            // the caller is told the write did not happen: that is a correct answer
+            refused.merge(e.getClass().getSimpleName(), 1, Integer::sum);
+        }
+    }
+
+    static final java.util.Map<String, Integer> refused = new java.util.concurrent.ConcurrentHashMap<>();
+
+    @Order(4)
+    @Test
+    void everyAcknowledgedWriteIsStored() {
+        long stored = node.number(null, "SELECT SUM(v) FROM slow");
+        System.out.println("acknowledged=" + acknowledged.get() + " stored=" + stored + " refused=" + refused);
+        assertEquals(acknowledged.get(), stored);
+    }
+}
+{code}
+
+h3. Results
+
+Agent off, JDK 21.0.13, Windows 11, two runs each:
+
+||ignite-transactions||acknowledged||stored||told it failed||
+|3.1.0 run 1|32|0 (fails)|0|
+|3.1.0 run 2|32|0 (fails)|0|
+|3.1.0 with the candidate, runs 1 and 2|0, 0|0, 0 (passes)|32, 32 ({{TransactionException}})|
+
+In plain programs the candidate also made every row of the case list above fail at commit, and the contended counter exact in 3 rounds (77/77, 78/78, 78/78).
+
+h3. Candidate fix
+
+In {{finish}}, fail a commit of a transaction that was rolled back for its timeout (7 lines):
+
+{noformat}
+--- a/org/apache/ignite/internal/tx/impl/ReadWriteTransactionImpl.java
++++ b/org/apache/ignite/internal/tx/impl/ReadWriteTransactionImpl.java
+@@ -199,6 +199,13 @@
+         assert !(commit && timeoutExceeded) : "Transaction cannot commit with timeout exceeded.";
+ 
+         if (finishFuture != null) {
++            // Ignite rolled this transaction back for its timeout: a commit must not report the rollback's success
++            if (commit && isRolledBackWithTimeoutExceeded()) {
++                return failedFuture(new TransactionException(
++                        org.apache.ignite.lang.ErrorGroups.Transactions.TX_ALREADY_FINISHED_WITH_TIMEOUT_ERR,
++                        format("Transaction was rolled back because it exceeded its timeout [id={}].", id())));
++            }
++
+             return finishFuture;
+         }
+{noformat}
+
+Not checked: your test suite; more than one node and replicas above 1; the {{put}} that returns normally after the rollback (unchanged by the candidate); whether a lock or write intent is left behind; the javadoc of {{Transaction.commit}}, which says a commit of a completed transaction "always succeeds" and would need to change with this.
+
+h3. About the test
+
+The test uses [async-test-lib|https://github.com/PIsberg/async-test-lib], a JUnit 5 extension I maintain for testing concurrent code. I found this in a concurrency sweep of Java libraries with it. An {{@AsyncTest}} method runs its body on many threads at once, releases them together from a barrier so they really collide, and repeats that for many rounds. An ordinary assertion then checks the invariant. The test is red on the release and green with the candidate above, so it can serve as the regression test for whatever fix you choose. It needs only {{se.deversity.async-test-lib:async-test-lib:1.15.0}} in test scope; the results above are without its optional bytecode agent.

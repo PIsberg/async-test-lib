@@ -1,0 +1,15 @@
+--- a/californium-core/src/main/java/org/eclipse/californium/core/CoapClient.java
++++ b/californium-core/src/main/java/org/eclipse/californium/core/CoapClient.java
+@@ -1741,6 +1741,13 @@
+ 		 *
+ 		 * @param response the response
+ 		 */
++		@Override
++		public void onCancel() {
++			if (!(this instanceof ObserveMessageObserverImpl)) {
++				failed();
++			}
++		}
++
+ 		protected void succeeded(final CoapResponse response) {
+ 			execute(new Runnable() {

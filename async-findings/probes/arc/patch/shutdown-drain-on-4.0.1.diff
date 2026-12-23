@@ -1,0 +1,124 @@
+--- a/independent-projects/arc/runtime/src/main/java/io/quarkus/arc/impl/AbstractSharedContext.java
++++ b/independent-projects/arc/runtime/src/main/java/io/quarkus/arc/impl/AbstractSharedContext.java
+@@ -85,38 +85,35 @@
+ 
+     @Override
+     public synchronized void destroy() {
+-        // Note that shared contexts are usually only destroyed when the app stops
+-        // I.e. we don't need to use the optimized ContextInstances methods here
+-        Set<ContextInstanceHandle<?>> values = instances.getAllPresent();
+-        if (values.isEmpty()) {
+-            return;
+-        }
+-        // Destroy the producers first
+-        for (Iterator<ContextInstanceHandle<?>> it = values.iterator(); it.hasNext();) {
+-            ContextInstanceHandle<?> instanceHandle = it.next();
+-            InjectableBean<?> bean = instanceHandle.getBean();
+-            if (instanceHandle.getBean().getDeclaringBean() != null) {
+-                String beanInfo = bean.getDeclaringBean().getBeanClass().getName();
++        // FIX: drain until empty, so a bean created while this runs (concurrently, or from another bean's @PreDestroy) is destroyed too
++        for (int pass = 0; pass < 100; pass++) {
++            Set<ContextInstanceHandle<?>> values = instances.getAllPresent();
++            if (values.isEmpty()) {
++                return;
++            }
++            List<ContextInstanceHandle<?>> ordered = new ArrayList<>();
++            for (ContextInstanceHandle<?> h : values) {
++                if (h.getBean().getDeclaringBean() != null) {
++                    ordered.add(h);
++                }
++            }
++            for (ContextInstanceHandle<?> h : values) {
++                if (h.getBean().getDeclaringBean() == null) {
++                    ordered.add(h);
++                }
++            }
++            for (ContextInstanceHandle<?> instanceHandle : ordered) {
++                InjectableBean<?> bean = instanceHandle.getBean();
++                instances.remove(bean.getIdentifier());
++                String beanInfo = (bean.getDeclaringBean() != null ? bean.getDeclaringBean() : bean).getBeanClass().getName();
+                 actionType(bean).run(beanInfo, new Runnable() {
+                     @Override
+                     public void run() {
+                         instanceHandle.destroy();
+                     }
+                 });
+-                it.remove();
+             }
+         }
+-        for (ContextInstanceHandle<?> instanceHandle : values) {
+-            InjectableBean<?> bean = instanceHandle.getBean();
+-            String beanInfo = bean.getBeanClass().getName();
+-            actionType(bean).run(beanInfo, new Runnable() {
+-                @Override
+-                public void run() {
+-                    instanceHandle.destroy();
+-                }
+-            });
+-        }
+-        instances.removeEach(null);
+     }
+ 
+     private ArcShutdownAction actionType(InjectableBean<?> bean) {--- a/independent-projects/arc/runtime/src/main/java/io/quarkus/arc/impl/ComputingCache.java
++++ b/independent-projects/arc/runtime/src/main/java/io/quarkus/arc/impl/ComputingCache.java
+@@ -88,14 +88,15 @@
+     public void forEachExistingValue(Consumer<? super V> action) {
+         Objects.requireNonNull(action);
+         for (LazyValue<V> value : map.values()) {
+-            if (value.isSet()) {
+-                action.accept(value.get());
++            V v = value.getIfPresentWaiting();
++            if (v != null) {
++                action.accept(v);
+             }
+         }
+     }
+ 
+     public Set<V> getPresentValues() {
+-        return map.values().stream().map(LazyValue::getIfPresent).filter(Objects::nonNull).collect(Collectors.toSet());
++        return map.values().stream().map(LazyValue::getIfPresentWaiting).filter(Objects::nonNull).collect(Collectors.toSet());
+     }
+ 
+     public void forEachEntry(BiConsumer<? super K, ? super V> action) {--- a/independent-projects/arc/runtime/src/main/java/io/quarkus/arc/impl/CurrentManagedContext.java
++++ b/independent-projects/arc/runtime/src/main/java/io/quarkus/arc/impl/CurrentManagedContext.java
+@@ -181,12 +181,17 @@
+                 fireIfNotNull(beforeDestroyedNotifier);
+             }
+             if (currentState.invalidate()) {
+-                currentState.contextInstances.removeEach(new Consumer<>() {
+-                    @Override
+-                    public void accept(ContextInstanceHandle<?> contextInstanceHandle) {
+-                        contextInstanceHandle.destroy();
++                // FIX: drain until empty instead of snapshot then clear
++                for (int pass = 0; pass < 100; pass++) {
++                    java.util.Set<ContextInstanceHandle<?>> present = currentState.contextInstances.getAllPresent();
++                    if (present.isEmpty()) {
++                        break;
+                     }
+-                });
++                    for (ContextInstanceHandle<?> h : present) {
++                        currentState.contextInstances.remove(h.getBean().getIdentifier());
++                        h.destroy();
++                    }
++                }
+                 fireIfNotNull(destroyedNotifier);
+             }
+         } else {--- a/independent-projects/arc/runtime/src/main/java/io/quarkus/arc/impl/LazyValue.java
++++ b/independent-projects/arc/runtime/src/main/java/io/quarkus/arc/impl/LazyValue.java
+@@ -37,6 +37,16 @@
+         }
+     }
+ 
++    /** FIX: waits for a construction in flight, so a destroying context sees the instance. */
++    public T getIfPresentWaiting() {
++        lock.lock();
++        try {
++            return value;
++        } finally {
++            lock.unlock();
++        }
++    }
++
+     public T getIfPresent() {
+         return value;
+     }

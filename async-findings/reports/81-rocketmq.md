@@ -55,6 +55,8 @@ The fix is the smallest that shows the cause. It keeps the put lock while old fi
 
 Searched the apache/rocketmq issues and pull requests on 2026-12-04 for `compaction replaceFiles`, `compaction concurrent roll lost messages`, `compaction MappedFileQueue race`, `compacted topic message lost`, `compaction consume offset missing messages` and `CompactionLog`: no report of this. Nearby and different: #11439 (a round interrupted in the scratch folder leaves files the next round reuses, fix open in #11440) and #10831 (offset map hash index). `CompactionLog.java` on `develop` (b58f191ff, 2026-12-03) is the same as in 5.5.1.
 
+Reported upstream on 2026-12-06 as [apache/rocketmq#11675](https://github.com/apache/rocketmq/issues/11675), see [the upstream reports list](../upstream-reports.md).
+
 ## What held
 
 All against the released 5.5.1 jars, one broker, no async-test-lib.

@@ -2,6 +2,7 @@ package com.example.agentfixture;
 
 import java.lang.invoke.MethodHandles;
 import java.lang.invoke.VarHandle;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.concurrent.atomic.AtomicReferenceArray;
 import java.util.concurrent.atomic.AtomicReferenceFieldUpdater;
 
@@ -14,6 +15,9 @@ import java.util.concurrent.atomic.AtomicReferenceFieldUpdater;
  * Each {@code bumpAfterX} reads the slot with an acquiring read and, when it returned the token,
  * updates {@code data}: ordered after the writer. {@link #bumpWithoutReading} updates it with no
  * read of any slot: not ordered.
+ *
+ * <p>The one-sided swaps (#1336): a {@code ...Release} one publishes what it stores and acquires
+ * nothing, a {@code ...Acquire} one acquires what it read and publishes nothing.
  */
 public class ReferenceSlotPublicationBean {
 
@@ -77,6 +81,58 @@ public class ReferenceSlotPublicationBean {
     public int bumpAfterElementHandle() {
         Object token = (Object) ELEMENTS.getVolatile(elements, 1);
         return token == null ? -1 : bump();
+    }
+
+    private final AtomicReference<Object> reference = new AtomicReference<>();
+
+    public void publishThroughReleaseSwap() {
+        data = data + 1;
+        while (!reference.weakCompareAndSetRelease(null, "token")) {
+            Thread.onSpinWait();
+        }
+    }
+
+    public int bumpAfterReference() {
+        return reference.get() == null ? -1 : bump();
+    }
+
+    public void publishThroughArrayReleaseExchange() {
+        data = data + 1;
+        array.compareAndExchangeRelease(2, null, "token");
+    }
+
+    public void publishThroughHandleReleaseExchange() {
+        data = data + 1;
+        Object witness = (Object) HANDLE.compareAndExchangeRelease(this, (Object) null, (Object) "token");
+        if (witness != null) {
+            throw new IllegalStateException("the slot was not empty");
+        }
+    }
+
+    /** Stores the token with an acquire swap, which publishes nothing: a bump after it races. */
+    public void publishThroughArrayAcquireExchange() {
+        data = data + 1;
+        array.compareAndExchangeAcquire(2, null, "token");
+    }
+
+    /** Takes the token with an acquire swap, which read it: ordered after the writer. */
+    public int bumpAfterWonAcquireExchange() {
+        return array.compareAndExchangeAcquire(2, "token", "taken") == "token" ? bump() : -1;
+    }
+
+    /** Loses an acquire swap to the token, whose witness read it: ordered after the writer. */
+    public int bumpAfterLostAcquireExchange() {
+        return array.compareAndExchangeAcquire(2, "something else", "taken") == "token" ? bump() : -1;
+    }
+
+    /** Takes the token with a release swap, which acquires nothing: a bump after it races. */
+    public int bumpAfterReleaseExchange() {
+        return array.compareAndExchangeRelease(2, "token", "taken") == "token" ? bump() : -1;
+    }
+
+    /** Loses a release swap to the token, whose witness acquires nothing: a bump after it races. */
+    public int bumpAfterLostReleaseExchange() {
+        return array.compareAndExchangeRelease(2, "something else", "taken") == "token" ? bump() : -1;
     }
 
     public int bumpWithoutReading() {

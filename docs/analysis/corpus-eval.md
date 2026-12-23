@@ -1883,11 +1883,11 @@ silence, so a refusal cannot outlive a pair in that lane either.
 
 | | Detectors |
 |---|---|
-| Paired in the recording lane | 127 |
-| Paired in the agent-pair lane | 55 |
-| ...less those paired in both | -34 |
+| Paired in the recording lane | 147 |
+| Paired in the agent-pair lane | 75 |
+| ...less those paired in both | -54 |
 | Paired by neither of those lanes | +1 |
-| **Total paired** | **149** |
+| **Total paired** | **169** |
 
 `CorpusClaimsInDocsTest` derives every paired row from the corpus and fails when one stops being
 true. The one detector neither pair lane names is `SHARED_COLLECTIONS`, which lane one and the idiom
@@ -1917,8 +1917,8 @@ as the record of what was believed then.
 | `MEMORY_ORDERING` | adjacency in a concurrently appended log | latches decide the order, and a real stale read can be forced | a read before the store against a read after it |
 | `VIRTUAL_THREAD_CPU_BOUND` | a measured segment against 50 ms | computing longer cannot be undone by a slow machine, and the twin's outcome depends on the thread kind, not a clock | a virtual worker against a platform worker |
 | `VIRTUAL_THREAD_CARRIER_EXHAUSTION` | fires on small runners and not on large ones | true of a row with a fixed count, so the row is sized from `availableProcessors` | as many blocked as carriers against a semaphore of one fewer |
-| `PLATFORM_THREAD_PER_TASK` | a probe against a 200 ms deadline | the churn branch reads no clock | twenty joined platform threads against twenty virtual ones |
-| `THREAD_STARVATION` | elapsed time against 1000 ms | a wait behind a 1100 ms blocker is over the threshold on any machine, with the submission time taken before the blocker | a one-thread pool against a two-thread pool |
+| `PLATFORM_THREAD_PER_TASK` | a probe against a 200 ms deadline | the churn branch reads no clock, and since #1182 the probe has a pair as well: one answer in twenty is enough, and single probes missed 0 of 400 on an idle 16-core machine and 1 of 400 with 64 busy threads (390 of 400 with 256) | twenty joined platform threads against twenty virtual ones; an executor with a platform factory against a virtual one |
+| `THREAD_STARVATION` | elapsed time against 3000 ms | a wait behind a 3100 ms blocker is over the threshold on any machine, with the submission time taken before the blocker | a one-thread pool against a two-thread pool |
 | `COMPLETABLE_FUTURE_OBTRUDE_ABUSE` | every recorded event is a violation | true, and the agent wove the call and told the detector nothing, so it is agent-fed now and the woven `complete` is the twin | `obtrudeValue` over a published value against a second `complete` |
 | `DEPRECATED_THREAD_API` | every recorded event is a violation | a defect: the published `DEPRECATED_APIS` list was never consulted, so any name was reported | `Thread.stop` against `Thread.interrupt` |
 | `EXPLICIT_GC` | a silent row would make no call | the twin's calls are what a weave matching a name or a neighbouring `Runtime` method would report | `System.gc` against a `gc` method of the code's own and `Runtime.freeMemory` |
@@ -1938,7 +1938,7 @@ a detector's judgement. `EXPLICIT_GC` and `COMPLETABLE_FUTURE_OBTRUDE_ABUSE` rep
 receive, so their twins hold the weave to selecting the right call. `DEPRECATED_THREAD_API` is told
 what happened, because `Thread.stop`, `suspend` and `resume` throw from JDK 20 and are gone in JDK 26,
 so its firing row cannot make the call on every JDK this module builds on. `recorded_threadStarvation_taskWithAThreadOfItsOwn`
-is the one row that a stall can still flip, at a whole second between submitting a task and starting
+is the one row that a stall can still flip, at three seconds between submitting a task and starting
 it. And the bar for recording-fed detectors is still that the detector separates what it was told:
 `PairEvidence` holds them below `VERDICT` for that reason, and a pair does not change it.
 
@@ -2436,7 +2436,7 @@ the agent, and were as stated on their first run.
 
 **Where it stops.** With these pairs, the two #542 added, the commons-lang3 one and the two #545
 added below, the Guava service pair (#736) and the Guava HMAC hasher pair (#1321),
-21 of the 54 agent-fed detectors are measured in both directions on call sites inside a library.
+21 of the 74 agent-fed detectors are measured in both directions on call sites inside a library.
 `LibraryReach` records why the other 33 are not,
 and `EveryAgentFedDetectorIsReachedThroughALibraryTest` holds that list to both directions:
 
@@ -2578,7 +2578,7 @@ latest on Maven Central (read 2026-12-05), which are also the versions the repor
 | HdrHistogram 2.2.2 | `WriterReaderPhaser.flipPhase` drops the interrupt | #1874 | `InterruptSwallowingLibraryDefectTest` | InterruptMonitor (FACT) names the method | JDK code doing the same jobs: no interrupt finding |
 | Eclipse Collections 13.0.0 | `ConcurrentHashMap` resize drops the interrupt | #1878 | same | InterruptMonitor (FACT) names `waitForAllResizers` | same |
 | Netty 4.2.21 | `HashedWheelTimer.start` drops the interrupt | #1881 | same | InterruptMonitor (FACT) names the method | same |
-| Commons JCS 3.2.1 | `putSafe` lets two callers win one key | #1876 | `CommonsJcsLibraryDefectTest` | invariant after a rendezvous; no detector (#1615) | a lock around `putSafe` |
+| Commons JCS 3.2.1 | `putSafe` lets two callers win one key | #1876 | `CommonsJcsLibraryDefectTest` | each call a claim, checked against `SequentialSpec.winners(1)` (#1940); no detector (#1615) | a lock around `putSafe` |
 | Commons Configuration 2.15.1 | `getList` throws `ConcurrentModificationException` | #1877 | `CommonsConfigurationLibraryDefectTest` | the body throws | add and read as one locked step |
 | Prometheus client_java 1.10.0 | `inc()` racing `clear()` throws or loses later increments | #1880 | `PrometheusClientLibraryDefectTest` | the body throws, or the after-run increment is missing | calls serialized |
 | Quartz 2.5.2 | `deleteJob` throws when its trigger completes during the call | #1882 | `QuartzLibraryDefectTest` | the body throws | jobs scheduled an hour ahead |
@@ -2586,18 +2586,21 @@ latest on Maven Central (read 2026-12-05), which are also the versions the repor
 | Apache MINA SSHD 2.20.1 | `ClientChannel.waitFor` and `awaitUninterruptibly` drop the interrupt | #1889 | `InterruptSwallowingLibraryDefectTest` | InterruptMonitor (FACT) names `AbstractClientChannel.waitFor` and `DefaultSshFuture.await0` | a timed wait on a JDK future: no interrupt finding |
 | Flyway 13.13.0 | schema creation retries drop the interrupt | #1891 | same | InterruptMonitor (FACT) names `DbSchemas.create` | a retry that restores the interrupt: no finding |
 | Liquibase 5.0.4 | concurrent `update()`, one database each, leaves changelog locks held | #1892 | `LiquibaseLibraryDefectTest` | the lock row after `update()` returns | updates one at a time under a lock |
-| Agroal 3.3 | closing a connection commits its open transaction | #1895 | `ConnectionPoolLibraryDefectTest` | the balances after a failed transfer | HikariCP 7.1.0 rolls back |
+| Agroal 3.3 | closing a connection commits its open transaction | #1895 | `ConnectionPoolLibraryDefectTest` | each lend probed for the balances adding up, checked against `SequentialSpec.cleanLoans(1)` (#1941) | HikariCP 7.1.0 rolls back |
 | Agroal 3.3 | two threads closing one handle at once break the pool | #1896 | same | each borrower after the closes gets a working, unshared session | the same closes under a lock |
-| Vibur DBCP 26.0 | close never rolls back; the next borrower commits the half | #1898 | same | the balances after a failed transfer | HikariCP 7.1.0 rolls back |
+| Vibur DBCP 26.0 | close never rolls back; the next borrower commits the half | #1898 | same | each lend probed for the balances adding up, checked against `SequentialSpec.cleanLoans(1)` (#1941) | HikariCP 7.1.0 rolls back |
 | Apache Velocity 2.5 | `DuckType` caches are plain `HashMap`s every renderer writes | #1913 | `VelocityLibraryDefectTest` | SharedCollectionDetector names `DuckType` after every worker clears the cache under a lock | rendering under a lock: no such finding |
 | Apache Camel 4.24.0 | filter and choice counters are plain `long` increments | #1914 | `CamelLibraryDefectTest` | AtomicityValidator (PROMPT) names `FilterProcessor.filtered` and `ChoiceProcessor.notFiltered` | routing under a lock: no finding, every count arrives |
 | Spring Security 7.2.0 | simultaneous logins bypass `maximumSessions = 1` | #1890 | `SpringSecurityLibraryDefectTest` | live sessions of the round's user after a rendezvous | the same logins one at a time under a lock |
-| Eclipse JGit 7.8.1 | on reftable, threads sharing one `Repository` all win one compare-and-swap | #1908 | `JGitLibraryDefectTest` | winners per expected tip after a rendezvous | read, commit and update as one locked step |
+| Eclipse JGit 7.8.1 | on reftable, threads sharing one `Repository` all win one compare-and-swap | #1908 | `JGitLibraryDefectTest` | each update a claim on its expected tip, checked against `SequentialSpec.winners(1)` (#1940) | read, commit and update as one locked step |
 | Netflix Hollow 7.17.0 | `HollowSparseIntegerSet` loses ids on every delta that modifies them | #1928 | `HollowLibraryDefectTest` | ids the set holds after 30 deltas | a `HollowPrimaryKeyIndex` on the same deltas keeps all |
+| JGroups 5.5.8 | `NAKACK2` counts sends with `++` on a plain `int` | #1885 | `AgentPairLibraryDefectTest` (#2083), also an agent pair in `Corpus` | AtomicityValidator names `NAKACK2.num_messages_sent` | one sender at a time: no such finding |
+| Apache MINA 2.2.10 | `TextLineEncoder` shares one `CharsetEncoder` per session | #1886 | same | SharedCharsetCoderDetector | a session per call: no finding |
 
 Of the first eight, three are named by a detector, all of them lost interrupts; of the second
-batch's eight, four are (two lost interrupts, Velocity's and Camel's races), and the third batch's three none, so seven of nineteen in all. The rest are caught by an assertion the test author wrote, with async-test-lib supplying the contention and the
-rendezvous; #1937 tracks that split across every finding. `AsyncTestConfig.builder()` starts from
+batch's eight, four are (two lost interrupts, Velocity's and Camel's races), the third batch's three none, and both agent-pair defect tests are (#2083), so nine of twenty-one in all. The rest are caught by an assertion the test author wrote, with async-test-lib supplying the contention and the
+rendezvous; [the attribution scorecard](async-findings-attribution.md) counts that split across every
+pinned finding (#1937). `AsyncTestConfig.builder()` starts from
 deadlock detection alone, as `AsyncTestRunner` documents, so the tests set `detectAll(true)`.
 
 Two results from writing them. Dropwizard's reservoir overshoot (#1875) is not

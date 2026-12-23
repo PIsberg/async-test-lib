@@ -1,6 +1,6 @@
 # Netty 4.2.21 `HashedWheelTimer`: the first `newTimeout()` clears the caller's interrupt flag
 
-**Verdict:** confirmed defect (**[P3]**, low severity, deterministic: first `newTimeout()` / `start()` unconditionally clears caller's interrupt flag). A thread whose interrupt flag is set and that schedules the first task on a fresh `HashedWheelTimer` returns from `newTimeout()` with the flag cleared, **in 50 of 50 attempts in each of 3 runs, without the agent**. The detectors named the exact catch block. A three-line fix passes 3 of 3 runs. This is the third swallowed-interrupt defect in this hunt, after HdrHistogram ([05](05-hdrhistogram.md)) and Eclipse Collections ([12](12-eclipse-collections.md)). Not submitted upstream.
+**Verdict:** confirmed defect (**[P3]**, low severity, deterministic: first `newTimeout()` / `start()` unconditionally clears caller's interrupt flag). A thread whose interrupt flag is set and that schedules the first task on a fresh `HashedWheelTimer` returns from `newTimeout()` with the flag cleared, **in 50 of 50 attempts in each of 3 runs, without the agent**. The detectors named the exact catch block. A three-line fix passes 3 of 3 runs. This is the third swallowed-interrupt defect in this hunt, after HdrHistogram ([05](05-hdrhistogram.md)) and Eclipse Collections ([12](12-eclipse-collections.md)). Reported upstream on 2026-12-07 (see Upstream below).
 
 ## How @AsyncTest was used
 
@@ -77,3 +77,7 @@ if (interrupted) {
 - **Netty `HashedWheelTimer` (other)**: DaemonThreadHygieneDetector (VERDICT) flagged the timer's worker `pool-2-thread-1` as non-daemon and alive at analysis. The probe stops the timer in `@AfterEach`, which runs after analysis, and the default thread factory makes non-daemon threads by design. That fits the earlier report that thread checks run before `@AfterEach` (#1576 territory). Not a Netty defect.
 - **Kryo 5.7.1 `Pool`** (thread-safe, max 4): no instance obtained twice at once, at most 4 free, all round trips correct. AtomicityValidator (PROMPT) on `Pool.peak`, a statistics field, not investigated. Clean.
 - **Prometheus simpleclient 0.16.0** (the legacy client), the same `inc()`/`clear()` race as in [17](17-prometheus-client.md): passed, with no exception and no lost increment. Its `clear()` rebuilds `noLabelsChild` straight away, and `inc()` reads the field once, so the 1.x defect is not in the legacy client. AtomicityValidator still flags `SimpleCollector.noLabelsChild` (PROMPT).
+
+## Upstream
+
+Reported upstream on 2026-12-07 as [netty/netty#18712](https://github.com/netty/netty/issues/18712), see [the upstream reports list](../upstream-reports.md).

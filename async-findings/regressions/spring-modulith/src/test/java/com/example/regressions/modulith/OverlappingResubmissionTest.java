@@ -1,11 +1,14 @@
 package com.example.regressions.modulith;
 
+// caught-by #1902: SPEC RunOutcomes.assertRunAtMostOnce
+
+import com.example.regressions.usefulness.Usefulness;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.springframework.context.ConfigurableApplicationContext;
 import org.springframework.modulith.events.FailedEventPublications;
 import org.springframework.modulith.events.ResubmissionOptions;
-import se.deversity.asynctest.AsyncTestContext;
-import se.deversity.asynctest.AsyncTestRunner;
+import se.deversity.asynctest.RunOutcomes;
 
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
@@ -31,7 +34,9 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * {@code FailedEventPublications.resubmit}, one per instance, the second with a filter that spends
  * 5 ms per publication, the report's way of putting it behind the first between reading the list
  * and claiming a row (two calls in lockstep did not collide in the report). The invariant: every
- * publication is handled successfully exactly once. The twin makes the same two calls one at a
+ * publication is handled successfully exactly once, which {@link RunOutcomes#assertRunAtMostOnce()}
+ * checks with each publication as an accepted submission and each successful handling as a run
+ * (#1939). The twin makes the same two calls one at a
  * time, under one lock, as a scheduler lock across instances would.
  */
 class OverlappingResubmissionTest {
@@ -47,8 +52,10 @@ class OverlappingResubmissionTest {
         try {
             Object schedulerLock = new Object();
             long base = ORDERS.getAndAdd(ROUNDS * EVENTS);
+            RunOutcomes outcomes = new RunOutcomes();
+            Shop.OUTCOMES.set(outcomes);
             AtomicInteger bodies = new AtomicInteger();
-            AsyncTestRunner.run(config(2, ROUNDS).build(), () -> {
+            Usefulness.run(config(2, ROUNDS).build(), () -> {
                 int body = bodies.getAndIncrement();
                 int index = body / 2;
                 boolean firstInstance = body % 2 == 0;
@@ -56,10 +63,11 @@ class OverlappingResubmissionTest {
                 if (firstInstance) {
                     for (long order = from; order < from + EVENTS; order++) {
                         Shop.publish(first, order);
+                        outcomes.recordSubmission(order, true);
                     }
                     Shop.await(first, "FAILED", EVENTS);
                 }
-                AsyncTestContext.rendezvous(); // 20 publications have failed once
+                Usefulness.meet(); // 20 publications have failed once
                 ConfigurableApplicationContext app = firstInstance ? first : second;
                 ResubmissionOptions options = firstInstance ? ResubmissionOptions.defaults()
                         : ResubmissionOptions.defaults().withFilter(publication -> {
@@ -78,28 +86,16 @@ class OverlappingResubmissionTest {
                 } else {
                     failed.resubmit(options);
                 }
-                AsyncTestContext.rendezvous(); // both resubmissions have returned
+                Usefulness.meet(); // both resubmissions have returned
                 if (firstInstance) {
                     Shop.await(first, "COMPLETED", (index + 1) * EVENTS);
                     Shop.awaitIdle(first);
                     Shop.awaitIdle(second);
-                    int twice = 0;
-                    int never = 0;
-                    for (long order = from; order < from + EVENTS; order++) {
-                        AtomicInteger handled = Shop.HANDLED.get(order);
-                        if (handled == null) {
-                            never++;
-                        } else if (handled.get() > 1) {
-                            twice++;
-                        }
-                    }
-                    if (twice > 0) {
-                        throw new AssertionError(twice + " of " + EVENTS
-                                + " failed publications were handled successfully more than once in round " + index);
-                    }
-                    if (never > 0) {
-                        throw new AssertionError(never + " of " + EVENTS + " failed publications were never handled in round "
-                                + index + ", registry " + Shop.statuses(first));
+                    try {
+                        outcomes.assertRunAtMostOnce();
+                    } catch (AssertionError e) {
+                        throw new AssertionError("round " + index + ", registry " + Shop.statuses(first) + ": "
+                                + e.getMessage(), e);
                     }
                 }
             });
@@ -110,10 +106,11 @@ class OverlappingResubmissionTest {
     }
 
     @Test
+    @Tag("async-finding-1902")
     void overlappingResubmissionsHandleAPublicationTwice() {
         Throwable thrown = assertThrows(Throwable.class, () -> run(false));
         String chain = causeChain(thrown);
-        assertTrue(chain.contains("failed publications were handled successfully more than once"), chain);
+        assertTrue(chain.contains("ids ran more than once"), chain);
     }
 
     @Test

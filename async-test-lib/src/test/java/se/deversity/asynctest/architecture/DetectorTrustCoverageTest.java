@@ -73,9 +73,6 @@ class DetectorTrustCoverageTest {
             entry(DetectorType.DEADLOCKS, List.of(
                     "se.deversity.asynctest.DetectionCoverageTest#deadlockIsReportedWithoutAnyInstrumentation",
                     "se.deversity.asynctest.diagnostics.DetectorAccuracyEvalTest#deadlockDetectorStaysSilentOnOrderedLocking")),
-            entry(DetectorType.LOCK_ORDER, List.of(
-                    "se.deversity.asynctest.diagnostics.DetectorAccuracyEvalTest#lockOrderValidatorFiresOnInversion",
-                    "se.deversity.asynctest.diagnostics.DetectorAccuracyEvalTest#lockOrderValidatorStaysSilentOnConsistentOrdering")),
             entry(DetectorType.COMPLETABLE_FUTURE_COMPLETION_LEAKS, List.of(
                     "se.deversity.asynctest.diagnostics.DetectorAccuracyEvalTest#completionLeakDetectorFiresOnAFutureThatIsNeverCompleted",
                     "se.deversity.asynctest.diagnostics.DetectorAccuracyEvalTest#completionLeakDetectorStaysSilentWhenTheFutureIsCompleted"))

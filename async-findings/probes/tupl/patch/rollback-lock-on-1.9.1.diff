@@ -1,0 +1,31 @@
+--- a/src/main/java/org/cojen/tupl/core/LocalTransaction.java
++++ b/src/main/java/org/cojen/tupl/core/LocalTransaction.java
+@@ -683,11 +683,16 @@
+     }
+ 
+     private void doRollbackAll(int hasState) throws IOException {
++        CommitLock.Shared held = null;
++        try {
+         if (hasState != 0) {
+             if ((hasState & HAS_PREPARE) != 0 && tryPreparedRollback()) {
+                 return;
+             }
+ 
++            // released below, once the undo log is no longer registered
++            held = mDatabase.commitLock().acquireShared();
++
+             if ((hasState & (HAS_SCOPE | HAS_COMMIT)) != 0) {
+                 try {
+                     mContext.redoRollbackFinal(mRedo, mTxnId);
+@@ -714,6 +719,11 @@
+         }
+ 
+         mTxnId = 0;
++        } finally {
++            if (held != null) {
++                held.release();
++            }
++        }
+     }
+ 
+     /**

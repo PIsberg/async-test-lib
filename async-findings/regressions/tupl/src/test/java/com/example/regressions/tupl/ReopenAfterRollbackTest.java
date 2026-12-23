@@ -1,13 +1,15 @@
 package com.example.regressions.tupl;
 
+// caught-by #1934: INVARIANT
+
+import com.example.regressions.usefulness.Usefulness;
 import org.cojen.tupl.Database;
 import org.cojen.tupl.DatabaseConfig;
 import org.cojen.tupl.DurabilityMode;
 import org.cojen.tupl.Index;
 import org.cojen.tupl.Transaction;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
-import se.deversity.asynctest.AsyncTestContext;
-import se.deversity.asynctest.AsyncTestRunner;
 
 import java.io.IOException;
 import java.io.UncheckedIOException;
@@ -47,6 +49,13 @@ class ReopenAfterRollbackTest {
     private static final long OPEN_SECONDS = 10;
 
     /**
+     * Well past the 100 ms a round writes for. With one thread nobody stops the writer, and one that
+     * wrote until the run timed out filled the CI runner's disk (#2216). Short enough that reopening
+     * replays it well within {@link #OPEN_SECONDS}, or a slow machine would pass that off as the hang.
+     */
+    private static final long WRITE_SECONDS = 1;
+
+    /**
      * Not a {@code @TempDir}: a hung {@code open} keeps its round's files open for the rest of the
      * JVM, and JUnit fails the test when it cannot delete them. Rounds that reopened are deleted.
      */
@@ -84,12 +93,13 @@ class ReopenAfterRollbackTest {
     private void run(boolean rollBack, int rounds) throws Throwable {
         AtomicInteger bodies = new AtomicInteger();
         Map<Integer, Round> byRound = new ConcurrentHashMap<>();
-        AsyncTestRunner.run(config(2, rounds).build(), () -> {
+        Usefulness.run(config(2, rounds).build(), () -> {
             int body = bodies.getAndIncrement();
             Round round = byRound.computeIfAbsent(body / 2, this::newRound);
-            AsyncTestContext.rendezvous(); // both workers have the round's database
+            Usefulness.meet(); // both workers have the round's database
             if (body % 2 == 0) {
-                for (long n = 1; !round.stop().get(); n++) {
+                long end = System.nanoTime() + TimeUnit.SECONDS.toNanos(WRITE_SECONDS);
+                for (long n = 1; !round.stop().get() && System.nanoTime() < end; n++) {
                     Transaction txn = round.db().newTransaction();
                     try {
                         for (int k = 0; k < RECORDS; k++) {
@@ -112,7 +122,7 @@ class ReopenAfterRollbackTest {
                     round.stop().set(true);
                 }
             }
-            AsyncTestContext.rendezvous(); // the writer has stopped between two transactions
+            Usefulness.meet(); // the writer has stopped between two transactions
             if (body % 2 == 0) {
                 round.db().close();
                 reopen(round, body / 2);
@@ -163,6 +173,7 @@ class ReopenAfterRollbackTest {
     }
 
     @Test
+    @Tag("async-finding-1934")
     void aCheckpointDuringARollbackLeavesADatabaseThatNeverOpens() {
         Throwable thrown = assertThrows(Throwable.class, () -> run(true, 200));
         assertTrue(causeChain(thrown).contains("Database.open had not returned"), causeChain(thrown));

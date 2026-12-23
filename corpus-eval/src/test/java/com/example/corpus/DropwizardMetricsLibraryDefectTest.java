@@ -1,10 +1,11 @@
 package com.example.corpus;
 
-import com.codahale.metrics.MetricRegistry;
-import org.junit.jupiter.api.Test;
-import se.deversity.asynctest.AsyncTestRunner;
+// caught-by #1883: EXCEPTION counter racing remove throws a false type error
 
-import java.util.concurrent.ThreadLocalRandom;
+import com.codahale.metrics.MetricRegistry;
+import org.junit.jupiter.api.Tag;
+import org.junit.jupiter.api.Test;
+
 
 import static com.example.corpus.LibraryDefectRuns.causeChain;
 import static com.example.corpus.LibraryDefectRuns.config;
@@ -28,7 +29,8 @@ class DropwizardMetricsLibraryDefectTest {
     private static void registry(boolean locked) throws Throwable {
         MetricRegistry registry = new MetricRegistry();
         Object lock = new Object();
-        AsyncTestRunner.run(config(6, locked ? 50 : 3000).build(), () -> {
+        LibraryDefectRuns.run(config(6, locked ? 50 : 3000).build(), () -> {
+            java.util.SplittableRandom random = LibraryDefectRuns.random(); // a replay draws what the failing round drew (#1943)
             // One name for every call, 100 calls a body: the false error needs a register that
             // loses to another thread and a remove before the loser reads the name again. With
             // four names and one call a body it missed in 1 of 5 local runs, with four names and
@@ -37,7 +39,7 @@ class DropwizardMetricsLibraryDefectTest {
             // round, so the 3,000-round cap costs time only on a run that never races.
             for (int i = 0; i < 100; i++) {
                 String name = "c";
-                boolean remove = ThreadLocalRandom.current().nextInt(3) == 0;
+                boolean remove = random.nextInt(3) == 0;
                 if (locked) {
                     synchronized (lock) {
                         counterOrRemove(registry, name, remove);
@@ -58,6 +60,7 @@ class DropwizardMetricsLibraryDefectTest {
     }
 
     @Test
+    @Tag("async-finding-1883")
     void counterRacingRemoveThrowsAFalseTypeError() {
         Throwable thrown = assertThrows(Throwable.class, () -> registry(false));
         assertTrue(causeChain(thrown).contains("already used for a different type of metric"), causeChain(thrown));

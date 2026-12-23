@@ -45,6 +45,21 @@ class DiscardedOfferWeavingTest {
      * because the weaver resolves the whole table against this class and throws for a missing one.
      */
     public static class StubConcurrencyHooks {
+        public static java.lang.ref.Cleaner.Cleanable cleanerRegister(java.lang.ref.Cleaner c, Object o, Runnable r) {
+            return c.register(o, r);
+        }
+
+        public static java.util.concurrent.CompletableFuture<Object> orTimeout(
+                java.util.concurrent.CompletableFuture<Object> f, long timeout, java.util.concurrent.TimeUnit unit) {
+            return f.orTimeout(timeout, unit);
+        }
+
+        public static java.util.concurrent.CompletableFuture<Object> completeOnTimeout(
+                java.util.concurrent.CompletableFuture<Object> f, Object value, long timeout,
+                java.util.concurrent.TimeUnit unit) {
+            return f.completeOnTimeout(value, timeout, unit);
+        }
+
         public static void acquire(Semaphore s) throws InterruptedException {
             s.acquire();
         }
@@ -1537,6 +1552,34 @@ class DiscardedOfferWeavingTest {
 
         public static void submitResultDiscarded(java.util.concurrent.Future<?> f) {
             // the discard rows this test never reaches but the table resolves
+        }
+
+        public static void submitResultDiscarded(java.util.concurrent.Future<?> f, String callSite) {
+            submitResultDiscarded(f);
+        }
+
+        public static java.util.concurrent.ScheduledFuture<?> scheduleAtFixedRate(
+                java.util.concurrent.ScheduledExecutorService x, Runnable t, long d, long p,
+                TimeUnit u, String callSite) {
+            return x.scheduleAtFixedRate(t, d, p, u);
+        }
+
+        public static java.util.concurrent.ScheduledFuture<?> scheduleWithFixedDelay(
+                java.util.concurrent.ScheduledExecutorService x, Runnable t, long d, long p,
+                TimeUnit u, String callSite) {
+            return x.scheduleWithFixedDelay(t, d, p, u);
+        }
+
+        public static void scheduleResultDiscarded(java.util.concurrent.ScheduledFuture<?> f, String callSite) {
+            scheduleResultDiscarded(f);
+        }
+
+        public static void asyncResultDiscarded(java.util.concurrent.CompletableFuture<?> f, String callSite) {
+            asyncResultDiscarded(f);
+        }
+
+        public static void threadLocalSet(ThreadLocal<?> local, Object value, String callSite) {
+            threadLocalSet(local, value);
         }
 
         public static java.util.concurrent.ScheduledFuture<?> scheduleAtFixedRate(

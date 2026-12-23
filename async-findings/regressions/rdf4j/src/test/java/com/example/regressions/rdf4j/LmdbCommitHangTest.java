@@ -1,16 +1,18 @@
 package com.example.regressions.rdf4j;
 
+// caught-by #1922: INVARIANT
+
+import com.example.regressions.usefulness.Usefulness;
 import org.eclipse.rdf4j.model.IRI;
 import org.eclipse.rdf4j.model.ValueFactory;
 import org.eclipse.rdf4j.model.impl.SimpleValueFactory;
 import org.eclipse.rdf4j.repository.RepositoryConnection;
 import org.eclipse.rdf4j.repository.sail.SailRepository;
 import org.eclipse.rdf4j.sail.lmdb.LmdbStore;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.EnabledOnOs;
 import org.junit.jupiter.api.condition.OS;
-import se.deversity.asynctest.AsyncTestContext;
-import se.deversity.asynctest.AsyncTestRunner;
 
 import java.io.File;
 import java.util.Arrays;
@@ -50,11 +52,21 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * removals on one worker, as the report's control did, and must leave exactly the two statements
  * neither step removes. The stores live under {@code target/}: a hung store keeps its files open,
  * and shutting it down would hang as well, so the defective run never shuts it down.
+ *
+ * <p>In the usefulness comparison's {@code @AsyncTest} defaults mode the workers are virtual
+ * threads, and step 1 did not commit in 3 of 3 runs on Windows 11, JDK 25 (#2119): the first worker
+ * waits in {@code mdb_txn_begin} from {@code TripleStore.startTransaction}, the removal's own begin
+ * right after the load (a thread dump at 60 s, #2158). That is finding 3 in its never-returns form,
+ * the commit after a bulk load in a JVM using virtual threads (report 84; also #1922), whose load
+ * transaction runs on rdf4j's own virtual ingest thread. So that mode stopped on finding 3 before
+ * step 2 could reach finding 2, which this test asserts, and reads 0 of 3. The twin stops on finding
+ * 3 there too; its shutdown is bounded, so the class still ends, with the twin failed.
  */
 class LmdbCommitHangTest {
 
     private static final int MANY = 30_000;
     private static final long STUCK_MS = 15_000;
+    private static final long SHUTDOWN_MS = 30_000;
     private static final ValueFactory VF = SimpleValueFactory.getInstance();
     private static final IRI P = VF.createIRI("urn:x:p");
     private static final IRI O = VF.createIRI("urn:x:o");
@@ -101,6 +113,7 @@ class LmdbCommitHangTest {
     }
 
     @Test
+    @Tag("async-finding-1922")
     @EnabledOnOs(value = OS.WINDOWS, disabledReason = "the report saw both orders commit on Linux (finding 2)")
     void commitAfterRemovalsOnTwoThreadsNeverReturns() throws InterruptedException {
         SailRepository repository = store();
@@ -121,7 +134,7 @@ class LmdbCommitHangTest {
             }
         });
         Throwable thrown = assertThrows(Throwable.class, () ->
-                AsyncTestRunner.run(config(2, 1).timeoutMs(80_000).build(), () -> {
+                Usefulness.run(config(2, 1).timeoutMs(80_000).build(), () -> {
                     boolean first = bodies.getAndIncrement() == 0;
                     if (first) {
                         phase.set("loading");
@@ -130,7 +143,7 @@ class LmdbCommitHangTest {
                         removeOne(repository);
                         phase.set("step 1 committed");
                     }
-                    AsyncTestContext.rendezvous(); // step 1 has committed before step 2 begins
+                    Usefulness.meet(); // step 1 has committed before step 2 begins
                     if (!first) {
                         second.set(Thread.currentThread());
                         phase.set("step 2");
@@ -141,7 +154,8 @@ class LmdbCommitHangTest {
         // No shutDown: the stuck commit holds the store's branch lock, so it would hang too.
         watchdog.join(STUCK_MS);
         String chain = causeChain(thrown);
-        assertTrue(chain.contains("Test timed out after"), chain);
+        // the library's timeout, or the plain runner's under -Dasyncfindings.mode=plain (#2083)
+        assertTrue(chain.contains("Test timed out after") || chain.contains("did not finish in"), chain);
         assertEquals("step 2", phase.get(), "the run timed out, but not in step 2: " + chain);
         String stack = stackAtHang.get();
         assertTrue(stack.contains("mdb_txn_begin") && stack.contains("PersistentSetFactory.ensureResize"), stack);
@@ -152,19 +166,22 @@ class LmdbCommitHangTest {
         SailRepository repository = store();
         AtomicInteger bodies = new AtomicInteger();
         try {
-            AsyncTestRunner.run(config(2, 1).timeoutMs(75_000).build(), () -> {
+            Usefulness.run(config(2, 1).timeoutMs(75_000).build(), () -> {
                 if (bodies.getAndIncrement() == 0) {
                     load(repository);
                     removeOne(repository);
                     removeMany(repository);
                 }
-                AsyncTestContext.rendezvous();
+                Usefulness.meet();
             });
             try (RepositoryConnection c = repository.getConnection()) {
                 assertEquals(2, c.size(), "statements left after removing 30,001 of 30,003");
             }
         } finally {
-            repository.shutDown();
+            // Bounded: where the twin stops on finding 3 (virtual workers, #2158) the shutdown waits for
+            // that commit forever, and would keep the test JVM from ever finishing.
+            Thread closer = Thread.ofPlatform().daemon().start(repository::shutDown);
+            closer.join(SHUTDOWN_MS);
         }
     }
 }

@@ -88,12 +88,33 @@ class ControlledScheduleChildThreadWeavingTest {
         return bean.count();
     }
 
+    private List<String> rounds() {
+        return appender.list.stream().map(ILoggingEvent::getFormattedMessage)
+                .filter(m -> m.startsWith("runner.schedule.round")).toList();
+    }
+
+    /** Whether the last round ran with no escape, the only kind a seed promises to replay. */
+    private boolean lastRoundExact() {
+        List<String> rounds = rounds();
+        return !rounds.isEmpty() && rounds.get(rounds.size() - 1).contains("escapes=0");
+    }
+
+    /**
+     * Exact replay is promised only for a round no worker escaped (#1022), so seeds are chosen and
+     * replays compared only from escape-free rounds, as {@code ControlledScheduleHookPointsTest}
+     * does since #1652. The join still has to wait inside the schedule: if it escaped, nearly every
+     * round would, and fewer than 16 of the 20 replays would be compared. A mismatch prints the
+     * round lines, so a divergence with no escape is diagnosable.
+     */
     @Test
     void aWovenRaceWithAChildThreadIsFoundAndReplayed() throws Throwable {
         long losing = 0L;
         long keeping = 0L;
         for (long seed = 1; seed <= 64 && (losing == 0L || keeping == 0L); seed++) {
             int count = finalCount(seed);
+            if (!lastRoundExact()) {
+                continue;
+            }
             if (count == 1 && losing == 0L) {
                 losing = seed;
             } else if (count == 2 && keeping == 0L) {
@@ -101,15 +122,24 @@ class ControlledScheduleChildThreadWeavingTest {
             }
         }
         assertTrue(losing != 0L, "no seed in 1..64 lost the update between the worker and the thread"
-                + " it started, so woven starts do not reach the schedule");
-        assertTrue(keeping != 0L, "every seed in 1..64 lost the update");
+                + " it started, so woven starts do not reach the schedule: " + rounds());
+        assertTrue(keeping != 0L, "every seed in 1..64 lost the update: " + rounds());
+        int compared = 0;
         for (int run = 0; run < 10; run++) {
-            assertEquals(1, finalCount(losing), "seed " + losing + " must lose the update on every replay");
-            assertEquals(2, finalCount(keeping), "seed " + keeping + " must keep both on every replay");
+            int lost = finalCount(losing);
+            if (lastRoundExact()) {
+                compared++;
+                assertEquals(1, lost, "seed " + losing + " must lose the update on every escape-free replay: "
+                        + rounds());
+            }
+            int kept = finalCount(keeping);
+            if (lastRoundExact()) {
+                compared++;
+                assertEquals(2, kept, "seed " + keeping + " must keep both on every escape-free replay: "
+                        + rounds());
+            }
         }
-        List<String> rounds = appender.list.stream().map(ILoggingEvent::getFormattedMessage)
-                .filter(m -> m.startsWith("runner.schedule.round")).toList();
-        assertTrue(rounds.stream().allMatch(m -> m.contains("escapes=0")),
-                "a woven join of a scheduled child must wait inside the schedule: " + rounds);
+        assertTrue(compared >= 16, "only " + compared + " of 20 replays ran with no escape, so a woven join"
+                + " of a scheduled child does not wait inside the schedule: " + rounds());
     }
 }

@@ -1,0 +1,50 @@
+--- a/metrics-core/src/main/java/com/codahale/metrics/ExponentiallyDecayingReservoir.java
++++ b/metrics-core/src/main/java/com/codahale/metrics/ExponentiallyDecayingReservoir.java
+@@ -63,6 +63,11 @@
+      *              will be towards newer values
+      * @param clock the clock used to timestamp samples and track rescaling
+      */
++    // Guards the choice between filling and replacing, so the reservoir never holds more than size samples.
++    // held is the number of samples in values; rescale() resets it under the write lock.
++    private final Object insertLock = new Object();
++    private int held;
++
+     public ExponentiallyDecayingReservoir(int size, double alpha, Clock clock) {
+         this.values = new ConcurrentSkipListMap<>();
+         this.lock = new ReentrantReadWriteLock();
+@@ -98,15 +103,16 @@
+             final WeightedSample sample = new WeightedSample(value, itemWeight);
+             final double priority = itemWeight / ThreadLocalRandom.current().nextDouble();
+ 
+-            final long newCount = count.incrementAndGet();
+-            if (newCount <= size || values.isEmpty()) {
+-                values.put(priority, sample);
+-            } else {
+-                Double first = values.firstKey();
+-                if (first < priority && values.putIfAbsent(priority, sample) == null) {
+-                    // ensure we always remove an item
+-                    while (values.remove(first) == null) {
+-                        first = values.firstKey();
++            count.incrementAndGet();
++            synchronized (insertLock) {
++                if (held < size) {
++                    if (values.put(priority, sample) == null) {
++                        held++;
++                    }
++                } else {
++                    final Double first = values.firstKey();
++                    if (first < priority && values.putIfAbsent(priority, sample) == null) {
++                        values.remove(first);
+                     }
+                 }
+             }
+@@ -182,7 +188,8 @@
+                 }
+ 
+                 // make sure the counter is in sync with the number of stored samples.
+-                count.set(values.size());
++                held = values.size();
++                count.set(held);
+             }
+         } finally {
+             unlockForRescale();

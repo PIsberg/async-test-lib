@@ -32,6 +32,8 @@ Both are the same on `master` (`jeromq-core`, by reading).
 
 Searched zeromq/jeromq for the bind overwrite and for close hangs. No report of finding 1 was found. [#582](https://github.com/zeromq/jeromq/issues/582) (closed, "ZContext.destroy() irregularly hangs") shows a similar symptom; whether it has this cause is not established. Nothing was filed upstream.
 
+Reported upstream on 2026-12-07 as [zeromq/jeromq#1029](https://github.com/zeromq/jeromq/issues/1029), see [the upstream reports list](../upstream-reports.md).
+
 ## What held
 
 A tcp bind conflict leaves the owner in place. Closing after the workers have stopped returned every time.

@@ -38,6 +38,13 @@ import java.lang.invoke.VarHandle;
  */
 public final class TelemetryEventBuffer {
 
+    /**
+     * The {@code constantTag} of an access to a field its method caches a computed value in, whose
+     * store carries that value as its stored identity (#1252). The agent's
+     * {@code FieldAccessWeaver.SINGLE_CHECK_CACHE}.
+     */
+    private static final int SINGLE_CHECK_CACHE = Integer.MIN_VALUE + 1;
+
     /** Callback invoked by the consumer for each drained event. */
     @FunctionalInterface
     public interface DrainCallback {
@@ -225,7 +232,12 @@ public final class TelemetryEventBuffer {
          * @param afterVolatileRead whether a volatile field of the owner was read first
          * @param ownMonitor        identity hash of the receiver when its monitor was held, else 0
          * @param methodMonitor     identity hash of the synchronized method's monitor, else 0
-         * @param storedIdentity    identity hash of the reference this write stored, 0 when unknown
+         * @param storedIdentity    identity hash of the reference this write stored, 0 when unknown;
+         *                          the stored {@code int} itself when {@code constantTag} is
+         *                          {@code Integer.MIN_VALUE + 1}, the mark of an access to a field
+         *                          its method caches a computed value in (#1252). The overloads
+         *                          without {@code receiver} never see that mark: they get 0 and
+         *                          {@code Integer.MIN_VALUE}
          * @param receiver          the object the field belongs to, {@code null} for a static
          *                          field or when the producer did not have it
          * @param stamp             the producer's {@link HappensBefore} clock at the access,
@@ -240,8 +252,10 @@ public final class TelemetryEventBuffer {
                              int identity, boolean afterVolatileRead, int ownMonitor,
                              int methodMonitor, int storedIdentity, @Nullable Object receiver,
                              HappensBefore.@Nullable Stamp stamp, long round) {
-            onEvent(threadId, targetField, isWrite, lockFingerprint, volatileField, constantTag,
-                    identity, afterVolatileRead, ownMonitor, methodMonitor, storedIdentity);
+            boolean cached = constantTag == SINGLE_CHECK_CACHE;
+            onEvent(threadId, targetField, isWrite, lockFingerprint, volatileField,
+                    cached ? Integer.MIN_VALUE : constantTag,
+                    identity, afterVolatileRead, ownMonitor, methodMonitor, cached ? 0 : storedIdentity);
         }
 
         /**
@@ -644,6 +658,16 @@ public final class TelemetryEventBuffer {
             consumerCursor = localCursor;
         }
         return count;
+    }
+
+    /**
+     * {@return how many events {@link #drain} has handed to a callback so far} Read on any thread;
+     * the consumer moves it at the end of each drain (#2054).
+     *
+     * @since 1.15.1
+     */
+    public long drainedCount() {
+        return consumerCursor + 1;
     }
 
     /**

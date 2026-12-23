@@ -44,7 +44,7 @@ Three paths, depending on why you came.
 |----------|---------|
 | [BEST_PRACTICES.md](BEST_PRACTICES.md) | How to write an `@AsyncTest` that actually finds bugs |
 | [CONFIGURATION.md](CONFIGURATION.md) | Configuration options in depth |
-| [DETECTOR_CATALOG.md](DETECTOR_CATALOG.md) | All 149 detectors with buggy-vs-fixed examples, their trust tiers and what feeds each. Hub for the rows below |
+| [DETECTOR_CATALOG.md](DETECTOR_CATALOG.md) | All 169 detectors with buggy-vs-fixed examples, their trust tiers and what feeds each. Hub for the rows below |
 | [detector-catalog/01-foundations.md](detector-catalog/01-foundations.md) | Entries 1 to 8. Phases 1 to 3: deadlock, visibility, carrier pinning, pool deadlock, lock and ThreadLocal leaks, non-atomic collection updates, livelock |
 | [detector-catalog/02-phase-2-core-and-monitors.md](detector-catalog/02-phase-2-core-and-monitors.md) | Entries 9 to 28. Phase 2 core and monitors: false sharing, ABA, lock order, memory ordering, semaphores, CompletableFuture, SimpleDateFormat, parallel streams |
 | [detector-catalog/03-phase-2-additional-and-utilities.md](detector-catalog/03-phase-2-additional-and-utilities.md) | Entries 29 to 44. Phase 2 additional concurrency and utilities: latches, barriers, locks, double-checked locking, Phaser, StampedLock, ForkJoinPool |
@@ -57,7 +57,9 @@ Three paths, depending on why you came.
 | [detector-catalog/10-jdk-25-26.md](detector-catalog/10-jdk-25-26.md) | Entries 121 to 126. Phases 16 and 18: StableValue, StructuredTaskScope, Gatherer, LazyConstant, final-field mutation and KDF, wired into `detectAll` |
 | [detector-catalog/11-flow-and-ffm.md](detector-catalog/11-flow-and-ffm.md) | Entries 127 to 135. Phases 19 and 20: Flow publishers, confined arenas, memory segments, VarHandle, records, static-init deadlock, virtual-thread pooling, thread-per-task, SplittableRandom |
 | [detector-catalog/12-futures-scale-structured.md](detector-catalog/12-futures-scale-structured.md) | Entries 136 to 149. Phases 22 to 24: CompletableFuture publication, lambda capture, virtual-thread scale, JDK 26 scopes and lazy constants |
-| [ASYNC_ASSERT.md](ASYNC_ASSERT.md) | `AsyncAssert` — polling for side effects that land asynchronously — `AsyncFindings`, for asserting on what the detectors reported, `AsyncTestContext.rendezvous()`, for making a round's workers meet mid-body, `RunOutcomes`, for asserting that something happened exactly once, at most once, or with distinct values, and `OperationHistory`, for asserting that every round's results are linearizable |
+| [detector-catalog/13-lifecycle-and-io.md](detector-catalog/13-lifecycle-and-io.md) | Entries 150 to 163. Phase 27: resource lifecycle, I/O and context hand-off: a close racing its operations, a pooled object used after return, returned twice or lent twice, an alien callback run under its caller's lock, blocking I/O made under a lock, a timed-out attempt that still writes, context lost across an async hand-off, FileLocks taken by two threads of one JVM, selector key sets used off the loop, asynchronous channel overlaps and buffers in flight, mapped buffers used after unmap or past truncation, coroutines that catch their own cancellation and go on, coroutines still running after the run ends, overlapping emit on a FlowCollector and coroutines stuck on an open Channel, virtual threads holding their carrier inside blocking native calls |
+| [detector-catalog/14-synchronizers-and-executors.md](detector-catalog/14-synchronizers-and-executors.md) | Entries 164 to 169. Phase 28: misused synchronizers, executors and JDK services: a lock or condition used through its intrinsic monitor, a future whose task a full pool dropped in silence, one `ServiceLoader` used by several threads, a pool its unbounded queue keeps at its core size, a Cleaner action that blocks the Cleaner's thread, a file written after another thread had written it since the check |
+| [ASYNC_ASSERT.md](ASYNC_ASSERT.md) | `AsyncAssert` — polling for side effects that land asynchronously, and `assertDeliveryRecovers` with `LoopbackLink`, for a delivery that comes late after a dropped connection, and `assertSettles`, for a client that keeps reconnecting — `AsyncFindings`, for asserting on what the detectors reported, `AsyncTestContext.rendezvous()`, for making a round's workers meet mid-body, `RunOutcomes`, for asserting that something happened exactly once, at most once, or with distinct values, or that every call was called back exactly once, and `OperationHistory`, for asserting that every round's results are linearizable |
 | [MIGRATION.md](MIGRATION.md) | Moving an existing test suite onto `@AsyncTest` |
 | [migration/1.13.0.md](migration/1.13.0.md) | Upgrading from 1.12 to 1.13.0: the breaking changes, which ones compile and still change what runs, and the exact rewrite for each |
 
@@ -87,6 +89,7 @@ Three paths, depending on why you came.
 | [agent/scope-and-filtering.md](agent/scope-and-filtering.md) | The built-in ignores and how `includes` / `excludes` interact with them |
 | [agent/diagnostics.md](agent/diagnostics.md) | What the runner reports when a detector cannot see, and fixes for common attach failures |
 | [agent/limitations.md](agent/limitations.md) | What the agent does not see, stated plainly |
+| [agent/weaving.md](agent/weaving.md) | The exact instructions each weaver inserts, in which mode, and the module openings: the contract the hooks read |
 | [BENCHMARKING.md](BENCHMARKING.md) | Optional throughput-regression tracking |
 | [../load-tests/README.md](../load-tests/README.md) | The JMH/stress suite — what each benchmark can and cannot measure |
 | [LICENSING.md](LICENSING.md) | Issuing a commercial licence to a customer, the flags they run with, expiry and renewal. Hub for the rows below |
@@ -112,6 +115,7 @@ the order the pieces appear in a run, not alphabetical.
 | [architecture/reporting-pipeline.md](architecture/reporting-pipeline.md) | `Violation` → `Formatter` → report listeners |
 | [architecture/observability.md](architecture/observability.md) | Listener system, seen from the inside |
 | [architecture/logging.md](architecture/logging.md) | The two output channels, the `domain.event key=value` format, and which log events are pinned by tests |
+| [architecture/controlled-schedule.md](architecture/controlled-schedule.md) | The rules that keep a `controlledSchedule` seed replayable: what `grant()` may read, escapes, adopted threads and tasks, rendezvous |
 | [architecture/runtime-guarantees.md](architecture/runtime-guarantees.md) | License guard; the worker `latch.countDown()` guarantee |
 | [architecture/design-patterns.md](architecture/design-patterns.md) | ThreadLocal context, detector recording, barrier synchronization |
 | [architecture/file-structure.md](architecture/file-structure.md) | Where each package and class lives |
@@ -137,7 +141,8 @@ the order the pieces appear in a run, not alphabetical.
 | [architecture/diagrams.md](architecture/diagrams.md) | C4, sequence, class, activity and deployment diagrams + PlantUML sources |
 | [diagrams/README.md](diagrams/README.md) | The PlantUML sources and their rendered PNGs, one row per diagram |
 | [diagrams/GENERATE_DIAGRAMS.md](diagrams/GENERATE_DIAGRAMS.md) | Rendering the PlantUML sources locally (CLI, server or IDE plugin) |
-| [CHANGELOG.md](CHANGELOG.md) | Version history |
+| [CHANGELOG.md](CHANGELOG.md) | Version history, 1.14.0 and newer |
+| [CHANGELOG-ARCHIVE.md](CHANGELOG-ARCHIVE.md) | Version history, 1.13.2 and older |
 
 ## Releasing & distributing
 
@@ -169,6 +174,9 @@ document says so rather than being edited in place.
 | Document | Purpose |
 |----------|---------|
 | [../async-findings/README.md](../async-findings/README.md) | The famous-OSS probe hunt of 2026-11-28: 104 probe builds over widely used Java libraries, the results index and one report per signal, which the issues from #1576 on cite. The probes are outside the reactor and CI and pin the library versions their reports name; the isolated regression builds under `regressions/` run in `findings-regressions.yml` |
+| [analysis/async-findings-usefulness.md](analysis/async-findings-usefulness.md) | What `@AsyncTest` adds over a plain threaded test: each corpus-eval async-findings defect under one thread, a hand-written threaded test, `@AsyncTest` defaults with and without the agent, and its pinned settings, and whether the seed a failing round prints replays it under a controlled schedule (#1943), generated by `async-findings/usefulness-compare.sh` (#1936) |
+| [analysis/async-findings-attribution.md](analysis/async-findings-attribution.md) | How each pinned async-findings defect is caught (detector, ready-made check, the author's assertion, an exception, or a recorded miss), declared by a `// caught-by` line in each test and counted by `AsyncFindingsAttributionTest` (#1937) |
+| [analysis/async-findings-precision.md](analysis/async-findings-precision.md) | How often a `VERDICT` or `FACT` report on the async-findings probes was right: one row per report with the issue that fixed each wrong one, rerun on the current build, summary derived by `AsyncFindingsPrecisionTableTest` (#1942) |
 | [analysis/agent-feed-audit.md](analysis/agent-feed-audit.md) | Which agent-fed detector already reports five recording-only bug classes on unmodified code (none fully does), measured and pinned by `AgentFeedOverlapAuditTest`, and the seam for each port |
 | [analysis/detector-accuracy-eval.md](analysis/detector-accuracy-eval.md) | Measured detector behavior on buggy code vs its synchronized twin, enforced by `DetectorAccuracyEvalTest` |
 | [analysis/corpus-eval.md](analysis/corpus-eval.md) | Measured detector behavior on 139 subjects with a documented thread-safety contract, with the exposure denominator every rate is over, produced by the standalone `corpus-eval` module and its own `corpus.yml` workflow |

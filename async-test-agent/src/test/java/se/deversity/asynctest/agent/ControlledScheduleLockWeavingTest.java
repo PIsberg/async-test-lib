@@ -89,12 +89,17 @@ class ControlledScheduleLockWeavingTest {
 
     private void assertEveryRoundReplays(Consumer<LockGuardedCounters> increment,
                                          ToIntFunction<LockGuardedCounters> count) throws Throwable {
+        assertEveryRoundReplays(THREADS, increment, count);
+    }
+
+    private void assertEveryRoundReplays(int threads, Consumer<LockGuardedCounters> increment,
+                                         ToIntFunction<LockGuardedCounters> count) throws Throwable {
         for (long seed = 1; seed <= 20; seed++) {
             LockGuardedCounters counters = new LockGuardedCounters();
-            AsyncTestRunner.run(AsyncTestConfig.builder().threads(THREADS).invocations(1)
+            AsyncTestRunner.run(AsyncTestConfig.builder().threads(threads).invocations(1)
                     .replaySeed(seed).controlledSchedule(true).timeoutMs(60_000)
                     .licenseMockMode(true).build(), () -> increment.accept(counters));
-            assertEquals(THREADS, count.applyAsInt(counters), "seed " + seed + ": the lock guards the count");
+            assertEquals(threads, count.applyAsInt(counters), "seed " + seed + ": the lock guards the count");
         }
         List<String> rounds = appender.list.stream().map(ILoggingEvent::getFormattedMessage)
                 .filter(m -> m.startsWith("runner.schedule.round")).toList();
@@ -109,6 +114,16 @@ class ControlledScheduleLockWeavingTest {
     @Test
     void aSynchronizedIncrementReplaysWithNoEscape() throws Throwable {
         assertEveryRoundReplays(LockGuardedCounters::incrementUnderMonitor, LockGuardedCounters::monitorCount);
+    }
+
+    @Test
+    void aSynchronizedMethodIncrementReplaysWithNoEscape() throws Throwable {
+        // The monitor comes from the access flag, so the JVM takes it before any woven call: a peer
+        // the schedule handed the round blocked on it out of the schedule's sight (#2112). Two
+        // workers, because with two or more blocked on one monitor the JVM picks which gets it, and
+        // the schedule counts that as an escape.
+        assertEveryRoundReplays(2, LockGuardedCounters::incrementInSynchronizedMethod,
+                LockGuardedCounters::methodCount);
     }
 
     @Test

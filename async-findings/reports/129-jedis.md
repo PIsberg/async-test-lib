@@ -40,6 +40,8 @@ Patch (`probes/jedis/JedisSafeAuthenticator-sendLock.diff`, a private lock aroun
 
 `gh search issues --repo redis/jedis` for "isSubscribed volatile", "JedisPubSub subscribe thread", "concurrent subscribe lost", "pubsub thread safe": no result. "JedisSafeAuthenticator" finds one closed issue, #4780 "RESP3 Pub/Sub can fail on fast AUTH or PING replies", which is the reply side and does not mention concurrent senders. Neither defect is known upstream as far as that search shows. Nothing was posted upstream.
 
+Reported upstream on 2026-12-07 as [redis/jedis#4873](https://github.com/redis/jedis/issues/4873) (defect 1; defect 2 offered there), see [the upstream reports list](../upstream-reports.md).
+
 ## async-test-lib
 
 `PubSubTest`: 8 workers x 50 rounds, each calling `sub.subscribe` on one live `JedisPubSub`; `detectAll = true`. `PoolTest`: 8 x 100 borrow, INCR, set/get, pipeline, MULTI/EXEC on one `JedisPool`; `detectAll = true`.

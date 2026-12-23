@@ -73,7 +73,7 @@ So the two patches do not fix it. Runs of 1.9.1 without compaction also produced
 
 ## Upstream search
 
-`cojen/TuplDB` issues, 2026-12-05, queries: hang recovery, checkpoint rollback, redo replay deadlock, open hangs, snapshot corrupt, fragmented rollback, fragmented corrupt, undo corrupt. Nothing matching. The changelog on `master` was searched for rollback and checkpoint: nothing matching. Nothing was filed upstream.
+`cojen/TuplDB` issues, 2026-12-05, queries: hang recovery, checkpoint rollback, redo replay deadlock, open hangs, snapshot corrupt, fragmented rollback, fragmented corrupt, undo corrupt. Nothing matching. The changelog on `master` was searched for rollback and checkpoint: nothing matching. Nothing was filed upstream in this iteration. Defect 1 was reported upstream on 2026-12-06 as [cojen/TuplDB#126](https://github.com/cojen/TuplDB/issues/126), which mentions defects 2 and 3 and offers to file them; see [the upstream reports list](../upstream-reports.md).
 
 ## What held
 
@@ -128,3 +128,7 @@ mvn test -Dprobe.agent=                           # @AsyncTest, agent off; plain
 - Whether a database that hangs in recovery can be repaired by other means.
 - Whether either patch passes Tupl's own tests.
 - Defect 3 beyond the table: no cause, and no repro that fails every time.
+
+## Upstream
+
+Defect 2 reported upstream on 2026-12-07 as [cojen/TuplDB#127](https://github.com/cojen/TuplDB/issues/127) with `CheckpointDuringRollbackProbeTest`; see [the upstream reports list](../upstream-reports.md).

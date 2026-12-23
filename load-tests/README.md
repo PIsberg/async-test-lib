@@ -12,6 +12,7 @@ artefact, and it can point at any released version for a comparison.
 ./gradlew -p load-tests test -PasyncTestVersion=1.6.0    # compare against a release
 ./gradlew -p load-tests test -PloadTestFast=true         # CI subset
 ./gradlew -p load-tests jmh -PjmhIncludes=DetectorLifecycleBenchmark   # one class while iterating
+./gradlew -p load-tests jmh -PjmhIncludes=DetectorLifecycleBenchmark,AsyncTestBenchmark   # several, joined into one A|B pattern
 ```
 
 Results land in `results/<version>/` (`jmh.json`, `throughput.csv`, `memory.csv`, `env.txt`) and
@@ -89,9 +90,22 @@ inside JMH. It is the only way to see a deadlock between virtual threads.
 
 - Before #1682, `DeadlockDetector` took one dump before every run, even with every other detector
   off. That was the whole 14 ms floor. It now notes a thread id instead and takes no dump there.
-- With all detectors on, `StaticInitDeadlockDetector` still takes one dump when it is built, and
-  the sweep takes two (one per detector). A sampling profile of the warmed loop put 70% of
-  construction and 76% of the sweep in that dump. Issue #1830 tracks it.
+- Before #1830, `StaticInitDeadlockDetector` also took one dump when it was built, and a run's
+  sweep took two (one per detector). A sampling profile of the warmed loop put 70% of construction
+  and 76% of the sweep in that dump. It now notes a thread id too, and one sweep shares one dump.
+
+Measured for #1830 on 2026-12-12, JDK 25.0.5, Windows 11, back to back on one machine, in µs per
+operation:
+
+| Benchmark | before #1830 | after #1830 |
+|---|---|---|
+| `contextConstruction_allDetectors` | 3,832 ± 1,915 | 522 ± 343 |
+| `analyzeSweep_allDetectors` | 3,425 ± 1,273 | 3,974 ± 473 |
+
+The sweep did not move, and cannot here: the benchmark analyses one warm context again and again,
+and `StaticInitDeadlockDetector` caches its live sample after the first pass, so every later pass
+reads only `DeadlockDetector`'s dump, before and after. A real run analyses each context once and
+saves one dump there; `DeadlockDetectorTest` and `AnalysisSweepThreadDumpTest` pin that by count.
 
 ## Reading a comparison
 
@@ -113,7 +127,9 @@ an inner-loop half and a ring half, and the two are deliberately different instr
   cannot see a record path, so the same test also runs a body that records through the common
   ones and fails when that costs more than 25,000 bytes per execution beyond the empty body
   (1.37x the highest of 10,897 to 18,203 measured on JDK 21, 24 and 26, #752, #812), close
-  enough that a 16-byte object per access turns it red.
+  enough that a 16-byte object per access turns it red. A third body also gives an object back
+  to a pool 16 times and fails above 120,000 bytes per execution beyond the recording body (1.13x
+  the highest of 77,628 to 105,981 measured on JDK 21, 25 and 27, #2141).
 - **Nightly ring, compared:** `load-tests.yml` runs this fast sweep every night at 04:00 UTC and
   `tools/compare-baseline.sh` joins the fresh `throughput.csv` / `memory.csv` rows with the newest
   committed `results/<version>/` set, printing a `::warning::` above 1.5x (median ms) or 2.0x

@@ -34,3 +34,7 @@ No high or critical finding. The two FACT reports were right and pointed at the 
 - JDK 27 only, H2 only, one run of each probe under the agent.
 - Fory not probed: cross-language mode, class registration while serializing, pooled variants, malformed input.
 - Flyway not probed: a real database's advisory locks, repair, placeholders, undo.
+
+## Upstream
+
+The Flyway interrupt finding was reported upstream on 2026-12-07 as [flyway/flyway#4319](https://github.com/flyway/flyway/issues/4319) with `InterruptedMigrateProbeTest`; see [the upstream reports list](../upstream-reports.md).

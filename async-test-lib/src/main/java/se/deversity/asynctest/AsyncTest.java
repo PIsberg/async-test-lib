@@ -199,6 +199,26 @@ public @interface AsyncTest {
     long replaySeed() default 0L;
 
     /**
+     * The seed every round's {@link #replaySeed() replay seed} is drawn from, so a whole run can be
+     * repeated and not only one of its rounds.
+     *
+     * <p>{@link #replaySeed()} puts every round on one seed. That cannot bring back a failure that
+     * needs what earlier rounds left behind, because those rounds ran on other seeds (#2108), and a
+     * check the test makes after the run has no failing round to name (#2106). With the default,
+     * {@code 0}, the runner draws a fresh run seed and prints it, beside the round's own seed, when a
+     * round after the first fails, and once the rounds have all completed under
+     * {@link #controlledSchedule()}. Set here, it draws the same round seeds in the same order: the
+     * body's random choices and, under a controlled schedule no worker escaped, the interleaving of
+     * every round. Keep {@code threads}, {@code invocations} and {@link #scheduleDepth()} as they were. {@code runner.config}
+     * logs it at DEBUG for every run. Cannot be combined with {@link #replaySeed()}.
+     *
+     * @since 1.17.0
+     *
+     * @return the run seed to repeat a previous run, or {@code 0} to draw a fresh one
+     */
+    long runSeed() default 0L;
+
+    /**
      * Runs each round's workers one at a time, switching between them only at scheduling points,
      * in an order the round's {@link #replaySeed() replay seed} decides.
      *
@@ -236,6 +256,106 @@ public @interface AsyncTest {
      * @return {@code true} to let the replay seed decide the interleaving
      */
     boolean controlledSchedule() default false;
+
+    /**
+     * How many switches of its own a {@link #controlledSchedule() controlled schedule} can make per
+     * round: PCT's bug depth, with {@code scheduleDepth - 1} random points at which the running worker
+     * drops below the others (#2111).
+     *
+     * <p>The default of 3 makes two drops. They never switch one worker out twice while its peer still
+     * has work left, so a window that needs that, in code with no lock the schedule tracks, no started
+     * thread and no rendezvous, is out of its reach; 4 reaches it. A higher depth is not better in
+     * general: the more points a round draws, the less likely all of them fall where a given bug needs
+     * them, so raise it for a defect free-running threads find and the schedule does not.
+     *
+     * <p>A {@link #replaySeed() seed} replays an interleaving only at the depth it was drawn at; the
+     * line a failing run prints names the depth when it is not 3.
+     *
+     * @since 1.17.0
+     *
+     * @return the depth, 1 to 32; anything but 3 needs {@code controlledSchedule = true}
+     */
+    int scheduleDepth() default 3;
+
+    /**
+     * Pauses a worker inside a race window while the others run on, so a check and its act a few
+     * instructions apart, too close for the OS scheduler to split, are split in most rounds (#2042).
+     *
+     * <p>A window is a woven write to a field of an object whose same field the worker read earlier
+     * in its body (the read-modify-write of {@code count = count + 1}, with the agent's
+     * {@code fields=true}), a woven {@code put}, {@code putIfAbsent}, {@code remove},
+     * {@code compute} or {@code merge} of a map key the worker read with {@code get},
+     * {@code getOrDefault} or {@code containsKey} (the check-then-act on a key, with
+     * {@code collections=true}; not a {@code computeIfAbsent} or {@code remove(key, value)} on a
+     * {@code ConcurrentMap}, which check and act in one step), or an
+     * {@link AsyncTestContext#schedulePoint()} the test places itself. A map key is matched by
+     * equality when it is a {@code String}, a boxed primitive or a {@code UUID}, and by identity
+     * otherwise.
+     * Each body execution pauses in up to 3 windows, for 20 µs to 1 ms each, drawn over the number
+     * of windows a worker met in the previous round; one worker pauses at a time, and a pause ends
+     * once the other workers have left their bodies. So it costs at most 3 ms per body execution,
+     * and the more windows a body has, the less likely any one of them pauses, except those two
+     * workers have both reached, or a {@code schedulePoint()}: one of the 3 pauses is drawn over
+     * these alone, so a shared update behind many private ones is still paused in (#2074, #2224). With
+     * {@code collections=true}, a thread a worker starts and a task it hands to an executor pause
+     * too, sharing a budget of 3 pauses per worker per round, so their pauses add at most 3 ms per
+     * worker. Measured on Windows
+     * with 2 workers and 100 rounds (2026-12-09): a one-window check-then-act marked with
+     * {@code schedulePoint()} was split in 2 rounds plain and 99 perturbed ({@code PerturbationTest}),
+     * and a woven {@code count = count + 1} that one worker reaches 5 to 100 µs after the other lost
+     * an update in 3 to 11 rounds plain and 99 to 100 perturbed ({@code PerturbationWeavingTest}).
+     * Handed to a started thread or a pool task, it lost one in 2 to 23 rounds plain and 99 to 100
+     * perturbed on Windows, 39 once on Linux ({@code PerturbationAdoptionTest}), and a {@code get}-then-{@code put} of one key
+     * built two values in 1 to 7 rounds plain and 95 to 99 perturbed ({@code PerturbationMapKeyTest}).
+     *
+     * <p>The round's {@link #replaySeed()} decides where each worker pauses and for how long, but
+     * not what the other workers do meanwhile, so a seed does not replay an interleaving: use
+     * {@link #controlledSchedule()} for that. The two cannot be combined.
+     *
+     * @since 1.15.2
+     *
+     * @return {@code true} to pause workers in race windows
+     */
+    boolean perturb() default false;
+
+    /**
+     * Interrupts one worker per round while it waits inside its body, and fails the round when the
+     * body then returns normally with the interrupt flag cleared: the interrupt was lost (#2041).
+     *
+     * <p>The round's {@link #replaySeed()} picks the worker and a delay within the time its body
+     * took the round before; the worker is interrupted the first time it is then found waiting
+     * (a sleep, {@code wait}, park, blocking queue, lock or {@code Future.get}) in the body's own
+     * code, never in a {@link AsyncTestContext#rendezvous()}. The body passes the interrupt on by
+     * throwing any exception (a library may wrap it in its own), or an error that carries an
+     * {@code InterruptedException}, or by returning with the flag still set; the runner clears the
+     * flag before the next round. A body that throws after the interrupt ends before any later
+     * rendezvous, which then breaks for its peers. A run in which no worker was interrupted fails,
+     * because it checked nothing. What the runner cannot judge, a partial result returned with the flag
+     * kept or an exception that does not mention the interrupt, the body can: it asks
+     * {@link AsyncTestContext#interruptInjected()} (#2078).
+     *
+     * <p>With the agent attached, a value-returning task (a {@code Callable} or {@code Supplier}) the
+     * drawn worker hands to a JDK executor through a woven {@code submit} or {@code supplyAsync} is
+     * reached too (#2077): odd rounds look for the waiting worker first, even rounds for such a task,
+     * and only for one once the run has handed any over. A task that returns its value normally with
+     * the flag cleared lost the interrupt, since its reader takes a value computed through an
+     * interrupted wait, and fails the round it ends in; one that throws or keeps the flag passes, and
+     * so does a body that lets the future's failure out. A {@code Runnable}, which stops by returning,
+     * and a thread the body starts are not interrupted. At DEBUG, {@code runner.config} says {@code interrupts=injected}
+     * and each round logs {@code runner.interrupt} with the worker drawn, whether the interrupt was
+     * sent and the wait it reached (#2079).
+     *
+     * <p>On the async-findings probes, with no hand-built interrupter: Solr's commit lost the
+     * interrupt in {@code FutureTask.get} from {@code DirectUpdateHandler2.commit} (#1996), and
+     * Dubbo 3.3's {@code ActiveLimitFilter} in {@code Object.wait} (#2012), each in round 0; the
+     * patched {@code ActiveLimitFilter} passed 10 rounds. Cannot be combined with
+     * {@link #controlledSchedule()} or {@link #perturb()}, which park workers themselves.
+     *
+     * @since 1.15.2
+     *
+     * @return {@code true} to interrupt a waiting worker each round and check the body passes it on
+     */
+    boolean injectInterrupts() default false;
 
     /**
      * Specific detectors to exclude from whatever {@link #includes()}, {@link #preset()} or

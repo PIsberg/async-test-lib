@@ -19,10 +19,14 @@ import java.util.function.Supplier;
 
 import org.jspecify.annotations.Nullable;
 
+import se.deversity.asynctest.diagnostics.CarriedLocks;
 import se.deversity.asynctest.diagnostics.CompletableFutureBlockingCallbackDetector;
 import se.deversity.asynctest.diagnostics.CompletableFutureCommonPoolBlockingDetector;
 import se.deversity.asynctest.diagnostics.HappensBefore;
+import se.deversity.asynctest.diagnostics.LockOrderValidator;
+import se.deversity.asynctest.diagnostics.MissedSignalDetector;
 import se.deversity.asynctest.telemetry.ControlledSchedule;
+import se.deversity.asynctest.telemetry.Perturbation;
 import se.deversity.asynctest.telemetry.TelemetryRegistry;
 
 /**
@@ -117,8 +121,8 @@ final class AgentHandOffHooks {
      * future, so a get that returned finds it. It also carries a token the telemetry bridge
      * attributes the task by: the submitter publishes it when the wrapper is made, and the running
      * thread publishes it around the task, so a task a worker submitted is judged as part of the
-     * worker's run while it runs, and the pool thread is not before or after (#745). One object of
-     * four fields per submission; the stamps are snapshots the threads already hold.
+     * worker's run while it runs, and the pool thread is not before or after (#745). One object per
+     * submission; the stamps are snapshots the threads already hold.
      */
     static final class HandedTask extends Handed implements Runnable, Callable<Object>, Supplier<Object> {
 
@@ -127,8 +131,27 @@ final class AgentHandOffHooks {
         private final long token;
         private final @Nullable AsyncTestContext submittedIn;
 
+        /** The submitting run's lock-order validator, and the locks this task was submitted under (#2276). */
+        private final @Nullable LockOrderValidator order;
+        private final @Nullable CarriedLocks submittedUnder;
+
+        /** The thread that handed this task over, when it did so in a run; for injectInterrupts (#2077). */
+        private final @Nullable Thread submittedBy;
+
         /** The executor a woven submit gave this task to, or {@code null}. */
         @Nullable Object executor;
+
+        /**
+         * The deadline a woven {@code orTimeout}, {@code completeOnTimeout} or timed {@code get} put
+         * on this task, or {@code null} (#2186). Set on the submitting thread, read on the running one.
+         */
+        volatile AgentDeadlineHooks.@Nullable Deadline deadline;
+
+        /**
+         * The MDC and inheritable thread-local context this task was handed, or {@code null} when
+         * the submitter had none or the detector is off (#2187). Set on the submitting thread.
+         */
+        volatile AgentContextHooks.@Nullable Carried context;
 
         /**
          * The executor this task ran on, given by a woven submit or execute, or {@code null}: the
@@ -147,13 +170,30 @@ final class AgentHandOffHooks {
          */
         final @Nullable Object adoption;
 
+        /** The perturbed round of the submitting thread (#2073), or {@code null}: the task pauses where it runs. */
+        final @Nullable Object perturbed;
+
+        /**
+         * The token of the drain gate this task was scheduled for, or {@code null} (#2148): a
+         * delayed re-arm made while it runs re-arms that gate, whatever object each schedule made.
+         */
+        @Nullable Object drainGate;
+
         HandedTask(Object task) {
             this.task = task;
-            this.submitted = HappensBefore.handOff();
+            this.submitted = HappensBefore.taskSubmitted();
             this.token = TOKENS.incrementAndGet();
             this.submittedIn = AsyncTestContext.agentContext();
+            this.order = submittedIn == null ? null : submittedIn.lockOrderValidator;
+            this.submittedUnder = order == null ? null : order.handingOver();
+            // Only a worker's own submission can be one the interrupt injection follows (#2077): a
+            // thread the run merely took on (#2253) must not switch its rounds to tasks.
+            this.submittedBy = submittedIn == null || !AsyncTestContext.isWorkerOf(submittedIn)
+                    ? null : Thread.currentThread();
             this.adoption = ControlledSchedule.submitting();
+            this.perturbed = Perturbation.submitting();
             TelemetryRegistry.taskSubmitted(token);
+            AgentContextHooks.handOff(this);
         }
 
         /** {@return this task, remembering the executor it is submitted to} */
@@ -166,6 +206,12 @@ final class AgentHandOffHooks {
         /** {@return this task, remembering the pool it ends in, for termination only (#1266)} */
         HandedTask endsIn(Object executedBy) {
             pool = executedBy;
+            return this;
+        }
+
+        /** {@return this task, remembering the drain gate its schedule opened, if any (#2148)} */
+        HandedTask drains(@Nullable Object gate) {
+            drainGate = gate;
             return this;
         }
 
@@ -250,11 +296,28 @@ final class AgentHandOffHooks {
             }
         }
 
+        /**
+         * Tells injectInterrupts how a value-returning task ended (#2077). A throw here, only an
+         * out-of-memory error building its message, must not replace the task's own outcome or skip
+         * the cleanup after it.
+         */
+        private static void judged(Consumer<@Nullable Throwable> interrupts, @Nullable Throwable failed) {
+            try {
+                interrupts.accept(failed);
+            } catch (Throwable judging) { // NOPMD AvoidCatchingThrowable - the task's outcome and cleanup come first
+                if (failed != null) {
+                    failed.addSuppressed(judging);
+                }
+            }
+        }
+
         @Override
         public void run() {
             Object scheduled = starting();
-            HappensBefore.receive(submitted);
+            Object paused = Perturbation.taskStarting(perturbed);
+            HappensBefore.Stamp outerLaunch = HappensBefore.taskStarting(submitted);
             AsyncTestContext lentBefore = AsyncTestContext.lend(submittedIn);
+            Object orderBefore = LockOrderValidator.taskStarting(order, submittedUnder);
             TelemetryRegistry.taskStarted(token);
             AgentConcurrencyUtilHooks.mdcAtTaskStart();
             long taskBefore = AgentConcurrencyUtilHooks.enterTask();
@@ -262,6 +325,16 @@ final class AgentHandOffHooks {
             boolean entered = enterPool();
             HandedTask outerRunning = AgentConcurrencyUtilHooks.RUNNING_HANDED.get();
             AgentConcurrencyUtilHooks.RUNNING_HANDED.set(this);
+            Object window = null;
+            boolean nestedPass = false;
+            Object sameGate = null;
+            if (drainGate != null) {
+                Object reArmed = AgentConcurrencyUtilHooks.reArmedGate();
+                nestedPass = outerRunning != null || reArmed != null;
+                Object outerGate = outerRunning != null ? outerRunning.drainGate : reArmed;
+                sameGate = drainGate.equals(outerGate) ? drainGate : null; // a gate's token equals by identity
+                window = MissedSignalDetector.agentPassStarting(nestedPass);
+            }
             try {
                 ((Runnable) task).run();
             } catch (Throwable thrown) { // NOPMD AvoidCatchingThrowable - marked and rethrown as is
@@ -270,22 +343,30 @@ final class AgentHandOffHooks {
                 throw thrown;
             } finally {
                 AgentConcurrencyUtilHooks.RUNNING_HANDED.set(outerRunning);
+                if (drainGate != null) {
+                    // a drain pass's take window ends with it, unless an outer pass of this gate goes on (#2148)
+                    MissedSignalDetector.agentPassEnded(window, nestedPass, sameGate);
+                }
                 leavePool(entered, outer);
                 HappensBefore.release(pool);
-                finished = HappensBefore.handOff();
+                finished = HappensBefore.taskEnding(outerLaunch);
                 TelemetryRegistry.taskEnded();
                 AgentConcurrencyUtilHooks.leaveTask(taskBefore);
                 AgentConcurrencyUtilHooks.mdcAtTaskEnd();
+                LockOrderValidator.taskEnded(orderBefore);
                 AsyncTestContext.restoreLent(lentBefore);
                 ControlledSchedule.taskEnded(scheduled);
+                Perturbation.taskEnded(paused);
             }
         }
 
         @Override
         public @Nullable Object call() throws Exception {
             Object scheduled = starting();
-            HappensBefore.receive(submitted);
+            Object paused = Perturbation.taskStarting(perturbed);
+            HappensBefore.Stamp outerLaunch = HappensBefore.taskStarting(submitted);
             AsyncTestContext lentBefore = AsyncTestContext.lend(submittedIn);
+            Object orderBefore = LockOrderValidator.taskStarting(order, submittedUnder);
             TelemetryRegistry.taskStarted(token);
             AgentConcurrencyUtilHooks.mdcAtTaskStart();
             long taskBefore = AgentConcurrencyUtilHooks.enterTask();
@@ -293,26 +374,38 @@ final class AgentHandOffHooks {
             boolean entered = enterPool();
             HandedTask outerRunning = AgentConcurrencyUtilHooks.RUNNING_HANDED.get();
             AgentConcurrencyUtilHooks.RUNNING_HANDED.set(this);
+            Consumer<@Nullable Throwable> interrupts = AsyncTestContext.taskStarting(submittedIn, submittedBy);
+            Throwable failed = null;
             try {
                 return ((Callable<?>) task).call();
+            } catch (Throwable thrown) { // NOPMD AvoidCatchingThrowable - noted for the interrupt judgement and rethrown
+                failed = thrown;
+                throw thrown;
             } finally {
+                if (interrupts != null) {
+                    judged(interrupts, failed); // first, while the flag is as the task left it (#2077)
+                }
                 AgentConcurrencyUtilHooks.RUNNING_HANDED.set(outerRunning);
                 leavePool(entered, outer);
                 HappensBefore.release(pool);
-                finished = HappensBefore.handOff();
+                finished = HappensBefore.taskEnding(outerLaunch);
                 TelemetryRegistry.taskEnded();
                 AgentConcurrencyUtilHooks.leaveTask(taskBefore);
                 AgentConcurrencyUtilHooks.mdcAtTaskEnd();
+                LockOrderValidator.taskEnded(orderBefore);
                 AsyncTestContext.restoreLent(lentBefore);
                 ControlledSchedule.taskEnded(scheduled);
+                Perturbation.taskEnded(paused);
             }
         }
 
         @Override
         public @Nullable Object get() {
             Object scheduled = starting();
-            HappensBefore.receive(submitted);
+            Object paused = Perturbation.taskStarting(perturbed);
+            HappensBefore.Stamp outerLaunch = HappensBefore.taskStarting(submitted);
             AsyncTestContext lentBefore = AsyncTestContext.lend(submittedIn);
+            Object orderBefore = LockOrderValidator.taskStarting(order, submittedUnder);
             TelemetryRegistry.taskStarted(token);
             AgentConcurrencyUtilHooks.mdcAtTaskStart();
             long taskBefore = AgentConcurrencyUtilHooks.enterTask();
@@ -320,18 +413,28 @@ final class AgentHandOffHooks {
             boolean entered = enterPool();
             HandedTask outerRunning = AgentConcurrencyUtilHooks.RUNNING_HANDED.get();
             AgentConcurrencyUtilHooks.RUNNING_HANDED.set(this);
+            Consumer<@Nullable Throwable> interrupts = AsyncTestContext.taskStarting(submittedIn, submittedBy);
+            Throwable failed = null;
             try {
                 return ((Supplier<?>) task).get();
+            } catch (Throwable thrown) { // NOPMD AvoidCatchingThrowable - noted for the interrupt judgement and rethrown
+                failed = thrown;
+                throw thrown;
             } finally {
+                if (interrupts != null) {
+                    judged(interrupts, failed); // first, while the flag is as the task left it (#2077)
+                }
                 AgentConcurrencyUtilHooks.RUNNING_HANDED.set(outerRunning);
                 leavePool(entered, outer);
                 HappensBefore.release(pool);
-                finished = HappensBefore.handOff();
+                finished = HappensBefore.taskEnding(outerLaunch);
                 TelemetryRegistry.taskEnded();
                 AgentConcurrencyUtilHooks.leaveTask(taskBefore);
                 AgentConcurrencyUtilHooks.mdcAtTaskEnd();
+                LockOrderValidator.taskEnded(orderBefore);
                 AsyncTestContext.restoreLent(lentBefore);
                 ControlledSchedule.taskEnded(scheduled);
+                Perturbation.taskEnded(paused);
             }
         }
 
@@ -606,7 +709,7 @@ final class AgentHandOffHooks {
      *
      * <p>A future the JDK returns cannot carry the task's clock, and a map keyed by every future
      * would cost an entry per submission. What a get needs is almost always a future its own
-     * thread submitted, so each thread keeps its last {@link #KEPT} and a get forgets the one it
+     * thread submitted, so each thread keeps its last ones, up to {@link #MAX_KEPT}, and a get forgets the one it
      * found. A get on another thread, or of a future pushed out by later submissions, finds
      * nothing and orders nothing, which is the answer the model had before.
      */
@@ -690,6 +793,8 @@ final class AgentHandOffHooks {
     static final class ScheduledTimerTask {
         final HappensBefore.Stamp submitted;
         final @Nullable AsyncTestContext submittedIn;
+        /** The locks held at the schedule are not kept: this map would hold them, and nobody waits for a timer. */
+        final @Nullable LockOrderValidator order;
         final boolean periodic;
         /** The token of the run to come; a periodic task gets a fresh one at the end of each run. */
         volatile long token;
@@ -697,6 +802,7 @@ final class AgentHandOffHooks {
         ScheduledTimerTask(boolean periodic) {
             this.submitted = HappensBefore.handOff();
             this.submittedIn = AsyncTestContext.agentContext();
+            this.order = submittedIn == null ? null : submittedIn.lockOrderValidator;
             this.periodic = periodic;
             this.token = Handed.TOKENS.incrementAndGet();
         }
@@ -711,7 +817,7 @@ final class AgentHandOffHooks {
             Collections.synchronizedMap(new WeakHashMap<>());
 
     /** The scheduled task the calling timer thread is running, and the run it lent the thread. */
-    private record RunningTimerTask(TimerTask task, @Nullable AsyncTestContext lentBefore) {
+    private record RunningTimerTask(TimerTask task, @Nullable AsyncTestContext lentBefore, @Nullable Object orderBefore) {
     }
 
     private static final ThreadLocal<RunningTimerTask> RUNNING_TIMER_TASK = new ThreadLocal<>();
@@ -754,7 +860,8 @@ final class AgentHandOffHooks {
             return;
         }
         HappensBefore.receive(scheduled.submitted);
-        RUNNING_TIMER_TASK.set(new RunningTimerTask(task, AsyncTestContext.lend(scheduled.submittedIn)));
+        RUNNING_TIMER_TASK.set(new RunningTimerTask(task, AsyncTestContext.lend(scheduled.submittedIn),
+                LockOrderValidator.taskStarting(scheduled.order, null)));
         TelemetryRegistry.taskStarted(scheduled.token);
     }
 
@@ -779,6 +886,7 @@ final class AgentHandOffHooks {
             TelemetryRegistry.taskSubmitted(scheduled.token);
         }
         TelemetryRegistry.taskEnded();
+        LockOrderValidator.taskEnded(running.orderBefore());
         AsyncTestContext.restoreLent(running.lentBefore());
     }
 }

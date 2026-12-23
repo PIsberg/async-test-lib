@@ -7,7 +7,7 @@ with the numbers and what they do and do not support, is
 
 ## Why it is a standalone module
 
-The twelve corpus libraries are *subjects*, not tools. Keeping the module out of the reactor keeps
+The 14 corpus libraries are *subjects*, not tools. Keeping the module out of the reactor keeps
 them off every classpath that matters: nothing in `async-test-lib`, the published artifacts or the
 Gradle build resolves them, exactly as `consumer-fixture/` stays outside for its own reason.
 
@@ -23,9 +23,9 @@ A run executes six lanes and writes one report per lane under `target/corpus-eva
 | Lane | Report | What it is |
 |---|---|---|
 | `agent-on` | `corpus-eval.md` | The agent attached as `fields=true,collections=true`, with Surefire's own classes excluded from weaving (#561). Every number the write-up quotes comes from here. |
-| `agent-off` | `corpus-eval-agent-off.md` | The same subjects with nothing attached. The control: `DetectorFeeds` says the 54 agent-fed detectors have no input without the agent, so this lane must observe nothing from them, and `CorpusGates` asserts it. |
+| `agent-off` | `corpus-eval-agent-off.md` | The same subjects with nothing attached. The control: `DetectorFeeds` says the 74 agent-fed detectors have no input without the agent, so this lane must observe nothing from them, and `CorpusGates` asserts it. |
 | `recording` | `corpus-eval-recording.md` | The same libraries, with bodies that call the recording API. A different measurement over a different denominator, which is why it writes its own report and is never merged into the other two. |
-| `agent-pairs` | `corpus-eval-agent-pairs.md` | The mirror image of the recording lane, for the 54 agent-fed detectors it cannot reach. The agent is attached and the body records nothing: the difference between a firing row and its silent twin is a field declaration, and everything in between comes from the weaver. `AgentRowPremise` fails the lane if a body here touches the recording API. Some pairs call the JDK type from the test file; others call only Guava, Jackson, HikariCP, Spring, commons-lang3 or Groovy, so the woven call sits inside the library, and `LibraryReach` accounts for which agent-fed detectors that reaches. |
+| `agent-pairs` | `corpus-eval-agent-pairs.md` | The mirror image of the recording lane, for the 74 agent-fed detectors it cannot reach. The agent is attached and the body records nothing: the difference between a firing row and its silent twin is a field declaration, and everything in between comes from the weaver. `AgentRowPremise` fails the lane if a body here touches the recording API. Some pairs call the JDK type from the test file; others call only Guava, Jackson, HikariCP, Spring, commons-lang3 or Groovy, so the woven call sits inside the library, and `LibraryReach` accounts for which agent-fed detectors that reaches. |
 | `agent-pairs-library-excluded` | `corpus-eval-agent-pairs-library-excluded.md` | The agent-pair lane's library rows again, with every corpus library on the agent's `excludes=` list. A library pair claims its finding came from a JDK call inside the library, so with the library unwoven each firing row must go silent. `CorpusGates.checkLibraryExclusionLane` fails on a row that still fires, on a library row whose package the excludes list does not cover, and on a row that did not run in full. A row that uses a library type but whose woven call site is the test body (`Corpus.BODY_CALL_SITE_ROWS`, the JCTools hand-off pair) makes no such claim and does not run here. |
 | `idioms` | `corpus-eval-idioms.md` | Correct user-code concurrency, the way a user writes it, with every detector on and the agent attached: a mutable object handed through a `BlockingQueue`, plain data published by a volatile flag, a latch, a guarded wait loop, a pool checked out through a queue. Each correct row is followed by its broken twin, the same code with the synchronization removed or misplaced, which must wake its named detector. A correct row fails the run on any finding at `FACT` tier or above from any detector (a graded detector's report is read at the strongest tier among its findings, as the runner clamped them), and on any finding at all from the detector it names. Correct idioms the happens-before model does not see yet are listed in `Corpus.idiomKnownGaps()` with the reason, and must keep reporting until a fix closes them. `IdiomRowPremise` fails the lane if a body records outside the rows `Corpus.idiomManualApiRows()` names. |
 
@@ -78,7 +78,14 @@ The other `*LibraryDefectTest` classes pin one async-findings defect each (GitHu
 detector finding the report describes, and a twin (a lock, a fixed order, or JDK code doing the
 same job) stays green, see
 [the table](../docs/analysis/corpus-eval.md#async-findings-pinned-one-test-each). `LibraryDefectRuns`
-holds their shared settings. Run one with `-Dtest=...` and read only the `default-test` lane: `-Dtest`
+holds their shared settings, and every one of them runs its body through `LibraryDefectRuns.run` and
+meets its peers with `LibraryDefectRuns.meet()`, so `async-findings/usefulness-compare.sh` can put the
+same body under other runners (#1936). Each takes its config builder from `LibraryDefectRuns.config` or
+`LibraryDefectRuns.builder()`, never `AsyncTestConfig.builder()`, so the replay measurement (#1943) can put it
+under a controlled schedule and replay the seed it printed; `AsyncFindingsUsefulnessTableTest` fails one that does not.
+A body that chooses at random takes `LibraryDefectRuns.random()` as its first statement, which the round's seed
+decides, never `ThreadLocalRandom` (the same test fails one that does), so a replay draws what the failing round drew. A defect method carries `@Tag("async-finding-N")`; its twin
+carries none, and `AsyncFindingsUsefulnessTableTest` fails a defect left untagged. Run one with `-Dtest=...` and read only the `default-test` lane: `-Dtest`
 also pulls it into the agent-off `recording` lane, where the detector tests fail by design.
 
 ## Adding a subject

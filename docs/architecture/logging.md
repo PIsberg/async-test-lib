@@ -1,8 +1,8 @@
 # Logging conventions
 
-> Part of the [architecture documentation](../ARCHITECTURE.md). The short version — the rules you
-> cannot break without breaking a test — is in the root [CLAUDE.md](../../CLAUDE.md#logging). This
-> page is the reasoning and the full style.
+> Part of the [architecture documentation](../ARCHITECTURE.md). The short version, the rules you
+> cannot break without breaking a test, is invariants 8 and 9 in the root
+> [CLAUDE.md](../../CLAUDE.md#invariants). This page is the reasoning and the full style.
 
 This library runs inside somebody else's test suite, so its output is somebody else's build log.
 That constraint drives everything below.
@@ -50,11 +50,17 @@ logs the same count once at INFO, as `runner.selection.partial` ([the once-per-J
 it records a position in the code, which the stack trace already had.
 
 The replay seed belongs in the narrative on every round. It is the reproduction handle for a failure
-that only happens sometimes, and it is worthless if it is only printed on the failing round. Under
+that only happens sometimes, and it is worthless if it is only printed on the failing round.
+`runner.config` carries `runSeed=`, the seed the rounds' seeds are drawn from (0 when `replaySeed` pins
+them), which is what a check that fails after the run has to repeat it with (#2106). Under
 `controlledSchedule = true` each round also logs `runner.schedule.round` with its seed, the points
 reached, `escapes=` and `fallbacks=` (grants made while every ready worker waited on a held lock),
 because whether the seed replays the round's interleaving depends on that
-count, and `runner.config` says `schedule=controlled` or `schedule=os`.
+count, and `runner.config` says `schedule=controlled`, `schedule=perturbed` (`perturb = true`) or
+`schedule=os`, or `schedule=serial` under `-Dasynctest.serialBodies=true` (#1708), followed by `scheduleDepth=` (0 without a controlled schedule). It also says `interrupts=injected` under `injectInterrupts = true`, or
+`interrupts=off`, and such a run logs `runner.interrupt` once per round that opened an injection with `target=` (the worker slot
+the seed drew), `delivered=` and `site=` (the wait the interrupt reached, or `none`), so a run that
+passed shows which waits were checked (#2079).
 
 ## Cost
 

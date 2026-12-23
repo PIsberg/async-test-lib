@@ -78,6 +78,8 @@ Loss, read in the source and matched against the warning. `PublishingManager.rep
 
 Issue and PR searches on `eclipse-milo/milo` for publish requests and secure channel after reconnect, a stale publish queue, `Bad_SecureChannelClosed` with publish, delayed notifications after reconnect, and the warning text found no report of either. Related: PR [#1823](https://github.com/eclipse-milo/milo/pull/1823) (client publish and recovery hardening, where the republish rule comes from), PR [#2174](https://github.com/eclipse-milo/milo/pull/2174) (bounds the queue at 100 requests by default, which does not evict 2 dead ones). `PublishQueue` and `SessionManager` on `main` (read at `cec9e3461`, 2026-12-01) still keep the queue across a channel change; `main` was read, not built. 1.2.0-RC4 was run. Nothing has been filed upstream.
 
+Reported upstream on 2026-12-07 as [eclipse-milo/milo#2401](https://github.com/eclipse-milo/milo/issues/2401), see [the upstream reports list](../upstream-reports.md).
+
 ## What held
 
 - 8 threads firing 2,000 events each, no cuts: 16,020 of 16,020 delivered once, in per-thread order. At full speed (20,000 each): 160,020 of 160,020.
@@ -94,6 +96,8 @@ The reconnect findings come from the plain repros. `ReconnectTest` then ran both
 | `repeatedCutsUnderLoadLoseNothing` | passes: this run lost nothing (42,000 of 42,000) | out of its 200 s budget before the assertion |
 
 No report in either run names the publish queue or the repair path. What was reported: the per-event node fields below, and under `fields=true` an AtomicNonAtomicUpdateDetector prompt on an unnamed atomic (not traced) and LivelockDetector on the timeout. Neither finding is detected, so support was requested in [#1948](https://github.com/PIsberg/async-test-lib/issues/1948) (delay) and [#1949](https://github.com/PIsberg/async-test-lib/issues/1949) (loss).
+
+Since #1948, `AsyncAssert.assertDeliveryRecovers` with a `LoopbackLink` catches the delay as a ready-made check: [regressions/milo](../regressions/milo) fails it on 1.1.8 (10,135 to 10,251 ms after the cut, 118 to 161 ms before it, 6 of 6 runs) and passes its twin, a new session after the cut. That build measures about 10 s rather than this page's 20 s: one dead request in front instead of two, as in the 11 s trials above, not traced.
 
 The other three test classes, run without `ReconnectTest`:
 

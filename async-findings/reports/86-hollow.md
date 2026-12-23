@@ -80,3 +80,7 @@ mvn test -Dtest=ArrayScanTest -Dprobe.stuck=true '-Dprobe.agent=-javaagent:${se.
 - Generated client APIs, object caches, expiring object longevity, shared memory mode, filtered consumers and the Hollow history tools.
 - Sets built with a predicate, or over a field that is not unique.
 - async-test-lib `main`: `SyncClock.find` was read there (d49a27768), not run.
+
+## Upstream
+
+On 2026-12-07 `HollowProbeTest` was run against the draft upstream fix [Netflix/hollow#873](https://github.com/Netflix/hollow/pull/873#issuecomment-7487574999) and the result posted there: 0 of 500 ids held on 7.17.0, 500 of 500 with the PR; see [the upstream reports list](../upstream-reports.md).

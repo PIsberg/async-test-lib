@@ -24,6 +24,7 @@ import java.util.concurrent.atomic.AtomicReferenceFieldUpdater;
 import java.util.concurrent.atomic.AtomicStampedReference;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
@@ -44,8 +45,8 @@ class SpinLockHookTableTest {
     @DisplayName("every substituted atomic or updater call names a registry hook with its exact stack shape")
     void everyAtomicSubstitutionResolvesToARegistryHook() {
         Set<String> substituted = new TreeSet<>();
-        for (Class<?> owner : List.of(AtomicInteger.class, AtomicBoolean.class,
-                AtomicIntegerFieldUpdater.class, AtomicLongFieldUpdater.class,
+        for (Class<?> owner : List.of(AtomicInteger.class, java.util.concurrent.atomic.AtomicLong.class,
+                AtomicBoolean.class, AtomicIntegerFieldUpdater.class, AtomicLongFieldUpdater.class,
                 AtomicIntegerArray.class, AtomicLongArray.class)) {
             for (Method method : owner.getMethods()) {
                 if (Modifier.isStatic(method.getModifiers())) {
@@ -78,6 +79,52 @@ class SpinLockHookTableTest {
             assertTrue(substituted.contains(form), form + " is a release the weaver observes since #667; "
                     + "substituted: " + substituted);
         }
+    }
+
+    /**
+     * A call made through a subclass of {@code AtomicInteger} is substituted too (#2105), which is
+     * sound only for a form no subclass can override: the hook runs {@code AtomicInteger}'s own
+     * method, and an override in a subclass of the call's owner cannot be seen at the call site.
+     */
+    @Test
+    @DisplayName("every AtomicInteger form substituted through a subclass is final")
+    void everyAtomicIntegerFormSubstitutedThroughASubclassIsFinal() {
+        int onSubclasses = 0;
+        for (Method method : AtomicInteger.class.getMethods()) {
+            String descriptor = Type.getMethodDescriptor(method);
+            if (Modifier.isStatic(method.getModifiers())
+                    || !FieldAccessWeaver.substitutedOnSubclasses(method.getName(), descriptor)) {
+                continue;
+            }
+            onSubclasses++;
+            assertTrue(Modifier.isFinal(method.getModifiers()), "AtomicInteger." + method.getName()
+                    + " is substituted through a subclass, so it must be final");
+        }
+        assertTrue(onSubclasses > 10, "only " + onSubclasses + " forms are substituted through a subclass");
+        assertTrue(FieldAccessWeaver.spinLockSubstitution(Type.getInternalName(AtomicInteger.class),
+                "intValue", "()I") != null, "intValue is substituted on an AtomicInteger");
+        assertFalse(FieldAccessWeaver.substitutedOnSubclasses("intValue", "()I"),
+                "but not through a subclass, which may override it");
+    }
+
+    /** {@link #everyAtomicIntegerFormSubstitutedThroughASubclassIsFinal} for {@code AtomicLong} (#2105). */
+    @Test
+    @DisplayName("every AtomicLong form substituted through a subclass is final")
+    void everyAtomicLongFormSubstitutedThroughASubclassIsFinal() {
+        int onSubclasses = 0;
+        for (Method method : java.util.concurrent.atomic.AtomicLong.class.getMethods()) {
+            String descriptor = Type.getMethodDescriptor(method);
+            if (Modifier.isStatic(method.getModifiers())
+                    || !FieldAccessWeaver.substitutedOnLongSubclasses(method.getName(), descriptor)) {
+                continue;
+            }
+            onSubclasses++;
+            assertTrue(Modifier.isFinal(method.getModifiers()), "AtomicLong." + method.getName()
+                    + " is substituted through a subclass, so it must be final");
+        }
+        assertTrue(onSubclasses > 10, "only " + onSubclasses + " forms are substituted through a subclass");
+        assertFalse(FieldAccessWeaver.substitutedOnLongSubclasses("longValue", "()J"),
+                "longValue is not substituted through a subclass, which may override it");
     }
 
     @Test
@@ -179,7 +226,20 @@ class SpinLockHookTableTest {
                 new String[] {"compareAndExchange", "(" + chunk + chunk + ")" + chunk},
                 new String[] {"weakCompareAndSet", "(" + chunk + chunk + ")Z"},
                 new String[] {"compareAndExchange", "([Ljava/lang/Object;I" + chunk + chunk + ")" + chunk},
-                new String[] {"weakCompareAndSet", "([Ljava/lang/Object;I" + chunk + chunk + ")Z"})) {
+                new String[] {"weakCompareAndSet", "([Ljava/lang/Object;I" + chunk + chunk + ")Z"},
+                // And their acquire and release flavours (#1336).
+                new String[] {"compareAndExchangeAcquire", "(" + receiver + chunk + chunk + ")" + chunk},
+                new String[] {"weakCompareAndSetAcquire", "(" + receiver + chunk + chunk + ")Z"},
+                new String[] {"compareAndExchangeRelease", "(" + receiver + chunk + chunk + ")" + chunk},
+                new String[] {"weakCompareAndSetRelease", "(" + receiver + chunk + chunk + ")Z"},
+                new String[] {"compareAndExchangeAcquire", "(" + chunk + chunk + ")" + chunk},
+                new String[] {"weakCompareAndSetAcquire", "(" + chunk + chunk + ")Z"},
+                new String[] {"compareAndExchangeRelease", "(" + chunk + chunk + ")" + chunk},
+                new String[] {"weakCompareAndSetRelease", "(" + chunk + chunk + ")Z"},
+                new String[] {"compareAndExchangeAcquire", "([Ljava/lang/Object;I" + chunk + chunk + ")" + chunk},
+                new String[] {"weakCompareAndSetAcquire", "([Ljava/lang/Object;I" + chunk + chunk + ")Z"},
+                new String[] {"compareAndExchangeRelease", "([Ljava/lang/Object;I" + chunk + chunk + ")" + chunk},
+                new String[] {"weakCompareAndSetRelease", "([Ljava/lang/Object;I" + chunk + chunk + ")Z"})) {
             FieldAccessWeaver.Substitution substitution =
                     FieldAccessWeaver.referenceSlotSubstitution(handle, call[0], call[1]);
             assertTrue(substitution != null, "VarHandle." + call[0] + call[1] + " must be substituted");
@@ -195,10 +255,7 @@ class SpinLockHookTableTest {
                 // A plain or opaque read orders nothing, so it is left alone.
                 new String[] {"get", "(" + receiver + ")" + chunk},
                 new String[] {"getOpaque", "(" + receiver + ")" + chunk},
-                // Plain, and still not woven: the one-sided flavours (#1336).
-                new String[] {"weakCompareAndSetPlain", "(" + receiver + chunk + chunk + ")Z"},
-                new String[] {"compareAndExchangeAcquire", "(" + receiver + chunk + chunk + ")" + chunk},
-                new String[] {"weakCompareAndSetRelease", "(" + receiver + chunk + chunk + ")Z"})) {
+                new String[] {"weakCompareAndSetPlain", "(" + receiver + chunk + chunk + ")Z"})) {
             assertTrue(FieldAccessWeaver.referenceSlotSubstitution(handle, untouched[0], untouched[1]) == null,
                     "not a reference slot the weaver observes: VarHandle." + untouched[0] + untouched[1]);
         }
@@ -231,6 +288,13 @@ class SpinLockHookTableTest {
                 "AtomicReferenceFieldUpdater.accumulateAndGet", "AtomicReferenceFieldUpdater.getAndAccumulate")) {
             assertTrue(substituted.contains(form), form + " stores with a volatile write, so the object "
                     + "it stores is published to the get that returns it (#1336); substituted: " + substituted);
+        }
+        for (String owner : List.of("AtomicReference", "AtomicReferenceArray", "VarHandle")) {
+            for (String form : List.of("compareAndExchangeAcquire", "compareAndExchangeRelease",
+                    "weakCompareAndSetAcquire", "weakCompareAndSetRelease")) {
+                assertTrue(substituted.contains(owner + "." + form), owner + "." + form
+                        + " orders the side it names (#1336); substituted: " + substituted);
+            }
         }
         for (String form : List.of("AtomicReference.weakCompareAndSetPlain", "AtomicReference.weakCompareAndSet",
                 "AtomicReference.setPlain", "AtomicReference.getPlain",

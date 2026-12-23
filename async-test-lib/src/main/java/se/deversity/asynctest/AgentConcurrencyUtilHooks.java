@@ -8,6 +8,7 @@ import java.io.InputStream;
 import java.lang.invoke.MethodHandle;
 import java.lang.invoke.MethodHandles;
 import java.lang.invoke.MethodType;
+import java.lang.ref.Cleaner;
 import java.lang.reflect.UndeclaredThrowableException;
 import java.nio.charset.Charset;
 import java.time.Duration;
@@ -23,7 +24,12 @@ import java.util.function.BinaryOperator;
 import java.util.Optional;
 import java.util.Comparator;
 import java.util.Spliterator;
+import java.util.concurrent.ArrayBlockingQueue;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.LinkedBlockingDeque;
+import java.util.concurrent.LinkedBlockingQueue;
+import java.util.concurrent.LinkedTransferQueue;
+import java.util.concurrent.SynchronousQueue;
 import java.util.stream.DoubleStream;
 import java.util.stream.LongStream;
 import java.util.stream.IntStream;
@@ -96,7 +102,10 @@ import java.util.concurrent.ThreadFactory;
 import java.util.concurrent.FutureTask;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicIntegerFieldUpdater;
 import java.util.concurrent.atomic.AtomicLong;
+import java.util.concurrent.atomic.AtomicLongFieldUpdater;
 import java.util.function.BiConsumer;
 import java.util.function.BiFunction;
 import java.util.function.Consumer;
@@ -105,7 +114,10 @@ import java.util.function.Supplier;
 
 import org.jspecify.annotations.Nullable;
 
+import se.deversity.asynctest.diagnostics.AlienCallUnderLockDetector;
+import se.deversity.asynctest.diagnostics.BlockingCleanerActionDetector;
 import se.deversity.asynctest.diagnostics.CompletableFutureObtrudeDetector;
+import se.deversity.asynctest.diagnostics.MissedSignalDetector;
 import se.deversity.asynctest.diagnostics.ThreadPoolMonitor;
 import se.deversity.asynctest.diagnostics.ABAProblemDetector;
 import se.deversity.asynctest.diagnostics.BlockingQueueDetector;
@@ -120,11 +132,13 @@ import se.deversity.asynctest.diagnostics.HappensBefore;
 import se.deversity.asynctest.diagnostics.LatchMisuseDetector;
 import se.deversity.asynctest.diagnostics.BlockingOnNonBlockingThreadDetector;
 import se.deversity.asynctest.diagnostics.AtomicNonAtomicUpdateDetector;
+import se.deversity.asynctest.diagnostics.DiscardedTaskFutureDetector;
 import se.deversity.asynctest.diagnostics.ExecutorDeadlockDetector;
 import se.deversity.asynctest.diagnostics.MdcContextLeakDetector;
 import se.deversity.asynctest.diagnostics.ProcessStreamStarvationDetector;
 import se.deversity.asynctest.diagnostics.ThreadLocalMonitor;
 import se.deversity.asynctest.diagnostics.SemaphoreMisuseDetector;
+import se.deversity.asynctest.diagnostics.UnreachableMaxPoolSizeDetector;
 import se.deversity.asynctest.telemetry.TelemetryRegistry;
 import se.deversity.asynctest.telemetry.ControlledSchedule;
 import se.deversity.vibetags.annotations.AIContract;
@@ -170,7 +184,7 @@ import se.deversity.asynctest.AgentHandOffHooks.Submissions;
  *
  * @since 1.10.0
  */
-@AIContract(reason = "Called from bytecode the agent rewrites: method names and erased signatures here are matched by CollectionAccessWeaver.CONCURRENCY_ENTRIES and cannot change independently of it. Every hook must perform the original operation and propagate its exceptions unchanged, InterruptedException included - these types throw it as a matter of course and swallowing one would change the interruption semantics of the code under test. Record after acquiring and before releasing, the containment rule AgentLockHooks documents, and record nothing when the underlying call throws, except that a submit or execute the executor refuses records the RejectedExecutionException with ThreadPoolMonitor before rethrowing that same exception (#1055). offer, poll and the timed await must record their actual return value: the boolean a caller discards is the whole bug these detectors report. The observe* call must stay ahead of the operation: it is where LatchMisuseDetector and BlockingQueueDetector learn a subject exists at all, and the latch's starting count is only readable before this call decrements it. offerResultDiscarded is not an operation: the weaver substitutes it for the POP that follows an offer whose boolean the caller never read, so it is always the instruction after one of the offer hooks on the same thread, and it must stay that way - the detector correlates it to the offer recorded immediately before, and that correlation is exact only because the weaver emits it in place of the POP and nowhere else. awaitResultTested is its mirror for a timed CountDownLatch.await: the weaver emits it in front of the IFNE that tests the result and falls into the caller's code for a false, it returns the boolean it took, and it withdraws only the timeout the await just recorded on the same thread, because a caller that branches on the timeout handles it (#1501).")
+@AIContract(reason = "Called from bytecode the agent rewrites: method names and erased signatures here are matched by CollectionAccessWeaver.CONCURRENCY_ENTRIES and cannot change independently of it. Every hook must perform the original operation and propagate its exceptions unchanged, InterruptedException included - these types throw it as a matter of course and swallowing one would change the interruption semantics of the code under test. Record after acquiring and before releasing, the containment rule AgentLockHooks documents, and record nothing when the underlying call throws, except that a submit or execute the executor refuses records the RejectedExecutionException with ThreadPoolMonitor before rethrowing that same exception (#1055), and that execute, a Runnable submit and an immediate schedule gate a work-in-progress drain before the call, since a task the executor runs inline drains before the call returns, and withdraw that gate when the call throws (#1950, #2105), while a delayed schedule, a Callable submit or schedule, a periodic schedule, runAsync, supplyAsync, the *Async stage forms, invokeAll and invokeAny only answer the add before them (invokeAll and invokeAny also when they throw after accepting their tasks: an ExecutionException, TimeoutException or InterruptedException; an invokeAll of no tasks, or a timed one on AbstractExecutorService's own invokeAll whose timeout had elapsed, accepted none and answers nothing), opening, judging and withdrawing no gate, set aside during the call and answered once it returned, and a delayed schedule the scheduler accepted re-arming a gate's own drain defers that gate's judgement by its delay (#2105 review), as does one made from inside a pass of that drain whose task is declared in the drain's class, taken or not, for at most 2 s past the gate's last take or add from 0; the pass knows its gate from the HandedTask an execute or Runnable submit makes (the gate it opened, else the one the running pass hands on), and on the JDK's own ScheduledThreadPoolExecutor, directly or behind Executors wrappers, an immediate schedule and a re-arm are scheduled inside a ReArm carrying the gate to the pass they start, which neither getQueue nor shutdownNow hands out (#2148). A *Async stage form returns a stage the JDK already failed when its executor refused the task; a stage failed by a RejectedExecutionException leaves the add as a throw does (#2154). offer, poll and the timed await must record their actual return value: the boolean a caller discards is the whole bug these detectors report. The observe* call must stay ahead of the operation: it is where LatchMisuseDetector and BlockingQueueDetector learn a subject exists at all, and the latch's starting count is only readable before this call decrements it. offerResultDiscarded is not an operation: the weaver substitutes it for the POP that follows an offer whose boolean the caller never read, so it is always the instruction after one of the offer hooks on the same thread, and it must stay that way - the detector correlates it to the offer recorded immediately before, and that correlation is exact only because the weaver emits it in place of the POP and nowhere else. awaitResultTested is its mirror for a timed CountDownLatch.await: the weaver emits it in front of the IFNE that tests the result and falls into the caller's code for a false, it returns the boolean it took, and it withdraws only the timeout the await just recorded on the same thread, because a caller that branches on the timeout handles it (#1501).")
 public final class AgentConcurrencyUtilHooks {
 
     private AgentConcurrencyUtilHooks() {
@@ -332,7 +346,10 @@ public final class AgentConcurrencyUtilHooks {
         futureTaskRunDirectly = true;
         RUNNING_DIRECTLY.add(receiver);
         try {
-            receiver.run();
+            // This row takes a FutureTask-typed run() from the Runnable.run row, a call being
+            // substituted once, so a FutureTask subclass is judged as a callback here too (#2184);
+            // a JDK FutureTask is left out there, since it hides whose task it runs.
+            AgentIoHooks.callbackRun(receiver);
         } finally {
             HappensBefore.release(receiver);
             RUNNING_DIRECTLY.remove(receiver);
@@ -942,7 +959,7 @@ public final class AgentConcurrencyUtilHooks {
         // the phase did complete, so its arrivals still order. Only a termination forced in the
         // middle of the phase leaves the phase unchanged, and orders nothing (#1499).
         int unmasked = next & Integer.MAX_VALUE;
-        if (phase < 0 || next < 0 && unmasked == phase) {
+        if (phase < 0 || (next < 0 && unmasked == phase)) {
             HappensBefore.retract(token);
             return next;
         }
@@ -1083,18 +1100,24 @@ public final class AgentConcurrencyUtilHooks {
      */
     public static boolean offer(BlockingQueue<Object> receiver, Object element) {
         ControlledSchedule.point();
+        AgentDeadlineHooks.written(receiver, false, "offer"); // as Queue.offer's hook does (#2186)
         BlockingQueueDetector detector = AsyncTestContext.currentBlockingQueueDetector();
         if (detector != null) {
             detector.observeQueue(receiver);
         }
         // Before the offer, so the take that removes the element drains after it (#630).
         TelemetryRegistry.ownershipOffered(element, receiver);
+        AgentCollectionHooks.elementAdding(receiver, element); // a queue held as a map's value (#2102)
+        HandedTask again = requeued(receiver, element); // by a pool's own execute (#2229)
         boolean added = false;
         try {
-            added = receiver.offer(element);
+            added = receiver.offer(again == null ? element : again);
         } finally {
             if (!added) { // refused, or the call threw: nothing was handed over (#742, #1418)
                 TelemetryRegistry.ownershipRefused(element, receiver);
+                if (again != null) {
+                    again.abandoned();
+                }
             }
         }
         if (detector != null) {
@@ -1121,17 +1144,23 @@ public final class AgentConcurrencyUtilHooks {
     public static boolean offer(BlockingQueue<Object> receiver, Object element, long timeout,
                                 TimeUnit unit) throws InterruptedException {
         ControlledSchedule.point();
+        AgentDeadlineHooks.written(receiver, false, "offer");
         BlockingQueueDetector detector = AsyncTestContext.currentBlockingQueueDetector();
         if (detector != null) {
             detector.observeQueue(receiver);
         }
         TelemetryRegistry.ownershipOffered(element, receiver);
+        AgentCollectionHooks.elementAdding(receiver, element); // a queue held as a map's value (#2102)
+        HandedTask again = requeued(receiver, element); // by a pool's own execute (#2229)
         boolean added = false;
         try {
-            added = receiver.offer(element, timeout, unit);
+            added = receiver.offer(again == null ? element : again, timeout, unit);
         } finally {
             if (!added) { // refused, or the call threw: nothing was handed over (#742)
                 TelemetryRegistry.ownershipRefused(element, receiver);
+                if (again != null) {
+                    again.abandoned();
+                }
             }
         }
         if (detector != null) {
@@ -1174,6 +1203,7 @@ public final class AgentConcurrencyUtilHooks {
     public static Object poll(BlockingQueue<Object> receiver, long timeout, TimeUnit unit)
             throws InterruptedException {
         ControlledSchedule.point();
+        AgentDeadlineHooks.written(receiver, false, "poll");
         BlockingQueueDetector detector = AsyncTestContext.currentBlockingQueueDetector();
         if (detector != null) {
             detector.observeQueue(receiver);
@@ -1182,6 +1212,7 @@ public final class AgentConcurrencyUtilHooks {
         if (detector != null) {
             detector.recordPoll(receiver, receiver.getClass().getName(), taken != null);
         }
+        AgentCollectionHooks.headSeen(receiver, taken);
         TelemetryRegistry.ownershipTaken(taken, receiver);
         return taken;
     }
@@ -1326,6 +1357,7 @@ public final class AgentConcurrencyUtilHooks {
 
     private static Object poll(BlockingQueue<Object> receiver, boolean unchecked) {
         ControlledSchedule.point();
+        AgentDeadlineHooks.written(receiver, false, "poll"); // as Queue.poll's hook does (#2186)
         BlockingQueueDetector detector = AsyncTestContext.currentBlockingQueueDetector();
         if (detector != null) {
             detector.observeQueue(receiver);
@@ -1339,6 +1371,7 @@ public final class AgentConcurrencyUtilHooks {
             }
             detector.recordPoll(receiver, receiver.getClass().getName(), taken != null);
         }
+        AgentCollectionHooks.headSeen(receiver, taken); // withdraws a pending isEmpty, as Queue.poll's does (#2115)
         TelemetryRegistry.ownershipTaken(taken, receiver);
         return taken;
     }
@@ -1507,13 +1540,18 @@ public final class AgentConcurrencyUtilHooks {
             detector.observeQueue(receiver);
         }
         TelemetryRegistry.ownershipOffered(element, receiver);
+        AgentCollectionHooks.elementAdding(receiver, element); // a queue held as a map's value (#2102)
+        HandedTask again = requeued(receiver, element); // by a pool's own execute (#2229)
         boolean accepted = false;
         try {
-            receiver.put(element);
+            receiver.put(again == null ? element : again);
             accepted = true;
         } finally {
             if (!accepted) { // the call threw: nothing was handed over (#742)
                 TelemetryRegistry.ownershipRefused(element, receiver);
+                if (again != null) {
+                    again.abandoned();
+                }
             }
         }
         if (detector != null) {
@@ -1643,6 +1681,7 @@ public final class AgentConcurrencyUtilHooks {
     public static @Nullable Object join(CompletableFuture<Object> receiver) {
         awaitingResult(receiver);
         if (!receiver.isDone()) {
+            awaitedFromAPool(receiver);
             blocking("CompletableFuture.join", true);
         }
         Object siblingPool = siblingWaitBegins(receiver);
@@ -1723,6 +1762,10 @@ public final class AgentConcurrencyUtilHooks {
             completionObserved(receiver);
             failureRead(receiver);
             throw failed;
+        } catch (TimeoutException late) {
+            // The caller stops waiting: what the task writes from here on outlives its deadline (#2186).
+            AgentDeadlineHooks.missed(receiver);
+            throw late;
         } finally {
             siblingWaitEnds(siblingPool);
         }
@@ -2087,7 +2130,13 @@ public final class AgentConcurrencyUtilHooks {
             Function<Object, Object> function) {
         ControlledSchedule.point();
         StageFunction stage = new StageFunction(Objects.requireNonNull(function), receiver, null);
-        return Submissions.remember(receiver.thenApplyAsync(stage), stage);
+        MissedSignalDetector.agentScheduleCalling(); // the JDK's own execute gates nothing (#2105)
+        try {
+            return answered(Submissions.remember(receiver.thenApplyAsync(stage), stage));
+        } catch (RuntimeException | Error e) {
+            MissedSignalDetector.agentScheduleThrew();
+            throw e;
+        }
     }
 
     /**
@@ -2106,7 +2155,13 @@ public final class AgentConcurrencyUtilHooks {
             Executor executor) {
         ControlledSchedule.point();
         StageFunction stage = new StageFunction(Objects.requireNonNull(function), receiver, null);
-        return Submissions.remember(receiver.thenApplyAsync(stage, executor), stage);
+        MissedSignalDetector.agentScheduleCalling(); // the JDK's own execute gates nothing (#2105)
+        try {
+            return answered(Submissions.remember(receiver.thenApplyAsync(stage, executor), stage));
+        } catch (RuntimeException | Error e) {
+            MissedSignalDetector.agentScheduleThrew();
+            throw e;
+        }
     }
 
     /**
@@ -2141,7 +2196,13 @@ public final class AgentConcurrencyUtilHooks {
             Consumer<Object> action) {
         ControlledSchedule.point();
         StageFunction stage = new StageFunction(Objects.requireNonNull(action), receiver, null);
-        return Submissions.remember(receiver.thenAcceptAsync(stage), stage);
+        MissedSignalDetector.agentScheduleCalling(); // the JDK's own execute gates nothing (#2105)
+        try {
+            return answered(Submissions.remember(receiver.thenAcceptAsync(stage), stage));
+        } catch (RuntimeException | Error e) {
+            MissedSignalDetector.agentScheduleThrew();
+            throw e;
+        }
     }
 
     /**
@@ -2160,7 +2221,13 @@ public final class AgentConcurrencyUtilHooks {
             Executor executor) {
         ControlledSchedule.point();
         StageFunction stage = new StageFunction(Objects.requireNonNull(action), receiver, null);
-        return Submissions.remember(receiver.thenAcceptAsync(stage, executor), stage);
+        MissedSignalDetector.agentScheduleCalling(); // the JDK's own execute gates nothing (#2105)
+        try {
+            return answered(Submissions.remember(receiver.thenAcceptAsync(stage, executor), stage));
+        } catch (RuntimeException | Error e) {
+            MissedSignalDetector.agentScheduleThrew();
+            throw e;
+        }
     }
 
     /**
@@ -2195,7 +2262,13 @@ public final class AgentConcurrencyUtilHooks {
             Runnable action) {
         ControlledSchedule.point();
         StageFunction stage = new StageFunction(Objects.requireNonNull(action), receiver, null);
-        return Submissions.remember(receiver.thenRunAsync(stage), stage);
+        MissedSignalDetector.agentScheduleCalling(); // the JDK's own execute gates nothing (#2105)
+        try {
+            return answered(Submissions.remember(receiver.thenRunAsync(stage), stage));
+        } catch (RuntimeException | Error e) {
+            MissedSignalDetector.agentScheduleThrew();
+            throw e;
+        }
     }
 
     /**
@@ -2214,7 +2287,13 @@ public final class AgentConcurrencyUtilHooks {
             Executor executor) {
         ControlledSchedule.point();
         StageFunction stage = new StageFunction(Objects.requireNonNull(action), receiver, null);
-        return Submissions.remember(receiver.thenRunAsync(stage, executor), stage);
+        MissedSignalDetector.agentScheduleCalling(); // the JDK's own execute gates nothing (#2105)
+        try {
+            return answered(Submissions.remember(receiver.thenRunAsync(stage, executor), stage));
+        } catch (RuntimeException | Error e) {
+            MissedSignalDetector.agentScheduleThrew();
+            throw e;
+        }
     }
 
     /**
@@ -2255,7 +2334,13 @@ public final class AgentConcurrencyUtilHooks {
         ControlledSchedule.point();
         StageBiFunction stage =
                 new StageBiFunction(Objects.requireNonNull(function), receiver, other);
-        return Submissions.remember(receiver.thenCombineAsync(other, stage), stage);
+        MissedSignalDetector.agentScheduleCalling(); // the JDK's own execute gates nothing (#2105)
+        try {
+            return answered(Submissions.remember(receiver.thenCombineAsync(other, stage), stage));
+        } catch (RuntimeException | Error e) {
+            MissedSignalDetector.agentScheduleThrew();
+            throw e;
+        }
     }
 
     /**
@@ -2277,7 +2362,13 @@ public final class AgentConcurrencyUtilHooks {
         ControlledSchedule.point();
         StageBiFunction stage =
                 new StageBiFunction(Objects.requireNonNull(function), receiver, other);
-        return Submissions.remember(receiver.thenCombineAsync(other, stage, executor), stage);
+        MissedSignalDetector.agentScheduleCalling(); // the JDK's own execute gates nothing (#2105)
+        try {
+            return answered(Submissions.remember(receiver.thenCombineAsync(other, stage, executor), stage));
+        } catch (RuntimeException | Error e) {
+            MissedSignalDetector.agentScheduleThrew();
+            throw e;
+        }
     }
 
     /**
@@ -2316,7 +2407,13 @@ public final class AgentConcurrencyUtilHooks {
             BiConsumer<Object, Object> action) {
         ControlledSchedule.point();
         StageFunction stage = new StageFunction(Objects.requireNonNull(action), receiver, other);
-        return Submissions.remember(receiver.thenAcceptBothAsync(other, stage), stage);
+        MissedSignalDetector.agentScheduleCalling(); // the JDK's own execute gates nothing (#2105)
+        try {
+            return answered(Submissions.remember(receiver.thenAcceptBothAsync(other, stage), stage));
+        } catch (RuntimeException | Error e) {
+            MissedSignalDetector.agentScheduleThrew();
+            throw e;
+        }
     }
 
     /**
@@ -2337,7 +2434,13 @@ public final class AgentConcurrencyUtilHooks {
             Executor executor) {
         ControlledSchedule.point();
         StageFunction stage = new StageFunction(Objects.requireNonNull(action), receiver, other);
-        return Submissions.remember(receiver.thenAcceptBothAsync(other, stage, executor), stage);
+        MissedSignalDetector.agentScheduleCalling(); // the JDK's own execute gates nothing (#2105)
+        try {
+            return answered(Submissions.remember(receiver.thenAcceptBothAsync(other, stage, executor), stage));
+        } catch (RuntimeException | Error e) {
+            MissedSignalDetector.agentScheduleThrew();
+            throw e;
+        }
     }
 
     /**
@@ -2376,7 +2479,13 @@ public final class AgentConcurrencyUtilHooks {
             Runnable action) {
         ControlledSchedule.point();
         StageFunction stage = new StageFunction(Objects.requireNonNull(action), receiver, other);
-        return Submissions.remember(receiver.runAfterBothAsync(other, stage), stage);
+        MissedSignalDetector.agentScheduleCalling(); // the JDK's own execute gates nothing (#2105)
+        try {
+            return answered(Submissions.remember(receiver.runAfterBothAsync(other, stage), stage));
+        } catch (RuntimeException | Error e) {
+            MissedSignalDetector.agentScheduleThrew();
+            throw e;
+        }
     }
 
     /**
@@ -2397,7 +2506,13 @@ public final class AgentConcurrencyUtilHooks {
             Executor executor) {
         ControlledSchedule.point();
         StageFunction stage = new StageFunction(Objects.requireNonNull(action), receiver, other);
-        return Submissions.remember(receiver.runAfterBothAsync(other, stage, executor), stage);
+        MissedSignalDetector.agentScheduleCalling(); // the JDK's own execute gates nothing (#2105)
+        try {
+            return answered(Submissions.remember(receiver.runAfterBothAsync(other, stage, executor), stage));
+        } catch (RuntimeException | Error e) {
+            MissedSignalDetector.agentScheduleThrew();
+            throw e;
+        }
     }
 
     /**
@@ -2436,7 +2551,13 @@ public final class AgentConcurrencyUtilHooks {
             Function<Object, Object> function) {
         ControlledSchedule.point();
         StageFunction stage = new StageFunction(Objects.requireNonNull(function), null, null);
-        return Submissions.remember(receiver.applyToEitherAsync(other, stage), stage);
+        MissedSignalDetector.agentScheduleCalling(); // the JDK's own execute gates nothing (#2105)
+        try {
+            return answered(Submissions.remember(receiver.applyToEitherAsync(other, stage), stage));
+        } catch (RuntimeException | Error e) {
+            MissedSignalDetector.agentScheduleThrew();
+            throw e;
+        }
     }
 
     /**
@@ -2457,7 +2578,13 @@ public final class AgentConcurrencyUtilHooks {
             Executor executor) {
         ControlledSchedule.point();
         StageFunction stage = new StageFunction(Objects.requireNonNull(function), null, null);
-        return Submissions.remember(receiver.applyToEitherAsync(other, stage, executor), stage);
+        MissedSignalDetector.agentScheduleCalling(); // the JDK's own execute gates nothing (#2105)
+        try {
+            return answered(Submissions.remember(receiver.applyToEitherAsync(other, stage, executor), stage));
+        } catch (RuntimeException | Error e) {
+            MissedSignalDetector.agentScheduleThrew();
+            throw e;
+        }
     }
 
     /**
@@ -2496,7 +2623,13 @@ public final class AgentConcurrencyUtilHooks {
             Consumer<Object> action) {
         ControlledSchedule.point();
         StageFunction stage = new StageFunction(Objects.requireNonNull(action), null, null);
-        return Submissions.remember(receiver.acceptEitherAsync(other, stage), stage);
+        MissedSignalDetector.agentScheduleCalling(); // the JDK's own execute gates nothing (#2105)
+        try {
+            return answered(Submissions.remember(receiver.acceptEitherAsync(other, stage), stage));
+        } catch (RuntimeException | Error e) {
+            MissedSignalDetector.agentScheduleThrew();
+            throw e;
+        }
     }
 
     /**
@@ -2517,7 +2650,13 @@ public final class AgentConcurrencyUtilHooks {
             Executor executor) {
         ControlledSchedule.point();
         StageFunction stage = new StageFunction(Objects.requireNonNull(action), null, null);
-        return Submissions.remember(receiver.acceptEitherAsync(other, stage, executor), stage);
+        MissedSignalDetector.agentScheduleCalling(); // the JDK's own execute gates nothing (#2105)
+        try {
+            return answered(Submissions.remember(receiver.acceptEitherAsync(other, stage, executor), stage));
+        } catch (RuntimeException | Error e) {
+            MissedSignalDetector.agentScheduleThrew();
+            throw e;
+        }
     }
 
     /**
@@ -2556,7 +2695,13 @@ public final class AgentConcurrencyUtilHooks {
             Runnable action) {
         ControlledSchedule.point();
         StageFunction stage = new StageFunction(Objects.requireNonNull(action), null, null);
-        return Submissions.remember(receiver.runAfterEitherAsync(other, stage), stage);
+        MissedSignalDetector.agentScheduleCalling(); // the JDK's own execute gates nothing (#2105)
+        try {
+            return answered(Submissions.remember(receiver.runAfterEitherAsync(other, stage), stage));
+        } catch (RuntimeException | Error e) {
+            MissedSignalDetector.agentScheduleThrew();
+            throw e;
+        }
     }
 
     /**
@@ -2577,7 +2722,13 @@ public final class AgentConcurrencyUtilHooks {
             Executor executor) {
         ControlledSchedule.point();
         StageFunction stage = new StageFunction(Objects.requireNonNull(action), null, null);
-        return Submissions.remember(receiver.runAfterEitherAsync(other, stage, executor), stage);
+        MissedSignalDetector.agentScheduleCalling(); // the JDK's own execute gates nothing (#2105)
+        try {
+            return answered(Submissions.remember(receiver.runAfterEitherAsync(other, stage, executor), stage));
+        } catch (RuntimeException | Error e) {
+            MissedSignalDetector.agentScheduleThrew();
+            throw e;
+        }
     }
 
     /**
@@ -2612,7 +2763,13 @@ public final class AgentConcurrencyUtilHooks {
             Function<Object, Object> function) {
         ControlledSchedule.point();
         StageFunction stage = new StageFunction(Objects.requireNonNull(function), receiver, null);
-        return Submissions.remember(receiver.thenComposeAsync(stage.composing()), stage);
+        MissedSignalDetector.agentScheduleCalling(); // the JDK's own execute gates nothing (#2105)
+        try {
+            return answered(Submissions.remember(receiver.thenComposeAsync(stage.composing()), stage));
+        } catch (RuntimeException | Error e) {
+            MissedSignalDetector.agentScheduleThrew();
+            throw e;
+        }
     }
 
     /**
@@ -2631,7 +2788,13 @@ public final class AgentConcurrencyUtilHooks {
             Executor executor) {
         ControlledSchedule.point();
         StageFunction stage = new StageFunction(Objects.requireNonNull(function), receiver, null);
-        return Submissions.remember(receiver.thenComposeAsync(stage.composing(), executor), stage);
+        MissedSignalDetector.agentScheduleCalling(); // the JDK's own execute gates nothing (#2105)
+        try {
+            return answered(Submissions.remember(receiver.thenComposeAsync(stage.composing(), executor), stage));
+        } catch (RuntimeException | Error e) {
+            MissedSignalDetector.agentScheduleThrew();
+            throw e;
+        }
     }
 
     /**
@@ -2666,7 +2829,13 @@ public final class AgentConcurrencyUtilHooks {
             BiConsumer<Object, Object> action) {
         ControlledSchedule.point();
         StageFunction stage = new StageFunction(Objects.requireNonNull(action), receiver, null);
-        return Submissions.remember(receiver.whenCompleteAsync(stage), stage);
+        MissedSignalDetector.agentScheduleCalling(); // the JDK's own execute gates nothing (#2105)
+        try {
+            return answered(Submissions.remember(receiver.whenCompleteAsync(stage), stage));
+        } catch (RuntimeException | Error e) {
+            MissedSignalDetector.agentScheduleThrew();
+            throw e;
+        }
     }
 
     /**
@@ -2685,7 +2854,13 @@ public final class AgentConcurrencyUtilHooks {
             Executor executor) {
         ControlledSchedule.point();
         StageFunction stage = new StageFunction(Objects.requireNonNull(action), receiver, null);
-        return Submissions.remember(receiver.whenCompleteAsync(stage, executor), stage);
+        MissedSignalDetector.agentScheduleCalling(); // the JDK's own execute gates nothing (#2105)
+        try {
+            return answered(Submissions.remember(receiver.whenCompleteAsync(stage, executor), stage));
+        } catch (RuntimeException | Error e) {
+            MissedSignalDetector.agentScheduleThrew();
+            throw e;
+        }
     }
 
     /**
@@ -2722,7 +2897,13 @@ public final class AgentConcurrencyUtilHooks {
         ControlledSchedule.point();
         StageBiFunction stage =
                 new StageBiFunction(Objects.requireNonNull(function), receiver, null);
-        return Submissions.remember(receiver.handleAsync(stage.handling()), stage);
+        MissedSignalDetector.agentScheduleCalling(); // the JDK's own execute gates nothing (#2105)
+        try {
+            return answered(Submissions.remember(receiver.handleAsync(stage.handling()), stage));
+        } catch (RuntimeException | Error e) {
+            MissedSignalDetector.agentScheduleThrew();
+            throw e;
+        }
     }
 
     /**
@@ -2742,7 +2923,13 @@ public final class AgentConcurrencyUtilHooks {
         ControlledSchedule.point();
         StageBiFunction stage =
                 new StageBiFunction(Objects.requireNonNull(function), receiver, null);
-        return Submissions.remember(receiver.handleAsync(stage.handling(), executor), stage);
+        MissedSignalDetector.agentScheduleCalling(); // the JDK's own execute gates nothing (#2105)
+        try {
+            return answered(Submissions.remember(receiver.handleAsync(stage.handling(), executor), stage));
+        } catch (RuntimeException | Error e) {
+            MissedSignalDetector.agentScheduleThrew();
+            throw e;
+        }
     }
 
     /**
@@ -2777,7 +2964,13 @@ public final class AgentConcurrencyUtilHooks {
             Function<Object, Object> function) {
         ControlledSchedule.point();
         StageFunction stage = new StageFunction(Objects.requireNonNull(function), receiver, null);
-        return Submissions.remember(receiver.exceptionallyAsync(stage.recovering()), stage);
+        MissedSignalDetector.agentScheduleCalling(); // the JDK's own execute gates nothing (#2105)
+        try {
+            return answered(Submissions.remember(receiver.exceptionallyAsync(stage.recovering()), stage));
+        } catch (RuntimeException | Error e) {
+            MissedSignalDetector.agentScheduleThrew();
+            throw e;
+        }
     }
 
     /**
@@ -2796,8 +2989,14 @@ public final class AgentConcurrencyUtilHooks {
             Executor executor) {
         ControlledSchedule.point();
         StageFunction stage = new StageFunction(Objects.requireNonNull(function), receiver, null);
-        return Submissions.remember(
-                receiver.exceptionallyAsync(stage.recovering(), executor), stage);
+        MissedSignalDetector.agentScheduleCalling(); // the JDK's own execute gates nothing (#2105)
+        try {
+            return answered(Submissions.remember(
+                    receiver.exceptionallyAsync(stage.recovering(), executor), stage));
+        } catch (RuntimeException | Error e) {
+            MissedSignalDetector.agentScheduleThrew();
+            throw e;
+        }
     }
 
     /**
@@ -2832,8 +3031,14 @@ public final class AgentConcurrencyUtilHooks {
             Function<Object, Object> function) {
         ControlledSchedule.point();
         StageFunction stage = new StageFunction(Objects.requireNonNull(function), receiver, null);
-        return Submissions.remember(
-                receiver.exceptionallyComposeAsync(stage.recoveringBy()), stage);
+        MissedSignalDetector.agentScheduleCalling(); // the JDK's own execute gates nothing (#2105)
+        try {
+            return answered(Submissions.remember(
+                    receiver.exceptionallyComposeAsync(stage.recoveringBy()), stage));
+        } catch (RuntimeException | Error e) {
+            MissedSignalDetector.agentScheduleThrew();
+            throw e;
+        }
     }
 
     /**
@@ -2852,8 +3057,14 @@ public final class AgentConcurrencyUtilHooks {
             Executor executor) {
         ControlledSchedule.point();
         StageFunction stage = new StageFunction(Objects.requireNonNull(function), receiver, null);
-        return Submissions.remember(
-                receiver.exceptionallyComposeAsync(stage.recoveringBy(), executor), stage);
+        MissedSignalDetector.agentScheduleCalling(); // the JDK's own execute gates nothing (#2105)
+        try {
+            return answered(Submissions.remember(
+                    receiver.exceptionallyComposeAsync(stage.recoveringBy(), executor), stage));
+        } catch (RuntimeException | Error e) {
+            MissedSignalDetector.agentScheduleThrew();
+            throw e;
+        }
     }
 
     /**
@@ -2893,7 +3104,13 @@ public final class AgentConcurrencyUtilHooks {
         if (receiver instanceof CompletableFuture<Object> future) {
             return thenApplyAsync(future, function);
         }
-        return receiver.thenApplyAsync(function);
+        MissedSignalDetector.agentScheduleCalling(); // the JDK's own execute gates nothing (#2105)
+        try {
+            return answered(receiver.thenApplyAsync(function));
+        } catch (RuntimeException | Error e) {
+            MissedSignalDetector.agentScheduleThrew();
+            throw e;
+        }
     }
 
     /**
@@ -2915,7 +3132,13 @@ public final class AgentConcurrencyUtilHooks {
         if (receiver instanceof CompletableFuture<Object> future) {
             return thenApplyAsync(future, function, executor);
         }
-        return receiver.thenApplyAsync(function, executor);
+        MissedSignalDetector.agentScheduleCalling(); // the JDK's own execute gates nothing (#2105)
+        try {
+            return answered(receiver.thenApplyAsync(function, executor));
+        } catch (RuntimeException | Error e) {
+            MissedSignalDetector.agentScheduleThrew();
+            throw e;
+        }
     }
 
     /**
@@ -2955,7 +3178,13 @@ public final class AgentConcurrencyUtilHooks {
         if (receiver instanceof CompletableFuture<Object> future) {
             return thenAcceptAsync(future, action);
         }
-        return receiver.thenAcceptAsync(action);
+        MissedSignalDetector.agentScheduleCalling(); // the JDK's own execute gates nothing (#2105)
+        try {
+            return answered(receiver.thenAcceptAsync(action));
+        } catch (RuntimeException | Error e) {
+            MissedSignalDetector.agentScheduleThrew();
+            throw e;
+        }
     }
 
     /**
@@ -2977,7 +3206,13 @@ public final class AgentConcurrencyUtilHooks {
         if (receiver instanceof CompletableFuture<Object> future) {
             return thenAcceptAsync(future, action, executor);
         }
-        return receiver.thenAcceptAsync(action, executor);
+        MissedSignalDetector.agentScheduleCalling(); // the JDK's own execute gates nothing (#2105)
+        try {
+            return answered(receiver.thenAcceptAsync(action, executor));
+        } catch (RuntimeException | Error e) {
+            MissedSignalDetector.agentScheduleThrew();
+            throw e;
+        }
     }
 
     /**
@@ -3017,7 +3252,13 @@ public final class AgentConcurrencyUtilHooks {
         if (receiver instanceof CompletableFuture<Object> future) {
             return thenRunAsync(future, action);
         }
-        return receiver.thenRunAsync(action);
+        MissedSignalDetector.agentScheduleCalling(); // the JDK's own execute gates nothing (#2105)
+        try {
+            return answered(receiver.thenRunAsync(action));
+        } catch (RuntimeException | Error e) {
+            MissedSignalDetector.agentScheduleThrew();
+            throw e;
+        }
     }
 
     /**
@@ -3039,7 +3280,13 @@ public final class AgentConcurrencyUtilHooks {
         if (receiver instanceof CompletableFuture<Object> future) {
             return thenRunAsync(future, action, executor);
         }
-        return receiver.thenRunAsync(action, executor);
+        MissedSignalDetector.agentScheduleCalling(); // the JDK's own execute gates nothing (#2105)
+        try {
+            return answered(receiver.thenRunAsync(action, executor));
+        } catch (RuntimeException | Error e) {
+            MissedSignalDetector.agentScheduleThrew();
+            throw e;
+        }
     }
 
     /**
@@ -3084,7 +3331,13 @@ public final class AgentConcurrencyUtilHooks {
         if (receiver instanceof CompletableFuture<Object> future) {
             return thenCombineAsync(future, other, function);
         }
-        return receiver.thenCombineAsync(other, function);
+        MissedSignalDetector.agentScheduleCalling(); // the JDK's own execute gates nothing (#2105)
+        try {
+            return answered(receiver.thenCombineAsync(other, function));
+        } catch (RuntimeException | Error e) {
+            MissedSignalDetector.agentScheduleThrew();
+            throw e;
+        }
     }
 
     /**
@@ -3109,7 +3362,13 @@ public final class AgentConcurrencyUtilHooks {
         if (receiver instanceof CompletableFuture<Object> future) {
             return thenCombineAsync(future, other, function, executor);
         }
-        return receiver.thenCombineAsync(other, function, executor);
+        MissedSignalDetector.agentScheduleCalling(); // the JDK's own execute gates nothing (#2105)
+        try {
+            return answered(receiver.thenCombineAsync(other, function, executor));
+        } catch (RuntimeException | Error e) {
+            MissedSignalDetector.agentScheduleThrew();
+            throw e;
+        }
     }
 
     /**
@@ -3155,7 +3414,13 @@ public final class AgentConcurrencyUtilHooks {
         if (receiver instanceof CompletableFuture<Object> future) {
             return thenAcceptBothAsync(future, other, action);
         }
-        return receiver.thenAcceptBothAsync(other, action);
+        MissedSignalDetector.agentScheduleCalling(); // the JDK's own execute gates nothing (#2105)
+        try {
+            return answered(receiver.thenAcceptBothAsync(other, action));
+        } catch (RuntimeException | Error e) {
+            MissedSignalDetector.agentScheduleThrew();
+            throw e;
+        }
     }
 
     /**
@@ -3180,7 +3445,13 @@ public final class AgentConcurrencyUtilHooks {
         if (receiver instanceof CompletableFuture<Object> future) {
             return thenAcceptBothAsync(future, other, action, executor);
         }
-        return receiver.thenAcceptBothAsync(other, action, executor);
+        MissedSignalDetector.agentScheduleCalling(); // the JDK's own execute gates nothing (#2105)
+        try {
+            return answered(receiver.thenAcceptBothAsync(other, action, executor));
+        } catch (RuntimeException | Error e) {
+            MissedSignalDetector.agentScheduleThrew();
+            throw e;
+        }
     }
 
     /**
@@ -3225,7 +3496,13 @@ public final class AgentConcurrencyUtilHooks {
         if (receiver instanceof CompletableFuture<Object> future) {
             return runAfterBothAsync(future, other, action);
         }
-        return receiver.runAfterBothAsync(other, action);
+        MissedSignalDetector.agentScheduleCalling(); // the JDK's own execute gates nothing (#2105)
+        try {
+            return answered(receiver.runAfterBothAsync(other, action));
+        } catch (RuntimeException | Error e) {
+            MissedSignalDetector.agentScheduleThrew();
+            throw e;
+        }
     }
 
     /**
@@ -3250,7 +3527,13 @@ public final class AgentConcurrencyUtilHooks {
         if (receiver instanceof CompletableFuture<Object> future) {
             return runAfterBothAsync(future, other, action, executor);
         }
-        return receiver.runAfterBothAsync(other, action, executor);
+        MissedSignalDetector.agentScheduleCalling(); // the JDK's own execute gates nothing (#2105)
+        try {
+            return answered(receiver.runAfterBothAsync(other, action, executor));
+        } catch (RuntimeException | Error e) {
+            MissedSignalDetector.agentScheduleThrew();
+            throw e;
+        }
     }
 
     /**
@@ -3295,7 +3578,13 @@ public final class AgentConcurrencyUtilHooks {
         if (receiver instanceof CompletableFuture<Object> future) {
             return applyToEitherAsync(future, other, function);
         }
-        return receiver.applyToEitherAsync(other, function);
+        MissedSignalDetector.agentScheduleCalling(); // the JDK's own execute gates nothing (#2105)
+        try {
+            return answered(receiver.applyToEitherAsync(other, function));
+        } catch (RuntimeException | Error e) {
+            MissedSignalDetector.agentScheduleThrew();
+            throw e;
+        }
     }
 
     /**
@@ -3320,7 +3609,13 @@ public final class AgentConcurrencyUtilHooks {
         if (receiver instanceof CompletableFuture<Object> future) {
             return applyToEitherAsync(future, other, function, executor);
         }
-        return receiver.applyToEitherAsync(other, function, executor);
+        MissedSignalDetector.agentScheduleCalling(); // the JDK's own execute gates nothing (#2105)
+        try {
+            return answered(receiver.applyToEitherAsync(other, function, executor));
+        } catch (RuntimeException | Error e) {
+            MissedSignalDetector.agentScheduleThrew();
+            throw e;
+        }
     }
 
     /**
@@ -3365,7 +3660,13 @@ public final class AgentConcurrencyUtilHooks {
         if (receiver instanceof CompletableFuture<Object> future) {
             return acceptEitherAsync(future, other, action);
         }
-        return receiver.acceptEitherAsync(other, action);
+        MissedSignalDetector.agentScheduleCalling(); // the JDK's own execute gates nothing (#2105)
+        try {
+            return answered(receiver.acceptEitherAsync(other, action));
+        } catch (RuntimeException | Error e) {
+            MissedSignalDetector.agentScheduleThrew();
+            throw e;
+        }
     }
 
     /**
@@ -3390,7 +3691,13 @@ public final class AgentConcurrencyUtilHooks {
         if (receiver instanceof CompletableFuture<Object> future) {
             return acceptEitherAsync(future, other, action, executor);
         }
-        return receiver.acceptEitherAsync(other, action, executor);
+        MissedSignalDetector.agentScheduleCalling(); // the JDK's own execute gates nothing (#2105)
+        try {
+            return answered(receiver.acceptEitherAsync(other, action, executor));
+        } catch (RuntimeException | Error e) {
+            MissedSignalDetector.agentScheduleThrew();
+            throw e;
+        }
     }
 
     /**
@@ -3435,7 +3742,13 @@ public final class AgentConcurrencyUtilHooks {
         if (receiver instanceof CompletableFuture<Object> future) {
             return runAfterEitherAsync(future, other, action);
         }
-        return receiver.runAfterEitherAsync(other, action);
+        MissedSignalDetector.agentScheduleCalling(); // the JDK's own execute gates nothing (#2105)
+        try {
+            return answered(receiver.runAfterEitherAsync(other, action));
+        } catch (RuntimeException | Error e) {
+            MissedSignalDetector.agentScheduleThrew();
+            throw e;
+        }
     }
 
     /**
@@ -3460,7 +3773,13 @@ public final class AgentConcurrencyUtilHooks {
         if (receiver instanceof CompletableFuture<Object> future) {
             return runAfterEitherAsync(future, other, action, executor);
         }
-        return receiver.runAfterEitherAsync(other, action, executor);
+        MissedSignalDetector.agentScheduleCalling(); // the JDK's own execute gates nothing (#2105)
+        try {
+            return answered(receiver.runAfterEitherAsync(other, action, executor));
+        } catch (RuntimeException | Error e) {
+            MissedSignalDetector.agentScheduleThrew();
+            throw e;
+        }
     }
 
     /**
@@ -3503,8 +3822,14 @@ public final class AgentConcurrencyUtilHooks {
         if (receiver instanceof CompletableFuture<Object> future) {
             return thenComposeAsync(future, function);
         }
-        return receiver.thenComposeAsync(
-                (Function<Object, CompletionStage<Object>>) (Function<?, ?>) function);
+        MissedSignalDetector.agentScheduleCalling(); // the JDK's own execute gates nothing (#2105)
+        try {
+            return answered(receiver.thenComposeAsync(
+                    (Function<Object, CompletionStage<Object>>) (Function<?, ?>) function));
+        } catch (RuntimeException | Error e) {
+            MissedSignalDetector.agentScheduleThrew();
+            throw e;
+        }
     }
 
     /**
@@ -3527,8 +3852,14 @@ public final class AgentConcurrencyUtilHooks {
         if (receiver instanceof CompletableFuture<Object> future) {
             return thenComposeAsync(future, function, executor);
         }
-        return receiver.thenComposeAsync(
-                (Function<Object, CompletionStage<Object>>) (Function<?, ?>) function, executor);
+        MissedSignalDetector.agentScheduleCalling(); // the JDK's own execute gates nothing (#2105)
+        try {
+            return answered(receiver.thenComposeAsync(
+                    (Function<Object, CompletionStage<Object>>) (Function<?, ?>) function, executor));
+        } catch (RuntimeException | Error e) {
+            MissedSignalDetector.agentScheduleThrew();
+            throw e;
+        }
     }
 
     /**
@@ -3568,7 +3899,13 @@ public final class AgentConcurrencyUtilHooks {
         if (receiver instanceof CompletableFuture<Object> future) {
             return whenCompleteAsync(future, action);
         }
-        return receiver.whenCompleteAsync(action);
+        MissedSignalDetector.agentScheduleCalling(); // the JDK's own execute gates nothing (#2105)
+        try {
+            return answered(receiver.whenCompleteAsync(action));
+        } catch (RuntimeException | Error e) {
+            MissedSignalDetector.agentScheduleThrew();
+            throw e;
+        }
     }
 
     /**
@@ -3590,7 +3927,13 @@ public final class AgentConcurrencyUtilHooks {
         if (receiver instanceof CompletableFuture<Object> future) {
             return whenCompleteAsync(future, action, executor);
         }
-        return receiver.whenCompleteAsync(action, executor);
+        MissedSignalDetector.agentScheduleCalling(); // the JDK's own execute gates nothing (#2105)
+        try {
+            return answered(receiver.whenCompleteAsync(action, executor));
+        } catch (RuntimeException | Error e) {
+            MissedSignalDetector.agentScheduleThrew();
+            throw e;
+        }
     }
 
     /**
@@ -3633,8 +3976,14 @@ public final class AgentConcurrencyUtilHooks {
         if (receiver instanceof CompletableFuture<Object> future) {
             return handleAsync(future, function);
         }
-        return receiver.handleAsync(
-                (BiFunction<Object, Throwable, Object>) (BiFunction<?, ?, ?>) function);
+        MissedSignalDetector.agentScheduleCalling(); // the JDK's own execute gates nothing (#2105)
+        try {
+            return answered(receiver.handleAsync(
+                    (BiFunction<Object, Throwable, Object>) (BiFunction<?, ?, ?>) function));
+        } catch (RuntimeException | Error e) {
+            MissedSignalDetector.agentScheduleThrew();
+            throw e;
+        }
     }
 
     /**
@@ -3657,8 +4006,14 @@ public final class AgentConcurrencyUtilHooks {
         if (receiver instanceof CompletableFuture<Object> future) {
             return handleAsync(future, function, executor);
         }
-        return receiver.handleAsync(
-                (BiFunction<Object, Throwable, Object>) (BiFunction<?, ?, ?>) function, executor);
+        MissedSignalDetector.agentScheduleCalling(); // the JDK's own execute gates nothing (#2105)
+        try {
+            return answered(receiver.handleAsync(
+                    (BiFunction<Object, Throwable, Object>) (BiFunction<?, ?, ?>) function, executor));
+        } catch (RuntimeException | Error e) {
+            MissedSignalDetector.agentScheduleThrew();
+            throw e;
+        }
     }
 
     /**
@@ -3700,8 +4055,14 @@ public final class AgentConcurrencyUtilHooks {
         if (receiver instanceof CompletableFuture<Object> future) {
             return exceptionallyAsync(future, function);
         }
-        return receiver.exceptionallyAsync(
-                (Function<Throwable, Object>) (Function<?, ?>) function);
+        MissedSignalDetector.agentScheduleCalling(); // the JDK's own execute gates nothing (#2105)
+        try {
+            return answered(receiver.exceptionallyAsync(
+                    (Function<Throwable, Object>) (Function<?, ?>) function));
+        } catch (RuntimeException | Error e) {
+            MissedSignalDetector.agentScheduleThrew();
+            throw e;
+        }
     }
 
     /**
@@ -3724,8 +4085,14 @@ public final class AgentConcurrencyUtilHooks {
         if (receiver instanceof CompletableFuture<Object> future) {
             return exceptionallyAsync(future, function, executor);
         }
-        return receiver.exceptionallyAsync(
-                (Function<Throwable, Object>) (Function<?, ?>) function, executor);
+        MissedSignalDetector.agentScheduleCalling(); // the JDK's own execute gates nothing (#2105)
+        try {
+            return answered(receiver.exceptionallyAsync(
+                    (Function<Throwable, Object>) (Function<?, ?>) function, executor));
+        } catch (RuntimeException | Error e) {
+            MissedSignalDetector.agentScheduleThrew();
+            throw e;
+        }
     }
 
     /**
@@ -3768,8 +4135,14 @@ public final class AgentConcurrencyUtilHooks {
         if (receiver instanceof CompletableFuture<Object> future) {
             return exceptionallyComposeAsync(future, function);
         }
-        return receiver.exceptionallyComposeAsync(
-                (Function<Throwable, CompletionStage<Object>>) (Function<?, ?>) function);
+        MissedSignalDetector.agentScheduleCalling(); // the JDK's own execute gates nothing (#2105)
+        try {
+            return answered(receiver.exceptionallyComposeAsync(
+                    (Function<Throwable, CompletionStage<Object>>) (Function<?, ?>) function));
+        } catch (RuntimeException | Error e) {
+            MissedSignalDetector.agentScheduleThrew();
+            throw e;
+        }
     }
 
     /**
@@ -3793,8 +4166,14 @@ public final class AgentConcurrencyUtilHooks {
         if (receiver instanceof CompletableFuture<Object> future) {
             return exceptionallyComposeAsync(future, function, executor);
         }
-        return receiver.exceptionallyComposeAsync(
-                (Function<Throwable, CompletionStage<Object>>) (Function<?, ?>) function, executor);
+        MissedSignalDetector.agentScheduleCalling(); // the JDK's own execute gates nothing (#2105)
+        try {
+            return answered(receiver.exceptionallyComposeAsync(
+                    (Function<Throwable, CompletionStage<Object>>) (Function<?, ?>) function, executor));
+        } catch (RuntimeException | Error e) {
+            MissedSignalDetector.agentScheduleThrew();
+            throw e;
+        }
     }
 
     /**
@@ -3810,7 +4189,13 @@ public final class AgentConcurrencyUtilHooks {
         ControlledSchedule.point();
         // The NullPointerException the call itself throws for a missing function.
         HandedTask handed = new HandedTask(Objects.requireNonNull(supplier)).onTheCommonPool();
-        return Submissions.remember(CompletableFuture.supplyAsync(handed), handed);
+        MissedSignalDetector.agentScheduleCalling();
+        try {
+            return answered(Submissions.remember(CompletableFuture.supplyAsync(handed), handed)); // the JDK's own execute gates nothing (#2105)
+        } catch (RuntimeException | Error e) {
+            MissedSignalDetector.agentScheduleThrew();
+            throw e;
+        }
     }
 
     /**
@@ -3831,9 +4216,15 @@ public final class AgentConcurrencyUtilHooks {
         if (executor == ForkJoinPool.commonPool()) { // NOPMD CompareObjectsWithEquals - the one pool, by identity
             handed.onTheCommonPool();
         }
+        MissedSignalDetector.agentScheduleCalling();
         try {
-            return Submissions.remember(CompletableFuture.supplyAsync(handed, executor), handed);
+            PoolHandOff toPool = PoolHandOff.watching(executor);
+            if (toPool == null) {
+                return answered(Submissions.remember(CompletableFuture.supplyAsync(handed, executor), handed));
+            }
+            return toPool.gave(answered(Submissions.remember(CompletableFuture.supplyAsync(handed, toPool), handed)));
         } catch (RuntimeException | Error e) {
+            MissedSignalDetector.agentScheduleThrew();
             // Any throw means the task never ran: a rejection, a null executor, a handler that
             // throws its own exception. Left adopted, its slot stalls the round (#1360).
             handed.abandoned();
@@ -3884,6 +4275,46 @@ public final class AgentConcurrencyUtilHooks {
     }
 
     /**
+     * Weaves {@code CompletableFuture.orTimeout(long, TimeUnit)}: when a woven submission on this
+     * thread made the future, its task gets a deadline, so a write it makes to state it was handed
+     * after the timeout fired is reported on {@code DEADLINE_OUTLIVED_MUTATION} (#2186).
+     *
+     * @param receiver the future to bound
+     * @param timeout  how long before it completes with a {@code TimeoutException}
+     * @param unit     the unit of {@code timeout}
+     * @return what {@code orTimeout} returns, the receiver itself
+     * @since 1.16.0
+     */
+    public static CompletableFuture<Object> orTimeout(CompletableFuture<Object> receiver, long timeout,
+                                                      TimeUnit unit) {
+        ControlledSchedule.point();
+        CompletableFuture<Object> bounded = receiver.orTimeout(timeout, unit);
+        AgentDeadlineHooks.bound(bounded, false);
+        return bounded;
+    }
+
+    /**
+     * Weaves {@code CompletableFuture.completeOnTimeout(Object, long, TimeUnit)}, as
+     * {@link #orTimeout}: the substituted value cannot be told from the task's own, so the deadline
+     * counts as passed once the future is done while its task still runs (#2186).
+     *
+     * @param receiver the future to bound
+     * @param value    the value it completes with on timeout
+     * @param timeout  how long before it does
+     * @param unit     the unit of {@code timeout}
+     * @return what {@code completeOnTimeout} returns, the receiver itself
+     * @since 1.16.0
+     */
+    public static CompletableFuture<Object> completeOnTimeout(CompletableFuture<Object> receiver,
+                                                              @Nullable Object value, long timeout,
+                                                              TimeUnit unit) {
+        ControlledSchedule.point();
+        CompletableFuture<Object> bounded = receiver.completeOnTimeout(value, timeout, unit);
+        AgentDeadlineHooks.bound(bounded, true);
+        return bounded;
+    }
+
+    /**
      * Weaves {@code Future.isDone()}: a {@code true} answer read the completion, the read a get
      * would have made, so the caller is ordered after the task as after a returned get. A
      * {@code false} answer orders nothing. The work stays remembered for a later get.
@@ -3914,7 +4345,13 @@ public final class AgentConcurrencyUtilHooks {
         ControlledSchedule.point();
         // The NullPointerException the call itself throws for a missing function.
         HandedTask handed = new HandedTask(Objects.requireNonNull(task)).onTheCommonPool();
-        return Submissions.remember(CompletableFuture.runAsync(handed), handed);
+        MissedSignalDetector.agentScheduleCalling();
+        try {
+            return answered(Submissions.remember(CompletableFuture.runAsync(handed), handed)); // the JDK's own execute gates nothing (#2105)
+        } catch (RuntimeException | Error e) {
+            MissedSignalDetector.agentScheduleThrew();
+            throw e;
+        }
     }
 
     /**
@@ -3935,9 +4372,15 @@ public final class AgentConcurrencyUtilHooks {
         if (executor == ForkJoinPool.commonPool()) { // NOPMD CompareObjectsWithEquals - the one pool, by identity
             handed.onTheCommonPool();
         }
+        MissedSignalDetector.agentScheduleCalling();
         try {
-            return Submissions.remember(CompletableFuture.runAsync(handed, executor), handed);
+            PoolHandOff toPool = PoolHandOff.watching(executor);
+            if (toPool == null) {
+                return answered(Submissions.remember(CompletableFuture.runAsync(handed, executor), handed));
+            }
+            return toPool.gave(answered(Submissions.remember(CompletableFuture.runAsync(handed, toPool), handed)));
         } catch (RuntimeException | Error e) {
+            MissedSignalDetector.agentScheduleThrew();
             // Any throw means the task never ran: a rejection, a null executor, a handler that
             // throws its own exception. Left adopted, its slot stalls the round (#1360).
             handed.abandoned();
@@ -3954,12 +4397,124 @@ public final class AgentConcurrencyUtilHooks {
      * @since 1.13.2
      */
     public static void asyncResultDiscarded(CompletableFuture<?> future) {
+        asyncResultDiscarded(future, null);
+    }
+
+    /**
+     * Stands in for the {@code POP}, as {@link #asyncResultDiscarded(CompletableFuture)}, with the place of the call (#1828).
+     *
+     * @param future   the future the caller discarded
+     * @param callSite where the call is, as the agent wove it
+     * @since 1.17.0
+     */
+    public static void asyncResultDiscarded(CompletableFuture<?> future, @Nullable String callSite) {
         ControlledSchedule.point();
         CompletableFutureExceptionDetector detector =
                 AsyncTestContext.currentCompletableFutureExceptionDetector();
         if (detector != null) {
             detector.recordDiscarded(future, Thread.currentThread(),
-                    "CompletableFuture.supplyAsync or runAsync");
+                    "CompletableFuture.supplyAsync or runAsync", callSite);
+        }
+        letGo(future);
+    }
+
+    /** A future nobody can wait for: that its pool drops the task is then no finding (#2232). */
+    private static void letGo(Future<?> future) {
+        DiscardedTaskFutureDetector detector = AsyncTestContext.currentDiscardedTaskFutureDetector();
+        if (detector != null) {
+            detector.recordResultDropped(future);
+        }
+    }
+
+    /** A wait for a future not yet done, which its pool may never run (#2232). */
+    private static void awaitedFromAPool(Future<?> future) {
+        DiscardedTaskFutureDetector detector = AsyncTestContext.currentDiscardedTaskFutureDetector();
+        if (detector != null) {
+            detector.recordWait(future);
+        }
+    }
+
+    /** {@return the pool {@code executor} is, or forwards to, or {@code null}} */
+    private static @Nullable ThreadPoolExecutor threadPool(Executor executor) {
+        Executor pool = executor instanceof ThreadPoolExecutor ? executor : delegate(executor);
+        return pool instanceof ThreadPoolExecutor threads ? threads : null;
+    }
+
+    /**
+     * Weaves {@code Cleaner.register(Object, Runnable)} (#2233). While a run hears
+     * {@link BlockingCleanerActionDetector} the action is registered inside one that marks it while it
+     * runs. The thread running it is not attributed to the run, so no other detector hears it.
+     *
+     * @param receiver the cleaner
+     * @param object   the object whose collection starts the action
+     * @param action   what to run; a missing one is left for {@code register} to reject
+     * @return what the cleaner returned
+     * @since 1.17.0
+     */
+    public static Cleaner.Cleanable cleanerRegister(Cleaner receiver, Object object, Runnable action) {
+        ControlledSchedule.point();
+        BlockingCleanerActionDetector detector = AsyncTestContext.currentBlockingCleanerActionDetector();
+        return receiver.register(object, detector == null || action == null ? action : detector.watch(action));
+    }
+
+    /** Lets the run's {@link UnreachableMaxPoolSizeDetector} look at a pool that has just taken a task (#2234). */
+    private static void taskTaken(Executor receiver) {
+        UnreachableMaxPoolSizeDetector detector = AsyncTestContext.currentUnreachableMaxPoolSizeDetector();
+        if (detector != null) {
+            detector.recordTaskSubmitted(threadPool(receiver), null);
+        }
+    }
+
+    /** Hands a future {@code submit} just returned to the run's {@link DiscardedTaskFutureDetector}, and returns it. */
+    private static <F extends Future<?>> F followed(ExecutorService receiver, F future) {
+        DiscardedTaskFutureDetector detector = AsyncTestContext.currentDiscardedTaskFutureDetector();
+        if (detector != null) {
+            detector.recordSubmitted(threadPool(receiver), future, null);
+        }
+        taskTaken(receiver);
+        return future;
+    }
+
+    /**
+     * Stands in for a pool in one {@code supplyAsync} or {@code runAsync}, to learn the task the
+     * future puts in the pool's queue, which is neither the future nor the caller's function (#2232).
+     * The future does not keep its executor, so nothing else sees this one.
+     */
+    private static final class PoolHandOff implements Executor {
+        private final @Nullable DiscardedTaskFutureDetector detector;
+        private final ThreadPoolExecutor pool;
+        private final Executor executor;
+        private @Nullable Runnable queued;
+
+        private PoolHandOff(@Nullable DiscardedTaskFutureDetector detector, ThreadPoolExecutor pool, Executor executor) {
+            this.detector = detector;
+            this.pool = pool;
+            this.executor = executor;
+        }
+
+        /** {@return a stand-in for {@code executor}, or {@code null} when no run listens or it is no thread pool} */
+        static @Nullable PoolHandOff watching(@Nullable Executor executor) {
+            DiscardedTaskFutureDetector detector = AsyncTestContext.currentDiscardedTaskFutureDetector();
+            if (executor == null
+                    || (detector == null && AsyncTestContext.currentUnreachableMaxPoolSizeDetector() == null)) {
+                return null;
+            }
+            ThreadPoolExecutor pool = threadPool(executor);
+            return pool == null ? null : new PoolHandOff(detector, pool, executor);
+        }
+
+        @Override
+        public void execute(Runnable task) {
+            queued = task;
+            executor.execute(task);
+        }
+
+        <F extends Future<?>> F gave(F future) {
+            if (detector != null) {
+                detector.recordObservedSubmitted(pool, queued, future);
+            }
+            taskTaken(pool);
+            return future;
         }
     }
 
@@ -3985,6 +4540,9 @@ public final class AgentConcurrencyUtilHooks {
      *                 only the callback detector hears it
      */
     static void blocking(String callType, boolean managed) {
+        // A callback the agent saw dispatched under a lock blocked here (#2184): one read outside one.
+        AlienCallUnderLockDetector.wovenBlocking(callType);
+        BlockingCleanerActionDetector.wovenBlocking(callType); // on a Cleaner's own thread (#2233)
         Thread thread = Thread.currentThread();
         BlockingOnNonBlockingThreadDetector nonBlocking =
                 AsyncTestContext.currentBlockingOnNonBlockingThreadDetector();
@@ -4017,12 +4575,18 @@ public final class AgentConcurrencyUtilHooks {
      *
      * <p>Only {@code BlockingOnNonBlockingThreadDetector} hears it, which reports it on a coroutine
      * dispatcher worker or a thread that must not block; the thread is the caller's, so a
-     * {@code runBlocking} on an ordinary thread, its intended use, reports nothing.
+     * {@code runBlocking} on an ordinary thread, its intended use, reports nothing. On a run's thread
+     * it also remembers that thread as blocked for the run, so a {@code runBlocking} whose body is
+     * dispatched to a shared kotlinx worker lends that worker the run (#2202).
      *
      * @since 1.14.0
      */
     public static void runBlockingEntered() {
         ControlledSchedule.point();
+        AsyncTestContext context = AsyncTestContext.agentContext();
+        if (context != null) {
+            AgentCoroutineHooks.blockingIn(context); // its body may step only on shared workers (#2202 review)
+        }
         BlockingOnNonBlockingThreadDetector nonBlocking =
                 AsyncTestContext.currentBlockingOnNonBlockingThreadDetector();
         if (nonBlocking != null) {
@@ -4253,7 +4817,7 @@ public final class AgentConcurrencyUtilHooks {
      * {@code onLock}, the clause is registered with a fresh owner token, as {@link #kotlinMutexLock}
      * makes a lock with no owner, and the token is recorded with the calling coroutine's {@code Job}:
      * the mutex then says, through {@code holdsLock}, whether the clause was selected and still holds
-     * it, and a later {@code lock} by the same coroutine that waits for it is reported. kotlinx
+     * it, and a later {@code Mutex.lock} by the same coroutine that waits for it is reported. kotlinx
      * compares owners by identity, so the select and an {@code unlock(null)} behave as with no owner.
      * Every other clause, and every clause while no run hears the call, is registered unchanged.
      * A schedule point, like every substituted call.
@@ -4319,6 +4883,7 @@ public final class AgentConcurrencyUtilHooks {
 
     /** {@link #blocking} for a get of {@code future}, managed when it is a {@code CompletableFuture}. */
     private static void blockingOn(Future<?> future) {
+        awaitedFromAPool(future);
         if (future instanceof CompletableFuture<?> completable) {
             waitedFor(completable);
             blocking("CompletableFuture.get", true);
@@ -4359,13 +4924,15 @@ public final class AgentConcurrencyUtilHooks {
         ControlledSchedule.point();
         taskSubmitted(receiver);
         HandedTask handed = null;
+        MissedSignalDetector.agentScheduleCalling();
         try {
             if (!wrapsInvisibly(receiver, task)) {
-                return receiver.submit(task);
+                return followed(receiver, answered(receiver.submit(task))); // a Callable is no drain (#2105)
             }
             handed = new HandedTask(task).onExecutor(receiver);
-            return Submissions.remember(receiver.submit((Callable<Object>) handed), handed);
+            return followed(receiver, answered(Submissions.remember(receiver.submit((Callable<Object>) handed), handed)));
         } catch (RejectedExecutionException e) {
+            MissedSignalDetector.agentScheduleThrew();
             if (handed != null) {
                 handed.abandoned();
             }
@@ -4373,6 +4940,7 @@ public final class AgentConcurrencyUtilHooks {
         } catch (RuntimeException | Error e) {
             // Any other throw means the task never ran (#1360), or ran inline under a caller-runs
             // policy and threw, which already marked its slot done; marking it again is a no-op.
+            MissedSignalDetector.agentScheduleThrew();
             if (handed != null) {
                 handed.abandoned();
             }
@@ -4382,6 +4950,8 @@ public final class AgentConcurrencyUtilHooks {
 
     /**
      * Weaves {@code ExecutorService.submit(Runnable)}, as {@link #submit(ExecutorService, Callable)}.
+     * The task may be a work-in-progress drain: a gate is opened before the call, as for
+     * {@code execute}, and withdrawn when the call throws (#2105).
      *
      * @param receiver the executor
      * @param task     the work submitted, not null; on a JDK executor it is wrapped, as in the
@@ -4390,19 +4960,22 @@ public final class AgentConcurrencyUtilHooks {
      * @since 1.12.3
      */
     public static Future<?> submit(ExecutorService receiver, Runnable task) {
+        Object gated = drainScheduled(receiver, task);
         ControlledSchedule.point();
         taskSubmitted(receiver);
         HandedTask handed = null;
         try {
             if (!wrapsInvisibly(receiver, task)) {
-                return receiver.submit(task);
+                MissedSignalDetector.agentPassUnseen(gated != null ? gated : carried(task));
+                return followed(receiver, receiver.submit(task));
             }
-            handed = new HandedTask(task).onExecutor(receiver);
-            return Submissions.remember(receiver.submit((Runnable) handed), handed);
+            handed = new HandedTask(task).onExecutor(receiver).drains(gated != null ? gated : carried(task));
+            return followed(receiver, Submissions.remember(receiver.submit((Runnable) handed), handed));
         } catch (RejectedExecutionException e) {
             if (handed != null) {
                 handed.abandoned();
             }
+            scheduleRefused(gated);
             throw rejected(receiver, e);
         } catch (RuntimeException | Error e) {
             // Any other throw means the task never ran (#1360), or ran inline under a caller-runs
@@ -4410,6 +4983,7 @@ public final class AgentConcurrencyUtilHooks {
             if (handed != null) {
                 handed.abandoned();
             }
+            scheduleRefused(gated);
             throw e;
         }
     }
@@ -4427,19 +5001,22 @@ public final class AgentConcurrencyUtilHooks {
      */
     public static Future<Object> submit(ExecutorService receiver, Runnable task,
                                         @Nullable Object result) {
+        Object gated = drainScheduled(receiver, task);
         ControlledSchedule.point();
         taskSubmitted(receiver);
         HandedTask handed = null;
         try {
             if (!wrapsInvisibly(receiver, task)) {
-                return receiver.submit(task, result);
+                MissedSignalDetector.agentPassUnseen(gated != null ? gated : carried(task));
+                return followed(receiver, receiver.submit(task, result));
             }
-            handed = new HandedTask(task).onExecutor(receiver);
-            return Submissions.remember(receiver.submit((Runnable) handed, result), handed);
+            handed = new HandedTask(task).onExecutor(receiver).drains(gated != null ? gated : carried(task));
+            return followed(receiver, Submissions.remember(receiver.submit((Runnable) handed, result), handed));
         } catch (RejectedExecutionException e) {
             if (handed != null) {
                 handed.abandoned();
             }
+            scheduleRefused(gated);
             throw rejected(receiver, e);
         } catch (RuntimeException | Error e) {
             // Any other throw means the task never ran (#1360), or ran inline under a caller-runs
@@ -4447,6 +5024,7 @@ public final class AgentConcurrencyUtilHooks {
             if (handed != null) {
                 handed.abandoned();
             }
+            scheduleRefused(gated);
             throw e;
         }
     }
@@ -4460,25 +5038,44 @@ public final class AgentConcurrencyUtilHooks {
      * @since 1.13.2
      */
     public static void submitResultDiscarded(Future<?> future) {
-        discarded(future, "ExecutorService.submit");
-    }
-
-    /** Hands a future the caller popped after {@code call} to the run's ignored-future detector. */
-    private static void discarded(Future<?> future, String call) {
-        ControlledSchedule.point();
-        FutureIgnoredDetector detector = AsyncTestContext.currentFutureIgnoredDetector();
-        if (detector != null) {
-            detector.recordDiscarded(future, Thread.currentThread(), call);
-        }
+        discarded(future, "ExecutorService.submit", null);
     }
 
     /**
-     * Weaves the one-shot {@code ScheduledExecutorService.schedule(Runnable, long, TimeUnit)}: the
-     * task is scheduled unchanged. Like a submit, its future is judged only when the caller pops
-     * it, which the weaver turns into {@link #scheduleResultDiscarded} (#1281).
+     * Stands in for the {@code POP}, as {@link #submitResultDiscarded(Future)}, with the place of the call (#1828).
+     *
+     * @param future   the future the caller discarded
+     * @param callSite where the call is, as the agent wove it
+     * @since 1.17.0
+     */
+    public static void submitResultDiscarded(Future<?> future, @Nullable String callSite) {
+        discarded(future, "ExecutorService.submit", callSite);
+    }
+
+    /** Hands a future the caller popped after {@code call} to the run's ignored-future detector. */
+    private static void discarded(Future<?> future, String call, @Nullable String callSite) {
+        ControlledSchedule.point();
+        FutureIgnoredDetector detector = AsyncTestContext.currentFutureIgnoredDetector();
+        if (detector != null) {
+            detector.recordDiscarded(future, Thread.currentThread(), call, callSite);
+        }
+        letGo(future);
+    }
+
+    /**
+     * Weaves the one-shot {@code ScheduledExecutorService.schedule(Runnable, long, TimeUnit)}. A
+     * delay of 0 or less gates a work-in-progress drain as {@code execute} does; a positive one
+     * gates nothing and defers the gate of a drain re-arming its own task (#2105). Made from inside a
+     * pass of a followed drain, with a task declared in the drain's class, a delayed schedule is that
+     * drain's re-arm whether or not the pass took anything, and on the JDK's own
+     * {@code ScheduledThreadPoolExecutor} it, like an immediate schedule that opened a gate, is
+     * scheduled inside a {@link ReArm}, so the pass it starts knows the same gate (#2148); any other
+     * task is scheduled unchanged. Like a submit,
+     * its future is judged only when the caller pops it, which the weaver turns into
+     * {@link #scheduleResultDiscarded} (#1281).
      *
      * @param receiver the scheduler
-     * @param task     the task, scheduled unchanged
+     * @param task     the task, scheduled unchanged unless it re-arms a drain (#2148)
      * @param delay    the delay before it runs
      * @param unit     the unit of the delay
      * @return the task's future
@@ -4486,8 +5083,45 @@ public final class AgentConcurrencyUtilHooks {
      */
     public static ScheduledFuture<?> schedule(ScheduledExecutorService receiver, Runnable task,
             long delay, TimeUnit unit) {
+        // Only an immediate schedule gates a drain (#2105): a delayed drain waits out its delay
+        // with nothing on any stack, which the stall rule cannot tell from a drain that was lost.
+        // A delayed one still answers the add before it, so no later execute on this thread takes
+        // that add for its own, and a drain re-arming itself is not judged before its delay ends.
+        Object gated = delay <= 0 ? drainScheduled(receiver, task) : null;
         ControlledSchedule.point();
-        return receiver.schedule(task, delay, unit);
+        Object pass = null;
+        Runnable scheduled = task;
+        if (delay > 0) {
+            MissedSignalDetector.agentScheduleCalling();
+            // A re-arm from inside a followed drain's pass carries that drain to the pass it starts,
+            // so a pass that backs off before taking anything still defers its own gate (#2148).
+            pass = task == null || !MissedSignalDetector.agentHasGates() ? null : runningPassGate();
+            Object carried = task == null ? null : MissedSignalDetector.agentReArmedGate(pass, task);
+            if (carried != null) {
+                scheduled = reArming(receiver, task, carried);
+            }
+        } else {
+            // The pass an immediate schedule starts knows its gate, as an execute's handed task does.
+            Object carried = gated != null ? gated : carried(task);
+            if (carried != null) {
+                scheduled = reArming(receiver, task, carried);
+            }
+        }
+        ScheduledFuture<?> future;
+        try {
+            future = receiver.schedule(scheduled, delay, unit);
+        } catch (RuntimeException | Error e) {
+            if (delay > 0) {
+                MissedSignalDetector.agentScheduleThrew();
+            }
+            scheduleRefused(gated);
+            throw e;
+        }
+        if (delay > 0) {
+            // Only once the scheduler took the task: a refused one answers no add and defers nothing.
+            drainDeferred(task, delay, unit, pass);
+        }
+        return future;
     }
 
     /**
@@ -4504,7 +5138,13 @@ public final class AgentConcurrencyUtilHooks {
     public static ScheduledFuture<Object> schedule(ScheduledExecutorService receiver,
             Callable<Object> task, long delay, TimeUnit unit) {
         ControlledSchedule.point();
-        return receiver.schedule(task, delay, unit);
+        MissedSignalDetector.agentScheduleCalling();
+        try {
+            return answered(receiver.schedule(task, delay, unit)); // a Callable is no drain (#2105)
+        } catch (RuntimeException | Error e) {
+            MissedSignalDetector.agentScheduleThrew();
+            throw e;
+        }
     }
 
     /**
@@ -4517,7 +5157,18 @@ public final class AgentConcurrencyUtilHooks {
      * @since 1.14.4
      */
     public static void scheduleResultDiscarded(ScheduledFuture<?> future) {
-        discarded(future, "ScheduledExecutorService.schedule");
+        discarded(future, "ScheduledExecutorService.schedule", null);
+    }
+
+    /**
+     * Stands in for the {@code POP}, as {@link #scheduleResultDiscarded(ScheduledFuture)}, with the place of the call (#1828).
+     *
+     * @param future   the future the caller discarded
+     * @param callSite where the call is, as the agent wove it
+     * @since 1.17.0
+     */
+    public static void scheduleResultDiscarded(ScheduledFuture<?> future, @Nullable String callSite) {
+        discarded(future, "ScheduledExecutorService.schedule", callSite);
     }
 
     /**
@@ -4536,9 +5187,34 @@ public final class AgentConcurrencyUtilHooks {
      */
     public static ScheduledFuture<?> scheduleAtFixedRate(ScheduledExecutorService receiver,
             Runnable task, long initialDelay, long period, TimeUnit unit) {
+        return scheduleAtFixedRate(receiver, task, initialDelay, period, unit, null);
+    }
+
+    /**
+     * Weaves {@code ScheduledExecutorService.scheduleAtFixedRate} with the place of the call (#1828).
+     *
+     * @param receiver     the scheduler
+     * @param task         the periodic task, scheduled unchanged
+     * @param initialDelay the delay before the first run
+     * @param period       the period between the starts of runs
+     * @param unit         the unit of both
+     * @param callSite     where the call is, as the agent wove it
+     * @return the task's future
+     * @since 1.17.0
+     */
+    public static ScheduledFuture<?> scheduleAtFixedRate(ScheduledExecutorService receiver,
+            Runnable task, long initialDelay, long period, TimeUnit unit, @Nullable String callSite) {
         ControlledSchedule.point();
-        ScheduledFuture<?> future = receiver.scheduleAtFixedRate(task, initialDelay, period, unit);
-        periodicScheduled(future, "ScheduledExecutorService.scheduleAtFixedRate");
+        MissedSignalDetector.agentScheduleCalling();
+        ScheduledFuture<?> future;
+        try {
+            future = receiver.scheduleAtFixedRate(task, initialDelay, period, unit);
+        } catch (RuntimeException | Error e) {
+            MissedSignalDetector.agentScheduleThrew();
+            throw e;
+        }
+        answered(future); // a periodic task is no drain (#2105)
+        periodicScheduled(future, "ScheduledExecutorService.scheduleAtFixedRate", callSite);
         return future;
     }
 
@@ -4556,17 +5232,43 @@ public final class AgentConcurrencyUtilHooks {
      */
     public static ScheduledFuture<?> scheduleWithFixedDelay(ScheduledExecutorService receiver,
             Runnable task, long initialDelay, long delay, TimeUnit unit) {
+        return scheduleWithFixedDelay(receiver, task, initialDelay, delay, unit, null);
+    }
+
+    /**
+     * Weaves {@code ScheduledExecutorService.scheduleWithFixedDelay} with the place of the call (#1828).
+     *
+     * @param receiver     the scheduler
+     * @param task         the periodic task, scheduled unchanged
+     * @param initialDelay the delay before the first run
+     * @param delay        the delay between the end of one run and the start of the next
+     * @param unit         the unit of both
+     * @param callSite     where the call is, as the agent wove it
+     * @return the task's future
+     * @since 1.17.0
+     */
+    public static ScheduledFuture<?> scheduleWithFixedDelay(ScheduledExecutorService receiver,
+            Runnable task, long initialDelay, long delay, TimeUnit unit, @Nullable String callSite) {
         ControlledSchedule.point();
-        ScheduledFuture<?> future = receiver.scheduleWithFixedDelay(task, initialDelay, delay, unit);
-        periodicScheduled(future, "ScheduledExecutorService.scheduleWithFixedDelay");
+        MissedSignalDetector.agentScheduleCalling();
+        ScheduledFuture<?> future;
+        try {
+            future = receiver.scheduleWithFixedDelay(task, initialDelay, delay, unit);
+        } catch (RuntimeException | Error e) {
+            MissedSignalDetector.agentScheduleThrew();
+            throw e;
+        }
+        answered(future); // a periodic task is no drain (#2105)
+        periodicScheduled(future, "ScheduledExecutorService.scheduleWithFixedDelay", callSite);
         return future;
     }
 
     /** Hands a periodic task's future to the ignored-future detector of the run, if any. */
-    private static void periodicScheduled(ScheduledFuture<?> future, String call) {
+    private static void periodicScheduled(ScheduledFuture<?> future, String call,
+                                          @Nullable String callSite) {
         FutureIgnoredDetector detector = AsyncTestContext.currentFutureIgnoredDetector();
         if (detector != null) {
-            detector.recordPeriodic(future, Thread.currentThread(), call);
+            detector.recordPeriodic(future, Thread.currentThread(), call, callSite);
         }
     }
 
@@ -4900,6 +5602,10 @@ public final class AgentConcurrencyUtilHooks {
      * @since 1.12.4
      */
     public static void execute(Executor receiver, Runnable command) {
+        // Ahead of the call, unlike the records above: an executor that runs the task inline
+        // drains before execute returns, and the drain's own add would replace the add this
+        // schedule answers (#1950). A refusal withdraws the gate it opened, below.
+        Object gated = drainScheduled(receiver, command);
         ControlledSchedule.point();
         // The NullPointerException the call itself throws for a missing task.
         Objects.requireNonNull(command);
@@ -4907,15 +5613,29 @@ public final class AgentConcurrencyUtilHooks {
         HandedTask handed = null;
         try {
             if (!(command instanceof ForkJoinTask) && executesInvisibly(receiver)) {
-                handed = new HandedTask(command).endsIn(receiver);
-                receiver.execute(handed);
+                handed = new HandedTask(command).endsIn(receiver).drains(gated != null ? gated : carried(command));
+                ThreadPoolExecutor pool = threadPool(receiver); // behind an Executors wrapper too (#2242 review)
+                if (pool != null && refusesToItsOwnHandler(pool)) {
+                    executeWhereAHandlerMayQueue(pool, command, handed);
+                } else {
+                    receiver.execute(handed);
+                }
+                taskTaken(receiver);
                 return;
             }
+            if (receiver instanceof ThreadPoolExecutor pool && wrapsAtItsSuperCall(pool)) {
+                executeThroughOverride(pool, command, gated != null ? gated : carried(command));
+                taskTaken(receiver);
+                return;
+            }
+            MissedSignalDetector.agentPassUnseen(gated != null ? gated : carried(command));
             receiver.execute(command);
+            taskTaken(receiver);
         } catch (RejectedExecutionException e) {
             if (handed != null) {
                 handed.abandoned();
             }
+            scheduleRefused(gated);
             throw rejected(receiver, e);
         } catch (RuntimeException | Error e) {
             // Any other throw means the task never ran (#1360), or ran inline under a caller-runs
@@ -4923,6 +5643,7 @@ public final class AgentConcurrencyUtilHooks {
             if (handed != null) {
                 handed.abandoned();
             }
+            scheduleRefused(gated);
             throw e;
         }
     }
@@ -8337,7 +9058,11 @@ public final class AgentConcurrencyUtilHooks {
      */
     public static List<Runnable> shutdownNow(ExecutorService receiver) {
         ControlledSchedule.point();
-        List<Runnable> queued = receiver.shutdownNow();
+        return unwrapped(receiver.shutdownNow());
+    }
+
+    /** {@return {@code queued} with each wrapper replaced by the task in it, which will not run now} */
+    private static List<Runnable> unwrapped(List<Runnable> queued) {
         List<Runnable> unwrapped = null;
         for (int i = 0; i < queued.size(); i++) {
             if (queued.get(i) instanceof HandedTask handed && handed.task instanceof Runnable task) {
@@ -8386,6 +9111,7 @@ public final class AgentConcurrencyUtilHooks {
      */
     public static void closeExecutor(ExecutorService receiver) {
         ControlledSchedule.point();
+        AgentLockHooks.userOwnerClosing(receiver); // the close weaver never sees this call (#2250)
         awaited(receiver);
         receiver.close();
         poolTerminated(receiver);
@@ -8431,16 +9157,313 @@ public final class AgentConcurrencyUtilHooks {
      */
     public static boolean removeFromPool(ThreadPoolExecutor pool, Runnable task) {
         ControlledSchedule.point();
+        int overrides = TASK_OVERRIDES.get(pool.getClass());
+        HandedTask handed = overrides != SEES_WRAPPER && (overrides & OWN_REMOVE) != 0
+                ? null : queuedAround(pool, task); // its own remove is handed the caller's task (#1238)
+        if (handed == null) {
+            return pool.remove(task);
+        }
+        boolean removed = pool.remove(handed);
+        if (removed) {
+            handed.abandoned();
+        }
+        return removed;
+    }
+
+    /** {@return the wrapper around {@code task} in {@code pool}'s queue, or {@code null}} */
+    private static @Nullable HandedTask queuedAround(ThreadPoolExecutor pool, @Nullable Runnable task) {
         for (Runnable queued : pool.getQueue()) {
             if (queued instanceof HandedTask handed && Objects.equals(task, handed.task)) {
-                boolean removed = pool.remove(queued);
-                if (removed) {
-                    handed.abandoned();
-                }
-                return removed;
+                return handed;
             }
         }
-        return pool.remove(task);
+        return null;
+    }
+
+    /**
+     * The pool a woven {@code execute} is calling, where code on the way may be handed the caller's own
+     * task: an {@code execute} of the pool's own, for the super call it leads to (#1238), or a rejection
+     * handler of the user's. Either may put that task into the pool's queue itself (#2229). One thread's,
+     * for the length of that call.
+     */
+    private static final class PoolExecute {
+        /** The receiver of the woven call; only a super call on this very pool wraps its task. */
+        final ThreadPoolExecutor pool;
+        /** The drain gate the task was scheduled for, or {@code null}. */
+        final @Nullable Object gate;
+        /** The task the woven call was given, or the one the last super call was. */
+        Runnable task;
+        /** The wrapper the pool is being handed now, which it refused if the task is queued meanwhile. */
+        @Nullable HandedTask handed;
+
+        PoolExecute(ThreadPoolExecutor pool, @Nullable Object gate, Runnable task) {
+            this.pool = pool;
+            this.gate = gate;
+            this.task = task;
+        }
+
+        HandedTask wrapped() {
+            return new HandedTask(task).endsIn(pool).drains(gate);
+        }
+
+        /** {@return a wrapper in the place of the one the pool refused}, which will never run */
+        HandedTask wrappedAgain() {
+            HandedTask again = wrapped();
+            if (handed != null) {
+                handed.abandoned();
+                handed = null;
+            }
+            return again;
+        }
+    }
+
+    private static final ThreadLocal<@Nullable PoolExecute> POOL_EXECUTE = new ThreadLocal<>();
+
+    /** {@return whether {@code pool} has an {@code execute} of its own, whose super call may wrap the task} */
+    private static boolean wrapsAtItsSuperCall(ThreadPoolExecutor pool) {
+        int overrides = TASK_OVERRIDES.get(pool.getClass());
+        return overrides != SEES_WRAPPER && (overrides & OWN_EXECUTE) != 0 && queuesWrappers(pool);
+    }
+
+    /** {@return whether {@code pool} hands a refused task to a handler of the user's, not one of the JDK's} */
+    private static boolean refusesToItsOwnHandler(ThreadPoolExecutor pool) {
+        return !pool.getRejectedExecutionHandler().getClass().getName().startsWith("java.util.concurrent.");
+    }
+
+    private static void executeWhereAHandlerMayQueue(ThreadPoolExecutor pool, Runnable command, HandedTask handed) {
+        PoolExecute outer = POOL_EXECUTE.get();
+        PoolExecute now = new PoolExecute(pool, handed.drainGate, command);
+        now.handed = handed;
+        POOL_EXECUTE.set(now);
+        try {
+            pool.execute(handed);
+        } finally {
+            POOL_EXECUTE.set(outer);
+        }
+    }
+
+    private static void executeThroughOverride(ThreadPoolExecutor pool, Runnable command, @Nullable Object gate) {
+        PoolExecute outer = POOL_EXECUTE.get();
+        POOL_EXECUTE.set(new PoolExecute(pool, gate, command));
+        try {
+            pool.execute(command);
+        } finally {
+            POOL_EXECUTE.set(outer);
+        }
+    }
+
+    /**
+     * Performs {@code super.execute(command)} for a {@code ThreadPoolExecutor} subclass the agent wove
+     * (#1238), with {@code command} wrapped as {@link #execute} wraps it for a plain pool. The override
+     * making the call was handed the caller's own task, so the wrapper starts only here, past the code
+     * that could look at it. Not a schedule point: the {@link #execute} that led here was one.
+     *
+     * <p>Only a woven {@code execute} of this pool on this thread has its task wrapped. A task the JDK
+     * hands over, as {@code submit} and an {@code ExecutorCompletionService} do, is passed on as it is:
+     * wrapped, its accesses would belong to the run with nothing ordering them before the {@code get}
+     * or {@code take} that waits for it, and correct code would be reported.
+     *
+     * @param pool     the pool, {@code this} in the override
+     * @param command  what the override passes on
+     * @param original the super method itself, taking the pool and the task
+     * @throws Throwable what the super method throws, unchanged
+     * @since 1.17.0
+     */
+    @SuppressWarnings("ReferenceEquality") // the pool, by identity
+    public static void superExecute(ThreadPoolExecutor pool, Runnable command, MethodHandle original)
+            throws Throwable {
+        PoolExecute led = POOL_EXECUTE.get();
+        if (led == null || led.pool != pool // NOPMD CompareObjectsWithEquals - this very pool
+                || command == null || command instanceof ForkJoinTask
+                // Already wrapped: a JDK handler hands the refused wrapper back to execute, as
+                // DiscardOldestPolicy does, and wrapping it again hides the task (#2242 review).
+                || command instanceof HandedTask) {
+            original.invoke(pool, command);
+            return;
+        }
+        led.task = command;
+        HandedTask handed = led.wrapped();
+        led.handed = handed;
+        try {
+            original.invoke(pool, (Runnable) handed);
+            led.handed = null;
+        } catch (RuntimeException | Error refused) { // it never ran, or ran inline and threw, as in execute
+            handed.abandoned();
+            throw refused;
+        }
+    }
+
+    /**
+     * {@return a wrapper for {@code element}, where the calling thread is in a pool's own {@code execute}
+     * or its rejection handler and puts the task it was given into that pool's queue itself; {@code null}
+     * for any other element} An eager pool does so when its super call was refused, and a handler that
+     * waits for room does, and without this the task ran as a thread of no run (#2229). The caller queues the wrapper in the element's place, and abandons it when the
+     * queue does not take it.
+     */
+    @SuppressWarnings("ReferenceEquality") // the task and the queue, by identity
+    static @Nullable HandedTask requeued(BlockingQueue<?> queue, @Nullable Object element) {
+        PoolExecute led = POOL_EXECUTE.get();
+        return led != null && element == led.task // NOPMD CompareObjectsWithEquals - this very task
+                && led.pool.getQueue() == queue // NOPMD CompareObjectsWithEquals - and this very queue
+                && !(element instanceof ForkJoinTask) ? led.wrappedAgain() : null;
+    }
+
+    /**
+     * Performs {@code super.offer(element)} for a subclass of one of the JDK's queues the agent wove
+     * (#2229): the task of a refused {@code execute} goes in wrapped, as it would have at the super call.
+     * Every other element, and every other queue, is untouched. Not a schedule point.
+     *
+     * @param queue    the queue, {@code this} in the override
+     * @param element  the element to add
+     * @param original the super method itself, taking the queue and the element
+     * @return whether the element was added
+     * @throws Throwable what the super method throws, unchanged
+     * @since 1.17.0
+     */
+    public static boolean superQueueOffer(BlockingQueue<?> queue, Object element, MethodHandle original)
+            throws Throwable {
+        HandedTask again = requeued(queue, element);
+        if (again == null) {
+            return (boolean) original.invoke(queue, element);
+        }
+        boolean added = false;
+        try {
+            added = (boolean) original.invoke(queue, (Object) again);
+        } finally {
+            if (!added) {
+                again.abandoned();
+            }
+        }
+        return added;
+    }
+
+    /**
+     * Performs {@code super.offer(element, timeout, unit)}, as {@link #superQueueOffer(BlockingQueue,
+     * Object, MethodHandle)} performs the untimed form. Dubbo's eager pool re-queues this way.
+     *
+     * @param queue    the queue, {@code this} in the override
+     * @param element  the element to add
+     * @param timeout  how long to wait for space
+     * @param unit     the unit of {@code timeout}
+     * @param original the super method itself, taking the queue and the arguments
+     * @return whether the element was added
+     * @throws Throwable what the super method throws, unchanged
+     * @since 1.17.0
+     */
+    public static boolean superQueueOffer(BlockingQueue<?> queue, Object element, long timeout, TimeUnit unit,
+                                          MethodHandle original) throws Throwable {
+        HandedTask again = requeued(queue, element);
+        if (again == null) {
+            return (boolean) original.invoke(queue, element, timeout, unit);
+        }
+        boolean added = false;
+        try {
+            added = (boolean) original.invoke(queue, (Object) again, timeout, unit);
+        } finally {
+            if (!added) {
+                again.abandoned();
+            }
+        }
+        return added;
+    }
+
+    /**
+     * Performs {@code super.put(element)}, as {@link #superQueueOffer(BlockingQueue, Object, MethodHandle)}
+     * performs an offer.
+     *
+     * @param queue    the queue, {@code this} in the override
+     * @param element  the element to add
+     * @param original the super method itself, taking the queue and the element
+     * @throws Throwable what the super method throws, unchanged
+     * @since 1.17.0
+     */
+    public static void superQueuePut(BlockingQueue<?> queue, Object element, MethodHandle original)
+            throws Throwable {
+        HandedTask again = requeued(queue, element);
+        if (again == null) {
+            original.invoke(queue, element);
+            return;
+        }
+        boolean added = false;
+        try {
+            original.invoke(queue, (Object) again);
+            added = true;
+        } finally {
+            if (!added) {
+                again.abandoned();
+            }
+        }
+    }
+
+    /**
+     * {@return the pool's own queue where {@code read} is the view {@link #poolQueue} gave in its place,
+     * or {@code read} itself} The agent inserts this before a cast or an {@code instanceof} to a queue
+     * class in a method that reads a pool's queue: the view is of no such class, so without it a
+     * correct {@code ((TaskQueue) pool.getQueue())} threw a {@code ClassCastException} inside a run.
+     * Not a schedule point.
+     *
+     * @param read the object about to be cast or tested
+     * @since 1.17.0
+     */
+    public static @Nullable Object queueBehindView(@Nullable Object read) {
+        return read instanceof UnwrappingTaskQueue view ? view.queue() : read; // NOPMD LooseCoupling - this very view
+    }
+
+    /**
+     * Performs {@code super.remove(task)} for a {@code ThreadPoolExecutor} subclass the agent wove
+     * (#1238): the queue holds the wrapper around {@code task}, as in {@link #removeFromPool}.
+     *
+     * @param pool     the pool, {@code this} in the override
+     * @param task     the task to remove
+     * @param original the super method itself, taking the pool and the task
+     * @return whether it was removed
+     * @throws Throwable what the super method throws, unchanged
+     * @since 1.17.0
+     */
+    public static boolean superRemove(ThreadPoolExecutor pool, Runnable task, MethodHandle original)
+            throws Throwable {
+        HandedTask handed = queuedAround(pool, task);
+        if (handed == null) {
+            return (boolean) original.invoke(pool, task);
+        }
+        boolean removed = (boolean) original.invoke(pool, (Runnable) handed);
+        if (removed) {
+            handed.abandoned();
+        }
+        return removed;
+    }
+
+    /**
+     * Performs {@code super.shutdownNow()} for a {@code ThreadPoolExecutor} subclass the agent wove
+     * (#1238), and gives the override the caller's own tasks, as {@link #shutdownNow} gives them to a
+     * call from outside.
+     *
+     * @param pool     the pool, {@code this} in the override
+     * @param original the super method itself, taking the pool
+     * @return the tasks that never started
+     * @throws Throwable what the super method throws, unchanged
+     * @since 1.17.0
+     */
+    @SuppressWarnings("unchecked") // what ThreadPoolExecutor.shutdownNow returns
+    public static List<Runnable> superShutdownNow(ThreadPoolExecutor pool, MethodHandle original)
+            throws Throwable {
+        return unwrapped((List<Runnable>) original.invoke(pool));
+    }
+
+    /**
+     * Records that the agent rewrote every {@code super.execute}, {@code super.remove} and
+     * {@code super.shutdownNow} in the pool class {@code className} to go through
+     * {@link #superExecute}, {@link #superRemove} and {@link #superShutdownNow} (#1238), so overrides
+     * of those methods there see the caller's tasks only. Called while the class is woven, before it
+     * can be used; the tasks of a class with such an override that is never reported stay unwrapped.
+     *
+     * @param className the binary name of the rewritten class
+     * @since 1.17.0
+     */
+    public static void poolSuperCallsWoven(String className) {
+        if (className != null) {
+            SUPER_CALLS_WOVEN.add(className);
+        }
     }
 
     /**
@@ -8457,7 +9480,7 @@ public final class AgentConcurrencyUtilHooks {
     public static BlockingQueue<Runnable> poolQueue(ThreadPoolExecutor pool) {
         ControlledSchedule.point();
         BlockingQueue<Runnable> queue = pool.getQueue();
-        return executesInvisibly(pool) ? new UnwrappingTaskQueue(queue) : queue;
+        return queuesWrappers(pool) || executesInvisibly(pool) ? new UnwrappingTaskQueue(queue) : queue;
     }
 
     /**
@@ -8492,6 +9515,22 @@ public final class AgentConcurrencyUtilHooks {
     }
 
     /**
+     * Records that {@code handler} is a lambda or method reference whose body the agent rewrote with
+     * {@link #poolTask} (#1238), so {@link #execute} may wrap a task for a pool that uses it. The
+     * agent inserts this right after the instruction that makes the handler, before anything can use
+     * it. Its class is the runtime's own, one for each such instruction, so the class is what is kept.
+     * Inserted, not substituted, and not a schedule point; runs inside user code, so it must not throw.
+     *
+     * @param handler the rejection handler just made
+     * @since 1.17.0
+     */
+    public static void rejectionHandlerMade(Object handler) {
+        if (handler != null && !TASK_UNWRAPPING_HANDLERS.contains(handler.getClass())) {
+            TASK_UNWRAPPING_HANDLERS.add(handler.getClass());
+        }
+    }
+
+    /**
      * Records a rejected submission with the run's {@code ThreadPoolMonitor} and hands the same
      * exception back to be rethrown unchanged (#1055). A rejection that propagates fails the test
      * anyway; one the calling code catches and drops loses the task silently, and this record is
@@ -8510,6 +9549,125 @@ public final class AgentConcurrencyUtilHooks {
 
     /** The task the calling thread is running, for a get to compare its pool with the future's. */
     static final ThreadLocal<@Nullable HandedTask> RUNNING_HANDED = new ThreadLocal<>();
+
+    /**
+     * The counter of the drain gate a {@link ReArm} running on this thread carries, in slot 0, or
+     * {@code null} (#2148). One array per thread, so a pass marks itself without allocating.
+     */
+    private static final ThreadLocal<@Nullable Object[]> RE_ARMED_DRAIN =
+            ThreadLocal.withInitial(() -> new Object[1]);
+
+    /**
+     * {@return the counter of the drain gate the calling thread's pass runs for, or {@code null}}
+     * (#2148): the one the {@link HandedTask} it runs was scheduled for by an execute or a
+     * {@code Runnable} submit, or else the one the {@link ReArm} it runs carries, which an immediate
+     * schedule or a delayed re-arm made. The gate, not the task object: a drain that schedules
+     * {@code this::drain} makes a new object every time, and an existing gate hands back its counter
+     * for any of them. The innermost wins: a handed task run inline inside a re-armed pass is the
+     * one running, while a scheduler runs a delayed task on a thread of its own, never inside a
+     * handed task.
+     */
+    private static @Nullable Object runningPassGate() {
+        HandedTask handed = RUNNING_HANDED.get();
+        return handed != null ? handed.drainGate : RE_ARMED_DRAIN.get()[0];
+    }
+
+    /**
+     * A schedule of a followed drain's pass on a scheduler {@link #reArmsInvisibly} admits (#2148):
+     * an immediate schedule that opened the gate, or a delayed re-arm made from inside one of its
+     * passes. It runs the caller's task with the gate marked as the thread's pass, so a re-arm made
+     * from the pass it starts defers the same gate however many times the drain backs off, and
+     * whether or not it took anything. Not a {@link HandedTask}: such a task joins no controlled
+     * round and carries no stamp, as the scheduled task did before. The scheduler queues a future of
+     * its own around it and hands this object to none of the caller's code; its {@code toString} is
+     * the task's.
+     */
+    static final class ReArm implements Runnable {
+        private final Runnable task;
+        private final Object gate;
+
+        ReArm(Runnable task, Object gate) {
+            this.task = task;
+            this.gate = gate;
+        }
+
+        @Override
+        public void run() {
+            Object[] slot = RE_ARMED_DRAIN.get();
+            Object outer = slot[0];
+            HandedTask handed = RUNNING_HANDED.get();
+            boolean nested = outer != null || handed != null;
+            Object outerGate = handed != null ? handed.drainGate : outer;
+            slot[0] = gate;
+            Object window = MissedSignalDetector.agentPassStarting(nested);
+            try {
+                task.run();
+            } finally {
+                slot[0] = outer;
+                // a take in this pass is no re-arm window after it, unless an outer pass of this gate goes on
+                MissedSignalDetector.agentPassEnded(window, nested, gate.equals(outerGate) ? gate : null);
+            }
+        }
+
+        /** The task's own, so the future the scheduler returns prints the caller's task. */
+        @Override
+        public String toString() {
+            return task.toString();
+        }
+    }
+
+    /**
+     * {@return whether {@code scheduler} may run a {@link ReArm} in place of the caller's task}
+     * (#2148): the JDK's own {@code ScheduledThreadPoolExecutor}, by exact class, directly or behind
+     * a wrapper an {@code Executors} factory built around one. It queues its own
+     * {@code ScheduledFutureTask}s, so neither {@code getQueue()} nor {@code shutdownNow()} hands the
+     * wrapper out, and {@code remove} of the caller's task never matched a queued entry anyway. A
+     * subclass is left alone, directly or behind a wrapper, since its {@code decorateTask}, or an
+     * override of the scheduling method, would be handed the wrapper, and so is every other one, the
+     * {@code ForkJoinPool} that implements the interface since JDK 25 included.
+     */
+    private static boolean reArmsInvisibly(Executor scheduler) {
+        @Nullable Executor behind = scheduler;
+        // Nested wrappers resolve as executesInvisibly resolves them; the depth bounds a cycle.
+        for (int depth = 0; depth < 8 && behind != null
+                && behind.getClass().getName().startsWith("java.util.concurrent.Executors$"); depth++) {
+            Executor unwrapped = UNCONFIGURABLE.get(behind);
+            behind = unwrapped != null ? unwrapped : delegate(behind);
+        }
+        return behind != null && behind.getClass() == ScheduledThreadPoolExecutor.class;
+    }
+
+    /**
+     * {@return {@code task} inside a {@link ReArm} carrying {@code gate}, or {@code task} itself when
+     * {@code scheduler} may not be handed one, which the gate is told (#2156)}
+     */
+    private static Runnable reArming(Executor scheduler, Runnable task, Object gate) {
+        if (reArmsInvisibly(scheduler)) {
+            return new ReArm(task, gate);
+        }
+        MissedSignalDetector.agentPassUnseen(gate);
+        return task;
+    }
+
+    /** {@return the gate of the {@link ReArm} the calling thread runs, or {@code null}} */
+    static @Nullable Object reArmedGate() {
+        return RE_ARMED_DRAIN.get()[0];
+    }
+
+    /**
+     * {@return the gate a hand-off of {@code task} that opened none carries on, or {@code null}}
+     * (#2148): the one the running pass re-arms with it, or the one the thread just took from, so a
+     * drain re-triggered while its counter is above 0, or handed on through a timer, keeps its gate.
+     * Three thread-local reads and up to three scans of the gates (at most 64), no allocation, made
+     * only while a gate is open; a dead gate is pruned only when another opens, so this holds from
+     * the first gate on.
+     */
+    private static @Nullable Object carried(@Nullable Runnable task) {
+        if (task == null || !MissedSignalDetector.agentHasGates()) {
+            return null;
+        }
+        return MissedSignalDetector.agentReArmedGate(runningPassGate(), task);
+    }
 
     /**
      * Tells {@code EXECUTOR_DEADLOCK} when a task is about to block on a task of its own pool
@@ -8562,6 +9720,26 @@ public final class AgentConcurrencyUtilHooks {
         return tasks == null ? 0 : tasks.size();
     }
 
+    /**
+     * {@return whether {@code receiver}'s timed {@code invokeAll} is {@code AbstractExecutorService}'s
+     * own}, which checks the timeout before it hands over the first task, so a timeout already
+     * elapsed hands over none (#2105 review), and {@code newSingleThreadExecutor()}'s wrapper, which
+     * delegates to such a pool. {@code ForkJoinPool} and the virtual-thread executor submit every
+     * task first; another delegating wrapper counts as handing them over. Read only for such a timeout, a rare call; an answer it cannot get is
+     * no, so the tasks count as handed over.
+     */
+    private static boolean handsOverNothingOnceElapsed(ExecutorService receiver) {
+        if (SINGLE_THREAD_WRAPPERS.contains(receiver.getClass().getName())) {
+            return true; // newSingleThreadExecutor() delegates to a ThreadPoolExecutor, which inherits the loop
+        }
+        try {
+            return java.util.concurrent.AbstractExecutorService.class.equals(receiver.getClass()
+                    .getMethod("invokeAll", Collection.class, long.class, TimeUnit.class).getDeclaringClass());
+        } catch (NoSuchMethodException | RuntimeException | LinkageError e) {
+            return false; // a public signature naming a class absent at run time: the call must not fail here
+        }
+    }
+
     /** {@return the executor of the task this thread runs, when it is {@code pool}, else {@code null}} */
     @SuppressWarnings("ReferenceEquality") // the same pool, by identity
     private static @Nullable Object runningOn(ExecutorService pool) {
@@ -8571,7 +9749,8 @@ public final class AgentConcurrencyUtilHooks {
 
     /**
      * Weaves {@code ExecutorService.invokeAll(Collection)}. A task of this pool that calls it waits
-     * for tasks of its own pool, as a {@code get} on one does (#1175).
+     * for tasks of its own pool, as a {@code get} on one does (#1175). On a pool that may drop a task
+     * in silence the call is followed while it waits, since it then never returns (#2240).
      *
      * @param receiver the executor
      * @param tasks    the tasks to run and wait for
@@ -8583,10 +9762,32 @@ public final class AgentConcurrencyUtilHooks {
                                                  Collection<? extends Callable<Object>> tasks)
             throws InterruptedException {
         ControlledSchedule.point();
-        Object pool = runningOn(receiver) == null ? null : recordSiblingWait(receiver, taskCount(tasks));
+        int count = taskCount(tasks); // read before the call, which the tasks may change
+        DiscardedTaskFutureDetector discarded = AsyncTestContext.currentDiscardedTaskFutureDetector();
+        var followed = discarded == null ? null : discarded.invokeAllStarts(threadPool(receiver), tasks);
+        Object pool = runningOn(receiver) == null ? null : recordSiblingWait(receiver, count);
+        MissedSignalDetector.agentScheduleCalling(); // a Callable is no drain (#2105)
+        boolean accepted = false;
         try {
-            return receiver.invokeAll(tasks);
+            var result = receiver.invokeAll(followed == null ? tasks : followed.tasks());
+            // No tasks accepted none, left for a fallback execute; decided from the tasks, not from
+            // the result, which an executor may return as null (#2105 review).
+            accepted = count > 0;
+            return result;
+        } catch (InterruptedException e) {
+            // Thrown once the tasks were accepted (some may have been cancelled unrun): answered.
+            accepted = true;
+            throw e;
         } finally {
+            if (discarded != null && followed != null) {
+                discarded.invokeAllEnded(followed);
+            }
+            // Anything else (a rejection, no tasks, a null task) leaves the add for a fallback execute.
+            if (accepted) {
+                MissedSignalDetector.agentScheduleAnswered();
+            } else {
+                MissedSignalDetector.agentScheduleThrew();
+            }
             siblingWaitEnds(pool);
         }
     }
@@ -8607,9 +9808,23 @@ public final class AgentConcurrencyUtilHooks {
             throws InterruptedException, ExecutionException {
         ControlledSchedule.point();
         Object pool = runningOn(receiver) == null ? null : recordSiblingWait(receiver, taskCount(tasks));
+        MissedSignalDetector.agentScheduleCalling(); // a Callable is no drain (#2105)
+        boolean accepted = false;
         try {
-            return receiver.invokeAny(tasks);
+            var result = receiver.invokeAny(tasks);
+            accepted = true;
+            return result;
+        } catch (InterruptedException | ExecutionException e) {
+            // Thrown once the tasks were accepted (some may have been cancelled unrun): answered.
+            accepted = true;
+            throw e;
         } finally {
+            // Anything else (a rejection, no tasks, a null task) leaves the add for a fallback execute.
+            if (accepted) {
+                MissedSignalDetector.agentScheduleAnswered();
+            } else {
+                MissedSignalDetector.agentScheduleThrew();
+            }
             siblingWaitEnds(pool);
         }
     }
@@ -8634,9 +9849,23 @@ public final class AgentConcurrencyUtilHooks {
             throws InterruptedException, ExecutionException, TimeoutException {
         ControlledSchedule.point();
         Object pool = runningOn(receiver) == null ? null : recordSiblingWait(receiver, taskCount(tasks));
+        MissedSignalDetector.agentScheduleCalling(); // a Callable is no drain (#2105)
+        boolean accepted = false;
         try {
-            return receiver.invokeAny(tasks, timeout, unit);
+            var result = receiver.invokeAny(tasks, timeout, unit);
+            accepted = true;
+            return result;
+        } catch (InterruptedException | ExecutionException | TimeoutException e) {
+            // Thrown once the tasks were accepted (some may have been cancelled unrun): answered.
+            accepted = true;
+            throw e;
         } finally {
+            // Anything else (a rejection, no tasks, a null task) leaves the add for a fallback execute.
+            if (accepted) {
+                MissedSignalDetector.agentScheduleAnswered();
+            } else {
+                MissedSignalDetector.agentScheduleThrew();
+            }
             siblingWaitEnds(pool);
         }
     }
@@ -8658,10 +9887,29 @@ public final class AgentConcurrencyUtilHooks {
                                                  long timeout, TimeUnit unit)
             throws InterruptedException {
         ControlledSchedule.point();
-        Object pool = runningOn(receiver) == null ? null : recordSiblingWait(receiver, taskCount(tasks));
+        int count = taskCount(tasks); // read before the call, which the tasks may change
+        Object pool = runningOn(receiver) == null ? null : recordSiblingWait(receiver, count);
+        MissedSignalDetector.agentScheduleCalling(); // a Callable is no drain (#2105)
+        boolean accepted = false;
         try {
-            return receiver.invokeAll(tasks, timeout, unit);
+            var result = receiver.invokeAll(tasks, timeout, unit);
+            // No tasks accepted none; nor did a timeout already elapsed on AbstractExecutorService's
+            // own invokeAll, which returns every task cancelled before handing one over. Both are left
+            // for a fallback execute (#2105 review). The timeout's sign is read, not the unit, which
+            // the call may have accepted as null.
+            accepted = count > 0 && (timeout > 0 || !handsOverNothingOnceElapsed(receiver));
+            return result;
+        } catch (InterruptedException e) {
+            // Thrown once the tasks were accepted (some may have been cancelled unrun): answered.
+            accepted = true;
+            throw e;
         } finally {
+            // Anything else (a rejection, no tasks, a null task) leaves the add for a fallback execute.
+            if (accepted) {
+                MissedSignalDetector.agentScheduleAnswered();
+            } else {
+                MissedSignalDetector.agentScheduleThrew();
+            }
             siblingWaitEnds(pool);
         }
     }
@@ -8710,23 +9958,37 @@ public final class AgentConcurrencyUtilHooks {
         }
     }
 
-    /**
-     * The methods of a {@code ThreadPoolExecutor} that are handed a task the pool was given, or a
-     * list of them: an override of any would see the wrapper {@link #execute} queues (#1173).
-     */
-    private static final List<Map.Entry<String, Class<?>[]>> TASK_METHODS = List.of(
-            Map.entry("execute", new Class<?>[] {Runnable.class}),
-            Map.entry("beforeExecute", new Class<?>[] {Thread.class, Runnable.class}),
-            Map.entry("afterExecute", new Class<?>[] {Runnable.class, Throwable.class}),
-            Map.entry("remove", new Class<?>[] {Runnable.class}),
-            Map.entry("shutdownNow", new Class<?>[0]));
+    /** In {@link #TASK_OVERRIDES}: an override of this pool may be handed or hand out the wrapper. */
+    private static final int SEES_WRAPPER = -1;
+    /** In {@link #TASK_OVERRIDES}: the pool has an {@code execute} of its own, whose super call wraps. */
+    private static final int OWN_EXECUTE = 1;
+    /** In {@link #TASK_OVERRIDES}: the pool has a {@code remove} of its own, whose super call finds the wrapper. */
+    private static final int OWN_REMOVE = 2;
 
     /**
-     * The methods of {@link #TASK_METHODS} the agent rewrites to be handed the caller's task
-     * (#1173): an override of one of these in a class {@link #poolTaskOverrideWoven} heard of sees
-     * no wrapper.
+     * A method of a {@code ThreadPoolExecutor} that is handed a task the pool was given, or a list of
+     * them: an override would see the wrapper {@link #execute} queues (#1173).
+     *
+     * @param entered whether the agent unwraps the task at the override's entry, rather than at its
+     *                super call
+     * @param bit     what {@link #TASK_OVERRIDES} notes for an override whose super call the agent wove
      */
-    private static final Set<String> UNWRAPPED_TASK_METHODS = Set.of("beforeExecute", "afterExecute");
+    private record TaskMethod(String name, List<Class<?>> takes, boolean entered, int bit) {
+
+        boolean isDeclaredBy(java.lang.reflect.Method declared) {
+            return declared.getName().equals(name) && List.of(declared.getParameterTypes()).equals(takes);
+        }
+    }
+
+    private static final List<TaskMethod> TASK_METHODS = List.of(
+            new TaskMethod("execute", List.of(Runnable.class), false, OWN_EXECUTE),
+            new TaskMethod("beforeExecute", List.of(Thread.class, Runnable.class), true, 0),
+            new TaskMethod("afterExecute", List.of(Runnable.class, Throwable.class), true, 0),
+            new TaskMethod("remove", List.of(Runnable.class), false, OWN_REMOVE),
+            new TaskMethod("shutdownNow", List.of(), false, 0));
+
+    /** Names of the pools whose super calls the agent rewrote ({@link #poolSuperCallsWoven}, #1238). */
+    private static final Set<String> SUPER_CALLS_WOVEN = ConcurrentHashMap.newKeySet();
 
     /**
      * Names of the classes whose {@code beforeExecute}, {@code afterExecute} or
@@ -8735,30 +9997,41 @@ public final class AgentConcurrencyUtilHooks {
     private static final Set<String> TASK_UNWRAPPING_CLASSES = ConcurrentHashMap.newKeySet();
 
     /**
-     * Per {@code ThreadPoolExecutor} subclass: whether no class between it and the pool declares
-     * one of {@link #TASK_METHODS} that would be handed the wrapper; a {@code beforeExecute} or
-     * {@code afterExecute} in a class the agent rewrote is handed the caller's task instead
-     * (#1173). A class reflection cannot read counts as overriding.
+     * Classes of the lambda and method reference handlers whose body the agent rewrote the same way
+     * (#1238). By class, not name: the runtime may reuse a hidden class's name once it is unloaded.
      */
-    private static final ClassValue<Boolean> NO_TASK_OVERRIDES = new ClassValue<>() {
+    private static final Set<Class<?>> TASK_UNWRAPPING_HANDLERS =
+            Collections.synchronizedSet(Collections.newSetFromMap(new WeakHashMap<>()));
+
+    /**
+     * Per {@code ThreadPoolExecutor} class: {@link #SEES_WRAPPER} when a class between it and the pool
+     * declares one of {@link #TASK_METHODS} that would be handed the wrapper, else which of the
+     * others it overrides. A {@code beforeExecute} or {@code afterExecute} in a class the agent
+     * rewrote is handed the caller's task (#1173), and so is an {@code execute}, {@code remove} or
+     * {@code shutdownNow} whose super calls it rewrote (#1238). A class reflection cannot read counts
+     * as seeing the wrapper, as does a {@code ScheduledThreadPoolExecutor} subclass.
+     */
+    private static final ClassValue<Integer> TASK_OVERRIDES = new ClassValue<>() {
         @Override
-        protected Boolean computeValue(Class<?> type) {
+        protected Integer computeValue(Class<?> type) {
+            int overrides = 0;
             try {
                 for (Class<?> c = type; c != ThreadPoolExecutor.class; c = c.getSuperclass()) {
-                    boolean unwraps = TASK_UNWRAPPING_CLASSES.contains(c.getName());
                     for (java.lang.reflect.Method declared : c.getDeclaredMethods()) {
-                        for (Map.Entry<String, Class<?>[]> method : TASK_METHODS) {
-                            if (declared.getName().equals(method.getKey())
-                                    && Arrays.equals(declared.getParameterTypes(), method.getValue())
-                                    && !(unwraps && UNWRAPPED_TASK_METHODS.contains(method.getKey()))) {
-                                return false;
+                        for (TaskMethod method : TASK_METHODS) {
+                            if (!method.isDeclaredBy(declared)) {
+                                continue;
                             }
+                            if (!(method.entered() ? TASK_UNWRAPPING_CLASSES : SUPER_CALLS_WOVEN).contains(c.getName())) {
+                                return SEES_WRAPPER;
+                            }
+                            overrides |= method.bit();
                         }
                     }
                 }
-                return true;
+                return overrides;
             } catch (RuntimeException | LinkageError unreadable) { // NOPMD - unreadable means "may override"
-                return false;
+                return SEES_WRAPPER;
             }
         }
     };
@@ -8775,12 +10048,13 @@ public final class AgentConcurrencyUtilHooks {
     /**
      * Per rejection handler class: whether it is one of the JDK's policies, or its
      * {@code rejectedExecution} is declared in a class the agent rewrote to hand over the caller's
-     * task (#1173). A class reflection cannot read counts as looking at the task.
+     * task (#1173), or it is a lambda or method reference the agent rewrote the body of (#1238). A
+     * class reflection cannot read counts as looking at the task.
      */
     private static final ClassValue<Boolean> HANDLER_SEES_NO_WRAPPER = new ClassValue<>() {
         @Override
         protected Boolean computeValue(Class<?> type) {
-            if (JDK_REJECTION_POLICIES.contains(type)) {
+            if (JDK_REJECTION_POLICIES.contains(type) || TASK_UNWRAPPING_HANDLERS.contains(type)) {
                 return true;
             }
             try {
@@ -8799,10 +10073,9 @@ public final class AgentConcurrencyUtilHooks {
      * overrides none of the methods a task reaches (#1173): a {@code beforeExecute},
      * {@code afterExecute}, {@code execute}, {@code remove} or {@code shutdownNow} of its own would
      * be handed the wrapper. A {@code beforeExecute} or {@code afterExecute} the agent rewrote is
-     * handed the caller's task instead ({@link #poolTask}), so it does not count. Either needs a
-     * rejection handler that never sees the wrapper: one of the JDK's policies, or one whose
-     * {@code rejectedExecution} the agent rewrote the same way. {@link #shutdownNow},
-     * {@link #removeFromPool} and {@link #poolQueue} keep the wrapper from showing to woven code;
+     * handed the caller's task instead ({@link #poolTask}), so it does not count. A pool with a
+     * rewritten {@code execute} of its own is handed the caller's task here, and wraps it at its super
+     * call ({@link #superExecute}, #1238). See {@link #queuesWrappers} for what else a pool needs;
      * outside a run nothing is wrapped.
      *
      * <p>An {@code Executors.unconfigurable*} wrapper hands back only what the executor behind it
@@ -8818,11 +10091,8 @@ public final class AgentConcurrencyUtilHooks {
                 || "java.util.concurrent.ThreadPerTaskExecutor".equals(type.getName())) {
             return true;
         }
-        if (type == ThreadPoolExecutor.class
-                || (ThreadPoolExecutor.class.isAssignableFrom(type) && NO_TASK_OVERRIDES.get(type))) {
-            return AsyncTestContext.agentContext() != null
-                    && HANDLER_SEES_NO_WRAPPER.get(
-                            ((ThreadPoolExecutor) executor).getRejectedExecutionHandler().getClass());
+        if (executor instanceof ThreadPoolExecutor pool) {
+            return (TASK_OVERRIDES.get(type) & OWN_EXECUTE) == 0 && queuesWrappers(pool);
         }
         if (!type.getName().startsWith("java.util.concurrent.Executors$")) {
             return false;
@@ -8832,6 +10102,27 @@ public final class AgentConcurrencyUtilHooks {
             behind = delegate(executor);
         }
         return behind != null && executesInvisibly(behind);
+    }
+
+    /**
+     * {@return whether {@code pool}, inside a run, may hold a wrapper in place of a caller's task} No
+     * override of its own may see one, nor its rejection handler: that is one of the JDK's policies, or
+     * one whose {@code rejectedExecution} the agent rewrote. Nor may its queue: a
+     * {@code PriorityBlockingQueue} casts its elements to {@code Comparable} or hands them to the
+     * caller's comparator, so the wrapper made a correct {@code execute} throw (#2227). Only the
+     * JDK's first-in-first-out queues and their subclasses are known not to look.
+     * {@link #shutdownNow}, {@link #removeFromPool} and {@link #poolQueue} keep the wrapper from showing
+     * to woven code.
+     */
+    private static boolean queuesWrappers(ThreadPoolExecutor pool) {
+        if (TASK_OVERRIDES.get(pool.getClass()) == SEES_WRAPPER || AsyncTestContext.agentContext() == null
+                || !HANDLER_SEES_NO_WRAPPER.get(pool.getRejectedExecutionHandler().getClass())) {
+            return false;
+        }
+        BlockingQueue<Runnable> queue = pool.getQueue();
+        return queue instanceof LinkedBlockingQueue || queue instanceof SynchronousQueue
+                || queue instanceof ArrayBlockingQueue || queue instanceof LinkedTransferQueue
+                || queue instanceof LinkedBlockingDeque;
     }
 
     /**
@@ -8923,6 +10214,11 @@ public final class AgentConcurrencyUtilHooks {
         return before;
     }
 
+    /** {@return the id of the handed task running on this thread, or 0 outside one} */
+    static long runningTask() {
+        return RUNNING_TASK.get()[0];
+    }
+
     /** Restores the task id {@link #enterTask()} replaced. */
     static void leaveTask(long before) {
         RUNNING_TASK.get()[0] = before;
@@ -8947,6 +10243,7 @@ public final class AgentConcurrencyUtilHooks {
                 monitor.agentTaskRead(receiver, task);
             }
         }
+        AgentContextHooks.threadLocalRead(receiver, value); // an inheritable one, for #2187
         return value;
     }
 
@@ -8958,15 +10255,29 @@ public final class AgentConcurrencyUtilHooks {
      * @param value    the value to set
      * @since 1.13.2
      */
-    @SuppressWarnings("unchecked")
     public static void threadLocalSet(ThreadLocal<?> receiver, @Nullable Object value) {
+        threadLocalSet(receiver, value, null);
+    }
+
+    /**
+     * Weaves {@code ThreadLocal.set(Object)} with the place of the call (#1828).
+     *
+     * @param receiver the thread-local
+     * @param value    the value to set
+     * @param callSite where the call is, as the agent wove it
+     * @since 1.17.0
+     */
+    @SuppressWarnings("unchecked")
+    public static void threadLocalSet(ThreadLocal<?> receiver, @Nullable Object value,
+                                      @Nullable String callSite) {
         ControlledSchedule.point();
         ((ThreadLocal<Object>) receiver).set(value);
+        AgentContextHooks.threadLocalWritten(receiver, false); // an inheritable one, for #2187
         long task = RUNNING_TASK.get()[0];
         if (task != 0) {
             ThreadLocalMonitor monitor = AsyncTestContext.currentThreadLocalMonitor();
             if (monitor != null) {
-                monitor.agentTaskSet(receiver, task);
+                monitor.agentTaskSet(receiver, task, callSite);
             }
         }
     }
@@ -8980,6 +10291,7 @@ public final class AgentConcurrencyUtilHooks {
     public static void threadLocalRemove(ThreadLocal<?> receiver) {
         ControlledSchedule.point();
         receiver.remove();
+        AgentContextHooks.threadLocalWritten(receiver, true); // an inheritable one, for #2187
         ThreadLocalMonitor monitor = AsyncTestContext.currentThreadLocalMonitor();
         if (monitor != null) {
             monitor.agentRemove(receiver);
@@ -9007,6 +10319,272 @@ public final class AgentConcurrencyUtilHooks {
         AtomicNonAtomicUpdateDetector detector = AsyncTestContext.currentAtomicNonAtomicUpdateDetector();
         if (detector != null) {
             detector.agentStore(atomic);
+        }
+    }
+
+    /**
+     * A woven add to an {@code AtomicInteger}, made (#1950): an add that found 0 may open a
+     * work-in-progress gate for the schedule that follows it, and a negative add on a gated
+     * counter is its drain taking work off. Not an operation: the add hook that calls this has
+     * already made it, and this records it from any thread, run or not.
+     *
+     * @param counter  the woven call's receiver; its identity keys the gate
+     * @param previous its value before the add
+     * @param delta    what was added
+     */
+    public static void counterAdded(AtomicInteger counter, int previous, int delta) {
+        if (MissedSignalDetector.agentCounterAdded(counter, previous, delta)) {
+            watchDrain(counter);
+        }
+    }
+
+    /**
+     * A woven swap, update or store of an {@code AtomicInteger} that landed and changed its value
+     * (#2105): on a counter that already gates a drain it counts as the add it made; it opens no
+     * gate and is not remembered for a schedule after it.
+     *
+     * @param counter  the woven call's receiver
+     * @param previous its value before the swap, or the value a store's hook read just before it
+     * @param next     the value it stored
+     */
+    public static void counterSwapped(AtomicInteger counter, int previous, int next) {
+        if (MissedSignalDetector.agentCounterSwapped(counter, previous, next)) {
+            watchDrain(counter);
+        }
+    }
+
+    /**
+     * {@link #counterAdded} for an {@code int} field an {@code AtomicIntegerFieldUpdater} moves
+     * (#2105), the counter Reactor's operators and other hand-rolled drains keep as {@code WIP}.
+     *
+     * @param receiver the object whose field the woven call moved
+     * @param updater  the updater the call site invoked
+     * @param previous the field's value before the add
+     * @param delta    what was added
+     */
+    public static void fieldCounterAdded(Object receiver, AtomicIntegerFieldUpdater<?> updater, int previous,
+            int delta) {
+        Object gate = MissedSignalDetector.agentUpdaterAdded(receiver, updater, previous, delta);
+        if (gate != null) {
+            watchDrain(gate);
+        }
+    }
+
+    /**
+     * {@link #counterSwapped} for an {@code int} field an {@code AtomicIntegerFieldUpdater} moves
+     * (#2105).
+     *
+     * @param receiver the object whose field the woven call moved
+     * @param updater  the updater the call site invoked
+     * @param previous the field's value before the swap
+     * @param next     the value it stored
+     */
+    public static void fieldCounterSwapped(Object receiver, AtomicIntegerFieldUpdater<?> updater, int previous,
+            int next) {
+        Object gate = MissedSignalDetector.agentUpdaterSwapped(receiver, updater, previous, next);
+        if (gate != null) {
+            watchDrain(gate);
+        }
+    }
+
+    /**
+     * {@link #counterAdded} for an {@code AtomicLong} counter (#2105).
+     *
+     * @param counter  the woven call's receiver; its identity keys the gate
+     * @param previous its value before the add
+     * @param delta    what was added
+     */
+    public static void longCounterAdded(AtomicLong counter, long previous, long delta) {
+        if (MissedSignalDetector.agentLongCounterAdded(counter, previous, delta)) {
+            watchDrain(counter);
+        }
+    }
+
+    /**
+     * {@link #counterSwapped} for an {@code AtomicLong} counter (#2105).
+     *
+     * @param counter  the woven call's receiver
+     * @param previous its value before the swap
+     * @param next     the value it stored
+     */
+    public static void longCounterSwapped(AtomicLong counter, long previous, long next) {
+        if (MissedSignalDetector.agentLongCounterSwapped(counter, previous, next)) {
+            watchDrain(counter);
+        }
+    }
+
+    /**
+     * {@link #fieldCounterAdded} for a {@code long} field an {@code AtomicLongFieldUpdater} moves (#2105).
+     *
+     * @param receiver the object whose field the woven call moved
+     * @param updater  the updater the call site invoked
+     * @param previous the field's value before the add
+     * @param delta    what was added
+     */
+    public static void longFieldCounterAdded(Object receiver, AtomicLongFieldUpdater<?> updater, long previous,
+            long delta) {
+        Object gate = MissedSignalDetector.agentLongUpdaterAdded(receiver, updater, previous, delta);
+        if (gate != null) {
+            watchDrain(gate);
+        }
+    }
+
+    /**
+     * {@link #fieldCounterSwapped} for a {@code long} field an {@code AtomicLongFieldUpdater} moves (#2105).
+     *
+     * @param receiver the object whose field the woven call moved
+     * @param updater  the updater the call site invoked
+     * @param previous the field's value before the swap
+     * @param next     the value it stored
+     */
+    public static void longFieldCounterSwapped(Object receiver, AtomicLongFieldUpdater<?> updater, long previous,
+            long next) {
+        Object gate = MissedSignalDetector.agentLongUpdaterSwapped(receiver, updater, previous, next);
+        if (gate != null) {
+            watchDrain(gate);
+        }
+    }
+
+    /**
+     * {@return the counter a schedule of {@code task} is gated by, made ahead of the call, which the
+     * run of the calling thread now watches, or {@code null}}
+     *
+     * <p>{@code execute}, both {@code submit(Runnable)} forms and an immediate {@code schedule}
+     * gate a work-in-progress drain alike (#1950, #2105); a {@code Callable} is no drain.
+     */
+    private static @Nullable Object drainScheduled(Executor receiver, @Nullable Runnable task) {
+        Object gated = task == null ? null : MissedSignalDetector.agentTaskGated(receiver, task);
+        if (gated != null) {
+            watchDrain(gated);
+        }
+        return gated;
+    }
+
+    /**
+     * A delayed schedule the scheduler accepted answers the add before it and defers the gate of a
+     * drain that re-arms itself with it (#2105), including {@code pass}, the gate the calling
+     * thread's pass runs for, when the task re-arms it (#2148).
+     */
+    private static void drainDeferred(@Nullable Runnable task, long delay, @Nullable TimeUnit unit,
+            @Nullable Object pass) {
+        if (task == null || unit == null) {
+            MissedSignalDetector.agentScheduleAnswered();
+        } else {
+            MissedSignalDetector.agentScheduleDeferred(task, unit.toNanos(delay), pass);
+        }
+    }
+
+    /**
+     * {@return {@code accepted}, once a schedule that gates no drain has returned it} The add before
+     * the call is answered then (#2105), so a call that throws leaves the add for a fallback
+     * {@code execute} in its catch.
+     */
+    private static <T> T answered(T accepted) {
+        MissedSignalDetector.agentScheduleAnswered();
+        return accepted;
+    }
+
+    /**
+     * {@return {@code stage}, once a stage call that gates no drain has returned it} The add before
+     * the call is answered then, as {@link #answered(Object)} answers it, unless the stage came back
+     * already failed by a {@code RejectedExecutionException} (#2154): the JDK catches an executor's
+     * refusal and fails the stage rather than throw, so that stage is treated as a call that threw,
+     * and the add is left for a fallback {@code execute}. The stage is probed only when an add was
+     * set aside for the call. Two other calls read the same and leave the add too: a task the
+     * executor ran that itself failed with that exception before this check, and a stage whose
+     * upstream had already failed with it and that ends failed with it (the success-only forms
+     * fail it without calling the executor; whenComplete, handle, exceptionally and the both-forms
+     * hand it to the executor first).
+     */
+    private static <F extends CompletableFuture<?>> F answered(F stage) {
+        if (MissedSignalDetector.agentHasSetAside() && refused(stage)) {
+            MissedSignalDetector.agentScheduleThrew();
+        } else {
+            MissedSignalDetector.agentScheduleAnswered();
+        }
+        return stage;
+    }
+
+    /**
+     * {@return whether {@code stage} is already failed by a {@code RejectedExecutionException}}
+     * Never throws: a minimal stage ({@code completedStage} and the stages derived from it) refuses
+     * {@code isCompletedExceptionally} and {@code getNow}, so it is read through the copy
+     * {@code toCompletableFuture} makes, and anything else a stage subclass throws reads as not
+     * refused (#2154 review). That copy is not free: it allocates a future, and on a minimal stage
+     * still pending also adds a relay completion to the stage, once per such call made after an add.
+     */
+    private static boolean refused(CompletableFuture<?> stage) {
+        try {
+            CompletableFuture<?> probed = stage;
+            try {
+                if (!probed.isCompletedExceptionally()) {
+                    return false;
+                }
+            } catch (UnsupportedOperationException minimal) {
+                probed = stage.toCompletableFuture();
+                if (!probed.isCompletedExceptionally()) {
+                    return false;
+                }
+            }
+            probed.getNow(null);
+            return false;
+        } catch (CompletionException e) {
+            return e.getCause() instanceof RejectedExecutionException;
+        } catch (RuntimeException e) { // NOPMD AvoidCatchingGenericException - a probe must not change the call's outcome
+            return false;
+        }
+    }
+
+    /**
+     * Withdraws the gate {@link #drainScheduled} opened for a call that threw: the executor refused
+     * the task, so nothing drains through that schedule.
+     */
+    private static void scheduleRefused(@Nullable Object gated) {
+        if (gated != null) {
+            MissedSignalDetector.agentScheduleRefused(gated);
+        }
+    }
+
+    /**
+     * A woven store of {@code 0} or {@code 1} to a volatile field, which may be a {@code boolean} stop
+     * flag (#2046); see {@link MissedSignalDetector#agentFlagStored}.
+     *
+     * @param owner the object whose field was written, or the declaring class for a static field
+     * @param set   whether the store wrote {@code 1}
+     * @param field the field, {@code declaringClass.name}
+     * @since 1.17.0
+     */
+    public static void flagStored(@Nullable Object owner, boolean set, String field) {
+        if (owner == null || !(set || MissedSignalDetector.anyFlagSet())) {
+            return; // a clear before any run set a flag clears nothing followed
+        }
+        MissedSignalDetector detector = AsyncTestContext.currentMissedSignalDetector();
+        if (detector != null) {
+            detector.agentFlagStored(owner, set, field);
+        }
+    }
+
+    /**
+     * A woven read of {@code 0} or {@code 1} from a volatile field (#2046); see
+     * {@link MissedSignalDetector#agentFlagLoaded}.
+     *
+     * @param owner the object whose field was read, or the declaring class for a static field
+     * @param set   whether the read returned {@code 1}
+     * @param field the field, {@code declaringClass.name}
+     * @since 1.17.0
+     */
+    public static void flagLoaded(@Nullable Object owner, boolean set, String field) {
+        MissedSignalDetector detector = AsyncTestContext.currentMissedSignalDetector();
+        if (detector != null) {
+            detector.agentFlagLoaded(owner, set, field);
+        }
+    }
+
+    /** Has the run of the calling thread, if it has one, judge a gated counter at its analysis. */
+    private static void watchDrain(Object counter) {
+        MissedSignalDetector detector = AsyncTestContext.currentMissedSignalDetector();
+        if (detector != null) {
+            detector.agentWatch(counter);
         }
     }
 
@@ -9097,6 +10675,44 @@ public final class AgentConcurrencyUtilHooks {
     }
 
     /**
+     * A woven {@code AtomicReference.compareAndSet} that succeeded, storing {@code value} (#1961).
+     *
+     * @param slot  the reference the call site swapped
+     * @param value what it stored
+     */
+    public static void atomicPublished(Object slot, @Nullable Object value) {
+        AtomicNonAtomicUpdateDetector detector = AsyncTestContext.currentAtomicNonAtomicUpdateDetector();
+        if (detector != null) {
+            detector.agentPublished(slot, value);
+        }
+    }
+
+    /**
+     * A woven {@code AtomicReference} store or update that is not a compareAndSet (#1961).
+     *
+     * @param slot the reference the call site stored into
+     */
+    public static void atomicReplaced(Object slot) {
+        AtomicNonAtomicUpdateDetector detector = AsyncTestContext.currentAtomicNonAtomicUpdateDetector();
+        if (detector != null) {
+            detector.agentReplaced(slot);
+        }
+    }
+
+    /**
+     * A woven {@code AtomicReference} read that returned {@code value} (#1961).
+     *
+     * @param slot  the reference the call site read
+     * @param value what it returned
+     */
+    public static void atomicObserved(Object slot, @Nullable Object value) {
+        AtomicNonAtomicUpdateDetector detector = AsyncTestContext.currentAtomicNonAtomicUpdateDetector();
+        if (detector != null) {
+            detector.agentObserved(slot, value);
+        }
+    }
+
+    /**
      * A woven atomic update of one of those atomics, which needs no read before it (#1157).
      *
      * @param atomic the atomic the call site updated
@@ -9129,7 +10745,7 @@ public final class AgentConcurrencyUtilHooks {
     }
 
     /** {@code MDC.getCopyOfContextMap()}, or {@code null} where the backend refuses. */
-    private static @Nullable Map<String, String> mdcCopy() {
+    static @Nullable Map<String, String> mdcCopy() {
         try {
             return org.slf4j.MDC.getCopyOfContextMap();
         } catch (RuntimeException | LinkageError e) { // NOPMD - a broken backend must not fail the task

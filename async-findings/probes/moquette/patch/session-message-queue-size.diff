@@ -1,0 +1,94 @@
+--- a/broker/src/main/java/io/moquette/broker/config/IConfig.java
++++ b/broker/src/main/java/io/moquette/broker/config/IConfig.java
+@@ -50,6 +50,7 @@
+     public static final String ACL_FILE_PROPERTY_NAME = "acl_file";
+     public static final String PERSISTENT_CLIENT_EXPIRATION_PROPERTY_NAME = "persistent_client_expiration";
+     public static final String SESSION_QUEUE_SIZE = "session_queue_size";
++    public static final String SESSION_MESSAGE_QUEUE_SIZE = "session_message_queue_size";
+     public static final String ENABLE_TELEMETRY_NAME = "telemetry_enabled";
+     public static final String RECEIVE_MAXIMUM = "receive_maximum";
+     /**--- a/broker/src/main/java/io/moquette/broker/AbstractSessionMessageQueue.java
++++ b/broker/src/main/java/io/moquette/broker/AbstractSessionMessageQueue.java
+@@ -2,6 +2,17 @@
+ 
+ public abstract class AbstractSessionMessageQueue<T> implements SessionMessageQueue<T> {
+ 
++    // messages a session can hold while its client can't receive them, set from session_message_queue_size at startup
++    private static volatile int capacity = io.moquette.BrokerConstants.MAX_ELEMENT_IN_QUEUE;
++
++    public static int capacity() {
++        return capacity;
++    }
++
++    static void setCapacity(int value) {
++        capacity = value;
++    }
++
+     protected boolean closed = false;
+ 
+     protected void checkEnqueuePreconditions(T t) {--- a/broker/src/main/java/io/moquette/broker/Server.java
++++ b/broker/src/main/java/io/moquette/broker/Server.java
+@@ -255,6 +255,7 @@
+             globalSessionExpiry = INFINITE_EXPIRY;
+         }
+ 
++        AbstractSessionMessageQueue.setCapacity(config.intProp(IConfig.SESSION_MESSAGE_QUEUE_SIZE, BrokerConstants.MAX_ELEMENT_IN_QUEUE));
+         final int sessionQueueSize = config.intProp(IConfig.SESSION_QUEUE_SIZE, 1024);
+         final SessionEventLoopGroup loopsGroup = new SessionEventLoopGroup(interceptor, sessionQueueSize);
+         sessions = new SessionRegistry(subscriptions, sessionsRepository, queueRepository, authorizator, scheduler,--- a/broker/src/main/java/io/moquette/broker/InMemoryQueue.java
++++ b/broker/src/main/java/io/moquette/broker/InMemoryQueue.java
+@@ -10,7 +10,7 @@
+ 
+     private final MemoryQueueRepository queueRepository;
+     private final String queueName;
+-    private final AtomicInteger remainingSlots = new AtomicInteger(BrokerConstants.MAX_ELEMENT_IN_QUEUE);
++    private final AtomicInteger remainingSlots = new AtomicInteger(capacity());
+     private Queue<SessionRegistry.EnqueuedMessage> queue = new ConcurrentLinkedQueue<>();
+ 
+     /**
+@@ -34,7 +34,7 @@
+             // replenish the state and exit
+             remainingSlots.incrementAndGet();
+             // Like Java BlockingQueue, throw IllegalStateException if capacity has been reached
+-            throw new IllegalStateException("Queue capacity of " + BrokerConstants.MAX_ELEMENT_IN_QUEUE + " has been reached");
++            throw new IllegalStateException("Queue capacity of " + capacity() + " has been reached");
+         }
+         queue.add(message);
+     }--- a/broker/src/main/java/io/moquette/persistence/SegmentPersistentQueue.java
++++ b/broker/src/main/java/io/moquette/persistence/SegmentPersistentQueue.java
+@@ -30,9 +30,9 @@
+     public void enqueue(SessionRegistry.EnqueuedMessage message) {
+         LOG.debug("Adding message {}", message);
+         checkEnqueuePreconditions(message);
+-        if (storedCounter.get() >= BrokerConstants.MAX_ELEMENT_IN_QUEUE) {
++        if (storedCounter.get() >= capacity()) {
+             Utils.release(message, "Segmented queue enqueuing drop the message");
+-            throw new IllegalStateException("Queue capacity of " + BrokerConstants.MAX_ELEMENT_IN_QUEUE + " has been reached");
++            throw new IllegalStateException("Queue capacity of " + capacity() + " has been reached");
+         }
+ 
+         final ByteBuffer payload = serdes.toBytes(message);--- a/broker/src/main/java/io/moquette/persistence/H2PersistentQueue.java
++++ b/broker/src/main/java/io/moquette/persistence/H2PersistentQueue.java
+@@ -79,10 +79,10 @@
+     @Override
+     public void enqueue(SessionRegistry.EnqueuedMessage t) {
+         checkEnqueuePreconditions(t);
+-        if (head.get() - tail.get() > BrokerConstants.MAX_ELEMENT_IN_QUEUE) {
++        if (head.get() - tail.get() > capacity()) {
+             // Like Java BlockingQueue, throw IllegalStateException if capacity has been reached
+             Utils.release(t, "H2 enqueuing drop the message");
+-            throw new IllegalStateException("Queue capacity of " + BrokerConstants.MAX_ELEMENT_IN_QUEUE + " has been reached");
++            throw new IllegalStateException("Queue capacity of " + capacity() + " has been reached");
+         } 
+         final long nextHead = head.getAndIncrement();
+         this.queueMap.put(nextHead, t);--- a/broker/src/main/java/io/moquette/broker/Session.java
++++ b/broker/src/main/java/io/moquette/broker/Session.java
+@@ -345,7 +345,7 @@
+                 sessionQueue.enqueue(publishRequest);
+                 LOG.debug("Enqueue to peer session {} at QoS {}", getClientID(), publishRequest.getPublishingQos());
+             } catch (IllegalStateException e) {
+-                LOG.info("Message was dropped: " + e.getMessage());
++                LOG.warn("Message was dropped: " + e.getMessage());
+             }
+         }
+     }

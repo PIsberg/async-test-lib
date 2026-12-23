@@ -41,12 +41,16 @@ class JcsPutSafeProbeTest {
         Map<Integer, Integer> doubles = new java.util.TreeMap<>();
         winners.forEach((k, n) -> { if (n.get() > 1) doubles.put(k, n.get()); });
         JCS.shutdown();
+        System.out.println("RESULT keys=" + winners.size() + " keysWithSeveralWinners=" + doubles.size());
         assertEquals(Map.of(), doubles, "keys whose putSafe succeeded more than once (key=successes)");
     }
 
+    private final AtomicInteger bodies = new AtomicInteger();
+
     @AsyncTest(threads = 6, invocations = 300, detectAll = true)
     void putSafeHasOneWinnerPerKey() {
-        int k = ThreadLocalRandom.current().nextInt(512);
+        // the six threads of one round all race putSafe on the same new key
+        int k = bodies.getAndIncrement() / 6;
         String v = Thread.currentThread().getName() + "#" + System.nanoTime();
         try {
             cache.putSafe(k, v);

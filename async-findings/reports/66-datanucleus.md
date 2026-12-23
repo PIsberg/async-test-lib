@@ -39,7 +39,7 @@ In the first stale account of a run `find` was still old 5 seconds later. On H2 
 
 Read in the 6.0.11 sources, exact interleaving not established: `StateManagerImpl.updateLevel2CacheForFields`, run when fields are loaded, copies the cached entry, overwrites some of its fields with the values this object read, and puts the copy back with no lock; if there is no entry it caches the object as read. The method is identical on main (2026-12-03). With `datanucleus.cache.level2.updateMode=commit-only` the eight-writer losses and mixed reads were gone (PostgreSQL 2 runs, H2 1: 0 and 0), but the one-writer case still left 30 to 53 accounts stale (PostgreSQL, 4 runs), so it is only a partial workaround. Turning the second level cache off removed both.
 
-Not reported upstream. Two GitHub issue searches over the datanucleus organisation found nothing.
+Not reported upstream at the time. Two GitHub issue searches over the datanucleus organisation found nothing. Reported upstream on 2026-12-06 as [datanucleus/datanucleus-core#547](https://github.com/datanucleus/datanucleus-core/issues/547), see [the upstream reports list](../upstream-reports.md).
 
 ### What triggers eviction
 

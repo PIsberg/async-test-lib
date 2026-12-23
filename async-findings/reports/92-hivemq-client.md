@@ -75,6 +75,8 @@ The two files are identical on `master` (3cce4ebde, 2026-12-03).
 
 Searched the hivemq-mqtt-client tracker for receive maximum, reconnect, redelivery and the disconnect reason text. No report of either mechanism was found. [#554](https://github.com/hivemq/hivemq-mqtt-client/issues/554) and [#620](https://github.com/hivemq/hivemq-mqtt-client/issues/620) (closed) describe `send()` blocking; whether either is finding 1 is not known. [#481](https://github.com/hivemq/hivemq-mqtt-client/issues/481) (closed) is about never acknowledging a message. Nothing was filed upstream.
 
+Reported upstream on 2026-12-07 as [hivemq/hivemq-mqtt-client#887](https://github.com/hivemq/hivemq-mqtt-client/issues/887), see [the upstream reports list](../upstream-reports.md).
+
 ## What held
 
 `SharedClientTest`: 8 threads and 100 rounds publishing QoS 1 and 2 through one client, a second client receiving, with 160 subscribe and unsubscribe pairs meanwhile. 800 of 800 arrived, none twice, with the agent off, with default options, with `fields=true;collections=true`, and under `detectAll`. QoS 2 did not loop in `Redelivery`.

@@ -67,6 +67,7 @@ With a clustering service beside four writers and 2 commits retained ([`Services
 - [apache/hudi#16187](https://github.com/apache/hudi/issues/16187), "Concurrent cleaner commit same instance conflict", is this race. It was closed as resolved on 2026-06-25, pointing to [PR #9468](https://github.com/apache/hudi/pull/9468) of 2023, and asks to be reopened if it still reproduces. That PR added `checkIfOtherWriterCommitted` and says "No writers will fail in this scenario now". On 1.2.1 they do.
 - That a failure after the commit makes a caller write the data again is known: [#20315](https://github.com/apache/hudi/issues/20315) and [#20316](https://github.com/apache/hudi/pull/20316) fix it for the Kafka Connect sink (merged 2026-10-14; the 1.2.1 sources do not have it), [#20677](https://github.com/apache/hudi/pull/20677) for a Spark streaming retry loop. [#18196](https://github.com/apache/hudi/pull/18196) added the opt-in flag.
 - No issue found saying the 2023 fix is incomplete. Searched the GitHub tracker only.
+- Reported upstream on 2026-12-06 as [apache/hudi#21119](https://github.com/apache/hudi/issues/21119), linking #16187; see [the upstream reports list](../upstream-reports.md).
 
 ## What held
 

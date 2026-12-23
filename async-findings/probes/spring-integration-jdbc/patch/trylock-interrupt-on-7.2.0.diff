@@ -1,0 +1,13 @@
+--- a/spring-integration-jdbc/src/main/java/org/springframework/integration/jdbc/lock/JdbcLockRegistry.java
++++ b/spring-integration-jdbc/src/main/java/org/springframework/integration/jdbc/lock/JdbcLockRegistry.java
+@@ -345,6 +345,10 @@
+ 				catch (TransientDataAccessException | TransactionTimedOutException | TransactionSystemException ex) {
+ 					// try again
+ 				}
++				catch (InterruptedException ex) {
++					this.delegate.unlock();
++					throw ex;
++				}
+ 				catch (Exception ex) {
+ 					this.delegate.unlock();
+ 					rethrowAsLockException(ex);

@@ -1,0 +1,40 @@
+--- a/sentinel-core/src/main/java/com/alibaba/csp/sentinel/slots/block/degrade/circuitbreaker/AbstractCircuitBreaker.java
++++ b/sentinel-core/src/main/java/com/alibaba/csp/sentinel/slots/block/degrade/circuitbreaker/AbstractCircuitBreaker.java
+@@ -40,6 +40,7 @@
+ 
+     protected final AtomicReference<State> currentState = new AtomicReference<>(State.CLOSED);
+     protected volatile long nextRetryTimestamp;
++    protected volatile Entry probe;
+ 
+     public AbstractCircuitBreaker(DegradeRule rule) {
+         this(rule, EventObserverRegistry.getInstance());
+@@ -106,6 +107,7 @@
+         if (currentState.compareAndSet(State.OPEN, State.HALF_OPEN)) {
+             notifyObservers(State.OPEN, State.HALF_OPEN, null);
+             Entry entry = context.getCurEntry();
++            probe = entry;
+             entry.whenTerminate(new BiConsumer<Context, Entry>() {
+                 @Override
+                 public void accept(Context context, Entry entry) {
+--- a/sentinel-core/src/main/java/com/alibaba/csp/sentinel/slots/block/degrade/circuitbreaker/ExceptionCircuitBreaker.java
++++ b/sentinel-core/src/main/java/com/alibaba/csp/sentinel/slots/block/degrade/circuitbreaker/ExceptionCircuitBreaker.java
+@@ -74,6 +74,9 @@
+         }
+         counter.getTotalCount().add(1);
+ 
++        if (currentState.get() == State.HALF_OPEN && entry != probe) {
++            return;
++        }
+         handleStateChangeWhenThresholdExceeded(error);
+     }
+--- a/sentinel-core/src/main/java/com/alibaba/csp/sentinel/slots/block/degrade/circuitbreaker/ResponseTimeCircuitBreaker.java
++++ b/sentinel-core/src/main/java/com/alibaba/csp/sentinel/slots/block/degrade/circuitbreaker/ResponseTimeCircuitBreaker.java
+@@ -75,6 +75,9 @@
+         }
+         counter.totalCount.add(1);
+ 
++        if (currentState.get() == State.HALF_OPEN && entry != probe) {
++            return;
++        }
+         handleStateChangeWhenThresholdExceeded(rt);
+     }

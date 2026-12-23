@@ -29,6 +29,7 @@ import java.util.Collection;
 import java.util.Collections;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
@@ -175,7 +176,7 @@ import se.deversity.vibetags.annotations.AIContract;
  *
  * @since 1.9.8
  */
-@AIContract(reason = "The hook class name and the method names here are the other half of AgentCollectionHooks and AgentLockHooks: they are matched by erased signature at weave time, so renaming a hook or changing a parameter type breaks weaving with a NoSuchMethodError inside user code rather than at compile time. Each substitution must consume exactly the stack its original invocation consumed - stack-shape-neutral and member-free is what keeps retransformation safe under disableClassFormatChanges(). The visitor changes exactly one kind of invokedynamic: a LambdaMetafactory metafactory or non-serializable altMetafactory whose implementation handle matches a table entry is pointed at that entry's hook, so a method reference such as builder::append is observed (#550). Every other bootstrap, ObjectMethods for records above all, must pass through as the same argument array, read only through ASM's Handle: parsing bootstrap constants is what made every Java record fail to instrument when this went through MemberSubstitution, and a rewritten serializable lambda would fail to deserialize. Collection weaving is opt-in (collections=true) because it instruments every listed call in every matched class. The one-instruction lookahead behind whenResultDiscarded and whenResultTested is a flag meaning the instruction just emitted was a substituted call whose result may be discarded or tested: visitInsn(POP) for a discard hook and visitJumpInsn(IFNE) for a tested hook, which takes the boolean and returns it in front of the jump (#1501), are its only consumers and every other visit method must clear it, because a stale flag would turn an unrelated POP into a call whose parameter does not match the value on the stack, which is a VerifyError in the user's class at load time. SubstitutingVisitorClearsLookaheadEverywhereTest enumerates MethodVisitor to keep that override list complete. Inside a synchronized method, an entry with a synchronized variant (the sleeps, and the queue offers and takes, #796) first loads the method's monitor, ALOAD 0 or an LDC of the class for a static method, which the variant consumes as its last parameter: one more value and no branch, so only maxStack grows, and the substitution wrapper asks for COMPUTE_MAXS itself. A queue offer or take in any other instance method loads this the same way for its hook to probe (#751), except in a constructor, where this may be uninitialised and would not verify, and after a store to local 0. Besides the tested-result call, the instructions the visitor inserts outside a substitution are the loop back-edge call in front of a jump that comes back over a woven Object.wait (#694), and the wait-returned call right after a wait such a loop encloses, which a dry replay of the buffered method finds before the emitting one and which must hand nothing over (#1555): both must stay static ()V calls, because the jump's operands are already on the stack beneath it and anything that took or left a value, or added a branch, would need the frames COMPUTE_MAXS does not recompute.")
+@AIContract(reason = "The hook class name and the method names here are the other half of AgentCollectionHooks and AgentLockHooks: they are matched by erased signature at weave time, so renaming a hook or changing a parameter type breaks weaving with a NoSuchMethodError inside user code rather than at compile time. Each substitution must consume exactly the stack its original invocation consumed - stack-shape-neutral and member-free is what keeps retransformation safe under disableClassFormatChanges(). The visitor changes exactly one kind of invokedynamic: a LambdaMetafactory metafactory or non-serializable altMetafactory whose implementation handle matches a table entry is pointed at that entry's hook, so a method reference such as builder::append is observed (#550). Every other bootstrap, ObjectMethods for records above all, must pass through as the same argument array, read only through ASM's Handle: parsing bootstrap constants is what made every Java record fail to instrument when this went through MemberSubstitution, and a rewritten serializable lambda would fail to deserialize. Collection weaving is opt-in (collections=true) because it instruments every listed call in every matched class. The one-instruction lookahead behind whenResultDiscarded and whenResultTested is a flag meaning the instruction just emitted was a substituted call whose result may be discarded or tested: visitInsn(POP) for a discard hook and visitJumpInsn(IFNE) for a tested hook, which takes the boolean and returns it in front of the jump (#1501), are its only consumers and every other visit method must clear it, because a stale flag would turn an unrelated POP into a call whose parameter does not match the value on the stack, which is a VerifyError in the user's class at load time. SubstitutingVisitorClearsLookaheadEverywhereTest enumerates MethodVisitor to keep that override list complete. Inside a synchronized method, an entry with a synchronized variant (the sleeps, and the queue offers and takes, #796) first loads the method's monitor, ALOAD 0 or an LDC of the class for a static method, which the variant consumes as its last parameter: one more value and no branch, so only maxStack grows, and the substitution wrapper asks for COMPUTE_MAXS itself. A queue offer or take in any other instance method loads this the same way for its hook to probe (#751), except in a constructor, where this may be uninitialised and would not verify, after a store to local 0, and where the stack map frame in force has dropped this from local 0, as a shrinker may (#2055); a synchronized method in that state gets the plain hook. Besides the tested-result call, the instructions the visitor inserts outside a substitution are the loop back-edge call in front of a jump that comes back over a woven Object.wait (#694), and the wait-returned call right after a wait such a loop encloses, which a dry replay of the buffered method finds before the emitting one and which must hand nothing over (#1555): both must stay static ()V calls, because the jump's operands are already on the stack beneath it and anything that took or left a value, or added a branch, would need the frames COMPUTE_MAXS does not recompute.")
 final class CollectionAccessWeaver {
 
     /**
@@ -209,6 +210,10 @@ final class CollectionAccessWeaver {
 
     /** The library-side class holding the explicit-GC hook. */
     private static final String GC_HOOKS = LIBRARY_ROOT + "AgentGcHooks";
+    private static final String IO_HOOKS = LIBRARY_ROOT + "AgentIoHooks";
+
+    /** The library-side class holding the zip operation and close hooks (#2180). */
+    private static final String CLOSE_HOOKS = LIBRARY_ROOT + "AgentCloseHooks";
 
     /** The library-side class holding the thread start and daemon hooks. */
     private static final String THREAD_HOOKS = LIBRARY_ROOT + "AgentThreadHooks";
@@ -225,6 +230,8 @@ final class CollectionAccessWeaver {
      * stack and a call site compiled against the interface expects a {@code Lock}, so each needs
      * a hook returning exactly what the instruction it replaces produced.
      */
+    // A table row, never compared or hashed.
+    @SuppressWarnings("ArrayRecordComponent")
     private record Entry(Class<?> declaredBy, String method, String hook,
                          @org.jspecify.annotations.Nullable Class<?> returning,
                          boolean isStatic,
@@ -232,12 +239,13 @@ final class CollectionAccessWeaver {
                          @org.jspecify.annotations.Nullable String resultDiscardedHook,
                          @org.jspecify.annotations.Nullable String resultTestedHook,
                          @org.jspecify.annotations.Nullable String loopBackEdgeHook,
+                         boolean namesItsPlace,
                          Class<?>... parameters) {
 
         Entry(Class<?> declaredBy, String method, String hook,
               @org.jspecify.annotations.Nullable Class<?> returning, boolean isStatic,
               Class<?>... parameters) {
-            this(declaredBy, method, hook, returning, isStatic, null, null, null, null, parameters);
+            this(declaredBy, method, hook, returning, isStatic, null, null, null, null, false, parameters);
         }
 
         /** An entry matched by name and arguments alone, whatever the call returns. */
@@ -276,7 +284,7 @@ final class CollectionAccessWeaver {
          */
         Entry whenSynchronized(String hook) {
             return new Entry(declaredBy, method, this.hook, returning, isStatic, hook,
-                    resultDiscardedHook, resultTestedHook, loopBackEdgeHook, parameters);
+                    resultDiscardedHook, resultTestedHook, loopBackEdgeHook, namesItsPlace, parameters);
         }
 
         /**
@@ -293,7 +301,7 @@ final class CollectionAccessWeaver {
          */
         Entry whenResultDiscarded(String hook) {
             return new Entry(declaredBy, method, this.hook, returning, isStatic, synchronizedHook,
-                    hook, resultTestedHook, loopBackEdgeHook, parameters);
+                    hook, resultTestedHook, loopBackEdgeHook, namesItsPlace, parameters);
         }
 
         /**
@@ -313,7 +321,7 @@ final class CollectionAccessWeaver {
          */
         Entry whenResultTested(String hook) {
             return new Entry(declaredBy, method, this.hook, returning, isStatic, synchronizedHook,
-                    resultDiscardedHook, hook, loopBackEdgeHook, parameters);
+                    resultDiscardedHook, hook, loopBackEdgeHook, namesItsPlace, parameters);
         }
 
         /**
@@ -331,7 +339,23 @@ final class CollectionAccessWeaver {
          */
         Entry whenInsideLoop(String hook) {
             return new Entry(declaredBy, method, this.hook, returning, isStatic, synchronizedHook,
-                    resultDiscardedHook, resultTestedHook, hook, parameters);
+                    resultDiscardedHook, resultTestedHook, hook, namesItsPlace, parameters);
+        }
+
+        /**
+         * Hands the hook that records this call where it is in the code (#1828).
+         *
+         * <p>Meaningful where a finding is decided long after the call, so no stack names it any
+         * more: a lock still held, a value left in a thread-local, a dropped future whose task
+         * failed. The place is a constant, {@code com.example.Orders#place(Orders.java:42)}, pushed
+         * as the last argument of an overload of the hook that takes one more {@code String}: of
+         * the discarded-result hook when the entry has one, else of the ordinary hook. One value
+         * deeper and no branch, as for a monitor. A method reference has no line of its own and
+         * keeps the plain hook.
+         */
+        Entry namingItsPlace() {
+            return new Entry(declaredBy, method, this.hook, returning, isStatic, synchronizedHook,
+                    resultDiscardedHook, resultTestedHook, loopBackEdgeHook, true, parameters);
         }
     }
 
@@ -351,21 +375,66 @@ final class CollectionAccessWeaver {
      */
     static Set<String> wovenCallSites() {
         Set<String> sites = new LinkedHashSet<>();
-        for (List<Entry> table : List.of(ENTRIES, SHARED_INSTANCE_ENTRIES, CONCURRENCY_ENTRIES,
-                MONITOR_ENTRIES, STATIC_ENTRIES, GC_ENTRIES, THREAD_ENTRIES)) {
-            for (Entry entry : table) {
-                StringBuilder site = new StringBuilder(entry.declaredBy().getName())
-                        .append('#').append(entry.method()).append('(');
-                for (int i = 0; i < entry.parameters().length; i++) {
-                    if (i > 0) {
-                        site.append(", ");
-                    }
-                    site.append(entry.parameters()[i].getName());
-                }
-                sites.add(site.append(')').toString());
-            }
-        }
+        wovenCallSitesByTable().values().forEach(sites::addAll);
         return sites;
+    }
+
+    /**
+     * {@return every substituted call site, in the form {@link #wovenCallSites} uses, by table name}
+     *
+     * <p>Exists for {@code CrossTableOverlapTest}: a call is substituted once, by whichever table's
+     * wrapper sees it first, so a row that another table also matches is dead without any build
+     * failing (a {@code Scanner.hasNext()} the {@code Iterator} row took, #2206).
+     */
+    static Map<String, Set<String>> wovenCallSitesByTable() {
+        Map<String, Set<String>> byTable = new LinkedHashMap<>();
+        tablesByName().forEach((name, table) -> {
+            Set<String> sites = new LinkedHashSet<>();
+            for (Entry entry : table) {
+                sites.add(siteOf(entry));
+            }
+            byTable.put(name, sites);
+        });
+        return byTable;
+    }
+
+    /**
+     * {@return how many rows each table has, by the names {@link #wovenCallSitesByTable} uses}, so a
+     * test can see a row listed twice, which the set of call sites folds into one (#2250 review)
+     */
+    static Map<String, Integer> rowCountsByTable() {
+        Map<String, Integer> counts = new LinkedHashMap<>();
+        tablesByName().forEach((name, table) -> counts.put(name, table.size()));
+        return counts;
+    }
+
+    /** {@return every substitution table, by its field name, in the order the agent registers them} */
+    private static Map<String, List<Entry>> tablesByName() {
+        Map<String, List<Entry>> tables = new LinkedHashMap<>();
+        tables.put("ENTRIES", ENTRIES);
+        tables.put("LOCK_ENTRIES", LOCK_ENTRIES);
+        tables.put("SHARED_INSTANCE_ENTRIES", SHARED_INSTANCE_ENTRIES);
+        tables.put("CONCURRENCY_ENTRIES", CONCURRENCY_ENTRIES);
+        tables.put("MONITOR_ENTRIES", MONITOR_ENTRIES);
+        tables.put("STATIC_ENTRIES", STATIC_ENTRIES);
+        tables.put("GC_ENTRIES", GC_ENTRIES);
+        tables.put("THREAD_ENTRIES", THREAD_ENTRIES);
+        tables.put("IO_ENTRIES", IO_ENTRIES);
+        tables.put("CLOSE_ENTRIES", CLOSE_ENTRIES);
+        return tables;
+    }
+
+    /** {@return {@code entry} as {@code owner#method(parameter, ...)}, the form {@link #wovenCallSites} uses} */
+    private static String siteOf(Entry entry) {
+        StringBuilder site = new StringBuilder(entry.declaredBy().getName())
+                .append('#').append(entry.method()).append('(');
+        for (int i = 0; i < entry.parameters().length; i++) {
+            if (i > 0) {
+                site.append(", ");
+            }
+            site.append(entry.parameters()[i].getName());
+        }
+        return site.append(')').toString();
     }
 
     private static final List<Entry> ENTRIES = List.of(
@@ -377,6 +446,8 @@ final class CollectionAccessWeaver {
             Entry.call(Map.class, "remove", "mapRemove", Object.class),
             // The conditional two-argument removal, which is a mutation like its sibling (#440).
             Entry.call(Map.class, "remove", "mapRemove", Object.class, Object.class),
+            // The whole-map removal, for the values put back over it (#1945).
+            Entry.call(Map.class, "clear", "mapClear"),
             Entry.call(Map.class, "containsKey", "mapContainsKey", Object.class),
             // The keyless checks of a check-then-act, if (map.size() < LIMIT) map.put(k, v) (#1249).
             Entry.call(Map.class, "size", "mapSize"),
@@ -391,6 +462,15 @@ final class CollectionAccessWeaver {
             Entry.call(Map.class, "merge", "mapMerge", Object.class, Object.class, BiFunction.class),
             // The other ways a value goes into or comes out of a map that publishes it (#1294).
             Entry.call(Map.class, "putIfAbsent", "mapPutIfAbsent", Object.class, Object.class),
+            // The rest of the keyed writes, and Properties' string forms of get and put (#2095).
+            Entry.call(Map.class, "replace", "mapReplace", Object.class, Object.class),
+            Entry.call(Map.class, "replace", "mapReplace", Object.class, Object.class, Object.class),
+            Entry.call(Map.class, "putAll", "mapPutAll", Map.class),
+            Entry.call(java.util.Properties.class, "getProperty", "propertiesGetProperty", String.class),
+            Entry.call(java.util.Properties.class, "getProperty", "propertiesGetProperty", String.class,
+                    String.class),
+            Entry.call(java.util.Properties.class, "setProperty", "propertiesSetProperty", String.class,
+                    String.class),
             Entry.call(Map.class, "getOrDefault", "mapGetOrDefault", Object.class, Object.class),
             Entry.call(Map.class, "forEach", "mapForEach", BiConsumer.class),
             Entry.call(Iterable.class, "forEach", "iterableForEach", Consumer.class),
@@ -531,6 +611,12 @@ final class CollectionAccessWeaver {
             Entry.call(Collection.class, "addAll", "collectionAddAll", Collection.class)
                     .whenSynchronized("collectionAddAll"),
             Entry.call(Collection.class, "removeIf", "collectionRemoveIf", Predicate.class),
+            // What these call runs under a synchronized wrapper's lock, like forEach (#2269).
+            Entry.call(List.class, "sort", "listSort", Comparator.class),
+            Entry.staticCall(Collections.class, "sort", "collectionsSort", List.class),
+            Entry.staticCall(Collections.class, "sort", "collectionsSort", List.class, Comparator.class),
+            Entry.call(List.class, "replaceAll", "listReplaceAll", java.util.function.UnaryOperator.class),
+            Entry.call(Map.class, "replaceAll", "mapReplaceAll", BiFunction.class),
             Entry.call(Queue.class, "remove", "queueRemove")
                     .whenSynchronized("queueRemove"),
             Entry.call(Deque.class, "offerFirst", "dequeOfferFirst", Object.class)
@@ -574,10 +660,10 @@ final class CollectionAccessWeaver {
      * only place a lock acquisition can be observed at all.
      */
     private static final List<Entry> LOCK_ENTRIES = List.of(
-            Entry.call(Lock.class, "lock", "lock"),
-            Entry.call(Lock.class, "lockInterruptibly", "lockInterruptibly"),
-            Entry.call(Lock.class, "tryLock", "tryLock"),
-            Entry.call(Lock.class, "tryLock", "tryLock", long.class, TimeUnit.class),
+            Entry.call(Lock.class, "lock", "lock").namingItsPlace(),
+            Entry.call(Lock.class, "lockInterruptibly", "lockInterruptibly").namingItsPlace(),
+            Entry.call(Lock.class, "tryLock", "tryLock").namingItsPlace(),
+            Entry.call(Lock.class, "tryLock", "tryLock", long.class, TimeUnit.class).namingItsPlace(),
             Entry.call(Lock.class, "unlock", "unlock"),
             // Condition.await and signal are in MONITOR_ENTRIES (#1255): a loop around an await
             // needs the back-edge hook, and that table is the only one that carries it.
@@ -636,7 +722,7 @@ final class CollectionAccessWeaver {
      * counter-example, and it is why {@code Random} is not in this table: substituting there would
      * record instances that were safe all along.
      */
-    private static final List<Entry> SHARED_INSTANCE_ENTRIES = List.of(
+    private static final List<Entry> SHARED_INSTANCE_ENTRIES = withZlibClose(List.of(
             Entry.call(SimpleDateFormat.class, "format", "format", Date.class),
             Entry.call(SimpleDateFormat.class, "parse", "parse", String.class),
             Entry.call(SimpleDateFormat.class, "parse", "parse",
@@ -729,6 +815,12 @@ final class CollectionAccessWeaver {
             Entry.call(java.util.Iterator.class, "hasNext", "iteratorHasNext"),
             Entry.call(java.util.Iterator.class, "next", "iteratorNext"),
             Entry.call(java.util.Iterator.class, "remove", "iteratorRemove"),
+            // A ServiceLoader finds and keeps its providers in plain fields while it is used, and is
+            // final, so no subclass a call site could be holding is thread-safe (#2235).
+            Entry.call(java.util.ServiceLoader.class, "iterator", "serviceLoaderIterator"),
+            Entry.call(java.util.ServiceLoader.class, "stream", "serviceLoaderStream"),
+            Entry.call(java.util.ServiceLoader.class, "findFirst", "serviceLoaderFindFirst"),
+            Entry.call(java.util.ServiceLoader.class, "reload", "serviceLoaderReload"),
             Entry.call(java.util.StringTokenizer.class, "hasMoreTokens", "tokenizerHasMoreTokens"),
             Entry.call(java.util.StringTokenizer.class, "nextToken", "tokenizerNextToken"),
             Entry.call(java.util.StringTokenizer.class, "nextToken", "tokenizerNextToken", String.class),
@@ -899,7 +991,32 @@ final class CollectionAccessWeaver {
             Entry.call(SplittableRandom.class, "nextBytes", "nextBytes", byte[].class),
             Entry.call(SplittableRandom.class, "split", "split"),
             Entry.call(SplittableRandom.class, "split", "split",
-                    RandomGenerator.SplittableGenerator.class));
+                    RandomGenerator.SplittableGenerator.class)));
+
+    /**
+     * {@code rows} with the {@code Deflater} and {@code Inflater} {@code close()} rows, where those
+     * types declare {@code close()}: JDK 25 made both {@code AutoCloseable}, and their close is
+     * {@code end()} by spec, so it is the same idempotent close (#2200). Before JDK 25 a
+     * {@code close()} on one is a user subclass's own, which the row would replace with {@code end()}
+     * without running it (#2250 review), so it is left alone, to {@code LockOwnerCloseWeaver} like any
+     * user {@code close()}.
+     */
+    private static List<Entry> withZlibClose(List<Entry> rows) {
+        return appendedWhen(AutoCloseable.class.isAssignableFrom(Deflater.class)
+                        && AutoCloseable.class.isAssignableFrom(Inflater.class),
+                rows, List.of(Entry.call(Deflater.class, "close", "close"),
+                        Entry.call(Inflater.class, "close", "close")));
+    }
+
+    /** {@return {@code rows}, followed by {@code extra} when {@code when} holds} */
+    static <T> List<T> appendedWhen(boolean when, List<T> rows, List<T> extra) {
+        if (!when) {
+            return rows;
+        }
+        List<T> all = new ArrayList<>(rows);
+        all.addAll(extra);
+        return List.copyOf(all);
+    }
 
     /**
      * The coordination table: {@code java.util.concurrent} primitives whose protocol can be
@@ -1148,19 +1265,25 @@ final class CollectionAccessWeaver {
             // A root future the caller pops can never be joined or handled, so a failure of its
             // task reaches nobody; the POP becomes asyncResultDiscarded, as after a submit.
             Entry.staticCall(CompletableFuture.class, "supplyAsync", "supplyAsync", Supplier.class)
-                    .whenResultDiscarded("asyncResultDiscarded"),
+                    .whenResultDiscarded("asyncResultDiscarded").namingItsPlace(),
             Entry.staticCall(CompletableFuture.class, "supplyAsync", "supplyAsync", Supplier.class,
-                    Executor.class).whenResultDiscarded("asyncResultDiscarded"),
+                    Executor.class).whenResultDiscarded("asyncResultDiscarded").namingItsPlace(),
             // A join on allOf orders the caller after every child, and nothing else says so.
             Entry.staticCall(CompletableFuture.class, "allOf", "allOf", CompletableFuture[].class),
             // A join on anyOf orders the caller after the children that are done by then, and
             // one on a copy after the future copied.
             Entry.staticCall(CompletableFuture.class, "anyOf", "anyOf", CompletableFuture[].class),
             Entry.call(CompletableFuture.class, "copy", "copy"),
+            // The deadline a caller puts on a task a woven supplyAsync or runAsync handed over (#2186).
+            Entry.call(CompletableFuture.class, "orTimeout", "orTimeout", long.class, TimeUnit.class),
+            Entry.call(CompletableFuture.class, "completeOnTimeout", "completeOnTimeout", Object.class,
+                    long.class, TimeUnit.class),
             Entry.staticCall(CompletableFuture.class, "runAsync", "runAsync", Runnable.class)
-                    .whenResultDiscarded("asyncResultDiscarded"),
+                    .whenResultDiscarded("asyncResultDiscarded").namingItsPlace(),
             Entry.staticCall(CompletableFuture.class, "runAsync", "runAsync", Runnable.class,
-                    Executor.class).whenResultDiscarded("asyncResultDiscarded"),
+                    Executor.class).whenResultDiscarded("asyncResultDiscarded").namingItsPlace(),
+            // The action of a Cleaner, marked while it runs (#2233).
+            Entry.call(java.lang.ref.Cleaner.class, "register", "cleanerRegister", Object.class, Runnable.class),
             // execute wraps its task only on the JDK executors that never hand it back; the
             // hook decides by the executor's exact class (#741, #834).
             Entry.call(Executor.class, "execute", "execute", Runnable.class),
@@ -1387,26 +1510,27 @@ final class CollectionAccessWeaver {
             // exception reaches nobody; the POP becomes submitResultDiscarded, and a store, a
             // return or a get is left alone.
             Entry.call(ExecutorService.class, "submit", "submit", Callable.class)
-                    .whenResultDiscarded("submitResultDiscarded"),
+                    .whenResultDiscarded("submitResultDiscarded").namingItsPlace(),
             Entry.call(ExecutorService.class, "submit", "submit", Runnable.class)
-                    .whenResultDiscarded("submitResultDiscarded"),
+                    .whenResultDiscarded("submitResultDiscarded").namingItsPlace(),
             Entry.call(ExecutorService.class, "submit", "submit", Runnable.class, Object.class)
-                    .whenResultDiscarded("submitResultDiscarded"),
+                    .whenResultDiscarded("submitResultDiscarded").namingItsPlace(),
             // A one-shot scheduled task is the submit shape: a popped future can never be read, so
             // the POP becomes scheduleResultDiscarded (#1281).
             Entry.call(ScheduledExecutorService.class, "schedule", "schedule",
                     Runnable.class, long.class, TimeUnit.class)
-                    .whenResultDiscarded("scheduleResultDiscarded"),
+                    .whenResultDiscarded("scheduleResultDiscarded").namingItsPlace(),
             Entry.call(ScheduledExecutorService.class, "schedule", "schedule",
                     Callable.class, long.class, TimeUnit.class)
-                    .whenResultDiscarded("scheduleResultDiscarded"),
+                    .whenResultDiscarded("scheduleResultDiscarded").namingItsPlace(),
             // A periodic task that throws is cancelled for good and its exception lands in a
             // future nobody reads; the hooks schedule it unchanged and hand that future to the
             // ignored-future detector (#1254).
             Entry.call(ScheduledExecutorService.class, "scheduleAtFixedRate", "scheduleAtFixedRate",
-                    Runnable.class, long.class, long.class, TimeUnit.class),
+                    Runnable.class, long.class, long.class, TimeUnit.class).namingItsPlace(),
             Entry.call(ScheduledExecutorService.class, "scheduleWithFixedDelay",
-                    "scheduleWithFixedDelay", Runnable.class, long.class, long.class, TimeUnit.class),
+                    "scheduleWithFixedDelay", Runnable.class, long.class, long.class, TimeUnit.class)
+                    .namingItsPlace(),
             // The Executors factories, so a pool the run created is declared as the run's own:
             // ownership is the whole of the shutdown detector's rule, and an executor handed in
             // from outside the run is never declared (#387). Each is a static call, which the
@@ -1478,7 +1602,7 @@ final class CollectionAccessWeaver {
             // recorded with the task, so a value an earlier task left behind is told from the
             // task's own, and a remove clears it. A subclass's own overrides still run.
             Entry.call(ThreadLocal.class, "get", "threadLocalGet"),
-            Entry.call(ThreadLocal.class, "set", "threadLocalSet", Object.class),
+            Entry.call(ThreadLocal.class, "set", "threadLocalSet", Object.class).namingItsPlace(),
             Entry.call(ThreadLocal.class, "remove", "threadLocalRemove"));
 
     /**
@@ -1520,6 +1644,16 @@ final class CollectionAccessWeaver {
                     .whenInsideLoop("loopBackEdge"),
             Entry.call(Condition.class, "signal", "conditionSignal"),
             Entry.call(Condition.class, "signalAll", "conditionSignalAll"));
+
+    /**
+     * {@code Object.wait} for a controlled schedule alone, woven when {@link #MONITOR_ENTRIES} is not: with
+     * {@code fields=true} or {@code arrays=true} and without {@code collections=true}. Those modes weave
+     * monitor entries, so the schedule must hear that a waiter let its monitor go (#2218).
+     */
+    private static final List<Entry> WAIT_ENTRIES = List.of(
+            Entry.call(Object.class, "wait", "scheduledWait"),
+            Entry.call(Object.class, "wait", "scheduledWait", long.class),
+            Entry.call(Object.class, "wait", "scheduledWait", long.class, int.class));
 
     /**
      * The static table: calls a detector's input maps onto that are not invoked on a receiver.
@@ -1567,6 +1701,340 @@ final class CollectionAccessWeaver {
     private static final List<Entry> GC_ENTRIES = List.of(
             Entry.staticCall(System.class, "gc", "gc"),
             Entry.call(Runtime.class, "gc", "runtimeGc"));
+
+    /**
+     * The close-race table (#2180): a {@code ZipFile}'s, a {@code RandomAccessFile}'s and a {@code Scanner}'s (#2206)
+     * operations and {@code close()}, each made inside a bracket {@code ConcurrentCloseRaceDetector} judges.
+     *
+     * <p>Only a JDK closeable whose close is idempotent by contract belongs here. A woven call
+     * site cannot see whether a close won its resource's own gate, so a user type's close cannot
+     * be fed from one: its gated twin would fire. A zip's close is the JDK's own, and the hook
+     * records it as idempotent, so its closes are judged against operations only. The rows match
+     * by assignability, so a call typed to {@code JarFile} reaches the {@code ZipFile} hooks.
+     */
+    private static final List<Entry> CLOSE_ENTRIES = List.of(
+            Entry.call(java.util.zip.ZipFile.class, "getEntry", "zipGetEntry", String.class),
+            Entry.call(java.util.zip.ZipFile.class, "getInputStream", "zipGetInputStream",
+                    java.util.zip.ZipEntry.class),
+            Entry.call(java.util.zip.ZipFile.class, "entries", "zipEntries"),
+            Entry.call(java.util.zip.ZipFile.class, "stream", "zipStream"),
+            Entry.call(java.util.zip.ZipFile.class, "size", "zipSize"),
+            Entry.call(java.util.zip.ZipFile.class, "getComment", "zipGetComment"),
+            Entry.call(java.util.jar.JarFile.class, "getJarEntry", "jarGetJarEntry", String.class),
+            Entry.call(java.util.jar.JarFile.class, "getManifest", "jarGetManifest"),
+            Entry.call(java.util.zip.ZipFile.class, "close", "zipClose"),
+            // A file closed under a thread still using it (#2206).
+            Entry.call(java.io.RandomAccessFile.class, "read", "rafRead"),
+            Entry.call(java.io.RandomAccessFile.class, "read", "rafRead", byte[].class),
+            Entry.call(java.io.RandomAccessFile.class, "read", "rafRead", byte[].class, int.class, int.class),
+            Entry.call(java.io.RandomAccessFile.class, "readFully", "rafReadFully", byte[].class),
+            Entry.call(java.io.RandomAccessFile.class, "readFully", "rafReadFully", byte[].class, int.class, int.class),
+            Entry.call(java.io.RandomAccessFile.class, "readInt", "rafReadInt"),
+            Entry.call(java.io.RandomAccessFile.class, "readLong", "rafReadLong"),
+            Entry.call(java.io.RandomAccessFile.class, "readUTF", "rafReadUTF"),
+            Entry.call(java.io.RandomAccessFile.class, "write", "rafWrite", int.class),
+            Entry.call(java.io.RandomAccessFile.class, "write", "rafWrite", byte[].class),
+            Entry.call(java.io.RandomAccessFile.class, "write", "rafWrite", byte[].class, int.class, int.class),
+            Entry.call(java.io.RandomAccessFile.class, "writeInt", "rafWriteInt", int.class),
+            Entry.call(java.io.RandomAccessFile.class, "writeLong", "rafWriteLong", long.class),
+            Entry.call(java.io.RandomAccessFile.class, "writeUTF", "rafWriteUTF", String.class),
+            Entry.call(java.io.RandomAccessFile.class, "seek", "rafSeek", long.class),
+            Entry.call(java.io.RandomAccessFile.class, "getFilePointer", "rafGetFilePointer"),
+            Entry.call(java.io.RandomAccessFile.class, "length", "rafLength"),
+            Entry.call(java.io.RandomAccessFile.class, "setLength", "rafSetLength", long.class),
+            Entry.call(java.io.RandomAccessFile.class, "readBoolean", "rafReadBoolean"),
+            Entry.call(java.io.RandomAccessFile.class, "readByte", "rafReadByte"),
+            Entry.call(java.io.RandomAccessFile.class, "readUnsignedByte", "rafReadUnsignedByte"),
+            Entry.call(java.io.RandomAccessFile.class, "readShort", "rafReadShort"),
+            Entry.call(java.io.RandomAccessFile.class, "readUnsignedShort", "rafReadUnsignedShort"),
+            Entry.call(java.io.RandomAccessFile.class, "readChar", "rafReadChar"),
+            Entry.call(java.io.RandomAccessFile.class, "readFloat", "rafReadFloat"),
+            Entry.call(java.io.RandomAccessFile.class, "readDouble", "rafReadDouble"),
+            Entry.call(java.io.RandomAccessFile.class, "readLine", "rafReadLine"),
+            Entry.call(java.io.RandomAccessFile.class, "skipBytes", "rafSkipBytes", int.class),
+            Entry.call(java.io.RandomAccessFile.class, "writeBoolean", "rafWriteBoolean", boolean.class),
+            Entry.call(java.io.RandomAccessFile.class, "writeByte", "rafWriteByte", int.class),
+            Entry.call(java.io.RandomAccessFile.class, "writeShort", "rafWriteShort", int.class),
+            Entry.call(java.io.RandomAccessFile.class, "writeChar", "rafWriteChar", int.class),
+            Entry.call(java.io.RandomAccessFile.class, "writeFloat", "rafWriteFloat", float.class),
+            Entry.call(java.io.RandomAccessFile.class, "writeDouble", "rafWriteDouble", double.class),
+            Entry.call(java.io.RandomAccessFile.class, "writeBytes", "rafWriteBytes", String.class),
+            Entry.call(java.io.RandomAccessFile.class, "writeChars", "rafWriteChars", String.class),
+            Entry.call(java.io.RandomAccessFile.class, "close", "rafClose"),
+            // A Scanner closed under a thread still reading it (#2206); final, so the class is the JDK's.
+            Entry.call(java.util.Scanner.class, "next", "scannerNext"),
+            Entry.call(java.util.Scanner.class, "hasNextLine", "scannerHasNextLine"),
+            Entry.call(java.util.Scanner.class, "nextLine", "scannerNextLine"),
+            Entry.call(java.util.Scanner.class, "hasNextInt", "scannerHasNextInt"),
+            Entry.call(java.util.Scanner.class, "nextInt", "scannerNextInt"),
+            Entry.call(java.util.Scanner.class, "hasNextLong", "scannerHasNextLong"),
+            Entry.call(java.util.Scanner.class, "nextLong", "scannerNextLong"),
+            Entry.call(java.util.Scanner.class, "close", "scannerClose"),
+            // A Formatter closed under a thread still writing through it (#2206); final. Its format()
+            // is the shared-instance table's, whose hook brackets it.
+            Entry.call(Formatter.class, "flush", "formatterFlush"),
+            Entry.call(Formatter.class, "out", "formatterOut"),
+            Entry.call(Formatter.class, "locale", "formatterLocale"),
+            Entry.call(Formatter.class, "toString", "formatterToString"),
+            Entry.call(Formatter.class, "close", "formatterClose"));
+
+    /**
+     * The blocking I/O table (#2185): file, socket, HTTP, DNS and JDBC calls, each handed to
+     * {@code BlockingIoUnderLockDetector} when the calling thread holds a lock.
+     *
+     * <p>The lock half was already woven: {@code HeldLocks} knows every woven monitor and
+     * {@code Lock}. The hooks ask it first, so a call outside any lock costs one field read. The
+     * stream rows are matched by assignability like every other row, so a call typed to
+     * {@code FileInputStream} or {@code BufferedInputStream} reaches the {@code InputStream} hook,
+     * and the hook records only a stream that is itself a file or socket stream.
+     * {@code DriverManager.getConnection} is caller-sensitive and is not here.
+     */
+    private static final List<Entry> IO_ENTRIES = List.of(
+            Entry.staticCall(java.nio.file.Files.class, "readString", "filesReadString",
+                    java.nio.file.Path.class),
+            Entry.staticCall(java.nio.file.Files.class, "readString", "filesReadString",
+                    java.nio.file.Path.class, Charset.class),
+            Entry.staticCall(java.nio.file.Files.class, "readAllBytes", "filesReadAllBytes",
+                    java.nio.file.Path.class),
+            Entry.staticCall(java.nio.file.Files.class, "readAllLines", "filesReadAllLines",
+                    java.nio.file.Path.class),
+            Entry.staticCall(java.nio.file.Files.class, "readAllLines", "filesReadAllLines",
+                    java.nio.file.Path.class, Charset.class),
+            Entry.staticCall(java.nio.file.Files.class, "write", "filesWrite",
+                    java.nio.file.Path.class, byte[].class, java.nio.file.OpenOption[].class),
+            Entry.staticCall(java.nio.file.Files.class, "write", "filesWrite",
+                    java.nio.file.Path.class, Iterable.class, java.nio.file.OpenOption[].class),
+            Entry.staticCall(java.nio.file.Files.class, "write", "filesWrite",
+                    java.nio.file.Path.class, Iterable.class, Charset.class, java.nio.file.OpenOption[].class),
+            Entry.staticCall(java.nio.file.Files.class, "writeString", "filesWriteString",
+                    java.nio.file.Path.class, CharSequence.class, java.nio.file.OpenOption[].class),
+            Entry.staticCall(java.nio.file.Files.class, "writeString", "filesWriteString",
+                    java.nio.file.Path.class, CharSequence.class, Charset.class, java.nio.file.OpenOption[].class),
+            // With the reads and writes above, the check, copy and move that make a check-then-act on a path (#2034).
+            Entry.staticCall(java.nio.file.Files.class, "exists", "filesExists",
+                    java.nio.file.Path.class, java.nio.file.LinkOption[].class),
+            Entry.staticCall(java.nio.file.Files.class, "notExists", "filesNotExists",
+                    java.nio.file.Path.class, java.nio.file.LinkOption[].class),
+            Entry.call(java.io.File.class, "exists", "fileExists"),
+            Entry.staticCall(java.nio.file.Files.class, "copy", "filesCopy",
+                    java.io.InputStream.class, java.nio.file.Path.class, java.nio.file.CopyOption[].class),
+            Entry.staticCall(java.nio.file.Files.class, "copy", "filesCopy",
+                    java.nio.file.Path.class, java.nio.file.Path.class, java.nio.file.CopyOption[].class),
+            Entry.staticCall(java.nio.file.Files.class, "copy", "filesCopy",
+                    java.nio.file.Path.class, java.io.OutputStream.class),
+            Entry.staticCall(java.nio.file.Files.class, "move", "filesMove",
+                    java.nio.file.Path.class, java.nio.file.Path.class, java.nio.file.CopyOption[].class),
+            Entry.staticCall(java.nio.file.Files.class, "newOutputStream", "filesNewOutputStream",
+                    java.nio.file.Path.class, java.nio.file.OpenOption[].class),
+            Entry.staticCall(java.nio.file.Files.class, "newBufferedWriter", "filesNewBufferedWriter",
+                    java.nio.file.Path.class, java.nio.file.OpenOption[].class),
+            Entry.staticCall(java.nio.file.Files.class, "newBufferedWriter", "filesNewBufferedWriter",
+                    java.nio.file.Path.class, Charset.class, java.nio.file.OpenOption[].class),
+            // A stream read of a file counts where the stream is opened (#2238).
+            Entry.staticCall(java.nio.file.Files.class, "newInputStream", "filesNewInputStream",
+                    java.nio.file.Path.class, java.nio.file.OpenOption[].class),
+            Entry.staticCall(java.nio.file.Files.class, "newBufferedReader", "filesNewBufferedReader",
+                    java.nio.file.Path.class),
+            Entry.staticCall(java.nio.file.Files.class, "newBufferedReader", "filesNewBufferedReader",
+                    java.nio.file.Path.class, Charset.class),
+            Entry.staticCall(java.nio.file.Files.class, "lines", "filesLines", java.nio.file.Path.class),
+            Entry.staticCall(java.nio.file.Files.class, "lines", "filesLines",
+                    java.nio.file.Path.class, Charset.class),
+            Entry.staticCall(java.nio.channels.FileChannel.class, "open", "fileChannelOpen",
+                    java.nio.file.Path.class, java.nio.file.OpenOption[].class),
+            Entry.staticCall(java.nio.channels.FileChannel.class, "open", "fileChannelOpen",
+                    java.nio.file.Path.class, Set.class, java.nio.file.attribute.FileAttribute[].class),
+            Entry.staticCall(java.net.InetAddress.class, "getByName", "inetGetByName", String.class),
+            Entry.staticCall(java.net.InetAddress.class, "getAllByName", "inetGetAllByName", String.class),
+            Entry.staticCall(java.net.InetAddress.class, "getLocalHost", "inetGetLocalHost"),
+            Entry.call(java.net.http.HttpClient.class, "send", "httpClientSend",
+                    java.net.http.HttpRequest.class, java.net.http.HttpResponse.BodyHandler.class),
+            Entry.call(java.net.Socket.class, "connect", "socketConnect", java.net.SocketAddress.class),
+            Entry.call(java.net.Socket.class, "connect", "socketConnect",
+                    java.net.SocketAddress.class, int.class),
+            Entry.call(java.nio.channels.FileChannel.class, "read", "fileChannelRead", ByteBuffer.class),
+            Entry.call(java.nio.channels.FileChannel.class, "read", "fileChannelRead", ByteBuffer[].class),
+            Entry.call(java.nio.channels.FileChannel.class, "read", "fileChannelRead",
+                    ByteBuffer[].class, int.class, int.class),
+            Entry.call(java.nio.channels.FileChannel.class, "read", "fileChannelRead",
+                    ByteBuffer.class, long.class),
+            Entry.call(java.nio.channels.FileChannel.class, "write", "fileChannelWrite", ByteBuffer.class),
+            Entry.call(java.nio.channels.FileChannel.class, "write", "fileChannelWrite", ByteBuffer[].class),
+            Entry.call(java.nio.channels.FileChannel.class, "write", "fileChannelWrite",
+                    ByteBuffer[].class, int.class, int.class),
+            Entry.call(java.nio.channels.FileChannel.class, "write", "fileChannelWrite",
+                    ByteBuffer.class, long.class),
+            Entry.call(java.nio.channels.FileChannel.class, "force", "fileChannelForce", boolean.class),
+            // Callbacks dispatched under a lock (#2184): a hook opens a frame only while a lock is
+            // held and the target lies outside the dispatching class's nest.
+            Entry.call(Runnable.class, "run", "callbackRun"),
+            Entry.call(Callable.class, "call", "callbackCall"),
+            Entry.call(Supplier.class, "get", "callbackGet"),
+            Entry.call(Consumer.class, "accept", "callbackAccept", Object.class),
+            Entry.call(BiConsumer.class, "accept", "callbackAccept", Object.class, Object.class),
+            Entry.call(Function.class, "apply", "callbackApply", Object.class),
+            Entry.call(BiFunction.class, "apply", "callbackApply", Object.class, Object.class),
+            Entry.call(Predicate.class, "test", "callbackTest", Object.class),
+            Entry.call(java.util.function.BiPredicate.class, "test", "callbackTest", Object.class, Object.class),
+            // Mapped buffers (#2191): the map and its views carry the file region to the detector;
+            // the accessors below record only for a buffer it tracks, and the cleaner is the unmap.
+            Entry.call(java.nio.channels.FileChannel.class, "map", "fileChannelMap",
+                    java.nio.channels.FileChannel.MapMode.class, long.class, long.class),
+            Entry.call(java.nio.channels.FileChannel.class, "truncate", "fileChannelTruncate", long.class),
+            Entry.call(ByteBuffer.class, "slice", "byteBufferSlice"),
+            Entry.call(ByteBuffer.class, "slice", "byteBufferSlice", int.class, int.class),
+            Entry.call(ByteBuffer.class, "duplicate", "byteBufferDuplicate"),
+            Entry.call(ByteBuffer.class, "asReadOnlyBuffer", "byteBufferAsReadOnly"),
+            Entry.call(java.nio.MappedByteBuffer.class, "slice", "mappedSlice"),
+            Entry.call(java.nio.MappedByteBuffer.class, "slice", "mappedSlice", int.class, int.class),
+            Entry.call(java.nio.MappedByteBuffer.class, "duplicate", "mappedDuplicate"),
+            Entry.call(java.nio.MappedByteBuffer.class, "force", "mappedForce"),
+            Entry.call(java.nio.MappedByteBuffer.class, "force", "mappedForce", int.class, int.class),
+            Entry.call(ByteBuffer.class, "get", "bufferGet", int.class),
+            Entry.call(ByteBuffer.class, "put", "bufferPut", int.class, byte.class),
+            Entry.call(ByteBuffer.class, "getInt", "bufferGetInt", int.class),
+            Entry.call(ByteBuffer.class, "putInt", "bufferPutInt", int.class, int.class),
+            Entry.call(ByteBuffer.class, "getLong", "bufferGetLong", int.class),
+            Entry.call(ByteBuffer.class, "putLong", "bufferPutLong", int.class, long.class),
+            Entry.call(ByteBuffer.class, "getShort", "bufferGetShort"),
+            Entry.call(ByteBuffer.class, "getShort", "bufferGetShort", int.class),
+            Entry.call(ByteBuffer.class, "putShort", "bufferPutShort", short.class),
+            Entry.call(ByteBuffer.class, "putShort", "bufferPutShort", int.class, short.class),
+            Entry.call(ByteBuffer.class, "getChar", "bufferGetChar"),
+            Entry.call(ByteBuffer.class, "getChar", "bufferGetChar", int.class),
+            Entry.call(ByteBuffer.class, "putChar", "bufferPutChar", char.class),
+            Entry.call(ByteBuffer.class, "putChar", "bufferPutChar", int.class, char.class),
+            Entry.call(ByteBuffer.class, "getFloat", "bufferGetFloat"),
+            Entry.call(ByteBuffer.class, "getFloat", "bufferGetFloat", int.class),
+            Entry.call(ByteBuffer.class, "putFloat", "bufferPutFloat", float.class),
+            Entry.call(ByteBuffer.class, "putFloat", "bufferPutFloat", int.class, float.class),
+            Entry.call(ByteBuffer.class, "getDouble", "bufferGetDouble"),
+            Entry.call(ByteBuffer.class, "getDouble", "bufferGetDouble", int.class),
+            Entry.call(ByteBuffer.class, "putDouble", "bufferPutDouble", double.class),
+            Entry.call(ByteBuffer.class, "putDouble", "bufferPutDouble", int.class, double.class),
+            Entry.call(sun.misc.Unsafe.class, "invokeCleaner", "unsafeInvokeCleaner", ByteBuffer.class),
+            // Asynchronous channels (#2190): each submission is recorded before the call; its
+            // completion through a handler the hook wraps, or a returned future swept once done.
+            Entry.call(java.nio.channels.AsynchronousByteChannel.class, "read", "asyncRead", ByteBuffer.class),
+            Entry.call(java.nio.channels.AsynchronousByteChannel.class, "read", "asyncRead",
+                    ByteBuffer.class, Object.class, java.nio.channels.CompletionHandler.class),
+            Entry.call(java.nio.channels.AsynchronousByteChannel.class, "write", "asyncWrite", ByteBuffer.class),
+            Entry.call(java.nio.channels.AsynchronousByteChannel.class, "write", "asyncWrite",
+                    ByteBuffer.class, Object.class, java.nio.channels.CompletionHandler.class),
+            Entry.call(java.nio.channels.AsynchronousSocketChannel.class, "read", "asyncRead",
+                    ByteBuffer.class, long.class, TimeUnit.class, Object.class,
+                    java.nio.channels.CompletionHandler.class),
+            Entry.call(java.nio.channels.AsynchronousSocketChannel.class, "read", "asyncRead",
+                    ByteBuffer[].class, int.class, int.class, long.class, TimeUnit.class, Object.class,
+                    java.nio.channels.CompletionHandler.class),
+            Entry.call(java.nio.channels.AsynchronousSocketChannel.class, "write", "asyncWrite",
+                    ByteBuffer.class, long.class, TimeUnit.class, Object.class,
+                    java.nio.channels.CompletionHandler.class),
+            Entry.call(java.nio.channels.AsynchronousSocketChannel.class, "write", "asyncWrite",
+                    ByteBuffer[].class, int.class, int.class, long.class, TimeUnit.class, Object.class,
+                    java.nio.channels.CompletionHandler.class),
+            Entry.call(java.nio.channels.AsynchronousFileChannel.class, "read", "asyncFileRead",
+                    ByteBuffer.class, long.class),
+            Entry.call(java.nio.channels.AsynchronousFileChannel.class, "read", "asyncFileRead",
+                    ByteBuffer.class, long.class, Object.class, java.nio.channels.CompletionHandler.class),
+            Entry.call(java.nio.channels.AsynchronousFileChannel.class, "write", "asyncFileWrite",
+                    ByteBuffer.class, long.class),
+            Entry.call(java.nio.channels.AsynchronousFileChannel.class, "write", "asyncFileWrite",
+                    ByteBuffer.class, long.class, Object.class, java.nio.channels.CompletionHandler.class),
+            Entry.staticCall(java.nio.channels.AsynchronousChannelGroup.class, "withFixedThreadPool",
+                    "groupWithFixedThreadPool", int.class, ThreadFactory.class),
+            Entry.staticCall(java.nio.channels.AsynchronousChannelGroup.class, "withCachedThreadPool",
+                    "groupWithCachedThreadPool", ExecutorService.class, int.class),
+            Entry.staticCall(java.nio.channels.AsynchronousChannelGroup.class, "withThreadPool",
+                    "groupWithThreadPool", ExecutorService.class),
+            // Selectors (#2189): a selection and a key-set read are recorded before the call; an
+            // open, a registration, an interest change and a wakeup after it.
+            Entry.staticCall(java.nio.channels.Selector.class, "open", "selectorOpen"),
+            Entry.call(java.nio.channels.Selector.class, "select", "selectorSelect"),
+            Entry.call(java.nio.channels.Selector.class, "select", "selectorSelect", long.class),
+            Entry.call(java.nio.channels.Selector.class, "select", "selectorSelect",
+                    Consumer.class),
+            Entry.call(java.nio.channels.Selector.class, "select", "selectorSelect",
+                    Consumer.class, long.class),
+            Entry.call(java.nio.channels.Selector.class, "selectNow", "selectorSelectNow"),
+            Entry.call(java.nio.channels.Selector.class, "selectedKeys", "selectorSelectedKeys"),
+            Entry.call(java.nio.channels.Selector.class, "selectNow", "selectorSelectNow",
+                    Consumer.class),
+            Entry.call(java.nio.channels.Selector.class, "keys", "selectorKeys"),
+            Entry.call(java.nio.channels.Selector.class, "wakeup", "selectorWakeup"),
+            Entry.call(java.nio.channels.SelectableChannel.class, "register", "channelRegister",
+                    java.nio.channels.Selector.class, int.class),
+            Entry.call(java.nio.channels.SelectableChannel.class, "register", "channelRegister",
+                    java.nio.channels.Selector.class, int.class, Object.class),
+            Entry.call(java.nio.channels.SelectionKey.class, "interestOps", "keyInterestOps", int.class),
+            Entry.call(java.nio.channels.SelectionKey.class, "interestOpsOr", "keyInterestOpsOr", int.class),
+            Entry.call(java.nio.channels.SelectionKey.class, "interestOpsAnd", "keyInterestOpsAnd", int.class),
+            // File locks (#2188): the attempt with its range, then the lock the call returned. The
+            // file comes from the channel's own path field (sun.nio.ch is opened for it) or, for an
+            // asynchronous channel, from the woven open that made it.
+            Entry.call(java.nio.channels.FileChannel.class, "lock", "fileChannelLock"),
+            Entry.call(java.nio.channels.FileChannel.class, "lock", "fileChannelLock",
+                    long.class, long.class, boolean.class),
+            Entry.call(java.nio.channels.FileChannel.class, "tryLock", "fileChannelTryLock"),
+            Entry.call(java.nio.channels.FileChannel.class, "tryLock", "fileChannelTryLock",
+                    long.class, long.class, boolean.class),
+            Entry.staticCall(java.nio.channels.AsynchronousFileChannel.class, "open", "asyncFileChannelOpen",
+                    java.nio.file.Path.class, java.nio.file.OpenOption[].class),
+            Entry.staticCall(java.nio.channels.AsynchronousFileChannel.class, "open", "asyncFileChannelOpen",
+                    java.nio.file.Path.class, Set.class, ExecutorService.class,
+                    java.nio.file.attribute.FileAttribute[].class),
+            Entry.call(java.nio.channels.AsynchronousFileChannel.class, "lock", "asyncFileChannelLock"),
+            Entry.call(java.nio.channels.AsynchronousFileChannel.class, "lock", "asyncFileChannelLock",
+                    long.class, long.class, boolean.class),
+            Entry.call(java.nio.channels.AsynchronousFileChannel.class, "lock", "asyncFileChannelLock",
+                    Object.class, java.nio.channels.CompletionHandler.class),
+            Entry.call(java.nio.channels.AsynchronousFileChannel.class, "lock", "asyncFileChannelLock",
+                    long.class, long.class, boolean.class, Object.class,
+                    java.nio.channels.CompletionHandler.class),
+            Entry.call(java.nio.channels.AsynchronousFileChannel.class, "tryLock", "asyncFileChannelTryLock"),
+            Entry.call(java.nio.channels.AsynchronousFileChannel.class, "tryLock", "asyncFileChannelTryLock",
+                    long.class, long.class, boolean.class),
+            Entry.call(java.io.InputStream.class, "read", "streamRead"),
+            Entry.call(java.io.InputStream.class, "read", "streamRead", byte[].class),
+            Entry.call(java.io.InputStream.class, "read", "streamRead", byte[].class, int.class, int.class),
+            Entry.call(java.io.InputStream.class, "readAllBytes", "streamReadAllBytes"),
+            Entry.call(java.io.InputStream.class, "readNBytes", "streamReadNBytes", int.class),
+            Entry.call(java.io.InputStream.class, "readNBytes", "streamReadNBytes",
+                    byte[].class, int.class, int.class),
+            Entry.call(java.io.OutputStream.class, "write", "streamWrite", int.class),
+            Entry.call(java.io.OutputStream.class, "write", "streamWrite", byte[].class),
+            Entry.call(java.io.OutputStream.class, "write", "streamWrite",
+                    byte[].class, int.class, int.class),
+            Entry.call(java.io.OutputStream.class, "flush", "streamFlush"),
+            Entry.call(javax.sql.DataSource.class, "getConnection", "dataSourceGetConnection"),
+            Entry.call(javax.sql.DataSource.class, "getConnection", "dataSourceGetConnection",
+                    String.class, String.class),
+            Entry.call(java.sql.Statement.class, "execute", "statementExecute", String.class),
+            Entry.call(java.sql.Statement.class, "execute", "statementExecute", String.class, int.class),
+            Entry.call(java.sql.Statement.class, "execute", "statementExecute", String.class, int[].class),
+            Entry.call(java.sql.Statement.class, "execute", "statementExecute", String.class, String[].class),
+            Entry.call(java.sql.Statement.class, "executeQuery", "statementExecuteQuery", String.class),
+            Entry.call(java.sql.Statement.class, "executeUpdate", "statementExecuteUpdate", String.class),
+            Entry.call(java.sql.Statement.class, "executeUpdate", "statementExecuteUpdate",
+                    String.class, int.class),
+            Entry.call(java.sql.Statement.class, "executeUpdate", "statementExecuteUpdate",
+                    String.class, int[].class),
+            Entry.call(java.sql.Statement.class, "executeUpdate", "statementExecuteUpdate",
+                    String.class, String[].class),
+            Entry.call(java.sql.Statement.class, "executeLargeUpdate", "statementExecuteLargeUpdate",
+                    String.class),
+            Entry.call(java.sql.Statement.class, "executeLargeUpdate", "statementExecuteLargeUpdate",
+                    String.class, int.class),
+            Entry.call(java.sql.Statement.class, "executeLargeUpdate", "statementExecuteLargeUpdate",
+                    String.class, int[].class),
+            Entry.call(java.sql.Statement.class, "executeLargeUpdate", "statementExecuteLargeUpdate",
+                    String.class, String[].class),
+            Entry.call(java.sql.Statement.class, "executeBatch", "statementExecuteBatch"),
+            Entry.call(java.sql.Statement.class, "executeLargeBatch", "statementExecuteLargeBatch"),
+            Entry.call(java.sql.PreparedStatement.class, "execute", "preparedExecute"),
+            Entry.call(java.sql.PreparedStatement.class, "executeQuery", "preparedExecuteQuery"),
+            Entry.call(java.sql.PreparedStatement.class, "executeUpdate", "preparedExecuteUpdate"),
+            Entry.call(java.sql.PreparedStatement.class, "executeLargeUpdate", "preparedExecuteLargeUpdate"));
 
     /**
      * The thread table: {@link Thread#start()}, {@link Thread#join()}, {@link Thread#isAlive()}
@@ -1630,7 +2098,18 @@ final class CollectionAccessWeaver {
                           @org.jspecify.annotations.Nullable String testedHookName,
                           @org.jspecify.annotations.Nullable String testedHookDescriptor,
                           @org.jspecify.annotations.Nullable String loopBackEdgeHookName,
-                          @org.jspecify.annotations.Nullable String waitReturnedHookName) {
+                          @org.jspecify.annotations.Nullable String waitReturnedHookName,
+                          @org.jspecify.annotations.Nullable String placedHookDescriptor) {
+
+        /** {@return whether the ordinary hook takes the place of the call as its last argument (#1828)} */
+        boolean placesTheCall() {
+            return placedHookDescriptor != null && discardHookName == null;
+        }
+
+        /** {@return whether the discarded-result hook takes the place of the call as its last argument (#1828)} */
+        boolean placesTheDiscard() {
+            return placedHookDescriptor != null && discardHookName != null;
+        }
 
         /** {@return whether a loop around this target's call site gets a back-edge hook} */
         boolean hasLoopBackEdgeHook() {
@@ -1684,7 +2163,8 @@ final class CollectionAccessWeaver {
                     entry.resultTestedHook(),
                     testedDescriptorFor(hooks, entry, hook),
                     loopBackEdgeHookFor(hooks, entry),
-                    waitReturnedHookFor(hooks, entry)));
+                    waitReturnedHookFor(hooks, entry),
+                    placedDescriptorFor(hooks, entry, hook)));
         }
         return targets;
     }
@@ -1861,6 +2341,47 @@ final class CollectionAccessWeaver {
         }
     }
 
+    /**
+     * {@return the descriptor of the hook overload that takes the place of the call, or {@code null}}
+     *
+     * <p>The overload is the discarded-result hook's when the entry has one, else the ordinary
+     * hook's, with one {@code String} more. Checked here for the reason the other variants are.
+     *
+     * @param hooks the hooks class the table resolves against
+     * @param entry the entry, which may not ask for a place
+     * @param hook  the entry's ordinary hook
+     */
+    private static @org.jspecify.annotations.Nullable String placedDescriptorFor(
+            Class<?> hooks, Entry entry, Method hook) {
+        if (!entry.namesItsPlace()) {
+            return null;
+        }
+        if (entry.synchronizedHook() != null || entry.loopBackEdgeHook() != null) {
+            // Each of these emits its own shape of call, which has no room for the place.
+            throw new IllegalStateException("namingItsPlace on " + entry.declaredBy().getName() + "."
+                    + entry.method() + " does not go with a synchronized or a loop variant");
+        }
+        String discard = entry.resultDiscardedHook();
+        String name = discard == null ? hook.getName() : discard;
+        Class<?>[] plain = discard == null ? hook.getParameterTypes() : new Class<?>[] {hook.getReturnType()};
+        Class<?>[] signature = java.util.Arrays.copyOf(plain, plain.length + 1);
+        signature[plain.length] = String.class;
+        try {
+            Method placed = hooks.getMethod(name, signature);
+            Class<?> expected = discard == null ? hook.getReturnType() : void.class;
+            if (placed.getReturnType() != expected) {
+                throw new IllegalStateException("placed hook " + hooks.getName() + "." + name
+                        + " must return " + expected.getName() + ", as the hook it stands in for");
+            }
+            return Type.getType(placed).getDescriptor();
+        } catch (NoSuchMethodException e) {
+            throw new IllegalStateException(
+                    "no hook " + hooks.getName() + "." + name + " taking the place of the call for "
+                            + entry.declaredBy().getName() + "." + entry.method()
+                            + "; agent and library versions disagree", e);
+        }
+    }
+
     private static Method hookMethod(Class<?> hooks, Entry entry) {
         // A virtual hook takes the receiver first; a static one takes only the call's own
         // arguments, because there is no receiver to hand over.
@@ -1956,6 +2477,15 @@ final class CollectionAccessWeaver {
     }
 
     /**
+     * {@return the waits a controlled schedule needs when the monitor table is not woven}
+     *
+     * @param monitorHooks the class holding the hooks, resolved in the weaving class loader
+     */
+    static List<AsmVisitorWrapper> waitSubstitutions(Class<?> monitorHooks) {
+        return List.of(new SubstitutionWrapper(targets(WAIT_ENTRIES, monitorHooks)));
+    }
+
+    /**
      * {@return the thread start/daemon substitutions, and the marking of threads a woven class
      * constructs, which gives a missing daemon decision its meaning (#737)}
      *
@@ -1999,6 +2529,34 @@ final class CollectionAccessWeaver {
     /** {@return the hook class name the substituted static calls land in} */
     static String staticHooksClassName() {
         return STATIC_HOOKS;
+    }
+
+    /**
+     * {@return the blocking I/O substitutions (#2185), and the bracketing of the constructors that open a file (#2238)}
+     *
+     * @param ioHooks the class holding the hooks, resolved in the weaving class loader
+     */
+    static List<AsmVisitorWrapper> ioSubstitutions(Class<?> ioHooks) {
+        return List.of(new SubstitutionWrapper(targets(IO_ENTRIES, ioHooks)), FileOpenWeaver.of(ioHooks));
+    }
+
+    /**
+     * {@return the zip operation and close substitutions (#2180)}
+     *
+     * @param closeHooks the class holding the hooks, resolved in the weaving class loader
+     */
+    static List<AsmVisitorWrapper> closeSubstitutions(Class<?> closeHooks) {
+        return List.of(new SubstitutionWrapper(targets(CLOSE_ENTRIES, closeHooks)));
+    }
+
+    /** {@return the hook class name the substituted zip operations and closes land in} */
+    static String closeHooksClassName() {
+        return CLOSE_HOOKS;
+    }
+
+    /** {@return the hook class name the substituted blocking I/O calls land in} */
+    static String ioHooksClassName() {
+        return IO_HOOKS;
     }
 
     /** {@return the hook class name the substituted System.gc() calls land in} */
@@ -2524,7 +3082,10 @@ final class CollectionAccessWeaver {
                 }
                 if (declaresMethod(declaring, signature)) {
                     if (READ_SUPERTYPES.add(internalName)) {
-                        registerWaitingMethods(internalName, locator.locate(declaring.getName()).resolve());
+                        // Through the same repair the agent's readers apply: an on-disk class JaCoCo
+                        // rewrote offline fails ASM's reader otherwise (#2120 review).
+                        registerWaitingMethods(internalName,
+                                StrayCodeLabels.withoutStrayRanges(locator.locate(declaring.getName()).resolve()));
                     }
                     return;
                 }
@@ -2658,7 +3219,7 @@ final class CollectionAccessWeaver {
                 };
             }
 
-            /** Marks a method of this class that a handle names, and anything a dynamic constant names. */
+            /* Marks a method of this class that a handle names, and anything a dynamic constant names. */
             private void handOut(Object constant) {
                 if (constant instanceof Handle handle) {
                     if (self.equals(handle.getOwner())) {
@@ -2771,6 +3332,14 @@ final class CollectionAccessWeaver {
                                        Map<String, List<Boolean>> pollVerdicts,
                                        Set<String> initializerHelpers) {
             return new ClassVisitor(Opcodes.ASM9, classVisitor) {
+                private @org.jspecify.annotations.Nullable String sourceFile;
+
+                @Override
+                public void visitSource(String source, String debug) {
+                    sourceFile = source;
+                    super.visitSource(source, debug);
+                }
+
                 @Override
                 public MethodVisitor visitMethod(int access, String name, String descriptor,
                                                  String signature, String[] exceptions) {
@@ -2783,14 +3352,15 @@ final class CollectionAccessWeaver {
                     // initializer reaches runs inside it the same way, so it is spared too
                     // (FreeMarker's putBI, #1616); any other method it calls is substituted.
                     if (delegate == null
-                            || sparesTypeInitializer && ("<clinit>".equals(name)
-                                    || initializerHelpers.contains(name + descriptor))) {
+                            || (sparesTypeInitializer && ("<clinit>".equals(name)
+                                    || initializerHelpers.contains(name + descriptor)))) {
                         return delegate;
                     }
                     return new SubstitutingMethodVisitor(delegate, targets, typePool, assignable,
-                            access, name, instrumentedType.getInternalName(),
+                            access, name, descriptor, instrumentedType.getInternalName(),
                             Collections.emptySet(), null)
-                            .withUncheckedPolls(pollVerdicts.getOrDefault(name + descriptor, List.of()));
+                            .withUncheckedPolls(pollVerdicts.getOrDefault(name + descriptor, List.of()))
+                            .from(sourceFile);
                 }
             };
         }
@@ -2858,8 +3428,9 @@ final class CollectionAccessWeaver {
                 }
                 // A poll's verdict needs the whole method, so the class is buffered as handed to
                 // this wrapper, analysed, then replayed through the substitution (#1278), as
-                // FieldAccessWeaver does for its store verdicts (#1191).
-                ClassWriter buffer = new ClassWriter(0);
+                // FieldAccessWeaver does for its store verdicts (#1191). A method grown past 32 KB is
+                // rewritten with the raised frame limits (#1992).
+                ClassWriter buffer = FrameComputeLimits.raised(new ClassWriter(0));
                 return new ClassVisitor(Opcodes.ASM9, buffer) {
                     @Override
                     public void visitEnd() {
@@ -2944,26 +3515,32 @@ final class CollectionAccessWeaver {
                         // one that awaits a Condition, which is no waiting helper to its callers
                         // (#1732). Going by the name only costs a replay that finds nothing.
                         Set<Integer> enclosed = new HashSet<>();
+                        Map<Label, Boolean> decided = Collections.emptyMap();
                         if ((waitingMethods.contains(bm.methodKey()) || bm.callsAnyOf(trackedNames))
                                 && finalLoopHook.waitReturnedHookName() != null) {
-                            bm.replay(new SubstitutingMethodVisitor(new MethodVisitor(Opcodes.ASM9) { },
-                                    targets, typePool, assignable, bm.access(), bm.name(),
+                            SubstitutingMethodVisitor dry = new SubstitutingMethodVisitor(
+                                    new MethodVisitor(Opcodes.ASM9) { },
+                                    targets, typePool, assignable, bm.access(), bm.name(), bm.descriptor(),
                                     instrumentedType.getInternalName(), waitingMethods, finalLoopHook)
-                                    .collectingEnclosedCalls(enclosed));
+                                    .collectingEnclosedCalls(enclosed);
+                            bm.replay(dry);
+                            decided = dry.loopDecisions();
                         }
                         MethodVisitor downstream = super.visitMethod(bm.access(), bm.name(),
                                 bm.descriptor(), bm.signature(), bm.exceptions());
                         SubstitutingMethodVisitor smv = new SubstitutingMethodVisitor(
                                 downstream, targets, typePool, assignable, bm.access(), bm.name(),
-                                instrumentedType.getInternalName(), waitingMethods, finalLoopHook)
+                                bm.descriptor(), instrumentedType.getInternalName(), waitingMethods,
+                                finalLoopHook)
                                 .withEnclosedCalls(enclosed)
+                                .withLoopDecisions(decided)
                                 .withDeclaredMethods(declaredMethods);
                         bm.replay(smv);
                     }
                     super.visitEnd();
                 }
 
-                /**
+                /*
                  * {@return whether {@code bm} calls, under this class's own name, a method this
                  * class does not declare and a woven supertype does that waits} The call compiles
                  * to the subclass's name, as commons-pool2's {@code GenericObjectPool.create} calls
@@ -3018,6 +3595,18 @@ final class CollectionAccessWeaver {
          * which the slot may hold something else (#751).
          */
         private boolean thisIsLoadable;
+
+        /**
+         * Whether the stack map frame in force still has {@code this} in local 0. javac keeps it in
+         * every frame of an instance method, but a shrinker may drop it where it is dead (Armeria's
+         * shaded Guava, Splitter.splitToList, has a loop frame of locals=[TOP, TOP, ...]), and an
+         * ALOAD 0 there fails verification (#1984 for constructors). Assumed true until a frame says
+         * otherwise (#2055).
+         */
+        private boolean thisInFrame = true;
+
+        /** How many verification-type entries the frame in force holds, to follow a chop frame. */
+        private int frameLocals;
 
         /** The class being woven, for loading its {@code Class} as a static method's monitor. */
         private final String owningClassInternalName;
@@ -3155,6 +3744,32 @@ final class CollectionAccessWeaver {
             return this;
         }
 
+        /**
+         * Each loop head's mark decision as of its latest back-edge. On a dry replay this ends as
+         * the decision at the loop's last back-edge, where every label inside the loop has been
+         * visited; the emitting replay applies it to every back-edge of that head (#1733). Judged
+         * at the first of two jumps back, a test after the wait that jumped forward to code still
+         * inside the loop looked like one that leaves it.
+         */
+        private final Map<Label, Boolean> loopDecisions = new HashMap<>();
+
+        /** On a dry replay, the tracked calls each head that marks encloses, as of its latest back-edge. */
+        private final Map<Label, Set<Integer>> enclosedByHead = new HashMap<>();
+
+        /** What a dry replay decided per loop head; empty when none ran. */
+        private Map<Label, Boolean> settledDecisions = Collections.emptyMap();
+
+        /** {@return the decision a dry replay reached at each loop head's last back-edge} */
+        Map<Label, Boolean> loopDecisions() {
+            return loopDecisions;
+        }
+
+        /** Hands this replay what a dry one decided per loop head. {@return this} */
+        SubstitutingMethodVisitor withLoopDecisions(Map<Label, Boolean> decided) {
+            this.settledDecisions = decided;
+            return this;
+        }
+
         /** Hands this replay what a dry one found. {@return this} */
         SubstitutingMethodVisitor withEnclosedCalls(Set<Integer> in) {
             this.enclosedIn = in;
@@ -3202,16 +3817,19 @@ final class CollectionAccessWeaver {
 
         SubstitutingMethodVisitor(MethodVisitor delegate, List<Target> targets,
                                   TypePool typePool, Map<String, Boolean> assignable,
-                                  int access, String methodName, String owningClassInternalName,
+                                  int access, String methodName, String methodDescriptor,
+                                  String owningClassInternalName,
                                   Set<String> waitingMethods,
                                   @org.jspecify.annotations.Nullable Target loopHookTarget) {
             super(Opcodes.ASM9, delegate);
             this.targets = targets;
+            this.enclosingName = methodName;
             this.typePool = typePool;
             this.assignable = assignable;
             this.enclosingIsSynchronized = (access & Opcodes.ACC_SYNCHRONIZED) != 0;
             this.enclosingIsStatic = (access & Opcodes.ACC_STATIC) != 0;
             this.thisIsLoadable = !enclosingIsStatic && !"<init>".equals(methodName);
+            this.frameLocals = (enclosingIsStatic ? 0 : 1) + Type.getArgumentTypes(methodDescriptor).length;
             this.owningClassInternalName = owningClassInternalName;
             this.waitingMethods = waitingMethods;
             this.loopHookTarget = loopHookTarget;
@@ -3219,6 +3837,23 @@ final class CollectionAccessWeaver {
 
         /** Per {@code poll()} call of this method, in order, whether its result goes unchecked (#1278). */
         private List<Boolean> uncheckedPolls = List.of();
+
+        /** The name of the method being visited, for {@link #place()}. */
+        private final String enclosingName;
+
+        /** The source file the class names, for {@link #place()}. */
+        private String sourceFile = "Unknown";
+
+        /** The line in force, or {@code -1} before the first. */
+        private int line = -1;
+
+        /** {@return this visitor, for a class compiled from {@code file}} */
+        SubstitutingMethodVisitor from(@org.jspecify.annotations.Nullable String file) {
+            if (file != null) {
+                this.sourceFile = file;
+            }
+            return this;
+        }
 
         /** How many {@code poll()} calls this method has passed, counted as the analysis counts them. */
         private int polls;
@@ -3233,6 +3868,13 @@ final class CollectionAccessWeaver {
         public void visitMethodInsn(int opcode, String owner, String name, String descriptor,
                                     boolean isInterface) {
             justSubstituted = null;
+            if (InterruptHandlerWeaver.isProbe(opcode, owner, name, descriptor)) {
+                // The interrupt weaver's probe takes and leaves nothing and sits between a
+                // receiver's load and its call, so what was just read is still what the call reads
+                // (#2117 review): a predicate read through isDone() keeps its mark.
+                super.visitMethodInsn(opcode, owner, name, descriptor, isInterface);
+                return;
+            }
             String receiver = nextInstruction();
             if (name.startsWith("lock") || name.startsWith("tryLock") || name.startsWith("acquire")) {
                 monitorEntersAt.add(position);
@@ -3261,8 +3903,7 @@ final class CollectionAccessWeaver {
                             && name.equals(target.methodName())
                             && descriptor.equals(target.callSiteDescriptor())
                             && ownerIsAssignable(owner, target)) {
-                        if (target.hasSynchronizedVariant()
-                                && (enclosingIsSynchronized || thisIsLoadable)) {
+                        if (target.hasSynchronizedVariant() && enclosingMonitorLoadable()) {
                             // A queue offer or take: the enclosing method's own monitor goes on
                             // top of the call's arguments, as for the sleep below, and the
                             // variant takes it as its last parameter (#796). A synchronized
@@ -3275,9 +3916,7 @@ final class CollectionAccessWeaver {
                                     target.hookOwnerInternalName(), target.synchronizedHookName() + twin,
                                     target.synchronizedHookDescriptor(), false);
                         } else {
-                            super.visitMethodInsn(Opcodes.INVOKESTATIC,
-                                    target.hookOwnerInternalName(), target.hookMethodName() + twin,
-                                    target.hookDescriptor(), false);
+                            callHook(target, twin);
                         }
                         justSubstituted = target.hasDiscardVariant() || target.hasTestedVariant() ? target : null;
                         if (target.hasLoopBackEdgeHook()) {
@@ -3317,16 +3956,15 @@ final class CollectionAccessWeaver {
                         //
                         // One extra value on the stack, no branch and no exception handler, which
                         // is exactly what COMPUTE_MAXS without COMPUTE_FRAMES allows.
-                        if (enclosingIsSynchronized && target.hasSynchronizedVariant()) {
+                        if (enclosingIsSynchronized && target.hasSynchronizedVariant()
+                                && enclosingMonitorLoadable()) {
                             loadEnclosingMonitor();
                             super.visitMethodInsn(Opcodes.INVOKESTATIC,
                                     target.hookOwnerInternalName(), target.synchronizedHookName(),
                                     target.synchronizedHookDescriptor(), false);
                             return;
                         }
-                        super.visitMethodInsn(Opcodes.INVOKESTATIC,
-                                target.hookOwnerInternalName(), target.hookMethodName(),
-                                target.hookDescriptor(), false);
+                        callHook(target, "");
                         // A static call whose result is the defect when dropped, which today is a
                         // root CompletableFuture, arms the same one-instruction lookahead a
                         // virtual one does.
@@ -3358,6 +3996,26 @@ final class CollectionAccessWeaver {
             }
         }
 
+        /** Calls the ordinary hook of {@code target}, with the place of the call where it takes one (#1828). */
+        private void callHook(Target target, String twin) {
+            String placed = target.placesTheCall() ? target.placedHookDescriptor() : null;
+            if (placed != null) {
+                super.visitLdcInsn(place());
+            }
+            super.visitMethodInsn(Opcodes.INVOKESTATIC, target.hookOwnerInternalName(),
+                    target.hookMethodName() + twin, placed != null ? placed : target.hookDescriptor(), false);
+        }
+
+        /**
+         * {@return where the call being visited is, in the form the library's {@code CallSites}
+         * reads: {@code com.example.Orders#place(Orders.java:42)}} A class without debug information
+         * gives {@code Unknown} and {@code -1}, as a stack frame of it would.
+         */
+        private String place() {
+            return owningClassInternalName.replace('/', '.') + "#" + enclosingName
+                    + "(" + sourceFile + ":" + line + ")";
+        }
+
         /**
          * Pushes the enclosing method's own monitor: {@code this} for an instance method, the class
          * for a static one, which is only reached inside a {@code synchronized} method. One
@@ -3365,6 +4023,7 @@ final class CollectionAccessWeaver {
          * grows.
          */
         private void loadEnclosingMonitor() {
+            // Every caller asks enclosingMonitorLoadable() first.
             if (enclosingIsStatic) {
                 super.visitLdcInsn(Type.getObjectType(owningClassInternalName));
             } else {
@@ -3377,7 +4036,7 @@ final class CollectionAccessWeaver {
             Target discarded = justSubstituted;
             justSubstituted = null;
             nextInstruction();
-            if (opcode >= Opcodes.IRETURN && opcode <= Opcodes.RETURN || opcode == Opcodes.ATHROW) {
+            if ((opcode >= Opcodes.IRETURN && opcode <= Opcodes.RETURN) || opcode == Opcodes.ATHROW) {
                 exitsAt.add(position);
                 justLeft = true;
             } else if (opcode == Opcodes.MONITORENTER) {
@@ -3388,8 +4047,13 @@ final class CollectionAccessWeaver {
                 // discarded the boolean, which is the defect itself (#454). The hook takes the one
                 // category-1 value the POP would have taken and returns nothing, so the frame
                 // after it is the frame after the POP: no branch, no handler, no new frames.
+                String placed = discarded.placesTheDiscard() ? discarded.placedHookDescriptor() : null;
+                if (placed != null) {
+                    super.visitLdcInsn(place());
+                }
                 super.visitMethodInsn(Opcodes.INVOKESTATIC, discarded.hookOwnerInternalName(),
-                        discarded.discardHookName(), discarded.discardHookDescriptor(), false);
+                        discarded.discardHookName(),
+                        placed != null ? placed : discarded.discardHookDescriptor(), false);
                 return;
             }
             super.visitInsn(opcode);
@@ -3448,9 +4112,33 @@ final class CollectionAccessWeaver {
             super.visitCode();
         }
 
+        /**
+         * Whether the enclosing method's monitor can be pushed here: the class for a synchronized
+         * static method, or {@code this} for an instance method while local 0 holds it, both as the
+         * method's own stores and as the frame in force see it. A synchronized method whose frame
+         * dropped this gets the plain hook, which a missing monitor only makes less precise.
+         */
+        private boolean enclosingMonitorLoadable() {
+            return enclosingIsStatic ? enclosingIsSynchronized : thisIsLoadable && thisInFrame;
+        }
+
         @Override
         public void visitFrame(int type, int numLocal, Object[] local, int numStack, Object[] stack) {
             justSubstituted = null;
+            switch (type) {
+                case Opcodes.F_NEW, Opcodes.F_FULL -> {
+                    frameLocals = numLocal;
+                    thisInFrame = numLocal > 0 && local[0] instanceof String;
+                }
+                case Opcodes.F_APPEND -> frameLocals += numLocal;
+                case Opcodes.F_CHOP -> {
+                    frameLocals -= numLocal;
+                    if (frameLocals <= 0) {
+                        thisInFrame = false;
+                    }
+                }
+                default -> { }
+            }
             super.visitFrame(type, numLocal, local, numStack, stack);
         }
 
@@ -3911,7 +4599,7 @@ final class CollectionAccessWeaver {
                 // the wait: javac compiles while (!done) { wait(t); if (late) return; } with the
                 // deadline test jumping straight back to the head, no goto (#1551). A do/while
                 // has no such test before it waits; an if in its body jumps within the body.
-                boolean marks = visitedAt != null && visitedAt < loopTrackedAt
+                boolean judged = visitedAt != null && visitedAt < loopTrackedAt
                         && (opcode == Opcodes.GOTO
                                 ? hasConditionalJumpBetween(visitedAt, loopTrackedAt)
                                         || readsItsPredicateAroundTheWait(visitedAt)
@@ -3920,19 +4608,29 @@ final class CollectionAccessWeaver {
                                                 || closesRotatedLoop(visitedAt)
                                                 || guardsItsEntry(visitedAt, opcode)
                                                 || readsItsPredicateAroundTheWait(visitedAt)));
-                if (marks) {
-                    super.visitMethodInsn(Opcodes.INVOKESTATIC, tracked.hookOwnerInternalName(),
-                            tracked.loopBackEdgeHookName(), "()V", false);
-                    if (enclosedOut != null) {
-                        // Every tracked call between the loop's head and this jump is inside it;
-                        // a mark has a head, so visitedAt is set here.
+                Boolean settled = (enclosedOut == null && visitedAt != null) ? settledDecisions.get(label) : null;
+                boolean marks = settled != null ? settled : judged;
+                if (visitedAt != null && visitedAt < loopTrackedAt) {
+                    loopDecisions.put(label, judged); // the last back-edge of the head has the final word
+                }
+                if (enclosedOut != null) {
+                    // Every tracked call between the loop's head and this jump is inside it.
+                    Set<Integer> inside = new HashSet<>();
+                    if (judged) {
                         int head = java.util.Objects.requireNonNull(visitedAt);
                         for (int i = 0; i < trackedPositions.size(); i++) {
                             if (trackedPositions.get(i) > head) {
-                                enclosedOut.add(i);
+                                inside.add(i);
                             }
                         }
+                        enclosedByHead.put(label, inside);
+                    } else {
+                        enclosedByHead.remove(label);
                     }
+                }
+                if (marks && enclosedOut == null) {
+                    super.visitMethodInsn(Opcodes.INVOKESTATIC, tracked.hookOwnerInternalName(),
+                            tracked.loopBackEdgeHookName(), "()V", false);
                 }
             }
             if (isConditionalJump(opcode)) {
@@ -4044,6 +4742,7 @@ final class CollectionAccessWeaver {
         @Override
         public void visitLineNumber(int line, Label start) {
             justSubstituted = null;
+            this.line = line;
             super.visitLineNumber(line, start);
         }
 
@@ -4056,6 +4755,14 @@ final class CollectionAccessWeaver {
         @Override
         public void visitEnd() {
             justSubstituted = null;
+            if (enclosedOut != null) {
+                // Only the heads whose last back-edge still marks enclose anything (#1733).
+                for (Map.Entry<Label, Set<Integer>> head : enclosedByHead.entrySet()) {
+                    if (Boolean.TRUE.equals(loopDecisions.get(head.getKey()))) {
+                        enclosedOut.addAll(head.getValue());
+                    }
+                }
+            }
             if (sawBackwardJump && enclosedOut == null) {
                 // Only now is it known that this method has a loop at all, which is what makes an
                 // unresolved call worth remembering (#715). A dry replay hands nothing over.

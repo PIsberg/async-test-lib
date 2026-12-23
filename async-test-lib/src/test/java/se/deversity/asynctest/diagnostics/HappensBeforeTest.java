@@ -2,6 +2,7 @@ package se.deversity.asynctest.diagnostics;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.atomic.AtomicReference;
 
 import org.jspecify.annotations.Nullable;
@@ -555,6 +556,29 @@ class HappensBeforeTest {
         assertFalse(HappensBefore.publishesElements(new java.util.HashMap<>()));
         assertFalse(HappensBefore.publishesElements(null));
     }
+
+    @Test
+    @DisplayName("a commons-pool2 GenericObjectPool, shaded or subclassed, publishes what it lends (#1983)")
+    void genericObjectPoolsPublishTheirObjects() {
+        assertTrue(HappensBefore.publishesElements(
+                new com.example.pool2fixture.shaded.org.apache.commons.pool2.impl.GenericObjectPool()));
+        assertTrue(HappensBefore.publishesElements(
+                new com.example.pool2fixture.shaded.org.apache.commons.pool2.impl.GenericObjectPool.Subclass()),
+                "JedisPool reaches GenericObjectPool through a superclass");
+        assertTrue(HappensBefore.publishesElements(
+                new com.example.pool2fixture.shaded.org.apache.commons.pool2.impl.GenericKeyedObjectPool()),
+                "a keyed pool lends through a LinkedBlockingDeque per key (#2121)");
+        assertTrue(HappensBefore.publishesElements(
+                new com.example.pool2fixture.shaded.org.apache.commons.pool2.impl.SoftReferenceObjectPool()),
+                "a soft reference pool lends under its own monitor (#2121)");
+        assertTrue(HappensBefore.publishesElements(
+                new com.example.pool2fixture.shaded.org.apache.tomcat.dbcp.pool2.impl.GenericObjectPool()),
+                "Tomcat's repackaged copy, org.apache.tomcat.dbcp.pool2, is the same pool (#2140)");
+        assertFalse(HappensBefore.publishesElements(new com.example.pool2fixture.mypool2.impl.GenericObjectPool()),
+                "a package that only ends in pool2 is no pool2 copy: the tail starts at a package boundary");
+        assertFalse(HappensBefore.publishesElements(new Object()),
+                "a class that is no pool and no java.util.concurrent type orders nothing");
+    }
     /**
      * A guarded store of {@code mail} into {@code owner}'s field under {@code storeLock}, then on a
      * second thread a load of {@code loadedOwner}'s field under {@code loadLock} returning
@@ -611,6 +635,100 @@ class HappensBeforeTest {
             HeldLocks.released(lock);
         }, false, () -> { });
         return ordered(adder, notifier);
+    }
+
+    @Test
+    @DisplayName("a lock with many guarded fields still finds each field's release (#1973)")
+    void aLockWithManyGuardedFieldsFindsEachRelease() throws InterruptedException {
+        Object lock = new Object();
+        Object box = new Object();
+        int count = 20;
+        Object[] mail = new Object[count + 1];
+        for (int i = 0; i <= count; i++) {
+            mail[i] = new Object();
+        }
+        Recorded writer = onNewThread(() -> { }, true, () -> {
+            HeldLocks.acquired(lock);
+            for (int i = 0; i < count; i++) {
+                HappensBefore.releaseGuarded(box, "com.example.Box.f" + i, mail[i]);
+            }
+            HeldLocks.released(lock);
+        });
+
+        assertTrue(ordered(writer, guardedLoad(lock, box, "com.example.Box.f0", mail[0])),
+                "the oldest field, found at the end of the list");
+        assertTrue(ordered(writer, guardedLoad(lock, box, "Box.f7", mail[7])),
+                "a field named by a shorter suffix, as the walk accepts it");
+        assertTrue(ordered(writer, guardedLoad(lock, box, "com.example.Box.f19", mail[19])),
+                "the newest field");
+        assertFalse(ordered(writer, guardedLoad(lock, box, "com.example.Box.never", mail[3])),
+                "a field nobody stored publishes nothing");
+
+        Recorded later = onNewThread(() -> { }, true, () -> {
+            HeldLocks.acquired(lock);
+            HappensBefore.releaseGuarded(box, "com.example.Box.late", mail[count]);
+            HeldLocks.released(lock);
+        });
+        assertTrue(ordered(later, guardedLoad(lock, box, "com.example.Box.late", mail[count])),
+                "a field first stored after the lock's fields were indexed");
+        assertTrue(ordered(writer, guardedLoad(lock, box, "com.example.Box.f3", mail[3])),
+                "an indexed field, with a newer one in front of the index");
+    }
+
+    /** A new thread's guarded load of {@code field} under {@code lock} returning {@code loaded}. */
+    private static Recorded guardedLoad(Object lock, Object owner, String field, Object loaded)
+            throws InterruptedException {
+        return onNewThread(() -> {
+            HeldLocks.acquired(lock);
+            HappensBefore.acquireGuarded(owner, field, loaded);
+            HeldLocks.released(lock);
+        }, false, () -> { });
+    }
+
+    @Test
+    @DisplayName("a thread that merged a release already still merges a later one (#1973)")
+    void aRepeatedGuardedAcquireStillTakesALaterRelease() throws InterruptedException {
+        Object box = new Object();
+        Object lock = new Object();
+        Object mail = new Object();
+        String field = "com.example.Box.mail";
+        Step release = () -> {
+            HeldLocks.acquired(lock);
+            HappensBefore.releaseGuarded(box, field, mail);
+            HeldLocks.released(lock);
+        };
+        Step acquire = () -> {
+            HeldLocks.acquired(lock);
+            HappensBefore.acquireGuarded(box, field, mail);
+            HeldLocks.released(lock);
+        };
+        onNewThread(() -> { }, true, release);
+        CountDownLatch merged = new CountDownLatch(1);
+        CountDownLatch releasedAgain = new CountDownLatch(1);
+        AtomicReference<Recorded> afterSecond = new AtomicReference<>();
+        Thread reader = new Thread(() -> {
+            // The same release twice: the second merge is the one the cache skips.
+            acquire.run();
+            acquire.run();
+            merged.countDown();
+            try {
+                releasedAgain.await();
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                return;
+            }
+            acquire.run();
+            afterSecond.set(stampHere(false));
+        });
+        reader.start();
+        merged.await();
+        Recorded second = onNewThread(() -> { }, true, release);
+        releasedAgain.countDown();
+        reader.join();
+
+        assertTrue(ordered(second, afterSecond.get()),
+                "the second writer's release is a new stamp, which a thread that merged the first "
+                        + "one must still take");
     }
 
     @Test
@@ -863,5 +981,149 @@ class HappensBeforeTest {
         } finally {
             HappensBefore.unretire(retired);
         }
+    }
+
+    @Test
+    @DisplayName("between doublings, retiring a round's threads allocates nothing, however many came before (#2136)")
+    void retiringCostsTheSameLateInALongRun() {
+        se.deversity.asynctest.AllocationBudgets.assumeMeasurable(); // PIT's shared JVM measures no budget (#951)
+        long base = 1L << 50; // far above any real thread id, so no stamp in this JVM holds one
+        long[] earlier = new long[20_000];
+        for (int i = 0; i < earlier.length; i++) {
+            earlier[i] = base + i;
+        }
+        long[][] rounds = new long[1_000][4];
+        for (int r = 0; r < rounds.length; r++) {
+            for (int t = 0; t < 4; t++) {
+                rounds[r][t] = base + earlier.length + 4L * r + t;
+            }
+        }
+        com.sun.management.ThreadMXBean threads =
+                (com.sun.management.ThreadMXBean) java.lang.management.ManagementFactory.getThreadMXBean();
+        assertTrue(threads.isThreadAllocatedMemorySupported() && threads.isThreadAllocatedMemoryEnabled(),
+                "this JVM does not measure allocation, so the assertion below would pass by measuring nothing");
+        HappensBefore.retire(earlier);
+        try {
+            long start = threads.getCurrentThreadAllocatedBytes();
+            for (long[] round : rounds) {
+                HappensBefore.retire(round);
+            }
+            long perRound = (threads.getCurrentThreadAllocatedBytes() - start) / rounds.length;
+            // A copy of the whole set per round cost 8 bytes per id ever retired: about 176,000 here,
+            // and past invariant 15's 80,000-byte budget near round 2,500 of a virtual-thread run.
+            assertTrue(perRound < 512, "retiring 4 threads after 20,000 allocated " + perRound + " bytes");
+        } finally {
+            HappensBefore.unretire(earlier);
+            for (long[] round : rounds) {
+                HappensBefore.unretire(round);
+            }
+        }
+    }
+
+    @Test
+    @DisplayName("retiring a long run's threads round by round costs a bounded amount per id overall (#2136)")
+    void retiringALongRunCostsABoundedAmountPerId() {
+        se.deversity.asynctest.AllocationBudgets.assumeMeasurable(); // PIT's shared JVM measures no budget (#951)
+        long base = 1L << 52;
+        long[][] rounds = new long[6_250][4];
+        for (int r = 0; r < rounds.length; r++) {
+            for (int t = 0; t < 4; t++) {
+                rounds[r][t] = base + 4L * r + t;
+            }
+        }
+        com.sun.management.ThreadMXBean threads =
+                (com.sun.management.ThreadMXBean) java.lang.management.ManagementFactory.getThreadMXBean();
+        assertTrue(threads.isThreadAllocatedMemorySupported() && threads.isThreadAllocatedMemoryEnabled(),
+                "this JVM does not measure allocation, so the assertion below would pass by measuring nothing");
+        long start = threads.getCurrentThreadAllocatedBytes();
+        try {
+            for (long[] round : rounds) {
+                HappensBefore.retire(round);
+            }
+            long perId = (threads.getCurrentThreadAllocatedBytes() - start) / (4L * rounds.length);
+            // Doubling costs every set it ever built, about 2 x 8 bytes per slot of the last one: 42
+            // per id here. A copy per round cost about 25,000 per id at this length.
+            assertTrue(perId < 128, "25,000 ids retired 4 at a time allocated " + perId + " bytes per id");
+        } finally {
+            for (long[] round : rounds) {
+                HappensBefore.unretire(round);
+            }
+        }
+    }
+
+    @Test
+    @DisplayName("unretire forgets the threads it names and keeps every other retirement (#2136)")
+    void unretireForgetsOnlyWhatItNames() throws InterruptedException {
+        Object hub = new Object();
+        AtomicReference<Thread> first = new AtomicReference<>();
+        onNewThread(() -> first.set(Thread.currentThread()), true,
+                () -> HappensBefore.releaseVolatile(hub, "Hub.value"));
+        onNewThread(() -> HappensBefore.acquireVolatile(hub, "Hub.value"), true,
+                () -> HappensBefore.releaseVolatile(hub, "Hub.value"));
+        long retired = first.get().threadId();
+        long[] others = new long[5_000];
+        for (int i = 0; i < others.length; i++) {
+            others[i] = (1L << 51) + i;
+        }
+        java.util.concurrent.atomic.AtomicInteger size = new java.util.concurrent.atomic.AtomicInteger();
+        // The real id first, so the 5,000 after it make the set double several times around it.
+        HappensBefore.retire(retired);
+        HappensBefore.retire(others);
+        try {
+            HappensBefore.unretire(others);
+            onNewThread(() -> HappensBefore.acquireVolatile(hub, "Hub.value"), false,
+                    () -> size.set(HappensBefore.current().size()));
+            assertEquals(2, size.get(), "the first writer is still retired after 5,000 other ids came and went");
+        } finally {
+            HappensBefore.unretire(retired);
+        }
+        onNewThread(() -> HappensBefore.acquireVolatile(hub, "Hub.value"), false,
+                () -> size.set(HappensBefore.current().size()));
+        assertEquals(3, size.get(), "once unretired, the first writer's entry is merged in again");
+    }
+
+    /** A pool subclass that lends its own way, as the agent test's {@code SharingPool} does. */
+    static final class OverridingPool
+            extends com.example.pool2fixture.shaded.org.apache.commons.pool2.impl.GenericObjectPool {
+        public Object borrowObject() {
+            return this;
+        }
+    }
+
+    @Test
+    @DisplayName("a pool reached through an interface is confirmed only when no class overrides the lending (#2121)")
+    void onlyAPoolThatLendsAsThePoolIsConfirmed() {
+        assertTrue(HappensBefore.lendsAsAPool(
+                new com.example.pool2fixture.shaded.org.apache.commons.pool2.impl.GenericObjectPool()));
+        assertTrue(HappensBefore.lendsAsAPool(
+                new com.example.pool2fixture.shaded.org.apache.commons.pool2.impl.GenericObjectPool.Subclass()),
+                "a subclass that overrides nothing lends as the pool does");
+        assertFalse(HappensBefore.lendsAsAPool(new OverridingPool()),
+                "an override of borrowObject may lend without the pool's lock");
+        assertTrue(HappensBefore.publishesElements(new OverridingPool()),
+                "publishesElements still trusts the class, for the calls the weaver checked by name");
+        assertFalse(HappensBefore.lendsAsAPool(new java.util.ArrayDeque<>()), "no pool at all");
+        assertFalse(HappensBefore.lendsAsAPool(null));
+    }
+
+    @Test
+    @DisplayName("two names of one field share the simple-name hash a lock's field list rejects by (#2056)")
+    void namesOfOneFieldShareTheirSimpleNameHash() {
+        String[][] sameField = {
+            {"com.example.Sub.ready", "com.example.Sub.ready"},
+            {"com.example.Sub.ready", "Sub.ready"},
+            {"com.example.Sub.ready", "ready"},
+            {"ready", "ready"},
+        };
+        for (String[] pair : sameField) {
+            assertTrue(HappensBefore.sameField(pair[0], pair[1]), pair[0] + " and " + pair[1]);
+            assertEquals(HappensBefore.simpleNameHash(pair[0]), HappensBefore.simpleNameHash(pair[1]),
+                    "a differing hash must never reject a name sameField accepts: " + pair[0] + ", " + pair[1]);
+        }
+        assertFalse(HappensBefore.sameField("com.example.Sub.ready", "com.example.Base.ready"),
+                "a shadowed field is another field (#813), whatever its hash");
+        assertTrue(HappensBefore.simpleNameHash("com.example.Sub.ready")
+                        != HappensBefore.simpleNameHash("com.example.Sub.closed"),
+                "and fields of different names reject each other by the hash alone");
     }
 }

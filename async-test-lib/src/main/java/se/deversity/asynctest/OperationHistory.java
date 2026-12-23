@@ -8,8 +8,10 @@ import se.deversity.asynctest.LinearizabilityChecker.Verdict;
 import se.deversity.asynctest.diagnostics.IssueSeverity;
 import se.deversity.asynctest.diagnostics.WorkerSlot;
 import se.deversity.asynctest.report.Violation;
+import se.deversity.asynctest.telemetry.ControlledSchedule;
 
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Comparator;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -389,19 +391,19 @@ public final class OperationHistory<S> {
         for (List<Drawn> ops : bySlot.values()) {
             replay.put(replay.size(), ops);
         }
-        return replayFailure(replay, seed, failing.licenseMockMode, check) != null;
+        return replayFailure(replay, seed, failing.scheduleDepth, failing.licenseMockMode, check) != null;
     }
 
     /**
      * {@return what {@code check} reports for the one round of a probe run that performs
-     * {@code replay}, worker slot by slot, under {@code seed} and a controlled schedule, or
-     * {@code null} when the round is linearizable or the run could not decide it}
+     * {@code replay}, worker slot by slot, under {@code seed} and a controlled schedule of
+     * {@code depth}, or {@code null} when the round is linearizable or the run could not decide it}
      */
-    private @Nullable NotLinearizable replayFailure(Map<Integer, List<Drawn>> replay, long seed,
+    private @Nullable NotLinearizable replayFailure(Map<Integer, List<Drawn>> replay, long seed, int depth,
                                                    boolean licenseMockMode, Consumer<RoundLog> check) {
         OperationHistory<S> probe;
         try {
-            probe = runProbe(replay, seed, licenseMockMode);
+            probe = runProbe(replay, seed, depth, licenseMockMode);
         } catch (Throwable notAFailingRun) { // NOPMD - a run that throws is not a linearizability failure
             return null;
         }
@@ -426,16 +428,16 @@ public final class OperationHistory<S> {
 
     /**
      * {@return a probe history that recorded the one round of a run performing {@code replay},
-     * worker slot by slot, under {@code seed} and a controlled schedule} It records nothing into
+     * worker slot by slot, under {@code seed} and a controlled schedule of {@code depth}} It records nothing into
      * this history.
      */
-    private OperationHistory<S> runProbe(Map<Integer, List<Drawn>> replay, long seed, boolean licenseMockMode)
-            throws Throwable {
+    private OperationHistory<S> runProbe(Map<Integer, List<Drawn>> replay, long seed, int depth,
+                                         boolean licenseMockMode) throws Throwable {
         OperationHistory<S> probe = new OperationHistory<>(fresh);
         probe.declared.addAll(declared);
         probe.script = replay;
         AsyncTestRunner.run(AsyncTestConfig.builder().threads(Math.max(1, replay.size())).invocations(1)
-                .replaySeed(seed).controlledSchedule(true).timeoutMs(probeTimeoutMs)
+                .replaySeed(seed).controlledSchedule(true).scheduleDepth(depth).timeoutMs(probeTimeoutMs)
                 .licenseMockMode(licenseMockMode).build(), () -> probe.generate(0));
         return probe;
     }
@@ -645,7 +647,7 @@ public final class OperationHistory<S> {
                                                       Consumer<RoundLog> check) {
         OperationHistory<S> probe;
         try {
-            probe = runProbe(replay, seed, false);
+            probe = runProbe(replay, seed, ControlledSchedule.DEPTH, false);
         } catch (Throwable runFailed) { // NOPMD - whatever ends the run is the scenario's failure (#1493)
             return new ScenarioFailure("failed to run", runFailed);
         }
@@ -715,6 +717,97 @@ public final class OperationHistory<S> {
         long number = round instanceof AsyncTestContext.Round r ? r.number() : 0;
         long slot = workerSlot + 1L;
         return AsyncTestContext.replaySeed() ^ (number * 0x9E3779B97F4A7C15L) ^ (slot * 0xC2B2AE3D27D4EB4FL);
+    }
+
+    /**
+     * {@return a spec that takes the object under test itself, run one operation at a time, as its
+     * own model} (#2043)
+     *
+     * <p>No model to write: to learn what an operation may return after some others, the spec builds
+     * a fresh object with the history's own supplier, performs those operations on it one after
+     * another with the actions declared through {@link #operation}, then this one, and returns what it
+     * returned. A concurrent round whose results no such sequence reproduces is not linearizable. Use
+     * it with {@link #assertLinearizable(SequentialSpec)}, {@link #verifiedAgainst(SequentialSpec)} or
+     * {@link #assertLinearizableForAllScenarios(SequentialSpec, int, int)}.
+     *
+     * <pre>{@code
+     * HISTORY = OperationHistory.of(ConcurrentHashMap<String, String>::new)
+     *         .operation("putIfAbsent", random -> "a", (map, v) -> map.putIfAbsent("k", (String) v))
+     *         .operation("remove", random -> "a", (map, v) -> map.remove("k", v));
+     * HISTORY.verifiedAgainst(HISTORY.sequentialRuns());
+     * }</pre>
+     *
+     * <p>Four async-findings defects (a Coherence lost update, a Geode {@code remove(key, value)}
+     * returning true to every racer, an Arrow allocation refused, a Jedis subscription losing
+     * commands) were wrong results of a documented-atomic operation that only a hand-written count
+     * caught; this is the check that needs no count. It holds only for an object that is correct when
+     * nothing runs at the same time, which is what it then takes as the truth:
+     *
+     * <ul>
+     *   <li>The actions run again outside the run, on the thread that checks, so an action must not
+     *       wait for peers ({@link AsyncTestContext#rendezvous()}) or depend on the thread it is on.</li>
+     *   <li>Results are compared with {@link Objects#equals}, so an operation that returns a new
+     *       object each time needs an action that returns a value instead.</li>
+     *   <li>The object must behave the same on every sequential run: no clock, no randomness, no
+     *       state shared between instances.</li>
+     *   <li>Each step replays every operation before it, so a check costs a number of actions that
+     *       grows with the square of the operations a worker records; keep rounds small.</li>
+     * </ul>
+     *
+     * <p>An operation that throws when run alone in some order makes that order explain no recorded
+     * result. Operations are looked up by the name {@link #call} or {@link #generate} recorded, at
+     * check time, so the spec may be built before the last {@link #operation} is declared.
+     *
+     * @return the spec; its state is the operations applied so far, as (name, argument) pairs
+     * @since 1.15.2
+     */
+    public SequentialSpec<List<List<@Nullable Object>>> sequentialRuns() {
+        return new SequentialSpec<>() {
+            @Override
+            public List<List<@Nullable Object>> initial() {
+                return new ArrayList<>();
+            }
+
+            @Override
+            public List<List<@Nullable Object>> copy(List<List<@Nullable Object>> state) {
+                return new ArrayList<>(state);
+            }
+
+            @Override
+            public @Nullable Object apply(List<List<@Nullable Object>> state, String operation,
+                                          @Nullable Object argument) {
+                Declared<S> next = declaredNamed(operation);
+                S subject = fresh.get();
+                for (List<@Nullable Object> applied : state) {
+                    perform(declaredNamed((String) Objects.requireNonNull(applied.get(0))), subject, applied.get(1));
+                }
+                state.add(Arrays.asList(operation, argument));
+                return perform(next, subject, argument);
+            }
+        };
+    }
+
+    /** {@return the operation declared as {@code name}} for {@link #sequentialRuns()} to replay */
+    private Declared<S> declaredNamed(String name) {
+        for (Declared<S> op : declared) {
+            if (op.name().equals(name)) {
+                return op;
+            }
+        }
+        throw new IllegalArgumentException("The history recorded \"" + name + "\", which no operation("
+                + "name, argument, action) declares; sequentialRuns() can only replay declared operations");
+    }
+
+    /**
+     * Performs {@code op} on {@code subject}, returning what it threw instead of a result when it
+     * throws: an exception is never a recorded result, so that order then explains nothing.
+     */
+    private static <S> @Nullable Object perform(Declared<S> op, S subject, @Nullable Object argument) {
+        try {
+            return op.action().apply(subject, argument);
+        } catch (RuntimeException e) { // NOPMD - a failure is the answer: this order explains no result
+            return e;
+        }
     }
 
     /** One operation {@link #generate} may draw. */
@@ -915,7 +1008,7 @@ public final class OperationHistory<S> {
          * {@return the partition for {@link SequentialSpec#latestWrite}: the key, which is the
          * argument of a read and the key of a write's {@code Map.entry(key, value)}}
          *
-         * @since 1.16.0
+         * @since 1.15.1
          */
         static Partition byKey() {
             return (operation, argument) -> Objects.requireNonNull(
@@ -993,8 +1086,12 @@ public final class OperationHistory<S> {
         final int number;
         /** The run the round belongs to, or {@code null} outside one. */
         final @Nullable AsyncTestContext context;
-        /** The round's seed, workers and licence mode, which a re-run of its scenario repeats. */
+        /**
+         * The round's seed, schedule depth, workers and licence mode, which a re-run of its scenario
+         * repeats: a seed means another interleaving at another depth (#2111).
+         */
         final long seed;
+        final int scheduleDepth;
         final int workers;
         final boolean licenseMockMode;
         private final List<Op> ops = new ArrayList<>();
@@ -1006,6 +1103,7 @@ public final class OperationHistory<S> {
             this.workers = key instanceof AsyncTestContext.Round round ? round.workers() : 0;
             this.context = AsyncTestContext.currentContext();
             this.seed = AsyncTestContext.replaySeed();
+            this.scheduleDepth = context != null ? context.scheduleDepth : ControlledSchedule.DEPTH;
             this.licenseMockMode = context != null && context.licenseMockMode;
         }
 

@@ -1,10 +1,11 @@
 package com.example.corpus;
 
-import io.prometheus.metrics.core.metrics.Counter;
-import org.junit.jupiter.api.Test;
-import se.deversity.asynctest.AsyncTestRunner;
+// caught-by #1880: EXCEPTION inc() racing clear() throws, or a later increment is missing
 
-import java.util.concurrent.ThreadLocalRandom;
+import io.prometheus.metrics.core.metrics.Counter;
+import org.junit.jupiter.api.Tag;
+import org.junit.jupiter.api.Test;
+
 
 import static com.example.corpus.LibraryDefectRuns.causeChain;
 import static com.example.corpus.LibraryDefectRuns.config;
@@ -23,10 +24,11 @@ class PrometheusClientLibraryDefectTest {
     private static void run(boolean locked) throws Throwable {
         Counter counter = Counter.builder().name("corpus_clear_total").build();
         Object lock = new Object();
-        AsyncTestRunner.run(config(6, locked ? 50 : 300).build(), () -> {
+        LibraryDefectRuns.run(config(6, locked ? 50 : 300).build(), () -> {
+            java.util.SplittableRandom random = LibraryDefectRuns.random(); // a replay draws what the failing round drew (#1943)
             // ten calls a body: one per body missed the race in 1 of 3 runs pinned to 4 cores
             for (int i = 0; i < 10; i++) {
-                boolean clear = ThreadLocalRandom.current().nextInt(8) == 0;
+                boolean clear = random.nextInt(8) == 0;
                 if (locked) {
                     synchronized (lock) {
                         step(counter, clear);
@@ -51,6 +53,7 @@ class PrometheusClientLibraryDefectTest {
     }
 
     @Test
+    @Tag("async-finding-1880")
     void incRacingClearThrowsOrLosesLaterIncrements() {
         Throwable thrown = assertThrows(Throwable.class, () -> run(false));
         String chain = causeChain(thrown);

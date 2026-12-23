@@ -1,0 +1,37 @@
+--- a/prometheus-metrics-core/src/main/java/io/prometheus/metrics/core/metrics/StatefulMetric.java
++++ b/prometheus-metrics-core/src/main/java/io/prometheus/metrics/core/metrics/StatefulMetric.java
+@@ -147,19 +147,28 @@
+ 
+   /** Reset the metric (remove all data points). */
+   public void clear() {
+-    data.clear();
+-    noLabels = null;
++    synchronized (this) {
++      data.clear();
++      noLabels = null;
++    }
+   }
+ 
+   protected abstract T newDataPoint();
+ 
+   @SuppressWarnings("unchecked")
+   protected T getNoLabels() {
+-    if (noLabels == null) {
+-      // Note that this will throw an IllegalArgumentException if labelNames is not empty.
+-      noLabels = (T) labelValues();
++    T result = noLabels; // one read on the fast path
++    if (result == null) {
++      synchronized (this) { // the cache fill and clear() exclude each other
++        result = noLabels;
++        if (result == null) {
++          // Note that this will throw an IllegalArgumentException if labelNames is not empty.
++          result = (T) labelValues();
++          noLabels = result;
++        }
++      }
+     }
+-    return noLabels;
++    return result;
+   }
+ 
+   /**

@@ -22,11 +22,14 @@ public final class Beans {
     public static final AtomicInteger lateCreated = new AtomicInteger(), lateDestroyed = new AtomicInteger();
     /** Nanoseconds a bean spends in its @PostConstruct, to widen the window of a concurrent shutdown. */
     public static volatile long initNanos = 0;
+    /** System.nanoTime() at which the last App and Sing @PostConstruct began, 0 if none did. */
+    public static volatile long appInitAt, singInitAt;
 
     static void slow() { if (initNanos > 0) java.util.concurrent.locks.LockSupport.parkNanos(initNanos); }
 
     public static void reset() {
         lateCreated.set(0); lateDestroyed.set(0);
+        appInitAt = 0; singInitAt = 0;
         for (var a : new AtomicInteger[] {appCreated, appDestroyed, singCreated, singDestroyed, depCreated, depDestroyed,
                 reqCreated, reqDestroyed, observed, observedAsync}) a.set(0);
     }
@@ -34,7 +37,7 @@ public final class Beans {
     @ApplicationScoped
     public static class App {
         volatile int ready;
-        @PostConstruct void init() { slow(); appCreated.incrementAndGet(); Thread.yield(); ready = 1; }
+        @PostConstruct void init() { appInitAt = System.nanoTime(); slow(); appCreated.incrementAndGet(); Thread.yield(); ready = 1; }
         @PreDestroy void done() { appDestroyed.incrementAndGet(); }
         public int hello() { return ready; }
     }
@@ -42,7 +45,7 @@ public final class Beans {
     @Singleton
     public static class Sing {
         volatile int ready;
-        @PostConstruct void init() { slow(); singCreated.incrementAndGet(); Thread.yield(); ready = 1; }
+        @PostConstruct void init() { singInitAt = System.nanoTime(); slow(); singCreated.incrementAndGet(); Thread.yield(); ready = 1; }
         @PreDestroy void done() { singDestroyed.incrementAndGet(); }
         public int hello() { return ready; }
     }

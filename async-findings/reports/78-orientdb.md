@@ -52,6 +52,8 @@ The record is gone, so it returns before the version check. The `UPDATED` branch
 
 Upstream search (issues and pull requests for deleted-record updates, concurrent delete and edge creation, `checkForRecordValidity`): no open report of this found. [#8608](https://github.com/orientechnologies/orientdb/issues/8608), "Phantom edges appeared in concurrent update", was closed with a fix announced for 3.0.10 in 2018; whether it was the same path was not checked.
 
+Reported upstream on 2026-12-07 as [orientechnologies/orientdb#11059](https://github.com/orientechnologies/orientdb/issues/11059), see [the upstream reports list](../upstream-reports.md).
+
 ## What held
 
 Three runs on each storage, 8 threads, each with its own pooled session:

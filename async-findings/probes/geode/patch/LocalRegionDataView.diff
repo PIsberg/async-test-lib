@@ -1,0 +1,17 @@
+--- a/org/apache/geode/internal/cache/LocalRegionDataView.java
++++ b/org/apache/geode/internal/cache/LocalRegionDataView.java
+@@ -56,8 +56,13 @@
+   public void destroyExistingEntry(EntryEventImpl event, boolean cacheWrite,
+       Object expectedOldValue) {
+     InternalRegion ir = event.getRegion();
+-    ir.mapDestroy(event, cacheWrite, false, // isEviction
++    boolean destroyed = ir.mapDestroy(event, cacheWrite, false, // isEviction
+         expectedOldValue);
++    if (!destroyed && expectedOldValue != null) {
++      // a conditional remove that removed nothing (the entry was already removed by another thread) must not
++      // report success: LocalRegion.remove(key, value) returns true unless this throws
++      throw new org.apache.geode.cache.EntryNotFoundException(String.valueOf(event.getKey()));
++    }
+   }
+ 
+   /*

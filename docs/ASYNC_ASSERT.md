@@ -79,6 +79,67 @@ it rethrows any unchecked failure of the stage.
 before #1502 the result was the wrapper or the cause depending on when the capture was read.
 `isFailed()` is true only once the future has completed.
 
+## Delivering after a dropped connection: `assertDeliveryRecovers` and `LoopbackLink` (1.15.2, experimental)
+
+Some defects need no interleaving at all: work queued on behalf of a connection outlives it, and
+the next delivery waits behind it. Nothing races, so no detector sees it; the symptom is time.
+`AsyncAssert.assertDeliveryRecovers` measures it. It times one delivery, runs a disruption, times
+one more, and fails when either takes longer than the bound:
+
+```java
+try (LoopbackLink link = LoopbackLink.to(server.port())) {
+    Client client = Client.connect("localhost", link.port());   // through the link
+    AsyncAssert.assertDeliveryRecovers("the event", Duration.ofSeconds(5),
+            () -> { link.cut(Duration.ofMillis(300)); client.awaitReconnected(); },
+            phase -> {
+                server.fire("event-" + phase);                   // 0 before the cut, 1 after it
+                return () -> client.received("event-" + phase);
+            });
+}
+```
+
+`LoopbackLink` forwards every connection made to its loopback port to the target, and `cut()`
+closes all of them, including one the client has made but the link has not yet taken up. The
+client sees its connection closed or reset. `cutClientSide()` (1.17.0) closes only the client's side:
+the server keeps a connection that says nothing more, as after a dropped NAT entry, until it closes it
+itself or the next `cut()` does. A server that makes a returning client wait for the old connection to
+end stalls under it and passes a plain `cut()`; RSocket-Java 1.1.5 does that on resume (#1953). A link that
+goes silent for the client is not simulated.
+`cut(Duration)` also refuses new connections for that long: a connect succeeds and the connection
+is closed at once. Overlapping windows end with the last. A delivery is timed from the start of its
+send until its check returns `true`, polled every 5 ms for up to ten times the bound, so the
+failure gives the real delay. A send or check that blocks is not cut short, so keep both quick:
+
+```
+the event sent after the disruption arrived after 10135 ms, over the bound of 5000 ms;
+sent before the disruption it arrived after 119 ms
+```
+
+That is Eclipse Milo 1.1.8 (#1948): the server keeps the Publish requests of the dropped connection
+queued when the client reactivates its session, so the first event after the reconnect answers a
+request nobody is listening on. When the delivery before the disruption is already over the bound,
+the check fails without disrupting anything, since the bound would then measure nothing. The bound
+is whole milliseconds, from 1 ms to a day. Each forwarded connection costs two platform daemon
+threads, and a half-closed connection is closed in full.
+
+### Coming to rest after a disruption: `assertSettles` (1.17.0, experimental)
+
+A cut should cost a client one reconnect, or a few. A client that disconnects itself on every
+redelivery reconnects for as long as you look, and each reconnect alone looks fine. `assertSettles`
+reads a count until it has stayed the same for a while, and fails when that does not happen in time:
+
+```java
+link.cut();
+AsyncAssert.assertSettles("reconnects", link::connections,
+        Duration.ofSeconds(5),     // the same for this long: settled
+        Duration.ofSeconds(60));   // or fail
+```
+
+`connections()` is how many connections the link has accepted for forwarding. Any count works: redeliveries of one
+message, restarts, retries. Take the quiet time longer than one turn of the loop you look for, since a
+shorter one takes the pause between two turns for the end. This is the HiveMQ MQTT client 1.4.2
+redelivery loop (#1951): one cut led to 227 disconnects in 230 s.
+
 ## Asserting on detector findings: `AsyncFindings` (1.9.0)
 
 `AsyncAssert` waits for the code under test. `AsyncFindings` asserts on what the detectors saw.
@@ -126,6 +187,15 @@ Because the registry is JVM-wide, close the collector (try-with-resources or `@A
 keeps recording findings from every later test in the same JVM. `clear()` resets one collector
 between tests.
 
+In a class that declares `@AfterAll`, or a `@Nested` class inside one that does, `ThreadLeakDetector`, `DaemonThreadHygieneDetector` and
+`ExecutorShutdownDetector` report a thread or pool still alive after `@AfterEach` as a `PROMPT`
+before `@AfterAll` runs, since `@AfterAll` may still stop it, and judge it again once the class
+has finished (#2080). It is judged after each class around the test that declares `@AfterAll`, and gated only
+after the outermost, so an `@AfterAll` sees the prompt and every judgement made after a nested class's
+`@AfterAll`. A judgement made while an enclosing class's `@AfterAll` is still to run is at the detector's
+tier, its report ending in a note that an enclosing class also declares `@AfterAll`, and fails nothing,
+because that class may still stop the thread or pool (#2086).
+
 The same data is available to any listener through
 [`AsyncTestListener.onViolation(Violation)`](OBSERVABILITY.md).
 
@@ -151,9 +221,9 @@ out the timeout:
 
 | What happened | What the waiting workers report |
 |---|---|
-| a peer threw before reaching it | "The rendezvous was broken", reported next to the peer's own exception |
+| a peer threw before reaching it | "The rendezvous was broken", reported next to the peer's own exception; a worker the rendezvous had already released is not failed when a peer throws right after it |
 | a peer returned, or is blocked, before calling it | "The rendezvous timed out after N ms with K of M workers arrived" |
-| the round was cancelled | "Interrupted while waiting at the rendezvous" |
+| the round was cancelled | "Interrupted while waiting at the rendezvous"; a worker a peer interrupts just as the meeting completes is not failed, and returns with its interrupt flag set ([#2204](https://github.com/PIsberg/async-test-lib/issues/2204)) |
 
 Called outside an `@AsyncTest` worker it throws `IllegalStateException`. A round of more than
 65,535 workers opens no rendezvous, and calling it there throws the same.
@@ -186,6 +256,33 @@ interleaved like a worker, and an untimed `join` on it waits inside the schedule
 ([#1024](https://github.com/PIsberg/async-test-lib/issues/1024)); on a thread the agent did not
 see started, such as an executor's, it does nothing. A controlled run whose workers reach no point at all interleaves
 nothing, and says so once at INFO (`runner.schedule.unpointed`).
+
+Two costs come with the schedule, both measured on the async-findings corpus
+([#2107](https://github.com/PIsberg/async-test-lib/issues/2107)):
+
+- **A body that spends its time in woven code runs slower.** Every point is a hand-off through the
+  schedule's lock. Liquibase 5.0.4 updating six H2 databases a round took 103 s for 20 rounds under
+  the schedule, against 28 s free-running (JDK 27, 16 cores). Two thread dumps 10 s apart showed
+  every worker moving through scheduling points at H2's and Liquibase's field accesses: slow, not
+  stuck. Give such a test a larger `timeoutMs`. A longer budget does not make the schedule find
+  this defect: both runs that finished missed it
+  ([#2112](https://github.com/PIsberg/async-test-lib/issues/2112)).
+- **The schedule makes few switches of its own.** It is PCT at depth 3 by default: two random priority drops
+  per round, plus a drop to the lowest priority for a worker chosen 1,000 steps in a row
+  (`SPIN_LIMIT`, which keeps a spinning worker from starving the one it waits for). It also
+  switches when a lock a passed-over worker needs is released, when a worker starts a thread, and
+  at a rendezvous. A window that needs one worker switched out twice, the two switches a few points
+  apart, in code with no tracked lock, started thread or rendezvous, is reached only through
+  switches the schedule did not choose (escapes). Dropwizard Metrics 4.2.40's `counter(name)`
+  racing `remove(name)` is one: the loser of `putIfAbsent` must be switched out before that
+  call, while another worker registers, and again before its second `get`, while another removes.
+  The 6 catches whose escapes were read all came in rounds with 1 to 5 escapes, while free-running
+  threads caught it in all 10 runs of the usefulness comparison
+  ([async-findings usefulness](analysis/async-findings-usefulness.md)).
+  `@AsyncTest(controlledSchedule = true, scheduleDepth = 4)` makes a third drop, which brings such a
+  window within reach (`ScheduleDepthTest`, 1.17.0). It is not a better default: each extra drop has
+  to fall where the bug needs it too, so a bug that needs only two is found less often. A seed
+  replays only at the depth it was drawn at.
 
 ## Checking that results are linearizable: `OperationHistory` (1.13.0, experimental)
 
@@ -252,13 +349,47 @@ fails on the first that has no linearization, whose run throws (a crash, a timeo
 denial) or that the search cannot decide. A scenario one worker runs alone is checked once. The design and its limits are in
 [analysis/linearizability-checking.md](analysis/linearizability-checking.md#the-smallest-failing-scenario-1025).
 
-### Ready-made specs (1.16.0)
+### The object as its own model: `sequentialRuns()` (1.15.2)
+
+When the object is right as long as nothing runs at the same time, it can be its own model:
+`HISTORY.sequentialRuns()` is a spec that, to learn what an operation may return, builds a fresh
+object, replays the operations before it one at a time with the actions declared through
+`operation(...)`, then runs it. No state, copy or step to write.
+
+```java
+private static final OperationHistory<ConcurrentMap<String, String>> HISTORY =
+        OperationHistory.<ConcurrentMap<String, String>>of(MyRegion::new)
+                .operation("putIfAbsent", random -> "a", (map, v) -> map.putIfAbsent("k", (String) v))
+                .operation("remove", random -> "a", (map, v) -> map.remove("k", v));
+
+static {
+    HISTORY.verifiedAgainst(HISTORY.sequentialRuns());
+}
+
+@AsyncTest(threads = 8, invocations = 100)
+void conditionalRemove() {
+    HISTORY.generate(2);
+}
+```
+
+A `remove(k, v)` that returns `true` to two racers after one create, Geode's defect (#2030), has no
+sequential explanation and is reported. Limits: the actions run again on the checking thread outside
+the run, so they must not call `rendezvous()` or depend on their thread; results are compared with
+`equals`, so return values, not fresh objects; the object must behave the same on every sequential
+run (no clock, no randomness, no state shared between instances); and each step replays all the
+operations before it, so keep rounds small. An operation that throws when run alone in some order
+makes that order explain nothing. Recorded operations must be declared, or the check names the
+missing one.
+
+### Ready-made specs (1.15.1)
 
 | You test | Rule | Spec | Record |
 |---|---|---|---|
 | A cache | a read that starts after a write has finished sees it, or a newer one | `SequentialSpec.latestWrite(key -> initialValue)` | `write` with `Map.entry(key, value)` around the change of the source; `read` with the key |
 | A loader callers share | a waiter does not accept a fetch that began before the waiter's own request | the same | the same: `write` is the change of the source, `read` the load |
 | A pool | nothing is lent to two callers at once, and at most `limit` items are out | `SequentialSpec.loans(limit)` | `borrow`, returning the item or `null`; `giveBack` with the item |
+| A pool that must lend clean items: a connection, a lock, a buffer (1.15.2) | the `loans` rules, and every item lent is clean | `SequentialSpec.cleanLoans(limit)` | `borrow` returning `new SequentialSpec.Lent(item, clean)`, with `clean` from the test's own probe at the lend, or `null`; `giveBack` with the item |
+| A claim: insert-if-absent, a compare-and-swap, a dedup id, a per-user limit (1.15.2) | at most `limit` callers hold one key at once | `SequentialSpec.winners(limit)` | `claim` with the key, returning `true` or a new id for a win and `false` or `null` for a loss; `release` with the key, if a win can be given back |
 
 ```java
 private static final OperationHistory<Accounts> HISTORY = OperationHistory.of(Accounts::new)
@@ -276,6 +407,9 @@ void readsSeeWrites() {
 - **A cache's size:** call `AsyncTestContext.rendezvous()` when the workers are done, then assert
   `cache.size() <= limit`. Before that a cache may be over its limit for a moment.
 - **A counter:** it needs no ready-made spec; see the first example in this section.
+- **Claims:** a call that refuses by throwing, such as `putSafe`, is wrapped to return `false`;
+  a claim that threw won nothing. A loss is always accepted, so `winners` checks only that no key
+  has too many winners, not that a caller lost only when the key was taken.
 - **Pools:** items are told apart by identity. A pool that hands out a new wrapper each time
   needs the wrapped object recorded instead. A pool that takes items back by itself does not fit.
 
@@ -319,8 +453,40 @@ static void check() {
 | `assertAtMostOnce(event)` | it happened zero or one times |
 | `assertCount(event, n)` | it happened exactly `n` times |
 | `recordValue(value)` / `assertDistinct()` | no value was recorded twice (compared with `equals`) |
+| `expectCallback(call)` / `recordCallback(call, outcome)` / `assertCalledBackOnce()` (1.15.2) | every call's callback ran exactly once: not twice (a response and a timeout), and not never |
+| `recordCancelled(call)` / `recordCallback(call, outcome)` / `assertNotCalledBackAfterCancel(grace)` (1.17.0) | no callback of a cancelled call ran more than `grace` after the cancel returned |
+| `recordState(subject, state)` / `assertStateOrder(initial, legal)` / `assertLastState(subject, actual)` (1.17.0) | an observer was told state changes in an order they can happen in, and ended on the real state |
+| `recordSubmission(id, accepted)` / `recordRun(id)` / `assertRunAtMostOnce()` (1.15.2) | a job, listener or event ran at most once per id, once when a submission of it was accepted, and not when every submission was refused |
+| `recordAck(effect, Ack.ACKED / FAILED / UNKNOWN)` / `assertAcknowledgedApplied(found)` (1.15.2) | what each caller was told matches a final read: an acknowledged effect is there exactly once, a failed one is not, an unknown one at most once |
 
 A failure names the count and the first threads that recorded the event, or lists the duplicated
-values. Totals are per run, not per round. The collector is lock-free, so it adds no contention of
+values. A callback failure lists each call answered twice with what it was told, in order
+(`req-7 (response, timeout)`), and each announced call nobody answered. Announce a call with
+`expectCallback` when it is sent, record from the listener, and a timer racing the receiver
+(#1970) or a cancelled request whose handler is never told (#1967) shows up after the run.
+For a call that can be cancelled (#1971), call `recordCancelled` right after `cancel()`, `close()` or
+`removeListener` returned and keep the body waiting past the retry or timer that must no longer fire.
+`grace` covers a callback already on its way at the cancel: pick it well under that retry's delay.
+The check fails when no cancel was recorded, since it then checked nothing. Give both calls an equal
+key: a future on one side and its request id on the other never meet, and the check passes.
+For an observer of state changes (#2023), call `recordState` as its first statement and pass
+`assertStateOrder` the state before the first change and what may follow each state, such as
+`Map.of(CLOSED, Set.of(OPEN), OPEN, Set.of(HALF_OPEN), HALF_OPEN, Set.of(OPEN, CLOSED))`. A library
+that tells the observer after its compare-and-set, on whichever thread won, can tell it `OPEN` twice.
+Read first whether the library promises an order at all. A subject made anew each round needs a key of
+its own, the instance or its name and the round, or its first change is judged as following the last
+round's last. `assertLastState` also fails for a subject whose observer was told nothing, so ask it
+only of one that changed state.
+For at most once (#1939), record each competing submission with what the caller was told and
+each run from wherever the work runs, the job's step or the listener, on any thread. Two callers
+both told "accepted" for one run pass, since an idempotent submit may answer that way; a check
+that the second caller must be refused stays the test's own. Call `assertRunAtMostOnce()` after
+the run, or from the body after a rendezvous that waits for the round's work.
+For acknowledged means applied (#1938), record what each caller was told about an operation whose
+effect a final read can find (a row, a message), then pass that read to
+`assertAcknowledgedApplied`, one element per occurrence. A failed commit that kept its rows, a
+returned commit whose write is gone, and a rolled back message that was delivered all show up as
+named effects. Data the test seeded and never recorded is not judged. When each round has a store
+of its own, keep one `RunOutcomes` per round. Totals are per run, not per round. The collector is lock-free, so it adds no contention of
 its own and no detector sees it. An instance field works as well as a static one, because the
 runner drives every round against one test instance; assert in `@AfterEach` then.

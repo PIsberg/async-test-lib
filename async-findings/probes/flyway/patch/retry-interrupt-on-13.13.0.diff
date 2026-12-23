@@ -1,0 +1,25 @@
+--- a/flyway-core/src/main/java/org/flywaydb/core/internal/command/DbSchemas.java
++++ b/flyway-core/src/main/java/org/flywaydb/core/internal/command/DbSchemas.java
+@@ -124,7 +124,9 @@
+                     LOG.debug("Schema creation failed. Retrying in 1 sec ...");
+                     Thread.sleep(1000);
+                 } catch (InterruptedException e1) {
+-                    // Ignore
++                    // the caller wants to stop: keep its interrupt and give up with the failure at hand
++                    Thread.currentThread().interrupt();
++                    throw e;
+                 }
+             }
+         }--- a/flyway-core/src/main/java/org/flywaydb/core/internal/schemahistory/JdbcTableSchemaHistory.java
++++ b/flyway-core/src/main/java/org/flywaydb/core/internal/schemahistory/JdbcTableSchemaHistory.java
+@@ -146,7 +146,9 @@
+                             LOG.debug("Schema History table creation failed. Retrying in 1 sec ...");
+                             Thread.sleep(1000);
+                         } catch (InterruptedException e1) {
+-                            // Ignore
++                            // the caller wants to stop: keep its interrupt and give up with the failure at hand
++                            Thread.currentThread().interrupt();
++                            throw e;
+                         }
+                     }
+                 }

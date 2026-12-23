@@ -1,16 +1,18 @@
 package com.example.regressions.jberet;
 
+// caught-by #1904: SPEC RunOutcomes.assertRunAtMostOnce
+
+import com.example.regressions.usefulness.Usefulness;
 import jakarta.batch.operations.JobExecutionNotMostRecentException;
 import jakarta.batch.operations.JobOperator;
 import jakarta.batch.runtime.BatchRuntime;
 import jakarta.batch.runtime.BatchStatus;
+import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
-import se.deversity.asynctest.AsyncTestContext;
-import se.deversity.asynctest.AsyncTestRunner;
+import se.deversity.asynctest.RunOutcomes;
 
 import java.util.Map;
 import java.util.Properties;
-import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.locks.ReentrantLock;
@@ -33,17 +35,19 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  *
  * <p>Each round has a job instance of its own whose first execution failed. Its two workers meet at
  * a rendezvous and restart that execution at once, then wait for what they started. The invariant:
- * the instance completes exactly once, one restart is accepted and the other refused. The runner
+ * the instance completes at most once, and once when a restart was accepted, which
+ * {@link RunOutcomes#assertRunAtMostOnce()} checks with each restart as a submission and each
+ * completed step as a run (#1939). The runner
  * stops at the first failing round, so the 20-round cap costs time only when the defect does not
  * show. The twin makes the two restarts under one lock, so the second sees the first's execution
- * and is refused, and asserts one completion, one accepted and one refused restart in every round.
+ * and is refused, and passes the same check in every round.
  */
 class ConcurrentRestartTest {
 
     private static final JobOperator OPERATOR = BatchRuntime.getJobOperator();
 
-    /** One round's failed execution and what its two restarts did. */
-    private record Round(long failed, long instance, Set<Long> accepted, AtomicInteger refused) {
+    /** One round's failed execution and its job instance. */
+    private record Round(long failed, long instance) {
     }
 
     private static Properties fail(boolean fail) {
@@ -58,8 +62,7 @@ class ConcurrentRestartTest {
         if (status != BatchStatus.FAILED) {
             throw new IllegalStateException("the first execution of round " + n + " ended " + status + ", not FAILED");
         }
-        return new Round(failed, OPERATOR.getJobInstance(failed).getInstanceId(), ConcurrentHashMap.newKeySet(),
-                new AtomicInteger());
+        return new Round(failed, OPERATOR.getJobInstance(failed).getInstanceId());
     }
 
     /** Waits up to 30 seconds for an execution to end and returns how it ended. */
@@ -82,35 +85,36 @@ class ConcurrentRestartTest {
     }
 
     /** The restart an application makes; a refusal by the documented exception is the correct answer. */
-    private static Long restart(Round round) {
+    private static Long restart(Round round, RunOutcomes outcomes) {
         try {
             long execution = OPERATOR.restart(round.failed(), fail(false));
-            round.accepted().add(execution);
+            outcomes.recordSubmission(round.instance(), true);
             return execution;
         } catch (JobExecutionNotMostRecentException refused) {
-            round.refused().incrementAndGet();
+            outcomes.recordSubmission(round.instance(), false);
             return null;
         }
     }
 
     private static void run(boolean serialized) throws Throwable {
+        RunOutcomes outcomes = Pay.track();
         AtomicInteger bodies = new AtomicInteger();
         Map<Integer, Round> rounds = new ConcurrentHashMap<>();
         ReentrantLock restarting = new ReentrantLock();
-        AsyncTestRunner.run(config(2, 20).build(), () -> {
+        Usefulness.run(config(2, 20).build(), () -> {
             int body = bodies.getAndIncrement();
             Round round = rounds.computeIfAbsent(body / 2, ConcurrentRestartTest::newRound);
-            AsyncTestContext.rendezvous(); // both workers hold the same failed execution
+            Usefulness.meet(); // both workers hold the same failed execution
             Long execution;
             if (serialized) {
                 restarting.lock();
                 try {
-                    execution = restart(round);
+                    execution = restart(round, outcomes);
                 } finally {
                     restarting.unlock();
                 }
             } else {
-                execution = restart(round);
+                execution = restart(round, outcomes);
             }
             if (execution != null) {
                 BatchStatus status = await(execution);
@@ -118,27 +122,19 @@ class ConcurrentRestartTest {
                     throw new AssertionError("restarted execution " + execution + " ended " + status);
                 }
             }
-            AsyncTestContext.rendezvous(); // every accepted restart has run to its end
+            Usefulness.meet(); // every accepted restart has run to its end
             if (body % 2 == 0) {
-                int completed = Pay.completions(round.instance());
-                if (completed > 1) {
-                    throw new AssertionError("job instance " + round.instance() + " completed " + completed
-                            + " times: " + round.accepted().size() + " of 2 concurrent restarts of its failed execution"
-                            + " were accepted");
-                }
-                if (completed != 1 || round.accepted().size() != 1 || round.refused().get() != 1) {
-                    throw new AssertionError("round " + body / 2 + ": completed " + completed + ", accepted "
-                            + round.accepted().size() + ", refused " + round.refused().get() + "; expected 1, 1, 1");
-                }
+                outcomes.assertRunAtMostOnce();
             }
         });
     }
 
     @Test
+    @Tag("async-finding-1904")
     void twoConcurrentRestartsOfOneFailedExecutionAreBothAcceptedAndRunTheJobTwice() {
         Throwable thrown = assertThrows(Throwable.class, () -> run(false));
-        assertTrue(causeChain(thrown).contains("completed 2 times: 2 of 2 concurrent restarts of its failed execution"
-                + " were accepted"), causeChain(thrown));
+        assertTrue(causeChain(thrown).contains("ran more than once")
+                && causeChain(thrown).contains("(ran 2 times, 2 of 2 submissions accepted)"), causeChain(thrown));
     }
 
     @Test

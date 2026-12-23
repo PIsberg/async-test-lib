@@ -30,6 +30,8 @@ Also tried and clean: `ExtensionLoader.getExtensionClasses` double-checked load 
 
 `gh search issues --repo apache/dubbo` for "ActiveLimitFilter", "ActiveLimitFilter interrupt", "InterruptedException ignore", "actives wait interrupted": nothing about the swallowed interrupt. Related but different: #16455 (open, active counts leak on downstream limit exceptions, PRs #16456 and #16461), #9566 (open, consumer actives cannot work). Not known upstream as far as I found.
 
+Reported upstream on 2026-12-07 as [apache/dubbo#16681](https://github.com/apache/dubbo/issues/16681), see [the upstream reports list](../upstream-reports.md).
+
 ## async-test-lib
 
 `InterruptTest` and `CallTest`, `detectAll = true`, 8 workers x 200 rounds and 4 x 5.

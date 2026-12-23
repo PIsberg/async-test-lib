@@ -19,7 +19,7 @@ Picked for severity: JBeret is the Jakarta Batch implementation in WildFly, and 
 
 Cause, read in the 3.2.0.Final sources: `AbstractJobOperator.restart` reads the old execution's status, which stays `FAILED` after a restart, and `restartFailedOrStopped` checks that it is still the most recent execution of the instance, then creates a new one. No lock or transaction spans the check and the insert. The two methods are unchanged on main (2026-12-03).
 
-Not reported upstream. JBeret tracks issues in Jira, which was not searched successfully; a web search and a GitHub search of jberet/jsr352 found nothing.
+Not reported upstream at the time. JBeret tracks issues in Jira, which was not searched successfully; a web search and a GitHub search of jberet/jsr352 found nothing. Reported upstream on 2026-12-06 as [jberet/jsr352#783](https://github.com/jberet/jsr352/issues/783), see [the upstream reports list](../upstream-reports.md).
 
 ## Apache Jena 6.3.0: held
 

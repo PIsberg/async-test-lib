@@ -4,8 +4,11 @@ import se.deversity.asynctest.DetectorFailurePolicy;
 import se.deversity.asynctest.report.Violation;
 import java.time.Instant;
 import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.TimeUnit;
@@ -58,7 +61,7 @@ import org.jspecify.annotations.Nullable;
  * worker of a fixture-owned pool, is not reported (#1576), as an executor closed there is not
  * (#996).
  */
-public class ThreadLeakDetector {
+public class ThreadLeakDetector implements RoundScoped {
 
     private static final class ThreadState {
         final String name;
@@ -70,11 +73,15 @@ public class ThreadLeakDetector {
         volatile @Nullable Thread thread;
         volatile boolean terminated = false;
 
-        ThreadState(Thread thread, String name) {
+        /** The round the thread was started in, {@code 0} before the first round began. */
+        final int round;
+
+        ThreadState(Thread thread, String name, int round) {
             this.thread = thread;
             this.name = name;
             this.startTime = System.currentTimeMillis();
             this.creationStack = Thread.currentThread().getStackTrace();
+            this.round = round;
         }
     }
 
@@ -94,6 +101,9 @@ public class ThreadLeakDetector {
      */
     private final Map<Long, ThreadState> trackedThreads = new ConcurrentHashMap<>();
     private final AtomicInteger initialThreadCount = new AtomicInteger(0);
+
+    /** How many rounds have begun: none when the detector is used outside a run. */
+    private final AtomicInteger rounds = new AtomicInteger();
     private volatile int maxThreadCount = 0;
     private volatile boolean enabled = true;
     private volatile boolean autoMode = false;
@@ -130,11 +140,20 @@ public class ThreadLeakDetector {
         if (!enabled || thread == null) {
             return;
         }
-        trackedThreads.put(thread.threadId(), new ThreadState(thread, name));
+        trackedThreads.put(thread.threadId(), new ThreadState(thread, name, rounds.get()));
         int currentCount = Thread.activeCount();
         if (currentCount > maxThreadCount) {
             maxThreadCount = currentCount;
         }
+    }
+
+    /**
+     * Counts the round beginning, so that a creation site that started threads in one round of
+     * several can be told from one that starts them on every call (#1963).
+     */
+    @Override
+    public void markInvocationStart() {
+        rounds.incrementAndGet();
     }
 
     /**
@@ -170,7 +189,9 @@ public class ThreadLeakDetector {
     /**
      * Internal: the "still alive" findings {@link #analyzeLeaks()} held back, for the threads still
      * alive now that the test's {@code @AfterEach} methods have run (#1576). Waits up to
-     * {@value #TEARDOWN_GRACE_MILLIS} ms in all for them to finish first.
+     * {@value #TEARDOWN_GRACE_MILLIS} ms in all for them to finish first. It keeps holding the threads
+     * it reports, so a later call, once the class's {@code @AfterAll} methods have run, asks about
+     * those again (#2080).
      *
      * @return report of the threads that teardown did not stop either
      * @since 1.15.0
@@ -178,15 +199,19 @@ public class ThreadLeakDetector {
     public ThreadLeakReport analyzeAfterTeardown() {
         List<ThreadLeakEvent> leaks = new ArrayList<>();
         long deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(TEARDOWN_GRACE_MILLIS);
+        Set<StackTraceElement> oneRound = sitesOfOneRound();
+        List<ThreadState> stillAlive = new ArrayList<>();
         for (ThreadState state : heldUntilTeardown) {
             Thread trackedThread = state.thread;
             if (state.terminated || trackedThread == null || !awaitEnd(trackedThread, deadline)) {
                 continue;
             }
+            stillAlive.add(state);
             leaks.add(new ThreadLeakEvent(state.name, trackedThread, state.startTime, state.creationStack,
-                    "Thread started but never terminated (still alive after the test's @AfterEach)"));
+                    "Thread started but never terminated (still alive after the test's teardown)",
+                    startedInOneRound(state, oneRound)));
         }
-        heldUntilTeardown.clear();
+        heldUntilTeardown.retainAll(stillAlive);
         holdUntilTeardown = false;
         ThreadLeakReport report = new ThreadLeakReport(leaks, trackedThreads.size(),
                 (int) trackedThreads.values().stream().filter(s -> s.terminated).count(), maxThreadCount, autoMode);
@@ -225,6 +250,7 @@ public class ThreadLeakDetector {
         heldUntilTeardown.clear();
 
         // Check tracked threads
+        Set<StackTraceElement> oneRound = sitesOfOneRound();
         for (ThreadState state : trackedThreads.values()) {
             if (!state.terminated) {
                 // Snapshot the volatile reference once: a concurrent recordThreadEnd()
@@ -239,7 +265,8 @@ public class ThreadLeakDetector {
                         trackedThread,
                         state.startTime,
                         state.creationStack,
-                        "Thread started but never terminated (still alive)"
+                        "Thread started but never terminated (still alive)",
+                        startedInOneRound(state, oneRound)
                     ));
                 }
             }
@@ -269,6 +296,45 @@ public class ThreadLeakDetector {
         );
         report801.fillStructuredViolations();
         return DetectorFailurePolicy.checkedReport(this, report801);
+    }
+
+    /**
+     * {@return the creation sites whose every thread was started in one round of a run of two or
+     * more, or none outside a run}
+     *
+     * <p>A lazily built process-wide thread, a watchdog, a selector or a timer, is started by the
+     * first use of its owner and reused by every later one, so its site starts threads in one round
+     * and never again; a body that leaks a thread per call starts one at the same site in every
+     * round (#1963). With one round the two look the same, so nothing is returned.
+     */
+    private Set<StackTraceElement> sitesOfOneRound() {
+        if (rounds.get() < 2) {
+            return Set.of();
+        }
+        Map<StackTraceElement, Integer> roundOf = new HashMap<>();
+        Set<StackTraceElement> several = new HashSet<>();
+        for (ThreadState state : trackedThreads.values()) {
+            StackTraceElement site = SiteCapture.firstUserFrame(state.creationStack);
+            if (site == null) {
+                continue;
+            }
+            Integer seen = roundOf.putIfAbsent(site, state.round);
+            if (seen != null && seen != state.round) {
+                several.add(site);
+            }
+        }
+        Set<StackTraceElement> once = new HashSet<>(roundOf.keySet());
+        once.removeAll(several);
+        return once;
+    }
+
+    /** {@return whether {@code state}'s creation site is one of {@code oneRound}} */
+    private static boolean startedInOneRound(ThreadState state, Set<StackTraceElement> oneRound) {
+        if (oneRound.isEmpty()) {
+            return false;
+        }
+        StackTraceElement site = SiteCapture.firstUserFrame(state.creationStack);
+        return site != null && oneRound.contains(site);
     }
 
     /**
@@ -315,14 +381,30 @@ public class ThreadLeakDetector {
          */
         final boolean processWide;
 
+        /**
+         * Whether that daemon was instead started by a first use only: its creation site started
+         * threads in one round of several and none after, as a lazily built watchdog, selector or
+         * timer does (#1963).
+         */
+        final boolean firstUseOnly;
+
         ThreadLeakEvent(String threadName, @Nullable Thread thread, long startTime,
                        StackTraceElement @Nullable [] creationStack, String reason) {
+            this(threadName, thread, startTime, creationStack, reason, false);
+        }
+
+        ThreadLeakEvent(String threadName, @Nullable Thread thread, long startTime,
+                       StackTraceElement @Nullable [] creationStack, String reason,
+                       boolean startedInOneRound) {
             this.threadName = threadName;
             this.thread = thread;
             this.startTime = startTime;
             this.creationStack = creationStack;
             this.reason = reason;
-            this.processWide = thread != null && thread.isDaemon() && startedInStaticInitializer(creationStack);
+            boolean daemon = thread != null && thread.isDaemon();
+            boolean inInitializer = daemon && startedInStaticInitializer(creationStack);
+            this.firstUseOnly = daemon && !inInitializer && startedInOneRound;
+            this.processWide = inInitializer || firstUseOnly;
         }
 
         private static boolean startedInStaticInitializer(StackTraceElement @Nullable [] stack) {
@@ -377,34 +459,43 @@ public class ThreadLeakDetector {
          * <p>A tracked thread the test started, never recorded as ended, and that
          * {@link Thread#isAlive()} still answers for is a {@link TrustTier#VERDICT} on
          * {@link DetectorTrust.Evidence#OBSERVED} evidence; it is the only path that carries its
-         * {@link Thread}, except a daemon a static initializer started, which is a
-         * {@link TrustTier#PROMPT} (#1963). Growth of {@link Thread#activeCount()} in the opt-in auto mode counts every
+         * {@link Thread}, except a daemon a static initializer started, or one whose creation site
+         * started threads in only one round of several, the first use of a lazily built thread,
+         * which is a {@link TrustTier#PROMPT} (#1963). Growth of {@link Thread#activeCount()} in the opt-in auto mode counts every
          * thread in the group, the test's or not, so it stays a {@link TrustTier#PROMPT}; before
-         * this the whole detector was rated by it. Every grade keeps the severity the gate has
-         * always read for this report.
+         * this the whole detector was rated by it. Every grade is {@code HIGH}, as the structured
+         * findings are (#1583).
          */
         @Override
         public List<GradedFindings.Grade> grades() {
             if (leaks.isEmpty()) {
                 return List.of();
             }
-            IssueSeverity severity = DetectorDefaultSeverity.of(ThreadLeakDetector.class.getSimpleName(), toString());
+            IssueSeverity severity = IssueSeverity.HIGH;
             List<GradedFindings.Grade> out = new ArrayList<>(leaks.size());
             for (ThreadLeakEvent leak : leaks) {
                 // A daemon a static initializer started is the class's own, not the test's: a prompt (#1963).
                 boolean tracked = leak.thread != null && !leak.processWide;
                 out.add(new GradedFindings.Grade(severity,
                         tracked ? TrustTier.VERDICT : TrustTier.PROMPT,
-                        leak.threadName + ": " + leak.reason
-                                + (leak.processWide
-                                        ? " (a daemon started by a static initializer, so it belongs to the class and lives for the JVM; check that it is meant to)"
-                                        : ""),
+                        leak.threadName + ": " + leak.reason + processWideNote(leak),
                         tracked ? DetectorTrust.Evidence.OBSERVED : DetectorTrust.Evidence.HEURISTIC));
             }
             return List.copyOf(out);
         }
 
-        /** The findings as Violations, at the severity the text resolved to (#801). */
+        /** {@return why {@code leak} is graded a prompt, or nothing when it is not} */
+        private static String processWideNote(ThreadLeakEvent leak) {
+            if (leak.firstUseOnly) {
+                return " (a daemon its site started in one round only, on first use, as a lazily built"
+                        + " process-wide thread is, so it lives for the JVM; check that it is meant to)";
+            }
+            return leak.processWide
+                    ? " (a daemon started by a static initializer, so it belongs to the class and lives for the JVM; check that it is meant to)"
+                    : "";
+        }
+
+        /** The findings as Violations, at the severity this detector states. */
         public final List<Violation> structuredViolations = new ArrayList<>();
 
         /** Adds a Violation per finding, worded as its text line (#801); called once before the report is returned. */
@@ -412,9 +503,8 @@ public class ThreadLeakDetector {
             if (!hasIssues()) {
                 return;
             }
-            // The severity the failOn gate read from this text before #801: a marker in it,
-            // else the value DetectorDefaultSeverity declared for the detector.
-            IssueSeverity severity = IssueSeverity.markedIn(toString()).orElse(IssueSeverity.MEDIUM);
+            // HIGH, as grades() states it for the failOn gate, whatever a name in the text spells (#1583).
+            IssueSeverity severity = IssueSeverity.HIGH;
             for (ThreadLeakEvent leak : leaks) {
                 structuredViolations.add(new Violation("ThreadLeaks", severity,
                         leak.threadName + ": " + leak.reason, List.of(), Map.of(), Instant.now()));

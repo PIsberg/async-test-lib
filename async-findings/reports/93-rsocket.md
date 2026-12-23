@@ -34,6 +34,8 @@ The RSocket protocol leaves detection of dead transports to the application ("TC
 
 Searched the rsocket-java tracker for resume with half-open, keepalive timeout, network switch and a pending previous connection. No report of this was found. [#973](https://github.com/rsocket/rsocket-java/issues/973) (closed) is an earlier "Local and remote state disagreement"; [#1134](https://github.com/rsocket/rsocket-java/issues/1134) (open) is a different way a resumable session ends. Nothing was filed upstream.
 
+Reported upstream on 2026-12-07 as [rsocket/rsocket-java#1136](https://github.com/rsocket/rsocket-java/issues/1136), see [the upstream reports list](../upstream-reports.md).
+
 ## What held
 
 With two-sided cuts, resumption was exact in every run:

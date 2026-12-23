@@ -1,0 +1,28 @@
+--- a/org/apache/thrift/server/TThreadedSelectorServer.java
++++ b/org/apache/thrift/server/TThreadedSelectorServer.java
+@@ -233,13 +233,25 @@
+   /** Joins the accept and selector threads and shuts down the executor service. */
+   @Override
+   protected void waitForShutdown() {
++    boolean interrupted = false;
+     try {
+       joinThreads();
+     } catch (InterruptedException e) {
+       // Non-graceful shutdown occurred
+       LOGGER.error("Interrupted while joining threads!", e);
++      interrupted = true;
++      // the accept and selector threads are still running: stop them and wait for them before returning
++      stop();
++      try {
++        joinThreads();
++      } catch (InterruptedException again) {
++        // give up waiting
++      }
+     }
+     gracefullyShutdownInvokerPool();
++    if (interrupted) {
++      Thread.currentThread().interrupt();
++    }
+   }
+ 
+   protected void joinThreads() throws InterruptedException {

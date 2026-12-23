@@ -1,0 +1,23 @@
+--- a/org/apache/commons/jcs3/access/CacheAccess.java
++++ b/org/apache/commons/jcs3/access/CacheAccess.java
+@@ -209,12 +209,16 @@
+     @Override
+     public void putSafe( final K key, final V value )
+     {
+-        if ( this.getCacheControl().get( key ) != null )
++        // check and put under one lock per region, so two callers cannot both find the key absent
++        synchronized ( this.getCacheControl() )
+         {
+-            throw new ObjectExistsException( "putSafe failed.  Object exists in the cache for key [" + key
+-                + "].  Remove first or use a non-safe put to override the value." );
++            if ( this.getCacheControl().get( key ) != null )
++            {
++                throw new ObjectExistsException( "putSafe failed.  Object exists in the cache for key [" + key
++                    + "].  Remove first or use a non-safe put to override the value." );
++            }
++            put( key, value );
+         }
+-        put( key, value );
+     }
+ 
+     /**

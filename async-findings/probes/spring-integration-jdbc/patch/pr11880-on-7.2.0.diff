@@ -1,0 +1,19 @@
+--- a/spring-integration-jdbc/src/main/java/org/springframework/integration/jdbc/lock/JdbcLockRegistry.java
++++ b/spring-integration-jdbc/src/main/java/org/springframework/integration/jdbc/lock/JdbcLockRegistry.java
+@@ -58,6 +58,7 @@
+  * @author Eddie Cho
+  * @author Jiwoo Lee
+  * @author Li Yifan
++ * @author Seunghyeon An
+  *
+  * @since 4.3
+  */
+@@ -355,7 +356,7 @@
+ 		private boolean doLock(Duration ttl) {
+ 			JdbcLockRegistry.this.lock.lock();
+ 			try {
+-				if (!JdbcLockRegistry.this.locks.containsKey(this.key)) {
++				if (JdbcLockRegistry.this.locks.get(this.key) != this) {
+ 					throw new IllegalStateException("The lock '" + this.key + "' was evicted from the exhausted cache " +
+ 							"due to its unused period for " + (System.currentTimeMillis() - this.lastUsed) +
+ 							" milliseconds. Obtain a fresh one from " + JdbcLockRegistry.this);

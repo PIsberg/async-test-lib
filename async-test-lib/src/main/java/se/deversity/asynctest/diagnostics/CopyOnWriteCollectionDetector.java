@@ -161,7 +161,7 @@ public class CopyOnWriteCollectionDetector extends AbstractInstanceDetector<Copy
 
         int totalCollections = 0;
         final List<String> writeHeavyViolations = new ArrayList<>();
-        /** The findings as Violations, at the severity the text resolved to (#801). */
+        /** The findings as Violations, at the severity this detector states. */
         public final List<Violation> structuredViolations = new ArrayList<>();
         final Map<String, String>    collectionActivity   = new ConcurrentHashMap<>();
 

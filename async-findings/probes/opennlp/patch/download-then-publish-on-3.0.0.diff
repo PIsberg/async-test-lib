@@ -1,0 +1,38 @@
+--- a/opennlp-core/opennlp-runtime/src/main/java/opennlp/tools/util/DownloadUtil.java
++++ b/opennlp-core/opennlp-runtime/src/main/java/opennlp/tools/util/DownloadUtil.java
+@@ -27,6 +27,7 @@
+ import java.net.URL;
+ import java.nio.charset.StandardCharsets;
+ import java.nio.file.AtomicMoveNotSupportedException;
++import java.nio.file.FileAlreadyExistsException;
+ import java.nio.file.Files;
+ import java.nio.file.Path;
+ import java.nio.file.Paths;
+@@ -162,10 +163,24 @@
+     if (!Files.exists(localFile)) {
+       logger.debug("Downloading model to {}.", localFile);
+ 
+-      try (final InputStream in = url.openStream()) {
+-        Files.copy(in, localFile, StandardCopyOption.REPLACE_EXISTING);
++      // PATCH: download to a temporary name, verify there, then publish it with one move
++      final Path temporary = Files.createTempFile(homeDirectory, filename, TEMP_EXTENSION);
++      try {
++        try (final InputStream in = url.openStream()) {
++          Files.copy(in, temporary, StandardCopyOption.REPLACE_EXISTING);
++        }
++        final String checksumFile = downloadChecksumFile(url + CHECKSUM_EXTENSION, temporary);
++        verifyChecksum(temporary, parseChecksum(checksumFile));
++        try {
++          // the first verified copy wins; never replace a file another caller may already be reading
++          Files.move(temporary, localFile);
++          storeChecksumFile(localFile, checksumFile);
++        } catch (FileAlreadyExistsException e) {
++          logger.debug("Model file '{}' was published by another caller meanwhile.", filename);
++        }
++      } finally {
++        Files.deleteIfExists(temporary);
+       }
+-      validateModel(url + CHECKSUM_EXTENSION, localFile);
+       logger.debug("Download complete.");
+     } else {
+       logger.debug("Model file '{}' already exists. Skipping download.", filename);

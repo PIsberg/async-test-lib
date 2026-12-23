@@ -1,0 +1,12 @@
+--- a/org/apache/cxf/transport/http/HttpClientHTTPConduit.java
++++ b/org/apache/cxf/transport/http/HttpClientHTTPConduit.java
+@@ -682,7 +682,8 @@
+         }
+ 
+         @Override
+-        public long contentLength() {
++        public synchronized long contentLength() {
++            // close() and subscribe() set stream to null under this lock
+             if (stream != null) {
+                 contentLen = stream.contentLen;
+             }

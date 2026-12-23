@@ -1,0 +1,12 @@
+--- a/org/apache/velocity/util/DuckType.java
++++ b/org/apache/velocity/util/DuckType.java
+@@ -47,7 +47,8 @@
+         SIZE("size");
+ 
+         final String name;
+-        final Map<Class<?>, Object> cache = new HashMap<>();
++        // read and written by every rendering thread
++        final Map<Class<?>, Object> cache = new java.util.concurrent.ConcurrentHashMap<>();
+ 
+         Types(String name)
+         {

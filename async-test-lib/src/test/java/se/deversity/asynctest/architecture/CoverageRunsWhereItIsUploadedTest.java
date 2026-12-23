@@ -28,31 +28,35 @@ class CoverageRunsWhereItIsUploadedTest {
 
     private static final String WORKFLOW = ".github/workflows/tests.yml";
 
-    /** The one leg whose coverage anyone reads. */
-    private static final String UPLOADS_COVERAGE =
-            "UPLOADS_COVERAGE: ${{ matrix.os == 'ubuntu-latest' && matrix.java-version == '21' }}";
+    /** The one JDK whose coverage anyone reads; the shards and the Test Suite jobs run on Ubuntu alone. */
+    private static final String UPLOADS_COVERAGE = "UPLOADS_COVERAGE: ${{ matrix.java-version == '21' }}";
 
     /** The guard every coverage step carries. */
     private static final String ON_THE_UPLOADING_LEG = "if: env.UPLOADS_COVERAGE == 'true'";
 
     @Test
-    @DisplayName("the test job decides once which leg uploads coverage")
+    @DisplayName("the shards and the Test Suite job decide with one flag which JDK carries coverage")
     void oneFlagDecidesTheUploadingLeg() {
-        assertTrue(read().contains(UPLOADS_COVERAGE),
-                WORKFLOW + " must define '" + UPLOADS_COVERAGE + "' on the test job, so the skip "
-                        + "and the coverage steps read the same answer (#899)");
+        String workflow = read();
+        int first = workflow.indexOf(UPLOADS_COVERAGE);
+        assertTrue(first >= 0 && workflow.indexOf(UPLOADS_COVERAGE, first + 1) > first,
+                WORKFLOW + " must define '" + UPLOADS_COVERAGE + "' on both the test-shard and the test "
+                        + "job, so the shards that run JaCoCo are the ones whose data the merge reads (#899)");
     }
 
     @Test
     @DisplayName("every other leg runs the suite with JaCoCo skipped")
     void theOtherLegsSkipJacoco() {
+        String shard = stepBody("Run the suite");
+        assertTrue(shard.contains("${{ env.UPLOADS_COVERAGE != 'true' && '-Djacoco.skip=true' || '' }}"),
+                "every test shard but JDK 21's must pass -Djacoco.skip=true (#899): " + shard);
         String run = stepBody("Run library tests and install artifact");
         // Quoted: the Windows legs run this step in PowerShell, which splits a bare
         // -Djacoco.skip=true at the dot and hands Maven ".skip=true" as a lifecycle phase. The
         // first dispatch of #899 failed every Windows leg that way in seconds.
-        assertTrue(run.contains("mvn clean install ${{ env.UPLOADS_COVERAGE != 'true' && '\"-Djacoco.skip=true\"' || '' }}"),
-                "the build step must pass \"-Djacoco.skip=true\", quoted so PowerShell keeps it "
-                        + "whole, on every leg that does not upload coverage (#899): " + run);
+        assertTrue(run.contains("mvn clean install \"-Djacoco.skip=true\""),
+                "the Windows legs must pass \"-Djacoco.skip=true\", quoted so PowerShell keeps "
+                        + "it whole (#899): " + run);
     }
 
     @Test

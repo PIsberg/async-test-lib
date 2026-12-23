@@ -82,8 +82,8 @@ public class CacheConcurrencyDetector extends AbstractInstanceDetector<CacheConc
         }
 
         void noteWrite(Object key) {
-            if (key == null || writerThreadsByKey.size() >= MAX_TRACKED_KEYS
-                    && !writerThreadsByKey.containsKey(key)) {
+            if (key == null || (writerThreadsByKey.size() >= MAX_TRACKED_KEYS
+                    && !writerThreadsByKey.containsKey(key))) {
                 return;
             }
             SelfGuard.RoundThreads writers = writerThreadsByKey.get(key);
@@ -271,10 +271,8 @@ public class CacheConcurrencyDetector extends AbstractInstanceDetector<CacheConc
         }
 
         if (report.hasIssues()) {
-            // The severity the failOn gate read from this text before #801: a marker in it,
-            // else the value DetectorDefaultSeverity declared for the detector.
-            IssueSeverity severity = IssueSeverity.markedIn(report.toString())
-                    .orElse(IssueSeverity.HIGH);
+            // Stated here, never read back from the text, which holds names and messages of the test (#2259).
+            IssueSeverity severity = IssueSeverity.HIGH;
             for (String finding : report.concurrentReadWrite) {
                 report.structuredViolations.add(new Violation("CacheConcurrency", severity,
                         finding, List.of(), Map.of(), Instant.now()));
@@ -322,7 +320,7 @@ public class CacheConcurrencyDetector extends AbstractInstanceDetector<CacheConc
     public static class CacheConcurrencyReport {
         private boolean enabled = true;
         final List<String> concurrentReadWrite = new ArrayList<>();
-        /** The findings as Violations, at the severity the text resolved to (#801). */
+        /** The findings as Violations, at the severity this detector states. */
         public final List<Violation> structuredViolations = new ArrayList<>();
         final List<String> iterationDuringModification = new ArrayList<>();
         final List<String> cacheStampede = new ArrayList<>();

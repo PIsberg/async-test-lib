@@ -125,7 +125,7 @@ The loss is on disk: the same value is read after reopening. One earlier snapsho
 
 ## Upstream search
 
-Searched eclipse-rdf4j/rdf4j on 2026-12-05. No issue found for the reopen failure (the message matches only the unrelated PR #6229), for the hang in `PersistentSetFactory`, or for lost updates in 6.2.0. Related: [#5978](https://github.com/eclipse-rdf4j/rdf4j/pull/5978) (open, opening 5.3.x LMDB stores), [#6124](https://github.com/eclipse-rdf4j/rdf4j/issues/6124) (open, `SERIALIZABLE` observation ownership) and its closed PR #6125, whose text reports a separate unresolved open-result scenario as `serializabilityContract=VIOLATED` on all three stores. Nothing was filed upstream; that is the owner's call.
+Searched eclipse-rdf4j/rdf4j on 2026-12-05. No issue found for the reopen failure (the message matches only the unrelated PR #6229), for the hang in `PersistentSetFactory`, or for lost updates in 6.2.0. Related: [#5978](https://github.com/eclipse-rdf4j/rdf4j/pull/5978) (open, opening 5.3.x LMDB stores), [#6124](https://github.com/eclipse-rdf4j/rdf4j/issues/6124) (open, `SERIALIZABLE` observation ownership) and its closed PR #6125, whose text reports a separate unresolved open-result scenario as `serializabilityContract=VIOLATED` on all three stores. Nothing was filed upstream at the time. Finding 5 was reported on 2026-12-06 as [eclipse-rdf4j/rdf4j#6568](https://github.com/eclipse-rdf4j/rdf4j/issues/6568), see [the upstream reports list](../upstream-reports.md).
 
 ## What held
 

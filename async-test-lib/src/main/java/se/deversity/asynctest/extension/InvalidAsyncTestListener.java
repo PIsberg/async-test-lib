@@ -105,8 +105,8 @@ public final class InvalidAsyncTestListener implements LauncherDiscoveryListener
      */
     private static boolean isOurs(Method method) {
         return AnnotationSupport.isAnnotated(method, AsyncTest.class)
-                || method.isAnnotationPresent(TestTemplate.class)
-                        && AnnotationSupport.isAnnotated(method.getDeclaringClass(), AsyncTest.class);
+                || (method.isAnnotationPresent(TestTemplate.class)
+                        && AnnotationSupport.isAnnotated(method.getDeclaringClass(), AsyncTest.class));
     }
 
     /**

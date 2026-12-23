@@ -130,6 +130,21 @@ public final class TelemetryBridge implements TelemetryEventBuffer.DrainCallback
             new java.util.concurrent.atomic.LongAdder();
 
     /**
+     * Whether this run is the only one in progress, when an access on a thread no run owns is
+     * attributed to it, opted in with {@code -Dasynctest.attributeUnownedThreads=true} (#2096);
+     * {@code null} when not opted in. Set once by the runner before its first round; read on the
+     * drain thread.
+     */
+    private volatile java.util.function.@Nullable BooleanSupplier unownedWhileAlone;
+
+    /** The runner's own thread, never attributed as a stranger: it runs the per-invocation hooks. */
+    private volatile long unownedExcluded = -1;
+
+    /** Accesses on threads no run owns that {@link #unownedWhileAlone} attributed to this run. */
+    private final java.util.concurrent.atomic.LongAdder attributedUnownedEvents =
+            new java.util.concurrent.atomic.LongAdder();
+
+    /**
      * {@link #fieldIdentifier} results, per run. The agent's identifiers are weave-time constants,
      * so the distinct set is the woven fields and accessors, and recomputing one per drained event
      * was 10% of an event's cost for a field instruction and 23% for an accessor name (measured,
@@ -565,8 +580,15 @@ public final class TelemetryBridge implements TelemetryEventBuffer.DrainCallback
             return;
         }
         if (!forwards(threadId)) {
-            droppedNonWorkerEvents.increment();
-            return;
+            // Opted in, a thread no run owns is this run's while no other run is in progress, which
+            // is the only moment it cannot be another run's (#2096). It may still be a thread an
+            // earlier run left behind; that is the trade the option documents.
+            java.util.function.BooleanSupplier alone = unownedWhileAlone;
+            if (alone == null || threadId == unownedExcluded || !alone.getAsBoolean()) {
+                droppedNonWorkerEvents.increment();
+                return;
+            }
+            attributedUnownedEvents.increment();
         }
         if (qualifiedName == null) return;
         if (settleRefutedSpeculation(threadId, qualifiedName)) {
@@ -594,7 +616,7 @@ public final class TelemetryBridge implements TelemetryEventBuffer.DrainCallback
                         storedIdentity, receiver, stamp, round);
                 return;
             }
-            if (marker || !isWrite || heldReadOf(threadId, qualifiedName, identity)) {
+            if (marker || !isWrite || heldReadOf(threadId, qualifiedName, identity, receiver)) {
                 endSpeculations(threadId);
             }
         }
@@ -697,12 +719,13 @@ public final class TelemetryBridge implements TelemetryEventBuffer.DrainCallback
      * {@return whether one of this thread's open speculations holds a read of the field
      * {@code qualifiedName} names, on the object {@code identity} names}
      */
-    private boolean heldReadOf(long threadId, String qualifiedName, int identity) {
+    private boolean heldReadOf(long threadId, String qualifiedName, int identity,
+                               @Nullable Object receiver) {
         java.util.Deque<Speculation> open = speculations.get(threadId);
         if (open == null) {
             return false;
         }
-        String field = memoizedFieldIdentifier(qualifiedName);
+        String field = memoizedFieldIdentifier(qualifiedName, receiver);
         for (Speculation speculation : open) {
             for (HeldRead read : speculation.reads) {
                 if (read.identity() == identity && read.field().equals(field)) {
@@ -881,7 +904,7 @@ public final class TelemetryBridge implements TelemetryEventBuffer.DrainCallback
                           int identity, boolean afterVolatileRead, int ownMonitor,
                           int methodMonitor, int storedIdentity, @Nullable Object receiver,
                           HappensBefore.@Nullable Stamp stamp, long round) {
-        String field = memoizedFieldIdentifier(qualifiedName);
+        String field = memoizedFieldIdentifier(qualifiedName, receiver);
         if (TelemetryRegistry.isAtomicallyManaged(qualifiedName)
                 || TelemetryRegistry.isAtomicallyManaged(field)) {
             atomicityValidator.forgetField(field);
@@ -933,9 +956,9 @@ public final class TelemetryBridge implements TelemetryEventBuffer.DrainCallback
     }
 
     /**
-     * Delivers a closed speculation's reads (#740). When its {@code validate} held, no write lock
+     * Delivers a closed speculation's reads (#740). When its {@code StampedLock.validate} held, no write lock
      * was taken while they ran, so they saw what a reader holding the lock in shared mode sees,
-     * and they are recorded with that lock added; a failed {@code validate} reaches here only when
+     * and they are recorded with that lock added; a failed {@code StampedLock.validate} reaches here only when
      * the caller discarded its answer (#823), since otherwise the caller discards what it read.
      * Otherwise they were used as read and are recorded exactly as they were made.
      */
@@ -981,7 +1004,7 @@ public final class TelemetryBridge implements TelemetryEventBuffer.DrainCallback
                              int identity, boolean afterVolatileRead, int ownMonitor,
                              int methodMonitor, int storedIdentity, @Nullable Object receiver,
                              HappensBefore.@Nullable Stamp stamp, long round) {
-        String field = memoizedFieldIdentifier(qualifiedName);
+        String field = memoizedFieldIdentifier(qualifiedName, receiver);
         // A field under a lock-free protocol is not something a lockset can judge. Dropping the
         // event rather than passing it on keeps that honest: the detectors say nothing about the
         // field instead of saying the wrong thing about every access to it.
@@ -1022,6 +1045,25 @@ public final class TelemetryBridge implements TelemetryEventBuffer.DrainCallback
      */
     public long droppedNonWorkerEvents() {
         return droppedNonWorkerEvents.sum();
+    }
+
+    /**
+     * Forwards an access on a thread no run owns while {@code alone} answers true (#2096): the
+     * runner's opt-in {@code -Dasynctest.attributeUnownedThreads=true}. A thread the run's workers
+     * started or handed a task to through a woven call is the run's either way.
+     *
+     * @param alone          whether no other run has been in progress at any moment of this one
+     * @param runnerThreadId the thread running the run, which is never attributed: its
+     *                       before/after-invocation hooks run between rounds, ordered with no worker
+     */
+    public void attributeUnownedThreads(java.util.function.BooleanSupplier alone, long runnerThreadId) {
+        unownedExcluded = runnerThreadId;
+        unownedWhileAlone = alone;
+    }
+
+    /** {@return how many accesses on threads no run owns were attributed to this run (#2096)} */
+    public long attributedUnownedEvents() {
+        return attributedUnownedEvents.sum();
     }
 
     /**
@@ -1101,13 +1143,55 @@ public final class TelemetryBridge implements TelemetryEventBuffer.DrainCallback
         return property == null ? qualifiedName : qualifiedName.substring(0, dot + 1) + property;
     }
 
-    /** {@link #fieldIdentifier}, remembered per run up to {@link #MAX_MEMOIZED_IDENTIFIERS} names. */
-    private String memoizedFieldIdentifier(String qualifiedName) {
+    /**
+     * {@link #fieldIdentifier}, unless the declaring class has a field of the accessor-like name
+     * itself, remembered per run up to {@link #MAX_MEMOIZED_IDENTIFIERS} names.
+     *
+     * <p>A woven field instruction and a woven accessor send the same {@code Type.name} form, so
+     * only the class can tell them apart. A field called {@code isDeleted} keeps its name, where
+     * folding it reported a field {@code deleted} that does not exist (#1858). The class is asked
+     * through the event's receiver, once per name that looks like an accessor; without a receiver
+     * the name is folded as before and the answer is not remembered, so a later event that has one
+     * still decides it. An accessor of a field with its own name, {@code isDeleted()} returning
+     * {@code isDeleted}, lands in the same bucket as the field, which is the field it reads.
+     */
+    private String memoizedFieldIdentifier(String qualifiedName, @Nullable Object receiver) {
         String known = fieldIdentifiers.get(qualifiedName);
         if (known != null) {
             return known;
         }
-        String field = fieldIdentifier(qualifiedName);
+        String folded = fieldIdentifier(qualifiedName);
+        if (folded.equals(qualifiedName)) {
+            return remember(qualifiedName, folded);
+        }
+        if (receiver == null) {
+            return folded;
+        }
+        return remember(qualifiedName, declaresField(receiver, qualifiedName) ? qualifiedName : folded);
+    }
+
+    /**
+     * {@return whether the class {@code qualifiedName} names, found among {@code receiver}'s class
+     * and its superclasses (or {@code receiver} itself for a static field), declares a field of the
+     * name after the last dot}
+     */
+    private static boolean declaresField(Object receiver, String qualifiedName) {
+        int dot = qualifiedName.lastIndexOf('.');
+        String type = qualifiedName.substring(0, dot);
+        String name = qualifiedName.substring(dot + 1);
+        for (Class<?> k = receiver instanceof Class<?> c ? c : receiver.getClass(); k != null; k = k.getSuperclass()) {
+            if (k.getName().equals(type)) {
+                try {
+                    return k.getDeclaredField(name).getDeclaringClass() == k;
+                } catch (NoSuchFieldException | SecurityException | LinkageError absent) {
+                    return false;
+                }
+            }
+        }
+        return false;
+    }
+
+    private String remember(String qualifiedName, String field) {
         // A racing put stores the same value, so this needs no atomicity; the size check is only
         // approximate under contention, which a soft cap can afford.
         if (fieldIdentifiers.size() < MAX_MEMOIZED_IDENTIFIERS) {

@@ -1,0 +1,19 @@
+--- a/webclient/api/src/main/java/io/helidon/webclient/api/ClientRequestBase.java
++++ b/webclient/api/src/main/java/io/helidon/webclient/api/ClientRequestBase.java
+@@ -717,7 +717,15 @@
+             last = new ServiceChainImpl(last, serviceIterator.previous());
+         }
+ 
+-        WebClientServiceResponse response = last.proceed(serviceRequest);
++        WebClientServiceResponse response;
++        try {
++            response = last.proceed(serviceRequest);
++        } catch (RuntimeException | Error failure) {
++            // a failure also finishes the interaction, so services waiting on these futures must hear about it
++            whenSent.completeExceptionally(failure);
++            whenComplete.completeExceptionally(failure);
++            throw failure;
++        }
+         cookieManager.response(usedUri, response.headers());
+ 
+         return response;

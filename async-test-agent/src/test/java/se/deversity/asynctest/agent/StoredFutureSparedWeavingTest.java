@@ -45,6 +45,8 @@ class StoredFutureSparedWeavingTest {
     void repliesCancellationsAndFields() {
         client.sendAndReceive();
         client.sendThenCancel();
+        client.queueAndGetATurn();
+        client.holdASlotAndFreeIt();
         bean.send().replyFuture();
     }
 

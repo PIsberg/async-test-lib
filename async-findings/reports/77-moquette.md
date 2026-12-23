@@ -103,3 +103,7 @@ The default selection ran 12 of 149 detectors. All 14 finding lines were Interru
 
 - Under reconnect churn 0.18.2 logged a `NullPointerException` in `Session.pubAckReceived` (`mqttConnection` is null). Already reported and closed upstream as [#995](https://github.com/moquette-io/moquette/issues/995); the session loop continued.
 - Netty reported `ByteBuf` leaks during the first runs. Not investigated.
+
+## Upstream
+
+Reported upstream on 2026-12-07: finding 1 (the 32-message cap) as [moquette-io/moquette#1037](https://github.com/moquette-io/moquette/issues/1037); finding 2 (packet ids reused) was already reported upstream as #1031, and `PacketIdProbeTest` was run against its fix PR [#1014](https://github.com/moquette-io/moquette/pull/1014#issuecomment-7490755435) (green). See [the upstream reports list](../upstream-reports.md).

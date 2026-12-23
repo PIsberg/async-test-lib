@@ -214,7 +214,7 @@ public class VirtualThreadCpuBoundTaskDetector {
      */
     public static class CpuBoundTaskReport {
         private final List<String> violations;
-        /** The findings as Violations, at the severity the text resolved to (#801). */
+        /** The findings as Violations, at the severity this detector states. */
         public final List<Violation> structuredViolations = new ArrayList<>();
 
         /** Adds a Violation per finding (#801); called once by the detector before it returns the report. */
@@ -222,9 +222,8 @@ public class VirtualThreadCpuBoundTaskDetector {
             if (!hasIssues()) {
                 return;
             }
-            // The severity the failOn gate read from this text before #801: a marker in it,
-            // else the value DetectorDefaultSeverity declared for the detector.
-            IssueSeverity severity = IssueSeverity.markedIn(toString()).orElse(IssueSeverity.HIGH);
+            // Stated here, never read back from the text, which holds names and messages of the test (#2259).
+            IssueSeverity severity = IssueSeverity.MEDIUM;
                 for (String finding : violations) {
                     structuredViolations.add(new Violation("VirtualThreadCpuBound", severity,
                             finding, List.of(), Map.of(), Instant.now()));

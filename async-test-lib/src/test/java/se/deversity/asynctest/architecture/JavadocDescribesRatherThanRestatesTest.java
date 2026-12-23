@@ -101,6 +101,51 @@ class JavadocDescribesRatherThanRestatesTest {
                         + "own name:\n  " + String.join("\n  ", offenders));
     }
 
+    /** A block tag not preceded by a brace, a word character, an at sign or a dot. */
+    private static final Pattern BLOCK_TAG = Pattern.compile(
+            "(?<![{\\w@.])@(param|return|throws|exception|since|see|deprecated|author|version|serial)\\b");
+
+    /** An inline tag such as {@code {@code @param}}, whose text is no block tag; one level of nested braces. */
+    private static final Pattern INLINE_TAG = Pattern.compile("\\{@\\w+[^{}]*(\\{[^{}]*}[^{}]*)*}");
+
+    @Test
+    @DisplayName("no block tag in main sources sits mid-line, where javadoc renders it as text (#2131)")
+    void blockTagsStartTheirLine() {
+        // Error Prone's InvalidInlineTag catches only a mid-line @param; a one-line
+        // /** Weaves X. @return y */ compiles clean and documents nothing, so this covers every tag.
+        List<String> offenders = new ArrayList<>();
+        for (Path file : mainSources()) {
+            List<String> lines = readLines(file);
+            boolean inDoc = false;
+            for (int i = 0; i < lines.size(); i++) {
+                String line = lines.get(i);
+                if (!inDoc) {
+                    int open = line.indexOf("/**");
+                    if (open < 0) {
+                        continue;
+                    }
+                    inDoc = true;
+                    line = line.substring(open + 3);
+                } else {
+                    line = line.replaceFirst("^\\s*\\*(?!/)", "");
+                }
+                int close = line.indexOf("*/");
+                if (close >= 0) {
+                    inDoc = false;
+                    line = line.substring(0, close);
+                }
+                String text = INLINE_TAG.matcher(line).replaceAll("").trim();
+                if (!text.isEmpty() && !text.startsWith("@") && BLOCK_TAG.matcher(text).find()) {
+                    offenders.add(report(file, i, lines.get(i)));
+                }
+            }
+        }
+        assertTrue(offenders.isEmpty(),
+                "A block tag is a tag only at the start of a javadoc line; mid-line it renders as text "
+                        + "and the parameter or result it names goes undocumented. Give each its own line:\n  "
+                        + String.join("\n  ", offenders));
+    }
+
     /** {@return every restating {@code @param} or {@code @return} tag in {@code file}} */
     private static List<String> restatementsIn(Path file) {
         List<String> lines = readLines(file);

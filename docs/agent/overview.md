@@ -43,14 +43,14 @@ A hook you forget to add is a bug you will never see. Coverage depends on discip
   classes load; your source stays clean and framework-free.
 - **Inlined `@Advice` → JIT-friendly, no stack-trace pollution (answers b).** The prologue is
   inlined at the call site, not invoked reflectively, so it does not appear in stack traces
-  and folds into negligible overhead after JIT compilation.
+  and costs little per access after JIT compilation.
 - **Compile-time origin identifiers → allocation-free producer (answers b).** Getters are
   woven with `ReadAccessAdvice` and setters with `WriteAccessAdvice`. The read/write decision
   is bound at instrumentation time (a hardcoded `isWrite` flag), and the identifier is a
   single `@Advice.Origin("#t.#m")` constant baked into the woven class's constant pool. The
   prologue therefore does **no string concatenation and allocates nothing per call**.
 - **MPSC lock-free pre-allocated ring buffer → minimal observer effect (answers b).**
-  `TelemetryEventBuffer` claims a slot with one `AtomicLong.getAndIncrement()`, writes the
+  `TelemetryEventBuffer` claims a slot with one compare-and-set, writes the
   pre-allocated slot's fields, and publishes via a `VarHandle` release fence. No locks, no
   allocation on the producer path.
 - **1 ms asynchronous drain → analysis off the hot path (answers b).** All the expensive
@@ -67,6 +67,9 @@ lost to overflow. For typical `@AsyncTest` invocation sizes the buffer is never 
 spin path is never taken.
 
 ### Honest overhead notes
+- The cost per access is low, not zero. With `fields=true` or `collections=true` on a library's own
+  classes it was enough to hide a race the test's own checks catch without the agent
+  ([limitations](limitations.md)).
 - Every getter/setter of an instrumented class gains an inlined call. After JIT compilation
   this is very cheap, but it is not literally free.
 - Startup cost scales with the number of classes woven. Weaving the entire classpath (the
@@ -79,6 +82,11 @@ spin path is never taken.
   No cheaper check is sound: a held monitor does not prove its method is still running when the
   same monitor is also held by an outer activation or an unwoven block, and nothing marks an
   exception unwinding past a method, so the verdict cannot be cached between events.
+- Each call a JDK wrapper such as a `PrintStream` makes into a woven stream, reader or writer walks the
+  stack to find the wrapper (#1982): 4 microseconds on JDK 21 and 1.3 on JDK 27, so a `println` of 70
+  characters into a stream that overrides only `write(int)` takes 0.1 to 0.3 ms. A call that records more
+  than eight accesses walks it a few times more: 25 and 16 microseconds for one that records 30. Calls
+  your own code makes on the stream stop asking after 64 in a round and then cost 30 to 50 ns.
 - Each volatile field the model has seen keeps up to four releases while its owner lives:
   measured at 340 bytes per field with one writer and 444 to 492 bytes with four to eight
   (#813, #844). Fields are held weakly, so the state goes with the owner. A reference slot
@@ -86,7 +94,12 @@ spin path is never taken.
   after its store and a busy slot completes several between a read and the lookup that follows
   it: a slot written 16 times or more measured 1,289 to 1,743 bytes with one to eight writers,
   where the same writes to a slot nobody swaps measured 426 to 576. Its first swap also
-  allocates an eight-entry table that lists the threads swapping it.
+  allocates an eight-entry table that lists the threads swapping it, and each time more threads
+  swap it at once than its tables hold another, kept after, up to 32 tables (#1330); a table is
+  about 72 bytes by layout arithmetic, not measured. The first release to leave a swapped slot's
+  window of sixteen allocates a ring of 32 references to the releases that last left it (#1331),
+  about 150 bytes by the same arithmetic, which then keeps those releases and their clocks
+  alive; a swap allocates nothing for it.
 - A field or container used for a guarded hand-off also keeps each object's put-back once it
   leaves those four (#1753): one small record per object and container, held weakly, at most
   4,096 objects per field or container. A pool of a few objects pays for a few records.

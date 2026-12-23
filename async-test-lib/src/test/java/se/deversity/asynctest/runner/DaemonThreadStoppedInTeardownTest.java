@@ -91,10 +91,6 @@ class DaemonThreadStoppedInTeardownTest {
             // A teardown that forgets the worker.
         }
 
-        @AfterAll
-        static void releaseTheThreads() {
-            STOP.countDown();
-        }
     }
 
     /** {@link NeverStopped} with a gate the finding's MEDIUM severity reaches. */
@@ -112,10 +108,48 @@ class DaemonThreadStoppedInTeardownTest {
             // A teardown that forgets the worker, so the gate applies after it.
         }
 
-        @AfterAll
-        static void releaseTheThreads() {
-            STOP.countDown();
+    }
+
+    /** Starts a class-scoped worker in the body and stops it in {@code @AfterAll} (#2080). */
+    public static class StoppedInAfterAll {
+        static final CountDownLatch STOP = new CountDownLatch(1);
+        static final List<Thread> WORKERS = new CopyOnWriteArrayList<>();
+
+        @AsyncTest(threads = 2, invocations = 1, includes = DetectorType.DAEMON_THREAD_HYGIENE,
+                failOn = FailOn.MEDIUM)
+        void body() {
+            WORKERS.add(startWorker(STOP, "class-fixture-worker"));
         }
+
+        @AfterAll
+        static void stopTheWorkers() throws InterruptedException {
+            STOP.countDown();
+            for (Thread worker : WORKERS) {
+                worker.join(2_000);
+            }
+        }
+    }
+
+    @Test
+    @DisplayName("a non-daemon thread stopped in @AfterAll is only a prompt, and fails nothing (#2080)")
+    void stoppedInAfterAllIsAPrompt() {
+        REPORTS.clear();
+        AsyncTestListener capture = new AsyncTestListener() {
+            @Override
+            public void onDetectorReport(String detectorName, String report) {
+                REPORTS.put(detectorName, report);
+            }
+        };
+        org.junit.platform.testkit.engine.Events events;
+        try (AsyncTestListenerRegistry.Registration r = AsyncTestListenerRegistry.registerScoped(capture)) {
+            events = EngineTestKit.engine("junit-jupiter").selectors(selectClass(StoppedInAfterAll.class))
+                    .execute().allEvents();
+        }
+        String report = REPORTS.get(DETECTOR);
+        assertTrue(report != null && report.contains(ConcurrencyRunner.AFTER_ALL_MAY_STOP),
+                "alive after @AfterEach, the worker is a prompt that @AfterAll may stop; the last report"
+                        + " must be that prompt, never a judgement after @AfterAll: " + report);
+        assertEquals(0, events.failed().count(), "a correct class teardown failed: " + events.list());
     }
 
     @Test
@@ -131,7 +165,11 @@ class DaemonThreadStoppedInTeardownTest {
     @Test
     @DisplayName("a non-daemon thread still alive after @AfterEach is reported")
     void neverStoppedIsReported() {
-        run(NeverStopped.class);
+        try {
+            run(NeverStopped.class);
+        } finally {
+            NeverStopped.STOP.countDown(); // not in an @AfterAll of its own: that would be a class-scoped stop (#2080)
+        }
         String report = REPORTS.get(DETECTOR);
         assertTrue(report != null && report.contains("forgotten-worker"),
                 "nothing stopped the worker, so it outlives the test. Reports: " + REPORTS);
@@ -140,7 +178,12 @@ class DaemonThreadStoppedInTeardownTest {
     @Test
     @DisplayName("a held hygiene finding still fails the test at failOn once teardown has not stopped the thread")
     void theHeldFindingIsGated() {
-        var results = run(NeverStoppedUnderAGate.class);
+        org.junit.platform.testkit.engine.Events results;
+        try {
+            results = run(NeverStoppedUnderAGate.class);
+        } finally {
+            NeverStoppedUnderAGate.STOP.countDown();
+        }
         assertEquals(1, results.failed().count(),
                 "the run passed its own gate before teardown, so the finding held past @AfterEach must "
                         + "apply failOn = MEDIUM itself: " + results.list());
