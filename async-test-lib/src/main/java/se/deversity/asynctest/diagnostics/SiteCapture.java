@@ -93,6 +93,7 @@ public final class SiteCapture {
      */
     private static final String[] FRAMEWORK_CLASSES = {
             "se.deversity.asynctest.telemetry.TelemetryRegistry",
+            "se.deversity.asynctest.MapWalkHooks",
             "se.deversity.asynctest.diagnostics.AccessSites",
             "se.deversity.asynctest.diagnostics.LostStopFlags",
             "se.deversity.asynctest.diagnostics.StaleWriteBack",

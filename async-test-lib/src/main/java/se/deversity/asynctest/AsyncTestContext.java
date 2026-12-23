@@ -1062,6 +1062,9 @@ public final class AsyncTestContext {
             context.unretiredSpawned.add(new SpawnedThread(child));
         }
         SelfGuard.Scope.spawned(child, context.sharingScope);
+        if (context.lockOrderValidator != null) {
+            context.lockOrderValidator.threadStarting(child); // the locks it is started under (#2276)
+        }
     }
 
     /**
@@ -1238,6 +1241,9 @@ public final class AsyncTestContext {
         }
     }
 
+    /** The number of the calling thread's latest loan, counted down so that it is no task's id (#2277). */
+    private static final ThreadLocal<long[]> LOANS = ThreadLocal.withInitial(() -> new long[1]);
+
     /**
      * Lends {@code context} to the calling pool thread for one handed task, unless it is a worker
      * with a context of its own. Pair with {@link #restoreLent} in a {@code finally} (#834).
@@ -1249,6 +1255,7 @@ public final class AsyncTestContext {
         AsyncTestContext before = LENT.get();
         if (context != null && !context.analysed && CURRENT.get() == null) {
             LENT.set(context);
+            LOANS.get()[0]--;
             SelfGuard.Scope.lend(context.sharingScope);
         }
         return before;
@@ -2909,17 +2916,29 @@ public final class AsyncTestContext {
      * {@return the {@link LockOrderValidator} for the calling thread's test, or {@code null}}
      *
      * <p>Same contract as {@link #currentSharedCollectionDetector()}, for the same reason:
-     * {@link AgentLockHooks} runs inside woven code that does not know a test is in progress.
+     * {@link AgentLockHooks} runs inside woven code that does not know a test is in progress. A
+     * thread the body started, or one running a task it submitted, records as a helper, whose
+     * nestings the validator judges by what orders them. One lent to the run in another way, a stage
+     * function's, a stream's or a coroutine's, records nothing, and neither does a thread no run owns
+     * ({@link #ownedContext()}): what orders them is not known.
      */
     static @Nullable LockOrderValidator currentLockOrderValidator() {
         AsyncTestContext context = CURRENT.get();
-        return context == null ? null : context.lockOrderValidator;
+        if (context != null) {
+            return context.lockOrderValidator;
+        }
+        context = ownedContext();
+        LockOrderValidator order = context == null ? null : context.lockOrderValidator;
+        if (order == null) {
+            return null;
+        }
+        return LENT.get() == null ? order.onStartedThread() : order.inTask();
     }
 
     /**
      * {@return the {@link LockOrderValidator} of the run the calling thread works for, or
      * {@code null}} For a lock held through a wait (#1972), which two threads' events decide
-     * together; the nesting edges stay on the worker's own context ({@link #currentLockOrderValidator}).
+     * together, a thread no run owns included, unlike {@link #currentLockOrderValidator}.
      */
     static @Nullable LockOrderValidator agentLockOrderValidator() {
         AsyncTestContext context = agentContext();
@@ -3156,10 +3175,26 @@ public final class AsyncTestContext {
         return context == null ? null : context.spuriousWakeupHazardDetector;
     }
 
-    /** {@return the {@link BlockingQueueDetector} for the calling thread's test, or {@code null}} */
+    /**
+     * {@return what tells the work the calling thread does now from other work on it: the id of the handed
+     * task it runs, 0 on a started thread, and the number of the loan for a stage function, a timer task
+     * or a coroutine step, which have no id}
+     */
+    private static long workAtHand() {
+        long task = AgentConcurrencyUtilHooks.runningTask();
+        return task == 0L && LENT.get() != null ? LOANS.get()[0] : task;
+    }
+
+    /**
+     * {@return the {@link BlockingQueueDetector} of the run that owns the calling thread, or {@code null}}
+     * A worker, a thread the body started or one running a task it submitted (#2277); an element such a
+     * thread drops is dropped all the same.
+     */
     static @Nullable BlockingQueueDetector currentBlockingQueueDetector() {
-        AsyncTestContext context = CURRENT.get();
-        return context == null ? null : context.blockingQueueDetector;
+        AsyncTestContext context = ownedContext();
+        BlockingQueueDetector queues = context == null ? null : context.blockingQueueDetector;
+        return queues == null || !notAWorker() ? queues
+                : queues.onHelperThread(workAtHand());
     }
 
     /**
@@ -3189,14 +3224,19 @@ public final class AsyncTestContext {
         return context == null ? null : context.completableFutureObtrudeDetector;
     }
 
-    /** {@return the {@link DaemonThreadHygieneDetector} for the calling thread's test, or {@code null}} */
+    /**
+     * {@return the {@link DaemonThreadHygieneDetector} of the run that owns the calling thread, or
+     * {@code null}}, as {@link #currentThreadLeakDetector()}
+     */
     static @Nullable DaemonThreadHygieneDetector currentDaemonThreadHygieneDetector() {
-        AsyncTestContext context = CURRENT.get();
+        AsyncTestContext context = ownedContext();
         return context == null ? null : context.daemonThreadHygieneDetector;
     }
 
     /**
-     * {@return the {@link ThreadLeakDetector} for the calling thread's test, or {@code null}}
+     * {@return the {@link ThreadLeakDetector} of the run that owns the calling thread, or {@code null}}
+     * A thread started by a thread the body started, or by a task it submitted, is left behind by the
+     * same body (#2277). A thread no run owns may start others for anybody, and is not asked.
      *
      * <p>Same null-returning contract as {@link #currentSharedCollectionDetector()}: the caller is
      * {@link AgentThreadHooks}, reached from a woven {@code Thread.start} that does not know a test
@@ -3204,19 +3244,21 @@ public final class AsyncTestContext {
      * alive, so the start is the only event the feed needs.
      */
     static @Nullable ThreadLeakDetector currentThreadLeakDetector() {
-        AsyncTestContext context = CURRENT.get();
+        AsyncTestContext context = ownedContext();
         return context == null ? null : context.threadLeakDetector;
     }
 
     /**
-     * {@return the {@link ABAProblemDetector} for the calling thread's test, or {@code null}}
+     * {@return the {@link ABAProblemDetector} of the run that owns the calling thread, or {@code null}}
+     * The swap out and back is another thread's by definition, and that is as often one the body
+     * started as a worker (#2277).
      *
      * <p>Same null-returning contract as {@link #currentSharedCollectionDetector()}: the caller is
      * {@link AgentConcurrencyUtilHooks#abaSlot}, reached from woven {@code AtomicReference} calls
      * that do not know a test is in progress (#817).
      */
     static @Nullable ABAProblemDetector currentABAProblemDetector() {
-        AsyncTestContext context = CURRENT.get();
+        AsyncTestContext context = ownedContext();
         return context == null ? null : context.abaProblemDetector;
     }
 

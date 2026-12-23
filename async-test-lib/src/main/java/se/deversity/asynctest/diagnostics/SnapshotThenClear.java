@@ -43,6 +43,8 @@ final class SnapshotThenClear {
     private static final int MAX_MAPS = 4096;
     /** How many late entries one walk keeps; the count in the report stops there. */
     private static final int MAX_LATE = 64;
+    /** How many keys of a {@code putAll} are looked up beforehand, so a bulk refresh stays one. */
+    private static final int MAX_ASKED = 256;
     /** How many keys, and how many threads on each side, a finding names. */
     private static final int NAMES_SHOWN = 5;
 
@@ -310,6 +312,25 @@ final class SnapshotThenClear {
         } catch (RuntimeException | StackOverflowError unanswered) { // NOPMD AvoidCatchingGenericException - a user's equals
             return false;
         }
+    }
+
+    /**
+     * {@return those of the first {@link #MAX_ASKED} {@code keys} that {@code map} lacks, none when it cannot
+     * be asked} A key a sorted map would compare in code of its own is left out, as {@link StaleWriteBack#named}
+     * does it; a hashed one is hashed once more than the store does.
+     */
+    static List<Object> lacks(Map<?, ?> map, List<Object> keys) {
+        if (!answers(map)) {
+            return List.of();
+        }
+        List<Object> lacking = new ArrayList<>();
+        for (Object key : keys.subList(0, Math.min(keys.size(), MAX_ASKED))) {
+            Object named = StaleWriteBack.named(map, key);
+            if (named != null && !(named instanceof IdentityKey) && !holds(map, key)) {
+                lacking.add(key);
+            }
+        }
+        return lacking;
     }
 
     private Round roundFor(int number) {

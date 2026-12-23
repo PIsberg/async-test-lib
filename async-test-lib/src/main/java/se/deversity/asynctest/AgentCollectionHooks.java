@@ -2143,10 +2143,16 @@ public final class AgentCollectionHooks {
         } catch (RuntimeException unreadable) { // NOPMD AvoidCatchingGenericException - putAll below reports it
             // nothing published past here
         }
+        Object walks = MapWalkHooks.underWay(receiver);
+        List<Object> added = walks == null ? List.of()
+                : MapWalkHooks.lacking(walks, receiver, released.stream().map(entry -> entry[0]).toList());
         boolean completed = false;
         try {
             receiver.putAll(source);
             completed = true;
+            for (Object key : added) {
+                MapWalkHooks.added(walks, receiver, key);
+            }
         } finally {
             if (!completed) {
                 withdrawWhatPutAllDidNotStore(receiver, released);
@@ -2738,7 +2744,7 @@ public final class AgentCollectionHooks {
         HeldLocks.acquired(token);
         try {
             publishingKey(receiver, key);
-            return received(receiver, receiver.compute(key, publishing(receiver, remapping, token)));
+            return received(receiver, MapWalkHooks.compute(receiver, key, publishing(receiver, remapping, token)));
         } finally {
             HeldLocks.released(token);
         }
@@ -2762,7 +2768,8 @@ public final class AgentCollectionHooks {
         Object token = AtomicMapUpdateTokens.tokenFor(receiver, key);
         HeldLocks.acquired(token);
         try {
-            return received(receiver, receiver.computeIfPresent(key, publishing(receiver, remapping, token)));
+            return received(receiver,
+                    MapWalkHooks.computeIfPresent(receiver, key, publishing(receiver, remapping, token)));
         } finally {
             HeldLocks.released(token);
         }
@@ -2851,7 +2858,7 @@ public final class AgentCollectionHooks {
             boolean completed = false;
             Object merged = null;
             try {
-                merged = receiver.merge(key, value, publishing(receiver, remapping, token));
+                merged = MapWalkHooks.merge(receiver, key, value, publishing(receiver, remapping, token));
                 completed = true;
             } finally {
                 // A merge that threw, from the map or the function, stored nothing (#1418).

@@ -651,11 +651,13 @@ public final class AgentMonitorHooks {
             return;
         }
         LockOrderValidator order = AsyncTestContext.currentLockOrderValidator();
-        if (order != null) {
+        if (order != null && !AsyncTestContext.notAWorker()) {
             order.recordBlockingOn(monitor); // the run's reused key: nothing allocated (#812)
-            order.recordLockAcquisition(monitor);
         } else {
-            LockOrderValidator.blockingOn(monitor);
+            LockOrderValidator.blockingOn(monitor); // a pool thread would keep the reused key
+        }
+        if (order != null) {
+            order.recordLockAcquisition(monitor);
         }
     }
 

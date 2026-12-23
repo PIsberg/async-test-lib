@@ -558,8 +558,9 @@ An entry that a `clear` may throw away unseen is reported as well (#2013). A thr
 `values()`, `entrySet()`, `keySet()` or `forEach`, another thread puts a new entry in, and the first
 thread clears the map. If the walk was there to close, flush or count each entry, the late one is gone
 without it. Quarkus ArC 4.0.1 destroys its shared contexts in this order, and a bean created meanwhile
-loses its `@PreDestroy`. A new entry is a `put` that found nothing, a `putIfAbsent` that stored or a
-`computeIfAbsent` that computed, called after the walk began and returned before the clear, and not
+loses its `@PreDestroy`. A new entry is a `put` that found nothing, a `putIfAbsent` that stored, a
+`computeIfAbsent`, `compute` or `merge` that added one, or one of the first 256 keys of a `putAll` on a
+`ConcurrentHashMap` or `ConcurrentSkipListMap` that the map lacked, called after the walk began and returned before the clear, and not
 removed since. A walk begins when the view is taken and again when woven code iterates it. It is over
 once its thread stores in the map with `put`, `putIfAbsent` or a compute form, looks up a key that is not
 there, asks for `size()` or calls `contains` on the view. A lookup that finds its key does not end it, so
@@ -571,8 +572,8 @@ copy made under a lock of a view taken before it, and a `ConcurrentHashMap` iter
 the late entry, since the hooks do not see what an iterator hands out. An entry taken out where no hook
 names its key (an iterator's or a view's `remove`, `pollFirstEntry`) is told from a lost one in a
 `ConcurrentHashMap`, `HashMap`, `LinkedHashMap` and `ConcurrentSkipListMap`, not in other maps. Missed are an entry the walking thread itself
-puts in, from a callback in the loop, which also ends the walk; one added with `merge`, `compute` or
-`putAll`; and a `WeakHashMap`.
+puts in, from a callback in the loop, which also ends the walk; one added with `putAll` to any other map;
+and a `WeakHashMap`.
 
 A conditional removal that answers success more often than there were entries to remove is
 reported too (#2033). Apache Geode 2.0.4's `Region.remove(key, value)` answered `true` to every
@@ -729,6 +730,18 @@ it deserializing. The retry walk of #2009 counts `Thread.currentThread().interru
 `self.interrupt()` on a local slot every store to which is `Thread.currentThread()` (#2118), not a
 parameter or a field; a slot javac reused for another variable, or a store through a cast, is not
 counted. A loop stopped from outside, a stop in a `run()` included, stays silent.
+
+With `collections=true`, `LOCK_ORDER` also sees the locks nested by a thread the body starts and by a
+pool thread while it runs a task the body submitted (#2276). Such an inversion is a PROMPT at HIGH
+severity, where one between two workers is a CRITICAL verdict, and it is reported only when both
+nestings happened in one round and nothing the agent saw orders them: a start, a join, a result, a
+latch, a queue hand-off. A lock held where the thread was started or the task submitted counts as held
+by that work too, while its holder has it; a holder that gave it back and took it again is not told
+apart, and a timer task carries none. Not every ordering is seen: a flag read under a
+lock, a `wait` or a `Condition`, a poll of `isTerminated()`, or a volatile flag without `fields=true`
+is not, so code that relies on one of them can still be reported. A stage function, a stream's lambda
+and a coroutine record nothing. Two workers are judged without that rule: an order this run took is no
+proof that every run does (#1257).
 
 With `collections=true`, `LOCK_ORDER` also reports a lock held through a wait that another thread
 blocked on (#1972). A thread that waits on a condition or a monitor while it still holds another

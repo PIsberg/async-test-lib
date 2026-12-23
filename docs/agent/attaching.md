@@ -570,7 +570,8 @@ same thread's `size()` with no keyed call between, which bounds the map, nor the
 key since, or let the map compute it, is silent.
 
 Reported on any `Map` as well is an entry a `clear` may throw away unseen (#2013): a thread takes `values()`, `entrySet()` or
-`keySet()` of a map, or walks it with `forEach`, another thread adds an entry, and the first thread
+`keySet()` of a map, or walks it with `forEach`, another thread adds an entry (`put`, `putIfAbsent`,
+`computeIfAbsent`, `compute`, `merge`, or `putAll` on a concurrent map of the JDK), and the first thread
 clears the map without having stored, looked up a missing key or asked the size in between.
 
 A collection held as a map's value is followed through the same hooks (#1955), on a map whose
