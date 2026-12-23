@@ -95,6 +95,23 @@ public class StartedThreadWorkBean {
         daemon.join();
     }
 
+    /** As {@link #aDaemonLeavesAThread}, from a virtual thread. */
+    public void aVirtualThreadLeavesAThread() throws InterruptedException {
+        Thread virtual = Thread.ofVirtual().unstarted(this::startOne);
+        virtual.start();
+        virtual.join();
+    }
+
+    /** The JDK makes the pool's thread here, and nobody decides its flag. */
+    public void aPlainPoolThreadLeavesAThread() throws InterruptedException, ExecutionException {
+        ExecutorService pool = Executors.newFixedThreadPool(1, Thread.ofPlatform().factory());
+        try {
+            pool.submit(this::startOne).get();
+        } finally {
+            pool.shutdown();
+        }
+    }
+
     /** A producer that puts faster than anybody takes fills a bounded queue, which is what bounds it. */
     public void aThreadFillsAQueue() throws InterruptedException {
         BlockingQueue<String> queue = new ArrayBlockingQueue<>(1);

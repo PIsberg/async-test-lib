@@ -736,7 +736,8 @@ pool thread while it runs a task the body submitted (#2276). Such an inversion i
 severity, where one between two workers is a CRITICAL verdict, and it is reported only when both
 nestings happened in one round and nothing the agent saw orders them: a start, a join, a result, a
 latch, a queue hand-off. A lock held where the thread was started or the task submitted counts as held
-by that work too, for as long as its holder keeps it. Not every ordering is seen: a flag read under a
+by that work too, while its holder has it; a holder that gave it back and took it again is not told
+apart, and a timer task carries none. Not every ordering is seen: a flag read under a
 lock, a `wait` or a `Condition`, a poll of `isTerminated()`, or a volatile flag without `fields=true`
 is not, so code that relies on one of them can still be reported. A stage function, a stream's lambda
 and a coroutine record nothing. Two workers are judged without that rule: an order this run took is no

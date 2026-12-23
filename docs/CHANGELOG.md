@@ -20,8 +20,8 @@ Releases 1.13.2 and older are in [CHANGELOG-ARCHIVE.md](CHANGELOG-ARCHIVE.md).
   element dropped because nobody read what `offer` returned, and a value swapped out and back were
   reported only when a worker did it. With the agent and `collections=true` they are now reported on a
   thread the body starts and in a task it submits: `THREAD_LEAKS`, `DAEMON_THREAD_HYGIENE`,
-  `BLOCKING_QUEUE` and, with `fields=true`, `ABA_PROBLEM`. A bounded queue such a thread fills is not
-  reported as saturated, and a thread started by one that is a daemon outside the test too is no hygiene
+  `BLOCKING_QUEUE` and, with `fields=true`, `ABA_PROBLEM`. Such a thread's own
+  calls never mark a bounded queue as saturated, since a full one is backpressure, and a thread started by one that is a daemon outside the test too is no hygiene
   finding.
 
 - **The usefulness comparison is measured again, with every finding in it** (#2210, #2216). Ten runs of

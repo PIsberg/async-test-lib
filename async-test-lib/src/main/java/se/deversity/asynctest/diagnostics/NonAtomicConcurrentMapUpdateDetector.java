@@ -753,6 +753,16 @@ public final class NonAtomicConcurrentMapUpdateDetector {
     }
 
     /**
+     * {@return whether any thread walks {@code map}} Asked before an update that may remove an entry (#2013).
+     *
+     * @param map the map about to be updated, by identity
+     * @since 1.17.0
+     */
+    public boolean agentIsWalked(Map<?, ?> map) {
+        return walks.isWalked(map);
+    }
+
+    /**
      * {@return those of {@code keys} that {@code map} lacks, which a {@code putAll} is about to add (#2013)}
      * Empty for a map that cannot be asked without side effects.
      *

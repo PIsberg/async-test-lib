@@ -17,6 +17,7 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeoutException;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.BiFunction;
 import java.util.function.Consumer;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -2169,6 +2170,36 @@ class AgentMapCheckThenActHooksTest {
         assertEquals(1, found.size(), found.toString());
         assertTrue(found.get(0).contains("3 time(s)") && found.get(0).contains("AgentMapCheckThenActHooksTest"),
                 found.get(0));
+    }
+
+    /** A map that lets another store in just after an update of a key it does not hold. */
+    private static final class LateMap extends ConcurrentHashMap<Object, Object> {
+        private static final long serialVersionUID = 1L;
+
+        @Override
+        public Object computeIfPresent(Object key, BiFunction<? super Object, ? super Object, ?> remapping) {
+            Object current = super.computeIfPresent(key, remapping);
+            AgentCollectionHooks.mapPut(this, "late", "open");
+            return current;
+        }
+
+        @Override
+        public Object compute(Object key, BiFunction<? super Object, ? super Object, ?> remapping) {
+            Object current = super.compute(key, remapping);
+            AgentCollectionHooks.mapPut(this, "late", "open");
+            return current;
+        }
+    }
+
+    @Test
+    @DisplayName("an update that found nothing to remove does not hide an entry put in after it (#2013)")
+    void anUpdateThatRemovedNothingHidesNoLateEntry() throws InterruptedException {
+        for (Consumer<Map<Object, Object>> update : List.<Consumer<Map<Object, Object>>>of(
+                map -> AgentCollectionHooks.mapComputeIfPresent(map, "late", (k, held) -> null),
+                map -> AgentCollectionHooks.mapCompute(map, "late", (k, held) -> null))) {
+            Map<Object, Object> open = new LateMap();
+            assertTrue(clearedAfterAWalk(clearAfterAWalk(open, VALUES, () -> update.accept(open), () -> { })));
+        }
     }
 
     @Test

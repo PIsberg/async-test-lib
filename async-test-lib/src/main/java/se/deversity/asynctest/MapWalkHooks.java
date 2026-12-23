@@ -61,14 +61,25 @@ final class MapWalkHooks {
         };
     }
 
-    /** {@return {@code remapping}, setting {@code computed} when it gives a key the map lacks a value to add} */
+    /**
+     * {@return {@code remapping}, setting {@code added} when it gives a key the map lacks a value, and
+     * {@code removed} when it takes the value of one the map holds} An update that finds nothing to remove
+     * must not pass for a removal: another thread may have added the key since.
+     */
     static BiFunction<Object, Object, Object> noting(BiFunction<Object, Object, Object> remapping,
-                                                     AtomicBoolean computed) {
+                                                     AtomicBoolean added, AtomicBoolean removed) {
         return (key, held) -> {
             Object value = remapping.apply(key, held);
-            computed.set(held == null && value != null);
+            added.set(held == null && value != null);
+            removed.set(held != null && value == null);
             return value;
         };
+    }
+
+    /** {@return whether any thread walks the map, so that a removal is worth noting} */
+    static boolean isWalked(Map<?, ?> receiver) {
+        NonAtomicConcurrentMapUpdateDetector detector = detector();
+        return detector != null && detector.agentIsWalked(receiver);
     }
 
     /**

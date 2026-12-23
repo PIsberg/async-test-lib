@@ -216,6 +216,12 @@ final class SnapshotThenClear {
         return underWay.isEmpty() ? null : underWay;
     }
 
+    /** {@return whether any thread, the calling one too, has a walk of {@code map} under way} */
+    boolean isWalked(Map<?, ?> map) {
+        Walks walks = of(map);
+        return walks != null && !walks.underWay.isEmpty();
+    }
+
     /** Notes that the store that was given {@code underWay} added an entry for {@code key}. */
     void late(Object underWay, Map<?, ?> map, @Nullable Object key) {
         Object named = StaleWriteBack.named(map, key);

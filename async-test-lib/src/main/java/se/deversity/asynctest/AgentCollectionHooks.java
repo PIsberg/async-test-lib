@@ -2746,15 +2746,15 @@ public final class AgentCollectionHooks {
             publishingKey(receiver, key);
             BiFunction<Object, Object, Object> publishing = publishing(receiver, remapping, token);
             Object walks = MapWalkHooks.underWay(receiver);
-            java.util.concurrent.atomic.AtomicBoolean computed =
-                    walks != null && publishing != null ? new java.util.concurrent.atomic.AtomicBoolean() : null;
-            if (computed != null) {
-                publishing = MapWalkHooks.noting(publishing, computed);
+            java.util.concurrent.atomic.AtomicBoolean added = new java.util.concurrent.atomic.AtomicBoolean();
+            java.util.concurrent.atomic.AtomicBoolean removed = new java.util.concurrent.atomic.AtomicBoolean();
+            if (walks != null && publishing != null) {
+                publishing = MapWalkHooks.noting(publishing, added, removed);
             }
             Object current = receiver.compute(key, publishing);
-            if (computed != null && computed.get()) {
+            if (added.get()) {
                 MapWalkHooks.added(walks, receiver, key);
-            } else if (current == null) {
+            } else if (removed.get()) {
                 MapWalkHooks.taken(receiver, key);
             }
             return received(receiver, current);
@@ -2781,8 +2781,13 @@ public final class AgentCollectionHooks {
         Object token = AtomicMapUpdateTokens.tokenFor(receiver, key);
         HeldLocks.acquired(token);
         try {
-            Object current = receiver.computeIfPresent(key, publishing(receiver, remapping, token));
-            if (current == null) {
+            BiFunction<Object, Object, Object> publishing = publishing(receiver, remapping, token);
+            java.util.concurrent.atomic.AtomicBoolean removed = new java.util.concurrent.atomic.AtomicBoolean();
+            if (publishing != null && MapWalkHooks.isWalked(receiver)) {
+                publishing = MapWalkHooks.noting(publishing, new java.util.concurrent.atomic.AtomicBoolean(), removed);
+            }
+            Object current = receiver.computeIfPresent(key, publishing);
+            if (removed.get()) {
                 MapWalkHooks.taken(receiver, key);
             }
             return received(receiver, current);

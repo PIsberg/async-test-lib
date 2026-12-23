@@ -245,15 +245,16 @@ public final class AgentThreadHooks {
     /**
      * Notes the flag {@code thread} inherited from the calling thread. A worker is a daemon because the
      * runner made it one, which nobody decided. A thread of the run that is no worker may be a daemon of
-     * its own accord, by a woven decision or made where nothing is woven, as a virtual thread and a
-     * fork-join worker are; it is one outside the test too, and so is what it constructs (#2277).
+     * its own accord, by a woven decision or as a virtual thread and a fork-join worker always are; it is
+     * one outside the test too, and so is what it constructs (#2277). One made in unwoven code may have
+     * its flag from a worker, so it says nothing.
      */
     private static void constructedHere(Thread thread) {
         Thread parent = Thread.currentThread();
         boolean daemon = parent.isDaemon();
         if (daemon && AsyncTestContext.notAWorker() && AsyncTestContext.currentDaemonThreadHygieneDetector() != null
                 && (EXPLICIT_DAEMON.containsKey(parent) || DAEMON_BY_DESCENT.containsKey(parent)
-                    || !CONSTRUCTED_IN_WOVEN_CODE.containsKey(parent))) {
+                    || parent.isVirtual() || parent instanceof java.util.concurrent.ForkJoinWorkerThread)) {
             DAEMON_BY_DESCENT.put(thread, Boolean.TRUE);
         }
         CONSTRUCTED_IN_WOVEN_CODE.put(thread, daemon);

@@ -141,7 +141,8 @@ public class LockOrderValidator implements RoundScoped {
      * at that moment: while such a thread waits for the work, as {@code pool.submit(task).get()} under a
      * lock does, its lock keeps out other holders for the work as well. It does not keep apart what one
      * holder handed over, nor the work from the holder itself. Once the holder has given a lock back
-     * it guards nothing ({@link #stillHeld}). Opaque outside this class; the agent's hooks carry it.
+     * it guards nothing ({@link #stillHeld}), unless the holder has taken it again meanwhile, which can
+     * hide an inversion. Opaque outside this class; the agent's hooks carry it.
      *
      * @since 1.17.0
      */
@@ -398,11 +399,6 @@ public class LockOrderValidator implements RoundScoped {
                 }
             }
             return -1;
-        }
-
-        /** {@return whether the thread of this record holds {@code lock}, asked from another thread} */
-        synchronized boolean holds(Object lock) {
-            return indexOf(lock) >= 0;
         }
 
         IdentityKey keyAt(int index) {
@@ -775,11 +771,11 @@ public class LockOrderValidator implements RoundScoped {
         long[] holders = new long[count];
         int kept = 0;
         for (int i = 0; i < count; i++) {
-            LockSequence holder = threadLockOrders.get(carried.holders[i]);
-            if (holder != null && holder.holds(carried.locks[i].referent())) {
+            if (isHolding(carried.holders[i], carried.locks[i].referent())) {
                 locks[kept] = carried.locks[i];
                 modes[kept] = carried.shared[i];
-                holders[kept++] = carried.holders[i];
+                holders[kept] = carried.holders[i];
+                kept++;
             }
         }
         if (kept == count) {
@@ -858,6 +854,17 @@ public class LockOrderValidator implements RoundScoped {
     @API(status = Status.INTERNAL, since = "1.17.0")
     public LockOrderValidator onStartedThread() {
         return onHelperThread();
+    }
+
+    /** {@return whether the thread with that id has {@code lock} on its record of held locks} */
+    private boolean isHolding(long threadId, Object lock) {
+        LockSequence holder = threadLockOrders.get(threadId);
+        if (holder == null) {
+            return false;
+        }
+        synchronized (holder) {
+            return holder.indexOf(lock) >= 0;
+        }
     }
 
     /** Declares that the calling thread works for this run without being one of its workers. */

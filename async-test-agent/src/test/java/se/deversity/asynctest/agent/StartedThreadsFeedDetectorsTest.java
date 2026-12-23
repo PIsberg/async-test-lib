@@ -62,6 +62,7 @@ class StartedThreadsFeedDetectorsTest {
         try {
             for (Executable work : new Executable[] {() -> body.accept(bean), () -> answered.set(question.get())}) {
                 Thread thread = worker.apply(work);
+                thread.setDaemon(true); // as the runner's are, so a flag inherited from one says nothing
                 thread.start();
                 thread.join();
             }
@@ -100,6 +101,12 @@ class StartedThreadsFeedDetectorsTest {
         assertTrue(answer(StartedThreadWorkBean::aTaskLeavesAThread, StartedThreadsFeedDetectorsTest::undecided));
     }
 
+    /** The pool's own thread is a daemon because the worker is, which is not so outside the test. */
+    @Test
+    void aThreadLeftByAPoolThreadThatInheritedItsFlagIsUndecided() throws InterruptedException {
+        assertTrue(answer(StartedThreadWorkBean::aPlainPoolThreadLeavesAThread, StartedThreadsFeedDetectorsTest::undecided));
+    }
+
     @Test
     void aThreadAStartedThreadWaitedForIsSilent() throws InterruptedException {
         assertFalse(answer(StartedThreadWorkBean::aThreadJoinsAThread, StartedThreadsFeedDetectorsTest::leaks));
@@ -110,6 +117,8 @@ class StartedThreadsFeedDetectorsTest {
                 "its parent is a daemon outside the test as well, so it is one there too");
         assertTrue(answer(StartedThreadWorkBean::aDaemonLeavesAThread, StartedThreadsFeedDetectorsTest::leaks),
                 "but it was left running");
+        assertFalse(answer(StartedThreadWorkBean::aVirtualThreadLeavesAThread, StartedThreadsFeedDetectorsTest::undecided),
+                "a virtual thread is always a daemon");
     }
 
     @Test

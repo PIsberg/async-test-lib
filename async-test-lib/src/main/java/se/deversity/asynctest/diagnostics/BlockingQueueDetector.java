@@ -324,10 +324,12 @@ public class BlockingQueueDetector extends AbstractInstanceDetector<BlockingQueu
     /**
      * Declares that the calling thread works for this run without being one of its workers: the body
      * started it, or it runs a task the body submitted (#2277). A bounded queue such a thread fills is
-     * backpressure at work, so its calls do not raise the high-water mark, and a check made in one task
-     * says nothing about the next one on the same thread.
+     * backpressure at work, so its calls do not raise the high-water mark, nor do those a test records by
+     * hand on such a thread later; a worker that takes from the queue still does. A check made in one
+     * task says nothing about the next one on the same thread.
      *
-     * @param task the id of the task the thread runs, 0 for none
+     * @param task the id of the task the thread runs, 0 for a started thread that runs none, or a
+     *             negative number when the work cannot be told from other work on the thread
      * @return this detector, to record on
      * @since 1.17.0
      */
@@ -335,7 +337,7 @@ public class BlockingQueueDetector extends AbstractInstanceDetector<BlockingQueu
     public BlockingQueueDetector onHelperThread(long task) {
         HeadCheck check = headChecks.get();
         check.helper = true;
-        if (check.task != task) {
+        if (task < 0L || check.task != task) {
             check.task = task;
             check.clear();
         }

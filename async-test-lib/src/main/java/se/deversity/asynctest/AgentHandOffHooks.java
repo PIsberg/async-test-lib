@@ -792,8 +792,8 @@ final class AgentHandOffHooks {
     static final class ScheduledTimerTask {
         final HappensBefore.Stamp submitted;
         final @Nullable AsyncTestContext submittedIn;
+        /** The locks held at the schedule are not kept: this map would hold them, and nobody waits for a timer. */
         final @Nullable LockOrderValidator order;
-        final LockOrderValidator.@Nullable Carried submittedUnder;
         final boolean periodic;
         /** The token of the run to come; a periodic task gets a fresh one at the end of each run. */
         volatile long token;
@@ -802,7 +802,6 @@ final class AgentHandOffHooks {
             this.submitted = HappensBefore.handOff();
             this.submittedIn = AsyncTestContext.agentContext();
             this.order = submittedIn == null ? null : submittedIn.lockOrderValidator;
-            this.submittedUnder = order == null ? null : order.handingOver();
             this.periodic = periodic;
             this.token = Handed.TOKENS.incrementAndGet();
         }
@@ -861,7 +860,7 @@ final class AgentHandOffHooks {
         }
         HappensBefore.receive(scheduled.submitted);
         RUNNING_TIMER_TASK.set(new RunningTimerTask(task, AsyncTestContext.lend(scheduled.submittedIn),
-                LockOrderValidator.taskStarting(scheduled.order, scheduled.submittedUnder)));
+                LockOrderValidator.taskStarting(scheduled.order, null)));
         TelemetryRegistry.taskStarted(scheduled.token);
     }
 

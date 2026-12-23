@@ -3172,6 +3172,15 @@ public final class AsyncTestContext {
     }
 
     /**
+     * {@return the id of the handed task the calling thread runs, 0 on a started thread, or -1 when the
+     * thread was lent to the run for work that has no id, a stage function or a timer task}
+     */
+    private static long taskAtHand() {
+        long task = AgentConcurrencyUtilHooks.runningTask();
+        return task == 0L && LENT.get() != null ? -1L : task;
+    }
+
+    /**
      * {@return the {@link BlockingQueueDetector} of the run that owns the calling thread, or {@code null}}
      * A worker, a thread the body started or one running a task it submitted (#2277); an element such a
      * thread drops is dropped all the same.
@@ -3180,7 +3189,7 @@ public final class AsyncTestContext {
         AsyncTestContext context = ownedContext();
         BlockingQueueDetector queues = context == null ? null : context.blockingQueueDetector;
         return queues == null || !notAWorker() ? queues
-                : queues.onHelperThread(AgentConcurrencyUtilHooks.runningTask());
+                : queues.onHelperThread(taskAtHand());
     }
 
     /**
