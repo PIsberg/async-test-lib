@@ -45,12 +45,19 @@ import java.util.concurrent.locks.ReentrantReadWriteLock;
  * {@code Object.wait} hands every hold of its monitor back and takes them again after. A woven
  * {@code Condition.await} does the same for its lock, found by {@link #heldLockOf} (#1256).
  *
- * <p>What it cannot see, and therefore may still report: two threads whose opposite nestings are
- * ordered by something other than a common lock, a join, a latch, a hand-off. Those cannot
- * deadlock either. The cycle search is bounded in length and work, which can only drop a finding,
- * never add one.
+ * <p>With the agent, a thread the body starts and a pool thread while it runs a task the body
+ * submitted record their nestings too (#2276). They are kept apart by joins, latches and results far more
+ * often than workers are, so a pair or a cycle that needs one of them counts only when the two
+ * nestings were made in one round and {@link HappensBefore} orders neither before the other, and it is
+ * a prompt, not a verdict: the model does not see a {@code wait}/{@code notify} hand-off, nor code the
+ * agent did not weave.
+ *
+ * <p>What it cannot see, and therefore may still report: two workers whose opposite nestings are
+ * ordered by something other than a common lock, a latch or a hand-off (#1257). Those cannot
+ * deadlock either, but an order one run took is no proof that every run does. The cycle search is
+ * bounded in length and work, which can only drop a finding, never add one.
  */
-public class LockOrderValidator {
+public class LockOrderValidator implements RoundScoped {
 
     /** Labels for objects the test gave no name, numbered per kind within this detector (#860). */
     private final UnnamedLabels unnamedLabels = new UnnamedLabels();
@@ -61,6 +68,12 @@ public class LockOrderValidator {
      */
     static final int MAX_GUARDS_PER_EDGE = 4;
 
+    /**
+     * The most points in time one thread keeps for one edge under one guard set, the latest ones. An
+     * older one that is let go can only miss a pair on a thread the body started.
+     */
+    static final int MAX_MOMENTS = 8;
+
     /** The longest cycle searched for, in locks. */
     private static final int MAX_CYCLE_LENGTH = 8;
 
@@ -68,6 +81,9 @@ public class LockOrderValidator {
     private static final int CYCLE_SEARCH_BUDGET = 200_000;
 
     private static final Guard NO_GUARD = new Guard(new IdentityKey[0], new boolean[0]);
+
+    /** Stands for the guard sets past {@link #MAX_GUARDS_PER_EDGE}: excludes nothing, for a worker's edge. */
+    private static final Guard NOT_KEPT = new Guard(new IdentityKey[0], new boolean[0]);
 
     /**
      * The locks a thread held, besides the two of an edge, while it made that edge: the Goodlock
@@ -112,26 +128,96 @@ public class LockOrderValidator {
         }
     }
 
-    /** One thread's record of one edge: which thread made it, holding what else. */
+    /** One thread's record of one edge: which thread made it, holding what else, and when. */
     private static final class EdgeRecord {
         final long threadId;
+        /** Whether the thread works for the run without being one of its workers. */
+        final boolean helper;
         final Guard guard;
+        private final HappensBefore.Stamp[] stamps;
+        private final int[] rounds;
 
-        EdgeRecord(long threadId, Guard guard) {
+        EdgeRecord(long threadId, boolean helper, Guarded guarded) {
             this.threadId = threadId;
-            this.guard = guard;
+            this.helper = helper;
+            this.guard = guarded.guard;
+            this.stamps = java.util.Arrays.copyOf(guarded.stamps, guarded.kept());
+            this.rounds = java.util.Arrays.copyOf(guarded.rounds, guarded.kept());
         }
 
         /** Whether this edge and {@code other} could be in progress at once. */
         boolean concurrentWith(EdgeRecord other) {
-            return threadId != other.threadId && !guard.excludes(other.guard);
+            return threadId != other.threadId && !guard.excludes(other.guard)
+                    && ((!helper && !other.helper) || unorderedWith(other));
+        }
+
+        /**
+         * {@return whether both were made in one round at moments neither of which is known to come
+         * before the other} Under a guard that was not kept nothing is known, and the answer is no.
+         */
+        @SuppressWarnings({"ReferenceEquality", "PMD.CompareObjectsWithEquals"}) // the one marker, by identity
+        private boolean unorderedWith(EdgeRecord other) {
+            if (guard == NOT_KEPT || other.guard == NOT_KEPT) {
+                return false;
+            }
+            for (int i = 0; i < stamps.length; i++) {
+                for (int j = 0; j < other.stamps.length; j++) {
+                    if (rounds[i] == other.rounds[j]
+                            && !HappensBefore.ordered(threadId, stamps[i], other.threadId, other.stamps[j])
+                            && !HappensBefore.ordered(other.threadId, other.stamps[j], threadId, stamps[i])) {
+                        return true;
+                    }
+                }
+            }
+            return false;
+        }
+    }
+
+    /** A guard set one thread made one edge under, and the last moments it did. */
+    private static final class Guarded {
+        final Guard guard;
+        /** The thread's clock at each moment, and the round, at the same index. */
+        private HappensBefore.Stamp[] stamps;
+        private int[] rounds;
+        /** How many distinct moments were seen; past {@link #MAX_MOMENTS} each replaces the oldest. */
+        private int seen;
+
+        Guarded(Guard guard, HappensBefore.Stamp stamp, int round) {
+            this.guard = guard;
+            this.stamps = new HappensBefore.Stamp[] {stamp};
+            this.rounds = new int[] {round};
+            this.seen = 1;
+        }
+
+        int kept() {
+            return Math.min(seen, MAX_MOMENTS);
+        }
+
+        /** A stamp is one object until the thread's next release or acquire, so a repeat costs a compare. */
+        @SuppressWarnings({"ReferenceEquality", "PMD.CompareObjectsWithEquals"}) // the snapshot, by identity
+        void at(HappensBefore.Stamp stamp, int round) {
+            int last = (seen - 1) % MAX_MOMENTS;
+            if (stamps[last] == stamp && rounds[last] == round) {
+                return;
+            }
+            int next = seen % MAX_MOMENTS;
+            if (next == stamps.length) {
+                stamps = java.util.Arrays.copyOf(stamps, next * 2);
+                rounds = java.util.Arrays.copyOf(rounds, next * 2);
+            }
+            stamps[next] = stamp;
+            rounds[next] = round;
+            seen++;
+            if (seen == 2 * MAX_MOMENTS) {
+                seen = MAX_MOMENTS; // the same slot comes next, and the count never overflows
+            }
         }
     }
 
     /** The guard sets one thread made one edge under. Guarded by the owning sequence's monitor. */
     private static final class EdgeGuards {
         final IdentityKey to;
-        final List<Guard> guards = new ArrayList<>(2);
+        final List<Guarded> guards = new ArrayList<>(2);
 
         EdgeGuards(IdentityKey to) {
             this.to = to;
@@ -144,6 +230,13 @@ public class LockOrderValidator {
      */
     private static final class LockSequence {
         final long threadId;
+        /**
+         * Whether the thread works for the run without being one of its workers: the body started it,
+         * or it runs a task the body submitted. It may live as long as its pool, so an exit the agent
+         * did not see must not leave a lock held for good: each hold is asked about before it nests
+         * anything, and one that cannot be asked guards but nests nothing.
+         */
+        final boolean helper;
         /** Locks this thread holds right now, oldest first. The only sound basis for an edge. */
         private Object[] heldLocks = new Object[8];
         /** A key per held lock, made the first time an edge needs one. */
@@ -169,8 +262,19 @@ public class LockOrderValidator {
          */
         final Map<IdentityKey, Map<IdentityKey, EdgeGuards>> edges = new ConcurrentHashMap<>();
 
-        LockSequence(long threadId) {
+        LockSequence(long threadId, boolean helper) {
             this.threadId = threadId;
+            this.helper = helper;
+        }
+
+        /** {@return whether {@link #heldByCurrentThread} can tell for {@code lock}} */
+        private static boolean answers(Object lock) {
+            return lock instanceof ReentrantLock || lock instanceof ReentrantReadWriteLock
+                    || !(lock instanceof java.util.concurrent.locks.Lock
+                        || lock instanceof java.util.concurrent.locks.ReadWriteLock
+                        || lock instanceof java.util.concurrent.locks.StampedLock
+                        || lock instanceof AbstractQueuedSynchronizer
+                        || lock instanceof AbstractQueuedLongSynchronizer);
         }
 
         @SuppressWarnings({"ReferenceEquality", "PMD.CompareObjectsWithEquals"}) // locks are tracked by identity
@@ -220,8 +324,9 @@ public class LockOrderValidator {
             return Thread.holdsLock(lock);
         }
 
-        void acquire(Object lock, boolean blocking, boolean confirmHold, boolean sharedHold) {
+        void acquire(Object lock, boolean blocking, boolean unseenExit, boolean sharedHold, int round) {
             dropStaleHolds();
+            boolean confirmHold = unseenExit || (helper && answers(lock));
             int index = indexOf(lock);
             if (index >= 0) {
                 // Re-entering a held lock cannot block, so nothing is nested by it. A writer that
@@ -240,49 +345,54 @@ public class LockOrderValidator {
                 // `held`, this thread wants `lock`", the relation that deadlocks when another
                 // thread does the reverse. Locks already released impose no ordering.
                 for (int held = 0; held < size; held++) {
-                    key = recordEdge(held, lock, key);
+                    if (!helper || answers(heldLocks[held])) {
+                        key = recordEdge(held, lock, key, round);
+                    }
                 }
             }
             push(lock, key, confirmHold, sharedHold);
         }
 
-        private IdentityKey recordEdge(int held, Object lock, @Nullable IdentityKey known) {
+        private IdentityKey recordEdge(int held, Object lock, @Nullable IdentityKey made, int round) {
             IdentityKey from = keyAt(held);
             Map<IdentityKey, EdgeGuards> out = edges.get(from);
             if (out == null) {
                 out = edges.computeIfAbsent(from, k -> new ConcurrentHashMap<>(4));
             }
+            // The reused lookup key is forgotten as a worker leaves the run; a pool thread would keep it.
+            IdentityKey known = made == null && helper ? new IdentityKey(lock) : made;
             EdgeGuards guards = out.get(known != null ? known : IdentityKey.lookup(lock));
             IdentityKey key = known;
             if (guards == null) {
-                IdentityKey made = key != null ? key : new IdentityKey(lock);
-                guards = out.computeIfAbsent(made, EdgeGuards::new);
+                guards = out.computeIfAbsent(key != null ? key : new IdentityKey(lock), EdgeGuards::new);
                 key = guards.to;
             } else if (key == null) {
                 key = guards.to;
             }
-            recordGuard(guards, held);
+            recordGuard(guards, held, round);
             return key;
         }
 
         /** Adds the locks held now, other than {@code skip}, as a guard set of the edge. */
-        private void recordGuard(EdgeGuards edge, int skip) {
-            List<Guard> guards = edge.guards;
+        private void recordGuard(EdgeGuards edge, int skip, int round) {
+            List<Guarded> guards = edge.guards;
+            HappensBefore.Stamp now = HappensBefore.current();
             for (int i = 0; i < guards.size(); i++) { // NOPMD ForLoopCanBeForeach - no Iterator on the record path
-                if (isGuardNow(guards.get(i), skip)) {
+                if (isGuardNow(guards.get(i).guard, skip)) {
+                    guards.get(i).at(now, round);
                     return;
                 }
             }
             if (guards.size() < MAX_GUARDS_PER_EDGE) {
-                guards.add(guardNow(skip));
-            } else if (!guards.contains(NO_GUARD)) {
-                guards.add(NO_GUARD); // too many to keep: unguarded can only add a finding
+                guards.add(new Guarded(guardNow(skip), now, round));
+            } else if (guards.size() == MAX_GUARDS_PER_EDGE) {
+                guards.add(new Guarded(NOT_KEPT, now, round)); // too many: unguarded can only add a finding
             }
         }
 
         @SuppressWarnings({"ReferenceEquality", "PMD.CompareObjectsWithEquals"}) // locks are tracked by identity
         private boolean isGuardNow(Guard guard, int skip) {
-            if (guard.locks.length != size - 1) {
+            if (guard == NOT_KEPT || guard.locks.length != size - 1) {
                 return false;
             }
             for (int i = 0; i < size; i++) {
@@ -464,7 +574,33 @@ public class LockOrderValidator {
     private LockSequence sequence() {
         LockSequence sequence = existingSequence();
         return sequence != null ? sequence
-                : threadLockOrders.computeIfAbsent(Thread.currentThread().threadId(), LockSequence::new);
+                : threadLockOrders.computeIfAbsent(Thread.currentThread().threadId(),
+                        id -> new LockSequence(id, false));
+    }
+
+    /** The round in progress, counted up at each {@link #markInvocationStart}. */
+    private volatile int round;
+
+    /** Rounds never overlap, so nestings on a thread the body started pair within one round only. */
+    @Override
+    public void markInvocationStart() {
+        round++; // NOPMD - only the runner's thread writes it, between rounds
+    }
+
+    /**
+     * Declares the calling thread to work for this run without being one of its workers: the body
+     * started it, or it runs a task the body submitted. What it records is judged as the class comment
+     * says. Called by the agent's hooks before each record on such a thread.
+     *
+     * @return this validator, to record on
+     * @since 1.17.0
+     */
+    @org.apiguardian.api.API(status = org.apiguardian.api.API.Status.INTERNAL, since = "1.17.0")
+    public LockOrderValidator onHelperThread() {
+        if (enabled && existingSequence() == null) {
+            threadLockOrders.computeIfAbsent(Thread.currentThread().threadId(), id -> new LockSequence(id, true));
+        }
+        return this;
     }
 
     /**
@@ -514,7 +650,7 @@ public class LockOrderValidator {
         }
         LockSequence sequence = sequence();
         synchronized (sequence) {
-            sequence.acquire(lock, blocking, false, shared);
+            sequence.acquire(lock, blocking, false, shared, round);
         }
     }
 
@@ -530,7 +666,7 @@ public class LockOrderValidator {
         if (!enabled || monitor == null) return;
         LockSequence sequence = sequence();
         synchronized (sequence) {
-            sequence.acquire(monitor, true, true, false);
+            sequence.acquire(monitor, true, true, false, round);
         }
     }
 
@@ -665,7 +801,7 @@ public class LockOrderValidator {
         if (!enabled || monitor == null || holds <= 0) return;
         LockSequence sequence = sequence();
         synchronized (sequence) {
-            sequence.acquire(monitor, true, true, false);
+            sequence.acquire(monitor, true, true, false, round);
             sequence.setHolds(monitor, holds);
         }
     }
@@ -990,8 +1126,8 @@ public class LockOrderValidator {
                     for (EdgeGuards edge : out.getValue().values()) {
                         List<EdgeRecord> list = records.computeIfAbsent(
                                 new LockEdge(out.getKey(), edge.to), k -> new ArrayList<>());
-                        for (Guard guard : edge.guards) {
-                            list.add(new EdgeRecord(sequence.threadId, guard));
+                        for (Guarded guarded : edge.guards) {
+                            list.add(new EdgeRecord(sequence.threadId, sequence.helper, guarded));
                         }
                     }
                 }
@@ -1010,9 +1146,11 @@ public class LockOrderValidator {
         Map<LockEdge, List<EdgeRecord>> records = edgeRecords();
 
         // A pair is inconsistently ordered when it was nested both ways round, by two different
-        // threads holding no lock in common. Only real nesting edges count, and a pair is two
+        // threads holding no lock in common, which EdgeRecord.concurrentWith decides; between two
+        // workers that is a verdict, and with a thread the body started a prompt. Only real nesting edges count, and a pair is two
         // lock instances, never two labels that happen to read alike.
         Set<LockEdge> reported = new HashSet<>();
+        Set<IdentityKey> paired = new HashSet<>();
         for (Map.Entry<LockEdge, List<EdgeRecord>> entry : records.entrySet()) {
             LockEdge edge = entry.getKey();
             LockEdge reverse = edge.reversed();
@@ -1023,14 +1161,38 @@ public class LockOrderValidator {
                 String b = label(edge.to());
                 String first = a.compareTo(b) <= 0 ? a : b;
                 String second = first.equals(a) ? b : a;
-                report.inconsistentOrderings.add(String.format(Locale.ROOT,
+                String finding = String.format(Locale.ROOT,
                     "Lock pair {%s, %s} acquired in different orders: [%s -> %s, %s -> %s]",
-                    first, second, first, second, second, first
-                ));
+                    first, second, first, second, second, first);
+                if (anyConcurrent(ofWorkers(entry.getValue()), ofWorkers(back))) {
+                    report.inconsistentOrderings.add(finding);
+                } else {
+                    report.orderingsOnStartedThreads.add(finding);
+                    paired.add(edge.from());
+                    paired.add(edge.to());
+                }
             }
         }
 
-        detectDeadlockCycles(records, report);
+        Map<LockEdge, List<EdgeRecord>> workers = new HashMap<>();
+        records.forEach((edge, made) -> {
+            List<EdgeRecord> ofWorkers = ofWorkers(made);
+            if (!ofWorkers.isEmpty()) {
+                workers.put(edge, ofWorkers);
+            }
+        });
+        Set<IdentityKey> onWorkerCycle = deadlockCycles(workers);
+        for (IdentityKey lock : onWorkerCycle) {
+            report.potentialDeadlockCycles.add(label(lock));
+        }
+        if (workers.size() != records.size() || records.values().stream().anyMatch(LockOrderValidator::anyHelper)) {
+            for (IdentityKey lock : deadlockCycles(records)) {
+                // A lock of a pair just reported is on a cycle of two by definition.
+                if (!onWorkerCycle.contains(lock) && !paired.contains(lock)) {
+                    report.cyclesOnStartedThreads.add(label(lock));
+                }
+            }
+        }
 
         // A wait still going on now, an untimed one that hangs or a helper's that outlives the run,
         // is judged here, since it has no end to be judged at, and leaves the shared map with it.
@@ -1065,6 +1227,10 @@ public class LockOrderValidator {
                 report.structuredViolations.add(new Violation("LockOrderValidator", severity,
                         finding, List.of(), Map.of(), Instant.now()));
             }
+            for (String finding : report.promptsOnStartedThreads()) {
+                report.structuredViolations.add(new Violation("LockOrderValidator", IssueSeverity.HIGH,
+                        finding, List.of(), Map.of(), Instant.now()));
+            }
             for (String finding : report.locksHeldThroughWaits) {
                 report.structuredViolations.add(new Violation("LockOrderValidator", IssueSeverity.HIGH,
                         finding, List.of(), Map.of(), Instant.now()));
@@ -1072,6 +1238,19 @@ public class LockOrderValidator {
             report.severity = severity;
         }
         return DetectorFailurePolicy.checkedReport(this, report);
+    }
+
+    private static List<EdgeRecord> ofWorkers(List<EdgeRecord> records) {
+        return anyHelper(records) ? records.stream().filter(record -> !record.helper).toList() : records;
+    }
+
+    private static boolean anyHelper(List<EdgeRecord> records) {
+        for (EdgeRecord record : records) {
+            if (record.helper) {
+                return true;
+            }
+        }
+        return false;
     }
 
     private static boolean anyConcurrent(List<EdgeRecord> forward, List<EdgeRecord> back) {
@@ -1086,10 +1265,10 @@ public class LockOrderValidator {
     }
 
     /**
-     * Marks every lock on a cycle whose edges could all be in progress at once: each made by a
+     * {@return every lock on a cycle whose edges could all be in progress at once}: each made by a
      * different thread, under guard sets no two of which share a lock.
      */
-    private void detectDeadlockCycles(Map<LockEdge, List<EdgeRecord>> records, LockOrderReport report) {
+    private static Set<IdentityKey> deadlockCycles(Map<LockEdge, List<EdgeRecord>> records) {
         Map<IdentityKey, List<LockEdge>> graph = new HashMap<>();
         for (LockEdge edge : records.keySet()) {
             graph.computeIfAbsent(edge.from(), k -> new ArrayList<>()).add(edge);
@@ -1107,9 +1286,7 @@ public class LockOrderValidator {
             path.clear();
             taken.clear();
         }
-        for (IdentityKey lock : onCycle) {
-            report.potentialDeadlockCycles.add(label(lock));
-        }
+        return onCycle;
     }
 
     @SuppressWarnings("checkstyle:ParameterNumber") // the search state, kept off the heap per step
@@ -1194,6 +1371,19 @@ public class LockOrderValidator {
          * @since 1.15.2
          */
         public final Set<String> locksHeldThroughWaits = new HashSet<>();
+        /**
+         * Lock pairs taken both ways round where one of the two threads was started by the body, or ran
+         * a task it submitted, and nothing the agent saw keeps the two apart.
+         *
+         * @since 1.17.0
+         */
+        public final Set<String> orderingsOnStartedThreads = new HashSet<>();
+        /**
+         * Locks on a longer cycle that needs such a thread.
+         *
+         * @since 1.17.0
+         */
+        public final Set<String> cyclesOnStartedThreads = new HashSet<>();
         /** The severity this detector states, for {@link #grades()}. */
         IssueSeverity severity = IssueSeverity.CRITICAL;
 
@@ -1202,14 +1392,29 @@ public class LockOrderValidator {
          */
         public boolean hasIssues() {
             return !inconsistentOrderings.isEmpty() || !potentialDeadlockCycles.isEmpty()
-                    || !locksHeldThroughWaits.isEmpty();
+                    || !locksHeldThroughWaits.isEmpty() || !orderingsOnStartedThreads.isEmpty()
+                    || !cyclesOnStartedThreads.isEmpty();
+        }
+
+        /** The findings that need a thread the body started, each as one line. */
+        private List<String> promptsOnStartedThreads() {
+            List<String> out = new ArrayList<>();
+            for (String ordering : orderingsOnStartedThreads) {
+                out.add(ordering + ", by a thread the body started or a task it submitted");
+            }
+            for (String cycle : cyclesOnStartedThreads) {
+                out.add(cycle + " is on a cycle of nested locks that a thread the body started or a task it"
+                        + " submitted takes part in");
+            }
+            return out;
         }
 
         /**
          * {@inheritDoc}
          *
-         * <p>An inversion or a cycle is a verdict: edges observed on threads whose guards could not
-         * keep them apart. A lock held through a wait is a prompt: the blocking was observed, but
+         * <p>An inversion or a cycle between workers is a verdict: edges observed on threads whose
+         * guards could not keep them apart. One that needs a thread the body started is a prompt:
+         * such threads hand work over in ways the agent does not always see. A lock held through a wait is a prompt: the blocking was observed, but
          * whether the blocked thread was the one that would have signalled the waiter, which makes
          * it a cycle, is not (#1972).
          */
@@ -1221,6 +1426,10 @@ public class LockOrderValidator {
             }
             for (String finding : potentialDeadlockCycles) {
                 out.add(new GradedFindings.Grade(severity, TrustTier.VERDICT, finding, DetectorTrust.Evidence.OBSERVED));
+            }
+            for (String finding : promptsOnStartedThreads()) {
+                out.add(new GradedFindings.Grade(IssueSeverity.HIGH, TrustTier.PROMPT, finding,
+                        DetectorTrust.Evidence.OBSERVED));
             }
             for (String finding : locksHeldThroughWaits) {
                 // HIGH, not the CRITICAL of an inversion: a stall the lock confirmed, a deadlock only
@@ -1254,6 +1463,19 @@ public class LockOrderValidator {
                     sb.append("  - ").append(cycle).append("\n");
                 }
                 sb.append("\nFix: Restructure lock acquisition to prevent cycles\n");
+            }
+
+            if (!orderingsOnStartedThreads.isEmpty() || !cyclesOnStartedThreads.isEmpty()) {
+                sb.append("\nTaken in opposite orders on a thread the body started:\n");
+                for (String finding : promptsOnStartedThreads()) {
+                    sb.append("  - ").append(finding).append("\n");
+                }
+                sb.append("""
+
+                        Nothing the agent saw keeps these apart. A wait/notify hand-off, or a volatile flag
+                        without fields=true, is not seen; if one of them does, the order is safe.
+                        Fix: Take the locks in one order on every thread
+                        """);
             }
 
             if (!locksHeldThroughWaits.isEmpty()) {

@@ -2909,17 +2909,24 @@ public final class AsyncTestContext {
      * {@return the {@link LockOrderValidator} for the calling thread's test, or {@code null}}
      *
      * <p>Same contract as {@link #currentSharedCollectionDetector()}, for the same reason:
-     * {@link AgentLockHooks} runs inside woven code that does not know a test is in progress.
+     * {@link AgentLockHooks} runs inside woven code that does not know a test is in progress. A
+     * thread the body started, or one running a task it submitted, records as a helper, whose
+     * nestings the validator judges by what orders them. A thread no run owns does not
+     * ({@link #ownedContext()}): nothing is known of what orders it.
      */
     static @Nullable LockOrderValidator currentLockOrderValidator() {
         AsyncTestContext context = CURRENT.get();
-        return context == null ? null : context.lockOrderValidator;
+        if (context != null) {
+            return context.lockOrderValidator;
+        }
+        context = ownedContext();
+        return context == null || context.lockOrderValidator == null ? null : context.lockOrderValidator.onHelperThread();
     }
 
     /**
      * {@return the {@link LockOrderValidator} of the run the calling thread works for, or
      * {@code null}} For a lock held through a wait (#1972), which two threads' events decide
-     * together; the nesting edges stay on the worker's own context ({@link #currentLockOrderValidator}).
+     * together, a thread no run owns included, unlike {@link #currentLockOrderValidator}.
      */
     static @Nullable LockOrderValidator agentLockOrderValidator() {
         AsyncTestContext context = agentContext();

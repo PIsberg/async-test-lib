@@ -1,0 +1,202 @@
+package com.example.agentfixture;
+
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.ThreadPoolExecutor;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
+
+/**
+ * Two monitors nested both ways round by a thread and one it starts, or by two tasks it submits. In
+ * the first group a start, a join, a result or a latch keeps the nestings apart. In the second
+ * nothing does: they only happen not to overlap, because the body waits for a thread or a pool by
+ * asking for its state, which orders nothing the agent sees and keeps the fixture from deadlocking.
+ */
+public class StartJoinOrderBean {
+
+    private final Object alpha = new Object();
+    private final Object beta = new Object();
+
+    private int work;
+
+    private void forward() {
+        synchronized (alpha) {
+            synchronized (beta) {
+                work++;
+            }
+        }
+    }
+
+    private void reverse() {
+        synchronized (beta) {
+            synchronized (alpha) {
+                work++;
+            }
+        }
+    }
+
+    // --- kept apart ------------------------------------------------------------------------------
+
+    /** The parent's nesting ends before the child starts. */
+    public void nestsThenStarts() throws InterruptedException {
+        forward();
+        Thread child = new Thread(this::reverse);
+        child.start();
+        awaitEnd(child);
+    }
+
+    /** The child has ended before the parent nests. */
+    public void joinsThenNests() throws InterruptedException {
+        Thread child = new Thread(this::reverse);
+        child.start();
+        child.join();
+        forward();
+    }
+
+    /** Two children in turn: the second starts after the first was joined. */
+    public void childrenInTurn() throws InterruptedException {
+        Thread first = new Thread(this::forward);
+        first.start();
+        first.join();
+        Thread second = new Thread(this::reverse);
+        second.start();
+        second.join();
+    }
+
+    /** The parent nests again on both sides of every child, more often than one edge keeps guards. */
+    public void aLoopOfChildren() throws InterruptedException {
+        for (int i = 0; i < 12; i++) {
+            forward();
+            Thread child = new Thread(this::reverse);
+            child.start();
+            child.join();
+        }
+        forward();
+    }
+
+    /** Submitted after the nesting, and done before the next one. */
+    public void submitsAndGets() throws InterruptedException, ExecutionException {
+        ExecutorService pool = Executors.newFixedThreadPool(2);
+        try {
+            forward();
+            Future<?> task = pool.submit(this::reverse);
+            task.get();
+            forward();
+        } finally {
+            pool.shutdown();
+        }
+    }
+
+    /** The child waits for a latch the parent opens after its nesting. */
+    public void aLatchBetween() throws InterruptedException {
+        CountDownLatch nested = new CountDownLatch(1);
+        Thread child = new Thread(() -> {
+            await(nested);
+            reverse();
+        });
+        child.start();
+        forward();
+        nested.countDown();
+        child.join();
+    }
+
+    /** A join that gives up after a while, but did not. */
+    public void aTimedJoin() throws InterruptedException {
+        Thread child = new Thread(this::reverse);
+        child.start();
+        child.join(TimeUnit.SECONDS.toMillis(30));
+        forward();
+    }
+
+    /** A get that gives up after a while, but did not. */
+    public void aTimedGet() throws InterruptedException, ExecutionException, TimeoutException {
+        ExecutorService pool = Executors.newFixedThreadPool(2);
+        try {
+            Future<?> task = pool.submit(this::reverse);
+            task.get(30, TimeUnit.SECONDS);
+            forward();
+        } finally {
+            pool.shutdown();
+        }
+    }
+
+    // --- not kept apart --------------------------------------------------------------------------
+
+    /** Two children, neither waiting for the other. */
+    public void siblings() throws InterruptedException {
+        Thread first = new Thread(this::forward);
+        Thread second = new Thread(this::reverse);
+        first.start();
+        awaitEnd(first);
+        second.start();
+        first.join();
+        second.join();
+    }
+
+    /** The parent goes on while its child runs. */
+    public void parentAndChild() throws InterruptedException {
+        Thread child = new Thread(this::reverse);
+        child.start();
+        awaitEnd(child);
+        forward();
+        child.join();
+    }
+
+    /** Two tasks of one pool, on two of its threads. */
+    public void twoTasks() throws InterruptedException {
+        ThreadPoolExecutor pool = (ThreadPoolExecutor) Executors.newFixedThreadPool(2);
+        try {
+            pool.execute(this::forward);
+            while (pool.getCompletedTaskCount() < 1) {
+                Thread.sleep(1);
+            }
+            pool.execute(this::reverse);
+            while (pool.getCompletedTaskCount() < 2) {
+                Thread.sleep(1);
+            }
+        } finally {
+            pool.shutdown();
+        }
+    }
+
+    /** {@link #siblings()} under one lock both take first. */
+    public void siblingsUnderOneGate() throws InterruptedException {
+        Thread first = new Thread(() -> {
+            synchronized (this) {
+                forward();
+            }
+        });
+        Thread second = new Thread(() -> {
+            synchronized (this) {
+                reverse();
+            }
+        });
+        first.start();
+        awaitEnd(first);
+        second.start();
+        first.join();
+        second.join();
+    }
+
+    private static void await(CountDownLatch latch) {
+        try {
+            latch.await();
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+        }
+    }
+
+    /** Waits without a join, which orders nothing. */
+    private static void awaitEnd(Thread child) throws InterruptedException {
+        while (child.getState() != Thread.State.TERMINATED) {
+            Thread.sleep(1);
+        }
+    }
+
+    public int work() {
+        return work;
+    }
+}

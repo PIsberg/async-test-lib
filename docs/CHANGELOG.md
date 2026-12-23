@@ -10,6 +10,12 @@ Releases 1.13.2 and older are in [CHANGELOG-ARCHIVE.md](CHANGELOG-ARCHIVE.md).
 
 ### Added
 
+- **A lock-order inversion between threads the body starts is reported** (#2276). With the agent and
+  `collections=true`, `LOCK_ORDER` recorded only what a worker nested itself, so two threads of the
+  code under test, or two pool tasks, could take two locks in opposite orders unseen. They are recorded
+  now, as a `HIGH` prompt, and only when both nestings fell in one round and no start, join, result,
+  latch or hand-off the agent saw orders them. An inversion between two workers is judged as before.
+
 - **The usefulness comparison is measured again, with every finding in it** (#2210, #2216). Ten runs of
   the 24 corpus-eval defects and three of the 52 regression builds, which now include #1951, #1953, #2019
   and #2025. The pinned tests catch all 69 regression findings in every run, a plain threaded test 54:

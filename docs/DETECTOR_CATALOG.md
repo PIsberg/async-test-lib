@@ -730,6 +730,14 @@ it deserializing. The retry walk of #2009 counts `Thread.currentThread().interru
 parameter or a field; a slot javac reused for another variable, or a store through a cast, is not
 counted. A loop stopped from outside, a stop in a `run()` included, stays silent.
 
+With `collections=true`, `LOCK_ORDER` also sees the locks nested by a thread the body starts and by a
+pool thread while it runs a task the body submitted (#2276). Such an inversion is a PROMPT at HIGH
+severity, where one between two workers is a CRITICAL verdict, and it is reported only when both
+nestings happened in one round and nothing the agent saw orders them: a start, a join, a result, a
+latch, a hand-off. A `wait`/`notify` hand-off is not seen, nor is a volatile flag without
+`fields=true`, so code that relies on one of them can still be reported. Two workers are judged without that rule:
+an order this run took is no proof that every run does (#1257).
+
 With `collections=true`, `LOCK_ORDER` also reports a lock held through a wait that another thread
 blocked on (#1972). A thread that waits on a condition or a monitor while it still holds another
 lock keeps that lock for the whole wait, so a thread that must take it before it can signal the
