@@ -355,7 +355,7 @@ final class RegressionUsefulness {
                     .filter(p -> p.toString().replace('\\', '/').contains("/src/test/java/")).toList()) {
                 for (String line : Files.readAllLines(f)) {
                     Matcher m = CAUGHT_BY.matcher(line);
-                    if (m.find()) {
+                    if (m.find() && !"MISS".equals(m.group(2))) { // a recorded miss has no test that catches it
                         kinds.put(m.group(1), m.group(2));
                         builds.put(m.group(1), regressions.relativize(f).getName(0).toString());
                     }
