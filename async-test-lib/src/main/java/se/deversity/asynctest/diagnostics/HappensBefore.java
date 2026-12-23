@@ -674,7 +674,8 @@ public final class HappensBefore {
     /**
      * This thread's last raise of a counter was the one the woven code calls {@code site}, so a later
      * {@link #countReached} can say which count it compared (#2266). Another counter that the thread
-     * raises in between, in a callback or further down in a loop, takes that name away.
+     * raises in between, in a callback or further down in a loop, takes that name away, unless the same
+     * instruction raises it, in a method that calls itself.
      *
      * @param site   the number of the raise in the woven code, never 0
      * @param before whether the raise returned what the counter held before it

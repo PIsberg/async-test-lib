@@ -31,7 +31,9 @@ import org.jspecify.annotations.Nullable;
  * <p>The walk reads the code as it is written, not as it runs, and a call or a loop may count something
  * else before the comparison. So every count is given a number of its own, handed to {@code countMade}
  * right after it, and the comparison names the count it is about: the library knows whether that is still
- * the last thing the thread counted.
+ * the last thing the thread counted. Only the local a count is stored in at once is followed, since that one
+ * is written again whenever the count is made again. A method that calls itself between the count and the
+ * comparison is not seen through: two counters that return the same number there pass for one.
  */
 final class CountedUpWeaver extends MethodVisitor {
 
@@ -55,6 +57,9 @@ final class CountedUpWeaver extends MethodVisitor {
 
     /** Whether the slot just above the count is a copy of it, as in {@code (n = count()) == all}. */
     private boolean copied;
+
+    /** Whether the count on the stack came out of the local, which may be older than the count's last run. */
+    private boolean reloaded;
 
     /** Whether the count is what the counter held before the caller's own step. */
     private boolean before;
@@ -85,6 +90,7 @@ final class CountedUpWeaver extends MethodVisitor {
         if (opcode == Opcodes.INVOKEVIRTUAL && (ATOMIC.equals(owner) || UPDATER.equals(owner))
                 && COUNTS.contains(name)) {
             above = 0;
+            reloaded = false;
             local = NOWHERE; // one count is followed at a time
             before = name.startsWith("getAnd");
             site = Sites.next();
@@ -136,13 +142,14 @@ final class CountedUpWeaver extends MethodVisitor {
                 if (varIndex == local) {
                     above = 0;
                     copied = false;
+                    reloaded = true;
                 } else {
                     moved(0, 1);
                 }
             }
             case Opcodes.ALOAD -> moved(0, 1);
             case Opcodes.ISTORE -> {
-                if (above == 0 || copied) {
+                if ((above == 0 || copied) && !reloaded) {
                     local = varIndex;
                     above = copied ? 0 : NOWHERE;
                     copied = false;

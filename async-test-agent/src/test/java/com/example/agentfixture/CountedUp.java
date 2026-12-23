@@ -142,6 +142,19 @@ public class CountedUp {
         return last;
     }
 
+    /** The same, where one increment counts both, and the first count is kept. */
+    public boolean whileALoopCountsBoth() {
+        int now = 0;
+        AtomicInteger[] both = {done, total};
+        for (int i = 0; i < both.length; i++) {
+            int count = both[i].incrementAndGet();
+            if (i == 0) {
+                now = count;
+            }
+        }
+        return now == parties.length;
+    }
+
     /** Counts something, then only looks at a gauge, by adding nothing. */
     public boolean lookedAt() {
         total.incrementAndGet();

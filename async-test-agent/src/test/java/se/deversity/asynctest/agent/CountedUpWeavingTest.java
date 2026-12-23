@@ -124,7 +124,8 @@ class CountedUpWeavingTest {
                 Named.of("a method that counts in between", CountedUp::whileAnotherIsMarked),
                 Named.of("a callback that counts in between", CountedUp::whileACallbackCounts),
                 Named.of("a number that is counted itself", CountedUp::whileTheNumberIsCounted),
-                Named.of("a loop that counts after the look", CountedUp::whileALoopCounts)), enter -> {
+                Named.of("a loop that counts after the look", CountedUp::whileALoopCounts),
+                Named.of("a loop that counts both", CountedUp::whileALoopCountsBoth)), enter -> {
             CountedUp counter = new CountedUp(2);
             after(c -> {
                 c.equalToTheNumber();
