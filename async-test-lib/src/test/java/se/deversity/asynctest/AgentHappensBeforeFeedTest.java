@@ -2752,7 +2752,7 @@ class AgentHappensBeforeFeedTest {
         assertEquals("done!", mapped.toCompletableFuture().join());
     }
 
-    /** A future whose own answers ask it again, through the hook the agent weaves into them. */
+    /** A future whose own answer asks it again, through the hook the agent weaves into it. */
     private static final class AsksItself extends CompletableFuture<Object> {
 
         @Override
@@ -2769,11 +2769,49 @@ class AgentHappensBeforeFeedTest {
         assertEquals("v", AgentConcurrencyUtilHooks.join(kept));
         assertEquals("v", AgentConcurrencyUtilHooks.get(kept));
         assertTrue(AgentConcurrencyUtilHooks.isDone(erased(kept)));
-        assertFalse(FinishedFutures.isCancelled(kept));
 
-        AsksItself cancelled = new AsksItself();
-        cancelled.cancel(false);
-        assertTrue(FinishedFutures.isCancelled(cancelled), "the answer itself is not lost");
+        CompletableFuture<Object> plain = new CompletableFuture<>() { };
+        plain.cancel(false);
+        assertTrue(FinishedFutures.isCancelled(plain), "a subclass that leaves the answer to the JDK is asked");
+    }
+
+    /** A future that asks another the first time it is asked, and keeps what it found. */
+    private static final class Caching extends CompletableFuture<Object> {
+
+        private final java.util.concurrent.Future<Object> inner;
+        private final RaceConditionDetector detector;
+        private boolean read;
+
+        Caching(java.util.concurrent.Future<Object> inner, RaceConditionDetector detector) {
+            this.inner = inner;
+            this.detector = detector;
+        }
+
+        @Override
+        public boolean isDone() {
+            if (!read) {
+                read = true;
+                try {
+                    detector.recordFieldRead(AgentConcurrencyUtilHooks.get(inner), "value");
+                } catch (InterruptedException | ExecutionException e) {
+                    throw new AssertionError(e);
+                }
+                complete("v");
+            }
+            return super.isDone();
+        }
+    }
+
+    @Test
+    @DisplayName("what a future's isDone reads after a get of its own is ordered, whoever asked (#2278)")
+    void aGetInsideAnAnswerOrders() throws Exception {
+        RaceConditionDetector detector = new RaceConditionDetector();
+        FutureTask<Object> task = boxWritingTask(detector);
+        Thread runner = new Thread(() -> AgentConcurrencyUtilHooks.futureTaskRun(task));
+        runner.start();
+        runner.join();
+        assertEquals("v", AgentConcurrencyUtilHooks.get(new Caching(task, detector)));
+        assertFalse(detector.analyzeRaceConditions().hasIssues(), "the get came before the read");
     }
 
     @Test

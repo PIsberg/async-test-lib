@@ -53,56 +53,51 @@ final class FinishedFutures {
             super(future);
         }
 
+        /** {@return whether the future is known to be done already} */
         boolean isDone() {
-            return FinishedFutures.isDone(get());
+            Object future = get();
+            return future != null && ANSWERED_BY_THE_JDK.get(future.getClass()) && FinishedFutures.isDone(future);
         }
     }
 
-    /** Set while this thread asks a future of the user's, whose answer may run woven code. */
-    private static final ThreadLocal<@Nullable Boolean> ASKING = new ThreadLocal<>();
+    /**
+     * Whether the JDK's own {@code isDone} and {@code isCancelled} answer for a class. The code under test did
+     * not ask what the agent asks here, so an answer of the user's is left alone: it may ask itself through a
+     * hook, wait, throw, or read what another task wrote.
+     */
+    private static final ClassValue<Boolean> ANSWERED_BY_THE_JDK = new ClassValue<>() {
+        @Override
+        protected Boolean computeValue(Class<?> type) {
+            try {
+                return type.getMethod("isDone").getDeclaringClass().getClassLoader() == null
+                        && type.getMethod("isCancelled").getDeclaringClass().getClassLoader() == null;
+            } catch (NoSuchMethodException | LinkageError | SecurityException unknown) {
+                return false;
+            }
+        }
+    };
 
-    /** {@return whether {@code future} says it is done} */
-    static boolean isDone(@Nullable Object future) {
+    /**
+     * {@return whether {@code future} says it is done} One that throws a {@code RuntimeException} instead does
+     * not say so: a minimal stage, {@code completedStage} and what is derived from one, refuses the question.
+     */
+    static boolean isDone(Object future) {
         return says(future, Future::isDone);
     }
 
-    /** {@return whether {@code future} says it was cancelled, which its work did not do and may not know of yet} */
-    static boolean isCancelled(@Nullable Object future) {
-        return says(future, Future::isCancelled);
+    /**
+     * {@return whether {@code future} was cancelled, which its work did not do and may not know of yet} No for
+     * a class that answers for itself, whose reader is then ordered after the work as if it had finished.
+     */
+    static boolean isCancelled(Object future) {
+        return ANSWERED_BY_THE_JDK.get(future.getClass()) && says(future, Future::isCancelled);
     }
 
-    /**
-     * {@return whether this thread is asking a future on the agent's behalf} What the answer looks at, the
-     * code under test did not, so it orders nothing.
-     */
-    static boolean asking() {
-        return ASKING.get() != null;
-    }
-
-    /**
-     * Asks a future of the user's. A minimal stage, {@code completedStage} and what is derived from one, is a
-     * {@code Future} that refuses both questions: that says no. A class of the user's may answer by asking
-     * itself through a hook, which would ask again without end, so it is not asked while it answers.
-     */
-    private static boolean says(@Nullable Object future, Predicate<Future<?>> question) {
-        if (!(future instanceof Future<?> asked)) {
-            return false;
-        }
-        boolean usersOwn = asked.getClass().getClassLoader() != null; // the JDK's own run no hook
-        if (usersOwn) {
-            if (asking()) {
-                return false;
-            }
-            ASKING.set(Boolean.TRUE);
-        }
+    private static boolean says(Object future, Predicate<Future<?>> question) {
         try {
-            return question.test(asked);
+            return future instanceof Future<?> asked && question.test(asked);
         } catch (RuntimeException refused) { // NOPMD AvoidCatchingGenericException - the user's code goes on
             return false;
-        } finally {
-            if (usersOwn) {
-                ASKING.remove();
-            }
         }
     }
 }

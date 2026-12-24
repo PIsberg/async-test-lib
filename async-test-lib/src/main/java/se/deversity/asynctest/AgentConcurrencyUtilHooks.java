@@ -10262,9 +10262,6 @@ public final class AgentConcurrencyUtilHooks {
      * the lookup costs a key, and an executor's future would pay it on every get for nothing.
      */
     private static void completionObserved(Object future) {
-        if (FinishedFutures.asking()) {
-            return;
-        }
         observed(future, Submissions.forget(future));
     }
 
