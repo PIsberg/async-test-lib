@@ -49,6 +49,16 @@ class SiteCaptureTest {
         assertFalse(SiteCapture.isFrameworkClass("com.acme.AccessSites"), "a user's class of that name");
     }
 
+    /** Code the hooks were split into: a detector is reached through it as well, so it is never the user's line. */
+    @Test
+    void theClassesTheHooksWereSplitIntoAreSkipped() throws ClassNotFoundException {
+        for (String name : List.of("telemetry.NumberSwaps", "telemetry.ReferenceSwaps$ReferenceIn",
+                "telemetry.PublishingUpdates", "LentPipeline$LentSpliterator", "ReceivingIterators$GuardedIterator")) {
+            String resolved = Class.forName("se.deversity.asynctest." + name).getName(); // a name that is gone passes for nothing
+            assertTrue(SiteCapture.isFrameworkClass(resolved), resolved);
+        }
+    }
+
     @Test
     void aClassNestedInAnAgentHookIsSkipped() throws ClassNotFoundException {
         // HandedTask wraps the task a body submits to an executor; its run() sits under the task.

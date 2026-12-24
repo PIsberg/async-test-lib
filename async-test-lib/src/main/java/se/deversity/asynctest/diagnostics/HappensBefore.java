@@ -265,7 +265,7 @@ public final class HappensBefore {
     static final int MAX_ENTRIES = 4096;
 
     /** Passed as the entry to keep when merging into a clock that belongs to no thread. */
-    private static final long NO_OWNER = Long.MIN_VALUE;
+    static final long NO_OWNER = Long.MIN_VALUE;
 
     /** How many volatile field clocks a thread keeps at hand; a miss costs a lookup, not an edge. */
     static final int FIELD_CLOCK_CACHE = 8;
@@ -309,110 +309,6 @@ public final class HappensBefore {
 
     /** Guards changes to {@link #retired}; readers take the set as it is, without it. */
     private static final Object RETIRING = new Object();
-
-    /**
-     * An insert-only open-addressing set of thread ids (#2136), at most half full, where 0 marks an
-     * empty slot and is no thread's id. Inserts happen in place under {@link #RETIRING}; a lookup
-     * reads without it. A slot only ever goes from empty to an id, so a lookup racing an insert
-     * either finds the id or stops at an empty slot, as it would have just before the insert:
-     * missing a retirement only keeps an entry. It never finds an id nobody retired, which would
-     * drop an entry a stamp needs. Growing and forgetting build a new set and publish it whole.
-     */
-    private static final class RetiredIds {
-
-        private static final long[] NOTHING = {};
-
-        private final java.util.concurrent.atomic.AtomicLongArray slots;
-        private final int mask;
-        /** Ids held; read and written only under {@link #RETIRING}. */
-        private int count;
-
-        private RetiredIds(int capacity) {
-            slots = new java.util.concurrent.atomic.AtomicLongArray(capacity);
-            mask = capacity - 1;
-        }
-
-        /** {@return an empty set with room for {@code ids} ids} */
-        static RetiredIds holding(int ids) {
-            int capacity = 16;
-            while (capacity < 2L * ids) {
-                capacity <<= 1;
-            }
-            return new RetiredIds(capacity);
-        }
-
-        int size() {
-            return count;
-        }
-
-        /** {@return whether {@code more} ids can be added without passing half full} */
-        boolean fits(int more) {
-            return 2L * (count + more) <= slots.length();
-        }
-
-        boolean contains(long id) {
-            if (id == 0) {
-                return false; // the empty slot's mark, which add never stores
-            }
-            int at = slotOf(id);
-            while (true) {
-                long held = slots.getOpaque(at);
-                if (held == id) {
-                    return true;
-                }
-                if (held == 0) {
-                    return false;
-                }
-                at = (at + 1) & mask;
-            }
-        }
-
-        /** Adds {@code id}, ignoring 0; the caller holds {@link #RETIRING} and has made room. */
-        @edu.umd.cs.findbugs.annotations.SuppressFBWarnings(value = "AT_NONATOMIC_OPERATIONS_ON_SHARED_VARIABLE",
-                justification = "count is read and written only under RETIRING")
-        void add(long id) {
-            if (id == 0) {
-                return;
-            }
-            int at = slotOf(id);
-            while (true) {
-                long held = slots.get(at);
-                if (held == id) {
-                    return;
-                }
-                if (held == 0) {
-                    slots.set(at, id);
-                    count++;
-                    return;
-                }
-                at = (at + 1) & mask;
-            }
-        }
-
-        /** {@return a new set of these ids but those in {@code gone}, ascending, with room for {@code more}} */
-        RetiredIds rebuilt(long[] gone, int more) {
-            int kept = 0;
-            for (int i = 0; i < slots.length(); i++) {
-                long id = slots.get(i);
-                if (id != 0 && Arrays.binarySearch(gone, id) < 0) {
-                    kept++;
-                }
-            }
-            // Sized for what stays, so the last run's unretire does not leave its largest set behind.
-            RetiredIds next = holding(kept + more);
-            for (int i = 0; i < slots.length(); i++) {
-                long id = slots.get(i);
-                if (id != 0 && Arrays.binarySearch(gone, id) < 0) {
-                    next.add(id);
-                }
-            }
-            return next;
-        }
-
-        private int slotOf(long id) {
-            return Long.hashCode(id * 0x9E3779B97F4A7C15L) & mask;
-        }
-    }
 
     /** Clocks forked to threads that have not taken them up yet. */
     private static final Map<Thread, Stamp> FORKS =
@@ -575,7 +471,7 @@ public final class HappensBefore {
         if (guarded && !clock.guarded) {
             clock.guarded = true;
         }
-        Release installed = clock.release(me.current, value, known, stored, reference);
+        FieldRelease installed = clock.release(me.current, value, known, stored, reference);
         me.lastVolatileClock = installed == null ? null : clock;
         me.lastVolatileRelease = installed;
         // An object's release can no longer be retracted once a volatile field has released.
@@ -656,7 +552,7 @@ public final class HappensBefore {
             return;
         }
         FieldClock clock = fieldClock(me, owner, field);
-        Release released = me.lastVolatileClock == clock ? me.lastVolatileRelease : null; // NOPMD CompareObjectsWithEquals - the same clock
+        FieldRelease released = me.lastVolatileClock == clock ? me.lastVolatileRelease : null; // NOPMD CompareObjectsWithEquals - the same clock
         me.lastCount.moving(clock, released == null ? null : released.stamp, seen, next);
         clock.moving(seen, next);
     }
@@ -931,8 +827,8 @@ public final class HappensBefore {
         Stamp stalled = clock.awaitSwapOf(value == null ? NO_REFERENCE : value, stamp, me);
         acquireStamp(me, stalled);
         Stamp published = clock.publishedBy(bits, value, true);
-        if (published == null && before instanceof Release earlier) {
-            published = earlier.publishedBy(bits, value, true, Release.KEPT_SWAPPED);
+        if (published == null && before instanceof FieldRelease earlier) {
+            published = earlier.publishedBy(bits, value, true, FieldRelease.KEPT_SWAPPED);
         }
         if (published == null && stalled == null && value != null) {
             // A reader that lost its processor while more swaps completed than the slot keeps
@@ -1261,7 +1157,7 @@ public final class HappensBefore {
         // The value first: a reader that finds this thread in the table must find what it swaps.
         me.swaps++;
         me.swappingBits = bits;
-        me.swappingAfter = before instanceof Release earlier ? earlier : null;
+        me.swappingAfter = before instanceof FieldRelease earlier ? earlier : null;
         me.swappingInDoubt = before == DOUBTFUL; // NOPMD CompareObjectsWithEquals - the marker itself
         me.swapping = value;
         int start = (int) (me.thread & (Swappers.SIZE - 1));
@@ -1433,7 +1329,7 @@ public final class HappensBefore {
         }
         ThreadClock me = CLOCKS.get();
         FieldClock clock = me.lastVolatileClock;
-        Release installed = me.lastVolatileRelease;
+        FieldRelease installed = me.lastVolatileRelease;
         me.lastVolatileClock = null;
         me.lastVolatileRelease = null;
         if (clock != null && installed != null && clock == fieldClock(me, owner, field)) { // NOPMD CompareObjectsWithEquals - the same clock, not an equal one
@@ -2272,8 +2168,8 @@ public final class HappensBefore {
      */
     private static final class FieldClock extends CounterKind {
 
-        private static final AtomicReferenceFieldUpdater<FieldClock, Release> LATEST =
-                AtomicReferenceFieldUpdater.newUpdater(FieldClock.class, Release.class, "latest");
+        private static final AtomicReferenceFieldUpdater<FieldClock, FieldRelease> LATEST =
+                AtomicReferenceFieldUpdater.newUpdater(FieldClock.class, FieldRelease.class, "latest");
 
         private static final AtomicReferenceFieldUpdater<FieldClock, Swappers> SWAPPERS =
                 AtomicReferenceFieldUpdater.newUpdater(FieldClock.class, Swappers.class, "swappers");
@@ -2295,7 +2191,7 @@ public final class HappensBefore {
         final @Nullable FieldClock next;
 
         /** The last release of the field, {@code null} before the first; replaced, never mutated. */
-        private volatile @Nullable Release latest;
+        private volatile @Nullable FieldRelease latest;
 
         /** The threads swapping into the field right now; {@code null} until the first swap. */
         private volatile @Nullable Swappers swappers;
@@ -2330,18 +2226,18 @@ public final class HappensBefore {
          * {@code value}, or of the object {@code stored} when {@code reference}. Lock-free, for
          * the reason {@link SyncClock#field} gives.
          */
-        @Nullable Release release(Stamp mine, long value, boolean known, @Nullable Object stored,
+        @Nullable FieldRelease release(Stamp mine, long value, boolean known, @Nullable Object stored,
                                   boolean reference) {
             for (;;) {
-                Release seen = latest;
-                Release next = seen == null
-                        ? new Release(mine, value, known, stored, reference, null)
+                FieldRelease seen = latest;
+                FieldRelease next = seen == null
+                        ? new FieldRelease(mine, value, known, stored, reference, null)
                         : seen.then(mine, value, known, stored, reference);
                 if (next == seen) { // NOPMD CompareObjectsWithEquals - then returns its receiver when nothing changed
                     return null;
                 }
                 if (LATEST.compareAndSet(this, seen, next)) {
-                    Release dropped = next.trim(kept());
+                    FieldRelease dropped = next.trim(kept());
                     // A guarded field's take, and a swapped slot's late read (#1331), look for an
                     // object's release after it left the window.
                     if (dropped != null && (guarded || swappers != null)) {
@@ -2357,7 +2253,7 @@ public final class HappensBefore {
          * still its latest, for {@link HappensBefore#withdrawVolatile} (#1316). A release made
          * since has folded {@code installed} into its own clock, and nothing is withdrawn then.
          */
-        void withdraw(Release installed) {
+        void withdraw(FieldRelease installed) {
             LATEST.compareAndSet(this, installed, installed.previous);
         }
 
@@ -2434,11 +2330,11 @@ public final class HappensBefore {
          * the value afterwards reads the announced store, unless another one of the same value came in between.
          */
         @SuppressWarnings("ReferenceEquality") // the very release
-        private boolean releasedAfter(@Nullable Release before, Object value, long bits) {
+        private boolean releasedAfter(@Nullable FieldRelease before, Object value, long bits) {
             boolean reference = value != PRIMITIVE; // NOPMD CompareObjectsWithEquals - identity is the point
             Object stored = !reference || value == NO_REFERENCE ? null : value; // NOPMD CompareObjectsWithEquals - identity is the point
             long released = reference ? pair(stored, (int) bits) : bits;
-            for (Release release = latest; release != null && release != before; release = release.previous) { // NOPMD CompareObjectsWithEquals - identity is the point
+            for (FieldRelease release = latest; release != null && release != before; release = release.previous) { // NOPMD CompareObjectsWithEquals - identity is the point
                 if (release.matches(released, stored, reference)) {
                     return true;
                 }
@@ -2467,8 +2363,8 @@ public final class HappensBefore {
          * other's cut returns nothing, so the release past that cut is kept only by this walk
          * (#1331).
          */
-        private void ageFrom(Release dropped, int depth) {
-            Release older = dropped.previous;
+        private void ageFrom(FieldRelease dropped, int depth) {
+            FieldRelease older = dropped.previous;
             if (older != null && depth > 1) {
                 ageFrom(older, depth - 1);
             }
@@ -2484,7 +2380,7 @@ public final class HappensBefore {
          * {@value LeftWindow#SIZE} in a ring (#1331): a read returned the latest value, but on a
          * busy slot more swaps than the window holds can complete before its lookup.
          */
-        private void age(Release dropped) {
+        private void age(FieldRelease dropped) {
             Object stored = dropped.reference ? dropped.get() : null;
             if (stored == null) {
                 return;
@@ -2526,7 +2422,7 @@ public final class HappensBefore {
          */
         @Nullable Stamp agedPublishedBy(long value, Object read) {
             AgedReleases table = aged;
-            Release release = table == null ? null : table.get(read, value);
+            FieldRelease release = table == null ? null : table.get(read, value);
             return release != null && release.refersTo(read)
                     ? release.stamp : null;
         }
@@ -2534,17 +2430,17 @@ public final class HappensBefore {
         /** {@return how many releases the field keeps: more once a reference has been swapped into it (#1328)} */
         private int kept() {
             Swappers table = swappers;
-            return table == null || table.ofPrimitives ? Release.KEPT : Release.KEPT_SWAPPED;
+            return table == null || table.ofPrimitives ? FieldRelease.KEPT : FieldRelease.KEPT_SWAPPED;
         }
 
         /** {@return the field's last release, {@code null} before the first} */
-        @Nullable Release latest() {
+        @Nullable FieldRelease latest() {
             return latest;
         }
 
         /** {@return everything the field's writes published, {@code null} before the first} */
         @Nullable Stamp published() {
-            Release release = latest;
+            FieldRelease release = latest;
             return release == null ? null : release.stamp;
         }
 
@@ -2553,7 +2449,7 @@ public final class HappensBefore {
          * {@code read} when {@code byReference}; {@code null} for none}
          */
         @Nullable Stamp publishedBy(long value, @Nullable Object read, boolean byReference) {
-            Release release = latest;
+            FieldRelease release = latest;
             return release == null ? null : release.publishedBy(value, read, byReference, kept());
         }
 
@@ -2566,114 +2462,6 @@ public final class HappensBefore {
         @SuppressWarnings("ReferenceEquality") // identity is the point
         boolean belongsTo(Object object) {
             return owner.key.get() == object; // NOPMD CompareObjectsWithEquals - identity is the point
-        }
-    }
-
-    /**
-     * The releases of one guarded field that have left its window, by stored object, which is
-     * held weakly (#1753): for each object the last release per owner, since a pool may put one
-     * object into several containers under the same lock (HttpClient 4 puts an entry back into
-     * its route's list and then the pool's), and a take matches the container it reads.
-     * Bounded at {@value #MAX} objects and {@value #OWNERS} owners per object: past that a take
-     * may find nothing, as before.
-     */
-    private static final class AgedReleases {
-
-        /** The most objects one field keeps releases for. */
-        static final int MAX = 4096;
-
-        /** The most owners kept per object; the oldest goes first. */
-        static final int OWNERS = 4;
-
-        /** Keyed by {@link IdentityKey.Weak}, looked up with a strong key (#807). */
-        private final Map<Object, Release[]> byObject = new ConcurrentHashMap<>();
-
-        /** Where the keys arrive once their object is collected. */
-        private final ReferenceQueue<Object> gone = new ReferenceQueue<>();
-
-        void put(Object stored, Release release) {
-            for (Reference<?> key = gone.poll(); key != null; key = gone.poll()) {
-                byObject.remove(key);
-            }
-            Object key = IdentityKey.lookup(stored);
-            Release[] present = byObject.get(key);
-            // A put racing another for the same object may lose: a missed hand-off, never a
-            // wrong one.
-            if (present != null) {
-                byObject.replace(key, present, with(present, release));
-            } else if (byObject.size() < MAX) {
-                byObject.putIfAbsent(new IdentityKey.Weak(stored, gone), new Release[] {release});
-            }
-        }
-
-        /** {@return {@code present} with {@code release} first, replacing the same owner's} */
-        private static Release[] with(Release[] present, Release release) {
-            Release[] next = new Release[Math.min(present.length + 1, OWNERS)];
-            next[0] = release;
-            int n = 1;
-            for (Release kept : present) {
-                if (n < next.length && kept.value != release.value) {
-                    next[n] = kept;
-                    n++;
-                }
-            }
-            return n == next.length ? next : Arrays.copyOf(next, n);
-        }
-
-        /** {@return the kept release of {@code stored} as {@code value}, {@code null} for none} */
-        @Nullable Release get(Object stored, long value) {
-            Release[] releases = byObject.get(IdentityKey.lookup(stored));
-            if (releases != null) {
-                for (Release release : releases) {
-                    if (release.value == value) {
-                        return release;
-                    }
-                }
-            }
-            return null;
-        }
-    }
-
-    /**
-     * The releases that last left one swapped reference slot's window, a fixed ring of
-     * {@value #SIZE} written in turn (#1331). A read whose value's release more than sixteen
-     * completed swaps pushed out of the window before its lookup finds it here, up to
-     * {@value #SIZE} swaps further. Allocated once per slot, the first time a release leaves its
-     * window; adding one allocates nothing. It keeps that many releases, and their clocks, alive
-     * beside the window's sixteen.
-     */
-    private static final class LeftWindow extends AtomicReferenceArray<Release> {
-
-        private static final long serialVersionUID = 1L;
-
-        /** Releases kept, a power of two. */
-        static final int SIZE = 32;
-
-        private final AtomicInteger written = new AtomicInteger();
-
-        LeftWindow() {
-            super(SIZE);
-        }
-
-        void add(Release release) {
-            set(written.getAndIncrement() & (SIZE - 1), release);
-        }
-
-        /**
-         * {@return what the newest kept release that stored the object {@code read}, as
-         * {@code value}, published; {@code null} for none} Only a release that said what it stored
-         * counts: one that did not would match every read.
-         */
-        @Nullable Stamp publishedBy(long value, Object read) {
-            int newest = written.get();
-            for (int i = 1; i <= SIZE; i++) {
-                Release release = get((newest - i) & (SIZE - 1));
-                if (release != null && release.known && release.reference
-                        && release.matches(value, read, true)) {
-                    return release.stamp;
-                }
-            }
-            return null;
         }
     }
 
@@ -2735,132 +2523,6 @@ public final class HappensBefore {
             Swappers created = new Swappers(link + 1, ofPrimitives);
             // Lost the race to make it: one chain per slot, the winner's.
             return OVERFLOW.compareAndSet(this, null, created) ? created : overflow;
-        }
-    }
-
-    /**
-     * One release of a volatile field: everything published up to and including the write of
-     * {@code value}, linked to the releases before it, the latest {@value #KEPT} of them kept, or
-     * {@value #KEPT_SWAPPED} for a reference slot that has been swapped (#1328).
-     *
-     * <p>More than one, because a release precedes its write: between a later writer's release
-     * and its store, a read still returns the earlier value, and must take the earlier release.
-     * With two kept, two later writers in that window at once left a read of the earlier value
-     * nothing to take, which reported the read's later accesses as racing that write (#813).
-     *
-     * <p>The value is a primitive's bits or a reference's identity hash. A reference is also held
-     * by this record, weakly, as the {@link WeakReference} it is, so a read is matched to the
-     * object it returned and not to another object sharing its hash (#813), with no allocation
-     * beyond the record a release makes anyway and without keeping alive anything the program
-     * stored. A stored object that has been collected cannot be the object a read holds. Immutable
-     * but for {@link #previous}, which is only ever cleared.
-     */
-    private static final class Release extends WeakReference<Object> {
-
-        /** How many releases of a field a read looks back over, the latest included. */
-        static final int KEPT = 4;
-
-        /**
-         * How many a reference slot that has been swapped keeps (#1328). A swap is released after
-         * its store, so the releases a late reader has to look past are not pending writers, of
-         * which there are few, but completed swaps, of which a busy slot makes many between a
-         * read and the lookup that follows it. Measured on a six-thread lock-free stack with every
-         * detector on: with 4 kept, 17 reads in 59,139 found their value's release gone (six
-         * runs); with 8, 5 in 74,129 and with 16, none in 73,878 (eight runs each). A field
-         * written that often
-         * keeps 1,289 to 1,743 bytes at 16 where it keeps 426 to 576 at 4, which is why a field
-         * nobody swaps stays at {@link #KEPT}.
-         */
-        static final int KEPT_SWAPPED = 16;
-
-        /** Everything the field's releases published, up to and including this one. */
-        final Stamp stamp;
-
-        /** The value this release's write stores, when {@link #known}: bits, or an identity hash. */
-        final long value;
-
-        /** Whether the writer said what it stores; a release that did not matches every read. */
-        final boolean known;
-
-        /** Whether the value is an object, which this record then refers to weakly. */
-        final boolean reference;
-
-        /**
-         * The release before this one; {@code null} for none, and cleared once
-         * as many later releases follow it as the field keeps, so it keeps at most that many. A read
-         * racing the clearing sees the link or {@code null}, and either is a release it may take
-         * or none; nothing is written here otherwise.
-         */
-        @Nullable Release previous;
-
-        Release(Stamp stamp, long value, boolean known, @Nullable Object stored, boolean reference,
-                @Nullable Release previous) {
-            super(reference ? stored : null);
-            this.stamp = stamp;
-            this.value = value;
-            this.known = known;
-            this.reference = reference;
-            this.previous = previous;
-        }
-
-        /**
-         * {@return the release that follows this one when a thread with clock {@code mine} writes
-         * {@code nextValue}, the object {@code nextStored} when {@code nextReference}; this very
-         * release when that changes nothing}
-         */
-        Release then(Stamp mine, long nextValue, boolean nextKnown, @Nullable Object nextStored,
-                     boolean nextReference) {
-            Stamp merged = stamp.join(mine, NO_OWNER);
-            if (merged == stamp && nextValue == value && nextKnown == known // NOPMD CompareObjectsWithEquals - join returns its receiver when nothing changed
-                    && nextReference == reference && (!reference || refersTo(nextStored))) {
-                return this;
-            }
-            return new Release(merged, nextValue, nextKnown, nextStored, nextReference, this);
-        }
-
-        /**
-         * Clears the link past the {@code kept}th release, counting this one as the first.
-         *
-         * @return the release the link led to, which the field no longer keeps; {@code null} when
-         *         nothing was cut
-         */
-        @Nullable Release trim(int kept) {
-            Release last = this;
-            for (int i = 1; i < kept && last != null; i++) {
-                last = last.previous;
-            }
-            if (last == null) {
-                return null;
-            }
-            Release dropped = last.previous;
-            last.previous = null;
-            return dropped;
-        }
-
-        /**
-         * {@return what the latest kept release that stored {@code read} published, or that
-         * stored the object {@code readObject} when {@code byReference}; {@code null} for none}
-         *
-         * <p>The latest that matches, because a read returns the value last stored, and a later
-         * release with the same value is the write the read saw unless that writer has not
-         * stored yet (the #813 limit a value stored twice keeps).
-         */
-        @Nullable Stamp publishedBy(long read, @Nullable Object readObject, boolean byReference,
-                                    int kept) {
-            Release release = this;
-            for (int i = 0; i < kept && release != null; i++) {
-                if (release.matches(read, readObject, byReference)) {
-                    return release.stamp;
-                }
-                release = release.previous;
-            }
-            return null;
-        }
-
-        /** {@return whether this release stored what the read returned; one without a value matches all} */
-        private boolean matches(long read, @Nullable Object readObject, boolean byReference) {
-            return !known
-                    || (value == read && (!reference || !byReference || refersTo(readObject)));
         }
     }
 
@@ -2975,7 +2637,7 @@ public final class HappensBefore {
          */
         @Nullable FieldClock lastVolatileClock;
 
-        @Nullable Release lastVolatileRelease;
+        @Nullable FieldRelease lastVolatileRelease;
 
         /** This thread's last step of a counter, for {@link HappensBefore#countReached} (#2266). */
         final CounterKind.LastStep lastCount = new CounterKind.LastStep();
@@ -3012,7 +2674,7 @@ public final class HappensBefore {
         volatile long swappingBits;
 
         /** The slot's last release when the swap was announced. Written before {@link #swapping}. */
-        volatile @Nullable Release swappingAfter;
+        volatile @Nullable FieldRelease swappingAfter;
 
         /** Whether the swap was announced as {@link HappensBefore#DOUBTFUL}. Written before {@link #swapping}. */
         volatile boolean swappingInDoubt;
