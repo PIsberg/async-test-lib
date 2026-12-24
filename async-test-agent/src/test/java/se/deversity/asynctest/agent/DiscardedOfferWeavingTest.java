@@ -114,6 +114,10 @@ class DiscardedOfferWeavingTest {
             l.countDown();
         }
 
+        public static long getCount(CountDownLatch l) {
+            return l.getCount();
+        }
+
         public static void await(CountDownLatch l) throws InterruptedException {
             l.await();
         }
@@ -144,6 +148,14 @@ class DiscardedOfferWeavingTest {
 
         public static int arriveAndDeregister(java.util.concurrent.Phaser p) {
             return p.arriveAndDeregister();
+        }
+
+        public static int getPhase(java.util.concurrent.Phaser p) {
+            return p.getPhase();
+        }
+
+        public static boolean isTerminated(java.util.concurrent.Phaser p) {
+            return p.isTerminated();
         }
 
         public static int awaitAdvance(java.util.concurrent.Phaser p, int phase) {
@@ -753,6 +765,16 @@ class DiscardedOfferWeavingTest {
         public static java.util.concurrent.CompletableFuture<Object> copy(
                 java.util.concurrent.CompletableFuture<Object> receiver) {
             return receiver.copy();
+        }
+
+        public static java.util.concurrent.CompletionStage<Object> minimalCompletionStage(
+                java.util.concurrent.CompletableFuture<Object> receiver) {
+            return receiver.minimalCompletionStage();
+        }
+
+        public static java.util.concurrent.CompletableFuture<Object> toCompletableFuture(
+                java.util.concurrent.CompletionStage<Object> receiver) {
+            return receiver.toCompletableFuture();
         }
 
         public static boolean isDone(java.util.concurrent.Future<?> receiver) {

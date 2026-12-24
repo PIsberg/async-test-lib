@@ -113,4 +113,34 @@ class AtomicMapUpdateTokensTest {
         assertNull(AtomicMapUpdateTokens.tokenFor(null, "k"));
         assertNull(AtomicMapUpdateTokens.tokenFor(new ConcurrentHashMap<>(), null));
     }
+
+    @Test
+    void aLookFindsTheTokenOfAStoreAndMakesNone() {
+        Map<Object, Object> map = new ConcurrentHashMap<>();
+        assertNull(AtomicMapUpdateTokens.knownTokenFor(map, "k"), "a map nothing was stored in through a hook");
+        Object token = AtomicMapUpdateTokens.tokenFor(map, "k");
+        assertNotNull(token);
+        assertSame(token, AtomicMapUpdateTokens.knownTokenFor(map, new String("k".toCharArray())));
+        assertNull(AtomicMapUpdateTokens.knownTokenFor(map, "another"));
+        assertNull(AtomicMapUpdateTokens.knownTokenFor(new HashMap<>(), "k"));
+        assertNull(AtomicMapUpdateTokens.knownTokenFor(map, null));
+        assertNull(AtomicMapUpdateTokens.knownTokenFor(null, "k"));
+    }
+
+    @Test
+    void aKeyThatThrowsIsLeftToTheMapsOwnCall() {
+        Map<Object, Object> map = new ConcurrentHashMap<>();
+        AtomicMapUpdateTokens.tokenFor(map, "k");
+        assertNull(AtomicMapUpdateTokens.knownTokenFor(map, new Object() {
+            @Override
+            public int hashCode() {
+                throw new IllegalStateException("the key's own");
+            }
+
+            @Override
+            public boolean equals(Object other) {
+                return this == other;
+            }
+        }));
+    }
 }

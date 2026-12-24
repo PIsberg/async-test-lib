@@ -63,7 +63,8 @@ import org.jspecify.annotations.Nullable;
  *       {@link #fork} and {@link #join}.
  *   <li>With the agent attached, from the calls it already substitutes: {@code Thread.start}, a
  *       {@code Thread.Builder} start and {@code Thread.startVirtualThread}, {@code Thread.join},
- *       and an {@code isAlive} that returned {@code false} (#834); an element offered to, and taken from, a concurrent queue, map or
+ *       and an {@code isAlive} that returned {@code false} (#834) or a {@code getState} that returned
+ *       {@code TERMINATED}; an element offered to, and taken from or found in, a concurrent queue, map or
  *       {@code AtomicReference}, where an offer the container refused or a failed
  *       {@code compareAndSet} is withdrawn with {@link #retract} and publishes nothing; a
  *       {@code BlockingQueue.drainTo} whose target is a {@code List}, which acquires each element

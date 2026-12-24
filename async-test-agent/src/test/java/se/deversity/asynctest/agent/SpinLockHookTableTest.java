@@ -21,6 +21,7 @@ import java.util.concurrent.atomic.AtomicLongFieldUpdater;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.concurrent.atomic.AtomicReferenceArray;
 import java.util.concurrent.atomic.AtomicReferenceFieldUpdater;
+import java.util.concurrent.atomic.AtomicMarkableReference;
 import java.util.concurrent.atomic.AtomicStampedReference;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -173,7 +174,7 @@ class SpinLockHookTableTest {
     void everyReferenceSlotSubstitutionResolvesToARegistryHook() {
         Set<String> substituted = new TreeSet<>();
         for (Class<?> owner : List.of(AtomicReference.class, AtomicReferenceFieldUpdater.class,
-                AtomicReferenceArray.class, AtomicStampedReference.class)) {
+                AtomicReferenceArray.class, AtomicStampedReference.class, AtomicMarkableReference.class)) {
             for (Method method : owner.getMethods()) {
                 if (Modifier.isStatic(method.getModifiers())) {
                     continue;
@@ -268,6 +269,11 @@ class SpinLockHookTableTest {
                 "AtomicStampedReference.get", "AtomicStampedReference.getReference",
                 "AtomicStampedReference.set", "AtomicStampedReference.compareAndSet",
                 "AtomicStampedReference.weakCompareAndSet", "AtomicStampedReference.attemptStamp",
+                "AtomicStampedReference.getStamp",
+                "AtomicMarkableReference.get", "AtomicMarkableReference.getReference",
+                "AtomicMarkableReference.isMarked", "AtomicMarkableReference.set",
+                "AtomicMarkableReference.compareAndSet", "AtomicMarkableReference.weakCompareAndSet",
+                "AtomicMarkableReference.attemptMark",
                 "AtomicReferenceFieldUpdater.lazySet", "AtomicReferenceFieldUpdater.compareAndSet",
                 "AtomicReferenceFieldUpdater.getAndSet", "AtomicReferenceArray.set",
                 "AtomicReferenceArray.lazySet", "AtomicReferenceArray.setRelease",

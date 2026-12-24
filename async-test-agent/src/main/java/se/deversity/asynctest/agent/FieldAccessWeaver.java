@@ -315,6 +315,7 @@ final class FieldAccessWeaver {
     private static final String REFERENCE_ARRAY = "java/util/concurrent/atomic/AtomicReferenceArray";
 
     private static final String STAMPED_REFERENCE = "java/util/concurrent/atomic/AtomicStampedReference";
+    private static final String MARKABLE_REFERENCE = "java/util/concurrent/atomic/AtomicMarkableReference";
 
     /** The erased {@code Object} descriptor element the reference-slot tables are written in. */
     private static final String OBJECT = "Ljava/lang/Object;";
@@ -400,10 +401,25 @@ final class FieldAccessWeaver {
     private static final Map<String, String> STAMPED_REFERENCE_FORMS = Map.of(
             "get", "([I)" + OBJECT,
             "getReference", "()" + OBJECT,
+            "getStamp", "()I",
             "set", "(" + OBJECT + "I)V",
             "compareAndSet", "(" + OBJECT + OBJECT + "II)Z",
             "weakCompareAndSet", "(" + OBJECT + OBJECT + "II)Z",
             "attemptStamp", "(" + OBJECT + "I)Z");
+
+    /**
+     * The {@code AtomicMarkableReference} calls substituted; the hook is the name plus
+     * {@code MarkableReference}. A (reference, mark) pair, on the terms of the stamped one, except that
+     * no detector follows it: a mark has two values, so no {@code ABAProblemDetector} looks at it.
+     */
+    private static final Map<String, String> MARKABLE_REFERENCE_FORMS = Map.of(
+            "get", "([Z)" + OBJECT,
+            "getReference", "()" + OBJECT,
+            "isMarked", "()Z",
+            "set", "(" + OBJECT + "Z)V",
+            "compareAndSet", "(" + OBJECT + OBJECT + "ZZ)Z",
+            "weakCompareAndSet", "(" + OBJECT + OBJECT + "ZZ)Z",
+            "attemptMark", "(" + OBJECT + "Z)Z");
 
     /**
      * Owner prefixes (in internal, slash-separated form) whose fields are never woven: the
@@ -1626,6 +1642,8 @@ final class FieldAccessWeaver {
                         "ReferenceArray");
                 case STAMPED_REFERENCE -> atomicHook(STAMPED_REFERENCE_FORMS, name, descriptor,
                         "StampedReference");
+                case MARKABLE_REFERENCE -> atomicHook(MARKABLE_REFERENCE_FORMS, name, descriptor,
+                        "MarkableReference");
                 case VAR_HANDLE -> referenceHandleHook(name, descriptor);
                 default -> null;
             };

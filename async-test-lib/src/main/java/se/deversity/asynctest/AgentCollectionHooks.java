@@ -20,6 +20,7 @@ import java.util.Queue;
 import java.util.Set;
 import java.util.concurrent.BlockingDeque;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.TimeUnit;
 import java.util.function.BiFunction;
 import java.util.function.Function;
@@ -1933,10 +1934,44 @@ public final class AgentCollectionHooks {
      *
      */
     private static void publishingKey(Object receiver, @Nullable Object key) {
-        if (key != null && !(key instanceof Enum) && key.getClass().getClassLoader() != null
-                && HappensBefore.publishesElements(receiver)) {
+        if (key != null && isTheProgramsOwn(key) && HappensBefore.publishesElements(receiver)) {
             HappensBefore.release(key);
         }
+    }
+
+    /** {@return whether {@code element} is no constant that code with nothing to do with it shares} */
+    private static boolean isTheProgramsOwn(Object element) {
+        return !(element instanceof Enum) && element.getClass().getClassLoader() != null;
+    }
+
+    /**
+     * Orders the calling thread, which found {@code key} in {@code receiver}, after the thread that put it
+     * there: through the (map, key) slot where the store had one, which an equal key finds too, and else
+     * through the key itself, on the terms {@link #publishingKey} releases it.
+     */
+    private static void keyFound(Map<?, ?> receiver, @Nullable Object key) {
+        Object slot = AtomicMapUpdateTokens.knownTokenFor(receiver, key);
+        if (slot != null) {
+            HappensBefore.acquire(slot);
+        } else if (key != null && isTheProgramsOwn(key) && HappensBefore.publishesElements(receiver)) {
+            HappensBefore.acquire(key);
+        }
+    }
+
+    /** As {@link #keyFound}, for an element of a collection: one of a concurrent key set is a key of its map. */
+    private static void elementFound(Collection<?> receiver, @Nullable Object element) {
+        if (receiver instanceof ConcurrentHashMap.KeySetView<?, ?> keys) {
+            keyFound(keys.getMap(), element);
+        } else if (element != null && isTheProgramsOwn(element)) {
+            received(receiver, element);
+        }
+    }
+
+    /** {@link #publishingSlot} for an element on its way into a concurrent key set, {@code null} for any other. */
+    private static HappensBefore.@Nullable Withdrawable publishingSlot(Collection<?> receiver,
+                                                                       @Nullable Object element) {
+        return receiver instanceof ConcurrentHashMap.KeySetView<?, ?> keys
+                ? publishingSlot(keys.getMap(), element) : null;
     }
 
     /**
@@ -2681,6 +2716,9 @@ public final class AgentCollectionHooks {
         record(receiver, "containsKey", false);
         boolean present = receiver.containsKey(key);
         checkHalf(receiver, key, !present, false);
+        if (present) {
+            keyFound(receiver, key);
+        }
         return present;
     }
 
@@ -2914,6 +2952,7 @@ public final class AgentCollectionHooks {
             }
             return added;
         }
+        HappensBefore.@Nullable Withdrawable slot = publishingSlot(receiver, element);
         boolean published = publishing(receiver, element);
         storingGuarded(receiver, element);
         // Numbered before it stores (#1955): numbered after, a removal judged in between finds the
@@ -2923,9 +2962,15 @@ public final class AgentCollectionHooks {
         try {
             added = receiver.add(element);
         } finally {
-            if (published && !added) { // a set that already held an equal one: nothing went in
-                HappensBefore.retract(element);
+            if (!added) { // a set that already held an equal one: nothing went in
+                HappensBefore.withdraw(slot);
+                if (published) {
+                    HappensBefore.retract(element);
+                }
             }
+        }
+        if (!added) { // and this thread found that one there
+            elementFound(receiver, element);
         }
         return added;
     }
@@ -3302,6 +3347,9 @@ public final class AgentCollectionHooks {
         MapWalkHooks.used(receiver, false);
         boolean found = receiver.contains(element);
         checkedSynchronizedList(receiver, element, found);
+        if (found) {
+            elementFound(receiver, element);
+        }
         return found;
     }
 

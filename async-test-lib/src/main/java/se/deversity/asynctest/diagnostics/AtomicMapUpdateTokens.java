@@ -32,8 +32,10 @@ import java.util.function.Function;
  *
  * <p>The token is also the key's slot in the happens-before model (#1540): every store to the key
  * through a woven {@code put}, {@code putIfAbsent}, {@code merge} or {@code compute}-family call
- * releases it, and a remapping function acquires it before it reads the value it is handed. So a
- * store asks for a token too, and a map that is only ever {@code put} to keeps one per key.
+ * releases it, and so does an {@code add} to a {@code ConcurrentHashMap.newKeySet()}. A remapping
+ * function acquires it before it reads the value it is handed, and so does whoever finds the key
+ * there with {@code containsKey} or {@code contains}. So a store asks for a token too, and a map
+ * that is only ever {@code put} to keeps one per key.
  *
  * <p>Maps are held weakly, by identity; keys are held strongly, by the map's own equality, while
  * their map lives. At most {@link #MAX_KEYS_PER_MAP} keys get a token per map; past that a call
@@ -135,6 +137,28 @@ public final class AtomicMapUpdateTokens {
             }
             return token;
         } catch (RuntimeException e) { // NOPMD - the map call rethrows it
+            return null;
+        }
+    }
+
+    /**
+     * {@return the token a store to {@code key} in {@code map} was given, or {@code null} when none was}
+     * A look makes none: a map keeps only so many, and they are for the updates.
+     *
+     * <p>Never throws, as {@link #tokenFor}.
+     *
+     * @param map the map looked in
+     * @param key the key found there
+     * @since 1.17.0
+     */
+    public static @Nullable Object knownTokenFor(@Nullable Map<?, ?> map, @Nullable Object key) {
+        if (key == null || !(map instanceof ConcurrentHashMap)) {
+            return null;
+        }
+        Map<Object, Object> tokens = TOKENS.get(IdentityKey.lookup(map));
+        try {
+            return tokens == null ? null : tokens.get(key);
+        } catch (RuntimeException e) { // NOPMD - the map call threw it, or would
             return null;
         }
     }

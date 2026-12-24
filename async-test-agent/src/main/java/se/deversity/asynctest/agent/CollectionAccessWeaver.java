@@ -1049,6 +1049,7 @@ final class CollectionAccessWeaver {
             Entry.call(Semaphore.class, "acquireUninterruptibly", "acquireUninterruptibly", int.class),
             Entry.call(Semaphore.class, "drainPermits", "drainPermits"),
             Entry.call(CountDownLatch.class, "countDown", "countDown"),
+            Entry.call(CountDownLatch.class, "getCount", "getCount"),
             Entry.call(CountDownLatch.class, "await", "await"),
             // A timeout the caller reads is handled; one it pops is the finding (#1501).
             Entry.call(CountDownLatch.class, "await", "await", long.class, TimeUnit.class)
@@ -1066,6 +1067,8 @@ final class CollectionAccessWeaver {
                     int.class),
             Entry.call(Phaser.class, "awaitAdvanceInterruptibly", "awaitAdvanceInterruptibly",
                     int.class, long.class, TimeUnit.class),
+            Entry.call(Phaser.class, "getPhase", "getPhase"),
+            Entry.call(Phaser.class, "isTerminated", "isTerminated"),
             // The boolean a caller discards is the finding (#454): the POP after either offer
             // becomes a call to offerResultDiscarded, and a branch, store or return is left alone.
             Entry.call(BlockingQueue.class, "offer", "offer", Object.class)
@@ -1282,6 +1285,8 @@ final class CollectionAccessWeaver {
             // one on a copy after the future copied.
             Entry.staticCall(CompletableFuture.class, "anyOf", "anyOf", CompletableFuture[].class),
             Entry.call(CompletableFuture.class, "copy", "copy"),
+            Entry.call(CompletableFuture.class, "minimalCompletionStage", "minimalCompletionStage"),
+            Entry.call(CompletionStage.class, "toCompletableFuture", "toCompletableFuture"),
             // The deadline a caller puts on a task a woven supplyAsync or runAsync handed over (#2186).
             Entry.call(CompletableFuture.class, "orTimeout", "orTimeout", long.class, TimeUnit.class),
             Entry.call(CompletableFuture.class, "completeOnTimeout", "completeOnTimeout", Object.class,
@@ -2056,8 +2061,8 @@ final class CollectionAccessWeaver {
      * <p>Every {@code join} overload is {@code final} on {@code Thread}, and so is
      * {@code isAlive}, so the call site names the method whatever type it was compiled against.
      * The joins exist for the happens-before model: a returned join orders the finished thread
-     * before the joiner, and an {@code isAlive} that returned {@code false} does the same for a
-     * parent that polls instead of joining (#834). {@code Thread.Builder} is sealed to the JDK's
+     * before the joiner, and an {@code isAlive} that returned {@code false}, or a {@code getState}
+     * that returned {@code TERMINATED}, does the same for a parent that polls instead of joining (#834). {@code Thread.Builder} is sealed to the JDK's
      * two builders, whose {@code start} is {@code unstarted} followed by {@code start}, which is
      * what the hook does in between (#834). A platform builder applies its {@code daemon}
      * decision inside {@code unstarted}, where nothing is woven, so the hooks carry a woven
@@ -2076,6 +2081,7 @@ final class CollectionAccessWeaver {
             Entry.call(Thread.class, "join", "threadJoin", long.class, int.class),
             Entry.call(Thread.class, "join", "threadJoin", Duration.class),
             Entry.call(Thread.class, "isAlive", "threadIsAlive"),
+            Entry.call(Thread.class, "getState", "threadGetState"),
             Entry.call(Thread.Builder.class, "start", "threadBuilderStart", Runnable.class),
             Entry.staticCall(Thread.class, "startVirtualThread", "threadStartVirtual",
                     Runnable.class),

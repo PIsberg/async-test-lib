@@ -16,6 +16,7 @@ import java.util.concurrent.atomic.AtomicLongFieldUpdater;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.concurrent.atomic.AtomicReferenceArray;
 import java.util.concurrent.atomic.AtomicReferenceFieldUpdater;
+import java.util.concurrent.atomic.AtomicMarkableReference;
 import java.util.concurrent.atomic.AtomicStampedReference;
 import java.util.function.BooleanSupplier;
 import java.util.function.Function;
@@ -144,6 +145,7 @@ class TelemetryRegistryHooksMatchTheJdkTest {
         staticReferenceHandleCases();
         arrayReferenceHandleCases();
         stampedReferenceCases();
+        markableReferenceCases();
 
         List<String> mismatches = new ArrayList<>();
         for (Case c : cases) {
@@ -1083,6 +1085,8 @@ class TelemetryRegistryHooksMatchTheJdkTest {
         }, state);
         add("getReferenceStampedReference", slot, TelemetryRegistry::getReferenceStampedReference,
                 AtomicStampedReference::getReference, state);
+        add("getStampStampedReference", slot, TelemetryRegistry::getStampStampedReference,
+                AtomicStampedReference::getStamp, state);
         addStore("setStampedReference", slot, s -> TelemetryRegistry.setStampedReference(s, B, 4),
                 s -> s.set(B, 4), state);
         // Each swap once where reference and stamp both match, and once for each that does not.
@@ -1102,6 +1106,44 @@ class TelemetryRegistryHooksMatchTheJdkTest {
             add("attemptStampStampedReference(" + expected + ", 9)", slot,
                     s -> TelemetryRegistry.attemptStampStampedReference(s, expected, 9),
                     s -> s.attemptStamp(expected, 9), state);
+        }
+    }
+
+    // ---- AtomicMarkableReference ---------------------------------------------------------------
+
+    private void markableReferenceCases() {
+        for (boolean marked : new boolean[] {true, false}) {
+            Supplier<AtomicMarkableReference<Object>> slot = () -> new AtomicMarkableReference<>(A, marked);
+            Function<AtomicMarkableReference<Object>, Object> state = s -> s.getReference() + "#" + s.isMarked();
+            String of = " of a mark " + marked;
+            add("getMarkableReference" + of, slot, s -> {
+                boolean[] mark = new boolean[1];
+                return TelemetryRegistry.getMarkableReference(s, mark) + "#" + mark[0];
+            }, s -> {
+                boolean[] mark = new boolean[1];
+                return s.get(mark) + "#" + mark[0];
+            }, state);
+            add("getReferenceMarkableReference" + of, slot, TelemetryRegistry::getReferenceMarkableReference,
+                    AtomicMarkableReference::getReference, state);
+            add("isMarkedMarkableReference" + of, slot, TelemetryRegistry::isMarkedMarkableReference,
+                    AtomicMarkableReference::isMarked, state);
+            addStore("setMarkableReference" + of, slot, s -> TelemetryRegistry.setMarkableReference(s, B, !marked),
+                    s -> s.set(B, !marked), state);
+            for (Object expected : new Object[] {A, B}) {
+                for (boolean mark : new boolean[] {true, false}) {
+                    String e = "(" + expected + ", c, " + mark + ", " + !marked + ")" + of;
+                    add("compareAndSetMarkableReference" + e, slot,
+                            s -> TelemetryRegistry.compareAndSetMarkableReference(s, expected, C, mark, !marked),
+                            s -> s.compareAndSet(expected, C, mark, !marked), state);
+                    add("weakCompareAndSetMarkableReference" + e, slot,
+                            s -> untilWon(() -> TelemetryRegistry.weakCompareAndSetMarkableReference(s, expected, C,
+                                    mark, !marked)),
+                            s -> untilWon(() -> s.weakCompareAndSet(expected, C, mark, !marked)), state);
+                }
+                add("attemptMarkMarkableReference(" + expected + ")" + of, slot,
+                        s -> TelemetryRegistry.attemptMarkMarkableReference(s, expected, !marked),
+                        s -> s.attemptMark(expected, !marked), state);
+            }
         }
     }
 }

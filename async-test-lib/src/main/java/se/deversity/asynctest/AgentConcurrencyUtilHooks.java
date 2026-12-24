@@ -572,6 +572,23 @@ public final class AgentConcurrencyUtilHooks {
     }
 
     /**
+     * Weaves {@code CountDownLatch.getCount()}: a zero is what a returned {@link #await(CountDownLatch)} found
+     * too, so whoever reads it comes after every countdown. Any other count orders nothing.
+     *
+     * @param receiver the latch
+     * @return its count
+     * @since 1.17.0
+     */
+    public static long getCount(CountDownLatch receiver) {
+        ControlledSchedule.point();
+        long count = receiver.getCount();
+        if (count == 0) {
+            HappensBefore.acquire(receiver);
+        }
+        return count;
+    }
+
+    /**
      * Weaves {@code CountDownLatch.await()}.
      *
      * @param receiver the latch
@@ -891,8 +908,10 @@ public final class AgentConcurrencyUtilHooks {
      * nothing, which keeps a finding rather than hiding one.
      */
     private static final class PhaseTokens {
-        private final int[] phases = new int[4];
-        private final @Nullable Object[] tokens = new Object[4];
+        static final int KEPT = 4;
+
+        private final int[] phases = new int[KEPT];
+        private final @Nullable Object[] tokens = new Object[KEPT];
 
         /** {@return the token of {@code phase}, made now if there is none} */
         synchronized Object token(int phase) {
@@ -1090,6 +1109,46 @@ public final class AgentConcurrencyUtilHooks {
     private static void acquireAdvanced(Phaser receiver, int phase, int returned) {
         if (phase >= 0 && (returned & Integer.MAX_VALUE) != phase) {
             HappensBefore.acquire(pastPhaseToken(receiver, phase));
+        }
+    }
+
+    /**
+     * Weaves {@code Phaser.getPhase()}: whoever reads a phase comes after the arrivals of those before it, as
+     * after an {@link #awaitAdvance(Phaser, int)} of each.
+     *
+     * @param receiver the phaser
+     * @return its phase, negative once it terminated
+     * @since 1.17.0
+     */
+    public static int getPhase(Phaser receiver) {
+        ControlledSchedule.point();
+        int phase = receiver.getPhase();
+        acquireBefore(receiver, phase);
+        return phase;
+    }
+
+    /**
+     * Weaves {@code Phaser.isTerminated()}: a {@code true} comes after the arrivals of every phase that
+     * completed. One forced in the middle of a phase says nothing of that phase (#1499).
+     *
+     * @param receiver the phaser
+     * @return whether it terminated
+     * @since 1.17.0
+     */
+    public static boolean isTerminated(Phaser receiver) {
+        ControlledSchedule.point();
+        boolean terminated = receiver.isTerminated();
+        if (terminated) {
+            acquireBefore(receiver, receiver.getPhase());
+        }
+        return terminated;
+    }
+
+    /** Acquires each phase before {@code phase}, the termination bit aside, that still has its token. */
+    private static void acquireBefore(Phaser receiver, int phase) {
+        int reached = phase & Integer.MAX_VALUE;
+        for (int past = Math.max(0, reached - PhaseTokens.KEPT + 1); past < reached; past++) {
+            HappensBefore.acquire(pastPhaseToken(receiver, past));
         }
     }
 
@@ -4300,8 +4359,41 @@ public final class AgentConcurrencyUtilHooks {
      */
     public static CompletableFuture<Object> copy(CompletableFuture<Object> receiver) {
         ControlledSchedule.point();
-        return Submissions.remember(receiver.copy(),
-                new HandedAll(new CompletableFuture<?>[] {receiver}));
+        return copied(receiver, receiver.copy());
+    }
+
+    /**
+     * Weaves {@code CompletableFuture.minimalCompletionStage()}, a {@link #copy} that answers for no more than a
+     * {@code CompletionStage} does: a stage registered on it runs after what completed the receiver.
+     *
+     * @param receiver the future copied
+     * @return a new stage that completes with the receiver's result, remembered on this thread
+     * @since 1.17.0
+     */
+    public static CompletionStage<Object> minimalCompletionStage(CompletableFuture<Object> receiver) {
+        ControlledSchedule.point();
+        return copied(receiver, receiver.minimalCompletionStage());
+    }
+
+    /**
+     * Weaves {@code CompletionStage.toCompletableFuture()}. A {@code CompletableFuture} returns itself. A
+     * minimal stage, what {@code completedStage} gives and whatever is derived from one, returns a
+     * {@link #copy}. What a stage class of somebody else's returns is theirs to know.
+     *
+     * @param receiver the stage
+     * @return what its {@code toCompletableFuture} returned
+     * @since 1.17.0
+     */
+    @SuppressWarnings("ReferenceEquality") // the very object converted, not an equal one
+    public static CompletableFuture<Object> toCompletableFuture(CompletionStage<Object> receiver) {
+        ControlledSchedule.point();
+        CompletableFuture<Object> converted = receiver.toCompletableFuture();
+        return converted != receiver && FinishedFutures.isWaitedForItself(receiver) // NOPMD CompareObjectsWithEquals - identity
+                ? copied((CompletableFuture<Object>) receiver, converted) : converted;
+    }
+
+    private static <S extends CompletionStage<Object>> S copied(CompletableFuture<Object> original, S copy) {
+        return Submissions.remember(copy, new HandedAll(new CompletableFuture<?>[] {original}));
     }
 
     /**

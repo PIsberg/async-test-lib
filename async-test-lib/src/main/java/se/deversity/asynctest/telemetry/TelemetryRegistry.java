@@ -41,6 +41,7 @@ import java.util.concurrent.atomic.AtomicIntegerFieldUpdater;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.concurrent.atomic.AtomicReferenceArray;
 import java.util.concurrent.atomic.AtomicReferenceFieldUpdater;
+import java.util.concurrent.atomic.AtomicMarkableReference;
 import java.util.concurrent.atomic.AtomicStampedReference;
 import java.util.function.BinaryOperator;
 import java.util.function.IntBinaryOperator;
@@ -8500,6 +8501,23 @@ public final class TelemetryRegistry {
     }
 
     /**
+     * Weaves {@code AtomicStampedReference.getStamp()}: whoever reads a stamp comes after the store that left it,
+     * as after a {@link #getReferenceStampedReference}. The stamp alone says nothing of the reference, so no
+     * detector takes it for a read of that.
+     *
+     * @param slot the atomic the call site invoked
+     * @return the stamp
+     * @since 1.17.0
+     */
+    public static int getStampStampedReference(AtomicStampedReference<Object> slot) {
+        ControlledSchedule.point();
+        Object released = HappensBefore.releasedSoFar(slot, SLOT_VALUE);
+        int[] stamp = new int[1];
+        HappensBefore.acquireVolatileReference(slot, SLOT_VALUE, slot.get(stamp), released);
+        return stamp[0];
+    }
+
+    /**
      * Weaves {@code AtomicStampedReference.set}.
      *
      * @param slot  the atomic the call site invoked
@@ -8589,6 +8607,134 @@ public final class TelemetryRegistry {
         ControlledSchedule.point();
         ABAProblemDetector.AgentSlot aba = AgentConcurrencyUtilHooks.abaSlot(slot);
         boolean set = aba == null ? slot.attemptStamp(expected, newStamp) : aba.attemptStamp(slot, expected, newStamp);
+        if (set) {
+            HappensBefore.releaseVolatileReference(slot, SLOT_VALUE, expected);
+        }
+        return set;
+    }
+
+    // ---- AtomicMarkableReference ----------------------------------------------------------------
+    //
+    // The stamped reference's model on a (reference, mark) pair.
+
+    /**
+     * Weaves {@code AtomicMarkableReference.get(boolean[])}.
+     *
+     * @param slot       the atomic the call site invoked
+     * @param markHolder receives the mark
+     * @return the reference
+     * @since 1.17.0
+     */
+    public static @Nullable Object getMarkableReference(AtomicMarkableReference<Object> slot, boolean[] markHolder) {
+        ControlledSchedule.point();
+        Object released = HappensBefore.releasedSoFar(slot, SLOT_VALUE);
+        Object value = slot.get(markHolder);
+        HappensBefore.acquireVolatileReference(slot, SLOT_VALUE, value, released);
+        return value;
+    }
+
+    /**
+     * Weaves {@code AtomicMarkableReference.getReference()}.
+     *
+     * @param slot the atomic the call site invoked
+     * @return the reference
+     * @since 1.17.0
+     */
+    public static @Nullable Object getReferenceMarkableReference(AtomicMarkableReference<Object> slot) {
+        return getMarkableReference(slot, new boolean[1]);
+    }
+
+    /**
+     * Weaves {@code AtomicMarkableReference.isMarked()}: whoever reads the mark comes after the store that left it.
+     *
+     * @param slot the atomic the call site invoked
+     * @return the mark
+     * @since 1.17.0
+     */
+    public static boolean isMarkedMarkableReference(AtomicMarkableReference<Object> slot) {
+        boolean[] mark = new boolean[1];
+        getMarkableReference(slot, mark);
+        return mark[0];
+    }
+
+    /**
+     * Weaves {@code AtomicMarkableReference.set}.
+     *
+     * @param slot  the atomic the call site invoked
+     * @param value the reference to store
+     * @param mark  the mark to store
+     * @since 1.17.0
+     */
+    public static void setMarkableReference(AtomicMarkableReference<Object> slot, @Nullable Object value, boolean mark) {
+        ControlledSchedule.point();
+        HappensBefore.releaseVolatileReference(slot, SLOT_VALUE, value);
+        slot.set(value, mark);
+    }
+
+    /**
+     * Weaves {@code AtomicMarkableReference.compareAndSet}.
+     *
+     * @param slot         the atomic the call site invoked
+     * @param expected     the reference it must hold
+     * @param update       the reference to store
+     * @param expectedMark the mark it must hold
+     * @param newMark      the mark to store
+     * @return whether it swapped
+     * @since 1.17.0
+     */
+    public static boolean compareAndSetMarkableReference(AtomicMarkableReference<Object> slot, @Nullable Object expected,
+                                                         @Nullable Object update, boolean expectedMark,
+                                                         boolean newMark) {
+        ControlledSchedule.point();
+        return markedSwap(slot, expected, update, expectedMark, newMark, false);
+    }
+
+    /**
+     * Weaves {@code AtomicMarkableReference.weakCompareAndSet}.
+     *
+     * @param slot         the atomic the call site invoked
+     * @param expected     the reference it must hold
+     * @param update       the reference to store
+     * @param expectedMark the mark it must hold
+     * @param newMark      the mark to store
+     * @return whether it swapped
+     * @since 1.17.0
+     */
+    public static boolean weakCompareAndSetMarkableReference(AtomicMarkableReference<Object> slot,
+                                                             @Nullable Object expected, @Nullable Object update,
+                                                             boolean expectedMark, boolean newMark) {
+        ControlledSchedule.point();
+        return markedSwap(slot, expected, update, expectedMark, newMark, true);
+    }
+
+    private static boolean markedSwap(AtomicMarkableReference<Object> slot, @Nullable Object expected,
+                                      @Nullable Object update, boolean expectedMark, boolean newMark, boolean weak) {
+        HappensBefore.swapping(slot, SLOT_VALUE, update);
+        try {
+            boolean swapped = weak ? slot.weakCompareAndSet(expected, update, expectedMark, newMark)
+                    : slot.compareAndSet(expected, update, expectedMark, newMark);
+            if (swapped) {
+                HappensBefore.releaseVolatileReference(slot, SLOT_VALUE, update);
+            }
+            return swapped;
+        } finally {
+            HappensBefore.swapEnded(); // as after a stamped swap (#1356)
+        }
+    }
+
+    /**
+     * Weaves {@code AtomicMarkableReference.attemptMark}.
+     *
+     * @param slot     the atomic the call site invoked
+     * @param expected the reference it must hold
+     * @param newMark  the mark to store
+     * @return whether the mark was set
+     * @since 1.17.0
+     */
+    public static boolean attemptMarkMarkableReference(AtomicMarkableReference<Object> slot, @Nullable Object expected,
+                                                       boolean newMark) {
+        ControlledSchedule.point();
+        boolean set = slot.attemptMark(expected, newMark);
         if (set) {
             HappensBefore.releaseVolatileReference(slot, SLOT_VALUE, expected);
         }

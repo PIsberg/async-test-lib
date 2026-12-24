@@ -10,6 +10,13 @@ Releases 1.13.2 and older are in [CHANGELOG-ARCHIVE.md](CHANGELOG-ARCHIVE.md).
 
 ### Added
 
+- **More ways to ask whether another thread is through order the one that asks.** With the agent, code that polled
+  `CountDownLatch.getCount()`, `Phaser.getPhase()` or `isTerminated()`, `containsKey` or `contains` on a concurrent
+  collection, `AtomicStampedReference.getStamp()` or `Thread.getState()` until it said yes, and then used what the other
+  thread wrote, was reported as a race. So was any hand-off through an `AtomicMarkableReference`, and one through
+  a stage that `toCompletableFuture()` or `minimalCompletionStage()` made. A poll that says no still orders nothing, and a
+  `String` found in one collection says nothing of who added it to another.
+
 - **A lock-order inversion between threads the body starts is reported** (#2276). With the agent and
   `collections=true`, `LOCK_ORDER` recorded only what a worker nested itself, so two threads of the
   code under test, or two pool tasks, could take two locks in opposite orders unseen. They are recorded
