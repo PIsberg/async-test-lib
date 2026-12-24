@@ -50,6 +50,7 @@ import java.util.function.BinaryOperator;
 import java.util.stream.Collector;
 import java.util.function.BiFunction;
 import java.util.function.BiConsumer;
+import java.util.concurrent.CompletionService;
 import java.util.concurrent.CompletionStage;
 import java.util.function.Supplier;
 import java.util.concurrent.BlockingDeque;
@@ -1279,6 +1280,9 @@ final class CollectionAccessWeaver {
                     .whenResultDiscarded("asyncResultDiscarded").namingItsPlace(),
             Entry.staticCall(CompletableFuture.class, "supplyAsync", "supplyAsync", Supplier.class,
                     Executor.class).whenResultDiscarded("asyncResultDiscarded").namingItsPlace(),
+            // Work that makes a future done which was there before (#2290).
+            Entry.call(CompletableFuture.class, "completeAsync", "completeAsync", Supplier.class),
+            Entry.call(CompletableFuture.class, "completeAsync", "completeAsync", Supplier.class, Executor.class),
             // A join on allOf orders the caller after every child, and nothing else says so.
             Entry.staticCall(CompletableFuture.class, "allOf", "allOf", CompletableFuture[].class),
             // A join on anyOf orders the caller after the children that are done by then, and
@@ -1315,6 +1319,12 @@ final class CollectionAccessWeaver {
             Entry.call(ExecutorService.class, "invokeAny", "invokeAny", Collection.class),
             Entry.call(ExecutorService.class, "invokeAny", "invokeAny", Collection.class, long.class,
                     TimeUnit.class),
+            // The futures of these come back through the service, to whoever takes them (#2290).
+            Entry.call(CompletionService.class, "submit", "completionSubmit", Callable.class),
+            Entry.call(CompletionService.class, "submit", "completionSubmit", Runnable.class, Object.class),
+            Entry.call(CompletionService.class, "take", "completionTake"),
+            Entry.call(CompletionService.class, "poll", "completionPoll"),
+            Entry.call(CompletionService.class, "poll", "completionPoll", long.class, TimeUnit.class),
             Entry.call(ThreadPoolExecutor.class, "remove", "removeFromPool", Runnable.class),
             // ...and woven code reading the queue sees those tasks, not the wrappers (#1173).
             Entry.call(ThreadPoolExecutor.class, "getQueue", "poolQueue"),

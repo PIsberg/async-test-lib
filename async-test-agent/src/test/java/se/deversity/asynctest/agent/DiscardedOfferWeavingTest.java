@@ -752,6 +752,43 @@ class DiscardedOfferWeavingTest {
             return java.util.concurrent.CompletableFuture.supplyAsync(s, e);
         }
 
+        public static java.util.concurrent.CompletableFuture<Object> completeAsync(
+                java.util.concurrent.CompletableFuture<Object> x, java.util.function.Supplier<Object> s) {
+            return x.completeAsync(s);
+        }
+
+        public static java.util.concurrent.CompletableFuture<Object> completeAsync(
+                java.util.concurrent.CompletableFuture<Object> x, java.util.function.Supplier<Object> s,
+                java.util.concurrent.Executor e) {
+            return x.completeAsync(s, e);
+        }
+
+        public static java.util.concurrent.Future<Object> completionSubmit(
+                java.util.concurrent.CompletionService<Object> x, java.util.concurrent.Callable<Object> c) {
+            return x.submit(c);
+        }
+
+        public static java.util.concurrent.Future<Object> completionSubmit(
+                java.util.concurrent.CompletionService<Object> x, Runnable r, Object result) {
+            return x.submit(r, result);
+        }
+
+        public static java.util.concurrent.Future<Object> completionTake(
+                java.util.concurrent.CompletionService<Object> x) throws InterruptedException {
+            return x.take();
+        }
+
+        public static java.util.concurrent.Future<Object> completionPoll(
+                java.util.concurrent.CompletionService<Object> x) {
+            return x.poll();
+        }
+
+        public static java.util.concurrent.Future<Object> completionPoll(
+                java.util.concurrent.CompletionService<Object> x, long timeout,
+                java.util.concurrent.TimeUnit unit) throws InterruptedException {
+            return x.poll(timeout, unit);
+        }
+
         public static java.util.concurrent.CompletableFuture<Void> allOf(
                 java.util.concurrent.CompletableFuture<?>[] children) {
             return java.util.concurrent.CompletableFuture.allOf(children);

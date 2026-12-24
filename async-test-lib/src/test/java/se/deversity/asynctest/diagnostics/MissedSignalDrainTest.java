@@ -219,6 +219,11 @@ class MissedSignalDrainTest {
             forms.put("a fixed-delay schedule", () -> AgentConcurrencyUtilHooks.scheduleWithFixedDelay(queuesNothing,
                     () -> { }, 1, 1, TimeUnit.HOURS));
             forms.put("a Callable submit", () -> AgentConcurrencyUtilHooks.submit(queuesNothing, () -> null));
+            java.util.concurrent.CompletionService<Object> service =
+                    new java.util.concurrent.ExecutorCompletionService<>(queuesNothing);
+            forms.put("a completion service's submit", () -> AgentConcurrencyUtilHooks.completionSubmit(service, () -> null));
+            forms.put("its Runnable submit",
+                    () -> AgentConcurrencyUtilHooks.completionSubmit(service, () -> { }, null));
             forms.put("a runAsync on an executor", () -> AgentConcurrencyUtilHooks.runAsync(() -> { }, LOOP));
             forms.put("a runAsync", () -> AgentConcurrencyUtilHooks.runAsync(() -> { }));
             forms.put("a supplyAsync on an executor", () -> AgentConcurrencyUtilHooks.supplyAsync(() -> null, LOOP));
@@ -296,8 +301,8 @@ class MissedSignalDrainTest {
                 assertGated(fresh, fresh, form + ": a call its receiver threw from leaves the add for a fallback execute");
             }
         }
-        assertEquals(64, forms, "56 stage forms, 4 runAsync and supplyAsync forms and 4 invoke forms");
-        assertEquals(28, throwingReceivers, "the 28 stage forms with no executor argument, on either receiver type");
+        assertEquals(66, forms, "56 stage forms, 4 runAsync and supplyAsync forms, 2 of completeAsync and 4 invoke forms");
+        assertEquals(29, throwingReceivers, "completeAsync and the 28 stage forms with no executor argument, on either receiver type");
     }
 
     /** An invokeAny whose tasks all failed ran them: the add before it is answered, not put back (#2105 review). */
@@ -527,6 +532,12 @@ class MissedSignalDrainTest {
         @Override
         public <U> java.util.concurrent.CompletableFuture<U> newIncompleteFuture() {
             throw new IllegalStateException("this future makes no dependents");
+        }
+
+        /** What completeAsync asks for; it makes no dependent. */
+        @Override
+        public Executor defaultExecutor() {
+            throw new IllegalStateException("this future has no executor");
         }
     }
 

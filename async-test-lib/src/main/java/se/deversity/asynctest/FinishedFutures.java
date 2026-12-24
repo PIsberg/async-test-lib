@@ -108,6 +108,13 @@ final class FinishedFutures {
             follows = next;
         }
 
+        /** Says that the future waits for {@code one} as well. */
+        synchronized void alsoFollow(Outcome one) {
+            List<Outcome> more = new ArrayList<>(follows);
+            more.add(one);
+            follows = more;
+        }
+
         /** {@return what the future waits for} */
         List<Outcome> follows() {
             return follows;
@@ -344,12 +351,43 @@ final class FinishedFutures {
      */
     static Outcome of(Object future) {
         Outcome known = known(future);
-        if (known != null) {
-            return known;
+        return known != null ? known : registered(future, new Outcome(false));
+    }
+
+    /** {@return {@code outcome}, kept for {@code future}, or what another thread kept for it first} */
+    private static Outcome registered(Object future, Outcome outcome) {
+        outcome.future = new WeakReference<>(future);
+        int slot = slotOf(future);
+        for (;;) {
+            Outcome there = TABLE.get(slot);
+            if (there != null && there.isOf(future)) {
+                return there;
+            }
+            if (TABLE.compareAndSet(slot, there, outcome)) {
+                return outcome;
+            }
         }
-        Outcome unknown = new Outcome(false);
-        remember(future, unknown);
-        return unknown;
+    }
+
+    /** {@return whether this thread or the table knows how {@code future} came to be done} */
+    static boolean isKnown(Object future) {
+        return known(future) != null;
+    }
+
+    /**
+     * Called before {@code work} is handed over that makes {@code future} done unless something else does first
+     * (#2290). What followed the future before hears the work too.
+     */
+    @SuppressWarnings("ReferenceEquality") // this work's own outcome, not one like it
+    static void mayBeDoneBy(Object future, Handed work) {
+        Outcome known = known(future);
+        Outcome kept = known != null ? known : registered(future, work.outcome);
+        if (kept == work.outcome) { // NOPMD CompareObjectsWithEquals - identity
+            Submissions.remember(future, work); // on this thread too, which forgets less
+        } else {
+            work.outcome.future = new WeakReference<>(future);
+            kept.alsoFollow(work.outcome);
+        }
     }
 
     /**
@@ -357,7 +395,7 @@ final class FinishedFutures {
      * that may be what a stage waits for: the stage is done before it when it is not.
      */
     static Outcome ofIfDone(Object future) {
-        Outcome maybe = new Outcome(true);
+        Outcome maybe = new Outcome(false); // never pending itself, so what follows it is not taken to wait
         maybe.follow(List.of(of(future)));
         return maybe;
     }

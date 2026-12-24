@@ -371,7 +371,9 @@ run inline on the submitting worker, under a caller-runs policy, is part of that
 by hand, is a plain point: the executor will skip that task, so it is dropped from the round as a
 rejected one is, instead of being waited for until the stall bound counts an escape
 ([#1514](https://github.com/PIsberg/async-test-lib/issues/1514)). A
-task given to an executor outside `java.util.concurrent` runs outside the schedule.
+task given to an executor outside `java.util.concurrent` runs outside the schedule, and so does one handed over
+through `invokeAll`, `invokeAny`, `schedule`, `completeAsync` or an `ExecutorCompletionService`: its accesses are the
+run's (#2290), its turn is not.
 
 The call carries the receiver, so the analysis can tell six threads racing on one object from six
 threads each using their own, and — for a store of a reference type — the value being stored. That
@@ -1095,7 +1097,10 @@ nothing: they name no element that was handed over, and most are documented as e
 `complete`, `completeExceptionally` or an `obtrude` call and a `join` or `get` that observed it, where a
 `complete` the future refused publishes nothing; a task handed to `ExecutorService.submit` or
 `CompletableFuture.supplyAsync`/`runAsync`, which starts ordered after the call and is ordered before
-a `get` or `join` of its future on any thread (#2278); and each side of an
+a `get` or `join` of its future on any thread (#2278), as is one handed to `schedule` (once, not periodically),
+`completeAsync` or an `ExecutorCompletionService`, whose `take` and `poll` order their caller after the task whose
+future they return; the tasks of an `invokeAll`, which its caller comes after, and of an `invokeAny`, whose caller comes after the
+one it returned the value of and those that had failed before, not after one still running (#2290); and each side of an
 `Exchanger.exchange`, ordered before its partner's return. A `FutureTask` whose `run()` a woven class
 calls itself, the Memoizer idiom, is ordered before a woven `get` of it on any thread (#1307). A
 `Future.isDone()` that answered `true` orders its caller as a returned `get` would, and one that

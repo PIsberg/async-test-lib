@@ -1,0 +1,132 @@
+package se.deversity.asynctest;
+
+import java.util.ArrayList;
+import java.util.Collection;
+import java.util.List;
+import java.util.concurrent.Callable;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Future;
+import java.util.concurrent.atomic.AtomicInteger;
+
+import org.jspecify.annotations.Nullable;
+
+import se.deversity.asynctest.AgentHandOffHooks.HandedTask;
+import se.deversity.asynctest.FinishedFutures.Outcome;
+
+/**
+ * The tasks of one woven {@code invokeAll} or {@code invokeAny}, each run as a {@link HandedTask}, so a race in one
+ * counts for the run that made the call (#2290). The call waits inside the JDK, and what it waited for is known only
+ * when it is back: every task that was not cancelled for the one, for the other the task whose value it returned.
+ */
+final class HandedBatch {
+
+    /** One task, with what became of it. */
+    private final class Member implements Callable<Object> {
+
+        private final HandedTask handed;
+        private volatile @Nullable Object value;
+        private volatile boolean failed;
+
+        /** The task's place among those that ended, 0 until it has. Set last. */
+        private volatile int place;
+
+        Member(HandedTask handed) {
+            this.handed = handed;
+        }
+
+        @Override
+        public @Nullable Object call() throws Exception {
+            try {
+                Object returned = handed.call();
+                value = returned;
+                return returned;
+            } catch (Throwable thrown) { // NOPMD AvoidCatchingThrowable - noted and rethrown as is
+                failed = true;
+                throw thrown;
+            } finally {
+                place = ended.incrementAndGet();
+            }
+        }
+
+        /** The task's own, so a future that prints its task prints the caller's. */
+        @Override
+        public String toString() {
+            return handed.toString();
+        }
+    }
+
+    private final AtomicInteger ended = new AtomicInteger();
+
+    /** One for each task given, {@code null} for a {@code null} one, which is the executor's to refuse. */
+    private final List<@Nullable Member> members;
+
+    private HandedBatch(ExecutorService executor, Collection<? extends @Nullable Callable<Object>> tasks) {
+        this.members = new ArrayList<>(tasks.size());
+        for (Callable<Object> task : tasks) {
+            members.add(task == null ? null : new Member(HandedTask.outsideTheRound(task).onExecutor(executor)));
+        }
+    }
+
+    /**
+     * {@return the batch to call {@code executor} with in place of {@code tasks}, or {@code null} when it might hand
+     * one of them to code that would see it is not the caller's}
+     */
+    static @Nullable HandedBatch of(ExecutorService executor,
+                                    @Nullable Collection<? extends @Nullable Callable<Object>> tasks) {
+        return tasks == null || !AgentConcurrencyUtilHooks.runsInvisibly(executor) ? null
+                : new HandedBatch(executor, tasks);
+    }
+
+    /** {@return the tasks to hand the executor, in the order given} */
+    @SuppressWarnings("NullAway") // a null task is passed on for the executor to refuse
+    List<Callable<Object>> tasks() {
+        return new ArrayList<>(members);
+    }
+
+    /** Orders the calling thread, whose {@code invokeAll} returned {@code futures}, after each task not cancelled. */
+    void allDone(List<Future<Object>> futures) {
+        for (int i = 0; i < futures.size(); i++) { // as many as there were tasks, and in their order
+            Member member = members.get(i);
+            if (member != null) {
+                Future<Object> future = futures.get(i);
+                FinishedFutures.remember(future, member.handed.outcome);
+                AgentConcurrencyUtilHooks.observed(future, member.handed);
+            }
+        }
+    }
+
+    /**
+     * Orders the calling thread, whose {@code invokeAny} returned {@code value}, after the task that returned it.
+     * After the ones that had failed by then too: the call went on to the next when it saw each fail. Another that
+     * returned the very same value counts as well, since the call does not say whose it was.
+     */
+    @SuppressWarnings("ReferenceEquality") // the very object returned
+    void anyReturned(@Nullable Object value) {
+        int last = 0;
+        for (Member member : members) {
+            if (member != null && member.place > last && !member.failed
+                    && member.value == value) { // NOPMD CompareObjectsWithEquals - identity
+                last = member.place;
+            }
+        }
+        List<Outcome> seen = new ArrayList<>();
+        for (Member member : members) {
+            if (member != null && member.place > 0 && member.place <= last
+                    && (member.failed || member.value == value)) { // NOPMD CompareObjectsWithEquals - identity
+                seen.add(member.handed.outcome);
+            }
+        }
+        FinishedFutures.observedAll(seen);
+    }
+
+    /** Orders the calling thread, whose {@code invokeAny} threw what the last task to fail did, after all that failed. */
+    void allFailed() {
+        List<Outcome> seen = new ArrayList<>();
+        for (Member member : members) {
+            if (member != null && member.place > 0 && member.failed) {
+                seen.add(member.handed.outcome);
+            }
+        }
+        FinishedFutures.observedAll(seen);
+    }
+}

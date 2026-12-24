@@ -380,6 +380,26 @@ class FinishedFuturesTest {
         assertTrue(readIsReported(), "the other thread's complete made it done");
     }
 
+    @Test
+    @DisplayName("nor when the agent did not see who completed the future instead")
+    void aRefusedCompletionIsNotKeptWhoeverWasFirst() throws Exception {
+        Contended contended = new Contended();
+        CompletableFuture<Object> copy = AgentConcurrencyUtilHooks.copy(contended);
+        contended.first.set(() -> onAThread(() -> {
+            assertTrue(contended.complete("first")); // from code that is not woven
+            // Between the hook's release and its withdrawal: ordered after the caller, as far as can be told by now.
+            return onAThread(() -> AgentConcurrencyUtilHooks.isDone(copy));
+        }));
+        onAThread(() -> {
+            write();
+            assertFalse(AgentConcurrencyUtilHooks.complete(contended, "second"));
+            return null;
+        });
+
+        assertEquals("first", AgentConcurrencyUtilHooks.join(copy));
+        assertTrue(readIsReported(), "the refused complete made nothing done");
+    }
+
     /**
      * A stage behind a done task waits for a busy executor, and a thread that knows nothing of the task completes it
      * by hand. {@code registers} adds what depends on the stage and is given the read.

@@ -182,6 +182,19 @@ final class AgentHandOffHooks {
         @Nullable Object drainGate;
 
         HandedTask(Object task) {
+            this(task, true);
+        }
+
+        /**
+         * {@return a task that is its submitter's in everything but the controlled round and the interrupts a run
+         * injects} For a hand-off whose submitter waits inside the JDK, or whose task waits for a delay: the round would
+         * wait for a task that cannot start until the round goes on (#2290).
+         */
+        static HandedTask outsideTheRound(Object task) {
+            return new HandedTask(task, false);
+        }
+
+        private HandedTask(Object task, boolean inTheRound) {
             this.task = task;
             this.submitted = HappensBefore.taskSubmitted();
             this.token = TOKENS.incrementAndGet();
@@ -190,9 +203,9 @@ final class AgentHandOffHooks {
             this.submittedUnder = order == null ? null : order.handingOver();
             // Only a worker's own submission can be one the interrupt injection follows (#2077): a
             // thread the run merely took on (#2253) must not switch its rounds to tasks.
-            this.submittedBy = submittedIn == null || !AsyncTestContext.isWorkerOf(submittedIn)
+            this.submittedBy = !inTheRound || submittedIn == null || !AsyncTestContext.isWorkerOf(submittedIn)
                     ? null : Thread.currentThread();
-            this.adoption = ControlledSchedule.submitting();
+            this.adoption = inTheRound ? ControlledSchedule.submitting() : null;
             this.perturbed = Perturbation.submitting();
             TelemetryRegistry.taskSubmitted(token);
             AgentContextHooks.handOff(this);
@@ -208,6 +221,18 @@ final class AgentHandOffHooks {
         /** {@return this task, remembering the pool it ends in, for termination only (#1266)} */
         HandedTask endsIn(Object executedBy) {
             pool = executedBy;
+            return this;
+        }
+
+        /** The completion service that hands out this task's future, or {@code null} (#2290). */
+        private @Nullable Object service;
+
+        /**
+         * {@return this task, releasing into {@code completionService} too when it ends} The future may be taken there
+         * before the submit that made it has returned and could be known.
+         */
+        HandedTask collectedBy(Object completionService) {
+            service = completionService;
             return this;
         }
 
@@ -331,10 +356,8 @@ final class AgentHandOffHooks {
             boolean nestedPass = false;
             Object sameGate = null;
             if (drainGate != null) {
-                Object reArmed = AgentConcurrencyUtilHooks.reArmedGate();
-                nestedPass = outerRunning != null || reArmed != null;
-                Object outerGate = outerRunning != null ? outerRunning.drainGate : reArmed;
-                sameGate = drainGate.equals(outerGate) ? drainGate : null; // a gate's token equals by identity
+                nestedPass = outerRunning != null;
+                sameGate = outerRunning != null && drainGate.equals(outerRunning.drainGate) ? drainGate : null; // a gate's token equals by identity
                 window = MissedSignalDetector.agentPassStarting(nestedPass);
             }
             try {
@@ -351,6 +374,7 @@ final class AgentHandOffHooks {
                 }
                 leavePool(entered, outer);
                 HappensBefore.release(pool);
+                HappensBefore.release(service);
                 outcome.finishedWith(HappensBefore.taskEnding(outerLaunch));
                 TelemetryRegistry.taskEnded();
                 AgentConcurrencyUtilHooks.leaveTask(taskBefore);
@@ -390,6 +414,7 @@ final class AgentHandOffHooks {
                 AgentConcurrencyUtilHooks.RUNNING_HANDED.set(outerRunning);
                 leavePool(entered, outer);
                 HappensBefore.release(pool);
+                HappensBefore.release(service);
                 outcome.finishedWith(HappensBefore.taskEnding(outerLaunch));
                 TelemetryRegistry.taskEnded();
                 AgentConcurrencyUtilHooks.leaveTask(taskBefore);
@@ -429,6 +454,7 @@ final class AgentHandOffHooks {
                 AgentConcurrencyUtilHooks.RUNNING_HANDED.set(outerRunning);
                 leavePool(entered, outer);
                 HappensBefore.release(pool);
+                HappensBefore.release(service);
                 outcome.finishedWith(HappensBefore.taskEnding(outerLaunch));
                 TelemetryRegistry.taskEnded();
                 AgentConcurrencyUtilHooks.leaveTask(taskBefore);

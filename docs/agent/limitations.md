@@ -110,6 +110,8 @@ or `lock::lock` compiles to an `invokedynamic`, and the JVM makes the call from 
   or a `java.util.Timer` thread while it runs a `TimerTask` a woven `schedule` or
   `scheduleAtFixedRate` recorded, when the task's class is woven (its `run()` is bracketed; #1351),
   or a wrapper an `Executors` factory built around one, such as `newSingleThreadExecutor`'s (#1269),
+  or a task a worker handed to one of these with `invokeAll`, `invokeAny` or a one-shot `schedule`, through an
+  `ExecutorCompletionService`, or to `CompletableFuture.completeAsync` (#2290),
   or helping a parallel stream the run started: the `map`, `filter`, `peek` and `mapToObj` lambdas of a
   `Stream`, `IntStream`, `LongStream` or `DoubleStream`, its `flatMap`, `mapMulti`, `takeWhile`,
   `dropWhile` and `sorted` comparator, and the lambdas of its woven terminal operations (`forEach`,
@@ -131,7 +133,9 @@ or `lock::lock` compiles to an `invokedynamic`, and the JVM makes the call from 
   parallelism threshold, and the generator of an `Arrays.parallelSetAll`, each ordered after the
   call and the caller after them. The map's `search` and `reduce` families, and
   `Arrays.parallelPrefix` and `parallelSort`, are not woven, and run unattributed.
-  Accesses on other application threads during the round, a thread started in unwoven code or a task
+  Accesses on other application threads during the round, a thread started in unwoven code, a run of a
+  `scheduleAtFixedRate` or `scheduleWithFixedDelay` task, a `ForkJoinTask`, a `SubmissionPublisher`'s
+  subscriber (#2290), or a task
   given to `execute` on a `ThreadPoolExecutor` subclass that overrides `execute`, `remove`,
   `shutdownNow`, `beforeExecute` or `afterExecute` outside `includes=`, or on a pool with a
   `PriorityBlockingQueue`, a `DelayQueue` or a queue built from scratch (#2227), included, are treated as
