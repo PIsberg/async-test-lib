@@ -90,7 +90,7 @@ Part of the [Agent Instrumentation Guide](../AGENT.md).
 - **A serializable method reference is not woven.** A method reference such as `builder::append`
 or `lock::lock` compiles to an `invokedynamic`, and the JVM makes the call from a hidden class
   no agent can weave. The weaver points the lambda factory at the hook instead, so those calls are
-  observed like any other (#550), but it leaves a *serializable* lambda (`(Consumer<String> &`
+  observed like any other (#550), a reference to an atomic such as `flag::get` included, but it leaves a *serializable* lambda (`(Consumer<String> &`
   `Serializable) builder::append`) alone: its generated `$deserializeLambda$` checks the
   implementation method it was compiled against, and a rewritten one would fail to deserialize.
   `MethodReferenceWeavingSparesConfinedUseTest` round-trips one to prove it still works.

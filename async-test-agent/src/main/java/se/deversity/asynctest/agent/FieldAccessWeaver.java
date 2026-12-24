@@ -1904,8 +1904,50 @@ final class FieldAccessWeaver {
                                            Object... bootstrapMethodArguments) {
             monitorFieldStep = 0;
             noteConstant(null);
-            super.visitInvokeDynamicInsn(name, descriptor, bootstrapMethodHandle,
-                    bootstrapMethodArguments);
+            Handle hook = weaveFieldInstructions
+                    ? atomicReferenceHook(bootstrapMethodHandle, bootstrapMethodArguments) : null;
+            if (hook == null) {
+                super.visitInvokeDynamicInsn(name, descriptor, bootstrapMethodHandle,
+                        bootstrapMethodArguments);
+                return;
+            }
+            Object[] redirected = bootstrapMethodArguments.clone();
+            redirected[1] = hook;
+            super.visitInvokeDynamicInsn(name, CollectionAccessWeaver.capturingReceiverAs(descriptor,
+                            Type.getArgumentTypes(hook.getDesc())[0].getInternalName()),
+                    bootstrapMethodHandle, redirected);
+        }
+
+        /**
+         * {@return the hook that a method reference to an atomic, such as {@code flag::get}, is pointed at, or
+         * {@code null} when this {@code invokedynamic} is left alone}
+         *
+         * <p>The JVM makes such a call from a hidden class it spins at link time, which no agent weaves, so a flag
+         * polled through a {@code BooleanSupplier} published nothing and the poller came after nobody.
+         * {@link CollectionAccessWeaver#replaceableImplementation} says which bootstraps may be changed, and why
+         * so few. A {@code VarHandle} is never the receiver: its methods take the call site's own types, and a
+         * reference to one has none.
+         *
+         * <p>A store or an update made this way takes the hook's {@code Unrelated} twin, as one through a subclass
+         * does: what it stores comes from whoever calls the reference, which this method does not show.
+         */
+        private @Nullable Handle atomicReferenceHook(Handle bootstrap, Object[] arguments) {
+            Handle call = CollectionAccessWeaver.replaceableImplementation(bootstrap, arguments);
+            if (call == null || call.getTag() != Opcodes.H_INVOKEVIRTUAL || VAR_HANDLE.equals(call.getOwner())) {
+                return null;
+            }
+            String name = call.getName();
+            String descriptor = call.getDesc();
+            String owner = atomicIntegerOwner(Opcodes.INVOKEVIRTUAL, call.getOwner(), name, descriptor);
+            String hook = spinLockHook(Opcodes.INVOKEVIRTUAL, owner, name, descriptor);
+            if (hook != null) {
+                return new Handle(Opcodes.H_INVOKESTATIC, REGISTRY,
+                        AtomicStoreTaintAnalysis.isJudged(owner, name, descriptor) ? hook + "Unrelated" : hook,
+                        spinLockHookDescriptor(owner, hook, descriptor), false);
+            }
+            hook = referenceSlotHook(Opcodes.INVOKEVIRTUAL, owner, name, descriptor);
+            return hook == null ? null : new Handle(Opcodes.H_INVOKESTATIC, REGISTRY, hook,
+                    referenceSlotHookDescriptor(owner, hook, descriptor), false);
         }
 
         @Override
