@@ -439,6 +439,11 @@ Releases 1.13.2 and older are in [CHANGELOG-ARCHIVE.md](CHANGELOG-ARCHIVE.md).
   after the stage before it, so a plain field the task wrote and the code after the `join` read was reported as
   a race. Any chain that ended in such a stage was affected, on the thread that built it and on others.
 
+- **A future polled with `getNow`, `state`, `resultNow`, `exceptionNow`, `isCancelled` or
+  `isCompletedExceptionally` orders its reader after the task.** Only `get`, `join` and `isDone` did, so
+  `while (f.state() == RUNNING) sleep(1)` followed by a read of what the task wrote was reported as a race.
+  A poll that found the future not done yet still orders nothing.
+
 - **A long chain of futures can be joined with the agent attached.** A loop of asynchronous steps,
   `step().thenCompose(x -> loop(i + 1))`, 10,000 long, or an `allOf` of an `allOf` 3,000 deep, threw a
   `StackOverflowError` from the woven `join`, although the same code returns without the agent.

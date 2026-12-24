@@ -4346,9 +4346,108 @@ public final class AgentConcurrencyUtilHooks {
     public static boolean isDone(Future<?> receiver) {
         // A point: a loop polling this under a controlled schedule has to let the task run.
         ControlledSchedule.point();
-        boolean done = receiver.isDone();
+        return seen(receiver, receiver.isDone());
+    }
+
+    /**
+     * Weaves {@code Future.isCancelled()}, as {@link #isDone}.
+     *
+     * @param receiver the future asked
+     * @return whether it was cancelled
+     * @since 1.17.0
+     */
+    public static boolean isCancelled(Future<?> receiver) {
+        ControlledSchedule.point();
+        return seen(receiver, receiver.isCancelled());
+    }
+
+    /**
+     * Weaves {@code CompletableFuture.isCompletedExceptionally()}, as {@link #isDone}.
+     *
+     * @param receiver the future asked
+     * @return whether it completed with an exception
+     * @since 1.17.0
+     */
+    public static boolean isCompletedExceptionally(CompletableFuture<?> receiver) {
+        ControlledSchedule.point();
+        return seen(receiver, receiver.isCompletedExceptionally());
+    }
+
+    /**
+     * Weaves {@code Future.state()}, as {@link #isDone}: any answer but {@code RUNNING} read the completion.
+     *
+     * @param receiver the future asked
+     * @return its state
+     * @since 1.17.0
+     */
+    public static Future.State state(Future<?> receiver) {
+        ControlledSchedule.point();
+        Future.State state = receiver.state();
+        seen(receiver, state != Future.State.RUNNING);
+        return state;
+    }
+
+    /**
+     * Weaves {@code Future.resultNow()}: a call that returned read the completion, as a {@link #get} would.
+     *
+     * @param receiver the future
+     * @return its value
+     * @since 1.17.0
+     */
+    public static @Nullable Object resultNow(Future<Object> receiver) {
+        ControlledSchedule.point();
+        Object value = receiver.resultNow();
+        completionObserved(receiver);
+        return value;
+    }
+
+    /**
+     * Weaves {@code Future.exceptionNow()}, as {@link #resultNow}.
+     *
+     * @param receiver the future
+     * @return the exception its task failed with
+     * @since 1.17.0
+     */
+    public static Throwable exceptionNow(Future<?> receiver) {
+        ControlledSchedule.point();
+        Throwable failure = receiver.exceptionNow();
+        completionObserved(receiver);
+        failureRead(receiver);
+        return failure;
+    }
+
+    /**
+     * Weaves {@code CompletableFuture.getNow(Object)}: a call that returned something other than
+     * {@code valueIfAbsent}, or threw what the future failed with, read the completion, as a {@link #join} would.
+     * One that returned {@code valueIfAbsent} did if the future was done before.
+     *
+     * @param receiver      the future
+     * @param valueIfAbsent what to return while it is not done
+     * @return its value, or {@code valueIfAbsent}
+     * @since 1.17.0
+     */
+    @SuppressWarnings("ReferenceEquality") // the very object handed in, not an equal one
+    public static @Nullable Object getNow(CompletableFuture<Object> receiver, @Nullable Object valueIfAbsent) {
+        ControlledSchedule.point();
+        boolean done = FinishedFutures.isDone(receiver);
+        Object value;
+        try {
+            value = receiver.getNow(valueIfAbsent);
+        } catch (CompletionException | CancellationException failed) {
+            completionObserved(receiver);
+            throw failed;
+        }
+        seen(receiver, done || value != valueIfAbsent); // NOPMD CompareObjectsWithEquals - identity
+        return value;
+    }
+
+    /**
+     * Orders the calling thread after {@code future} when a poll found it {@code done}, {@return {@code done}} The
+     * work stays remembered for a later get.
+     */
+    private static boolean seen(Future<?> future, boolean done) {
         if (done) {
-            observed(receiver, Submissions.peek(receiver));
+            observed(future, Submissions.peek(future));
         }
         return done;
     }

@@ -11,7 +11,10 @@ import se.deversity.asynctest.diagnostics.AtomicityValidator;
 import se.deversity.asynctest.telemetry.TelemetryBridge;
 import se.deversity.asynctest.telemetry.TelemetryRegistry;
 
+import java.util.ArrayList;
+import java.util.EnumMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CountDownLatch;
@@ -20,6 +23,7 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assumptions.assumeTrue;
@@ -133,16 +137,45 @@ class FutureOutcomeWeavingTest {
     void anAbandonedAllOfIsReported() throws InterruptedException {
         CountDownLatch abandoned = new CountDownLatch(1);
         List<String> findings = onAPool(pool -> new FutureOutcomeBean().updateAfterAnAbandonedAllOf(pool,
-                abandoned::countDown, () -> {
-                    try {
-                        assertTrue(abandoned.await(10, TimeUnit.SECONDS));
-                    } catch (InterruptedException e) {
-                        throw new IllegalStateException(e);
-                    }
-                }));
+                abandoned::countDown, () -> await(abandoned)));
 
         assertTrue(mentionsTheBox(findings),
                 "the task wrote after the allOf was done, and nothing woven waits for it. Findings were: " + findings);
+    }
+
+    @Test
+    @DisplayName("a poll that found the future done is ordered after its task")
+    void aPollThatFoundItDoneIsOrdered() throws InterruptedException {
+        Map<FutureOutcomeBean.Poll, List<String>> reported = new EnumMap<>(FutureOutcomeBean.Poll.class);
+        for (FutureOutcomeBean.Poll how : FutureOutcomeBean.Poll.values()) {
+            List<String> findings = onAPool(pool -> new FutureOutcomeBean().updateAfterPolling(pool, how));
+            if (mentionsTheBox(findings)) {
+                reported.put(how, findings);
+            }
+        }
+        assertEquals(Map.of(), reported, "each read the outcome, as a get would");
+    }
+
+    @Test
+    @DisplayName("a poll that found the task running orders nothing")
+    void aPollThatFoundItRunningIsReported() throws InterruptedException {
+        List<FutureOutcomeBean.Poll> silent = new ArrayList<>();
+        for (FutureOutcomeBean.Poll how : FutureOutcomeBean.Poll.values()) {
+            CountDownLatch polled = new CountDownLatch(1);
+            if (!mentionsTheBox(onAPool(pool -> new FutureOutcomeBean().updateAfterPollingTooEarly(pool, how,
+                    polled::countDown, () -> await(polled))))) {
+                silent.add(how);
+            }
+        }
+        assertEquals(List.of(), silent, "each came before the write");
+    }
+
+    private static void await(CountDownLatch latch) {
+        try {
+            assertTrue(latch.await(10, TimeUnit.SECONDS));
+        } catch (InterruptedException e) {
+            throw new IllegalStateException(e);
+        }
     }
 
     @Test

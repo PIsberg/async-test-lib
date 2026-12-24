@@ -72,6 +72,93 @@ public class FutureOutcomeBean {
         return ++box.value;
     }
 
+    /** A way to ask a future for its outcome without waiting for it. */
+    public enum Poll { GET_NOW, GET_NOW_EQUAL_TO_ITS_DEFAULT, RESULT_NOW, EXCEPTION_NOW, STATE, FAILED, CANCELLED }
+
+    /** Writes in a task, polls its future in the given way until it is done, then updates. */
+    public int updateAfterPolling(ExecutorService pool, Poll how) throws InterruptedException {
+        CompletableFuture<Integer> cancelled = new CompletableFuture<>();
+        CompletableFuture<Integer> task = CompletableFuture.supplyAsync(() -> {
+            box.value = 7;
+            if (how == Poll.EXCEPTION_NOW || how == Poll.FAILED) {
+                throw new IllegalStateException("the task's own");
+            }
+            cancelled.cancel(false);
+            return 7;
+        }, pool);
+        switch (how) {
+            case GET_NOW -> {
+                while (task.getNow(null) == null) {
+                    Thread.sleep(1);
+                }
+            }
+            case GET_NOW_EQUAL_TO_ITS_DEFAULT -> {
+                untilItSaysSo(task);
+                task.getNow(7);
+            }
+            case RESULT_NOW -> {
+                untilItSaysSo(task);
+                task.resultNow();
+            }
+            case EXCEPTION_NOW -> {
+                untilItSaysSo(task);
+                task.exceptionNow();
+            }
+            case STATE -> {
+                while (task.state() == Future.State.RUNNING) {
+                    Thread.sleep(1);
+                }
+            }
+            case FAILED -> {
+                while (!task.isCompletedExceptionally()) {
+                    Thread.sleep(1);
+                }
+            }
+            case CANCELLED -> {
+                while (!cancelled.isCancelled()) {
+                    Thread.sleep(1);
+                }
+            }
+        }
+        return ++box.value;
+    }
+
+    /** Polls a future in the given way while its task runs, and updates after the task has ended all the same. */
+    public int updateAfterPollingTooEarly(ExecutorService pool, Poll how, Runnable polled, Runnable waitForThePoll)
+            throws InterruptedException {
+        CompletableFuture<Integer> task = CompletableFuture.supplyAsync(() -> {
+            waitForThePoll.run();
+            box.value = 7;
+            return 7;
+        }, pool);
+        boolean early = switch (how) {
+            case GET_NOW, GET_NOW_EQUAL_TO_ITS_DEFAULT -> task.getNow(9) == 9;
+            case RESULT_NOW, EXCEPTION_NOW -> refuses(task, how);
+            case STATE -> task.state() == Future.State.RUNNING;
+            case FAILED -> !task.isCompletedExceptionally();
+            case CANCELLED -> !task.isCancelled();
+        };
+        polled.run();
+        untilItSaysSo(task);
+        int updated = ++box.value;
+        return early ? updated : -1;
+    }
+
+    private static boolean refuses(Future<Integer> task, Poll how) {
+        try {
+            return how == Poll.RESULT_NOW ? task.resultNow() == null : task.exceptionNow() == null;
+        } catch (IllegalStateException tooEarly) {
+            return true;
+        }
+    }
+
+    /** Waits for the task without a woven call on its future. */
+    private static void untilItSaysSo(CompletableFuture<?> task) throws InterruptedException {
+        while (task.toString().contains("Not completed")) {
+            Thread.sleep(1);
+        }
+    }
+
     /** Asks without {@code isTerminated}, which is woven and would order the task before the caller. */
     private static boolean terminated(ExecutorService pool) {
         return pool.toString().contains("Terminated");

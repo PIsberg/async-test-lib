@@ -1094,7 +1094,8 @@ a `get` or `join` of its future on any thread (#2278); and each side of an
 `Exchanger.exchange`, ordered before its partner's return. A `FutureTask` whose `run()` a woven class
 calls itself, the Memoizer idiom, is ordered before a woven `get` of it on any thread (#1307). A
 `Future.isDone()` that answered `true` orders its caller as a returned `get` would, and one that
-answered `false` orders nothing. A future that a `cancel`, a timeout or a `complete` made done while its task
+answered `false` orders nothing; the same goes for `isCancelled()`, `isCompletedExceptionally()`, a `state()` other than
+`RUNNING`, a `resultNow()` or `exceptionNow()` that returned, and a `getNow` that found a value. A future that a `cancel`, a timeout or a `complete` made done while its task
 still ran orders nobody after that task, and neither does an `allOf`, an `anyOf`, a `copy` or a composed stage
 finished that way (#2288). It orders its reader after the thread that called `complete` or `cancel`, so a task that
 cancels its own future is seen. A stage whose function was never called, an `exceptionally` after a success or a

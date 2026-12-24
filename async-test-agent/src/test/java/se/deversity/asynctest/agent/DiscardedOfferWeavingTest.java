@@ -759,6 +759,30 @@ class DiscardedOfferWeavingTest {
             return receiver.isDone();
         }
 
+        public static boolean isCancelled(java.util.concurrent.Future<?> receiver) {
+            return receiver.isCancelled();
+        }
+
+        public static java.util.concurrent.Future.State state(java.util.concurrent.Future<?> receiver) {
+            return receiver.state();
+        }
+
+        public static Object resultNow(java.util.concurrent.Future<Object> receiver) {
+            return receiver.resultNow();
+        }
+
+        public static Throwable exceptionNow(java.util.concurrent.Future<?> receiver) {
+            return receiver.exceptionNow();
+        }
+
+        public static Object getNow(java.util.concurrent.CompletableFuture<Object> receiver, Object valueIfAbsent) {
+            return receiver.getNow(valueIfAbsent);
+        }
+
+        public static boolean isCompletedExceptionally(java.util.concurrent.CompletableFuture<?> receiver) {
+            return receiver.isCompletedExceptionally();
+        }
+
         public static boolean cancel(java.util.concurrent.Future<?> receiver, boolean mayInterruptIfRunning) {
             return receiver.cancel(mayInterruptIfRunning);
         }

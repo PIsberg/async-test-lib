@@ -1189,6 +1189,12 @@ final class CollectionAccessWeaver {
             Entry.call(Future.class, "get", "get", long.class, TimeUnit.class),
             // A poll that answered true read the completion, as a get would have.
             Entry.call(Future.class, "isDone", "isDone"),
+            Entry.call(Future.class, "isCancelled", "isCancelled"),
+            Entry.call(Future.class, "state", "state"),
+            Entry.call(Future.class, "resultNow", "resultNow"),
+            Entry.call(Future.class, "exceptionNow", "exceptionNow"),
+            Entry.call(CompletableFuture.class, "getNow", "getNow", Object.class),
+            Entry.call(CompletableFuture.class, "isCompletedExceptionally", "isCompletedExceptionally"),
             // Whoever finds the future cancelled comes after the thread that cancelled it (#2288).
             Entry.call(Future.class, "cancel", "cancel", boolean.class),
             Entry.call(CompletionStage.class, "thenApply", "thenApply", Function.class),
