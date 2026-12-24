@@ -44,7 +44,8 @@ Releases 1.13.2 and older are in [CHANGELOG-ARCHIVE.md](CHANGELOG-ARCHIVE.md).
 
 - **A method reference to an atomic counts as the call it makes.** With the agent, a flag polled through a
   `BooleanSupplier` made of `flag::get`, or set through `slot::set`, ordered nobody, so what it published was
-  reported as a race. A serializable one is still left alone.
+  reported as a race. A serializable one is still left alone, and counting up to a number through
+  `done::incrementAndGet` still orders nobody.
 
 - **A `Future` got by a thread that did not submit it orders that thread after the task** (#2278).
   `get`, `join`, a true `isDone` and a stage registered on it were seen on the submitting thread alone, so
@@ -458,7 +459,7 @@ Releases 1.13.2 and older are in [CHANGELOG-ARCHIVE.md](CHANGELOG-ARCHIVE.md).
 - **Claiming a state with a `compareAndSet` orders the claimer after the thread that stored it.** With `fields=true`,
   `if (state.compareAndSet(READY, TAKEN)) use(data)` was reported as a race on `data` unless the code also read
   `state` with a `get`. It holds now for every atomic, updater, `VarHandle` and array element the agent follows, for a
-  stamped and a markable reference, and for a swap that lost. A swap from 0 or `false` to 1 or `true` still orders
+  stamped and a markable reference, and for a swap that lost, also to one made at the same instant. A swap from 0 or `false` to 1 or `true` still orders
   nobody: that is how a spinlock is taken, and the lockset judges locks.
 
 - **Two threads that take turns through the same few states are no longer reported now and then.** A won swap is

@@ -958,21 +958,6 @@ public class ABAProblemDetector implements RoundScoped {
             }
         }
 
-        /**
-         * The calling thread's compare-and-set found another value than it expected: it stored nothing, and the
-         * thread's last read is no longer what its next one goes by.
-         *
-         * @since 1.17.0
-         */
-        public void refused() {
-            synchronized (lock) {
-                Premise mine = premiseOf(Thread.currentThread().threadId());
-                if (mine != null) {
-                    mine.live = false;
-                }
-            }
-        }
-
         /** Judges a compare-and-set against the caller's premise and records it. Call holding {@link #lock}. */
         @SuppressWarnings("ReferenceEquality") // the slot compares identity, so this does too
         private void judgeCompareAndSet(@Nullable Object expected, @Nullable Object update,

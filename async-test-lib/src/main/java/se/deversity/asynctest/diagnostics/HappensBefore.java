@@ -1157,11 +1157,12 @@ public final class HappensBefore {
      * so everything its thread did before announcing is before the read. What this gets wrong is an
      * object that the slot held before the announcement, or that an unwoven store put there, while
      * another thread's failing swap of the same object is stalled: the read is then ordered after a
-     * thread that published nothing.
+     * thread that published nothing. So announce only after a read of the slot returned what the swap expects.
+     * That still leaves a swap that stores the object it expects, and one that only releases, whose hook
+     * reads nothing first.
      *
-     * <p>Announce only after a read of the slot that did not return the object. A thread that waits for others
-     * while it is announced itself can meet one that waits for it; {@link #acquireReferenceIfReleased} is
-     * the lookup that does not wait.
+     * <p>A thread that waits for others while it is announced itself can meet one that waits for it;
+     * {@link #acquireReferenceIfReleased} is the lookup that does not wait.
      *
      * <p>Call it before the swap and {@link #swapEnded} after the release, on the same thread,
      * from a {@code finally}: a swap that throws stored nothing, and an announcement it left
@@ -1180,45 +1181,67 @@ public final class HappensBefore {
     @API(status = Status.INTERNAL)
     public static void swapping(@Nullable Object owner, @Nullable String field,
                                 @Nullable Object value) {
-        if (owner != null && field != null) {
-            announce(owner, field, value == null ? NO_REFERENCE : value, 0L, false);
-        }
+        swapping(owner, field, value, releasedSoFar(owner, field));
     }
 
     /**
-     * {@link #swapping} for a primitive: an atomic number or flag, or a field that an updater or a handle swaps.
+     * {@link #swapping(Object, String, Object)} for a hook that read the slot first. A store of the object that was
+     * released between that read and the announcement is what beat this swap, so a read that returns the object
+     * comes after that store and not after this thread.
      *
-     * @param owner the object the slot belongs to; {@code null} is ignored
-     * @param field the slot's name within it; {@code null} is ignored
-     * @param value the value the swap would store, as its bits
+     * @param owner  the object the slot belongs to; {@code null} is ignored
+     * @param field  the slot's name within it; {@code null} is ignored
+     * @param value  the object the swap would store, {@code null} included
+     * @param before what {@link #releasedSoFar} returned before the hook read the slot; {@code null} for nothing
      * @since 1.17.0
      */
     @API(status = Status.INTERNAL)
-    public static void swappingValue(@Nullable Object owner, @Nullable String field, long value) {
+    public static void swapping(@Nullable Object owner, @Nullable String field, @Nullable Object value,
+                                @Nullable Object before) {
         if (owner != null && field != null) {
-            announce(owner, field, PRIMITIVE, value, true);
+            announce(owner, field, value == null ? NO_REFERENCE : value, 0L, false, before);
         }
     }
 
     /**
-     * {@link #swapping} for a slot that holds a stamp or a mark with its reference.
+     * {@link #swapping(Object, String, Object, Object)} for a primitive: an atomic number or flag, or a field that
+     * an updater or a handle swaps.
      *
-     * @param owner the object the slot belongs to; {@code null} is ignored
-     * @param field the slot's name within it; {@code null} is ignored
-     * @param value the object the swap would store, {@code null} included
-     * @param stamp the stamp it would store with it, a mark as 0 or 1
+     * @param owner  the object the slot belongs to; {@code null} is ignored
+     * @param field  the slot's name within it; {@code null} is ignored
+     * @param value  the value the swap would store, as its bits
+     * @param before what {@link #releasedSoFar} returned before the hook read the slot; {@code null} for nothing
+     * @since 1.17.0
+     */
+    @API(status = Status.INTERNAL)
+    public static void swappingValue(@Nullable Object owner, @Nullable String field, long value,
+                                     @Nullable Object before) {
+        if (owner != null && field != null) {
+            announce(owner, field, PRIMITIVE, value, true, before);
+        }
+    }
+
+    /**
+     * {@link #swapping(Object, String, Object, Object)} for a slot that holds a stamp or a mark with its reference.
+     *
+     * @param owner  the object the slot belongs to; {@code null} is ignored
+     * @param field  the slot's name within it; {@code null} is ignored
+     * @param value  the object the swap would store, {@code null} included
+     * @param stamp  the stamp it would store with it, a mark as 0 or 1
+     * @param before what {@link #releasedSoFar} returned before the hook read the slot; {@code null} for nothing
      * @since 1.17.0
      */
     @API(status = Status.INTERNAL)
     public static void swappingPair(@Nullable Object owner, @Nullable String field, @Nullable Object value,
-                                    int stamp) {
+                                    int stamp, @Nullable Object before) {
         if (owner != null && field != null) {
-            announce(owner, field, value == null ? NO_REFERENCE : value, stamp, false);
+            announce(owner, field, value == null ? NO_REFERENCE : value, stamp, false, before);
         }
     }
 
     @SuppressWarnings("NonAtomicVolatileUpdate") // only this thread writes its clock
-    private static void announce(Object owner, String field, Object value, long bits, boolean primitive) {
+    private static void announce(Object owner, String field, Object value, long bits, boolean primitive,
+                                 @Nullable Object before) {
         ThreadClock me = CLOCKS.get();
         endSwap(me);
         FieldClock clock = fieldClock(me, owner, field);
@@ -1226,7 +1249,7 @@ public final class HappensBefore {
         // The value first: a reader that finds this thread in the table must find what it swaps.
         me.swaps++;
         me.swappingBits = bits;
-        me.swappingAfter = clock.latest();
+        me.swappingAfter = before instanceof Release earlier ? earlier : null;
         me.swapping = value;
         int start = (int) (me.thread & (Swappers.SIZE - 1));
         // A full table hands on to the next, made the first time more threads swap at once (#1330).
@@ -1241,6 +1264,7 @@ public final class HappensBefore {
             }
         }
         me.swapping = null;
+        me.swappingAfter = null;
     }
 
     /**

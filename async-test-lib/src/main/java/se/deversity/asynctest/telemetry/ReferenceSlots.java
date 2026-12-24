@@ -37,6 +37,9 @@ final class ReferenceSlots {
     /** Which field each updater or handle reaches; the empty string for one that cannot say. */
     private static final Map<Object, String> FIELDS = new ConcurrentHashMap<>();
 
+    /** Whether each handle reaches its slot directly ({@link #isDirect}). */
+    private static final Map<VarHandle, Boolean> DIRECT = new ConcurrentHashMap<>();
+
     /** Element names handed out without allocating, for the indexes most arrays stay within. */
     private static final String[] ELEMENTS = new String[256];
 
@@ -72,6 +75,30 @@ final class ReferenceSlots {
             FIELDS.put(handle, field);
         }
         return field.isEmpty() ? null : field;
+    }
+
+    /**
+     * {@return whether {@code handle} reaches a field or an array element directly, so that a read through it returns
+     * the very object a swap through it compares}
+     *
+     * <p>Only such a handle can describe itself. One that converts what it reads, or that has a coordinate bound,
+     * says nothing, and neither do some direct ones: what they swap is then ordered as far as the swap itself tells.
+     */
+    static boolean isDirect(VarHandle handle) {
+        Boolean direct = DIRECT.get(handle);
+        if (direct == null) {
+            direct = describesItself(handle);
+            DIRECT.put(handle, direct);
+        }
+        return direct;
+    }
+
+    private static boolean describesItself(VarHandle handle) {
+        try {
+            return handle.describeConstable().isPresent();
+        } catch (RuntimeException | InternalError e) { // NOPMD - as in describe(VarHandle)
+            return false;
+        }
     }
 
     /**

@@ -371,7 +371,7 @@ class PollOrderTest {
             AtomicMarkableReference<Object> marked = new AtomicMarkableReference<>(node, false);
             assertTrue(reported(box -> HappensBefore.releasePair(marked, "value", node, 1), // as a set does first
                     () -> !TelemetryRegistry.isMarkedMarkableReference(marked)));
-            assertTrue(reported(box -> HappensBefore.swappingPair(marked, "value", node, 1), // as a swap does
+            assertTrue(reported(box -> HappensBefore.swappingPair(marked, "value", node, 1, null), // as a swap does
                     () -> !TelemetryRegistry.isMarkedMarkableReference(marked)));
         }
     }
@@ -382,7 +382,7 @@ class PollOrderTest {
         for (Object node : new Object[] {new Object(), null}) {
             AtomicMarkableReference<Object> marked = new AtomicMarkableReference<>(node, false);
             assertFalse(reported(box -> {
-                HappensBefore.swappingPair(marked, "value", node, 1);
+                HappensBefore.swappingPair(marked, "value", node, 1, null);
                 assertTrue(marked.attemptMark(node, true));
             }, () -> TelemetryRegistry.isMarkedMarkableReference(marked)), "" + node);
         }
@@ -416,6 +416,12 @@ class PollOrderTest {
                 }
             }
         }
+        AtomicMarkableReference<Object> marked = new AtomicMarkableReference<>(node, true);
+        assertTrue(reported(box -> TelemetryRegistry.setMarkableReference(marked, node, true),
+                () -> TelemetryRegistry.isMarkedMarkableReference(marked)), "nor does a set of it");
+        AtomicStampedReference<Object> stamped = new AtomicStampedReference<>(node, 1);
+        assertTrue(reported(box -> TelemetryRegistry.setStampedReference(stamped, node, 1),
+                () -> TelemetryRegistry.getStampStampedReference(stamped) == 1));
     }
 
     /** A store by one thread, and a swap by the other that expects what it stored. */
@@ -653,7 +659,7 @@ class PollOrderTest {
         TelemetryRegistry.setAtomicInteger(count, 6);
         TelemetryRegistry.setAtomicInteger(count, 5);
         assertFalse(reported(box -> {
-            HappensBefore.swappingValue(count, "value", 6);
+            HappensBefore.swappingValue(count, "value", 6, HappensBefore.releasedSoFar(count, "value"));
             assertTrue(count.compareAndSet(5, 6)); // and its thread gets no further
         }, () -> TelemetryRegistry.getAtomicInteger(count) == 6));
 
@@ -664,6 +670,36 @@ class PollOrderTest {
             HappensBefore.swapping(slot, "value", "two");
             assertTrue(slot.compareAndSet("one", "two"));
         }, () -> TelemetryRegistry.getAtomicReference(slot) == "two"));
+    }
+
+    /** A swap whose thread looked at the slot, was overtaken by another store of the same value, and then stalled. */
+    private record Overtaken(String how, Runnable announce, Runnable store, BooleanSupplier found) {
+    }
+
+    @Test
+    @DisplayName("a swap that lost to another store of the same value, and stalled, orders nobody")
+    void aStalledLoser() throws InterruptedException {
+        AtomicInteger count = new AtomicInteger(5);
+        Object seen = HappensBefore.releasedSoFar(count, "value");
+        AtomicReference<Object> slot = new AtomicReference<>("one");
+        Object slotSeen = HappensBefore.releasedSoFar(slot, "value");
+        AtomicStampedReference<Object> stamped = new AtomicStampedReference<>("node", 1);
+        Object stampSeen = HappensBefore.releasedSoFar(stamped, "value");
+        for (Overtaken swap : List.of(
+                new Overtaken("a number", () -> HappensBefore.swappingValue(count, "value", 6, seen),
+                        () -> TelemetryRegistry.setAtomicInteger(count, 6),
+                        () -> TelemetryRegistry.getAtomicInteger(count) == 6),
+                new Overtaken("a reference", () -> HappensBefore.swapping(slot, "value", "two", slotSeen),
+                        () -> TelemetryRegistry.setAtomicReference(slot, "two"),
+                        () -> TelemetryRegistry.getAtomicReference(slot) == "two"),
+                new Overtaken("a stamp", () -> HappensBefore.swappingPair(stamped, "value", "node", 2, stampSeen),
+                        () -> TelemetryRegistry.setStampedReference(stamped, "node", 2),
+                        () -> TelemetryRegistry.getStampStampedReference(stamped) == 2))) {
+            AtomicReference<Throwable> failed = new AtomicReference<>();
+            run(failed, swap.store());
+            assertNull(failed.get(), swap.how());
+            assertTrue(reported(box -> swap.announce().run(), swap.found()), swap.how());
+        }
     }
 
     @Test

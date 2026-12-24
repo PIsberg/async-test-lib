@@ -1153,7 +1153,7 @@ class HappensBeforeTest {
         CountDownLatch started = new CountDownLatch(1);
         Thread failing = new Thread(() -> {
             while (!stop.get()) {
-                HappensBefore.swappingValue(slot, "value", 1);
+                HappensBefore.swappingValue(slot, "value", 1, null);
                 started.countDown();
                 Thread.onSpinWait();
                 HappensBefore.swapEnded();
