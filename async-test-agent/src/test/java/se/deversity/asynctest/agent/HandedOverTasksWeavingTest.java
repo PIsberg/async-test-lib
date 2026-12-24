@@ -27,6 +27,7 @@ import java.util.concurrent.RunnableFuture;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -143,9 +144,10 @@ class HandedOverTasksWeavingTest {
     @Test
     @DisplayName("work a timed invokeAll gave up on is not ordered before its caller")
     void workGivenUpOnIsReported() throws InterruptedException {
+        AtomicBoolean begun = new AtomicBoolean();
         CountDownLatch gaveUp = new CountDownLatch(1);
         CountDownLatch wrote = new CountDownLatch(1);
-        assertFalse(onAPool(pool -> new HandedOverBean().updateAfterGivingUp(pool, gaveUp::countDown,
+        assertFalse(onAPool(pool -> new HandedOverBean().updateAfterGivingUp(pool, begun, gaveUp::countDown,
                 () -> await(gaveUp), wrote::countDown, () -> await(wrote))).isEmpty(), "it ran on");
     }
 

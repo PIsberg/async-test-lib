@@ -10,6 +10,7 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Future;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 /**
  * A plain field that work handed over in one of the less common ways touches (#2290). Woven by the e2e test that
@@ -187,15 +188,25 @@ public class HandedOverBean {
         return ++box.value;
     }
 
-    /** A timed {@code invokeAll} gives up on work that ignores the interrupt, writes later and says when it did. */
-    public int updateAfterGivingUp(ScheduledExecutorService pool, Runnable gaveUp, Runnable waitUntilGivenUp,
-                                   Runnable wrote, Runnable waitUntilWritten) throws InterruptedException {
-        List<Future<Integer>> futures = pool.invokeAll(List.of(() -> {
-            waitUntilGivenUp.run();
-            box.value = 7;
-            wrote.run();
-            return 7;
-        }), 50, TimeUnit.MILLISECONDS);
+    /**
+     * A timed {@code invokeAll} gives up on work that ignores the interrupt, writes later and says when it did. Work
+     * that had not begun by then never runs, so it is handed over again, for longer.
+     */
+    public int updateAfterGivingUp(ScheduledExecutorService pool, AtomicBoolean begun, Runnable gaveUp,
+                                   Runnable waitUntilGivenUp, Runnable wrote, Runnable waitUntilWritten)
+            throws InterruptedException {
+        List<Future<Integer>> futures;
+        long millis = 25;
+        do {
+            millis *= 2;
+            futures = pool.invokeAll(List.of(() -> {
+                begun.setPlain(true); // which orders nobody
+                waitUntilGivenUp.run();
+                box.value = 7;
+                wrote.run();
+                return 7;
+            }), millis, TimeUnit.MILLISECONDS);
+        } while (!begun.getPlain());
         gaveUp.run();
         waitUntilWritten.run();
         int updated = ++box.value;
