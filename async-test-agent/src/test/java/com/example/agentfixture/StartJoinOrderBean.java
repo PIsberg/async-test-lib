@@ -22,8 +22,8 @@ import java.util.stream.IntStream;
 /**
  * Two monitors nested both ways round by a thread and one it starts, or by two tasks it submits. In
  * the first group a start, a join, a result, a latch or a signal keeps the nestings apart. In the second
- * nothing does: they only happen not to overlap, because the body waits for a thread or a pool by
- * asking for its state, which orders nothing the agent sees and keeps the fixture from deadlocking.
+ * nothing does: they only happen not to overlap, because the body waits for a thread or a pool in a
+ * way that orders nothing the agent sees, which keeps the fixture from deadlocking.
  */
 public class StartJoinOrderBean {
 
@@ -106,6 +106,16 @@ public class StartJoinOrderBean {
         pool.execute(this::reverse);
         pool.shutdown();
         while (!pool.isTerminated()) {
+            Thread.sleep(1);
+        }
+        forward();
+    }
+
+    /** The child was seen to have ended. */
+    public void pollsUntilTheChildEnded() throws InterruptedException {
+        Thread child = new Thread(this::reverse);
+        child.start();
+        while (child.isAlive()) {
             Thread.sleep(1);
         }
         forward();
@@ -655,9 +665,9 @@ public class StartJoinOrderBean {
         }
     }
 
-    /** Waits without a join, which orders nothing. */
+    /** Waits in a way the agent does not follow, unlike a join, {@code isAlive()} or {@code getState()}: a thread that ended has no group. */
     private static void awaitEnd(Thread child) throws InterruptedException {
-        while (child.getState() != Thread.State.TERMINATED) {
+        while (child.getThreadGroup() != null) {
             Thread.sleep(1);
         }
     }

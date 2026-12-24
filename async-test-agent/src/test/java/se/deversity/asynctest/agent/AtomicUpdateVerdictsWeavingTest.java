@@ -46,7 +46,7 @@ class AtomicUpdateVerdictsWeavingTest {
     @Test
     void updaterAndHandleBumpsOnEveryPathTakeTheUnrelatedTwins() throws IOException {
         assertEquals(List.of("incrementAndGetLongUpdaterUnrelated", "getAndIncrementIntUpdaterUnrelated",
-                        "getAndAddIntUnrelated"),
+                        "intUpdateAsStatement getAndAddUnrelated"), // its answer is ignored, so the hook is told the form
                 updateHooksIn(woven(UpdatedSequenceNumberBean.class), "release"));
     }
 
@@ -76,7 +76,7 @@ class AtomicUpdateVerdictsWeavingTest {
                 .getBytes();
     }
 
-    /** {@return the arithmetic-update hooks the woven method calls, in order} */
+    /** {@return the arithmetic-update hooks the woven method calls, in order, each with the form it is told, if any} */
     private static List<String> updateHooksIn(byte[] woven, String method) {
         List<String> hooks = new ArrayList<>();
         new ClassReader(woven).accept(new ClassVisitor(Opcodes.ASM9) {
@@ -87,6 +87,13 @@ class AtomicUpdateVerdictsWeavingTest {
                     return null;
                 }
                 return new MethodVisitor(Opcodes.ASM9) {
+                    private Object constant = "";
+
+                    @Override
+                    public void visitLdcInsn(Object value) {
+                        constant = value;
+                    }
+
                     @Override
                     public void visitMethodInsn(int opcode, String owner, String hook, String desc,
                                                 boolean isInterface) {
@@ -94,6 +101,8 @@ class AtomicUpdateVerdictsWeavingTest {
                                 + "decrementAndGet|getAndDecrement|addAndGet|getAndAdd)(Acquire|Release)?"
                                 + "(Atomic|IntUpdater|LongUpdater|Int|Long).*")) {
                             hooks.add(hook);
+                        } else if (TELEMETRY.equals(owner) && hook.endsWith("UpdateAsStatement")) {
+                            hooks.add(hook + " " + constant);
                         }
                     }
                 };

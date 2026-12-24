@@ -131,6 +131,11 @@ class StartJoinFeedsLockOrderTest {
     }
 
     @Test
+    void aChildSeenToHaveEndedIsKeptApart() throws InterruptedException {
+        assertSilent(StartJoinOrderBean::pollsUntilTheChildEnded);
+    }
+
+    @Test
     void aLatchKeepsThemApart() throws InterruptedException {
         assertSilent(StartJoinOrderBean::aLatchBetween);
     }
