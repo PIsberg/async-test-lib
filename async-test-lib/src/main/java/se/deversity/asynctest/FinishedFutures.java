@@ -249,7 +249,7 @@ final class FinishedFutures {
 
         /** Called when a woven call by a thread that had done {@code before} made the future done, or {@code replaced} its result. */
         private synchronized void madeDone(HappensBefore.Stamp before, boolean replaced) {
-            Answer known = answer != null ? answer : soFar;
+            Answer known = answer;
             if (!replaced && known == null) {
                 madeDoneAfter = HappensBefore.merged(madeDoneAfter, before);
                 return;
@@ -324,6 +324,10 @@ final class FinishedFutures {
             HappensBefore.Stamp after = outcome.madeDoneAfter(future, calls);
             if (after != null) { // and its work may be running still
                 hears(after);
+                if (after != outcome.madeDoneAfter && future instanceof CompletableFuture) { // NOPMD CompareObjectsWithEquals - identity
+                    // Read off a call still under way, which may be refused, since another gave the very same value.
+                    hears(HappensBefore.released(future));
+                }
             } else {
                 // What a woven complete or cancel released, on a future nothing was known of then.
                 hears(future instanceof CompletableFuture ? HappensBefore.released(future) : null);

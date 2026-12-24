@@ -13,7 +13,6 @@ import java.util.concurrent.AbstractExecutorService;
 import java.util.concurrent.ArrayBlockingQueue;
 import java.util.concurrent.Callable;
 import java.util.concurrent.CompletableFuture;
-import java.util.concurrent.CompletionService;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.ExecutorCompletionService;
@@ -651,28 +650,6 @@ class HandedBatchTest {
     }
 
     @Test
-    @DisplayName("what a completion service handed to another thread is not held by the one that submitted it")
-    void aResultAnotherThreadTookIsLetGo() throws Exception {
-        CompletionService<Object> service = new ExecutorCompletionService<>(pool);
-        AtomicReference<WeakReference<Object>> result = new AtomicReference<>();
-        AgentConcurrencyUtilHooks.completionSubmit(service, () -> {
-            Object made = new Object();
-            result.set(new WeakReference<>(made));
-            return made;
-        });
-        Thread consumer = new Thread(() -> {
-            try {
-                AgentConcurrencyUtilHooks.get(AgentConcurrencyUtilHooks.completionTake(service));
-            } catch (InterruptedException | ExecutionException e) {
-                throw new IllegalStateException(e);
-            }
-        });
-        consumer.start();
-        consumer.join();
-        assertTrue(isCollected(result.get()));
-    }
-
-    @Test
     @Timeout(10) // each of these waited 100 ms for a thread that had more to do
     @DisplayName("a cancel that comes too late does not wait for the thread that ran the task")
     void aLateCancelDoesNotWait() throws Exception {
@@ -691,8 +668,144 @@ class HandedBatchTest {
         for (int i = 0; i < 300; i++) {
             assertFalse(AgentConcurrencyUtilHooks.cancel(task, false));
         }
+        for (int i = 0; i < 300; i++) { // nor does one who only asks
+            assertTrue(AgentConcurrencyUtilHooks.isDone(task));
+            assertFalse(AgentConcurrencyUtilHooks.isCancelled(task));
+            assertEquals(Future.State.SUCCESS, AgentConcurrencyUtilHooks.state(task));
+        }
         end.countDown();
         runner.join();
+    }
+
+    @Test
+    @DisplayName("a cancel that comes too late comes after work whose future takes a while to say it is done")
+    void aLateCancelComesAfterASlowDone() throws Exception {
+        FutureTask<Object> task = new FutureTask<>(() -> {
+            write();
+            return "v";
+        }) {
+            @Override
+            protected void done() {
+                try {
+                    Thread.sleep(20);
+                } catch (InterruptedException e) {
+                    throw new IllegalStateException(e);
+                }
+            }
+        };
+        Thread runner = AgentThreadHooks.threadBuilderUnstarted(Thread.ofPlatform(), task);
+        runner.start();
+        while (!task.isDone()) {
+            Thread.onSpinWait();
+        }
+        assertFalse(AgentConcurrencyUtilHooks.cancel(task, false));
+        assertFalse(readIsReported(), "the cancel found it done");
+        runner.join();
+    }
+
+    /** Runs a task again when it failed the first time. */
+    private static final class Retrying extends ThreadPoolExecutor {
+        Retrying() {
+            super(1, 1, 0, TimeUnit.SECONDS, new LinkedBlockingQueue<>());
+        }
+
+        @Override
+        protected <T> RunnableFuture<T> newTaskFor(Callable<T> task) {
+            return new FutureTask<>(() -> {
+                try {
+                    return task.call();
+                } catch (IllegalStateException again) {
+                    return task.call();
+                }
+            });
+        }
+    }
+
+    @Test
+    @DisplayName("a pool that retries, behind a wrapper nobody can look into, runs the same task twice")
+    void aTaskMayRunTwiceWhereNobodyCanTell() throws Exception {
+        // java.util.concurrent is closed to this module's tests, so what the wrapper forwards to is not known.
+        ExecutorService retrying = Executors.unconfigurableExecutorService(new Retrying());
+        AtomicInteger runs = new AtomicInteger();
+        Callable<Object> work = () -> {
+            if (runs.incrementAndGet() % 2 != 0) {
+                throw new IllegalStateException("the first time");
+            }
+            return "v";
+        };
+        try {
+            assertEquals("v", AgentConcurrencyUtilHooks.submit(retrying, work).get());
+            assertEquals("v", AgentConcurrencyUtilHooks.invokeAll(retrying, List.of(work)).get(0).get());
+            assertEquals("v", AgentConcurrencyUtilHooks.invokeAll(retrying, List.of(work), 30, TimeUnit.SECONDS).get(0).get());
+            assertEquals("v", AgentConcurrencyUtilHooks.invokeAny(retrying, List.of(work)));
+            assertEquals("v", AgentConcurrencyUtilHooks.invokeAny(retrying, List.of(work), 30, TimeUnit.SECONDS));
+        } finally {
+            retrying.shutdownNow();
+        }
+        assertEquals(10, runs.get());
+    }
+
+    /** One of the four calls that hand over a collection. */
+    private interface Batch {
+        void on(ExecutorService executor, Collection<Callable<Object>> tasks) throws Exception;
+    }
+
+    @Test
+    @DisplayName("a task that hands its own executor more asks the collection no more than the executor does")
+    void theCollectionIsAskedByItsExecutorAlone() throws Exception {
+        Map<Batch, Batch> plainAndWoven = new LinkedHashMap<>();
+        plainAndWoven.put(ExecutorService::invokeAll, AgentConcurrencyUtilHooks::invokeAll);
+        plainAndWoven.put(ExecutorService::invokeAny, AgentConcurrencyUtilHooks::invokeAny);
+        plainAndWoven.put((executor, tasks) -> executor.invokeAll(tasks, 30, TimeUnit.SECONDS),
+                (executor, tasks) -> AgentConcurrencyUtilHooks.invokeAll(executor, tasks, 30, TimeUnit.SECONDS));
+        plainAndWoven.put((executor, tasks) -> executor.invokeAny(tasks, 30, TimeUnit.SECONDS),
+                (executor, tasks) -> AgentConcurrencyUtilHooks.invokeAny(executor, tasks, 30, TimeUnit.SECONDS));
+        try (ExecutorService unbounded = Executors.newVirtualThreadPerTaskExecutor()) {
+            for (ExecutorService executor : List.of(pool, unbounded)) {
+                List<Integer> asked = new ArrayList<>();
+                for (Map.Entry<Batch, Batch> call : plainAndWoven.entrySet()) {
+                    Counting plain = new Counting(() -> () -> "v", () -> () -> "w");
+                    call.getKey().on(executor, plain);
+                    Counting woven = new Counting(() -> () -> "v", () -> () -> "w");
+                    AgentConcurrencyUtilHooks.submit(executor, () -> {
+                        call.getValue().on(executor, woven);
+                        return null;
+                    }).get();
+                    asked.add(woven.sized.get() - plain.sized.get());
+                }
+                assertEquals(List.of(0, 0, 0, 0), asked, "no detector is on that needs to know, " + executor);
+            }
+        }
+    }
+
+    @Test
+    @DisplayName("an invokeAll whose collection threw when it was asked is not followed any further")
+    void aCollectionThatRefusesIsLetGo() throws Exception {
+        ThreadPoolExecutor silent = new ThreadPoolExecutor(2, 2, 0, TimeUnit.SECONDS, new ArrayBlockingQueue<>(4),
+                new ThreadPoolExecutor.DiscardPolicy());
+        AsyncTestContext.install(new AsyncTestContext(AsyncTestConfig.builder().detectAll(true).build()));
+        try {
+            List<WeakReference<Object>> captured = new ArrayList<>();
+            assertEquals("mine", assertThrows(ExecutionException.class, () -> refusedInAPoolOfItsOwn(silent, captured).get())
+                    .getCause().getMessage());
+            assertTrue(isCollected(captured.get(0)));
+        } finally {
+            AsyncTestContext.uninstall();
+            silent.shutdownNow();
+        }
+    }
+
+    private Future<Object> refusedInAPoolOfItsOwn(ExecutorService executor, List<WeakReference<Object>> captured) {
+        return AgentConcurrencyUtilHooks.submit(executor, () -> {
+            Collection<Callable<Object>> refusing = new ArrayList<>(List.of(() -> "v")) {
+                @Override
+                public int size() {
+                    throw new IllegalStateException("mine");
+                }
+            };
+            captured.add(new WeakReference<>(refusing));
+            return AgentConcurrencyUtilHooks.invokeAll(executor, refusing);
+        });
     }
 
     /** Work of every shape that holds an object, added to {@code captured}. */

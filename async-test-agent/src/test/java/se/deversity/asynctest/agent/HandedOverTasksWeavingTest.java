@@ -11,7 +11,9 @@ import se.deversity.asynctest.diagnostics.AtomicityValidator;
 import se.deversity.asynctest.telemetry.TelemetryBridge;
 import se.deversity.asynctest.telemetry.TelemetryRegistry;
 
+import java.lang.ref.WeakReference;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.EnumMap;
 import java.util.List;
 import java.util.Map;
@@ -167,6 +169,45 @@ class HandedOverTasksWeavingTest {
         for (HandedOverBean.Taking how : HandedOverBean.Taking.values()) {
             assertEquals(List.of(), onAPool(pool -> new HandedOverBean().updateOnceTaken(pool, how)), how.name());
         }
+    }
+
+    @Test
+    @DisplayName("a submitter that asks for each answer itself comes after the work, however many there are")
+    void theSubmitterGetsEach() throws InterruptedException {
+        // As many as a thread remembers. The table every thread shares has 4,096 places, and some of these share one.
+        assertEquals(List.of(), onAPool(pool -> new HandedOverBean().updateEachOnceAnswered(pool, 1_000)));
+    }
+
+    /** Work that makes an answer, with a reference to both. */
+    private static final class Making implements Callable<Object> {
+        private final List<WeakReference<Object>> kept;
+
+        Making(List<WeakReference<Object>> kept) {
+            this.kept = kept;
+            kept.add(new WeakReference<>(this));
+        }
+
+        @Override
+        public Object call() {
+            Object made = new Object();
+            kept.add(new WeakReference<>(made));
+            return made;
+        }
+    }
+
+    @Test
+    @DisplayName("what a completion service handed to another thread is not held by the one that submitted it")
+    void anAnswerForAnotherIsLetGo() throws InterruptedException {
+        List<WeakReference<Object>> kept = Collections.synchronizedList(new ArrayList<>());
+        onAPool(pool -> {
+            new HandedOverBean().answerForAnother(pool, new Making(kept));
+            for (int i = 0; i < 100 && !kept.stream().allMatch(one -> one.refersTo(null)); i++) {
+                System.gc();
+                Thread.sleep(20);
+            }
+            return 1;
+        });
+        assertEquals(List.of(true, true), kept.stream().map(one -> one.refersTo(null)).toList(), "the work, its answer");
     }
 
     @Test

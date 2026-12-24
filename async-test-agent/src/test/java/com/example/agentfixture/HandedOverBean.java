@@ -1,15 +1,18 @@
 package com.example.agentfixture;
 
+import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.Callable;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionService;
+import java.util.concurrent.ExecutionException;
 import java.util.concurrent.Executor;
 import java.util.concurrent.ExecutorCompletionService;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Future;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
 import java.util.concurrent.atomic.AtomicBoolean;
 
 /**
@@ -130,6 +133,50 @@ public class HandedOverBean {
         return pool.invokeAll(List.of(work)).get(0).get() + pool.invokeAll(List.of(work), 10, TimeUnit.SECONDS).get(0).get()
                 + pool.invokeAny(List.of(work)) + pool.invokeAny(List.of(work), 10, TimeUnit.SECONDS)
                 + pool.submit(work).get();
+    }
+
+    /** Hands each piece of work its own box and updates that once the submitter has got the answer itself. */
+    public int updateEachOnceAnswered(ExecutorService pool, int pieces) throws Exception {
+        CompletionService<Integer> service = new ExecutorCompletionService<>(pool);
+        Box[] boxes = new Box[pieces];
+        List<Future<Integer>> futures = new ArrayList<>();
+        for (int i = 0; i < pieces; i++) {
+            Box own = new Box();
+            boxes[i] = own;
+            futures.add(service.submit(() -> ++own.value));
+        }
+        for (int i = 0; i < pieces; i++) {
+            futures.get(i).get();
+            ++boxes[i].value;
+        }
+        return 1;
+    }
+
+    /** Hands work over whose answer another thread takes. */
+    public void answerForAnother(ExecutorService pool, Callable<Object> work) throws InterruptedException {
+        CompletionService<Object> service = new ExecutorCompletionService<>(pool);
+        service.submit(work);
+        Thread consumer = new Thread(() -> {
+            try {
+                service.take().get();
+            } catch (InterruptedException | ExecutionException e) {
+                throw new IllegalStateException(e);
+            }
+        });
+        consumer.start();
+        consumer.join();
+    }
+
+    /** A task of {@code pool} gives it another through a completion service, and waits for that one a little. */
+    public String waitForAPieceOnItsOwnPool(ExecutorService pool) throws InterruptedException, ExecutionException {
+        return pool.submit(() -> {
+            Future<String> piece = new ExecutorCompletionService<String>(pool).submit(() -> "done");
+            try {
+                return piece.get(50, TimeUnit.MILLISECONDS);
+            } catch (TimeoutException late) {
+                return "timed out";
+            }
+        }).get();
     }
 
     /** How a caller gets a future back from a completion service. */

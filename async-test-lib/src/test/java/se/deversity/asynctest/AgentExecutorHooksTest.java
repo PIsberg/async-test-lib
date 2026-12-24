@@ -203,6 +203,44 @@ class AgentExecutorHooksTest {
     }
 
     @Test
+    @DisplayName("a task that a task of the same pool executed runs on that pool, and so does what it runs itself")
+    void aTaskExecutedByAnotherOfItsPoolRunsOnThePool() throws Exception {
+        ExecutorService pool = kept(Executors.newFixedThreadPool(1));
+        ThreadPoolExecutor full = poolWhoseCallersRun();
+        CountDownLatch ended = new CountDownLatch(1);
+        CountDownLatch goOn = new CountDownLatch(1);
+        AsyncTestContext context = installed();
+        try {
+            AgentConcurrencyUtilHooks.submit(full, (Callable<Object>) () -> goOn.await(30, TimeUnit.SECONDS));
+            AgentConcurrencyUtilHooks.submit(full, (Callable<Object>) () -> "fills the queue");
+            Runnable second = () -> {
+                try {
+                    AgentConcurrencyUtilHooks.submit(full, (Callable<Object>) () -> { // which this thread runs itself
+                        Future<Object> nested = AgentConcurrencyUtilHooks.submit(pool, (Callable<Object>) () -> "done");
+                        try {
+                            return AgentConcurrencyUtilHooks.get(nested, 100, TimeUnit.MILLISECONDS);
+                        } catch (TimeoutException expected) {
+                            return "timed out";
+                        }
+                    });
+                } finally {
+                    ended.countDown();
+                }
+            };
+            AgentConcurrencyUtilHooks.submit(pool, () -> { // the thread that hands over the second runs it later
+                AgentConcurrencyUtilHooks.execute(pool, second);
+                return null;
+            });
+            assertTrue(ended.await(30, TimeUnit.SECONDS));
+            assertTrue(context.executorDeadlockDetector.analyze().hasIssues(),
+                    "the nested task can only run on the thread that is waiting for it");
+        } finally {
+            goOn.countDown();
+            AsyncTestContext.uninstall();
+        }
+    }
+
+    @Test
     @DisplayName("a task its caller ran itself waits on the pool from outside, and is not reported")
     void aTaskTheCallerRanWaitsFromOutside() throws Exception {
         for (boolean submitted : new boolean[] {true, false}) {

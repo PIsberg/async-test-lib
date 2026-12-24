@@ -50,6 +50,7 @@ import java.util.LongSummaryStatistics;
 import java.util.DoubleSummaryStatistics;
 import java.util.function.IntUnaryOperator;
 import java.util.function.IntPredicate;
+import java.util.function.IntSupplier;
 import java.util.function.IntBinaryOperator;
 import java.util.function.ObjIntConsumer;
 import java.util.function.ToIntFunction;
@@ -145,6 +146,7 @@ import se.deversity.asynctest.diagnostics.ProcessStreamStarvationDetector;
 import se.deversity.asynctest.diagnostics.ThreadLocalMonitor;
 import se.deversity.asynctest.diagnostics.SemaphoreMisuseDetector;
 import se.deversity.asynctest.diagnostics.UnreachableMaxPoolSizeDetector;
+import se.deversity.asynctest.diagnostics.WeakInstances;
 import se.deversity.asynctest.telemetry.TelemetryRegistry;
 import se.deversity.asynctest.telemetry.ControlledSchedule;
 import se.deversity.vibetags.annotations.AIContract;
@@ -370,9 +372,15 @@ public final class AgentConcurrencyUtilHooks {
      * runner is between the task's completion and the end of {@link #futureTaskRun}, with no
      * scheduling point in between. Bounded, so a task that gets itself costs a pause, not a hang.
      */
-    private static void awaitDirectRun(Object task, long atMostNanos) {
-        spinWhile(STILL_RUNNING_DIRECTLY, task, atMostNanos);
+    private static void awaitDirectRun(Object task) {
+        spinWhile(STILL_RUNNING_DIRECTLY, task, task);
     }
+
+    /**
+     * The tasks a thread waited for in vain, since the one that ran them had more to do after they were done. The
+     * next one who asks, a loop that polls say, does not wait again.
+     */
+    private static final WeakInstances<Boolean> WAITED_FOR = new WeakInstances<>();
 
     /** Whether a direct run of a task is still inside {@link #futureTaskRun}; a constant, so no call allocates. */
     private static final Predicate<Object> STILL_RUNNING_DIRECTLY = RUNNING_DIRECTLY::contains;
@@ -381,17 +389,21 @@ public final class AgentConcurrencyUtilHooks {
     private static final Predicate<Thread> STILL_ALIVE = Thread::isAlive;
 
     /**
-     * Spins while {@code going} holds for {@code subject}, for at most {@code atMostNanos}, which is
-     * {@link #DIRECT_RUN_RETURN_NANOS} for a caller that waited for the result: the wait between a task completing and the run that
+     * Spins while {@code going} holds for {@code subject}, for at most
+     * {@link #DIRECT_RUN_RETURN_NANOS}: the wait between {@code task} completing and the run that
      * completed it handing over (#1307, #1350). Bounded, so a task that gets itself costs a pause,
-     * not a hang.
+     * not a hang, and a task somebody waited for in vain costs no more.
      */
-    private static <T> void spinWhile(Predicate<T> going, T subject, long atMostNanos) {
-        if (!going.test(subject)) {
+    private static <T> void spinWhile(Predicate<T> going, T subject, Object task) {
+        if (!going.test(subject) || WAITED_FOR.get(task) != null) {
             return;
         }
-        long deadline = System.nanoTime() + atMostNanos;
-        while (going.test(subject) && System.nanoTime() - deadline < 0) {
+        long deadline = System.nanoTime() + DIRECT_RUN_RETURN_NANOS;
+        while (going.test(subject)) {
+            if (System.nanoTime() - deadline >= 0) {
+                WAITED_FOR.computeIfAbsent(task, () -> true);
+                return;
+            }
             Thread.onSpinWait();
         }
     }
@@ -405,12 +417,12 @@ public final class AgentConcurrencyUtilHooks {
      * {@link #awaitDirectRun}: a thread still alive after it is not joined, since
      * {@link HappensBefore#join} orders nothing for a live thread.
      */
-    private static void joinThreadThatRan(Object task, long atMostNanos) {
+    private static void joinThreadThatRan(Object task) {
         Thread runner = AgentThreadHooks.runnerOf(task);
         if (runner == null) {
             return;
         }
-        spinWhile(STILL_ALIVE, runner, atMostNanos);
+        spinWhile(STILL_ALIVE, runner, task);
         HappensBefore.join(runner);
     }
 
@@ -1662,16 +1674,10 @@ public final class AgentConcurrencyUtilHooks {
     /** {@return false} Orders the calling thread, whose call to make {@code future} done was refused, after what did. */
     private static boolean foundDone(Future<?> future) {
         if (FinishedFutures.isKnownDone(future)) {
-            observed(future, Submissions.peek(future), REFUSED_CALL_NANOS);
+            observed(future, Submissions.peek(future));
         }
         return false;
     }
-
-    /**
-     * How long a call that was refused waits for the run that beat it to hand over: long enough for a thread on its
-     * way out, and no longer, since the caller may have asked for nothing the task did.
-     */
-    private static final long REFUSED_CALL_NANOS = TimeUnit.MILLISECONDS.toNanos(1);
 
     /**
      * Weaves {@code CompletableFuture.completeExceptionally(Throwable)}, a completion like
@@ -5978,6 +5984,7 @@ public final class AgentConcurrencyUtilHooks {
                 } else {
                     receiver.execute(handed);
                 }
+                handed.wasHandedOver();
                 taskTaken(receiver);
                 return;
             }
@@ -9658,6 +9665,7 @@ public final class AgentConcurrencyUtilHooks {
                 handed.abandoned();
                 handed = null;
             }
+            again.wasHandedOver(); // into the queue, so the calling thread does not run it before it returns
             return again;
         }
     }
@@ -9731,6 +9739,7 @@ public final class AgentConcurrencyUtilHooks {
         led.handed = handed;
         try {
             original.invoke(pool, (Runnable) handed);
+            handed.wasHandedOver();
             led.handed = null;
         } catch (RuntimeException | Error refused) { // it never ran, or ran inline and threw, as in execute
             handed.abandoned();
@@ -10069,17 +10078,17 @@ public final class AgentConcurrencyUtilHooks {
                 || nested.executor != running.runsOn) { // NOPMD CompareObjectsWithEquals - identity
             return null;
         }
-        return recordSiblingWait(running.runsOn, 1);
+        return recordSiblingWait(running.runsOn, () -> 1);
     }
 
     /**
      * Records that a task of {@code pool} now waits on tasks of it, and {@return {@code pool}, or
      * {@code null} when it has no bound this can read}.
      *
-     * @param pool       the pool the caller is running on
-     * @param notStarted how many of those tasks cannot be running, for a pool whose queue is not read
+     * @param pool  the pool the caller is running on
+     * @param tasks how many tasks it waits for, asked only where the answer is needed: it may be a collection's own
      */
-    private static @Nullable Object recordSiblingWait(Object pool, int notStarted) {
+    private static @Nullable Object recordSiblingWait(Object pool, IntSupplier tasks) {
         ExecutorDeadlockDetector detector = AsyncTestContext.currentExecutorDeadlockDetector();
         if (detector == null) {
             return null;
@@ -10088,7 +10097,7 @@ public final class AgentConcurrencyUtilHooks {
             // A pool only grows past its core once the queue refuses a task.
             int threads = bounded.getQueue().remainingCapacity() > 0
                     ? bounded.getCorePoolSize() : bounded.getMaximumPoolSize();
-            detector.agentSiblingWait(pool, threads, Math.max(bounded.getQueue().size(), notStarted));
+            detector.agentSiblingWait(pool, threads, Math.max(bounded.getQueue().size(), tasks.getAsInt()));
             return pool;
         }
         if (SINGLE_THREAD_WRAPPERS.contains(pool.getClass().getName())) {
@@ -10128,11 +10137,12 @@ public final class AgentConcurrencyUtilHooks {
         }
     }
 
-    /** {@return the executor of the task this thread runs, when it is {@code pool}, else {@code null}} */
+    /** {@return what {@link #recordSiblingWait} does when the task this thread runs is one of {@code pool}'s, else {@code null}} */
     @SuppressWarnings("ReferenceEquality") // the same pool, by identity
-    private static @Nullable Object runningOn(ExecutorService pool) {
+    private static @Nullable Object batchWaitBegins(ExecutorService pool, IntSupplier tasks) {
         HandedTask running = RUNNING_HANDED.get();
-        return running != null && running.runsOn == pool ? pool : null; // NOPMD CompareObjectsWithEquals - identity
+        return running != null && running.runsOn == pool // NOPMD CompareObjectsWithEquals - identity
+                ? recordSiblingWait(pool, tasks) : null;
     }
 
     /**
@@ -10154,9 +10164,9 @@ public final class AgentConcurrencyUtilHooks {
         DiscardedTaskFutureDetector discarded = AsyncTestContext.currentDiscardedTaskFutureDetector();
         HandedBatch batch = HandedBatch.of(receiver, tasks);
         int count = batch == null ? taskCount(tasks) : 0; // read before the call, which the tasks may change
+        Object pool = batchWaitBegins(receiver, batch == null ? () -> count : tasks::size); // may throw, the tasks' own
         Collection<? extends Callable<Object>> given = batch == null ? tasks : batch.tasks();
         var followed = discarded == null ? null : discarded.invokeAllStarts(threadPool(receiver), given);
-        Object pool = runningOn(receiver) == null ? null : recordSiblingWait(receiver, taskCount(tasks));
         MissedSignalDetector.agentScheduleCalling(); // a Callable is no drain (#2105)
         boolean accepted = false;
         try {
@@ -10203,7 +10213,7 @@ public final class AgentConcurrencyUtilHooks {
             throws InterruptedException, ExecutionException {
         ControlledSchedule.point();
         HandedBatch batch = HandedBatch.of(receiver, tasks);
-        Object pool = runningOn(receiver) == null ? null : recordSiblingWait(receiver, taskCount(tasks));
+        Object pool = batchWaitBegins(receiver, () -> taskCount(tasks));
         MissedSignalDetector.agentScheduleCalling(); // a Callable is no drain (#2105)
         boolean accepted = false;
         try {
@@ -10251,7 +10261,7 @@ public final class AgentConcurrencyUtilHooks {
             throws InterruptedException, ExecutionException, TimeoutException {
         ControlledSchedule.point();
         HandedBatch batch = HandedBatch.of(receiver, tasks);
-        Object pool = runningOn(receiver) == null ? null : recordSiblingWait(receiver, taskCount(tasks));
+        Object pool = batchWaitBegins(receiver, () -> taskCount(tasks));
         MissedSignalDetector.agentScheduleCalling(); // a Callable is no drain (#2105)
         boolean accepted = false;
         try {
@@ -10298,7 +10308,7 @@ public final class AgentConcurrencyUtilHooks {
         ControlledSchedule.point();
         HandedBatch batch = HandedBatch.of(receiver, tasks);
         int count = batch == null ? taskCount(tasks) : 0; // read before the call, which the tasks may change
-        Object pool = runningOn(receiver) == null ? null : recordSiblingWait(receiver, taskCount(tasks));
+        Object pool = batchWaitBegins(receiver, batch == null ? () -> count : tasks::size);
         MissedSignalDetector.agentScheduleCalling(); // a Callable is no drain (#2105)
         boolean accepted = false;
         try {
@@ -10346,21 +10356,11 @@ public final class AgentConcurrencyUtilHooks {
         MissedSignalDetector.agentScheduleCalling(); // a Callable is no drain (#2105)
         try {
             return answered(handed == null ? receiver.submit(task)
-                    : toCollect(receiver.submit((Callable<Object>) handed), handed));
+                    : Submissions.rememberWeakly(receiver.submit((Callable<Object>) handed), handed));
         } catch (RuntimeException | Error e) {
             MissedSignalDetector.agentScheduleThrew();
             throw e;
         }
-    }
-
-    /**
-     * {@return {@code future}, remembered for whoever takes it from the service} Not on this thread, which would keep
-     * it and its value: it is seldom the submitter's to ask, and one the table no longer knows is known by the service.
-     */
-    private static Future<Object> toCollect(Future<Object> future, HandedTask work) {
-        work.isBehind(future);
-        FinishedFutures.remember(future, work.outcome);
-        return future;
     }
 
     /**
@@ -10380,7 +10380,7 @@ public final class AgentConcurrencyUtilHooks {
         MissedSignalDetector.agentScheduleCalling();
         try {
             return answered(handed == null ? receiver.submit(task, result)
-                    : toCollect(receiver.submit((Runnable) handed, result), handed));
+                    : Submissions.rememberWeakly(receiver.submit((Runnable) handed, result), handed));
         } catch (RuntimeException | Error e) {
             MissedSignalDetector.agentScheduleThrew();
             throw e;
@@ -10448,7 +10448,7 @@ public final class AgentConcurrencyUtilHooks {
         if (executor == null || (executor instanceof AbstractExecutorService pool && !runsInvisibly(pool))) {
             return null;
         }
-        return HandedTask.outsideTheRound(task).onExecutor(executor).collectedBy(service);
+        return HandedTask.outsideTheRound(task).onExecutor(executor).once().collectedBy(service); // it makes its own future
     }
 
     /** Orders the calling thread, which got {@code taken} from {@code service}, after the work behind it. */
@@ -10747,6 +10747,15 @@ public final class AgentConcurrencyUtilHooks {
     }
 
     /**
+     * {@return whether {@code executor} is a wrapper that cannot be looked into} Behind it may be a pool of the
+     * user's that runs a task again, one that failed say.
+     */
+    static boolean isOpaque(Object executor) {
+        return executor instanceof Executor wrapper && behind(wrapper) == null
+                && !SINGLE_THREAD_WRAPPERS.contains(wrapper.getClass().getName());
+    }
+
+    /**
      * {@return whether an {@code invokeAny} on {@code executor} looks at each task that fails before it goes on}
      * {@code AbstractExecutorService}'s does. The others wait for the first value, or for the last failure.
      */
@@ -10774,11 +10783,6 @@ public final class AgentConcurrencyUtilHooks {
 
     /** What {@link #completionObserved} does, given the work known to be behind {@code future}. */
     static void observed(Object future, @Nullable Handed handed) {
-        observed(future, handed, DIRECT_RUN_RETURN_NANOS);
-    }
-
-    /** As {@link #observed(Object, Handed)}, waiting that long at most for the thread that ran the work itself. */
-    private static void observed(Object future, @Nullable Handed handed, long atMostNanos) {
         if (FinishedFutures.isCancelled(future)) {
             // Done, but not by its work, which may be running still (#2278 review); a woven cancel released (#2288).
             HappensBefore.acquire(future);
@@ -10787,11 +10791,11 @@ public final class AgentConcurrencyUtilHooks {
         if (future instanceof FutureTask) {
             if (futureTaskRunDirectly) {
                 // A task its caller ran itself released at the end of that run (#1307).
-                awaitDirectRun(future, atMostNanos);
+                awaitDirectRun(future);
                 HappensBefore.acquire(future);
             }
             // A task a woven new Thread(task) ran is ordered by that thread's end (#1350).
-            joinThreadThatRan(future, atMostNanos);
+            joinThreadThatRan(future);
         }
         FinishedFutures.observed(future, handed);
     }

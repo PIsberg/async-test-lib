@@ -4,6 +4,7 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import se.deversity.asynctest.report.Violation;
 
+import java.lang.ref.WeakReference;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
@@ -503,6 +504,23 @@ class DiscardedTaskFutureDetectorTest {
                 new ThreadPoolExecutor.DiscardPolicy()) { };
         pools.add(ownFutures);
         assertNull(detector.invokeAllStarts(ownFutures, tasks), "a subclass may make its own futures");
+    }
+
+    @Test
+    void aTaskStillRunningHoldsNoneOfTheOthers() throws InterruptedException {
+        DiscardedTaskFutureDetector.InvokeAllCall<String> call = detector.invokeAllStarts(
+                pool(1, new ThreadPoolExecutor.DiscardPolicy()), new ArrayList<>(List.of(() -> "v")));
+        assertNotNull(call, "premise: the pool's handler drops in silence");
+        Callable<String> running = call.tasks().iterator().next(); // all that its thread has of the call
+        detector.invokeAllEnded(call);
+        WeakReference<Object> ended = new WeakReference<>(call);
+        call = null;
+        for (int i = 0; i < 100 && !ended.refersTo(null); i++) {
+            System.gc();
+            Thread.sleep(20);
+        }
+        assertTrue(ended.refersTo(null), "the call holds the collection, and that every task");
+        assertNotNull(running);
     }
 
     @Test

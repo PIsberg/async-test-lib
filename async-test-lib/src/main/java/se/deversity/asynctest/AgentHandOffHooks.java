@@ -168,6 +168,9 @@ final class AgentHandOffHooks {
         private final long handedOverBy = Thread.currentThread().threadId();
         private boolean handedOver;
 
+        /** Whether the executor may run this again, for all that is known: then {@link #once} does not hold. */
+        private boolean mayRunAgain;
+
         /**
          * The deadline a woven {@code orTimeout}, {@code completeOnTimeout} or timed {@code get} put
          * on this task, or {@code null} (#2186). Set on the submitting thread, read on the running one.
@@ -240,6 +243,7 @@ final class AgentHandOffHooks {
         HandedTask onExecutor(Object submittedTo) {
             executor = submittedTo;
             pool = submittedTo;
+            mayRunAgain = AgentConcurrencyUtilHooks.isOpaque(submittedTo);
             return this;
         }
 
@@ -263,7 +267,7 @@ final class AgentHandOffHooks {
 
         /** {@return this task, which the executor it goes to runs at most once: it lets go of the caller's when it ends} */
         HandedTask once() {
-            runsOnce = true;
+            runsOnce = !mayRunAgain;
             return this;
         }
 
@@ -279,13 +283,19 @@ final class AgentHandOffHooks {
          * remembers of the future would keep the task, and all that it captured, long after it ran.
          */
         void isBehind(Object future) {
-            handedOver = true;
-            if (future instanceof FutureTask || future instanceof CompletableFuture) { // a ForkJoinTask may run again
+            wasHandedOver();
+            // A ForkJoinTask may run again.
+            if (future instanceof CompletableFuture || (future instanceof FutureTask && !mayRunAgain)) {
                 runsOnce = true;
                 if (hasRun) {
                     letGo();
                 }
             }
+        }
+
+        /** Called on the thread that handed this task over, once the call it did so with has returned. */
+        void wasHandedOver() {
+            handedOver = true;
         }
 
         private Object given() {
@@ -832,7 +842,21 @@ final class AgentHandOffHooks {
             return future;
         }
 
-        /** Remembers {@code future} on this thread with the task that may be behind it, handed over or about to be. */
+        /**
+         * As {@link #remember}, for a future another thread is to take, out of a completion service: this one does not
+         * hold it, nor the answer in it (#2290).
+         */
+        static <F> F rememberWeakly(F future, HandedTask task) {
+            keep(new WeakReference<Object>(future), task);
+            task.isBehind(future);
+            FinishedFutures.remember(future, task.outcome);
+            return future;
+        }
+
+        /**
+         * Remembers {@code future}, or what a weak reference in its place refers to, on this thread with the task that
+         * may be behind it, handed over or about to be.
+         */
         static void keep(Object future, Handed task) {
             Submissions mine = MINE.get();
             if (mine.next == mine.futures.length && mine.futures.length < MAX_KEPT) {
@@ -847,12 +871,18 @@ final class AgentHandOffHooks {
             mine.next++;
         }
 
+        /** {@return whether {@code kept} is {@code future} itself, not an equal one, or a weak reference to it} */
+        @SuppressWarnings({"ReferenceEquality", "unchecked"}) // only what rememberWeakly made is ever referred to
+        private static boolean isFor(@Nullable Object kept, Object future) {
+            return kept == future // NOPMD CompareObjectsWithEquals - identity
+                    || (kept instanceof WeakReference<?> weakly && ((WeakReference<Object>) weakly).refersTo(future));
+        }
+
         /** {@return the task behind {@code future}, forgotten, or {@code null} if not remembered} */
-        @SuppressWarnings("ReferenceEquality") // the same future, not an equal one
         static @Nullable Handed forget(Object future) {
             Submissions mine = MINE.get();
             for (int i = 0; i < mine.futures.length; i++) {
-                if (mine.futures[i] == future) { // NOPMD CompareObjectsWithEquals - identity
+                if (isFor(mine.futures[i], future)) {
                     Handed task = mine.tasks[i];
                     mine.futures[i] = null;
                     mine.tasks[i] = null;
@@ -866,11 +896,10 @@ final class AgentHandOffHooks {
          * {@return the work behind {@code future}, still remembered, or {@code null}}: a stage
          * registered on it needs what the work published without taking it from a later join.
          */
-        @SuppressWarnings("ReferenceEquality") // the same future, not an equal one
         static @Nullable Handed peek(Object future) {
             Submissions mine = MINE.get();
             for (int i = 0; i < mine.futures.length; i++) {
-                if (mine.futures[i] == future) { // NOPMD CompareObjectsWithEquals - identity
+                if (isFor(mine.futures[i], future)) {
                     return mine.tasks[i];
                 }
             }

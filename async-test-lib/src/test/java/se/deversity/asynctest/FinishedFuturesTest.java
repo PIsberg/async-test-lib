@@ -470,6 +470,25 @@ class FinishedFuturesTest {
     }
 
     @Test
+    @DisplayName("nor one whose complete was over before anybody asked about the future")
+    void aRefusedCompletionWithTheSameValueOnAFutureNobodyKnew() throws Exception {
+        Object shared = List.of();
+        CompletableFuture<Object> made = new CompletableFuture<>();
+        Completion refused = Completion.of(made, shared);
+        onAThread(() -> {
+            write();
+            assertTrue(AgentConcurrencyUtilHooks.complete(made, shared));
+            return null;
+        });
+        boolean reported = onAThread(() -> {
+            AgentConcurrencyUtilHooks.join(AgentConcurrencyUtilHooks.copy(made));
+            return readIsReported();
+        });
+        refused.returned(false);
+        assertFalse(reported, "the other thread's complete made it done");
+    }
+
+    @Test
     @DisplayName("nor on a future that only passes that value on")
     void aRefusedCompletionWithTheSameValueFurtherOn() throws Exception {
         for (int how = 0; how < 3; how++) {

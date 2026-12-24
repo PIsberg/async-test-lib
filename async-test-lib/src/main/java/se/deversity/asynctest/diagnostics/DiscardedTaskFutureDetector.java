@@ -245,7 +245,8 @@ public final class DiscardedTaskFutureDetector {
             this.begunBefore = Math.min(begun(pool), begun(pool));
         }
 
-        private Callable<T> counted(Callable<T> task) {
+        /** Static: a task that runs on holds neither the call nor, through it, the other tasks. */
+        private static <T> Callable<T> counted(Callable<T> task, AtomicInteger started, AtomicInteger finished) {
             return () -> {
                 started.incrementAndGet();
                 try {
@@ -280,7 +281,7 @@ public final class DiscardedTaskFutureDetector {
                         public Callable<T> next() {
                             Callable<T> task = asked.next();
                             read++;
-                            return task == null ? null : counted(task);
+                            return task == null ? null : counted(task, started, finished);
                         }
                     };
                 }
