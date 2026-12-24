@@ -29,6 +29,22 @@ class WeakInstancesTest {
     }
 
     @Test
+    @DisplayName("a state can be replaced and forgotten")
+    void replacedAndForgotten() {
+        ArrayList<String> one = new ArrayList<>();
+        ArrayList<String> other = new ArrayList<>();
+        states.put(one, "first");
+        states.put(one, "second");
+        states.put(other, "other");
+        one.add("changes its hashCode");
+        assertEquals("second", states.get(one));
+        assertEquals("second", states.remove(one));
+        assertNull(states.get(one));
+        assertNull(states.remove(one));
+        assertEquals("other", states.get(other));
+    }
+
+    @Test
     @DisplayName("the state of a collected object goes when another is made")
     void collected() throws InterruptedException {
         states.computeIfAbsent(new Object(), () -> "gone");

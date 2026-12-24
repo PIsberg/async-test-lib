@@ -38,6 +38,12 @@ final class HandleCalls {
     private static final Set<String> BOXES = Set.of("java/lang/Boolean", "java/lang/Byte", "java/lang/Short", "java/lang/Character",
             "java/lang/Integer", "java/lang/Long", "java/lang/Float", "java/lang/Double");
 
+    /** What the JDK takes for an index: an {@code int}, whatever is widened to one, and a box of those. */
+    private static final Set<String> INDEXES = Set.of("I", "S", "C", "B", "java/lang/Integer", "java/lang/Short", "java/lang/Character", "java/lang/Byte");
+
+    /** The type javac gives a {@code null}. */
+    private static final Type NULL = Type.getObjectType("java/lang/Void");
+
     private HandleCalls() {
     }
 
@@ -48,7 +54,8 @@ final class HandleCalls {
 
     /**
      * {@return whether the call is one to link: of a form that orders threads or stores, giving or asking for primitive
-     * or boxed values of one type, on a static field, a field of an object, or an element by its index}
+     * or boxed values, on a static field, a field of an object, or an element by its index} A swap may give two of
+     * different types, or a {@code null} and one.
      */
     static boolean isLinked(int opcode, String owner, String name, String descriptor) {
         int values = SWAPS.contains(name) ? 2 : STORES.contains(name) ? 1 : READS.contains(name) ? 0 : -1;
@@ -59,11 +66,25 @@ final class HandleCalls {
         int coordinates = arguments.length - values;
         if (coordinates < 0 || coordinates > 2
                 || (coordinates > 0 && arguments[0].getSort() < Type.ARRAY)
-                || (coordinates > 1 && arguments[1].getSort() != Type.INT)) {
+                || (coordinates > 1 && !isIndex(arguments[1]))) {
             return false;
         }
-        Type value = values == 0 ? Type.getReturnType(descriptor) : arguments[coordinates];
-        return isNumberOrFlag(value) && (values < 2 || value.equals(arguments[coordinates + 1]));
+        if (values == 0) {
+            return isNumberOrFlag(Type.getReturnType(descriptor));
+        }
+        boolean linked = false;
+        for (int i = coordinates; i < arguments.length; i++) {
+            if (isNumberOrFlag(arguments[i])) {
+                linked = true;
+            } else if (!NULL.equals(arguments[i])) {
+                return false;
+            }
+        }
+        return linked;
+    }
+
+    private static boolean isIndex(Type type) {
+        return INDEXES.contains(type.getSort() == Type.OBJECT ? type.getInternalName() : type.getDescriptor());
     }
 
     private static boolean isNumberOrFlag(Type type) {

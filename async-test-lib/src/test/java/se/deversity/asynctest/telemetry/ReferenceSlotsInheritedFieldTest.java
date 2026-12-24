@@ -8,6 +8,8 @@ import java.lang.invoke.VarHandle;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
+import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
@@ -22,6 +24,20 @@ class ReferenceSlotsInheritedFieldTest {
     }
 
     static class Derived extends Base {
+    }
+
+    static volatile int shared;
+
+    @Test
+    @DisplayName("a static field is found by the loader that knows its class, whoever used the handle first (#1317)")
+    void aLoaderThatFindsNothingIsNotTheLast() throws Exception {
+        VarHandle handle = MethodHandles.lookup().findStaticVarHandle(ReferenceSlotsInheritedFieldTest.class, "shared", int.class);
+
+        assertNull(ReferenceSlots.staticFieldOf(handle, null), "the bootstrap loader knows no test");
+        ReferenceSlots.StaticField field = ReferenceSlots.staticFieldOf(handle, getClass().getClassLoader());
+        assertEquals(getClass().getName() + ".shared", field == null ? null : field.name());
+        assertSame(getClass(), field == null ? null : field.owner());
+        assertSame(field, ReferenceSlots.staticFieldOf(handle, null), "kept once found");
     }
 
     @Test

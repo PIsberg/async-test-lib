@@ -92,10 +92,15 @@ final class ReferenceSlots {
     /** Which static field each handle reaches; {@link #NO_STATIC_FIELD} for one that cannot say. */
     private static final WeakInstances<StaticField> STATIC_FIELDS = new WeakInstances<>();
 
-    private static final StaticField NO_STATIC_FIELD = new StaticField(new WeakReference<>(null), "");
+    private static final StaticField NO_STATIC_FIELD = new StaticField(new WeakReference<>(null), "", null);
 
-    /** A static field as the weaver names a direct access to it: the class that declares it, and its full name. */
-    record StaticField(WeakReference<Class<?>> declaring, String name) {
+    /**
+     * A static field as the weaver names a direct access to it: the class that declares it, and its full name, which is
+     * empty for one that is not known.
+     *
+     * @param notFoundBy the loader that did not find the class, when another one may
+     */
+    record StaticField(WeakReference<Class<?>> declaring, String name, @Nullable WeakReference<ClassLoader> notFoundBy) {
 
         @Nullable Class<?> owner() {
             return declaring.get();
@@ -109,19 +114,22 @@ final class ReferenceSlots {
      */
     static @Nullable StaticField staticFieldOf(VarHandle handle, @Nullable ClassLoader loader) {
         StaticField field = STATIC_FIELDS.get(handle);
-        if (field == null) {
-            field = STATIC_FIELDS.computeIfAbsent(handle, () -> describeStatic(handle, loader));
+        if (field == null || (field.notFoundBy() != null && !field.notFoundBy().refersTo(loader))) {
+            field = describeStatic(handle, loader); // which may run a loader of the program's
+            STATIC_FIELDS.put(handle, field);
         }
         return field.name().isEmpty() ? null : field;
     }
 
     private static StaticField describeStatic(VarHandle handle, @Nullable ClassLoader loader) {
-        try {
-            String name = handle.coordinateTypes().isEmpty() ? nameOf(handle, ConstantDescs.BSM_VARHANDLE_STATIC_FIELD) : "";
-            return name.isEmpty() ? NO_STATIC_FIELD
-                    : new StaticField(new WeakReference<>(Class.forName(name.substring(0, name.lastIndexOf('.')), false, loader)), name);
-        } catch (ClassNotFoundException | LinkageError e) { // NOPMD - an undescribable handle is only an unresolved one
+        String name = handle.coordinateTypes().isEmpty() ? nameOf(handle, ConstantDescs.BSM_VARHANDLE_STATIC_FIELD) : "";
+        if (name.isEmpty()) {
             return NO_STATIC_FIELD;
+        }
+        try {
+            return new StaticField(new WeakReference<>(Class.forName(name.substring(0, name.lastIndexOf('.')), false, loader)), name, null);
+        } catch (ClassNotFoundException | LinkageError e) { // NOPMD - an undescribable handle is only an unresolved one
+            return new StaticField(new WeakReference<>(null), "", new WeakReference<>(loader));
         }
     }
 

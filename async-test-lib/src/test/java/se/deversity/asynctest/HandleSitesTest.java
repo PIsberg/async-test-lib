@@ -10,6 +10,8 @@ import java.util.ArrayList;
 import java.util.Collections;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Set;
+import java.util.TreeSet;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.BiConsumer;
 import java.util.stream.Collectors;
@@ -28,6 +30,7 @@ import se.deversity.asynctest.telemetry.TelemetryRegistry;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
@@ -249,6 +252,91 @@ class HandleSitesTest {
         assertEquals("", differ.stream().limit(20).collect(Collectors.joining("\n")), differ.size() + " differ");
     }
 
+    /** What a call may be given, and {@code Void} for a {@code null}. */
+    private static final List<Class<?>> OPERANDS = List.of(boolean.class, byte.class, char.class, int.class, long.class, double.class,
+            Integer.class, Long.class, Void.class);
+
+    @Test
+    @DisplayName("a call given a null, numbers of two types or an index that is widened does what the JDK's does")
+    void anOddCallDoesWhatTheJdksDoes() {
+        Set<String> differ = new TreeSet<>();
+        int answered = 0;
+        for (Place place : Place.values()) {
+            List<Slot> slots = slots(place);
+            for (String form : List.of("setRelease", "getAndSet", "getAndSetRelease", "getAndAdd", "getAndBitwiseOr", "compareAndSet",
+                    "weakCompareAndSetAcquire", "weakCompareAndSetRelease", "compareAndExchange")) {
+                for (Class<?> index : place == Place.ELEMENT ? List.<Class<?>>of(int.class, char.class, Integer.class) : List.<Class<?>>of(int.class)) {
+                    for (List<Class<?>> operands : operandsOf(form, index == int.class ? OPERANDS : List.of(int.class, Integer.class))) {
+                        MethodType type = MethodType.methodType(form.startsWith("set") ? void.class : form.contains("AndSet") && form.contains("ompare")
+                                ? boolean.class : Object.class, List.of(Object.class, index).subList(0, place.ordinal() == 1 ? 0 : place == Place.FIELD ? 1 : 2))
+                                .appendParameterTypes(operands);
+                        MethodHandle plain = MethodHandles.varHandleInvoker(VarHandle.AccessMode.valueFromMethodName(form), type);
+                        MethodHandle woven = TelemetryRegistry.handleCall(LOOKUP, form, type.insertParameterTypes(0, VarHandle.class)).getTarget();
+                        for (Slot slot : slots) {
+                            for (List<Object> coordinates : coordinates(slot)) {
+                                for (boolean nulls : new boolean[] {false, true}) {
+                                    List<Object> arguments = new ArrayList<>(Collections.singletonList(slot.handle()));
+                                    arguments.addAll(coordinates);
+                                    if (index == char.class) {
+                                        arguments.set(2, (char) (int) coordinates.get(1));
+                                    } else if (index == Integer.class && nulls) {
+                                        arguments.set(2, null); // which is no index
+                                    }
+                                    for (int i = 0; i < operands.size(); i++) {
+                                        Class<?> operand = operands.get(i);
+                                        arguments.add(operand == Void.class || (nulls && !operand.isPrimitive()) ? null
+                                                : number(operand, i == operands.size() - 1 ? 6 : 5));
+                                    }
+                                    String jdk = effectOf(plain, slot, arguments);
+                                    String linked = effectOf(woven, slot, arguments);
+                                    answered += jdk.contains("Exception") ? 0 : 1;
+                                    if (!jdk.equals(linked)) {
+                                        differ.add(form + type + ", " + slot.what() + " at " + where(coordinates) + (nulls ? ", nulls" : "") + ": " + jdk + " but " + linked);
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        assertTrue(answered > 2_000, "only " + answered + " that the JDK answers");
+        assertEquals("", differ.stream().limit(20).collect(Collectors.joining("\n")), differ.size() + " differ");
+    }
+
+    /** The types the numbers of a call can have. */
+    private static List<List<Class<?>>> operandsOf(String form, List<Class<?>> types) {
+        return form.contains("ompare") ? types.stream().flatMap(one -> types.stream().map(other -> List.<Class<?>>of(one, other))).toList()
+                : types.stream().map(List::<Class<?>>of).toList();
+    }
+
+    @Test
+    @DisplayName("a handle of exact behaviour takes the calls it takes without the agent, and refuses the others")
+    void anExactHandleDoesWhatTheJdksDoes() {
+        List<String> differ = new ArrayList<>();
+        for (Place place : Place.values()) {
+            for (Class<?> type : PRIMITIVES) {
+                Slot slot = exact(Slot.of(place, type));
+                for (Site site : Site.all(place, type)) {
+                    for (boolean asObjects : new boolean[] {false, true}) {
+                        List<Object> arguments = site.arguments(slot.handle(), slot.coordinates(), 5, 6);
+                        String jdk = effectOf(MethodHandles.varHandleInvoker(VarHandle.AccessMode.valueFromMethodName(site.form()),
+                                site.written(asObjects).dropParameterTypes(0, 1)), slot, arguments);
+                        String linked = effectOf(site.woven(asObjects), slot, arguments);
+                        if (!jdk.equals(linked)) {
+                            differ.add(site + ", " + slot.what() + ": " + jdk + " but " + linked);
+                        }
+                    }
+                }
+            }
+        }
+        assertEquals(List.of(), differ);
+    }
+
+    private static Slot exact(Slot slot) {
+        return new Slot("exact " + slot.what(), slot.place(), slot.handle().withInvokeExactBehavior(), slot.coordinates());
+    }
+
     private static List<Slot> slots(Place place) {
         List<Slot> slots = new ArrayList<>();
         PRIMITIVES.forEach(type -> slots.add(Slot.of(place, type)));
@@ -309,10 +397,14 @@ class HandleSitesTest {
 
     /** What a call answers or throws, and what the slot holds after it. */
     private static String effectOf(MethodHandle call, Site site, Slot slot, List<Object> coordinates, int expected) {
+        return effectOf(call, slot, site.arguments(slot.handle(), coordinates, expected, 6));
+    }
+
+    private static String effectOf(MethodHandle call, Slot slot, List<Object> arguments) {
         slot.hold(slot.handle().varType() == String.class ? "5" : number(slot.handle().varType(), 5));
         Object outcome;
         try {
-            outcome = invoked(call, site.arguments(slot.handle(), coordinates, expected, 6));
+            outcome = invoked(call, arguments);
         } catch (Exception | Error e) {
             outcome = e.getClass().getName();
         }
@@ -338,11 +430,12 @@ class HandleSitesTest {
     void everyCallOrders() throws InterruptedException {
         List<String> wrong = new ArrayList<>();
         int asked = 0;
-        for (Place place : Place.values()) {
-            for (Class<?> type : PRIMITIVES) {
+        for (Slot slot : Stream.of(Place.values()).flatMap(place -> PRIMITIVES.stream().map(type -> Slot.of(place, type)))
+                .flatMap(slot -> Stream.of(slot, exact(slot))).toList()) {
+                Place place = slot.place();
+                Class<?> type = slot.handle().varType();
                 List<Runnable> read = new ArrayList<>();
                 List<Runnable> store = new ArrayList<>();
-                Slot slot = Slot.of(place, type);
                 Object five = number(type, 5);
                 read.add(calling(new Site("getVolatile", place, type, type), slot, 0, 0));
                 store.add(calling(new Site("setVolatile", place, type, void.class), slot, 0, 5));
@@ -351,7 +444,9 @@ class HandleSitesTest {
                     store.add(() -> stored(slot, five));
                 }
                 for (Site site : Site.all(place, type)) {
-                    if (!slot.handle().isAccessModeSupported(VarHandle.AccessMode.valueFromMethodName(site.form()))
+                    VarHandle.AccessMode mode = VarHandle.AccessMode.valueFromMethodName(site.form());
+                    if (!slot.handle().isAccessModeSupported(mode) || (slot.handle().hasInvokeExactBehavior()
+                            && !slot.handle().accessModeType(mode).equals(site.written(false).dropParameterTypes(0, 1)))
                             || (site.answer() == long.class && (type == boolean.class || type == float.class || type == double.class))) {
                         continue;
                     }
@@ -375,9 +470,8 @@ class HandleSitesTest {
                         }
                     }
                 }
-            }
         }
-        assertTrue(asked > 700, "only " + asked + " calls the JDK makes");
+        assertTrue(asked > 1_000, "only " + asked + " calls the JDK makes");
         assertEquals("", wrong.stream().limit(20).collect(Collectors.joining("\n")), wrong.size() + " wrong");
     }
 
@@ -480,6 +574,66 @@ class HandleSitesTest {
         Site reads = new Site("getVolatile", Place.ELEMENT, int.class, int.class);
         assertFalse(reported(second, 5, store, calling(reads, first, 0, 0)));
         assertTrue(reported(second, 5, store, calling(reads, second, 0, 0)));
+    }
+
+    @Test
+    @DisplayName("a call given numbers of two types, a null or an index of another type orders as any other")
+    void anOddCallOrders() throws InterruptedException {
+        Slot longs = Slot.of(Place.FIELD, long.class);
+        Slot boxed = Slot.field("boxedInt", Integer.class);
+        Slot element = Slot.of(Place.ELEMENT, int.class);
+        Runnable readsLong = calling(new Site("getVolatile", Place.FIELD, long.class, long.class), longs, 0, 0);
+        Runnable readsElement = calling(new Site("getVolatile", Place.ELEMENT, int.class, int.class), element, 0, 0);
+        assertFalse(reported(longs, 5L, linked("compareAndSet", longs, MethodType.methodType(boolean.class, Holder.class, int.class, long.class),
+                5, 6L), readsLong), "an int expected and a long stored");
+        assertFalse(reported(boxed, null, linked("compareAndSet", boxed, MethodType.methodType(boolean.class, Holder.class, Void.class, int.class),
+                null, 6), () -> assertEquals(6, TelemetryRegistry.getVolatileReferenceHandle(boxed.handle(), boxed.coordinates().get(0)))),
+                "the first number of a field that held none");
+        List<Object> arguments = List.of(element.handle(), element.coordinates().get(0), (byte) 1, 6);
+        MethodHandle store = TelemetryRegistry.handleCall(LOOKUP, "setRelease",
+                MethodType.methodType(void.class, VarHandle.class, int[].class, byte.class, int.class)).getTarget();
+        assertFalse(reported(element, 5, () -> invoked(store, arguments), readsElement), "at an index that is a byte");
+    }
+
+    @Test
+    @DisplayName("a store that throws publishes nothing, and a weak swap that lost has read nothing")
+    void whatDidNotHappenOrdersNobody() throws InterruptedException {
+        for (Place place : List.of(Place.FIELD, Place.STATIC, Place.ELEMENT)) {
+            Slot slot = Slot.of(place, int.class);
+            Runnable reads = calling(new Site("getVolatile", place, int.class, int.class), slot, 0, 0);
+            MethodHandle store = TelemetryRegistry.handleCall(LOOKUP, "setVolatile",
+                    new Site("setVolatile", place, int.class, void.class).written(true).changeParameterType(1 + slot.coordinates().size(), Integer.class)).getTarget();
+            List<Object> arguments = new ArrayList<>(List.of(slot.handle()));
+            arguments.addAll(slot.coordinates());
+            arguments.add(null);
+            assertTrue(reported(slot, 0, () -> assertThrows(NullPointerException.class, () -> invoked(store, arguments)), reads), "a null, " + slot.what());
+        }
+        Slot slot = Slot.of(Place.STATIC, int.class);
+        MethodHandle swap = new Site("weakCompareAndSetAcquire", Place.STATIC, int.class, boolean.class).woven(false);
+        assertTrue(reported(slot, 5, () -> {
+            calling(new Site("setRelease", Place.STATIC, int.class, void.class), slot, 0, 7).run();
+            slot.hold(5);
+        }, () -> assertEquals(false, invoked(swap, List.of(slot.handle(), 7, 9)))), "it did not find the 7 it expected");
+    }
+
+    @Test
+    @DisplayName("a NaN is found by its bits")
+    void aNanIsFound() throws InterruptedException {
+        double payload = Double.longBitsToDouble(0x7ff8000000000123L);
+        Slot slot = Slot.of(Place.STATIC, double.class);
+        MethodHandle store = new Site("setRelease", Place.STATIC, double.class, void.class).woven(false);
+        assertFalse(reported(slot, 5.0, () -> invoked(store, List.of(slot.handle(), payload)),
+                calling(new Site("getAcquire", Place.STATIC, double.class, double.class), slot, 0, 0)));
+        assertFalse(reported(slot, 5.0, () -> invoked(store, List.of(slot.handle(), payload)), () -> loaded(slot, double.class)), "read directly");
+    }
+
+    private static Runnable linked(String form, Slot slot, MethodType type, @Nullable Object expected, Object update) {
+        MethodHandle woven = TelemetryRegistry.handleCall(LOOKUP, form, type.insertParameterTypes(0, VarHandle.class)).getTarget();
+        List<Object> arguments = new ArrayList<>(List.of(slot.handle()));
+        arguments.addAll(slot.coordinates());
+        arguments.add(expected);
+        arguments.add(update);
+        return () -> assertEquals(true, invoked(woven, arguments));
     }
 
     /** A weak swap may fail for no reason, so it gets more than one try. */

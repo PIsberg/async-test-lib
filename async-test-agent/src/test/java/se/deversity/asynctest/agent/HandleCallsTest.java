@@ -21,17 +21,23 @@ class HandleCallsTest {
             assertTrue(linked("getAcquire", "()" + type), type);
             assertTrue(linked("setRelease", "(LBox;" + type + ")V"), type);
             assertTrue(linked("compareAndSet", "([II" + type + type + ")Z"), type);
+            assertTrue(linked("compareAndSet", "(LBox;Ljava/lang/Void;" + type + ")Z"), "null and " + type);
+        }
+        assertTrue(linked("compareAndSet", "(LBox;IJ)Z"), "two types");
+        for (String index : new String[] {"B", "S", "C", "Ljava/lang/Integer;"}) {
+            assertTrue(linked("setRelease", "([I" + index + "I)V"), "an index that is a " + index);
         }
     }
 
     @Test
-    @DisplayName("a call is left alone that orders nothing, that names no one type, or whose coordinates are of another kind")
+    @DisplayName("a call is left alone that orders nothing, that names no number, or whose coordinates are of another kind")
     void anyOtherIsLeftAlone() {
         assertFalse(linked("get", "(LBox;)I"), "a plain read");
         assertFalse(linked("getAcquire", "(LBox;)Ljava/lang/Object;"), "a reference");
         assertFalse(linked("getVolatile", "(LBox;)V"), "a read of nothing");
-        assertFalse(linked("compareAndSet", "(LBox;IJ)Z"), "two types");
-        assertFalse(linked("compareAndSet", "(LBox;ILjava/lang/Integer;)Z"), "a box and what it holds");
+        assertFalse(linked("compareAndSet", "(LBox;Ljava/lang/Void;Ljava/lang/Void;)Z"), "no number");
+        assertFalse(linked("compareAndSet", "(LBox;ILjava/lang/Object;)Z"), "a number and an object");
+        assertFalse(linked("setRelease", "([ILjava/lang/Object;I)V"), "an object for an index");
         assertFalse(linked("setRelease", "(LSegment;JI)V"), "an offset into a segment");
         assertFalse(linked("setRelease", "(LSegment;III)V"), "three coordinates");
         assertFalse(linked("setRelease", "(II)V"), "an index into nothing");

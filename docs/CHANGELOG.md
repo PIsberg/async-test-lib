@@ -462,7 +462,7 @@ Releases 1.13.2 and older are in [CHANGELOG-ARCHIVE.md](CHANGELOG-ARCHIVE.md).
   `state` with a `get`. It holds now for every atomic, updater, `VarHandle` and array element the agent follows, for a
   stamped and a markable reference, and for a swap that lost, also to one made at the same instant, except through a
   `VarHandle` whose slot the agent cannot read (`docs/agent/attaching.md` lists them). A swap from 0 or `false` to 1 or
-  `true` still orders nobody: that is how a spinlock is taken, and the lockset judges locks.
+  `true` of an atomic or an `int` field still orders nobody: that is how a spinlock is taken, and the lockset judges locks.
 
 - **What `SLOT.getAndSet(this, value);` stores orders whoever reads it.** Through a `VarHandle` of a reference field, a
   static one or an array element, a `getAndSet` or `compareAndExchange` whose answer the code ignored was not seen
@@ -486,7 +486,7 @@ Releases 1.13.2 and older are in [CHANGELOG-ARCHIVE.md](CHANGELOG-ARCHIVE.md).
 - **A `VarHandle` publishes whatever it is a handle of** (#1317). With `fields=true` only a handle of an `int`, a `long` or a reference
   field ordered anybody. `READY.setRelease(this, true)` and a `getAcquire` that finds it, a hand-off through a `byte`, a `double`,
   a `static` number or an element of an `int[]`, or through a field that holds its number boxed, was reported as a race on what
-  it published. It meets a direct read or write of the same volatile field as well.
+  it published. It meets a direct read or write of the same volatile field as well, but for a static one that holds its number boxed.
 
 - **A number swapped through a `VarHandle` orders its reader whatever the code takes the answer as.** `Object old = COUNT.getAndAdd(this, 1)`,
   `Integer old = …`, a `long` from a call given an `int`, and `() -> COUNT.getAndAdd(this, 1)` as a `Runnable` were not seen by the

@@ -19,6 +19,7 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
 import java.util.stream.Collectors;
+import java.util.stream.Stream;
 
 /**
  * Links the {@code VarHandle} calls that give or ask for a number or a flag, of any primitive type or boxed (#1317).
@@ -109,8 +110,15 @@ final class HandleSites {
      * What a call site reaches, as far as it says so.
      *
      * @param loader finds the class of a static field by the name its handle gives
+     * @param mode   what the call does there
+     * @param call   the types of the call, less the handle
      */
-    record Site(Place place, @Nullable ClassLoader loader) {
+    record Site(Place place, @Nullable ClassLoader loader, AccessMode mode, MethodType call) {
+
+        /** {@return whether {@code handle} makes the call} One of exact behaviour wants these very types, and refuses any other. */
+        boolean takes(VarHandle handle) {
+            return !handle.hasInvokeExactBehavior() || handle.accessModeType(mode).equals(call);
+        }
 
         /** {@return whose clock the slot is on, or {@code null} for a slot that is not known} */
         @Nullable Object owner(VarHandle handle, @Nullable Object receiver) {
@@ -176,16 +184,26 @@ final class HandleSites {
 
     /** Publishes what the thread did so far to whoever reads {@code value}, which is about to be stored. */
     static void stored(Site site, @Nullable VarHandle handle, @Nullable Object receiver, int index, long value) {
-        if (handle != null) {
+        if (handle != null && isStoring(site, handle)) {
             release(site, handle, receiver, index, bitsIn(handle.varType(), value));
         }
     }
 
     /** {@link #stored(Site, VarHandle, Object, int, long)} for a {@code float} or a {@code double}. */
     static void stored(Site site, @Nullable VarHandle handle, @Nullable Object receiver, int index, double value) {
-        if (handle != null) {
+        if (handle != null && isStoring(site, handle)) {
             release(site, handle, receiver, index, bitsIn(handle.varType(), value));
         }
+    }
+
+    /** {@return whether the call will not throw for what {@code handle} is} One that throws has stored nothing to be found. */
+    private static boolean isStoring(Site site, VarHandle handle) {
+        return site.takes(handle) && handle.isAccessModeSupported(site.mode());
+    }
+
+    /** {@return whether a box holds something} The call throws for one that does not, unless the slot holds objects. */
+    static boolean isThere(@Nullable Object box) {
+        return box != null;
     }
 
     private static void release(Site site, VarHandle handle, @Nullable Object receiver, int index, long bits) {
@@ -206,13 +224,13 @@ final class HandleSites {
 
     /** {@return whether the slot is known and holds {@code held}, so that a read of it tells what a swap would compare} */
     static boolean isKnown(Site site, Class<?> held, @Nullable VarHandle handle, @Nullable Object receiver, int index) {
-        return handle != null && handle.varType() == held && !handle.hasInvokeExactBehavior() && ReferenceSwaps.isSwappable(handle)
+        return handle != null && handle.varType() == held && site.takes(handle) && ReferenceSwaps.isSwappable(handle)
                 && site.field(handle, receiver, index) != null;
     }
 
-    /** {@return whether the slot holds one of {@code held}, and the handle converts what a call gives and asks for} */
-    static boolean holds(Set<Class<?>> held, @Nullable VarHandle handle) {
-        return handle != null && held.contains(handle.varType()) && !handle.hasInvokeExactBehavior();
+    /** {@return whether the slot holds one of {@code held}, and the handle takes what the call gives and asks for} */
+    static boolean holds(Site site, Set<Class<?>> held, @Nullable VarHandle handle) {
+        return handle != null && held.contains(handle.varType()) && site.takes(handle);
     }
 
     /** Tells of the access to a field that holds a box what the hooks for an {@code int} field tell of theirs (#1961). */
@@ -355,10 +373,8 @@ final class HandleSites {
         private final List<Class<?>> where;
         /** How many numbers the call gives. */
         private final int operands;
-        /** The type of those, or of the one it asks for, as the call has it: perhaps boxed. */
-        private final Class<?> written;
-        /** The primitive type behind that. */
-        private final Class<?> number;
+        /** The types of those, or of the one it asks for, as the call has them: perhaps boxed, or {@code Void} for a {@code null}. */
+        private final List<Class<?>> written;
 
         Linking(AccessMode mode, String twin, MethodType type, MethodHandle asWritten, @Nullable ClassLoader loader) {
             this.mode = mode;
@@ -369,15 +385,14 @@ final class HandleSites {
             this.operands = name.contains("ompareAnd") ? 2 : name.startsWith("getAnd") || name.startsWith("set") ? 1 : 0;
             this.where = type.parameterList().subList(0, type.parameterCount() - operands);
             this.place = Place.at(where.size() - 1);
-            this.site = new Site(place, loader);
-            this.written = operands == 0 ? type.returnType() : type.lastParameterType();
-            this.number = MethodType.methodType(written).unwrap().returnType();
+            this.site = new Site(place, loader, mode, type.dropParameterTypes(0, 1));
+            this.written = operands == 0 ? List.of(type.returnType()) : type.parameterList().subList(where.size(), type.parameterCount());
         }
 
         MethodHandle linked() throws ReflectiveOperationException {
             MethodHandle followed = switch (mode) {
-                case GET_VOLATILE, GET_ACQUIRE -> thenLoaded(asWritten, written);
-                case SET_VOLATILE, SET_RELEASE -> storedFirst(asWritten, written);
+                case GET_VOLATILE, GET_ACQUIRE -> thenLoaded(asWritten, type.returnType());
+                case SET_VOLATILE, SET_RELEASE -> storedFirst(asWritten, type.lastParameterType());
                 case WEAK_COMPARE_AND_SET_ACQUIRE -> thenLoadedIfWon();
                 // These publish nothing, and what an update finds orders its thread after nobody.
                 case SET, SET_OPAQUE, WEAK_COMPARE_AND_SET_PLAIN, GET_AND_ADD_ACQUIRE, GET_AND_BITWISE_OR_ACQUIRE,
@@ -390,30 +405,54 @@ final class HandleSites {
                     yield onOthers;
                 }
             };
-            followed = MethodHandles.foldArguments(followed, step("point", MethodType.methodType(void.class)));
-            return boxedOr(place == Place.FIELD ? hookedOr(int.class, hookedOr(long.class, followed)) : followed);
+            followed = pointThen(followed);
+            MethodHandle onNumbers = place == Place.FIELD ? hookedOr(int.class, hookedOr(long.class, followed)) : followed;
+            return unlessNull(1, where.size(), boxedOr(unlessNull(where.size(), type.parameterCount(), onNumbers)));
         }
 
-        /** What a slot may hold that takes the call's number, that number's own type last, less what has hooks of its own. */
+        private static MethodHandle pointThen(MethodHandle call) throws ReflectiveOperationException {
+            return MethodHandles.foldArguments(call, step("point", MethodType.methodType(void.class)));
+        }
+
+        /**
+         * {@code followed}, and with a {@code null} among those arguments the call as it was written: it throws, and which
+         * of several complaints the JDK has comes first is up to the JDK. A slot that holds objects may take one for a number.
+         */
+        private MethodHandle unlessNull(int from, int to, MethodHandle followed) throws ReflectiveOperationException {
+            MethodHandle guarded = followed;
+            for (int i = from; i < to; i++) {
+                if (!type.parameterType(i).isPrimitive()) {
+                    MethodHandle test = step("isThere", MethodType.methodType(boolean.class, Object.class))
+                            .asType(MethodType.methodType(boolean.class, type.parameterType(i)));
+                    guarded = MethodHandles.guardWithTest(MethodHandles.dropArguments(test, 0, type.parameterList().subList(0, i)), guarded,
+                            pointThen(asWritten));
+                }
+            }
+            return guarded;
+        }
+
+        /** What a slot may hold that takes the call's numbers, the narrowest last, less what has hooks of its own. */
         private List<Class<?>> widened() {
-            List<Class<?>> numbers = List.of(double.class, float.class, long.class, int.class, short.class, byte.class);
-            List<Class<?>> held = number == boolean.class ? List.of(number)
-                    : number == char.class ? List.of(double.class, float.class, long.class, int.class, char.class)
-                    : numbers.subList(0, numbers.indexOf(number) + 1);
-            return place == Place.FIELD ? held.stream().filter(type -> type != int.class && type != long.class).toList() : held;
+            return Stream.<Class<?>>of(boolean.class, double.class, float.class, long.class, int.class, char.class, short.class, byte.class)
+                    .filter(held -> converts(held) && (place != Place.FIELD || (held != int.class && held != long.class))).toList();
         }
 
         /** {@code call}, and then what it answered. */
         private MethodHandle thenLoaded(MethodHandle call, Class<?> answer) throws ReflectiveOperationException {
             MethodHandle tell = MethodHandles.insertArguments(step("loaded", steps(void.class).insertParameterTypes(0, Site.class, told(answer))), 0, site);
-            return after(call, place.narrowed(tell, 2), MethodType.methodType(void.class, answer).appendParameterTypes(where));
+            return after(call, place.narrowed(tell, 2), MethodType.methodType(void.class, answer)
+                    .appendParameterTypes(call.type().parameterList().subList(0, where.size())));
         }
 
         /** An acquiring weak swap, which stores without publishing. */
         private MethodHandle thenLoadedIfWon() throws ReflectiveOperationException {
-            MethodHandle tell = MethodHandles.insertArguments(step("loadedIfWon", steps(void.class, told(number))
+            Class<?> expected = written.get(0);
+            if (expected == Void.class) {
+                return asWritten; // no number is null
+            }
+            MethodHandle tell = MethodHandles.insertArguments(step("loadedIfWon", steps(void.class, told(expected))
                     .insertParameterTypes(0, Site.class, boolean.class)), 0, site);
-            return after(asWritten, place.narrowed(tell, 2), MethodType.methodType(void.class, boolean.class).appendParameterTypes(where).appendParameterTypes(written));
+            return after(asWritten, place.narrowed(tell, 2), MethodType.methodType(void.class, boolean.class).appendParameterTypes(where).appendParameterTypes(expected));
         }
 
         private static MethodHandle after(MethodHandle call, MethodHandle tell, MethodType told) {
@@ -494,9 +533,12 @@ final class HandleSites {
             return place.narrowed(numbers, 1);
         }
 
+        /** A call of the types the steps here use, which a handle of exact behaviour that {@link Site#takes} the program's makes too. */
         private MethodHandle calling(AccessMode which, Class<?> answer, Class<?> held, int numbers) {
-            return MethodHandles.varHandleInvoker(which, MethodType.methodType(answer, where.subList(1, where.size()))
-                    .appendParameterTypes(Collections.nCopies(numbers, held)));
+            MethodType coordinates = MethodType.methodType(answer, where.subList(1, where.size()));
+            return MethodHandles.filterArguments(MethodHandles.varHandleInvoker(which,
+                    (place == Place.ELEMENT ? coordinates.changeParameterType(1, int.class) : coordinates)
+                            .appendParameterTypes(Collections.nCopies(numbers, held))), 0, LENIENT);
         }
 
         /** The hook for a field that holds {@code held} on one that does, and {@code otherwise} on any other. */
@@ -527,11 +569,22 @@ final class HandleSites {
                     return otherwise; // no object is followed through that form
                 }
             }
-            if (place == Place.FIELD && (written == int.class || written == long.class)) {
+            if (place == Place.FIELD && (written.contains(int.class) || written.contains(long.class))) {
                 hook = MethodHandles.foldArguments(hook, MethodHandles.insertArguments(
                         step("noted", MethodType.methodType(void.class, AccessMode.class, VarHandle.class, Object.class)), 0, mode));
             }
-            return onlyIf(supertypes(MethodType.methodType(number).wrap().returnType()), hook, otherwise);
+            Set<Class<?>> held = null;
+            for (Class<?> number : written) {
+                if (number != Void.class) { // what a null is written as, which any of them takes
+                    Set<Class<?>> takes = supertypes(MethodType.methodType(number).wrap().returnType());
+                    if (held == null) {
+                        held = new HashSet<>(takes);
+                    } else {
+                        held.retainAll(takes);
+                    }
+                }
+            }
+            return held == null ? otherwise : onlyIf(held, hook, otherwise);
         }
 
         private static Set<Class<?>> supertypes(Class<?> type) {
@@ -549,7 +602,7 @@ final class HandleSites {
         private MethodHandle onlyIf(Set<Class<?>> held, MethodHandle hook, MethodHandle otherwise) throws ReflectiveOperationException {
             Set<Class<?>> suitable = held.stream().filter(this::converts).collect(Collectors.toUnmodifiableSet());
             return suitable.isEmpty() ? otherwise : MethodHandles.guardWithTest(MethodHandles.insertArguments(
-                    step("holds", MethodType.methodType(boolean.class, Set.class, VarHandle.class)), 0, suitable), hook.asType(type), otherwise);
+                    step("holds", MethodType.methodType(boolean.class, Site.class, Set.class, VarHandle.class)), 0, site, suitable), hook.asType(type), otherwise);
         }
 
         private boolean converts(Class<?> held) {
@@ -592,12 +645,21 @@ final class HandleSites {
                     : MethodHandles.explicitCastArguments(MethodHandles.identity(long.class), MethodType.methodType(held, long.class));
         }
 
+        private static final MethodHandle LENIENT = lenient();
         private static final MethodHandle DOUBLE_TO_BITS = bits(Double.class, "doubleToRawLongBits", MethodType.methodType(long.class, double.class));
         private static final MethodHandle BITS_TO_DOUBLE = bits(Double.class, "longBitsToDouble", MethodType.methodType(double.class, long.class));
         private static final MethodHandle FLOAT_TO_BITS = MethodHandles.explicitCastArguments(
                 bits(Float.class, "floatToRawIntBits", MethodType.methodType(int.class, float.class)), MethodType.methodType(long.class, float.class));
         private static final MethodHandle BITS_TO_FLOAT = MethodHandles.explicitCastArguments(
                 bits(Float.class, "intBitsToFloat", MethodType.methodType(float.class, int.class)), MethodType.methodType(float.class, long.class));
+
+        private static MethodHandle lenient() {
+            try {
+                return HERE.findVirtual(VarHandle.class, "withInvokeBehavior", MethodType.methodType(VarHandle.class));
+            } catch (ReflectiveOperationException e) {
+                throw new ExceptionInInitializerError(e);
+            }
+        }
 
         private static MethodHandle bits(Class<?> of, String name, MethodType type) {
             try {
