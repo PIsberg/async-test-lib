@@ -26,11 +26,13 @@ public class ReferenceSlotPublicationBean {
 
     private static final VarHandle HANDLE;
     private static final VarHandle COMMON;
+    private static final VarHandle BOXED;
     private static final VarHandle ELEMENTS = MethodHandles.arrayElementVarHandle(Object[].class);
 
     static {
         try {
             HANDLE = MethodHandles.lookup().findVarHandle(ReferenceSlotPublicationBean.class, "handled", Object.class);
+            BOXED = MethodHandles.lookup().findVarHandle(ReferenceSlotPublicationBean.class, "boxed", Integer.class);
             COMMON = MethodHandles.lookup().findStaticVarHandle(ReferenceSlotPublicationBean.class, "common", Object.class);
         } catch (ReflectiveOperationException e) {
             throw new ExceptionInInitializerError(e);
@@ -44,6 +46,8 @@ public class ReferenceSlotPublicationBean {
     private volatile Object handled;
 
     private static volatile Object common;
+
+    private volatile Integer boxed = 1;
 
     private final AtomicReferenceArray<Object> array = new AtomicReferenceArray<>(4);
 
@@ -116,7 +120,7 @@ public class ReferenceSlotPublicationBean {
     /** How the token is stored by a call whose answer nobody looks at, which compiles to one that returns nothing. */
     public enum Ignored {
         FIELD_GET_AND_SET, FIELD_EXCHANGE, FIELD_RELEASE_EXCHANGE, ELEMENT_GET_AND_SET, ELEMENT_EXCHANGE,
-        STATIC_GET_AND_SET, STATIC_EXCHANGE
+        STATIC_GET_AND_SET, STATIC_EXCHANGE, BOXED_GET_AND_SET, BOXED_EXCHANGE
     }
 
     public void publishIgnoringTheAnswer(Ignored how) {
@@ -130,6 +134,8 @@ public class ReferenceSlotPublicationBean {
             case ELEMENT_EXCHANGE -> ELEMENTS.compareAndExchange(elements, 1, null, "token");
             case STATIC_GET_AND_SET -> COMMON.getAndSet("token");
             case STATIC_EXCHANGE -> COMMON.compareAndExchange(null, "token");
+            case BOXED_GET_AND_SET -> BOXED.getAndSet(this, 7);
+            case BOXED_EXCHANGE -> BOXED.compareAndExchange(this, 1, 7);
         }
     }
 
@@ -138,8 +144,20 @@ public class ReferenceSlotPublicationBean {
             case FIELD_GET_AND_SET, FIELD_EXCHANGE, FIELD_RELEASE_EXCHANGE -> (Object) HANDLE.getVolatile(this);
             case ELEMENT_GET_AND_SET, ELEMENT_EXCHANGE -> (Object) ELEMENTS.getVolatile(elements, 1);
             case STATIC_GET_AND_SET, STATIC_EXCHANGE -> (Object) COMMON.getVolatile();
+            case BOXED_GET_AND_SET, BOXED_EXCHANGE -> (int) BOXED.getVolatile(this) == 7 ? "token" : null;
         };
         return token == null ? -1 : bump();
+    }
+
+    public void publishThroughABoxedInt() {
+        data = data + 1;
+        if ((int) BOXED.getAndSet(this, 7) != 1) {
+            throw new IllegalStateException("the slot did not hold 1");
+        }
+    }
+
+    public int bumpAfterABoxedInt() {
+        return (int) BOXED.getVolatile(this) == 7 ? bump() : -1;
     }
 
     /** Stores the token with an acquire swap, which publishes nothing: a bump after it races. */

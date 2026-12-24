@@ -128,6 +128,13 @@ class ReferenceSlotPublicationWeavingTest {
     }
 
     @Test
+    @DisplayName("a VarHandle getAndSet of an Integer field publishes its number to a read of it")
+    void aBoxedIntIsPublished() throws InterruptedException {
+        ReferenceSlotPublicationBean bean = new ReferenceSlotPublicationBean();
+        assertOrdered(bean, bean::publishThroughABoxedInt, bean::bumpAfterABoxedInt, "getAndSet of an Integer field");
+    }
+
+    @Test
     @DisplayName("an acquire swap acquires what it read, won or lost (#1336)")
     void anAcquireSwapIsAnAcquire() throws InterruptedException {
         ReferenceSlotPublicationBean won = new ReferenceSlotPublicationBean();

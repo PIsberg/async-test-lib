@@ -17,14 +17,21 @@ public class LongHandleStatementBean {
     private volatile long gauge;
     private volatile int lever;
 
+    private volatile Integer boxed;
+    private volatile float weight;
+
     static final VarHandle GAUGE;
     static final VarHandle LEVER;
+    static final VarHandle BOXED;
+    static final VarHandle WEIGHT;
 
     static {
         try {
             MethodHandles.Lookup lookup = MethodHandles.lookup();
             GAUGE = lookup.findVarHandle(LongHandleStatementBean.class, "gauge", long.class);
             LEVER = lookup.findVarHandle(LongHandleStatementBean.class, "lever", int.class);
+            BOXED = lookup.findVarHandle(LongHandleStatementBean.class, "boxed", Integer.class);
+            WEIGHT = lookup.findVarHandle(LongHandleStatementBean.class, "weight", float.class);
         } catch (ReflectiveOperationException e) {
             throw new ExceptionInInitializerError(e);
         }
@@ -68,6 +75,40 @@ public class LongHandleStatementBean {
         GAUGE.compareAndExchange(this, 1, 4);
         trace.append(',').append(gauge);
         return trace.toString();
+    }
+
+    /** An {@code Integer} field that holds none yet, which only a program that asks for the old number can mind. */
+    public String statementsOnABoxedInt() {
+        BOXED.getAndSet(this, 5);
+        int first = boxed;
+        boxed = null;
+        BOXED.compareAndExchange(this, 5, 6);
+        return first + "," + boxed;
+    }
+
+    public int readTheMissingInt() {
+        boxed = null;
+        return (int) BOXED.getAndSet(this, 5);
+    }
+
+    public int readTheMissingIntOfAnExchange() {
+        boxed = null;
+        return (int) BOXED.compareAndExchange(this, 5, 6);
+    }
+
+    /** What the JDK refuses: the old value is a {@code long}. */
+    public int readALongAsAnInt() {
+        return (int) GAUGE.getAndAdd(this, 1);
+    }
+
+    /** A swap from 0 to 1 takes a lock where the field is an {@code int}, and nothing here. */
+    public String swapsOfFieldsThatAreNoInt() {
+        boolean first = WEIGHT.compareAndSet(this, 0, 1);
+        boolean second = WEIGHT.compareAndSet(this, 0, 1);
+        boxed = 0;
+        boolean third = BOXED.compareAndSet(this, 0, 1);
+        boxed = null;
+        return first + "," + second + "," + third + "," + BOXED.compareAndSet(this, 0, 1);
     }
 
     /** The same forms on the {@code int} field, the case #658 fixed, as the twin. */

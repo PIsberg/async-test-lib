@@ -46,8 +46,9 @@ import java.util.Set;
  *
  * <p>The call-site rewrites keep the same rules. A substituted atomic, updater or {@code VarHandle}
  * call becomes one {@code INVOKESTATIC} that consumes exactly the operands the call consumed and
- * returns its result, plus one {@code POP} where a {@code VarHandle} call site declared no result,
- * and one {@code CHECKCAST} to the declared type after a {@code VarHandle} reference
+ * returns its result. Where a {@code VarHandle} call site declared no result, a hook of a number takes
+ * one operand more, an {@code LDC} of the call's name, and returns nothing, and a hook of a reference
+ * is followed by one {@code POP}. There is one {@code CHECKCAST} to the declared type after a {@code VarHandle} reference
  * {@code getAndSet} (#664). A JCTools {@code offer} is preceded by {@code DUP2, SWAP} and a static
  * call consuming the two copies; a {@code poll} is bracketed by a {@code DUP} of the queue before it
  * and {@code DUP_X1, SWAP} and a static call after it, which leave exactly the polled element. None
@@ -1354,10 +1355,13 @@ final class FieldAccessWeaver {
             if (hook != null) {
                 // Same arguments, same result, one static call instead of the virtual one.
                 // The twin takes the hook's own descriptor, which is derived from the hook's name.
-                super.visitMethodInsn(Opcodes.INVOKESTATIC, REGISTRY,
-                        unrelatedTwin ? hook + "Unrelated" : hook,
+                String twin = unrelatedTwin ? "Unrelated" : "";
+                boolean asStatement = hook.endsWith(AS_STATEMENT);
+                if (asStatement) {
+                    super.visitLdcInsn(name + twin);
+                }
+                super.visitMethodInsn(Opcodes.INVOKESTATIC, REGISTRY, asStatement ? hook : hook + twin,
                         spinLockHookDescriptor(atomicOwner, hook, descriptor), false);
-                dropResultOfVoidCallSite(atomicOwner, hook, descriptor);
             } else if (slotHook != null) {
                 // The same substitution for a reference slot (#664): the hook publishes the offer or
                 // the take with the slot in hand, and returns what the call returned.
@@ -1496,6 +1500,12 @@ final class FieldAccessWeaver {
             return descriptor.equals(forms.get(name)) ? name + suffix : null;
         }
 
+        /**
+         * Ends the name of a hook for a {@code VarHandle} call whose answer the call site ignores. The call says nothing
+         * of the field's type then, so the hook is told which form it was and answers nothing (#658, #1494).
+         */
+        private static final String AS_STATEMENT = "AsStatement";
+
         /** {@return the {@code VarHandle} hook for an {@code int} instance-field call, or {@code null}} */
         private static @Nullable String varHandleHook(String name, String descriptor) {
             if (!descriptor.startsWith("(L")) {
@@ -1507,19 +1517,20 @@ final class FieldAccessWeaver {
             // The getAnd forms and compareAndExchange are declared Object: the call site says
             // (int) when the result is used and void when it is a statement (#658); any other
             // result type is left alone.
-            boolean intOrVoid = tail.endsWith(")I") || tail.endsWith(")V");
+            boolean ignored = tail.endsWith(")V");
+            boolean intOrVoid = tail.endsWith(")I") || ignored;
             String intHook = switch (name) {
                 case "compareAndSet", "weakCompareAndSet", "weakCompareAndSetPlain",
                      "weakCompareAndSetAcquire", "weakCompareAndSetRelease" ->
                         "II)Z".equals(tail) ? name + "Int" : null;
                 case "compareAndExchange", "compareAndExchangeAcquire", "compareAndExchangeRelease" ->
-                        tail.startsWith("II)") && intOrVoid ? name + "Int" : null;
+                        !tail.startsWith("II)") || !intOrVoid ? null : ignored ? "intExchange" + AS_STATEMENT : name + "Int";
                 case "getAndSet", "getAndSetAcquire", "getAndSetRelease",
                      "getAndAdd", "getAndAddAcquire", "getAndAddRelease",
                      "getAndBitwiseOr", "getAndBitwiseOrAcquire", "getAndBitwiseOrRelease",
                      "getAndBitwiseAnd", "getAndBitwiseAndAcquire", "getAndBitwiseAndRelease",
                      "getAndBitwiseXor", "getAndBitwiseXorAcquire", "getAndBitwiseXorRelease" ->
-                        tail.startsWith("I)") && intOrVoid ? name + "Int" : null;
+                        !tail.startsWith("I)") || !intOrVoid ? null : ignored ? "intUpdate" + AS_STATEMENT : name + "Int";
                 case "set", "setVolatile", "setRelease", "setOpaque" ->
                         "I)V".equals(tail) ? name + "Int" : null;
                 // The acquiring reads, for publication and the check of a check-then-act (#1275, #1317).
@@ -1531,19 +1542,19 @@ final class FieldAccessWeaver {
             }
             // The same forms on a long field, for publication and check-then-act only: a long is
             // never a spinlock flag (#1275, #1317).
-            boolean longOrVoid = tail.endsWith(")J") || tail.endsWith(")V");
+            boolean longOrVoid = tail.endsWith(")J") || ignored;
             return switch (name) {
                 case "compareAndSet", "weakCompareAndSet", "weakCompareAndSetPlain",
                      "weakCompareAndSetAcquire", "weakCompareAndSetRelease" ->
                         "JJ)Z".equals(tail) ? name + "Long" : null;
                 case "compareAndExchange", "compareAndExchangeAcquire", "compareAndExchangeRelease" ->
-                        tail.startsWith("JJ)") && longOrVoid ? name + "Long" : null;
+                        !tail.startsWith("JJ)") || !longOrVoid ? null : ignored ? "longExchange" + AS_STATEMENT : name + "Long";
                 case "getAndSet", "getAndSetAcquire", "getAndSetRelease",
                      "getAndAdd", "getAndAddAcquire", "getAndAddRelease",
                      "getAndBitwiseOr", "getAndBitwiseOrAcquire", "getAndBitwiseOrRelease",
                      "getAndBitwiseAnd", "getAndBitwiseAndAcquire", "getAndBitwiseAndRelease",
                      "getAndBitwiseXor", "getAndBitwiseXorAcquire", "getAndBitwiseXorRelease" ->
-                        tail.startsWith("J)") && longOrVoid ? name + "Long" : null;
+                        !tail.startsWith("J)") || !longOrVoid ? null : ignored ? "longUpdate" + AS_STATEMENT : name + "Long";
                 case "set", "setVolatile", "setRelease", "setOpaque" ->
                         "J)V".equals(tail) ? name + "Long" : null;
                 case "getVolatile", "getAcquire" -> ")J".equals(tail) ? name + "Long" : null;
@@ -1559,6 +1570,10 @@ final class FieldAccessWeaver {
          * erased {@code Object} receiver and {@code int} values the registry declares instead.
          */
         private static String spinLockHookDescriptor(String owner, String hook, String descriptor) {
+            if (hook.endsWith(AS_STATEMENT)) {
+                return "(Ljava/lang/invoke/VarHandle;Ljava/lang/Object;"
+                        + descriptor.substring(descriptor.indexOf(';') + 1, descriptor.indexOf(')')) + "Ljava/lang/String;)V";
+            }
             if (VAR_HANDLE.equals(owner) && hook.endsWith("Long")) {
                 String prefix = "(Ljava/lang/invoke/VarHandle;Ljava/lang/Object;";
                 if ("getVolatileLong".equals(hook) || "getAcquireLong".equals(hook)) {
@@ -1591,28 +1606,6 @@ final class FieldAccessWeaver {
                 return "(Ljava/lang/invoke/VarHandle;Ljava/lang/Object;I)V";
             }
             return "(L" + owner + ";" + descriptor.substring(1);
-        }
-        /**
-         * Pops the value a {@code VarHandle} hook returns when its call site declared no result.
-         *
-         * <p>{@code getAndSet}, {@code getAndAdd} and {@code compareAndExchange} are declared to
-         * return {@code Object}, so a call used as a statement compiles with a {@code void}
-         * descriptor, while the hook that replaces it returns the {@code int} or {@code long}. One
-         * {@code POP} for an {@code int} or {@code boolean}, one {@code POP2} for a {@code long},
-         * which takes two stack slots, leaves the stack exactly as the void call would have:
-         * stack-neutral and branch-free (#658). A {@code POP} of a {@code long} left half of it on the
-         * stack, and the class failed verification as it loaded (#1494).
-         */
-        private void dropResultOfVoidCallSite(String owner, String hook, String descriptor) {
-            if (!descriptor.endsWith(")V")) {
-                return;
-            }
-            String hookDescriptor = spinLockHookDescriptor(owner, hook, descriptor);
-            if (hookDescriptor.endsWith(")J") || hookDescriptor.endsWith(")D")) {
-                super.visitInsn(Opcodes.POP2);
-            } else if (!hookDescriptor.endsWith(")V")) {
-                super.visitInsn(Opcodes.POP);
-            }
         }
 
         /**
@@ -1752,8 +1745,7 @@ final class FieldAccessWeaver {
 
         /**
          * Casts a {@code VarHandle} reference hook's {@code Object} result to the type the call
-         * site declared, or pops it where the site declared none, as
-         * {@link #dropResultOfVoidCallSite} does for a number.
+         * site declared, or pops it where the site declared none.
          *
          * <p>A signature-polymorphic call site is verified against its own declared result, and no
          * cast follows it in the bytecode, so the substituted {@code Object} must be narrowed where
@@ -1953,6 +1945,9 @@ final class FieldAccessWeaver {
             String descriptor = call.getDesc();
             String owner = atomicIntegerOwner(Opcodes.INVOKEVIRTUAL, call.getOwner(), name, descriptor);
             String hook = spinLockHook(Opcodes.INVOKEVIRTUAL, owner, name, descriptor);
+            if (hook != null && hook.endsWith(AS_STATEMENT)) {
+                return null; // takes the call's name as well, which a method reference passes nobody
+            }
             if (hook != null) {
                 return new Handle(Opcodes.H_INVOKESTATIC, REGISTRY,
                         AtomicStoreTaintAnalysis.isJudged(owner, name, descriptor) ? hook + "Unrelated" : hook,

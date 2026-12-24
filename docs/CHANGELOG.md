@@ -470,8 +470,13 @@ Releases 1.13.2 and older are in [CHANGELOG-ARCHIVE.md](CHANGELOG-ARCHIVE.md).
 - **`COUNT.getAndAdd(this, 1);` on a `long` field no longer throws under the agent.** Written as a statement, a
   `VarHandle` call may pass an `int` where the field is a `long`, `float` or `double`. With `fields=true` such a
   `getAndAdd`, `getAndSet`, `getAndBitwiseOr`, `getAndBitwiseAnd`, `getAndBitwiseXor` or `compareAndExchange` ended in a
-  `WrongMethodTypeException`. The other way round, `int old = (int) COUNT.getAndAdd(this, 1)` on a `long` field, which
-  the JDK refuses, runs under the agent.
+  `WrongMethodTypeException`. On an `Integer` or `Long` field that held `null`, `BOXED.getAndSet(this, 1);` ended in a
+  `NullPointerException`. Neither asks for the old value, so neither fails now.
+
+- **A second `WEIGHT.compareAndSet(this, 0, 1)` on a `float` field no longer throws under the agent.** A swap from 0 to 1
+  through a `VarHandle` was taken for a spin lock whatever the field's type, and asking later whether it was still held
+  read the field as an `int`. On a `float`, `double` or `Object` field that threw, and on an `Integer` one that was
+  `null` by then too. Only an `int` field is a spin lock now.
 
 - **Two threads that take turns through the same few states are no longer reported now and then.** A won swap is
   published just after it is made, and a reader that came in between took an older store of the same state for the

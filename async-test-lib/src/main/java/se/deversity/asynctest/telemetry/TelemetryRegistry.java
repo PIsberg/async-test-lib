@@ -19,8 +19,13 @@ import se.deversity.asynctest.diagnostics.MissedSignalDetector;
 import se.deversity.asynctest.diagnostics.SelfGuard;
 import org.jspecify.annotations.Nullable;
 
+import java.lang.invoke.MethodHandle;
+import java.lang.invoke.MethodHandles;
+import java.lang.invoke.MethodType;
 import java.lang.invoke.VarHandle;
+import java.lang.reflect.UndeclaredThrowableException;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -1117,13 +1122,15 @@ public final class TelemetryRegistry {
         }
         AgentConcurrencyUtilHooks.updaterSwapped(receiver, SpinLocks.fieldOf(handle));
         ControlledSchedule.point();
-        if (expected == 0 && update == 1) {
+        // Asked later whether it is still held, a lock reads its field as an int.
+        boolean takesLock = takesSpinLock(expected, update) && handle.varType() == int.class;
+        if (takesLock) {
             SpinLocks.aboutToAcquire(receiver, handle);
         }
         boolean won = swapValue(NumberIn.HANDLED_FIELD, receiver, SpinLocks.fieldOf(handle), expected, update,
-                !takesSpinLock(expected, update), intSlot(handle, receiver),
+                !takesLock, intSlot(handle, receiver),
                 () -> handle.withInvokeBehavior().compareAndSet(receiver, expected, update));
-        if (won && receiver != null && ((expected == 0 && update == 1) || (expected == 1 && update == 0))) {
+        if (won && receiver != null && (takesLock || (expected == 1 && update == 0))) {
             String field = SpinLocks.fieldOf(handle);
             if (field == null) {
                 // Neither the binding nor the handle names the field, so a plain write releasing
@@ -2701,11 +2708,7 @@ public final class TelemetryRegistry {
         AgentConcurrencyUtilHooks.updaterSwapped(receiver, ReferenceSlots.fieldOf(handle));
         ControlledSchedule.point();
         if (handle.varType().isAssignableFrom(Long.class)) {
-            return exchangeBoxed(receiver, ReferenceSlots.fieldOf(handle), expected, update, true,
-                    (held, next) -> handle.withInvokeBehavior().compareAndExchange(receiver, held, next));
-        }
-        if (handle.varType() != long.class) {
-            return asLong(handle.withInvokeBehavior().compareAndExchange(receiver, expected, update));
+            return asLong(exchangeBoxed(handle, receiver, ReferenceSlots.fieldOf(handle), expected, update, "compareAndExchange"));
         }
         return exchangeValue(NumberIn.HANDLED_FIELD, receiver, ReferenceSlots.fieldOf(handle), expected, update, true, longSlot(handle, receiver),
                 () -> (long) handle.withInvokeBehavior().compareAndExchange(receiver, expected, update));
@@ -2724,9 +2727,7 @@ public final class TelemetryRegistry {
     public static long compareAndExchangeAcquireLong(VarHandle handle, Object receiver, long expected, long update) {
         AgentConcurrencyUtilHooks.updaterSwapped(receiver, ReferenceSlots.fieldOf(handle));
         ControlledSchedule.point();
-        long witness = handle.varType() == long.class
-                ? (long) handle.withInvokeBehavior().compareAndExchangeAcquire(receiver, expected, update)
-                : asLong(handle.withInvokeBehavior().compareAndExchangeAcquire(receiver, expected, update));
+        long witness = (long) handle.withInvokeBehavior().compareAndExchangeAcquire(receiver, expected, update);
         longHandleLoaded(handle, receiver, witness);
         return witness;
     }
@@ -2745,11 +2746,7 @@ public final class TelemetryRegistry {
         AgentConcurrencyUtilHooks.updaterSwapped(receiver, ReferenceSlots.fieldOf(handle));
         ControlledSchedule.point();
         if (handle.varType().isAssignableFrom(Long.class)) {
-            return exchangeBoxed(receiver, ReferenceSlots.fieldOf(handle), expected, update, false,
-                    (held, next) -> handle.withInvokeBehavior().compareAndExchangeRelease(receiver, held, next));
-        }
-        if (handle.varType() != long.class) {
-            return asLong(handle.withInvokeBehavior().compareAndExchangeRelease(receiver, expected, update));
+            return asLong(exchangeBoxed(handle, receiver, ReferenceSlots.fieldOf(handle), expected, update, "compareAndExchangeRelease"));
         }
         return exchangeValue(NumberIn.HANDLED_FIELD, receiver, ReferenceSlots.fieldOf(handle), expected, update, false, longSlot(handle, receiver),
                 () -> (long) handle.withInvokeBehavior().compareAndExchangeRelease(receiver, expected, update));
@@ -2768,8 +2765,7 @@ public final class TelemetryRegistry {
         AgentConcurrencyUtilHooks.updaterSwapped(receiver, ReferenceSlots.fieldOf(handle));
         ControlledSchedule.point();
         longHandleStoring(handle, receiver, value);
-        long previous = handle.varType() == long.class ? (long) handle.withInvokeBehavior().getAndSet(receiver, value)
-                : asLong(handle.withInvokeBehavior().getAndSet(receiver, value));
+        long previous = (long) handle.withInvokeBehavior().getAndSet(receiver, value);
         longHandleLoaded(handle, receiver, previous);
         return previous;
     }
@@ -2786,8 +2782,7 @@ public final class TelemetryRegistry {
     public static long getAndSetAcquireLong(VarHandle handle, Object receiver, long value) {
         AgentConcurrencyUtilHooks.updaterSwapped(receiver, ReferenceSlots.fieldOf(handle));
         ControlledSchedule.point();
-        long previous = handle.varType() == long.class ? (long) handle.withInvokeBehavior().getAndSetAcquire(receiver, value)
-                : asLong(handle.withInvokeBehavior().getAndSetAcquire(receiver, value));
+        long previous = (long) handle.withInvokeBehavior().getAndSetAcquire(receiver, value);
         longHandleLoaded(handle, receiver, previous);
         return previous;
     }
@@ -2805,8 +2800,7 @@ public final class TelemetryRegistry {
         AgentConcurrencyUtilHooks.updaterSwapped(receiver, ReferenceSlots.fieldOf(handle));
         ControlledSchedule.point();
         longHandleStoring(handle, receiver, value);
-        return handle.varType() == long.class ? (long) handle.withInvokeBehavior().getAndSetRelease(receiver, value)
-                : asLong(handle.withInvokeBehavior().getAndSetRelease(receiver, value));
+        return (long) handle.withInvokeBehavior().getAndSetRelease(receiver, value);
     }
 
     /**
@@ -2821,10 +2815,7 @@ public final class TelemetryRegistry {
     public static long getAndAddLong(VarHandle handle, Object receiver, long delta) {
         AgentConcurrencyUtilHooks.updaterIncremented(receiver, ReferenceSlots.fieldOf(handle));
         ControlledSchedule.point();
-        if (handle.varType() != long.class) {
-            return asLong(handle.withInvokeBehavior().getAndAdd(receiver, delta));
-        }
-        String field = receiver == null ? null : ReferenceSlots.fieldOf(handle);
+        String field = handle.varType() == long.class && receiver != null ? ReferenceSlots.fieldOf(handle) : null;
         return field == null
                 ? (long) handle.withInvokeBehavior().getAndAdd(receiver, delta)
                 : longHandleUpdatePublishing(handle, receiver, field, HANDLE_ADD, delta);
@@ -2842,10 +2833,7 @@ public final class TelemetryRegistry {
     public static long getAndAddReleaseLong(VarHandle handle, Object receiver, long delta) {
         AgentConcurrencyUtilHooks.updaterIncremented(receiver, ReferenceSlots.fieldOf(handle));
         ControlledSchedule.point();
-        if (handle.varType() != long.class) {
-            return asLong(handle.withInvokeBehavior().getAndAddRelease(receiver, delta));
-        }
-        String field = receiver == null ? null : ReferenceSlots.fieldOf(handle);
+        String field = handle.varType() == long.class && receiver != null ? ReferenceSlots.fieldOf(handle) : null;
         return field == null
                 ? (long) handle.withInvokeBehavior().getAndAddRelease(receiver, delta)
                 : longHandleUpdatePublishing(handle, receiver, field, HANDLE_ADD, delta);
@@ -2863,9 +2851,6 @@ public final class TelemetryRegistry {
     public static long getAndAddAcquireLong(VarHandle handle, Object receiver, long delta) {
         AgentConcurrencyUtilHooks.updaterIncremented(receiver, ReferenceSlots.fieldOf(handle));
         ControlledSchedule.point();
-        if (handle.varType() != long.class) {
-            return asLong(handle.withInvokeBehavior().getAndAddAcquire(receiver, delta));
-        }
         return (long) handle.withInvokeBehavior().getAndAddAcquire(receiver, delta);
     }
 
@@ -2881,10 +2866,7 @@ public final class TelemetryRegistry {
     public static long getAndBitwiseOrLong(VarHandle handle, Object receiver, long mask) {
         AgentConcurrencyUtilHooks.updaterSwapped(receiver, ReferenceSlots.fieldOf(handle));
         ControlledSchedule.point();
-        if (handle.varType() != long.class) {
-            return asLong(handle.withInvokeBehavior().getAndBitwiseOr(receiver, mask));
-        }
-        String field = receiver == null ? null : ReferenceSlots.fieldOf(handle);
+        String field = handle.varType() == long.class && receiver != null ? ReferenceSlots.fieldOf(handle) : null;
         return field == null
                 ? (long) handle.withInvokeBehavior().getAndBitwiseOr(receiver, mask)
                 : longHandleUpdatePublishing(handle, receiver, field, HANDLE_OR, mask);
@@ -2902,10 +2884,7 @@ public final class TelemetryRegistry {
     public static long getAndBitwiseOrReleaseLong(VarHandle handle, Object receiver, long mask) {
         AgentConcurrencyUtilHooks.updaterSwapped(receiver, ReferenceSlots.fieldOf(handle));
         ControlledSchedule.point();
-        if (handle.varType() != long.class) {
-            return asLong(handle.withInvokeBehavior().getAndBitwiseOrRelease(receiver, mask));
-        }
-        String field = receiver == null ? null : ReferenceSlots.fieldOf(handle);
+        String field = handle.varType() == long.class && receiver != null ? ReferenceSlots.fieldOf(handle) : null;
         return field == null
                 ? (long) handle.withInvokeBehavior().getAndBitwiseOrRelease(receiver, mask)
                 : longHandleUpdatePublishing(handle, receiver, field, HANDLE_OR, mask);
@@ -2923,9 +2902,6 @@ public final class TelemetryRegistry {
     public static long getAndBitwiseOrAcquireLong(VarHandle handle, Object receiver, long mask) {
         AgentConcurrencyUtilHooks.updaterSwapped(receiver, ReferenceSlots.fieldOf(handle));
         ControlledSchedule.point();
-        if (handle.varType() != long.class) {
-            return asLong(handle.withInvokeBehavior().getAndBitwiseOrAcquire(receiver, mask));
-        }
         return (long) handle.withInvokeBehavior().getAndBitwiseOrAcquire(receiver, mask);
     }
 
@@ -2941,10 +2917,7 @@ public final class TelemetryRegistry {
     public static long getAndBitwiseAndLong(VarHandle handle, Object receiver, long mask) {
         AgentConcurrencyUtilHooks.updaterSwapped(receiver, ReferenceSlots.fieldOf(handle));
         ControlledSchedule.point();
-        if (handle.varType() != long.class) {
-            return asLong(handle.withInvokeBehavior().getAndBitwiseAnd(receiver, mask));
-        }
-        String field = receiver == null ? null : ReferenceSlots.fieldOf(handle);
+        String field = handle.varType() == long.class && receiver != null ? ReferenceSlots.fieldOf(handle) : null;
         return field == null
                 ? (long) handle.withInvokeBehavior().getAndBitwiseAnd(receiver, mask)
                 : longHandleUpdatePublishing(handle, receiver, field, HANDLE_AND, mask);
@@ -2962,10 +2935,7 @@ public final class TelemetryRegistry {
     public static long getAndBitwiseAndReleaseLong(VarHandle handle, Object receiver, long mask) {
         AgentConcurrencyUtilHooks.updaterSwapped(receiver, ReferenceSlots.fieldOf(handle));
         ControlledSchedule.point();
-        if (handle.varType() != long.class) {
-            return asLong(handle.withInvokeBehavior().getAndBitwiseAndRelease(receiver, mask));
-        }
-        String field = receiver == null ? null : ReferenceSlots.fieldOf(handle);
+        String field = handle.varType() == long.class && receiver != null ? ReferenceSlots.fieldOf(handle) : null;
         return field == null
                 ? (long) handle.withInvokeBehavior().getAndBitwiseAndRelease(receiver, mask)
                 : longHandleUpdatePublishing(handle, receiver, field, HANDLE_AND, mask);
@@ -2983,9 +2953,6 @@ public final class TelemetryRegistry {
     public static long getAndBitwiseAndAcquireLong(VarHandle handle, Object receiver, long mask) {
         AgentConcurrencyUtilHooks.updaterSwapped(receiver, ReferenceSlots.fieldOf(handle));
         ControlledSchedule.point();
-        if (handle.varType() != long.class) {
-            return asLong(handle.withInvokeBehavior().getAndBitwiseAndAcquire(receiver, mask));
-        }
         return (long) handle.withInvokeBehavior().getAndBitwiseAndAcquire(receiver, mask);
     }
 
@@ -3001,10 +2968,7 @@ public final class TelemetryRegistry {
     public static long getAndBitwiseXorLong(VarHandle handle, Object receiver, long mask) {
         AgentConcurrencyUtilHooks.updaterSwapped(receiver, ReferenceSlots.fieldOf(handle));
         ControlledSchedule.point();
-        if (handle.varType() != long.class) {
-            return asLong(handle.withInvokeBehavior().getAndBitwiseXor(receiver, mask));
-        }
-        String field = receiver == null ? null : ReferenceSlots.fieldOf(handle);
+        String field = handle.varType() == long.class && receiver != null ? ReferenceSlots.fieldOf(handle) : null;
         return field == null
                 ? (long) handle.withInvokeBehavior().getAndBitwiseXor(receiver, mask)
                 : longHandleUpdatePublishing(handle, receiver, field, HANDLE_XOR, mask);
@@ -3022,10 +2986,7 @@ public final class TelemetryRegistry {
     public static long getAndBitwiseXorReleaseLong(VarHandle handle, Object receiver, long mask) {
         AgentConcurrencyUtilHooks.updaterSwapped(receiver, ReferenceSlots.fieldOf(handle));
         ControlledSchedule.point();
-        if (handle.varType() != long.class) {
-            return asLong(handle.withInvokeBehavior().getAndBitwiseXorRelease(receiver, mask));
-        }
-        String field = receiver == null ? null : ReferenceSlots.fieldOf(handle);
+        String field = handle.varType() == long.class && receiver != null ? ReferenceSlots.fieldOf(handle) : null;
         return field == null
                 ? (long) handle.withInvokeBehavior().getAndBitwiseXorRelease(receiver, mask)
                 : longHandleUpdatePublishing(handle, receiver, field, HANDLE_XOR, mask);
@@ -3043,9 +3004,6 @@ public final class TelemetryRegistry {
     public static long getAndBitwiseXorAcquireLong(VarHandle handle, Object receiver, long mask) {
         AgentConcurrencyUtilHooks.updaterSwapped(receiver, ReferenceSlots.fieldOf(handle));
         ControlledSchedule.point();
-        if (handle.varType() != long.class) {
-            return asLong(handle.withInvokeBehavior().getAndBitwiseXorAcquire(receiver, mask));
-        }
         return (long) handle.withInvokeBehavior().getAndBitwiseXorAcquire(receiver, mask);
     }
 
@@ -3440,58 +3398,245 @@ public final class TelemetryRegistry {
     }
 
     /**
-     * {@link #exchangeValue} for a field of a boxed type, which the JDK compares by identity: whether it won is told by
+     * A compare-and-exchange of a field of a boxed type, which the JDK compares by identity: whether it won is told by
      * the very object, not by its number.
      *
-     * @param exchange the compare-and-exchange the call site named, given the box expected and the one to store
+     * @param call the form the call site named
+     * @return the witness, which may be no number at all: only a program that asks for one minds that
      */
     @SuppressWarnings("ReferenceEquality") // as the field compares
-    private static long exchangeBoxed(@Nullable Object owner, @Nullable String field, Long expected, Long update,
-                                      boolean reads, BinaryOperator<Object> exchange) {
+    private static @Nullable Object exchangeBoxed(VarHandle handle, Object receiver, @Nullable String field,
+                                                  Number expected, Number update, String call) {
+        VarHandle slot = handle.withInvokeBehavior();
+        if ("compareAndExchangeAcquire".equals(call)) {
+            Object found = slot.compareAndExchangeAcquire(receiver, expected, update);
+            boxedFound(receiver, field, found, expected);
+            return found;
+        }
+        boolean reads = "compareAndExchange".equals(call);
         Object[] witness = new Object[1];
-        boolean won = swapValue(NumberIn.HANDLED_FIELD, owner, field, expected, update, reads, null, () -> {
-            witness[0] = exchange.apply(expected, update);
+        boolean won = swapValue(NumberIn.HANDLED_FIELD, receiver, field, expected.longValue(), update.longValue(), reads, null, () -> {
+            witness[0] = reads ? slot.compareAndExchange(receiver, expected, update)
+                    : slot.compareAndExchangeRelease(receiver, expected, update);
             return witness[0] == expected; // NOPMD CompareObjectsWithEquals - identity
         });
-        if (!won && reads && field != null && witness[0] instanceof Long found) {
-            HappensBefore.acquireVolatile(owner, field, found);
+        if (!won && reads) {
+            boxedFound(receiver, field, witness[0], expected);
         }
-        return asLong(witness[0]);
+        return witness[0];
     }
 
-    // ---- Numbers given to a field of another type ----------------------------------------------
-    //
-    // A handle takes an int for a long field, and a call site that ignores the result says nothing of the
-    // field's type: COUNT.getAndAdd(this, 1) reads the same on both. The weaver sees only what the site
-    // passes, so a hook may get a handle of a wider field, where the JDK's own call works.
-
-    /**
-     * What an {@code int} hook does through a handle of a field that is no {@code int}: the {@code long} hook's work
-     * for a {@code long} field, else the call as the program wrote it.
-     *
-     * @return the previous value where an {@code int} holds it, which only a program that ignores it gets here
-     */
-    private static int inFieldOfAnotherType(VarHandle handle, LongSupplier ofLong, Supplier<@Nullable Object> asWritten) {
-        if (handle.varType() == long.class) {
-            return (int) ofLong.getAsLong();
+    /** The acquire half of a read that found {@code found} in a field of a boxed type, a number like {@code given}. */
+    private static void boxedFound(@Nullable Object receiver, @Nullable String field, @Nullable Object found, Number given) {
+        if (receiver != null && field != null && found instanceof Number number && found.getClass() == given.getClass()) {
+            HappensBefore.acquireVolatile(receiver, field, number.longValue());
         }
-        ControlledSchedule.point();
-        return (int) asLong(asWritten.get());
     }
 
-    /**
-     * {@return {@code previous} where a {@code long} holds it, else 0} A program that reads the answer of such a call as
-     * a number gets one the field's type widens to; for any other type the JDK refuses its call.
-     */
-    private static long asLong(@Nullable Object previous) {
-        return switch (previous) {
+    /** {@return {@code found} as a call site that asks for a {@code long} gets it, which throws as the JDK does} */
+    private static long asLong(@Nullable Object found) {
+        return switch (found) {
             case Long value -> value;
             case Integer value -> value;
             case Short value -> value;
             case Byte value -> value;
             case Character value -> value;
-            case null, default -> 0L;
+            case null -> throw new NullPointerException("the field held null");
+            default -> throw new ClassCastException("a " + found.getClass().getName() + " is no long");
         };
+    }
+
+    /** {@link #asLong} for one that asks for an {@code int}. */
+    private static int asInt(@Nullable Object found) {
+        if (found instanceof Long) {
+            throw new ClassCastException("a java.lang.Long is no int");
+        }
+        return (int) asLong(found);
+    }
+
+    // ---- Updates and exchanges whose answer the program ignores --------------------------------
+    //
+    // As a statement, a call through a handle says nothing of the field's type: COUNT.getAndAdd(this, 1) reads the same
+    // where the field is an int, a long or a float, and BOXED.getAndSet(this, 1) minds no null. A hook that answers a
+    // number would throw where the program does not. So these are told which call it was, and answer nothing.
+
+    /**
+     * Weaves a {@code VarHandle.getAnd...} form given an {@code int}, whose answer the call site ignores.
+     *
+     * @param handle   the handle the call site invoked
+     * @param receiver the object whose field the slot is
+     * @param operand  the value to store, add or combine
+     * @param call     the form's name, with {@code Unrelated} after it where the hook for a used answer has it
+     * @since 1.17.0
+     */
+    public static void intUpdateAsStatement(VarHandle handle, Object receiver, int operand, String call) {
+        if (handle.varType() == long.class) {
+            longUpdateAsStatement(handle, receiver, operand, call);
+        } else if (handle.varType() == int.class) {
+            switch (call) {
+                case "getAndSet" -> getAndSetInt(handle, receiver, operand);
+                case "getAndSetAcquire" -> getAndSetAcquireInt(handle, receiver, operand);
+                case "getAndSetRelease" -> getAndSetReleaseInt(handle, receiver, operand);
+                case "getAndAdd" -> getAndAddInt(handle, receiver, operand);
+                case "getAndAddUnrelated" -> getAndAddIntUnrelated(handle, receiver, operand);
+                case "getAndAddAcquire" -> getAndAddAcquireInt(handle, receiver, operand);
+                case "getAndAddAcquireUnrelated" -> getAndAddAcquireIntUnrelated(handle, receiver, operand);
+                case "getAndAddRelease" -> getAndAddReleaseInt(handle, receiver, operand);
+                case "getAndAddReleaseUnrelated" -> getAndAddReleaseIntUnrelated(handle, receiver, operand);
+                case "getAndBitwiseOr" -> getAndBitwiseOrInt(handle, receiver, operand);
+                case "getAndBitwiseOrAcquire" -> getAndBitwiseOrAcquireInt(handle, receiver, operand);
+                case "getAndBitwiseOrRelease" -> getAndBitwiseOrReleaseInt(handle, receiver, operand);
+                case "getAndBitwiseAnd" -> getAndBitwiseAndInt(handle, receiver, operand);
+                case "getAndBitwiseAndAcquire" -> getAndBitwiseAndAcquireInt(handle, receiver, operand);
+                case "getAndBitwiseAndRelease" -> getAndBitwiseAndReleaseInt(handle, receiver, operand);
+                case "getAndBitwiseXor" -> getAndBitwiseXorInt(handle, receiver, operand);
+                case "getAndBitwiseXorAcquire" -> getAndBitwiseXorAcquireInt(handle, receiver, operand);
+                case "getAndBitwiseXorRelease" -> getAndBitwiseXorReleaseInt(handle, receiver, operand);
+                default -> throw new IllegalArgumentException(call);
+            }
+        } else {
+            updateAsWritten(handle, receiver, SpinLocks.fieldOf(handle), operand, call,
+                    form -> caller(form, int.class, 1).invokeExact(handle.withInvokeBehavior(), receiver, operand));
+        }
+    }
+
+    /**
+     * {@link #intUpdateAsStatement} for a call given a {@code long}.
+     *
+     * @param handle   the handle the call site invoked
+     * @param receiver the object whose field the slot is
+     * @param operand  the value to store, add or combine
+     * @param call     the form's name, as {@link #intUpdateAsStatement} takes it
+     * @since 1.17.0
+     */
+    public static void longUpdateAsStatement(VarHandle handle, Object receiver, long operand, String call) {
+        if (handle.varType() == long.class) {
+            switch (call) {
+                case "getAndSet" -> getAndSetLong(handle, receiver, operand);
+                case "getAndSetAcquire" -> getAndSetAcquireLong(handle, receiver, operand);
+                case "getAndSetRelease" -> getAndSetReleaseLong(handle, receiver, operand);
+                case "getAndAdd" -> getAndAddLong(handle, receiver, operand);
+                case "getAndAddUnrelated" -> getAndAddLongUnrelated(handle, receiver, operand);
+                case "getAndAddAcquire" -> getAndAddAcquireLong(handle, receiver, operand);
+                case "getAndAddAcquireUnrelated" -> getAndAddAcquireLongUnrelated(handle, receiver, operand);
+                case "getAndAddRelease" -> getAndAddReleaseLong(handle, receiver, operand);
+                case "getAndAddReleaseUnrelated" -> getAndAddReleaseLongUnrelated(handle, receiver, operand);
+                case "getAndBitwiseOr" -> getAndBitwiseOrLong(handle, receiver, operand);
+                case "getAndBitwiseOrAcquire" -> getAndBitwiseOrAcquireLong(handle, receiver, operand);
+                case "getAndBitwiseOrRelease" -> getAndBitwiseOrReleaseLong(handle, receiver, operand);
+                case "getAndBitwiseAnd" -> getAndBitwiseAndLong(handle, receiver, operand);
+                case "getAndBitwiseAndAcquire" -> getAndBitwiseAndAcquireLong(handle, receiver, operand);
+                case "getAndBitwiseAndRelease" -> getAndBitwiseAndReleaseLong(handle, receiver, operand);
+                case "getAndBitwiseXor" -> getAndBitwiseXorLong(handle, receiver, operand);
+                case "getAndBitwiseXorAcquire" -> getAndBitwiseXorAcquireLong(handle, receiver, operand);
+                case "getAndBitwiseXorRelease" -> getAndBitwiseXorReleaseLong(handle, receiver, operand);
+                default -> throw new IllegalArgumentException(call);
+            }
+        } else {
+            updateAsWritten(handle, receiver, ReferenceSlots.fieldOf(handle), operand, call,
+                    form -> caller(form, long.class, 1).invokeExact(handle.withInvokeBehavior(), receiver, operand));
+        }
+    }
+
+    /**
+     * Weaves a {@code VarHandle.compareAndExchange} form given {@code int}s, whose witness the call site ignores.
+     *
+     * @param handle   the handle the call site invoked
+     * @param receiver the object whose field the slot is
+     * @param expected the value the field must hold
+     * @param update   the value to store
+     * @param call     the form's name
+     * @since 1.17.0
+     */
+    public static void intExchangeAsStatement(VarHandle handle, Object receiver, int expected, int update, String call) {
+        if (handle.varType() == long.class) {
+            longExchangeAsStatement(handle, receiver, expected, update, call);
+        } else if (handle.varType() == int.class) {
+            switch (call) {
+                case "compareAndExchange" -> compareAndExchangeInt(handle, receiver, expected, update);
+                case "compareAndExchangeAcquire" -> compareAndExchangeAcquireInt(handle, receiver, expected, update);
+                case "compareAndExchangeRelease" -> compareAndExchangeReleaseInt(handle, receiver, expected, update);
+                default -> throw new IllegalArgumentException(call);
+            }
+        } else if (handle.varType().isAssignableFrom(Integer.class)) {
+            AgentConcurrencyUtilHooks.updaterSwapped(receiver, SpinLocks.fieldOf(handle));
+            ControlledSchedule.point();
+            exchangeBoxed(handle, receiver, SpinLocks.fieldOf(handle), expected, update, call);
+        } else {
+            ControlledSchedule.point();
+            made(call, form -> caller(form, int.class, 2).invokeExact(handle.withInvokeBehavior(), receiver, expected, update));
+        }
+    }
+
+    /**
+     * {@link #intExchangeAsStatement} for a call given {@code long}s.
+     *
+     * @param handle   the handle the call site invoked
+     * @param receiver the object whose field the slot is
+     * @param expected the value the field must hold
+     * @param update   the value to store
+     * @param call     the form's name
+     * @since 1.17.0
+     */
+    public static void longExchangeAsStatement(VarHandle handle, Object receiver, long expected, long update, String call) {
+        if (handle.varType() == long.class) {
+            switch (call) {
+                case "compareAndExchange" -> compareAndExchangeLong(handle, receiver, expected, update);
+                case "compareAndExchangeAcquire" -> compareAndExchangeAcquireLong(handle, receiver, expected, update);
+                case "compareAndExchangeRelease" -> compareAndExchangeReleaseLong(handle, receiver, expected, update);
+                default -> throw new IllegalArgumentException(call);
+            }
+        } else if (handle.varType().isAssignableFrom(Long.class)) {
+            AgentConcurrencyUtilHooks.updaterSwapped(receiver, ReferenceSlots.fieldOf(handle));
+            ControlledSchedule.point();
+            exchangeBoxed(handle, receiver, ReferenceSlots.fieldOf(handle), expected, update, call);
+        } else {
+            ControlledSchedule.point();
+            made(call, form -> caller(form, long.class, 2).invokeExact(handle.withInvokeBehavior(), receiver, expected, update));
+        }
+    }
+
+    /**
+     * An update of a field that is neither an {@code int} nor a {@code long}, as the program wrote it. A
+     * {@code getAndSet} of one that holds the boxed number publishes it, and comes after the store of what it found.
+     */
+    private static void updateAsWritten(VarHandle handle, Object receiver, @Nullable String field, Number operand,
+                                        String call, AsWritten update) {
+        boolean follows = receiver != null && call.startsWith("getAndSet")
+                && handle.varType().isAssignableFrom(operand.getClass());
+        if (follows) {
+            AgentConcurrencyUtilHooks.updaterSwapped(receiver, field);
+        }
+        ControlledSchedule.point();
+        if (follows && field != null && !call.endsWith("Acquire")) {
+            HappensBefore.releaseVolatile(receiver, field, operand.longValue());
+        }
+        Object found = made(call, update);
+        if (follows && !call.endsWith("Release")) {
+            boxedFound(receiver, field, found, operand);
+        }
+    }
+
+    /** A call through a handle, made by its name. */
+    @FunctionalInterface
+    private interface AsWritten {
+        @Nullable Object make(String form) throws Throwable;
+    }
+
+    private static @Nullable Object made(String call, AsWritten written) {
+        try {
+            return written.make(call.endsWith("Unrelated") ? call.substring(0, call.length() - "Unrelated".length()) : call);
+        } catch (RuntimeException | Error e) {
+            throw e;
+        } catch (Throwable e) { // NOPMD - what a handle does throws nothing checked
+            throw new UndeclaredThrowableException(e);
+        }
+    }
+
+    /** {@return what calls {@code form} as a call site does that passes {@code operands} numbers of {@code type}} */
+    private static MethodHandle caller(String form, Class<?> type, int operands) {
+        return MethodHandles.varHandleInvoker(VarHandle.AccessMode.valueFromMethodName(form),
+                MethodType.methodType(Object.class, Object.class).appendParameterTypes(Collections.nCopies(operands, type)));
     }
 
     /**
@@ -5056,10 +5201,6 @@ public final class TelemetryRegistry {
      * @since 1.12.1
      */
     public static int getAndSetInt(VarHandle handle, Object receiver, int value) {
-        if (handle.varType() != int.class) {
-            return inFieldOfAnotherType(handle, () -> getAndSetLong(handle, receiver, value),
-                    () -> handle.withInvokeBehavior().getAndSet(receiver, value));
-        }
         AgentConcurrencyUtilHooks.updaterSwapped(receiver, SpinLocks.fieldOf(handle));
         ControlledSchedule.point();
         handleStoring(handle, receiver, value);
@@ -5081,13 +5222,9 @@ public final class TelemetryRegistry {
      * @since 1.12.1
      */
     public static int getAndAddInt(VarHandle handle, Object receiver, int delta) {
-        if (handle.varType() != int.class) {
-            return inFieldOfAnotherType(handle, () -> getAndAddLong(handle, receiver, delta),
-                    () -> handle.withInvokeBehavior().getAndAdd(receiver, delta));
-        }
         AgentConcurrencyUtilHooks.updaterIncremented(receiver, SpinLocks.fieldOf(handle));
         ControlledSchedule.point();
-        String field = receiver == null ? null : SpinLocks.fieldOf(handle);
+        String field = handle.varType() == int.class && receiver != null ? SpinLocks.fieldOf(handle) : null;
         int previous = field == null
                 ? (int) handle.withInvokeBehavior().getAndAdd(receiver, delta)
                 : handleUpdatePublishing(handle, receiver, field, HANDLE_ADD, delta);
@@ -5110,12 +5247,11 @@ public final class TelemetryRegistry {
      */
     public static int compareAndExchangeInt(VarHandle handle, Object receiver, int expected,
                                             int update) {
-        if (handle.varType() != int.class) {
-            return inFieldOfAnotherType(handle, () -> compareAndExchangeLong(handle, receiver, expected, update),
-                    () -> handle.withInvokeBehavior().compareAndExchange(receiver, expected, update));
-        }
         AgentConcurrencyUtilHooks.updaterSwapped(receiver, SpinLocks.fieldOf(handle));
         ControlledSchedule.point();
+        if (handle.varType().isAssignableFrom(Integer.class)) {
+            return asInt(exchangeBoxed(handle, receiver, SpinLocks.fieldOf(handle), expected, update, "compareAndExchange"));
+        }
         int witness = (int) exchangeValue(NumberIn.HANDLED_FIELD, receiver, SpinLocks.fieldOf(handle), expected, update, true,
                 intSlot(handle, receiver),
                 () -> (int) handle.withInvokeBehavior().compareAndExchange(receiver, expected, update));
@@ -5606,10 +5742,6 @@ public final class TelemetryRegistry {
      * @since 1.12.2
      */
     public static int getAndSetAcquireInt(VarHandle handle, Object receiver, int value) {
-        if (handle.varType() != int.class) {
-            return inFieldOfAnotherType(handle, () -> getAndSetAcquireLong(handle, receiver, value),
-                    () -> handle.withInvokeBehavior().getAndSetAcquire(receiver, value));
-        }
         AgentConcurrencyUtilHooks.updaterSwapped(receiver, SpinLocks.fieldOf(handle));
         ControlledSchedule.point();
         int previous = (int) handle.withInvokeBehavior().getAndSetAcquire(receiver, value);
@@ -5628,10 +5760,6 @@ public final class TelemetryRegistry {
      * @since 1.12.2
      */
     public static int getAndSetReleaseInt(VarHandle handle, Object receiver, int value) {
-        if (handle.varType() != int.class) {
-            return inFieldOfAnotherType(handle, () -> getAndSetReleaseLong(handle, receiver, value),
-                    () -> handle.withInvokeBehavior().getAndSetRelease(receiver, value));
-        }
         AgentConcurrencyUtilHooks.updaterSwapped(receiver, SpinLocks.fieldOf(handle));
         ControlledSchedule.point();
         handleStoring(handle, receiver, value);
@@ -5650,10 +5778,6 @@ public final class TelemetryRegistry {
      * @since 1.12.2
      */
     public static int getAndAddAcquireInt(VarHandle handle, Object receiver, int delta) {
-        if (handle.varType() != int.class) {
-            return inFieldOfAnotherType(handle, () -> getAndAddAcquireLong(handle, receiver, delta),
-                    () -> handle.withInvokeBehavior().getAndAddAcquire(receiver, delta));
-        }
         AgentConcurrencyUtilHooks.updaterIncremented(receiver, SpinLocks.fieldOf(handle));
         ControlledSchedule.point();
         int previous = (int) handle.withInvokeBehavior().getAndAddAcquire(receiver, delta);
@@ -5671,13 +5795,9 @@ public final class TelemetryRegistry {
      * @since 1.12.2
      */
     public static int getAndAddReleaseInt(VarHandle handle, Object receiver, int delta) {
-        if (handle.varType() != int.class) {
-            return inFieldOfAnotherType(handle, () -> getAndAddReleaseLong(handle, receiver, delta),
-                    () -> handle.withInvokeBehavior().getAndAddRelease(receiver, delta));
-        }
         AgentConcurrencyUtilHooks.updaterIncremented(receiver, SpinLocks.fieldOf(handle));
         ControlledSchedule.point();
-        String field = receiver == null ? null : SpinLocks.fieldOf(handle);
+        String field = handle.varType() == int.class && receiver != null ? SpinLocks.fieldOf(handle) : null;
         int previous = field == null
                 ? (int) handle.withInvokeBehavior().getAndAddRelease(receiver, delta)
                 : handleUpdatePublishing(handle, receiver, field, HANDLE_ADD, delta);
@@ -5698,10 +5818,6 @@ public final class TelemetryRegistry {
      */
     public static int compareAndExchangeAcquireInt(VarHandle handle, Object receiver, int expected,
                                                    int update) {
-        if (handle.varType() != int.class) {
-            return inFieldOfAnotherType(handle, () -> compareAndExchangeAcquireLong(handle, receiver, expected, update),
-                    () -> handle.withInvokeBehavior().compareAndExchangeAcquire(receiver, expected, update));
-        }
         AgentConcurrencyUtilHooks.updaterSwapped(receiver, SpinLocks.fieldOf(handle));
         ControlledSchedule.point();
         int witness = (int) handle.withInvokeBehavior()
@@ -5726,12 +5842,11 @@ public final class TelemetryRegistry {
      */
     public static int compareAndExchangeReleaseInt(VarHandle handle, Object receiver, int expected,
                                                    int update) {
-        if (handle.varType() != int.class) {
-            return inFieldOfAnotherType(handle, () -> compareAndExchangeReleaseLong(handle, receiver, expected, update),
-                    () -> handle.withInvokeBehavior().compareAndExchangeRelease(receiver, expected, update));
-        }
         AgentConcurrencyUtilHooks.updaterSwapped(receiver, SpinLocks.fieldOf(handle));
         ControlledSchedule.point();
+        if (handle.varType().isAssignableFrom(Integer.class)) {
+            return asInt(exchangeBoxed(handle, receiver, SpinLocks.fieldOf(handle), expected, update, "compareAndExchangeRelease"));
+        }
         int witness = (int) exchangeValue(NumberIn.HANDLED_FIELD, receiver, SpinLocks.fieldOf(handle), expected, update, false, intSlot(handle, receiver),
                 () -> (int) handle.withInvokeBehavior().compareAndExchangeRelease(receiver, expected, update));
         if (witness == expected) {
@@ -5802,13 +5917,9 @@ public final class TelemetryRegistry {
      * @since 1.12.2
      */
     public static int getAndBitwiseOrInt(VarHandle handle, Object receiver, int mask) {
-        if (handle.varType() != int.class) {
-            return inFieldOfAnotherType(handle, () -> getAndBitwiseOrLong(handle, receiver, mask),
-                    () -> handle.withInvokeBehavior().getAndBitwiseOr(receiver, mask));
-        }
         AgentConcurrencyUtilHooks.updaterSwapped(receiver, SpinLocks.fieldOf(handle));
         ControlledSchedule.point();
-        String field = receiver == null ? null : SpinLocks.fieldOf(handle);
+        String field = handle.varType() == int.class && receiver != null ? SpinLocks.fieldOf(handle) : null;
         int previous = field == null
                 ? (int) handle.withInvokeBehavior().getAndBitwiseOr(receiver, mask)
                 : handleUpdatePublishing(handle, receiver, field, HANDLE_OR, mask);
@@ -5826,10 +5937,6 @@ public final class TelemetryRegistry {
      * @since 1.12.2
      */
     public static int getAndBitwiseOrAcquireInt(VarHandle handle, Object receiver, int mask) {
-        if (handle.varType() != int.class) {
-            return inFieldOfAnotherType(handle, () -> getAndBitwiseOrAcquireLong(handle, receiver, mask),
-                    () -> handle.withInvokeBehavior().getAndBitwiseOrAcquire(receiver, mask));
-        }
         AgentConcurrencyUtilHooks.updaterSwapped(receiver, SpinLocks.fieldOf(handle));
         ControlledSchedule.point();
         int previous = (int) handle.withInvokeBehavior().getAndBitwiseOrAcquire(receiver, mask);
@@ -5847,13 +5954,9 @@ public final class TelemetryRegistry {
      * @since 1.12.2
      */
     public static int getAndBitwiseOrReleaseInt(VarHandle handle, Object receiver, int mask) {
-        if (handle.varType() != int.class) {
-            return inFieldOfAnotherType(handle, () -> getAndBitwiseOrReleaseLong(handle, receiver, mask),
-                    () -> handle.withInvokeBehavior().getAndBitwiseOrRelease(receiver, mask));
-        }
         AgentConcurrencyUtilHooks.updaterSwapped(receiver, SpinLocks.fieldOf(handle));
         ControlledSchedule.point();
-        String field = receiver == null ? null : SpinLocks.fieldOf(handle);
+        String field = handle.varType() == int.class && receiver != null ? SpinLocks.fieldOf(handle) : null;
         int previous = field == null
                 ? (int) handle.withInvokeBehavior().getAndBitwiseOrRelease(receiver, mask)
                 : handleUpdatePublishing(handle, receiver, field, HANDLE_OR, mask);
@@ -5871,13 +5974,9 @@ public final class TelemetryRegistry {
      * @since 1.12.2
      */
     public static int getAndBitwiseAndInt(VarHandle handle, Object receiver, int mask) {
-        if (handle.varType() != int.class) {
-            return inFieldOfAnotherType(handle, () -> getAndBitwiseAndLong(handle, receiver, mask),
-                    () -> handle.withInvokeBehavior().getAndBitwiseAnd(receiver, mask));
-        }
         AgentConcurrencyUtilHooks.updaterSwapped(receiver, SpinLocks.fieldOf(handle));
         ControlledSchedule.point();
-        String field = receiver == null ? null : SpinLocks.fieldOf(handle);
+        String field = handle.varType() == int.class && receiver != null ? SpinLocks.fieldOf(handle) : null;
         int previous = field == null
                 ? (int) handle.withInvokeBehavior().getAndBitwiseAnd(receiver, mask)
                 : handleUpdatePublishing(handle, receiver, field, HANDLE_AND, mask);
@@ -5895,10 +5994,6 @@ public final class TelemetryRegistry {
      * @since 1.12.2
      */
     public static int getAndBitwiseAndAcquireInt(VarHandle handle, Object receiver, int mask) {
-        if (handle.varType() != int.class) {
-            return inFieldOfAnotherType(handle, () -> getAndBitwiseAndAcquireLong(handle, receiver, mask),
-                    () -> handle.withInvokeBehavior().getAndBitwiseAndAcquire(receiver, mask));
-        }
         AgentConcurrencyUtilHooks.updaterSwapped(receiver, SpinLocks.fieldOf(handle));
         ControlledSchedule.point();
         int previous = (int) handle.withInvokeBehavior().getAndBitwiseAndAcquire(receiver, mask);
@@ -5916,13 +6011,9 @@ public final class TelemetryRegistry {
      * @since 1.12.2
      */
     public static int getAndBitwiseAndReleaseInt(VarHandle handle, Object receiver, int mask) {
-        if (handle.varType() != int.class) {
-            return inFieldOfAnotherType(handle, () -> getAndBitwiseAndReleaseLong(handle, receiver, mask),
-                    () -> handle.withInvokeBehavior().getAndBitwiseAndRelease(receiver, mask));
-        }
         AgentConcurrencyUtilHooks.updaterSwapped(receiver, SpinLocks.fieldOf(handle));
         ControlledSchedule.point();
-        String field = receiver == null ? null : SpinLocks.fieldOf(handle);
+        String field = handle.varType() == int.class && receiver != null ? SpinLocks.fieldOf(handle) : null;
         int previous = field == null
                 ? (int) handle.withInvokeBehavior().getAndBitwiseAndRelease(receiver, mask)
                 : handleUpdatePublishing(handle, receiver, field, HANDLE_AND, mask);
@@ -5940,13 +6031,9 @@ public final class TelemetryRegistry {
      * @since 1.12.2
      */
     public static int getAndBitwiseXorInt(VarHandle handle, Object receiver, int mask) {
-        if (handle.varType() != int.class) {
-            return inFieldOfAnotherType(handle, () -> getAndBitwiseXorLong(handle, receiver, mask),
-                    () -> handle.withInvokeBehavior().getAndBitwiseXor(receiver, mask));
-        }
         AgentConcurrencyUtilHooks.updaterSwapped(receiver, SpinLocks.fieldOf(handle));
         ControlledSchedule.point();
-        String field = receiver == null ? null : SpinLocks.fieldOf(handle);
+        String field = handle.varType() == int.class && receiver != null ? SpinLocks.fieldOf(handle) : null;
         int previous = field == null
                 ? (int) handle.withInvokeBehavior().getAndBitwiseXor(receiver, mask)
                 : handleUpdatePublishing(handle, receiver, field, HANDLE_XOR, mask);
@@ -5964,10 +6051,6 @@ public final class TelemetryRegistry {
      * @since 1.12.2
      */
     public static int getAndBitwiseXorAcquireInt(VarHandle handle, Object receiver, int mask) {
-        if (handle.varType() != int.class) {
-            return inFieldOfAnotherType(handle, () -> getAndBitwiseXorAcquireLong(handle, receiver, mask),
-                    () -> handle.withInvokeBehavior().getAndBitwiseXorAcquire(receiver, mask));
-        }
         AgentConcurrencyUtilHooks.updaterSwapped(receiver, SpinLocks.fieldOf(handle));
         ControlledSchedule.point();
         int previous = (int) handle.withInvokeBehavior().getAndBitwiseXorAcquire(receiver, mask);
@@ -5985,13 +6068,9 @@ public final class TelemetryRegistry {
      * @since 1.12.2
      */
     public static int getAndBitwiseXorReleaseInt(VarHandle handle, Object receiver, int mask) {
-        if (handle.varType() != int.class) {
-            return inFieldOfAnotherType(handle, () -> getAndBitwiseXorReleaseLong(handle, receiver, mask),
-                    () -> handle.withInvokeBehavior().getAndBitwiseXorRelease(receiver, mask));
-        }
         AgentConcurrencyUtilHooks.updaterSwapped(receiver, SpinLocks.fieldOf(handle));
         ControlledSchedule.point();
-        String field = receiver == null ? null : SpinLocks.fieldOf(handle);
+        String field = handle.varType() == int.class && receiver != null ? SpinLocks.fieldOf(handle) : null;
         int previous = field == null
                 ? (int) handle.withInvokeBehavior().getAndBitwiseXorRelease(receiver, mask)
                 : handleUpdatePublishing(handle, receiver, field, HANDLE_XOR, mask);

@@ -297,7 +297,7 @@ final class SpinLocks {
     static @Nullable String fieldOf(VarHandle handle) {
         String field = HANDLE_FIELDS.get(handle);
         if (field == null) {
-            field = describe(handle);
+            field = ReferenceSlots.describe(handle);
             HANDLE_FIELDS.put(handle, field);
         }
         return field.isEmpty() ? null : field;
@@ -417,11 +417,6 @@ final class SpinLocks {
         } catch (ReflectiveOperationException | RuntimeException | LinkageError e) { // NOPMD - unresolved is the safe answer
             return "";
         }
-    }
-
-    /** {@return {@code declaringClass.field} for a direct {@code int} instance-field handle, else ""} */
-    private static String describe(VarHandle handle) {
-        return handle.varType() == int.class ? ReferenceSlots.describe(handle) : "";
     }
 
     /**
