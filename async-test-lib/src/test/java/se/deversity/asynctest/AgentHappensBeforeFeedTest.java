@@ -2752,6 +2752,47 @@ class AgentHappensBeforeFeedTest {
         assertEquals("done!", mapped.toCompletableFuture().join());
     }
 
+    /** A future whose own answers ask it again, through the hook the agent weaves into them. */
+    private static final class AsksItself extends CompletableFuture<Object> {
+
+        @Override
+        public boolean isCancelled() {
+            return AgentConcurrencyUtilHooks.isDone(erased(this)) && super.isCancelled();
+        }
+    }
+
+    @Test
+    @DisplayName("a future whose isCancelled asks its own isDone answers as it does without the agent (#2278)")
+    void aFutureThatAsksItselfIsAskedOnce() throws Exception {
+        AsksItself kept = new AsksItself();
+        kept.complete("v");
+        assertEquals("v", AgentConcurrencyUtilHooks.join(kept));
+        assertEquals("v", AgentConcurrencyUtilHooks.get(kept));
+        assertTrue(AgentConcurrencyUtilHooks.isDone(erased(kept)));
+        assertFalse(FinishedFutures.isCancelled(kept));
+
+        AsksItself cancelled = new AsksItself();
+        cancelled.cancel(false);
+        assertTrue(FinishedFutures.isCancelled(cancelled), "the answer itself is not lost");
+    }
+
+    @Test
+    @DisplayName("a future that refuses isDone still hands out its value (#2278)")
+    void aFutureThatRefusesIsDoneIsStillRead() throws Exception {
+        CompletableFuture<Object> refusing = new CompletableFuture<>() {
+            @Override
+            public boolean isDone() {
+                throw new UnsupportedOperationException();
+            }
+        };
+        refusing.complete("v");
+        assertEquals("v", AgentConcurrencyUtilHooks.join(refusing));
+        assertEquals("v", AgentConcurrencyUtilHooks.get(refusing));
+        assertEquals("v", AgentConcurrencyUtilHooks.get(refusing, 1, java.util.concurrent.TimeUnit.SECONDS));
+        assertEquals("v", AgentConcurrencyUtilHooks.join(AgentConcurrencyUtilHooks.anyOf(
+                new CompletableFuture<?>[] {refusing})));
+    }
+
     @Test
     @DisplayName("a FutureTask cancelled while its caller runs it says nothing of what the callable did (#2278)")
     void aCancelledDirectRunPublishesNothing() throws InterruptedException {

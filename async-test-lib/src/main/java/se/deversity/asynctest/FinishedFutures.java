@@ -54,23 +54,54 @@ final class FinishedFutures {
         }
 
         boolean isDone() {
-            return says(get(), Future::isDone);
+            return FinishedFutures.isDone(get());
         }
+    }
 
-        /** {@return whether {@code future} was cancelled, which its work did not do and may not know of yet} */
-        static boolean isCancelled(Object future) {
-            return says(future, Future::isCancelled);
+    /** Set while this thread asks a future of the user's, whose answer may run woven code. */
+    private static final ThreadLocal<@Nullable Boolean> ASKING = new ThreadLocal<>();
+
+    /** {@return whether {@code future} says it is done} */
+    static boolean isDone(@Nullable Object future) {
+        return says(future, Future::isDone);
+    }
+
+    /** {@return whether {@code future} says it was cancelled, which its work did not do and may not know of yet} */
+    static boolean isCancelled(@Nullable Object future) {
+        return says(future, Future::isCancelled);
+    }
+
+    /**
+     * {@return whether this thread is asking a future on the agent's behalf} What the answer looks at, the
+     * code under test did not, so it orders nothing.
+     */
+    static boolean asking() {
+        return ASKING.get() != null;
+    }
+
+    /**
+     * Asks a future of the user's. A minimal stage, {@code completedStage} and what is derived from one, is a
+     * {@code Future} that refuses both questions: that says no. A class of the user's may answer by asking
+     * itself through a hook, which would ask again without end, so it is not asked while it answers.
+     */
+    private static boolean says(@Nullable Object future, Predicate<Future<?>> question) {
+        if (!(future instanceof Future<?> asked)) {
+            return false;
         }
-
-        /**
-         * Asks a future of the user's. A minimal stage, {@code completedStage} and what is derived from one, is a
-         * {@code Future} that refuses both questions, and a subclass may do anything: that says no.
-         */
-        private static boolean says(@Nullable Object future, Predicate<Future<?>> question) {
-            try {
-                return future instanceof Future<?> asked && question.test(asked);
-            } catch (RuntimeException refused) { // NOPMD AvoidCatchingGenericException - the user's code goes on
+        boolean usersOwn = asked.getClass().getClassLoader() != null; // the JDK's own run no hook
+        if (usersOwn) {
+            if (asking()) {
                 return false;
+            }
+            ASKING.set(Boolean.TRUE);
+        }
+        try {
+            return question.test(asked);
+        } catch (RuntimeException refused) { // NOPMD AvoidCatchingGenericException - the user's code goes on
+            return false;
+        } finally {
+            if (usersOwn) {
+                ASKING.remove();
             }
         }
     }

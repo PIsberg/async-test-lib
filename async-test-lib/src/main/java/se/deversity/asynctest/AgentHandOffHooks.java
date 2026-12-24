@@ -86,7 +86,7 @@ final class AgentHandOffHooks {
 
         void observed() {
             for (int i = 0; i < children.length; i++) {
-                if (!onlyTheDone || children[i].isDone()) {
+                if (!onlyTheDone || FinishedFutures.isDone(children[i])) {
                     AgentConcurrencyUtilHooks.observed(children[i], work[i]);
                 }
             }

@@ -34,6 +34,9 @@ Releases 1.13.2 and older are in [CHANGELOG-ARCHIVE.md](CHANGELOG-ARCHIVE.md).
   goes for the future of one task or stage that a timeout or a `complete` finished while the task still ran. That hid a race between
   such a task and the thread that went on without it.
 
+- **A `Future` that throws from `isDone` can be read with the agent attached** (#2278). `get` and `join` threw that
+  exception, although the same call returns the value without the agent.
+
 - **What a parallel stream runs after a `sorted` comes after all it ran before it**, so a plain field that one
   side writes and the other reads is no longer reported.
 

@@ -1682,7 +1682,7 @@ public final class AgentConcurrencyUtilHooks {
      */
     public static @Nullable Object join(CompletableFuture<Object> receiver) {
         awaitingResult(receiver);
-        if (!receiver.isDone()) {
+        if (!FinishedFutures.isDone(receiver)) {
             awaitedFromAPool(receiver);
             blocking("CompletableFuture.join", true);
         }
@@ -1714,7 +1714,7 @@ public final class AgentConcurrencyUtilHooks {
     public static @Nullable Object get(Future<Object> receiver)
             throws InterruptedException, ExecutionException {
         awaitingResult(receiver);
-        if (!receiver.isDone()) {
+        if (!FinishedFutures.isDone(receiver)) {
             blockingOn(receiver);
         }
         Object siblingPool = siblingWaitBegins(receiver);
@@ -1753,7 +1753,7 @@ public final class AgentConcurrencyUtilHooks {
     public static @Nullable Object get(Future<Object> receiver, long timeout, TimeUnit unit)
             throws InterruptedException, ExecutionException, TimeoutException {
         ControlledSchedule.point();
-        if (!receiver.isDone()) {
+        if (!FinishedFutures.isDone(receiver)) {
             blockingOn(receiver);
         }
         Object siblingPool = siblingWaitBegins(receiver);
@@ -9766,7 +9766,7 @@ public final class AgentConcurrencyUtilHooks {
     @SuppressWarnings("ReferenceEquality") // the same pool, by identity
     private static @Nullable Object siblingWaitBegins(Future<?> future) {
         HandedTask running = RUNNING_HANDED.get();
-        if (running == null || running.executor == null || future.isDone()
+        if (running == null || running.executor == null || FinishedFutures.isDone(future)
                 || !(Submissions.peek(future) instanceof HandedTask nested)
                 || nested.executor != running.executor) { // NOPMD CompareObjectsWithEquals - identity
             return null;
@@ -10035,7 +10035,7 @@ public final class AgentConcurrencyUtilHooks {
      * stall bound and counted an escape that ended the seed's replay (#1514).
      */
     private static void awaitingResult(Future<?> future) {
-        if (future.isDone()) {
+        if (FinishedFutures.isDone(future)) {
             // A task not started by now never will be: the executor skips the task of a done
             // future. Its slot is done, or the plain point hands the round to it and waits.
             if (Submissions.peek(future) instanceof HandedTask handed) {
@@ -10262,6 +10262,9 @@ public final class AgentConcurrencyUtilHooks {
      * the lookup costs a key, and an executor's future would pay it on every get for nothing.
      */
     private static void completionObserved(Object future) {
+        if (FinishedFutures.asking()) {
+            return;
+        }
         observed(future, Submissions.forget(future));
     }
 
@@ -10270,7 +10273,7 @@ public final class AgentConcurrencyUtilHooks {
         if (future instanceof CompletableFuture) {
             HappensBefore.acquire(future);
         }
-        if (FinishedFutures.Outcome.isCancelled(future)) {
+        if (FinishedFutures.isCancelled(future)) {
             return; // done, but not by its work, which may be running still (#2278 review)
         }
         if (future instanceof FutureTask) {
