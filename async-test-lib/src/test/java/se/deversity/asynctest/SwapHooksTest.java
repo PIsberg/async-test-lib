@@ -12,6 +12,8 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicIntegerArray;
@@ -25,6 +27,7 @@ import java.util.concurrent.atomic.AtomicReferenceArray;
 import java.util.concurrent.atomic.AtomicReferenceFieldUpdater;
 import java.util.concurrent.atomic.AtomicStampedReference;
 import java.util.function.BiConsumer;
+import java.util.function.BiPredicate;
 import java.util.function.BooleanSupplier;
 import java.util.function.Consumer;
 import java.util.function.Function;
@@ -704,6 +707,59 @@ class SwapHooksTest {
         }
     }
 
+    /** Where a swap through {@link #stopsAtFive} waits, once it has got there; {@code null} for nowhere. */
+    private static volatile Stop stop;
+
+    private record Stop(CountDownLatch reached, CountDownLatch leave) {
+    }
+
+    static int stopsAtFive(int number) {
+        Stop here = stop;
+        if (number == 5 && here != null) {
+            here.reached().countDown();
+            try {
+                assertTrue(here.leave().await(20, TimeUnit.SECONDS));
+            } catch (InterruptedException e) {
+                throw new AssertionError(e);
+            }
+        }
+        return number;
+    }
+
+    @Test
+    @DisplayName("a value that was there before publishes nothing of a thread stuck in a swap that cannot store it")
+    void aSwapThatCannotWinIsStuck() throws ReflectiveOperationException, InterruptedException {
+        VarHandle stopping = converting(NUMBER, MethodHandles.lookup().findStatic(SwapHooksTest.class, "stopsAtFive",
+                MethodType.methodType(int.class, int.class)), MethodHandles.identity(int.class));
+        TelemetryRegistry.varHandleBound(stopping, Holder.class.getName() + ".number"); // as the agent names a field's handle
+        Holder holder = new Holder();
+        holder.number = 7;
+        RaceConditionDetector detector = new RaceConditionDetector();
+        Box box = new Box();
+        AtomicReference<Throwable> failed = new AtomicReference<>();
+        Stop here = new Stop(new CountDownLatch(1), new CountDownLatch(1));
+        stop = here;
+        Thread stuck = new Thread(() -> {
+            write(box, detector);
+            assertFalse(TelemetryRegistry.compareAndSetInt(stopping, holder, 5, 7));
+        });
+        stuck.setUncaughtExceptionHandler((which, failure) -> failed.compareAndSet(null, failure));
+        stuck.start();
+        try {
+            assertTrue(here.reached().await(20, TimeUnit.SECONDS));
+            run(failed, () -> {
+                assertEquals(7, TelemetryRegistry.getVolatileInt(stopping, holder));
+                use(box, detector);
+            });
+        } finally {
+            stop = null;
+            here.leave().countDown();
+            stuck.join();
+        }
+        assertNull(failed.get());
+        assertTrue(detector.analyzeRaceConditions().hasIssues());
+    }
+
     @Test
     @DisplayName("a swap to zero that lost gives nothing up")
     void aSwapToZeroThatLost() throws InterruptedException {
@@ -1001,6 +1057,111 @@ class SwapHooksTest {
         var made = type.getDeclaredMethod(name);
         made.setAccessible(true);
         return (VarHandle) made.invoke(null);
+    }
+
+    /** One reference slot that starts out holding {@code first}, reached through the hooks. */
+    private record Watched(String what, Supplier<Object> read, Consumer<Object> store, BiPredicate<Object, Object> swap) {
+    }
+
+    @SuppressWarnings({"unchecked", "rawtypes"})
+    private static List<Watched> watched(Object first) throws ReflectiveOperationException {
+        AtomicReference<Object> atomic = new AtomicReference<>(first);
+        AtomicReference<Object> acquired = new AtomicReference<>(first);
+        AtomicReferenceArray<Object> array = new AtomicReferenceArray<>(new Object[] {first});
+        AtomicReferenceFieldUpdater<Object, Object> updater = (AtomicReferenceFieldUpdater) BOX_UPDATER;
+        AtomicStampedReference<Object> stamped = new AtomicStampedReference<>(first, 1);
+        Object[] elements = {first};
+        Object[] converted = {first};
+        VarHandle converting = converting(OBJECTS, MethodHandles.identity(Object.class), MethodHandles.identity(Object.class));
+        Holder updated = new Holder();
+        Holder handled = new Holder();
+        updated.box = (Box) first;
+        handled.box = (Box) first;
+        Holder.sharedBox = (Box) first;
+        return List.of(
+                new Watched("an AtomicReference", () -> TelemetryRegistry.getAtomicReference(atomic),
+                        value -> TelemetryRegistry.setAtomicReference(atomic, value),
+                        (from, to) -> TelemetryRegistry.compareAndSetAtomicReference(atomic, from, to)),
+                new Watched("an AtomicReference, acquiring", () -> TelemetryRegistry.getAtomicReference(acquired),
+                        value -> TelemetryRegistry.setAtomicReference(acquired, value),
+                        (from, to) -> TelemetryRegistry.weakCompareAndSetAcquireAtomicReference(acquired, from, to)),
+                new Watched("an AtomicReferenceArray", () -> TelemetryRegistry.getReferenceArray(array, 0),
+                        value -> TelemetryRegistry.setReferenceArray(array, 0, value),
+                        (from, to) -> TelemetryRegistry.compareAndSetReferenceArray(array, 0, from, to)),
+                new Watched("an updater", () -> TelemetryRegistry.getReferenceUpdater(updater, updated),
+                        value -> TelemetryRegistry.setReferenceUpdater(updater, updated, value),
+                        (from, to) -> TelemetryRegistry.compareAndSetReferenceUpdater(updater, updated, from, to)),
+                new Watched("a handle", () -> TelemetryRegistry.getVolatileReferenceHandle(BOX, handled),
+                        value -> TelemetryRegistry.setVolatileReferenceHandle(BOX, handled, value),
+                        (from, to) -> TelemetryRegistry.compareAndSetReferenceHandle(BOX, handled, from, to)),
+                new Watched("a static handle", () -> TelemetryRegistry.getVolatileStaticReferenceHandle(SHARED_BOX),
+                        value -> TelemetryRegistry.setVolatileStaticReferenceHandle(SHARED_BOX, value),
+                        (from, to) -> TelemetryRegistry.compareAndSetStaticReferenceHandle(SHARED_BOX, from, to)),
+                new Watched("an element", () -> TelemetryRegistry.getVolatileArrayReferenceHandle(OBJECTS, elements, 0),
+                        value -> TelemetryRegistry.setVolatileArrayReferenceHandle(OBJECTS, elements, 0, value),
+                        (from, to) -> TelemetryRegistry.compareAndSetArrayReferenceHandle(OBJECTS, elements, 0, from, to)),
+                new Watched("an exchange through a converting handle",
+                        () -> TelemetryRegistry.getVolatileArrayReferenceHandle(OBJECTS, converted, 0),
+                        value -> TelemetryRegistry.setVolatileArrayReferenceHandle(OBJECTS, converted, 0, value),
+                        (from, to) -> TelemetryRegistry.compareAndExchangeArrayReferenceHandle(converting, converted, 0, from, to) == from),
+                new Watched("a stamped reference", () -> TelemetryRegistry.getStampedReference(stamped, new int[1]),
+                        value -> TelemetryRegistry.setStampedReference(stamped, value, 1),
+                        (from, to) -> TelemetryRegistry.compareAndSetStampedReference(stamped, from, to, 1, 1)));
+    }
+
+    /**
+     * Another thread takes {@code first} out of the slot this thread read it from, changes it and puts it back; then
+     * this thread swaps it out.
+     *
+     * @param loseFirst whether this thread first makes a swap that loses
+     * @return whether the detector calls that an A-B-A
+     */
+    private static boolean takenForAnAba(int kind, boolean loseFirst) throws ReflectiveOperationException, InterruptedException {
+        AsyncTestContext context = new AsyncTestContext(AsyncTestConfig.builder().detectABAProblem(true).build());
+        Box first = new Box();
+        Box second = new Box();
+        Watched slot = watched(first).get(kind);
+        AsyncTestContext.install(context);
+        try {
+            assertSame(first, slot.read().get());
+            AtomicReference<Throwable> failed = new AtomicReference<>();
+            run(failed, () -> {
+                AsyncTestContext.install(context);
+                try {
+                    slot.store().accept(second);
+                    first.value++;
+                    slot.store().accept(first);
+                } finally {
+                    AsyncTestContext.uninstall();
+                }
+            });
+            assertNull(failed.get());
+            if (loseFirst) {
+                assertFalse(slot.swap().test(second, new Box()), slot.what());
+            }
+            assertTrue(slot.swap().test(first, new Box()), slot.what());
+            return AsyncTestContext.currentABAProblemDetector().analyzeABA().hasIssues();
+        } finally {
+            AsyncTestContext.uninstall();
+        }
+    }
+
+    @Test
+    @DisplayName("a swap that lost uses up the read it was made on, so no later one is an A-B-A by it")
+    void aLostSwapUsesUpItsRead() throws ReflectiveOperationException, InterruptedException {
+        List<String> missed = new ArrayList<>();
+        List<String> blamed = new ArrayList<>();
+        List<Watched> slots = watched(new Box());
+        for (int kind = 0; kind < slots.size(); kind++) {
+            if (!takenForAnAba(kind, false)) {
+                missed.add(slots.get(kind).what());
+            }
+            if (takenForAnAba(kind, true)) {
+                blamed.add(slots.get(kind).what());
+            }
+        }
+        assertEquals(List.of(), missed, "without a lost swap it is one");
+        assertEquals(List.of(), blamed);
     }
 
     @Test
