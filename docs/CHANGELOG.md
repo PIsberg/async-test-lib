@@ -463,6 +463,10 @@ Releases 1.13.2 and older are in [CHANGELOG-ARCHIVE.md](CHANGELOG-ARCHIVE.md).
   `VarHandle` whose slot the agent cannot read (`docs/agent/attaching.md` lists them). A swap from 0 or `false` to 1 or
   `true` still orders nobody: that is how a spinlock is taken, and the lockset judges locks.
 
+- **What `SLOT.getAndSet(this, value);` stores orders whoever reads it.** Through a `VarHandle` of a reference field, a
+  static one or an array element, a `getAndSet` or `compareAndExchange` whose answer the code ignored was not seen
+  by the agent, so what it published was reported as a race. The same call with its answer used was seen.
+
 - **`COUNT.getAndAdd(this, 1);` on a `long` field no longer throws under the agent.** Written as a statement, a
   `VarHandle` call may pass an `int` where the field is a `long`, `float` or `double`. With `fields=true` such a
   `getAndAdd`, `getAndSet`, `getAndBitwiseOr`, `getAndBitwiseAnd`, `getAndBitwiseXor` or `compareAndExchange` ended in a

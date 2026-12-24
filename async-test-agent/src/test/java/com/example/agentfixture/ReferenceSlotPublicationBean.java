@@ -25,11 +25,13 @@ public class ReferenceSlotPublicationBean {
             AtomicReferenceFieldUpdater.newUpdater(ReferenceSlotPublicationBean.class, Object.class, "slot");
 
     private static final VarHandle HANDLE;
+    private static final VarHandle COMMON;
     private static final VarHandle ELEMENTS = MethodHandles.arrayElementVarHandle(Object[].class);
 
     static {
         try {
             HANDLE = MethodHandles.lookup().findVarHandle(ReferenceSlotPublicationBean.class, "handled", Object.class);
+            COMMON = MethodHandles.lookup().findStaticVarHandle(ReferenceSlotPublicationBean.class, "common", Object.class);
         } catch (ReflectiveOperationException e) {
             throw new ExceptionInInitializerError(e);
         }
@@ -40,6 +42,8 @@ public class ReferenceSlotPublicationBean {
     private volatile Object slot;
 
     private volatile Object handled;
+
+    private static volatile Object common;
 
     private final AtomicReferenceArray<Object> array = new AtomicReferenceArray<>(4);
 
@@ -107,6 +111,35 @@ public class ReferenceSlotPublicationBean {
         if (witness != null) {
             throw new IllegalStateException("the slot was not empty");
         }
+    }
+
+    /** How the token is stored by a call whose answer nobody looks at, which compiles to one that returns nothing. */
+    public enum Ignored {
+        FIELD_GET_AND_SET, FIELD_EXCHANGE, FIELD_RELEASE_EXCHANGE, ELEMENT_GET_AND_SET, ELEMENT_EXCHANGE,
+        STATIC_GET_AND_SET, STATIC_EXCHANGE
+    }
+
+    public void publishIgnoringTheAnswer(Ignored how) {
+        COMMON.setVolatile((Object) null);
+        data = data + 1;
+        switch (how) {
+            case FIELD_GET_AND_SET -> HANDLE.getAndSet(this, "token");
+            case FIELD_EXCHANGE -> HANDLE.compareAndExchange(this, null, "token");
+            case FIELD_RELEASE_EXCHANGE -> HANDLE.compareAndExchangeRelease(this, null, "token");
+            case ELEMENT_GET_AND_SET -> ELEMENTS.getAndSet(elements, 1, "token");
+            case ELEMENT_EXCHANGE -> ELEMENTS.compareAndExchange(elements, 1, null, "token");
+            case STATIC_GET_AND_SET -> COMMON.getAndSet("token");
+            case STATIC_EXCHANGE -> COMMON.compareAndExchange(null, "token");
+        }
+    }
+
+    public int bumpAfter(Ignored how) {
+        Object token = switch (how) {
+            case FIELD_GET_AND_SET, FIELD_EXCHANGE, FIELD_RELEASE_EXCHANGE -> (Object) HANDLE.getVolatile(this);
+            case ELEMENT_GET_AND_SET, ELEMENT_EXCHANGE -> (Object) ELEMENTS.getVolatile(elements, 1);
+            case STATIC_GET_AND_SET, STATIC_EXCHANGE -> (Object) COMMON.getVolatile();
+        };
+        return token == null ? -1 : bump();
     }
 
     /** Stores the token with an acquire swap, which publishes nothing: a bump after it races. */

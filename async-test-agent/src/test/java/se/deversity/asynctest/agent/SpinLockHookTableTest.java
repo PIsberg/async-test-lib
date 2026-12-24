@@ -228,6 +228,15 @@ class SpinLockHookTableTest {
                 new String[] {"weakCompareAndSet", "(" + chunk + chunk + ")Z"},
                 new String[] {"compareAndExchange", "([Ljava/lang/Object;I" + chunk + chunk + ")" + chunk},
                 new String[] {"weakCompareAndSet", "([Ljava/lang/Object;I" + chunk + chunk + ")Z"},
+                // A call whose answer is ignored declares no result, and stores all the same.
+                new String[] {"getAndSet", "(" + receiver + chunk + ")V"},
+                new String[] {"getAndSet", "(" + chunk + ")V"},
+                new String[] {"getAndSet", "([Ljava/lang/Object;I" + chunk + ")V"},
+                new String[] {"compareAndExchange", "(" + receiver + chunk + chunk + ")V"},
+                new String[] {"compareAndExchange", "(" + chunk + chunk + ")V"},
+                new String[] {"compareAndExchange", "([Ljava/lang/Object;I" + chunk + chunk + ")V"},
+                new String[] {"compareAndExchangeAcquire", "(" + receiver + chunk + chunk + ")V"},
+                new String[] {"compareAndExchangeRelease", "(" + receiver + chunk + chunk + ")V"},
                 // And their acquire and release flavours (#1336).
                 new String[] {"compareAndExchangeAcquire", "(" + receiver + chunk + chunk + ")" + chunk},
                 new String[] {"weakCompareAndSetAcquire", "(" + receiver + chunk + chunk + ")Z"},

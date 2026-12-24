@@ -1361,9 +1361,9 @@ final class FieldAccessWeaver {
             } else if (slotHook != null) {
                 // The same substitution for a reference slot (#664): the hook publishes the offer or
                 // the take with the slot in hand, and returns what the call returned.
-                super.visitMethodInsn(Opcodes.INVOKESTATIC, REGISTRY, slotHook,
-                        referenceSlotHookDescriptor(owner, slotHook, descriptor), false);
-                castToCallSiteResult(owner, descriptor);
+                String slotHookDescriptor = referenceSlotHookDescriptor(owner, slotHook, descriptor);
+                super.visitMethodInsn(Opcodes.INVOKESTATIC, REGISTRY, slotHook, slotHookDescriptor, false);
+                castToCallSiteResult(owner, slotHookDescriptor, descriptor);
             } else {
                 super.visitMethodInsn(opcode, owner, name, descriptor, isInterface);
             }
@@ -1663,12 +1663,12 @@ final class FieldAccessWeaver {
                     case "set", "setVolatile", "setRelease", "setOpaque" ->
                             arguments.length == 3 && result.getSort() == Type.VOID;
                     case "compareAndSet" -> arguments.length == 4 && result.getSort() == Type.BOOLEAN;
-                    case "getAndSet" -> arguments.length == 3 && isReference(result);
+                    case "getAndSet" -> arguments.length == 3 && isReferenceOrIgnored(result);
                     // The acquiring reads (#741); a plain or opaque get orders nothing.
                     case "getVolatile", "getAcquire" -> arguments.length == 2 && isReference(result);
                     // The exchanges and weak swaps, both sides or one (#1336); the plain one orders nothing.
                     case "compareAndExchange", "compareAndExchangeAcquire", "compareAndExchangeRelease" ->
-                            arguments.length == 4 && isReference(result);
+                            arguments.length == 4 && isReferenceOrIgnored(result);
                     case "weakCompareAndSet", "weakCompareAndSetAcquire", "weakCompareAndSetRelease" ->
                             arguments.length == 4 && result.getSort() == Type.BOOLEAN;
                     default -> false;
@@ -1685,10 +1685,10 @@ final class FieldAccessWeaver {
                 case "set", "setVolatile", "setRelease", "setOpaque" ->
                         arguments.length == 2 && result.getSort() == Type.VOID;
                 case "compareAndSet" -> arguments.length == 3 && result.getSort() == Type.BOOLEAN;
-                case "getAndSet" -> arguments.length == 2 && isReference(result);
+                case "getAndSet" -> arguments.length == 2 && isReferenceOrIgnored(result);
                 case "getVolatile", "getAcquire" -> arguments.length == 1 && isReference(result);
                 case "compareAndExchange", "compareAndExchangeAcquire", "compareAndExchangeRelease" ->
-                        arguments.length == 3 && isReference(result);
+                        arguments.length == 3 && isReferenceOrIgnored(result);
                 case "weakCompareAndSet", "weakCompareAndSetAcquire", "weakCompareAndSetRelease" ->
                         arguments.length == 3 && result.getSort() == Type.BOOLEAN;
                 default -> false;
@@ -1700,10 +1700,10 @@ final class FieldAccessWeaver {
                 case "set", "setVolatile", "setRelease", "setOpaque" ->
                         arguments.length == 1 && result.getSort() == Type.VOID;
                 case "compareAndSet" -> arguments.length == 2 && result.getSort() == Type.BOOLEAN;
-                case "getAndSet" -> arguments.length == 1 && isReference(result);
+                case "getAndSet" -> arguments.length == 1 && isReferenceOrIgnored(result);
                 case "getVolatile", "getAcquire" -> arguments.length == 0 && isReference(result);
                 case "compareAndExchange", "compareAndExchangeAcquire", "compareAndExchangeRelease" ->
-                        arguments.length == 2 && isReference(result);
+                        arguments.length == 2 && isReferenceOrIgnored(result);
                 case "weakCompareAndSet", "weakCompareAndSetAcquire", "weakCompareAndSetRelease" ->
                         arguments.length == 2 && result.getSort() == Type.BOOLEAN;
                 default -> false;
@@ -1713,6 +1713,14 @@ final class FieldAccessWeaver {
 
         private static boolean isReference(Type type) {
             return type.getSort() == Type.OBJECT || type.getSort() == Type.ARRAY;
+        }
+
+        /**
+         * {@return whether a {@code VarHandle} call that answers with a reference declares {@code result}} One used as
+         * a statement declares none, and stores what it stores all the same.
+         */
+        private static boolean isReferenceOrIgnored(Type result) {
+            return isReference(result) || result.getSort() == Type.VOID;
         }
 
         /**
@@ -1744,7 +1752,8 @@ final class FieldAccessWeaver {
 
         /**
          * Casts a {@code VarHandle} reference hook's {@code Object} result to the type the call
-         * site declared.
+         * site declared, or pops it where the site declared none, as
+         * {@link #dropResultOfVoidCallSite} does for a number.
          *
          * <p>A signature-polymorphic call site is verified against its own declared result, and no
          * cast follows it in the bytecode, so the substituted {@code Object} must be narrowed where
@@ -1753,12 +1762,16 @@ final class FieldAccessWeaver {
          * branch-free, adds a constant-pool entry and no member, and resolves its class when it
          * runs, never inside the agent. An atomic's hook already returns what the call returned.
          */
-        private void castToCallSiteResult(String owner, String descriptor) {
+        private void castToCallSiteResult(String owner, String hookDescriptor, String descriptor) {
             if (!VAR_HANDLE.equals(owner)) {
                 return;
             }
             Type result = Type.getReturnType(descriptor);
-            if (isReference(result) && !"java/lang/Object".equals(result.getInternalName())) {
+            if (result.getSort() == Type.VOID) {
+                if (hookDescriptor.endsWith(")Ljava/lang/Object;")) {
+                    super.visitInsn(Opcodes.POP);
+                }
+            } else if (isReference(result) && !"java/lang/Object".equals(result.getInternalName())) {
                 super.visitTypeInsn(Opcodes.CHECKCAST, result.getInternalName());
             }
         }

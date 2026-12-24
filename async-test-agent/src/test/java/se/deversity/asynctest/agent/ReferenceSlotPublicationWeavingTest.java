@@ -11,6 +11,7 @@ import se.deversity.asynctest.diagnostics.AtomicityValidator;
 import se.deversity.asynctest.telemetry.TelemetryBridge;
 import se.deversity.asynctest.telemetry.TelemetryRegistry;
 
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
@@ -108,6 +109,22 @@ class ReferenceSlotPublicationWeavingTest {
         ReferenceSlotPublicationBean handle = new ReferenceSlotPublicationBean();
         assertOrdered(handle, handle::publishThroughHandleReleaseExchange, handle::bumpAfterHandle,
                 "VarHandle's compareAndExchangeRelease");
+    }
+
+    @Test
+    @DisplayName("a VarHandle getAndSet or exchange publishes what it stored when nobody looks at its answer")
+    void aStoreWhoseAnswerIsIgnoredIsARelease() throws InterruptedException {
+        List<ReferenceSlotPublicationBean.Ignored> raced = new ArrayList<>();
+        for (ReferenceSlotPublicationBean.Ignored how : ReferenceSlotPublicationBean.Ignored.values()) {
+            ReferenceSlotPublicationBean bean = new ReferenceSlotPublicationBean();
+            int[] result = new int[1];
+            List<String> findings = findings(() -> bean.publishIgnoringTheAnswer(how), () -> result[0] = bean.bumpAfter(how));
+            assertEquals(2, result[0], "the reader saw the token and updated the data, or nothing was measured");
+            if (findings.stream().anyMatch(f -> f.contains(".data"))) {
+                raced.add(how);
+            }
+        }
+        assertEquals(List.of(), raced, "the reader's volatile read returned the token");
     }
 
     @Test
