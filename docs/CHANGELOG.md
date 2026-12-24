@@ -18,7 +18,8 @@ Releases 1.13.2 and older are in [CHANGELOG-ARCHIVE.md](CHANGELOG-ARCHIVE.md).
 
 - **`LOCK_ORDER` hears `CompletableFuture` stage functions and the lambdas of a parallel stream** (#2279).
   Two of them that can run at once and nest two locks the opposite way round are reported as two tasks are; a stage that follows the
-  other, or runs while its registrar waits under a common lock, is not.
+  other, or runs while its registrar waits under a common lock, is not. A function a thread runs only because it waits in a
+  `get` or `join` is not taken to be guarded by the lock that thread's own task was submitted under (#2289).
 
 - **A `notify` or a `Condition.signal` keeps two nestings apart in `LOCK_ORDER`** (#2278). Code where one
   thread nests, changes a flag under a lock and signals, and another waits for that flag before it

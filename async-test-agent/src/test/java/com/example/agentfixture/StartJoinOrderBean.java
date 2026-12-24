@@ -14,6 +14,7 @@ import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.concurrent.locks.Condition;
 import java.util.concurrent.locks.ReentrantLock;
 import java.util.stream.IntStream;
@@ -358,6 +359,37 @@ public class StartJoinOrderBean {
         CompletableFuture<Object> source = new CompletableFuture<>();
         source.thenRun(nesting);
         return () -> source.complete(null);
+    }
+
+    /**
+     * A task its submitter waits for under a lock waits in turn for a future, and its thread runs one of the
+     * functions that follow that future once it is done, as any thread that waited may. The function was
+     * registered without a lock and another thread may run it next time, so the lock does not guard it (#2289).
+     */
+    public void aStageATaskRunsWhileItWaits() throws InterruptedException, ExecutionException {
+        CompletableFuture<Object> source = new CompletableFuture<>();
+        AtomicReference<Thread> waiting = new AtomicReference<>();
+        CyclicBarrier oneOnEachThread = new CyclicBarrier(2);
+        Runnable function = () -> {
+            meet(oneOnEachThread);
+            if (Thread.currentThread() == waiting.get()) {
+                forward();
+            }
+        };
+        source.thenRun(function);
+        source.thenRun(function);
+        Thread completing = new Thread(() -> {
+            while (source.getNumberOfDependents() < 3) { // the third is the task, waiting
+                Thread.onSpinWait();
+            }
+            source.complete(null);
+        });
+        completing.start();
+        waitUnderTheLock(() -> {
+            waiting.set(Thread.currentThread());
+            source.join();
+        });
+        awaitEnd(completing);
     }
 
     /** One parallel stream after another, each nesting one way, and the caller last. */

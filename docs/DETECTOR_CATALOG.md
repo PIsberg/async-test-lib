@@ -743,7 +743,8 @@ lock nobody signals under, or a volatile flag without `fields=true`
 is not, so code that relies on one of them can still be reported. A signal is credited to this detector
 alone, and a round with more than 512 such hand-offs, or one that comes after 16,384 in the run, is not judged for
 such threads. What runs before and after a `sorted` in one parallel stream is ordered. A function a `CompletableFuture` stage
-or a parallel stream runs is recorded as a task is (#2279); a coroutine records nothing. Two workers are judged without that rule: an order this run took is no
+or a parallel stream runs is recorded as a task is (#2279), and one a thread runs only because it waits in a `get` or `join`
+is not guarded by the locks its task came with (#2289); a coroutine records nothing. Two workers are judged without that rule: an order this run took is no
 proof that every run does (#1257).
 
 With `collections=true`, `LOCK_ORDER` also reports a lock held through a wait that another thread

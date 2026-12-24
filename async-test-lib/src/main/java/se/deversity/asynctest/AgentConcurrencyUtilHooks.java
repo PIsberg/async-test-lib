@@ -1698,6 +1698,7 @@ public final class AgentConcurrencyUtilHooks {
             blocking("CompletableFuture.join", true);
         }
         Object siblingPool = siblingWaitBegins(receiver);
+        Object lockScope = FinishedFutures.isDone(receiver) ? null : LockOrderValidator.waitStarting();
         Object value;
         try {
             value = receiver.join();
@@ -1705,6 +1706,7 @@ public final class AgentConcurrencyUtilHooks {
             completionObserved(receiver);
             throw failed;
         } finally {
+            LockOrderValidator.waitEnded(lockScope);
             siblingWaitEnds(siblingPool);
         }
         completionObserved(receiver);
@@ -1729,6 +1731,7 @@ public final class AgentConcurrencyUtilHooks {
             blockingOn(receiver);
         }
         Object siblingPool = siblingWaitBegins(receiver);
+        Object lockScope = FinishedFutures.isDone(receiver) ? null : LockOrderValidator.waitStarting();
         Object value;
         try {
             value = receiver.get();
@@ -1740,6 +1743,7 @@ public final class AgentConcurrencyUtilHooks {
             completionObserved(receiver);
             throw cancelled;
         } finally {
+            LockOrderValidator.waitEnded(lockScope);
             siblingWaitEnds(siblingPool);
         }
         completionObserved(receiver);
@@ -1771,6 +1775,7 @@ public final class AgentConcurrencyUtilHooks {
             blockingOn(receiver);
         }
         Object siblingPool = siblingWaitBegins(receiver);
+        Object lockScope = FinishedFutures.isDone(receiver) ? null : LockOrderValidator.waitStarting();
         Object value;
         try {
             value = receiver.get(timeout, unit);
@@ -1786,6 +1791,7 @@ public final class AgentConcurrencyUtilHooks {
             AgentDeadlineHooks.missed(receiver);
             throw late;
         } finally {
+            LockOrderValidator.waitEnded(lockScope);
             siblingWaitEnds(siblingPool);
         }
         completionObserved(receiver);

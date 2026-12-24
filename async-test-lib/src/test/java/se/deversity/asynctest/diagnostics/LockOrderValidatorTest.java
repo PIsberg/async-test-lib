@@ -1262,6 +1262,43 @@ class LockOrderValidatorTest {
         assertEquals(1, carried == null ? 0 : carried.locks.length);
     }
 
+    /** A function the thread runs only because it waits is not guarded by what its task came with; one after the wait is (#2289). */
+    @Test
+    void aStageStartedWhileItsThreadWaitsCarriesNothingOfTheTask() throws InterruptedException {
+        LockOrderValidator validator = new LockOrderValidator();
+        ReentrantLock lock = new ReentrantLock();
+        lock.lock();
+        validator.recordLockAcquisition(lock); // held throughout, by the submitter that waits for the task
+        CarriedLocks carried = validator.handingOver();
+        onNewThread(() -> {
+            Object outer = LockOrderValidator.taskStarting(validator, carried);
+            assertTrue(carriedByAStage(validator), "the task runs the function itself");
+            Object waited = LockOrderValidator.waitStarting();
+            assertFalse(carriedByAStage(validator), "the task waits, and another thread could have run it");
+            Object inAStage = LockOrderValidator.stageStarting(validator, carried);
+            assertTrue(carriedByAStage(validator), "a stage inside another carries what that one was registered under");
+            LockOrderValidator.taskEnded(inAStage);
+            LockOrderValidator.waitEnded(waited);
+            assertTrue(carriedByAStage(validator), "the wait is over");
+            LockOrderValidator.taskEnded(outer);
+
+            LockOrderValidator.waitEnded(LockOrderValidator.waitStarting());
+            assertNull(LockOrderValidator.stageStarting(null, null), "a thread that ran no task runs none now");
+        });
+        validator.recordLockRelease(lock);
+        lock.unlock();
+    }
+
+    /** {@return whether a function registered under no lock and run here takes over a lock} */
+    private static boolean carriedByAStage(LockOrderValidator validator) {
+        Object before = LockOrderValidator.stageStarting(validator, null);
+        try {
+            return validator.handingOver() != null;
+        } finally {
+            LockOrderValidator.taskEnded(before);
+        }
+    }
+
     /** Past the hand-offs one round keeps, the round is not judged: a prompt that may be wrong is worse than none. */
     @Test
     void aRoundWithTooManySignalsIsNotJudged() throws InterruptedException {
