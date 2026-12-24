@@ -253,15 +253,18 @@ final class AgentHandOffHooks {
             return this;
         }
 
-        /** The completion service that hands out this task's future, or {@code null} (#2290). */
-        private @Nullable Object service;
+        /**
+         * The completion service that hands out this task's future, or {@code null} (#2290). Weakly: the thread that
+         * handed this over remembers it for a while, and the service has every answer nobody took.
+         */
+        private @Nullable WeakReference<Object> service;
 
         /**
          * {@return this task, releasing into {@code completionService} too when it ends} The future may be taken there
          * before the submit that made it has returned and could be known.
          */
         HandedTask collectedBy(Object completionService) {
-            service = completionService;
+            service = new WeakReference<>(completionService);
             return this;
         }
 
@@ -296,6 +299,11 @@ final class AgentHandOffHooks {
         /** Called on the thread that handed this task over, once the call it did so with has returned. */
         void wasHandedOver() {
             handedOver = true;
+        }
+
+        /** Whoever finds this task's future in the completion service comes after the task. */
+        private void leaveForItsTaker() {
+            HappensBefore.release(service == null ? null : service.get());
         }
 
         private Object given() {
@@ -470,7 +478,7 @@ final class AgentHandOffHooks {
                 }
                 leavePool(entered, outer);
                 HappensBefore.release(pool);
-                HappensBefore.release(service);
+                leaveForItsTaker();
                 outcome.finishedWith(HappensBefore.taskEnding(outerLaunch));
                 TelemetryRegistry.taskEnded();
                 AgentConcurrencyUtilHooks.leaveTask(taskBefore);
@@ -509,7 +517,7 @@ final class AgentHandOffHooks {
                 ended(outerRunning);
                 leavePool(entered, outer);
                 HappensBefore.release(pool);
-                HappensBefore.release(service);
+                leaveForItsTaker();
                 outcome.finishedWith(HappensBefore.taskEnding(outerLaunch));
                 TelemetryRegistry.taskEnded();
                 AgentConcurrencyUtilHooks.leaveTask(taskBefore);
@@ -548,7 +556,7 @@ final class AgentHandOffHooks {
                 ended(outerRunning);
                 leavePool(entered, outer);
                 HappensBefore.release(pool);
-                HappensBefore.release(service);
+                leaveForItsTaker();
                 outcome.finishedWith(HappensBefore.taskEnding(outerLaunch));
                 TelemetryRegistry.taskEnded();
                 AgentConcurrencyUtilHooks.leaveTask(taskBefore);

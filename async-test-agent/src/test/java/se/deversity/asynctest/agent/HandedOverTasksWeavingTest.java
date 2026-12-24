@@ -22,6 +22,7 @@ import java.util.concurrent.Callable;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.CyclicBarrier;
+import java.util.concurrent.Executor;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.LinkedBlockingQueue;
@@ -31,6 +32,7 @@ import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.UnaryOperator;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -208,6 +210,30 @@ class HandedOverTasksWeavingTest {
             return 1;
         });
         assertEquals(List.of(true, true), kept.stream().map(one -> one.refersTo(null)).toList(), "the work, its answer");
+    }
+
+    @Test
+    @DisplayName("what nobody took from a completion service is let go of with the service, whatever runs its tasks")
+    void answersNobodyTookAreLetGo() throws InterruptedException {
+        for (UnaryOperator<Executor> how : List.<UnaryOperator<Executor>>of(pool -> pool, pool -> pool::execute,
+                pool -> Executors.unconfigurableExecutorService((ExecutorService) pool))) {
+            List<WeakReference<Object>> kept = Collections.synchronizedList(new ArrayList<>());
+            AtomicReference<String> ran = new AtomicReference<>();
+            onAPool(pool -> {
+                Executor executor = how.apply(pool);
+                ran.set(executor.getClass().getSimpleName());
+                new HandedOverBean().answerForTheFirst(executor,
+                        List.of(new Making(kept), new Making(kept), new Making(kept), new Making(kept)));
+                for (int i = 0; i < 100 && !(kept.size() == 8 && kept.stream().allMatch(one -> one.refersTo(null))); i++) {
+                    System.gc();
+                    Thread.sleep(20);
+                }
+                return 1;
+            });
+            assertEquals(8, kept.size(), "four pieces of work and their answers");
+            assertEquals(0, kept.stream().filter(one -> !one.refersTo(null)).count(),
+                    "still held, on a " + ran);
+        }
     }
 
     @Test

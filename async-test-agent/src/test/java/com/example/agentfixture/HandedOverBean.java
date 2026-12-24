@@ -167,6 +167,16 @@ public class HandedOverBean {
         consumer.join();
     }
 
+    /** Hands over several pieces of work and wants only the first answer. */
+    public void answerForTheFirst(Executor pool, List<? extends Callable<Object>> work)
+            throws InterruptedException, ExecutionException {
+        CompletionService<Object> service = new ExecutorCompletionService<>(pool);
+        for (Callable<Object> piece : work) {
+            service.submit(piece);
+        }
+        service.take().get();
+    }
+
     /** A task of {@code pool} gives it another through a completion service, and waits for that one a little. */
     public String waitForAPieceOnItsOwnPool(ExecutorService pool) throws InterruptedException, ExecutionException {
         return pool.submit(() -> {
