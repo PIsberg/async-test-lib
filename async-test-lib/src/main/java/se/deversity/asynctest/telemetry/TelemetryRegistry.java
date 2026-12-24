@@ -3351,9 +3351,7 @@ public final class TelemetryRegistry {
                     return false;
                 }
             }
-            if (held) {
-                kind.moving(owner, field, expected, update);
-            }
+            kind.moving(owner, field, expected, update); // of a kind that moves anything, only where the slot held what is expected
             boolean won = swapValueOnce(owner, field, expected, update, reads,
                     held ? released : HappensBefore.DOUBTFUL, swap);
             if (won || !held || slot == null || !reads) {

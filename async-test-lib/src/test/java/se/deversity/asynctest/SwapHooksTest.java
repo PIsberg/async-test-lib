@@ -31,6 +31,7 @@ import java.util.function.BiPredicate;
 import java.util.function.BooleanSupplier;
 import java.util.function.Consumer;
 import java.util.function.Function;
+import java.util.function.IntSupplier;
 import java.util.function.Supplier;
 import java.util.stream.Stream;
 
@@ -788,40 +789,29 @@ class SwapHooksTest {
         Holder holder = new Holder();
         holder.state = 2;
         holder.stateLong = 2;
-        assertFalse(reportedInTurn((box, detector) -> {
-            write(box, detector);
-            TelemetryRegistry.decrementAndGetAtomicInteger(left);
-        }, (box, detector) -> {
+        aLostSwapLeavesACountdown("AtomicInteger", () -> TelemetryRegistry.decrementAndGetAtomicInteger(left), () -> {
             assertFalse(TelemetryRegistry.compareAndSetAtomicInteger(left, 7, 8));
             assertEquals(1, TelemetryRegistry.compareAndExchangeAtomicInteger(left, 7, 8));
-            assertEquals(0, TelemetryRegistry.decrementAndGetAtomicInteger(left));
-            use(box, detector);
-        }), "AtomicInteger");
-        assertFalse(reportedInTurn((box, detector) -> {
-            write(box, detector);
-            TelemetryRegistry.decrementAndGetAtomicLong(leftLong);
-        }, (box, detector) -> {
+        });
+        aLostSwapLeavesACountdown("AtomicLong", () -> (int) TelemetryRegistry.decrementAndGetAtomicLong(leftLong), () -> {
             assertFalse(TelemetryRegistry.compareAndSetAtomicLong(leftLong, 7, 8));
             assertEquals(1, TelemetryRegistry.compareAndExchangeAtomicLong(leftLong, 7, 8));
-            assertEquals(0, TelemetryRegistry.decrementAndGetAtomicLong(leftLong));
-            use(box, detector);
-        }), "AtomicLong");
+        });
+        aLostSwapLeavesACountdown("int updater", () -> TelemetryRegistry.decrementAndGetIntUpdater(STATE, holder),
+                () -> assertFalse(TelemetryRegistry.compareAndSetIntUpdater(STATE, holder, 7, 8)));
+        aLostSwapLeavesACountdown("long updater", () -> (int) TelemetryRegistry.decrementAndGetLongUpdater(STATE_LONG, holder),
+                () -> assertFalse(TelemetryRegistry.compareAndSetLongUpdater(STATE_LONG, holder, 7, 8)));
+    }
+
+    /** The swap is lost on a thread of its own: it reads the counter, which orders the thread that makes it. */
+    private static void aLostSwapLeavesACountdown(String what, IntSupplier decrement, Runnable lose) throws InterruptedException {
         assertFalse(reportedInTurn((box, detector) -> {
             write(box, detector);
-            TelemetryRegistry.decrementAndGetIntUpdater(STATE, holder);
-        }, (box, detector) -> {
-            assertFalse(TelemetryRegistry.compareAndSetIntUpdater(STATE, holder, 7, 8));
-            assertEquals(0, TelemetryRegistry.decrementAndGetIntUpdater(STATE, holder));
+            assertEquals(1, decrement.getAsInt());
+        }, (box, detector) -> lose.run(), (box, detector) -> {
+            assertEquals(0, decrement.getAsInt());
             use(box, detector);
-        }), "int updater");
-        assertFalse(reportedInTurn((box, detector) -> {
-            write(box, detector);
-            TelemetryRegistry.decrementAndGetLongUpdater(STATE_LONG, holder);
-        }, (box, detector) -> {
-            assertFalse(TelemetryRegistry.compareAndSetLongUpdater(STATE_LONG, holder, 7, 8));
-            assertEquals(0, TelemetryRegistry.decrementAndGetLongUpdater(STATE_LONG, holder));
-            use(box, detector);
-        }), "long updater");
+        }), what);
     }
 
     @Test
