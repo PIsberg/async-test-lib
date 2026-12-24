@@ -1106,11 +1106,32 @@ class ABAProblemDetectorTest {
         Object premise = slot3.get(head3);
         onAnotherThread(() -> {
             slot3.set(head3, b);
+            a.next = b;                                   // so a swap judged by that read would be an A-B-A
             slot3.set(head3, a);
         });
         assertFalse(swap(slot3, head3, b, a), "a failed attempt swaps nothing ...");
+        slot3.refused();
         assertTrue(swap(slot3, head3, premise, b));
         assertFalse(failed.analyzeABA().hasIssues(), "... and still uses up its premise");
+    }
+
+    @Test
+    void underTheAgentASwapTriedAgainIsJudgedByTheReadBeforeTheFirstAttempt() throws InterruptedException {
+        Node a = new Node("A");
+        Node b = new Node("B");
+        Node c = new Node("C");
+        ABAProblemDetector detector = new ABAProblemDetector();
+        AtomicReference<Object> head = erased(new AtomicReference<>(a));
+        ABAProblemDetector.AgentSlot slot = detector.agentSlot(head);
+        Object seen = slot.get(head);
+        onAnotherThread(() -> slot.set(head, b));
+        assertFalse(swap(slot, head, seen, c), "the value had moved away");
+        onAnotherThread(() -> {
+            a.next = b;                                   // A comes back over a different node
+            slot.set(head, a);
+        });
+        assertTrue(swap(slot, head, seen, c), "and was back when the hook tried again");
+        assertTrue(detector.analyzeABA().hasIssues(), "one compare-and-set to the program, and an A-B-A");
     }
 
     @Test

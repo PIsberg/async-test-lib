@@ -50,6 +50,26 @@ public class LongHandleStatementBean {
         return trace.toString();
     }
 
+    /** Each form given an {@code int}, which a {@code long} field takes as long as nobody asks for the old value. */
+    public String longStatementsGivenInts() {
+        StringBuilder trace = new StringBuilder();
+        GAUGE.getAndAdd(this, 5);
+        trace.append(gauge);
+        GAUGE.getAndAddRelease(this, 2);
+        trace.append(',').append(gauge);
+        GAUGE.getAndBitwiseOr(this, 8);
+        trace.append(',').append(gauge);
+        GAUGE.getAndBitwiseAnd(this, 12);
+        trace.append(',').append(gauge);
+        GAUGE.getAndBitwiseXor(this, 3);
+        trace.append(',').append(gauge);
+        GAUGE.getAndSet(this, 1);
+        trace.append(',').append(gauge);
+        GAUGE.compareAndExchange(this, 1, 4);
+        trace.append(',').append(gauge);
+        return trace.toString();
+    }
+
     /** The same forms on the {@code int} field, the case #658 fixed, as the twin. */
     public String intStatements() {
         StringBuilder trace = new StringBuilder();

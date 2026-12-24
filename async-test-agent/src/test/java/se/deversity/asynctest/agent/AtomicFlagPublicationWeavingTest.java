@@ -630,6 +630,13 @@ class AtomicFlagPublicationWeavingTest {
     }
 
     @Test
+    @DisplayName("a VarHandle form given an int runs woven on a long field, as it does without the agent")
+    void aLongHandleFormGivenAnIntRunsWoven() {
+        // The hook for an int argument asked the handle for an int back, which a long field refuses with an exception.
+        assertEquals("5,7,15,12,15,1,4", new com.example.agentfixture.LongHandleStatementBean().longStatementsGivenInts());
+    }
+
+    @Test
     @DisplayName("an int VarHandle form used as a statement still loads and runs woven (#658)")
     void anIntHandleFormUsedAsAStatementStillLoadsAndRunsWoven() {
         assertEquals("5,7,15,12,15,1,4", new com.example.agentfixture.LongHandleStatementBean().intStatements());

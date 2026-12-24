@@ -1,24 +1,35 @@
 package se.deversity.asynctest;
 
+import java.io.IOException;
+import java.io.InputStream;
 import java.lang.invoke.MethodHandle;
 import java.lang.invoke.MethodHandles;
 import java.lang.invoke.MethodType;
 import java.lang.invoke.VarHandle;
+import java.lang.ref.WeakReference;
+import java.time.Duration;
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicIntegerArray;
+import java.util.concurrent.atomic.AtomicIntegerFieldUpdater;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.atomic.AtomicLongArray;
+import java.util.concurrent.atomic.AtomicLongFieldUpdater;
 import java.util.concurrent.atomic.AtomicMarkableReference;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.concurrent.atomic.AtomicReferenceArray;
 import java.util.concurrent.atomic.AtomicReferenceFieldUpdater;
 import java.util.concurrent.atomic.AtomicStampedReference;
+import java.util.function.BiConsumer;
 import java.util.function.BooleanSupplier;
+import java.util.function.Consumer;
 import java.util.function.Function;
 import java.util.function.Supplier;
+import java.util.stream.Stream;
 
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -32,6 +43,10 @@ import static org.junit.jupiter.api.Assertions.assertAll;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertSame;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTimeoutPreemptively;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
  * A woven swap does what the call it stands for does, whatever it is given, and one that lost orders its thread after
@@ -46,6 +61,7 @@ class SwapHooksTest {
     /** One slot of each kind a handle or an updater reaches. */
     static final class Holder {
         static volatile String shared = "1000";
+        static volatile Box sharedBox;
 
         final int fixedInt = Integer.parseInt("7");
         final long fixedLong = Long.parseLong("7");
@@ -55,6 +71,10 @@ class SwapHooksTest {
         volatile int number = 1000;
         volatile long tally = 5;
         volatile Long boxedLong = 5L;
+        volatile float weight = 5;
+        volatile double mass = 5;
+        volatile int state;
+        volatile long stateLong;
         final String[] texts = {"1000"};
     }
 
@@ -66,7 +86,10 @@ class SwapHooksTest {
     private static final VarHandle NUMBER = field("number", int.class);
     private static final VarHandle TALLY = field("tally", long.class);
     private static final VarHandle BOXED_LONG = field("boxedLong", Long.class);
+    private static final VarHandle WEIGHT = field("weight", float.class);
+    private static final VarHandle MASS = field("mass", double.class);
     private static final VarHandle SHARED;
+    private static final VarHandle SHARED_BOX;
     private static final VarHandle TEXTS = MethodHandles.arrayElementVarHandle(String[].class);
     private static final VarHandle OBJECTS = MethodHandles.arrayElementVarHandle(Object[].class);
     private static final MethodHandle TO_TEXT;
@@ -76,11 +99,16 @@ class SwapHooksTest {
 
     private static final AtomicReferenceFieldUpdater<Holder, Box> BOX_UPDATER =
             AtomicReferenceFieldUpdater.newUpdater(Holder.class, Box.class, "box");
+    private static final AtomicIntegerFieldUpdater<Holder> STATE =
+            AtomicIntegerFieldUpdater.newUpdater(Holder.class, "state");
+    private static final AtomicLongFieldUpdater<Holder> STATE_LONG =
+            AtomicLongFieldUpdater.newUpdater(Holder.class, "stateLong");
 
     static {
         try {
             MethodHandles.Lookup lookup = MethodHandles.lookup();
             SHARED = lookup.findStaticVarHandle(Holder.class, "shared", String.class);
+            SHARED_BOX = lookup.findStaticVarHandle(Holder.class, "sharedBox", Box.class);
             TO_TEXT = lookup.findStatic(SwapHooksTest.class, "toText", MethodType.methodType(String.class, Integer.class));
             TO_NUMBER = lookup.findStatic(SwapHooksTest.class, "toNumber", MethodType.methodType(Integer.class, String.class));
             ONE_LESS = lookup.findStatic(SwapHooksTest.class, "oneLess", MethodType.methodType(int.class, int.class));
@@ -119,6 +147,9 @@ class SwapHooksTest {
     @BeforeEach
     void drainTelemetry() {
         TelemetryRegistry.start(); // a swap offers what it stores
+        // As the agent does where newUpdater is called; without it the field has no name here.
+        TelemetryRegistry.atomicUpdaterBound(STATE, Holder.class.getName() + ".state");
+        TelemetryRegistry.atomicUpdaterBound(STATE_LONG, Holder.class.getName() + ".stateLong");
         Holder.shared = "1000";
     }
 
@@ -189,12 +220,15 @@ class SwapHooksTest {
 
     @Test
     @DisplayName("a handle that converts what it reads swaps as it does without the agent")
-    void aSwapThroughAnAdaptedHandle() {
-        VarHandle text = MethodHandles.filterValue(TEXT, TO_TEXT, TO_NUMBER);
-        VarHandle shared = MethodHandles.filterValue(SHARED, TO_TEXT, TO_NUMBER);
-        VarHandle texts = MethodHandles.filterValue(TEXTS, TO_TEXT, TO_NUMBER);
-        VarHandle first = MethodHandles.insertCoordinates(texts, 1, 0);
-        VarHandle next = MethodHandles.filterValue(NUMBER, ONE_LESS, ONE_MORE);
+    void aSwapThroughAnAdaptedHandle() throws ReflectiveOperationException {
+        VarHandle text = converting(TEXT, TO_TEXT, TO_NUMBER);
+        VarHandle shared = converting(SHARED, TO_TEXT, TO_NUMBER);
+        VarHandle texts = converting(TEXTS, TO_TEXT, TO_NUMBER);
+        // Both are preview API on JDK 21, which javac refuses and reflection does not.
+        VarHandle first = (VarHandle) MethodHandles.class
+                .getMethod("insertCoordinates", VarHandle.class, int.class, Object[].class)
+                .invoke(null, texts, 1, new Object[] {0});
+        VarHandle next = converting(NUMBER, ONE_LESS, ONE_MORE);
         Integer held = Integer.valueOf(1000);
         Integer other = Integer.valueOf(2000);
         eachIsTheSame(
@@ -202,6 +236,34 @@ class SwapHooksTest {
                         h -> TelemetryRegistry.compareAndSetReferenceHandle(text, h, held, other) + h.text),
                 new Call("a field, exchanged", h -> (Integer) text.compareAndExchange(h, held, other) + h.text,
                         h -> TelemetryRegistry.compareAndExchangeReferenceHandle(text, h, held, other) + h.text),
+                new Call("a field, exchanged with release",
+                        h -> (Integer) text.compareAndExchangeRelease(h, held, other) + h.text,
+                        h -> TelemetryRegistry.compareAndExchangeReleaseReferenceHandle(text, h, held, other) + h.text),
+                new Call("a field, exchanged with acquire",
+                        h -> (Integer) text.compareAndExchangeAcquire(h, held, other) + h.text,
+                        h -> TelemetryRegistry.compareAndExchangeAcquireReferenceHandle(text, h, held, other) + h.text),
+                new Call("a field, swapped with release", h -> text.weakCompareAndSetRelease(h, held, other) + h.text,
+                        h -> TelemetryRegistry.weakCompareAndSetReleaseReferenceHandle(text, h, held, other) + h.text),
+                new Call("a field, swapped with acquire", h -> text.weakCompareAndSetAcquire(h, held, other) + h.text,
+                        h -> TelemetryRegistry.weakCompareAndSetAcquireReferenceHandle(text, h, held, other) + h.text),
+                new Call("an int given as an object", h -> (Object) NUMBER.compareAndExchange(h, held, other) + "" + h.number,
+                        h -> TelemetryRegistry.compareAndExchangeReferenceHandle(NUMBER, h, held, other) + "" + h.number),
+                new Call("an int given as an object, with release",
+                        h -> (Object) NUMBER.compareAndExchangeRelease(h, held, other) + "" + h.number,
+                        h -> TelemetryRegistry.compareAndExchangeReleaseReferenceHandle(NUMBER, h, held, other)
+                                + "" + h.number),
+                new Call("an int given as an object, with acquire",
+                        h -> (Object) NUMBER.compareAndExchangeAcquire(h, held, other) + "" + h.number,
+                        h -> TelemetryRegistry.compareAndExchangeAcquireReferenceHandle(NUMBER, h, held, other)
+                                + "" + h.number),
+                new Call("a static field, exchanged with release",
+                        h -> withShared(() -> (Integer) shared.compareAndExchangeRelease(held, other) == 1000),
+                        h -> withShared(() -> (Integer) TelemetryRegistry.compareAndExchangeReleaseStaticReferenceHandle(
+                                shared, held, other) == 1000)),
+                new Call("an element, exchanged with acquire",
+                        h -> (Integer) texts.compareAndExchangeAcquire(h.texts, 0, held, other) + h.texts[0],
+                        h -> TelemetryRegistry.compareAndExchangeAcquireArrayReferenceHandle(texts, h.texts, 0, held, other)
+                                + h.texts[0]),
                 new Call("a field that holds something else", h -> text.compareAndSet(h, other, held) + h.text,
                         h -> TelemetryRegistry.compareAndSetReferenceHandle(text, h, other, held) + h.text),
                 new Call("a static field", h -> withShared(() -> shared.compareAndSet(held, other)),
@@ -213,6 +275,37 @@ class SwapHooksTest {
                         h -> TelemetryRegistry.compareAndSetReferenceHandle(first, h.texts, held, other) + h.texts[0]),
                 new Call("an int", h -> next.compareAndSet(h, 1001, 2001) + "" + h.number,
                         h -> TelemetryRegistry.compareAndSetInt(next, h, 1001, 2001) + "" + h.number));
+    }
+
+    private static VarHandle converting(VarHandle handle, MethodHandle toSlot, MethodHandle fromSlot)
+            throws ReflectiveOperationException {
+        return (VarHandle) MethodHandles.class
+                .getMethod("filterValue", VarHandle.class, MethodHandle.class, MethodHandle.class)
+                .invoke(null, handle, toSlot, fromSlot);
+    }
+
+    /** What a slot holds that reads as the number 1 through {@code LETTER}, and is not the object the number becomes. */
+    static Object toLetter(String number) {
+        return number.intern();
+    }
+
+    static String fromLetter(Object held) {
+        return held.toString().intern();
+    }
+
+    @Test
+    @DisplayName("an exchange that lost although it reads what it expected returns, as it does without the agent")
+    void anExchangeThroughAConvertingHandle() throws ReflectiveOperationException {
+        MethodHandles.Lookup lookup = MethodHandles.lookup();
+        MethodHandle toSlot = lookup.findStatic(SwapHooksTest.class, "toLetter", MethodType.methodType(Object.class, String.class));
+        MethodHandle fromSlot = lookup.findStatic(SwapHooksTest.class, "fromLetter", MethodType.methodType(String.class, Object.class));
+        VarHandle letters = converting(OBJECTS, toSlot, fromSlot);
+        Object[] slots = {new String("A")};
+        assertTimeoutPreemptively(Duration.ofSeconds(20), () -> {
+            assertEquals("A", (String) letters.compareAndExchange(slots, 0, "A", "B"), "the plain call lost");
+            assertEquals("A", TelemetryRegistry.compareAndExchangeArrayReferenceHandle(letters, slots, 0, "A", "B"));
+            assertEquals("A", slots[0].toString());
+        });
     }
 
     private static String withShared(BooleanSupplier swap) {
@@ -268,53 +361,37 @@ class SwapHooksTest {
         assertEquals((int) 5_000_000_000L, TelemetryRegistry.intValueAtomicLong(new AtomicLong(5_000_000_000L)));
     }
 
-    /** Two swaps that expect the same: one of them wins, and the other then knows that it did. */
-    private record Contest(BooleanSupplier writer, BooleanSupplier reader) {
-    }
-
-    /** Rounds per kind: enough for the one swap to land between the other's look at the slot and its attempt. */
+    /** Rounds per kind: enough for one thread to land between two steps of another's hook. */
     private static final int ROUNDS = 10_000;
 
-    /**
-     * In each round one thread writes a box and swaps, and another swaps and uses the box when it lost, since the
-     * first had then won. {@return whether any of that was reported}
-     */
-    private static boolean losersReported(Supplier<Contest> kind) throws InterruptedException {
+    /** What one of the threads does in each round. */
+    private interface Role {
+        void play(int round, Box box, RaceConditionDetector detector);
+    }
+
+    /** {@return whether anything the roles did to a round's box was reported, each on a thread of its own} */
+    private static boolean reported(Role... roles) throws InterruptedException {
         RaceConditionDetector detector = new RaceConditionDetector();
-        List<Contest> contests = new ArrayList<>();
         List<Box> boxes = new ArrayList<>();
         for (int round = 0; round < ROUNDS; round++) {
-            contests.add(kind.get());
             boxes.add(new Box());
         }
         AtomicInteger arrivals = new AtomicInteger();
         AtomicReference<Throwable> failed = new AtomicReference<>();
-        Thread writer = new Thread(() -> {
-            for (int round = 0; round < ROUNDS; round++) {
-                Box box = boxes.get(round);
-                meet(arrivals, round);
-                box.value = 1;
-                detector.recordFieldWrite(box, "value");
-                contests.get(round).writer().getAsBoolean();
-            }
-        });
-        Thread reader = new Thread(() -> {
-            for (int round = 0; round < ROUNDS; round++) {
-                Box box = boxes.get(round);
-                meet(arrivals, round);
-                if (!contests.get(round).reader().getAsBoolean()) {
-                    detector.recordFieldRead(box, "value");
-                    box.value++;
-                    detector.recordFieldWrite(box, "value");
+        List<Thread> threads = new ArrayList<>();
+        for (Role role : roles) {
+            Thread thread = new Thread(() -> {
+                for (int round = 0; round < ROUNDS; round++) {
+                    meet(arrivals, roles.length * (round + 1));
+                    role.play(round, boxes.get(round), detector);
                 }
-            }
-        });
-        for (Thread thread : List.of(writer, reader)) {
+            });
             thread.setDaemon(true);
             thread.setUncaughtExceptionHandler((which, failure) -> failed.compareAndSet(null, failure));
-            thread.start();
+            threads.add(thread);
         }
-        for (Thread thread : List.of(writer, reader)) {
+        threads.forEach(Thread::start);
+        for (Thread thread : threads) {
             thread.join(60_000);
             assertFalse(thread.isAlive(), () -> "it did not finish: " + failed.get());
         }
@@ -322,15 +399,134 @@ class SwapHooksTest {
         return detector.analyzeRaceConditions().hasIssues();
     }
 
-    /** Lets both threads into a round at once; unwoven, so it orders nothing as far as the model knows. */
-    private static void meet(AtomicInteger arrivals, int round) {
+    private static void write(Box box, RaceConditionDetector detector) {
+        box.value = 1;
+        detector.recordFieldWrite(box, "value");
+    }
+
+    private static void use(Box box, RaceConditionDetector detector) {
+        detector.recordFieldRead(box, "value");
+        box.value++;
+        detector.recordFieldWrite(box, "value");
+    }
+
+    /** Lets every thread into a round at once; unwoven, so it orders nothing as far as the model knows. */
+    private static void meet(AtomicInteger arrivals, int expected) {
         arrivals.incrementAndGet();
-        for (int spins = 0; arrivals.get() < 2 * (round + 1); spins++) {
-            if (spins < 1_000) {
-                Thread.onSpinWait();
-            } else {
-                Thread.yield();
+        for (int spins = 0; arrivals.get() < expected; spins++) {
+            pause(spins);
+        }
+    }
+
+    private static void pause(int spins) {
+        if (spins < 1_000) {
+            Thread.onSpinWait();
+        } else {
+            Thread.yield();
+        }
+    }
+
+    private static void until(BooleanSupplier there) {
+        for (int spins = 0; !there.getAsBoolean(); spins++) {
+            pause(spins);
+        }
+    }
+
+    /** Two swaps that expect the same: one of them wins, and the other then knows that it did. */
+    private record Contest(BooleanSupplier writer, BooleanSupplier reader) {
+    }
+
+    /**
+     * In each round one thread writes a box and swaps, and another swaps and uses the box when it lost, since the
+     * first had then won. {@return whether any of that was reported}
+     */
+    private static boolean losersReported(Supplier<Contest> kind) throws InterruptedException {
+        List<Contest> contests = Stream.generate(kind).limit(ROUNDS).toList();
+        return reported((round, box, detector) -> {
+            write(box, detector);
+            contests.get(round).writer().getAsBoolean();
+        }, (round, box, detector) -> {
+            if (!contests.get(round).reader().getAsBoolean()) {
+                use(box, detector);
             }
+        });
+    }
+
+    /** A swap that is tried again until {@code arm} has made it possible, and what shows that it won. */
+    private record Relay(Runnable arm, BooleanSupplier swap, BooleanSupplier won) {
+    }
+
+    /**
+     * In each round one thread writes a box and swaps, again and again, a second makes the swap possible, and a third
+     * uses the box once it sees what the swap stored. {@return whether any of that was reported}
+     */
+    private static boolean relayReported(Supplier<Relay> kind) throws InterruptedException {
+        List<Relay> relays = Stream.generate(kind).limit(ROUNDS).toList();
+        return reported((round, box, detector) -> {
+            write(box, detector);
+            until(relays.get(round).swap());
+        }, (round, box, detector) -> relays.get(round).arm().run(), (round, box, detector) -> {
+            until(relays.get(round).won());
+            use(box, detector);
+        });
+    }
+
+    @Test
+    @DisplayName("a swap comes before whoever sees it, also when the slot held something else a moment before")
+    void aSwapMadePossibleAtTheLastMoment() {
+        Box ready = new Box();
+        Box taken = new Box();
+        List<Runnable> kinds = new ArrayList<>();
+        kinds.add(() -> isOrdered("AtomicInteger", () -> {
+            AtomicInteger state = new AtomicInteger();
+            return new Relay(() -> TelemetryRegistry.setAtomicInteger(state, 1),
+                    () -> TelemetryRegistry.compareAndSetAtomicInteger(state, 1, 2),
+                    () -> TelemetryRegistry.getAtomicInteger(state) == 2);
+        }));
+        kinds.add(() -> isOrdered("int updater", () -> {
+            Holder holder = new Holder();
+            return new Relay(() -> TelemetryRegistry.setIntUpdater(STATE, holder, 1),
+                    () -> TelemetryRegistry.compareAndSetIntUpdater(STATE, holder, 1, 2),
+                    () -> TelemetryRegistry.getIntUpdater(STATE, holder) == 2);
+        }));
+        kinds.add(() -> isOrdered("int handle", () -> {
+            Holder holder = new Holder();
+            return new Relay(() -> TelemetryRegistry.setVolatileInt(NUMBER, holder, 1),
+                    () -> TelemetryRegistry.compareAndSetInt(NUMBER, holder, 1, 2),
+                    () -> TelemetryRegistry.getVolatileInt(NUMBER, holder) == 2);
+        }));
+        kinds.add(() -> isOrdered("AtomicReference", () -> {
+            AtomicReference<Object> slot = new AtomicReference<>();
+            return new Relay(() -> TelemetryRegistry.setAtomicReference(slot, ready),
+                    () -> TelemetryRegistry.compareAndSetAtomicReference(slot, ready, taken),
+                    () -> TelemetryRegistry.getAtomicReference(slot) == taken);
+        }));
+        kinds.add(() -> isOrdered("reference handle", () -> {
+            Holder holder = new Holder();
+            return new Relay(() -> TelemetryRegistry.setVolatileReferenceHandle(BOX, holder, ready),
+                    () -> TelemetryRegistry.compareAndSetReferenceHandle(BOX, holder, ready, taken),
+                    () -> TelemetryRegistry.getVolatileReferenceHandle(BOX, holder) == taken);
+        }));
+        kinds.add(() -> isOrdered("AtomicStampedReference", () -> {
+            AtomicStampedReference<Object> slot = new AtomicStampedReference<>(null, 0);
+            return new Relay(() -> TelemetryRegistry.setStampedReference(slot, ready, 1),
+                    () -> TelemetryRegistry.compareAndSetStampedReference(slot, ready, taken, 1, 2),
+                    () -> TelemetryRegistry.getReferenceStampedReference(slot) == taken);
+        }));
+        kinds.add(() -> isOrdered("AtomicMarkableReference", () -> {
+            AtomicMarkableReference<Object> slot = new AtomicMarkableReference<>(null, false);
+            return new Relay(() -> TelemetryRegistry.setMarkableReference(slot, ready, false),
+                    () -> TelemetryRegistry.compareAndSetMarkableReference(slot, ready, taken, false, true),
+                    () -> TelemetryRegistry.isMarkedMarkableReference(slot));
+        }));
+        assertAll(kinds.stream().map(kind -> kind::run));
+    }
+
+    private static void isOrdered(String kind, Supplier<Relay> relay) {
+        try {
+            assertFalse(relayReported(relay), kind);
+        } catch (InterruptedException e) {
+            throw new AssertionError(kind, e);
         }
     }
 
@@ -339,7 +535,22 @@ class SwapHooksTest {
     void aLoserComesAfterWhoBeatIt() {
         Box mine = new Box();
         Box theirs = new Box();
-        List<Runnable> kinds = new ArrayList<>(); // not the updaters: only with the agent can their field be told
+        List<Runnable> kinds = new ArrayList<>(); // not a reference updater: only with the agent can its field be told
+        kinds.add(() -> isNotReported("int updater", () -> {
+            Holder holder = new Holder();
+            return new Contest(() -> TelemetryRegistry.compareAndSetIntUpdater(STATE, holder, 0, 6),
+                    () -> TelemetryRegistry.compareAndSetIntUpdater(STATE, holder, 0, 7));
+        }));
+        kinds.add(() -> isNotReported("long updater", () -> {
+            Holder holder = new Holder();
+            return new Contest(() -> TelemetryRegistry.compareAndSetLongUpdater(STATE_LONG, holder, 0, 6),
+                    () -> TelemetryRegistry.compareAndSetLongUpdater(STATE_LONG, holder, 0, 7));
+        }));
+        kinds.add(() -> isNotReported("int handle, exchanged", () -> {
+            Holder holder = new Holder();
+            return new Contest(() -> TelemetryRegistry.compareAndExchangeInt(NUMBER, holder, 1000, 6) == 1000,
+                    () -> TelemetryRegistry.compareAndExchangeInt(NUMBER, holder, 1000, 7) == 1000);
+        }));
         kinds.add(() -> isNotReported("AtomicInteger", () -> {
             AtomicInteger count = new AtomicInteger(5);
             return new Contest(() -> TelemetryRegistry.compareAndSetAtomicInteger(count, 5, 6),
@@ -390,6 +601,11 @@ class SwapHooksTest {
             return new Contest(() -> TelemetryRegistry.compareAndSetReferenceHandle(BOX, holder, null, mine),
                     () -> TelemetryRegistry.compareAndSetReferenceHandle(BOX, holder, null, theirs));
         }));
+        kinds.add(() -> isNotReported("reference handle, exchanged", () -> {
+            Holder holder = new Holder();
+            return new Contest(() -> TelemetryRegistry.compareAndExchangeReferenceHandle(BOX, holder, null, mine) == null,
+                    () -> TelemetryRegistry.compareAndExchangeReferenceHandle(BOX, holder, null, theirs) == null);
+        }));
         kinds.add(() -> isNotReported("array handle", () -> {
             Object[] slots = new Object[1];
             return new Contest(() -> TelemetryRegistry.compareAndSetArrayReferenceHandle(OBJECTS, slots, 0, null, mine),
@@ -404,6 +620,16 @@ class SwapHooksTest {
             AtomicMarkableReference<Object> slot = new AtomicMarkableReference<>(null, false);
             return new Contest(() -> TelemetryRegistry.compareAndSetMarkableReference(slot, null, mine, false, true),
                     () -> TelemetryRegistry.compareAndSetMarkableReference(slot, null, theirs, false, true));
+        }));
+        kinds.add(() -> isNotReported("AtomicStampedReference, its stamp", () -> {
+            AtomicStampedReference<Object> slot = new AtomicStampedReference<>(null, 0);
+            return new Contest(() -> TelemetryRegistry.compareAndSetStampedReference(slot, null, mine, 0, 1),
+                    () -> TelemetryRegistry.attemptStampStampedReference(slot, null, 7));
+        }));
+        kinds.add(() -> isNotReported("AtomicMarkableReference, its mark", () -> {
+            AtomicMarkableReference<Object> slot = new AtomicMarkableReference<>(null, false);
+            return new Contest(() -> TelemetryRegistry.compareAndSetMarkableReference(slot, null, mine, false, false),
+                    () -> TelemetryRegistry.attemptMarkMarkableReference(slot, null, true));
         }));
         assertAll(kinds.stream().map(kind -> kind::run));
     }
@@ -439,6 +665,357 @@ class SwapHooksTest {
             assertNull(failed.get());
             assertFalse(detector.analyzeRaceConditions().hasIssues(), "with release " + release);
         }
+    }
+
+    /** {@return whether a step was reported} Each step runs on a thread of its own, one after the other. */
+    @SafeVarargs
+    private static boolean reportedInTurn(BiConsumer<Box, RaceConditionDetector>... steps) throws InterruptedException {
+        RaceConditionDetector detector = new RaceConditionDetector();
+        Box box = new Box();
+        AtomicReference<Throwable> failed = new AtomicReference<>();
+        for (BiConsumer<Box, RaceConditionDetector> step : steps) {
+            run(failed, () -> step.accept(box, detector));
+        }
+        assertNull(failed.get());
+        return detector.analyzeRaceConditions().hasIssues();
+    }
+
+    @Test
+    @DisplayName("what a swap to zero gives up holds what its thread had just learned from the slot")
+    void aSlotHandedOnThroughZero() throws InterruptedException {
+        for (int held : new int[] {1, 5}) {
+            Holder holder = new Holder();
+            assertFalse(reportedInTurn((box, detector) -> {
+                write(box, detector);
+                TelemetryRegistry.setIntUpdater(STATE, holder, held);
+            }, (box, detector) -> assertTrue(TelemetryRegistry.compareAndSetIntUpdater(STATE, holder, held, 0)),
+                    (box, detector) -> {
+                        assertTrue(TelemetryRegistry.compareAndSetIntUpdater(STATE, holder, 0, 1));
+                        use(box, detector);
+                    }), "int, from " + held);
+            assertFalse(reportedInTurn((box, detector) -> {
+                write(box, detector);
+                TelemetryRegistry.setLongUpdater(STATE_LONG, holder, held);
+            }, (box, detector) -> assertTrue(TelemetryRegistry.compareAndSetLongUpdater(STATE_LONG, holder, held, 0)),
+                    (box, detector) -> {
+                        assertTrue(TelemetryRegistry.compareAndSetLongUpdater(STATE_LONG, holder, 0, 1));
+                        use(box, detector);
+                    }), "long, from " + held);
+        }
+    }
+
+    @Test
+    @DisplayName("a swap to zero that lost gives nothing up")
+    void aSwapToZeroThatLost() throws InterruptedException {
+        Holder holder = new Holder();
+        assertTrue(reportedInTurn((box, detector) -> {
+            write(box, detector);
+            assertFalse(TelemetryRegistry.compareAndSetIntUpdater(STATE, holder, 5, 0));
+        }, (box, detector) -> {
+            assertTrue(TelemetryRegistry.compareAndSetIntUpdater(STATE, holder, 0, 1));
+            use(box, detector);
+        }), "int");
+        assertTrue(reportedInTurn((box, detector) -> {
+            write(box, detector);
+            assertFalse(TelemetryRegistry.compareAndSetLongUpdater(STATE_LONG, holder, 5, 0));
+        }, (box, detector) -> {
+            assertTrue(TelemetryRegistry.compareAndSetLongUpdater(STATE_LONG, holder, 0, 1));
+            use(box, detector);
+        }), "long");
+    }
+
+    @Test
+    @DisplayName("a swap that lost does not raise the counter it was tried on")
+    void aRaiseThatLost() throws InterruptedException {
+        AtomicInteger left = new AtomicInteger(2);
+        AtomicLong leftLong = new AtomicLong(2);
+        Holder holder = new Holder();
+        holder.state = 2;
+        holder.stateLong = 2;
+        assertFalse(reportedInTurn((box, detector) -> {
+            write(box, detector);
+            TelemetryRegistry.decrementAndGetAtomicInteger(left);
+        }, (box, detector) -> {
+            assertFalse(TelemetryRegistry.compareAndSetAtomicInteger(left, 7, 8));
+            assertEquals(1, TelemetryRegistry.compareAndExchangeAtomicInteger(left, 7, 8));
+            assertEquals(0, TelemetryRegistry.decrementAndGetAtomicInteger(left));
+            use(box, detector);
+        }), "AtomicInteger");
+        assertFalse(reportedInTurn((box, detector) -> {
+            write(box, detector);
+            TelemetryRegistry.decrementAndGetAtomicLong(leftLong);
+        }, (box, detector) -> {
+            assertFalse(TelemetryRegistry.compareAndSetAtomicLong(leftLong, 7, 8));
+            assertEquals(1, TelemetryRegistry.compareAndExchangeAtomicLong(leftLong, 7, 8));
+            assertEquals(0, TelemetryRegistry.decrementAndGetAtomicLong(leftLong));
+            use(box, detector);
+        }), "AtomicLong");
+        assertFalse(reportedInTurn((box, detector) -> {
+            write(box, detector);
+            TelemetryRegistry.decrementAndGetIntUpdater(STATE, holder);
+        }, (box, detector) -> {
+            assertFalse(TelemetryRegistry.compareAndSetIntUpdater(STATE, holder, 7, 8));
+            assertEquals(0, TelemetryRegistry.decrementAndGetIntUpdater(STATE, holder));
+            use(box, detector);
+        }), "int updater");
+        assertFalse(reportedInTurn((box, detector) -> {
+            write(box, detector);
+            TelemetryRegistry.decrementAndGetLongUpdater(STATE_LONG, holder);
+        }, (box, detector) -> {
+            assertFalse(TelemetryRegistry.compareAndSetLongUpdater(STATE_LONG, holder, 7, 8));
+            assertEquals(0, TelemetryRegistry.decrementAndGetLongUpdater(STATE_LONG, holder));
+            use(box, detector);
+        }), "long updater");
+    }
+
+    @Test
+    @DisplayName("an exchange of a boxed long that lost, although the numbers are equal, publishes nothing")
+    void anExchangeOfABoxedLongThatLost() throws InterruptedException {
+        for (boolean release : new boolean[] {false, true}) {
+            Holder holder = new Holder();
+            holder.boxedLong = 5_000L;
+            Long held = holder.boxedLong;
+            assertTrue(reportedInTurn((box, detector) -> {
+                write(box, detector);
+                assertEquals(5_000, release ? TelemetryRegistry.compareAndExchangeReleaseLong(BOXED_LONG, holder, 5_000, 6_000)
+                        : TelemetryRegistry.compareAndExchangeLong(BOXED_LONG, holder, 5_000, 6_000));
+                assertSame(held, holder.boxedLong, "a boxed long is compared by identity");
+            }, (box, detector) -> TelemetryRegistry.setVolatileLong(BOXED_LONG, holder, 6_000), (box, detector) -> {
+                assertEquals(6_000, TelemetryRegistry.getVolatileLong(BOXED_LONG, holder));
+                use(box, detector);
+            }), "with release " + release);
+        }
+    }
+
+    /** Inherits every answer. */
+    private static final class PlainlyExtended extends AtomicLong {
+        private static final long serialVersionUID = 1L;
+    }
+
+    @Test
+    @DisplayName("an int asked of a long that does not fit orders its reader after the store all the same")
+    void theLowHalfOfALong() throws InterruptedException {
+        for (AtomicLong tally : List.of(new AtomicLong(), new PlainlyExtended())) {
+            assertFalse(reportedInTurn((box, detector) -> {
+                write(box, detector);
+                TelemetryRegistry.setAtomicLong(tally, 5_000_000_000L);
+            }, (box, detector) -> {
+                assertEquals((int) 5_000_000_000L, TelemetryRegistry.intValueAtomicLong(tally));
+                use(box, detector);
+            }), tally.getClass().getSimpleName());
+        }
+    }
+
+    @Test
+    @DisplayName("a swap of a static field that found another value comes after the store of that value")
+    void aStaticFieldThatHoldsSomethingElse() throws InterruptedException {
+        Holder.sharedBox = null;
+        assertFalse(reportedInTurn((box, detector) -> {
+            write(box, detector);
+            TelemetryRegistry.setVolatileStaticReferenceHandle(SHARED_BOX, box);
+        }, (box, detector) -> {
+            assertFalse(TelemetryRegistry.compareAndSetStaticReferenceHandle(SHARED_BOX, null, new Box()));
+            use(box, detector);
+        }));
+    }
+
+    @Test
+    @DisplayName("an int given to a long field is stored as it is without the agent, whatever becomes of the result")
+    void anIntGivenToAFieldOfAnotherType() {
+        List<Call> calls = new ArrayList<>(List.of(
+                new Call("a long set", h -> { TALLY.getAndSet(h, 3); return h.tally; },
+                        h -> { TelemetryRegistry.getAndSetInt(TALLY, h, 3); return h.tally; }),
+                new Call("a long set, acquiring", h -> { TALLY.getAndSetAcquire(h, 3); return h.tally; },
+                        h -> { TelemetryRegistry.getAndSetAcquireInt(TALLY, h, 3); return h.tally; }),
+                new Call("a long set, releasing", h -> { TALLY.getAndSetRelease(h, 3); return h.tally; },
+                        h -> { TelemetryRegistry.getAndSetReleaseInt(TALLY, h, 3); return h.tally; }),
+                new Call("a long added to", h -> { TALLY.getAndAdd(h, 3); return h.tally; },
+                        h -> { TelemetryRegistry.getAndAddInt(TALLY, h, 3); return h.tally; }),
+                new Call("a long added to, unread", h -> { TALLY.getAndAdd(h, 3); return h.tally; },
+                        h -> { TelemetryRegistry.getAndAddIntUnrelated(TALLY, h, 3); return h.tally; }),
+                new Call("a long added to, acquiring", h -> { TALLY.getAndAddAcquire(h, 3); return h.tally; },
+                        h -> { TelemetryRegistry.getAndAddAcquireInt(TALLY, h, 3); return h.tally; }),
+                new Call("a long added to, releasing", h -> { TALLY.getAndAddRelease(h, 3); return h.tally; },
+                        h -> { TelemetryRegistry.getAndAddReleaseInt(TALLY, h, 3); return h.tally; }),
+                new Call("bits set in a long", h -> { TALLY.getAndBitwiseOr(h, 3); return h.tally; },
+                        h -> { TelemetryRegistry.getAndBitwiseOrInt(TALLY, h, 3); return h.tally; }),
+                new Call("bits set in a long, acquiring", h -> { TALLY.getAndBitwiseOrAcquire(h, 3); return h.tally; },
+                        h -> { TelemetryRegistry.getAndBitwiseOrAcquireInt(TALLY, h, 3); return h.tally; }),
+                new Call("bits set in a long, releasing", h -> { TALLY.getAndBitwiseOrRelease(h, 3); return h.tally; },
+                        h -> { TelemetryRegistry.getAndBitwiseOrReleaseInt(TALLY, h, 3); return h.tally; }),
+                new Call("bits kept in a long", h -> { TALLY.getAndBitwiseAnd(h, 3); return h.tally; },
+                        h -> { TelemetryRegistry.getAndBitwiseAndInt(TALLY, h, 3); return h.tally; }),
+                new Call("bits kept in a long, acquiring", h -> { TALLY.getAndBitwiseAndAcquire(h, 3); return h.tally; },
+                        h -> { TelemetryRegistry.getAndBitwiseAndAcquireInt(TALLY, h, 3); return h.tally; }),
+                new Call("bits kept in a long, releasing", h -> { TALLY.getAndBitwiseAndRelease(h, 3); return h.tally; },
+                        h -> { TelemetryRegistry.getAndBitwiseAndReleaseInt(TALLY, h, 3); return h.tally; }),
+                new Call("bits changed in a long", h -> { TALLY.getAndBitwiseXor(h, 3); return h.tally; },
+                        h -> { TelemetryRegistry.getAndBitwiseXorInt(TALLY, h, 3); return h.tally; }),
+                new Call("bits changed in a long, acquiring", h -> { TALLY.getAndBitwiseXorAcquire(h, 3); return h.tally; },
+                        h -> { TelemetryRegistry.getAndBitwiseXorAcquireInt(TALLY, h, 3); return h.tally; }),
+                new Call("bits changed in a long, releasing", h -> { TALLY.getAndBitwiseXorRelease(h, 3); return h.tally; },
+                        h -> { TelemetryRegistry.getAndBitwiseXorReleaseInt(TALLY, h, 3); return h.tally; })));
+        calls.addAll(List.of(
+                new Call("a float set", h -> { WEIGHT.getAndSet(h, 3); return h.weight; },
+                        h -> { TelemetryRegistry.getAndSetInt(WEIGHT, h, 3); return h.weight; }),
+                new Call("a float added to", h -> { WEIGHT.getAndAdd(h, 3); return h.weight; },
+                        h -> { TelemetryRegistry.getAndAddInt(WEIGHT, h, 3); return h.weight; }),
+                new Call("a float added to, releasing", h -> { WEIGHT.getAndAddRelease(h, 3); return h.weight; },
+                        h -> { TelemetryRegistry.getAndAddReleaseInt(WEIGHT, h, 3); return h.weight; }),
+                new Call("a double set to a long", h -> { MASS.getAndSet(h, 3L); return h.mass; },
+                        h -> { TelemetryRegistry.getAndSetLong(MASS, h, 3L); return h.mass; }),
+                new Call("a long added to a double", h -> { MASS.getAndAdd(h, 3L); return h.mass; },
+                        h -> { TelemetryRegistry.getAndAddLong(MASS, h, 3L); return h.mass; }),
+                new Call("a long added to a double, releasing", h -> { MASS.getAndAddRelease(h, 3L); return h.mass; },
+                        h -> { TelemetryRegistry.getAndAddReleaseLong(MASS, h, 3L); return h.mass; }),
+                new Call("a long added to a double, acquiring", h -> { MASS.getAndAddAcquire(h, 3L); return h.mass; },
+                        h -> { TelemetryRegistry.getAndAddAcquireLong(MASS, h, 3L); return h.mass; }),
+                new Call("a long added to a boxed one", h -> { BOXED_LONG.getAndAdd(h, 3L); return h.boxedLong; },
+                        h -> { TelemetryRegistry.getAndAddLong(BOXED_LONG, h, 3L); return h.boxedLong; }),
+                new Call("bits set in a double", h -> { MASS.getAndBitwiseOr(h, 3L); return h.mass; },
+                        h -> { TelemetryRegistry.getAndBitwiseOrLong(MASS, h, 3L); return h.mass; }),
+                new Call("a long swapped", h -> TALLY.compareAndSet(h, 5, 6) + "" + h.tally,
+                        h -> TelemetryRegistry.compareAndSetInt(TALLY, h, 5, 6) + "" + h.tally),
+                new Call("a long not swapped", h -> TALLY.weakCompareAndSet(h, 4, 6) + "" + h.tally,
+                        h -> TelemetryRegistry.weakCompareAndSetInt(TALLY, h, 4, 6) + "" + h.tally),
+                new Call("a long exchanged", h -> { TALLY.compareAndExchange(h, 5, 6); return h.tally; },
+                        h -> { TelemetryRegistry.compareAndExchangeInt(TALLY, h, 5, 6); return h.tally; }),
+                new Call("a long exchanged, acquiring", h -> { TALLY.compareAndExchangeAcquire(h, 5, 6); return h.tally; },
+                        h -> { TelemetryRegistry.compareAndExchangeAcquireInt(TALLY, h, 5, 6); return h.tally; }),
+                new Call("a long exchanged, releasing", h -> { TALLY.compareAndExchangeRelease(h, 5, 6); return h.tally; },
+                        h -> { TelemetryRegistry.compareAndExchangeReleaseInt(TALLY, h, 5, 6); return h.tally; }),
+                new Call("a float exchanged", h -> { WEIGHT.compareAndExchange(h, 5, 6); return h.weight; },
+                        h -> { TelemetryRegistry.compareAndExchangeInt(WEIGHT, h, 5, 6); return h.weight; }),
+                new Call("a double exchanged", h -> { MASS.compareAndExchange(h, 5L, 6L); return h.mass; },
+                        h -> { TelemetryRegistry.compareAndExchangeLong(MASS, h, 5L, 6L); return h.mass; }),
+                new Call("a double exchanged, acquiring", h -> { MASS.compareAndExchangeAcquire(h, 5L, 6L); return h.mass; },
+                        h -> { TelemetryRegistry.compareAndExchangeAcquireLong(MASS, h, 5L, 6L); return h.mass; }),
+                new Call("a double exchanged, releasing", h -> { MASS.compareAndExchangeRelease(h, 5L, 6L); return h.mass; },
+                        h -> { TelemetryRegistry.compareAndExchangeReleaseLong(MASS, h, 5L, 6L); return h.mass; }),
+                new Call("a boxed long set where there was none", h -> { h.boxedLong = null; BOXED_LONG.getAndSet(h, 3L); return h.boxedLong; },
+                        h -> { h.boxedLong = null; TelemetryRegistry.getAndSetLong(BOXED_LONG, h, 3L); return h.boxedLong; }),
+                new Call("a boxed long exchanged where there was none", h -> { h.boxedLong = null; BOXED_LONG.compareAndExchange(h, 5L, 6L); return h.boxedLong; },
+                        h -> { h.boxedLong = null; TelemetryRegistry.compareAndExchangeLong(BOXED_LONG, h, 5L, 6L); return h.boxedLong; }),
+                new Call("an int swapped for a long", h -> NUMBER.compareAndExchange(h, 1000L, 6L),
+                        h -> TelemetryRegistry.compareAndExchangeLong(NUMBER, h, 1000L, 6L))));
+        eachIsTheSame(calls.toArray(Call[]::new));
+    }
+
+    @Test
+    @DisplayName("an int stored into a long field orders whoever reads it there")
+    void anIntStoredIntoALong() throws InterruptedException {
+        Map<String, Consumer<Holder>> stores = new LinkedHashMap<>();
+        stores.put("setVolatile", h -> TelemetryRegistry.setVolatileInt(TALLY, h, 6));
+        stores.put("setRelease", h -> TelemetryRegistry.setReleaseInt(TALLY, h, 6));
+        stores.put("compareAndSet", h -> TelemetryRegistry.compareAndSetInt(TALLY, h, 5, 6));
+        stores.put("weakCompareAndSet", h -> until(() -> TelemetryRegistry.weakCompareAndSetInt(TALLY, h, 5, 6)));
+        stores.put("weakCompareAndSetRelease",
+                h -> until(() -> TelemetryRegistry.weakCompareAndSetReleaseInt(TALLY, h, 5, 6)));
+        stores.put("getAndSet", h -> TelemetryRegistry.getAndSetInt(TALLY, h, 6));
+        stores.put("getAndAdd", h -> TelemetryRegistry.getAndAddInt(TALLY, h, 1));
+        stores.put("getAndAdd, unread", h -> TelemetryRegistry.getAndAddIntUnrelated(TALLY, h, 1));
+        for (Map.Entry<String, Consumer<Holder>> store : stores.entrySet()) {
+            Holder holder = new Holder();
+            assertFalse(reportedInTurn((box, detector) -> {
+                write(box, detector);
+                store.getValue().accept(holder);
+            }, (box, detector) -> {
+                assertEquals(6, TelemetryRegistry.getVolatileLong(TALLY, holder), store.getKey());
+                use(box, detector);
+            }), store.getKey());
+        }
+        Holder claimed = new Holder();
+        assertFalse(reportedInTurn((box, detector) -> {
+            write(box, detector);
+            TelemetryRegistry.setVolatileLong(TALLY, claimed, 6);
+        }, (box, detector) -> {
+            until(() -> TelemetryRegistry.weakCompareAndSetAcquireInt(TALLY, claimed, 6, 7));
+            use(box, detector);
+        }), "claimed with weakCompareAndSetAcquire");
+    }
+
+    /** Lets a class be loaded without one its field is of. */
+    private static final class Without extends ClassLoader {
+        private final String missing;
+
+        Without(Class<?> missing) {
+            super(SwapHooksTest.class.getClassLoader());
+            this.missing = missing.getName();
+        }
+
+        @Override
+        protected Class<?> loadClass(String name, boolean resolve) throws ClassNotFoundException {
+            if (name.equals(missing)) {
+                throw new ClassNotFoundException(name);
+            }
+            if (!name.equals(Optionally.class.getName())) {
+                return super.loadClass(name, resolve);
+            }
+            Class<?> loaded = findLoadedClass(name);
+            if (loaded != null) {
+                return loaded;
+            }
+            try (InputStream in = SwapHooksTest.class.getResourceAsStream("/" + name.replace('.', '/') + ".class")) {
+                byte[] bytes = in.readAllBytes();
+                return defineClass(name, bytes, 0, bytes.length);
+            } catch (IOException e) {
+                throw new ClassNotFoundException(name, e);
+            }
+        }
+    }
+
+    /** On the class path when the class that has it was compiled, and not when it runs. */
+    static final class Plugin {
+    }
+
+    static final class Optionally {
+        static volatile Object current;
+        volatile Object mine;
+        Plugin plugin;
+
+        static VarHandle shared() throws ReflectiveOperationException {
+            return MethodHandles.lookup().findStaticVarHandle(Optionally.class, "current", Object.class);
+        }
+
+        static VarHandle own() throws ReflectiveOperationException {
+            return MethodHandles.lookup().findVarHandle(Optionally.class, "mine", Object.class);
+        }
+    }
+
+    @Test
+    @DisplayName("a swap in a class with a field of a missing type works as it does without the agent")
+    void aClassWithAFieldOfAMissingType() throws ReflectiveOperationException {
+        Class<?> type = Class.forName(Optionally.class.getName(), true, new Without(Plugin.class));
+        assertThrows(NoClassDefFoundError.class, type::getDeclaredFields, "the type is there");
+        var constructor = type.getDeclaredConstructor();
+        constructor.setAccessible(true);
+        Object holder = constructor.newInstance();
+        VarHandle shared = handle(type, "shared");
+        VarHandle own = handle(type, "own");
+        assertTrue(TelemetryRegistry.compareAndSetStaticReferenceHandle(shared, null, "a"));
+        assertTrue(TelemetryRegistry.compareAndSetReferenceHandle(own, holder, null, "a"));
+        assertEquals("a", shared.getVolatile());
+    }
+
+    private static VarHandle handle(Class<?> type, String name) throws ReflectiveOperationException {
+        var made = type.getDeclaredMethod(name);
+        made.setAccessible(true);
+        return (VarHandle) made.invoke(null);
+    }
+
+    @Test
+    @DisplayName("a handle to a static field or to elements is not kept once the program lets it go")
+    void aHandleIsLetGo() throws InterruptedException {
+        Object[] slots = new Object[1];
+        VarHandle handle = MethodHandles.arrayElementVarHandle(Object[].class).withInvokeExactBehavior();
+        assertTrue(TelemetryRegistry.compareAndSetArrayReferenceHandle(handle, slots, 0, null, "a"));
+        WeakReference<VarHandle> gone = new WeakReference<>(handle);
+        handle = null;
+        for (int i = 0; i < 100 && gone.get() != null; i++) {
+            System.gc();
+            Thread.sleep(20);
+        }
+        assertNull(gone.get());
     }
 
     private static void run(AtomicReference<Throwable> failed, Runnable body) throws InterruptedException {

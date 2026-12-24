@@ -938,6 +938,20 @@ public class ABAProblemDetector implements RoundScoped {
         }
 
         /**
+         * Records a {@code set} of the pair the atomic held at that moment, which stored nothing: it is the calling
+         * thread's own store all the same, after which its next compare-and-set follows this and not its last read.
+         *
+         * @param value the reference set
+         * @param stamp the stamp set
+         * @since 1.17.0
+         */
+        public void setAgain(@Nullable Object value, int stamp) {
+            synchronized (lock) {
+                changed(value, stamp, value, stamp);
+            }
+        }
+
+        /**
          * Performs {@code AtomicStampedReference.attemptStamp}, recorded, when it took, as a change
          * of the stamp alone.
          *
@@ -955,6 +969,22 @@ public class ABAProblemDetector implements RoundScoped {
                     changed(current, oldStamp[0], current, newStamp);
                 }
                 return set;
+            }
+        }
+
+        /**
+         * The calling thread's compare-and-set of this slot failed, so whatever it swaps in next is judged by what it
+         * reads next. Until then a lost attempt keeps the read it was made on: a hook that tries again on its caller's
+         * behalf is still making that one compare-and-set.
+         *
+         * @since 1.17.0
+         */
+        public void refused() {
+            synchronized (lock) {
+                Premise mine = premiseOf(Thread.currentThread().threadId());
+                if (mine != null) {
+                    mine.live = false;
+                }
             }
         }
 
@@ -985,7 +1015,9 @@ public class ABAProblemDetector implements RoundScoped {
                             ? new Object[] {expected, update, expectedStamp, newStamp}
                             : new Object[] {expected, update});
                 }
-                mine.live = false;
+                if (swapped) {
+                    mine.live = false;
+                }
             }
             if (swapped) {
                 changed(expected, expectedStamp, update, newStamp);

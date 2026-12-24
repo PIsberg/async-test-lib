@@ -459,8 +459,15 @@ Releases 1.13.2 and older are in [CHANGELOG-ARCHIVE.md](CHANGELOG-ARCHIVE.md).
 - **Claiming a state with a `compareAndSet` orders the claimer after the thread that stored it.** With `fields=true`,
   `if (state.compareAndSet(READY, TAKEN)) use(data)` was reported as a race on `data` unless the code also read
   `state` with a `get`. It holds now for every atomic, updater, `VarHandle` and array element the agent follows, for a
-  stamped and a markable reference, and for a swap that lost, also to one made at the same instant. A swap from 0 or `false` to 1 or `true` still orders
-  nobody: that is how a spinlock is taken, and the lockset judges locks.
+  stamped and a markable reference, and for a swap that lost, also to one made at the same instant, except through a
+  `VarHandle` whose slot the agent cannot read (`docs/agent/attaching.md` lists them). A swap from 0 or `false` to 1 or
+  `true` still orders nobody: that is how a spinlock is taken, and the lockset judges locks.
+
+- **`COUNT.getAndAdd(this, 1);` on a `long` field no longer throws under the agent.** Written as a statement, a
+  `VarHandle` call may pass an `int` where the field is a `long`, `float` or `double`. With `fields=true` such a
+  `getAndAdd`, `getAndSet`, `getAndBitwiseOr`, `getAndBitwiseAnd`, `getAndBitwiseXor` or `compareAndExchange` ended in a
+  `WrongMethodTypeException`. The other way round, `int old = (int) COUNT.getAndAdd(this, 1)` on a `long` field, which
+  the JDK refuses, runs under the agent.
 
 - **Two threads that take turns through the same few states are no longer reported now and then.** A won swap is
   published just after it is made, and a reader that came in between took an older store of the same state for the

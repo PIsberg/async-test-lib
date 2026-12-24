@@ -2,6 +2,8 @@ package se.deversity.asynctest.telemetry;
 
 import org.jspecify.annotations.Nullable;
 
+import se.deversity.asynctest.diagnostics.WeakInstances;
+
 import java.lang.constant.ClassDesc;
 import java.lang.constant.ConstantDesc;
 import java.lang.constant.ConstantDescs;
@@ -37,8 +39,8 @@ final class ReferenceSlots {
     /** Which field each updater or handle reaches; the empty string for one that cannot say. */
     private static final Map<Object, String> FIELDS = new ConcurrentHashMap<>();
 
-    /** Whether each handle reaches its slot directly ({@link #isDirect}). */
-    private static final Map<VarHandle, Boolean> DIRECT = new ConcurrentHashMap<>();
+    /** Whether each handle reaches its slot directly ({@link #isDirect}), for as long as the program keeps it. */
+    private static final WeakInstances<Boolean> DIRECT = new WeakInstances<>();
 
     /** Element names handed out without allocating, for the indexes most arrays stay within. */
     private static final String[] ELEMENTS = new String[256];
@@ -86,17 +88,13 @@ final class ReferenceSlots {
      */
     static boolean isDirect(VarHandle handle) {
         Boolean direct = DIRECT.get(handle);
-        if (direct == null) {
-            direct = describesItself(handle);
-            DIRECT.put(handle, direct);
-        }
-        return direct;
+        return direct != null ? direct : DIRECT.computeIfAbsent(handle, () -> describesItself(handle));
     }
 
     private static boolean describesItself(VarHandle handle) {
         try {
             return handle.describeConstable().isPresent();
-        } catch (RuntimeException | InternalError e) { // NOPMD - as in describe(VarHandle)
+        } catch (RuntimeException | InternalError | LinkageError e) { // NOPMD - as in describe(VarHandle)
             return false;
         }
     }
@@ -125,9 +123,11 @@ final class ReferenceSlots {
             String descriptor = type.descriptorString();
             return descriptor.substring(1, descriptor.length() - 1).replace('/', '.')
                     + '.' + desc.constantName();
-        } catch (RuntimeException | InternalError e) { // NOPMD - an undescribable handle is only an unresolved one
+        } catch (RuntimeException | InternalError | LinkageError e) { // NOPMD - an undescribable handle is only an unresolved one
             // describeConstable() throws InternalError, an Error, for a handle on an inherited
             // field on JDK 21 and 25 (Disruptor's Sequence); uncaught it killed the woven thread (#1979).
+            // It lists the fields of the class to find its own, which is a NoClassDefFoundError when any
+            // of them has a type that is not on the class path.
             return "";
         }
     }

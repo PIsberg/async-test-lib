@@ -51,6 +51,7 @@ import java.util.function.ToIntFunction;
 import java.util.function.LongBinaryOperator;
 import java.util.function.LongSupplier;
 import java.util.function.LongUnaryOperator;
+import java.util.function.Supplier;
 import java.util.function.UnaryOperator;
 
 /**
@@ -1111,12 +1112,15 @@ public final class TelemetryRegistry {
      */
     public static boolean compareAndSetInt(VarHandle handle, Object receiver, int expected,
                                            int update) {
+        if (handle.varType() == long.class) {
+            return compareAndSetLong(handle, receiver, expected, update);
+        }
         AgentConcurrencyUtilHooks.updaterSwapped(receiver, SpinLocks.fieldOf(handle));
         ControlledSchedule.point();
         if (expected == 0 && update == 1) {
             SpinLocks.aboutToAcquire(receiver, handle);
         }
-        boolean won = swapValue(receiver, SpinLocks.fieldOf(handle), expected, update,
+        boolean won = swapValue(NumberIn.HANDLED_FIELD, receiver, SpinLocks.fieldOf(handle), expected, update,
                 !takesSpinLock(expected, update), intSlot(handle, receiver),
                 () -> handle.withInvokeBehavior().compareAndSet(receiver, expected, update));
         if (won && receiver != null && ((expected == 0 && update == 1) || (expected == 1 && update == 0))) {
@@ -1143,6 +1147,10 @@ public final class TelemetryRegistry {
      * @param value the int stored through {@code handle}
      */
     public static void setInt(VarHandle handle, Object receiver, int value) {
+        if (handle.varType() == long.class) {
+            setLong(handle, receiver, value);
+            return;
+        }
         AgentConcurrencyUtilHooks.updaterStored(receiver, SpinLocks.fieldOf(handle));
         ControlledSchedule.point();
         releaseIfSpinLockField(handle, receiver);
@@ -1157,6 +1165,10 @@ public final class TelemetryRegistry {
      * @param value the int stored through {@code handle}
      */
     public static void setVolatileInt(VarHandle handle, Object receiver, int value) {
+        if (handle.varType() == long.class) {
+            setVolatileLong(handle, receiver, value);
+            return;
+        }
         AgentConcurrencyUtilHooks.updaterStored(receiver, SpinLocks.fieldOf(handle));
         ControlledSchedule.point();
         releaseIfSpinLockField(handle, receiver);
@@ -1172,6 +1184,10 @@ public final class TelemetryRegistry {
      * @param value the int stored through {@code handle}
      */
     public static void setReleaseInt(VarHandle handle, Object receiver, int value) {
+        if (handle.varType() == long.class) {
+            setReleaseLong(handle, receiver, value);
+            return;
+        }
         AgentConcurrencyUtilHooks.updaterStored(receiver, SpinLocks.fieldOf(handle));
         ControlledSchedule.point();
         releaseIfSpinLockField(handle, receiver);
@@ -1187,6 +1203,10 @@ public final class TelemetryRegistry {
      * @param value the int stored through {@code handle}
      */
     public static void setOpaqueInt(VarHandle handle, Object receiver, int value) {
+        if (handle.varType() == long.class) {
+            setOpaqueLong(handle, receiver, value);
+            return;
+        }
         AgentConcurrencyUtilHooks.updaterStored(receiver, SpinLocks.fieldOf(handle));
         ControlledSchedule.point();
         releaseIfSpinLockField(handle, receiver);
@@ -1233,9 +1253,7 @@ public final class TelemetryRegistry {
             SpinLocks.aboutToAcquire(receiver, updater);
         }
         AtomicIntegerFieldUpdater<Object> target = erased(updater);
-        giveUpSlotAtZero(receiver, SpinLocks.fieldOf(updater), expected, update);
-        HappensBefore.raising(receiver, SpinLocks.fieldOf(updater), expected, update);
-        boolean won = swapValue(receiver, SpinLocks.fieldOf(updater), expected, update,
+        boolean won = swapValue(NumberIn.UPDATED_FIELD, receiver, SpinLocks.fieldOf(updater), expected, update,
                 !takesSpinLock(expected, update), () -> target.get(receiver),
                 () -> target.compareAndSet(receiver, expected, update));
         if (won) {
@@ -1374,9 +1392,7 @@ public final class TelemetryRegistry {
         String field = SpinLocks.longFieldOf(updater);
         AgentConcurrencyUtilHooks.updaterSwapped(receiver, field);
         ControlledSchedule.point();
-        giveUpSlotAtZero(receiver, field, expected, update);
-        HappensBefore.raising(receiver, SpinLocks.longFieldOf(updater), expected, update);
-        boolean won = swapValue(receiver, field, expected, update, true, () -> erasedLong(updater).get(receiver),
+        boolean won = swapValue(NumberIn.UPDATED_FIELD, receiver, field, expected, update, true, () -> erasedLong(updater).get(receiver),
                 () -> erasedLong(updater).compareAndSet(receiver, expected, update));
         if (won) {
             takeSlotFromZero(receiver, field, expected, update);
@@ -1400,7 +1416,9 @@ public final class TelemetryRegistry {
                                                        long expected, long update) {
         AgentConcurrencyUtilHooks.updaterSwapped(receiver, SpinLocks.longFieldOf(updater));
         ControlledSchedule.point();
-        HappensBefore.raising(receiver, SpinLocks.longFieldOf(updater), expected, update);
+        if (erasedLong(updater).get(receiver) == expected) {
+            HappensBefore.raising(receiver, SpinLocks.longFieldOf(updater), expected, update);
+        }
         boolean won = erasedLong(updater).weakCompareAndSet(receiver, expected, update);
         if (won) {
             drainLongFieldSwapped(receiver, updater, expected, update);
@@ -1860,7 +1878,7 @@ public final class TelemetryRegistry {
      */
     public static boolean compareAndSetAtomicIntegerArray(AtomicIntegerArray slots, int index, int expected, int update) {
         ControlledSchedule.point();
-        return swapValue(slots, ReferenceSlots.element(index), expected, update, true, () -> slots.get(index),
+        return swapValue(NumberIn.ATOMIC, slots, ReferenceSlots.element(index), expected, update, true, () -> slots.get(index),
                 () -> slots.compareAndSet(index, expected, update));
     }
 
@@ -1876,7 +1894,7 @@ public final class TelemetryRegistry {
      */
     public static boolean weakCompareAndSetVolatileAtomicIntegerArray(AtomicIntegerArray slots, int index, int expected, int update) {
         ControlledSchedule.point();
-        return swapValue(slots, ReferenceSlots.element(index), expected, update, true, () -> slots.get(index),
+        return swapValue(NumberIn.ATOMIC, slots, ReferenceSlots.element(index), expected, update, true, () -> slots.get(index),
                 () -> slots.weakCompareAndSetVolatile(index, expected, update));
     }
 
@@ -1892,7 +1910,7 @@ public final class TelemetryRegistry {
      */
     public static boolean weakCompareAndSetReleaseAtomicIntegerArray(AtomicIntegerArray slots, int index, int expected, int update) {
         ControlledSchedule.point();
-        return swapValue(slots, ReferenceSlots.element(index), expected, update, false, null,
+        return swapValue(NumberIn.ATOMIC, slots, ReferenceSlots.element(index), expected, update, false, () -> slots.get(index),
                 () -> slots.weakCompareAndSetRelease(index, expected, update));
     }
 
@@ -1908,7 +1926,7 @@ public final class TelemetryRegistry {
      */
     public static int compareAndExchangeAtomicIntegerArray(AtomicIntegerArray slots, int index, int expected, int update) {
         ControlledSchedule.point();
-        return (int) exchangeValue(slots, ReferenceSlots.element(index), expected, update, true, () -> slots.get(index),
+        return (int) exchangeValue(NumberIn.ATOMIC, slots, ReferenceSlots.element(index), expected, update, true, () -> slots.get(index),
                 () -> slots.compareAndExchange(index, expected, update));
     }
 
@@ -1941,7 +1959,7 @@ public final class TelemetryRegistry {
      */
     public static int compareAndExchangeReleaseAtomicIntegerArray(AtomicIntegerArray slots, int index, int expected, int update) {
         ControlledSchedule.point();
-        return (int) exchangeValue(slots, ReferenceSlots.element(index), expected, update, false, null,
+        return (int) exchangeValue(NumberIn.ATOMIC, slots, ReferenceSlots.element(index), expected, update, false, () -> slots.get(index),
                 () -> slots.compareAndExchangeRelease(index, expected, update));
     }
 
@@ -2210,7 +2228,7 @@ public final class TelemetryRegistry {
      */
     public static boolean compareAndSetAtomicLongArray(AtomicLongArray slots, int index, long expected, long update) {
         ControlledSchedule.point();
-        return swapValue(slots, ReferenceSlots.element(index), expected, update, true, () -> slots.get(index),
+        return swapValue(NumberIn.ATOMIC, slots, ReferenceSlots.element(index), expected, update, true, () -> slots.get(index),
                 () -> slots.compareAndSet(index, expected, update));
     }
 
@@ -2226,7 +2244,7 @@ public final class TelemetryRegistry {
      */
     public static boolean weakCompareAndSetVolatileAtomicLongArray(AtomicLongArray slots, int index, long expected, long update) {
         ControlledSchedule.point();
-        return swapValue(slots, ReferenceSlots.element(index), expected, update, true, () -> slots.get(index),
+        return swapValue(NumberIn.ATOMIC, slots, ReferenceSlots.element(index), expected, update, true, () -> slots.get(index),
                 () -> slots.weakCompareAndSetVolatile(index, expected, update));
     }
 
@@ -2242,7 +2260,7 @@ public final class TelemetryRegistry {
      */
     public static boolean weakCompareAndSetReleaseAtomicLongArray(AtomicLongArray slots, int index, long expected, long update) {
         ControlledSchedule.point();
-        return swapValue(slots, ReferenceSlots.element(index), expected, update, false, null,
+        return swapValue(NumberIn.ATOMIC, slots, ReferenceSlots.element(index), expected, update, false, () -> slots.get(index),
                 () -> slots.weakCompareAndSetRelease(index, expected, update));
     }
 
@@ -2258,7 +2276,7 @@ public final class TelemetryRegistry {
      */
     public static long compareAndExchangeAtomicLongArray(AtomicLongArray slots, int index, long expected, long update) {
         ControlledSchedule.point();
-        return exchangeValue(slots, ReferenceSlots.element(index), expected, update, true, () -> slots.get(index),
+        return exchangeValue(NumberIn.ATOMIC, slots, ReferenceSlots.element(index), expected, update, true, () -> slots.get(index),
                 () -> slots.compareAndExchange(index, expected, update));
     }
 
@@ -2291,7 +2309,7 @@ public final class TelemetryRegistry {
      */
     public static long compareAndExchangeReleaseAtomicLongArray(AtomicLongArray slots, int index, long expected, long update) {
         ControlledSchedule.point();
-        return exchangeValue(slots, ReferenceSlots.element(index), expected, update, false, null,
+        return exchangeValue(NumberIn.ATOMIC, slots, ReferenceSlots.element(index), expected, update, false, () -> slots.get(index),
                 () -> slots.compareAndExchangeRelease(index, expected, update));
     }
 
@@ -2595,7 +2613,7 @@ public final class TelemetryRegistry {
     public static boolean compareAndSetLong(VarHandle handle, Object receiver, long expected, long update) {
         AgentConcurrencyUtilHooks.updaterSwapped(receiver, ReferenceSlots.fieldOf(handle));
         ControlledSchedule.point();
-        return swapValue(receiver, ReferenceSlots.fieldOf(handle), expected, update, true, longSlot(handle, receiver),
+        return swapValue(NumberIn.HANDLED_FIELD, receiver, ReferenceSlots.fieldOf(handle), expected, update, true, longSlot(handle, receiver),
                 () -> handle.withInvokeBehavior().compareAndSet(receiver, expected, update));
     }
 
@@ -2612,7 +2630,7 @@ public final class TelemetryRegistry {
     public static boolean weakCompareAndSetLong(VarHandle handle, Object receiver, long expected, long update) {
         AgentConcurrencyUtilHooks.updaterSwapped(receiver, ReferenceSlots.fieldOf(handle));
         ControlledSchedule.point();
-        return swapValue(receiver, ReferenceSlots.fieldOf(handle), expected, update, true, longSlot(handle, receiver),
+        return swapValue(NumberIn.HANDLED_FIELD, receiver, ReferenceSlots.fieldOf(handle), expected, update, true, longSlot(handle, receiver),
                 () -> handle.withInvokeBehavior().weakCompareAndSet(receiver, expected, update));
     }
 
@@ -2629,7 +2647,7 @@ public final class TelemetryRegistry {
     public static boolean weakCompareAndSetReleaseLong(VarHandle handle, Object receiver, long expected, long update) {
         AgentConcurrencyUtilHooks.updaterSwapped(receiver, ReferenceSlots.fieldOf(handle));
         ControlledSchedule.point();
-        return swapValue(receiver, ReferenceSlots.fieldOf(handle), expected, update, false, null,
+        return swapValue(NumberIn.HANDLED_FIELD, receiver, ReferenceSlots.fieldOf(handle), expected, update, false, longSlot(handle, receiver),
                 () -> handle.withInvokeBehavior().weakCompareAndSetRelease(receiver, expected, update));
     }
 
@@ -2682,7 +2700,14 @@ public final class TelemetryRegistry {
     public static long compareAndExchangeLong(VarHandle handle, Object receiver, long expected, long update) {
         AgentConcurrencyUtilHooks.updaterSwapped(receiver, ReferenceSlots.fieldOf(handle));
         ControlledSchedule.point();
-        return exchangeValue(receiver, ReferenceSlots.fieldOf(handle), expected, update, true, longSlot(handle, receiver),
+        if (handle.varType().isAssignableFrom(Long.class)) {
+            return exchangeBoxed(receiver, ReferenceSlots.fieldOf(handle), expected, update, true,
+                    (held, next) -> handle.withInvokeBehavior().compareAndExchange(receiver, held, next));
+        }
+        if (handle.varType() != long.class) {
+            return asLong(handle.withInvokeBehavior().compareAndExchange(receiver, expected, update));
+        }
+        return exchangeValue(NumberIn.HANDLED_FIELD, receiver, ReferenceSlots.fieldOf(handle), expected, update, true, longSlot(handle, receiver),
                 () -> (long) handle.withInvokeBehavior().compareAndExchange(receiver, expected, update));
     }
 
@@ -2699,7 +2724,9 @@ public final class TelemetryRegistry {
     public static long compareAndExchangeAcquireLong(VarHandle handle, Object receiver, long expected, long update) {
         AgentConcurrencyUtilHooks.updaterSwapped(receiver, ReferenceSlots.fieldOf(handle));
         ControlledSchedule.point();
-        long witness = (long) handle.withInvokeBehavior().compareAndExchangeAcquire(receiver, expected, update);
+        long witness = handle.varType() == long.class
+                ? (long) handle.withInvokeBehavior().compareAndExchangeAcquire(receiver, expected, update)
+                : asLong(handle.withInvokeBehavior().compareAndExchangeAcquire(receiver, expected, update));
         longHandleLoaded(handle, receiver, witness);
         return witness;
     }
@@ -2717,7 +2744,14 @@ public final class TelemetryRegistry {
     public static long compareAndExchangeReleaseLong(VarHandle handle, Object receiver, long expected, long update) {
         AgentConcurrencyUtilHooks.updaterSwapped(receiver, ReferenceSlots.fieldOf(handle));
         ControlledSchedule.point();
-        return exchangeValue(receiver, ReferenceSlots.fieldOf(handle), expected, update, false, null,
+        if (handle.varType().isAssignableFrom(Long.class)) {
+            return exchangeBoxed(receiver, ReferenceSlots.fieldOf(handle), expected, update, false,
+                    (held, next) -> handle.withInvokeBehavior().compareAndExchangeRelease(receiver, held, next));
+        }
+        if (handle.varType() != long.class) {
+            return asLong(handle.withInvokeBehavior().compareAndExchangeRelease(receiver, expected, update));
+        }
+        return exchangeValue(NumberIn.HANDLED_FIELD, receiver, ReferenceSlots.fieldOf(handle), expected, update, false, longSlot(handle, receiver),
                 () -> (long) handle.withInvokeBehavior().compareAndExchangeRelease(receiver, expected, update));
     }
 
@@ -2734,7 +2768,8 @@ public final class TelemetryRegistry {
         AgentConcurrencyUtilHooks.updaterSwapped(receiver, ReferenceSlots.fieldOf(handle));
         ControlledSchedule.point();
         longHandleStoring(handle, receiver, value);
-        long previous = (long) handle.withInvokeBehavior().getAndSet(receiver, value);
+        long previous = handle.varType() == long.class ? (long) handle.withInvokeBehavior().getAndSet(receiver, value)
+                : asLong(handle.withInvokeBehavior().getAndSet(receiver, value));
         longHandleLoaded(handle, receiver, previous);
         return previous;
     }
@@ -2751,7 +2786,8 @@ public final class TelemetryRegistry {
     public static long getAndSetAcquireLong(VarHandle handle, Object receiver, long value) {
         AgentConcurrencyUtilHooks.updaterSwapped(receiver, ReferenceSlots.fieldOf(handle));
         ControlledSchedule.point();
-        long previous = (long) handle.withInvokeBehavior().getAndSetAcquire(receiver, value);
+        long previous = handle.varType() == long.class ? (long) handle.withInvokeBehavior().getAndSetAcquire(receiver, value)
+                : asLong(handle.withInvokeBehavior().getAndSetAcquire(receiver, value));
         longHandleLoaded(handle, receiver, previous);
         return previous;
     }
@@ -2769,7 +2805,8 @@ public final class TelemetryRegistry {
         AgentConcurrencyUtilHooks.updaterSwapped(receiver, ReferenceSlots.fieldOf(handle));
         ControlledSchedule.point();
         longHandleStoring(handle, receiver, value);
-        return (long) handle.withInvokeBehavior().getAndSetRelease(receiver, value);
+        return handle.varType() == long.class ? (long) handle.withInvokeBehavior().getAndSetRelease(receiver, value)
+                : asLong(handle.withInvokeBehavior().getAndSetRelease(receiver, value));
     }
 
     /**
@@ -2784,6 +2821,9 @@ public final class TelemetryRegistry {
     public static long getAndAddLong(VarHandle handle, Object receiver, long delta) {
         AgentConcurrencyUtilHooks.updaterIncremented(receiver, ReferenceSlots.fieldOf(handle));
         ControlledSchedule.point();
+        if (handle.varType() != long.class) {
+            return asLong(handle.withInvokeBehavior().getAndAdd(receiver, delta));
+        }
         String field = receiver == null ? null : ReferenceSlots.fieldOf(handle);
         return field == null
                 ? (long) handle.withInvokeBehavior().getAndAdd(receiver, delta)
@@ -2802,6 +2842,9 @@ public final class TelemetryRegistry {
     public static long getAndAddReleaseLong(VarHandle handle, Object receiver, long delta) {
         AgentConcurrencyUtilHooks.updaterIncremented(receiver, ReferenceSlots.fieldOf(handle));
         ControlledSchedule.point();
+        if (handle.varType() != long.class) {
+            return asLong(handle.withInvokeBehavior().getAndAddRelease(receiver, delta));
+        }
         String field = receiver == null ? null : ReferenceSlots.fieldOf(handle);
         return field == null
                 ? (long) handle.withInvokeBehavior().getAndAddRelease(receiver, delta)
@@ -2820,6 +2863,9 @@ public final class TelemetryRegistry {
     public static long getAndAddAcquireLong(VarHandle handle, Object receiver, long delta) {
         AgentConcurrencyUtilHooks.updaterIncremented(receiver, ReferenceSlots.fieldOf(handle));
         ControlledSchedule.point();
+        if (handle.varType() != long.class) {
+            return asLong(handle.withInvokeBehavior().getAndAddAcquire(receiver, delta));
+        }
         return (long) handle.withInvokeBehavior().getAndAddAcquire(receiver, delta);
     }
 
@@ -2835,6 +2881,9 @@ public final class TelemetryRegistry {
     public static long getAndBitwiseOrLong(VarHandle handle, Object receiver, long mask) {
         AgentConcurrencyUtilHooks.updaterSwapped(receiver, ReferenceSlots.fieldOf(handle));
         ControlledSchedule.point();
+        if (handle.varType() != long.class) {
+            return asLong(handle.withInvokeBehavior().getAndBitwiseOr(receiver, mask));
+        }
         String field = receiver == null ? null : ReferenceSlots.fieldOf(handle);
         return field == null
                 ? (long) handle.withInvokeBehavior().getAndBitwiseOr(receiver, mask)
@@ -2853,6 +2902,9 @@ public final class TelemetryRegistry {
     public static long getAndBitwiseOrReleaseLong(VarHandle handle, Object receiver, long mask) {
         AgentConcurrencyUtilHooks.updaterSwapped(receiver, ReferenceSlots.fieldOf(handle));
         ControlledSchedule.point();
+        if (handle.varType() != long.class) {
+            return asLong(handle.withInvokeBehavior().getAndBitwiseOrRelease(receiver, mask));
+        }
         String field = receiver == null ? null : ReferenceSlots.fieldOf(handle);
         return field == null
                 ? (long) handle.withInvokeBehavior().getAndBitwiseOrRelease(receiver, mask)
@@ -2871,6 +2923,9 @@ public final class TelemetryRegistry {
     public static long getAndBitwiseOrAcquireLong(VarHandle handle, Object receiver, long mask) {
         AgentConcurrencyUtilHooks.updaterSwapped(receiver, ReferenceSlots.fieldOf(handle));
         ControlledSchedule.point();
+        if (handle.varType() != long.class) {
+            return asLong(handle.withInvokeBehavior().getAndBitwiseOrAcquire(receiver, mask));
+        }
         return (long) handle.withInvokeBehavior().getAndBitwiseOrAcquire(receiver, mask);
     }
 
@@ -2886,6 +2941,9 @@ public final class TelemetryRegistry {
     public static long getAndBitwiseAndLong(VarHandle handle, Object receiver, long mask) {
         AgentConcurrencyUtilHooks.updaterSwapped(receiver, ReferenceSlots.fieldOf(handle));
         ControlledSchedule.point();
+        if (handle.varType() != long.class) {
+            return asLong(handle.withInvokeBehavior().getAndBitwiseAnd(receiver, mask));
+        }
         String field = receiver == null ? null : ReferenceSlots.fieldOf(handle);
         return field == null
                 ? (long) handle.withInvokeBehavior().getAndBitwiseAnd(receiver, mask)
@@ -2904,6 +2962,9 @@ public final class TelemetryRegistry {
     public static long getAndBitwiseAndReleaseLong(VarHandle handle, Object receiver, long mask) {
         AgentConcurrencyUtilHooks.updaterSwapped(receiver, ReferenceSlots.fieldOf(handle));
         ControlledSchedule.point();
+        if (handle.varType() != long.class) {
+            return asLong(handle.withInvokeBehavior().getAndBitwiseAndRelease(receiver, mask));
+        }
         String field = receiver == null ? null : ReferenceSlots.fieldOf(handle);
         return field == null
                 ? (long) handle.withInvokeBehavior().getAndBitwiseAndRelease(receiver, mask)
@@ -2922,6 +2983,9 @@ public final class TelemetryRegistry {
     public static long getAndBitwiseAndAcquireLong(VarHandle handle, Object receiver, long mask) {
         AgentConcurrencyUtilHooks.updaterSwapped(receiver, ReferenceSlots.fieldOf(handle));
         ControlledSchedule.point();
+        if (handle.varType() != long.class) {
+            return asLong(handle.withInvokeBehavior().getAndBitwiseAndAcquire(receiver, mask));
+        }
         return (long) handle.withInvokeBehavior().getAndBitwiseAndAcquire(receiver, mask);
     }
 
@@ -2937,6 +3001,9 @@ public final class TelemetryRegistry {
     public static long getAndBitwiseXorLong(VarHandle handle, Object receiver, long mask) {
         AgentConcurrencyUtilHooks.updaterSwapped(receiver, ReferenceSlots.fieldOf(handle));
         ControlledSchedule.point();
+        if (handle.varType() != long.class) {
+            return asLong(handle.withInvokeBehavior().getAndBitwiseXor(receiver, mask));
+        }
         String field = receiver == null ? null : ReferenceSlots.fieldOf(handle);
         return field == null
                 ? (long) handle.withInvokeBehavior().getAndBitwiseXor(receiver, mask)
@@ -2955,6 +3022,9 @@ public final class TelemetryRegistry {
     public static long getAndBitwiseXorReleaseLong(VarHandle handle, Object receiver, long mask) {
         AgentConcurrencyUtilHooks.updaterSwapped(receiver, ReferenceSlots.fieldOf(handle));
         ControlledSchedule.point();
+        if (handle.varType() != long.class) {
+            return asLong(handle.withInvokeBehavior().getAndBitwiseXorRelease(receiver, mask));
+        }
         String field = receiver == null ? null : ReferenceSlots.fieldOf(handle);
         return field == null
                 ? (long) handle.withInvokeBehavior().getAndBitwiseXorRelease(receiver, mask)
@@ -2973,6 +3043,9 @@ public final class TelemetryRegistry {
     public static long getAndBitwiseXorAcquireLong(VarHandle handle, Object receiver, long mask) {
         AgentConcurrencyUtilHooks.updaterSwapped(receiver, ReferenceSlots.fieldOf(handle));
         ControlledSchedule.point();
+        if (handle.varType() != long.class) {
+            return asLong(handle.withInvokeBehavior().getAndBitwiseXorAcquire(receiver, mask));
+        }
         return (long) handle.withInvokeBehavior().getAndBitwiseXorAcquire(receiver, mask);
     }
 
@@ -3145,7 +3218,7 @@ public final class TelemetryRegistry {
         if (!expected && update) {
             SpinLocks.aboutToAcquire(flag);
         }
-        boolean won = swapValue(flag, SLOT_VALUE, expected ? 1 : 0, update ? 1 : 0,
+        boolean won = swapValue(NumberIn.ATOMIC, flag, SLOT_VALUE, expected ? 1 : 0, update ? 1 : 0,
                 !takesSpinLock(expected ? 1 : 0, update ? 1 : 0), () -> flag.get() ? 1 : 0,
                 () -> flag.compareAndSet(expected, update));
         if (won && expected != update) {
@@ -3249,18 +3322,20 @@ public final class TelemetryRegistry {
     }
 
     /**
-     * Performs {@code swap}, a compare-and-set of a number or a flag, as {@link #swapVolatile} does a reference's.
+     * Performs {@code swap}, a compare-and-set of a number or a flag, as {@link #swapReference} does a reference's.
      *
+     * @param kind  what holds the number
      * @param reads whether the swap reads as a {@code get} does: not one that only releases, nor one that takes a lock
-     *              ({@link #takesSpinLock})
-     * @param slot  reads what the swap will compare, or {@code null} for a swap that only releases and for a handle
-     *              whose read says something else than its swap compares
+     *              ({@link #takesSpinLock}); the read before one of those tells only whether it can win
+     * @param slot  reads what the swap will compare, or {@code null} for a handle whose read says something else than
+     *              its swap compares
      * @param swap  the compare-and-set the call site named
      * @return whether it won
      */
-    private static boolean swapValue(@Nullable Object owner, @Nullable String field, long expected, long update,
-                                     boolean reads, @Nullable LongSupplier slot, BooleanSupplier swap) {
+    private static boolean swapValue(NumberIn kind, @Nullable Object owner, @Nullable String field, long expected,
+                                     long update, boolean reads, @Nullable LongSupplier slot, BooleanSupplier swap) {
         if (field == null) {
+            kind.moving(owner, null, expected, update);
             return swap.getAsBoolean();
         }
         for (;;) {
@@ -3272,23 +3347,63 @@ public final class TelemetryRegistry {
                     HappensBefore.acquireVolatile(owner, field, seen);
                 }
                 held = seen == expected;
+                if (!held && kind.readDecides) {
+                    return false;
+                }
             }
-            boolean won = swapValueOnce(owner, field, expected, update, reads, held, released, swap);
+            if (held) {
+                kind.moving(owner, field, expected, update);
+            }
+            boolean won = swapValueOnce(owner, field, expected, update, reads,
+                    held ? released : HappensBefore.DOUBTFUL, swap);
             if (won || !held || slot == null || !reads) {
                 return won;
             }
         }
     }
 
+    /** What holds a number a hook swaps. */
+    private enum NumberIn {
+
+        /** An {@code AtomicBoolean}, or an element of an {@code AtomicIntegerArray} or {@code AtomicLongArray}. */
+        ATOMIC(true),
+
+        /** An {@code AtomicInteger} or {@code AtomicLong}, which may count something. */
+        COUNTER(true),
+
+        /** A field an updater reaches, which may count something, or say who runs a drain loop. */
+        UPDATED_FIELD(true),
+
+        /** A field a {@code VarHandle} reaches. */
+        HANDLED_FIELD(false);
+
+        /**
+         * Whether a read that found something else decides the swap: it would lose, and could have thrown only what the
+         * read throws. A handle may refuse a swap whatever its field holds, so the program's own call is made then too.
+         */
+        final boolean readDecides;
+
+        NumberIn(boolean readDecides) {
+            this.readDecides = readDecides;
+        }
+
+        /** Called before a swap that the slot, as far as is known, lets win. */
+        void moving(@Nullable Object owner, @Nullable String field, long expected, long update) {
+            if (this == UPDATED_FIELD) {
+                giveUpSlotAtZero(owner, field, expected, update);
+            }
+            if (this == UPDATED_FIELD || this == COUNTER) {
+                HappensBefore.raising(owner, field, expected, update);
+            }
+        }
+    }
+
     /** One attempt of {@link #swapValue}, as {@link #swapOnce} is of a reference's. */
     private static boolean swapValueOnce(@Nullable Object owner, String field, long expected, long update,
-                                         boolean reads, boolean announced, @Nullable Object released,
-                                         BooleanSupplier swap) {
+                                         boolean reads, @Nullable Object released, BooleanSupplier swap) {
         boolean won;
         boolean late = false;
-        if (announced) {
-            HappensBefore.swappingValue(owner, field, update, released);
-        }
+        HappensBefore.swappingValue(owner, field, update, released);
         try {
             won = swap.getAsBoolean();
             if (won) {
@@ -3312,17 +3427,73 @@ public final class TelemetryRegistry {
      * @param exchange the compare-and-exchange the call site named
      * @return its witness
      */
-    private static long exchangeValue(@Nullable Object owner, @Nullable String field, long expected, long update,
-                                      boolean reads, @Nullable LongSupplier slot, LongSupplier exchange) {
+    private static long exchangeValue(NumberIn kind, @Nullable Object owner, @Nullable String field, long expected,
+                                      long update, boolean reads, @Nullable LongSupplier slot, LongSupplier exchange) {
         long[] witness = new long[1];
-        boolean won = swapValue(owner, field, expected, update, reads, slot, () -> {
-            witness[0] = exchange.getAsLong();
-            return witness[0] == expected;
-        });
+        boolean won = swapValue(kind, owner, field, expected, update, reads,
+                slot == null ? null : () -> witness[0] = slot.getAsLong(), () -> {
+                    witness[0] = exchange.getAsLong();
+                    return witness[0] == expected;
+                });
         if (!won && reads && field != null) {
             HappensBefore.acquireVolatile(owner, field, witness[0]);
         }
         return witness[0];
+    }
+
+    /**
+     * {@link #exchangeValue} for a field of a boxed type, which the JDK compares by identity: whether it won is told by
+     * the very object, not by its number.
+     *
+     * @param exchange the compare-and-exchange the call site named, given the box expected and the one to store
+     */
+    @SuppressWarnings("ReferenceEquality") // as the field compares
+    private static long exchangeBoxed(@Nullable Object owner, @Nullable String field, Long expected, Long update,
+                                      boolean reads, BinaryOperator<Object> exchange) {
+        Object[] witness = new Object[1];
+        boolean won = swapValue(NumberIn.HANDLED_FIELD, owner, field, expected, update, reads, null, () -> {
+            witness[0] = exchange.apply(expected, update);
+            return witness[0] == expected; // NOPMD CompareObjectsWithEquals - identity
+        });
+        if (!won && reads && field != null && witness[0] instanceof Long found) {
+            HappensBefore.acquireVolatile(owner, field, found);
+        }
+        return asLong(witness[0]);
+    }
+
+    // ---- Numbers given to a field of another type ----------------------------------------------
+    //
+    // A handle takes an int for a long field, and a call site that ignores the result says nothing of the
+    // field's type: COUNT.getAndAdd(this, 1) reads the same on both. The weaver sees only what the site
+    // passes, so a hook may get a handle of a wider field, where the JDK's own call works.
+
+    /**
+     * What an {@code int} hook does through a handle of a field that is no {@code int}: the {@code long} hook's work
+     * for a {@code long} field, else the call as the program wrote it.
+     *
+     * @return the previous value where an {@code int} holds it, which only a program that ignores it gets here
+     */
+    private static int inFieldOfAnotherType(VarHandle handle, LongSupplier ofLong, Supplier<@Nullable Object> asWritten) {
+        if (handle.varType() == long.class) {
+            return (int) ofLong.getAsLong();
+        }
+        ControlledSchedule.point();
+        return (int) asLong(asWritten.get());
+    }
+
+    /**
+     * {@return {@code previous} where a {@code long} holds it, else 0} A program that reads the answer of such a call as
+     * a number gets one the field's type widens to; for any other type the JDK refuses its call.
+     */
+    private static long asLong(@Nullable Object previous) {
+        return switch (previous) {
+            case Long value -> value;
+            case Integer value -> value;
+            case Short value -> value;
+            case Byte value -> value;
+            case Character value -> value;
+            case null, default -> 0L;
+        };
     }
 
     /**
@@ -3603,8 +3774,7 @@ public final class TelemetryRegistry {
         if (expected == 0 && update == 1) {
             SpinLocks.aboutToAcquire(count);
         }
-        HappensBefore.raising(count, SLOT_VALUE, expected, update);
-        boolean won = swapValue(count, SLOT_VALUE, expected, update, !takesSpinLock(expected, update), count::get,
+        boolean won = swapValue(NumberIn.COUNTER, count, SLOT_VALUE, expected, update, !takesSpinLock(expected, update), count::get,
                 () -> count.compareAndSet(expected, update));
         if (won) {
             HappensBefore.counted(count, SLOT_VALUE, expected, update);
@@ -3851,7 +4021,8 @@ public final class TelemetryRegistry {
         ControlledSchedule.point();
         AgentConcurrencyUtilHooks.atomicRead(count);
         int value = count.intValue();
-        primitiveSlotLoaded(count, value);
+        long held = count.get(); // what the answer is the low half of, unless the subclass made it up
+        primitiveSlotLoaded(count, (int) held == value ? held : value);
         return value;
     }
 
@@ -4107,8 +4278,7 @@ public final class TelemetryRegistry {
     public static long compareAndExchangeAtomicLong(AtomicLong count, long expected, long update) {
         ControlledSchedule.point();
         AgentConcurrencyUtilHooks.atomicSwapped(count);
-        HappensBefore.raising(count, SLOT_VALUE, expected, update);
-        long witness = exchangeValue(count, SLOT_VALUE, expected, update, true, count::get,
+        long witness = exchangeValue(NumberIn.COUNTER, count, SLOT_VALUE, expected, update, true, count::get,
                 () -> count.compareAndExchange(expected, update));
         if (witness == expected) {
             drainSwapped(count, expected, update);
@@ -4129,7 +4299,9 @@ public final class TelemetryRegistry {
     public static long compareAndExchangeAcquireAtomicLong(AtomicLong count, long expected, long update) {
         ControlledSchedule.point();
         AgentConcurrencyUtilHooks.atomicSwapped(count);
-        HappensBefore.raising(count, SLOT_VALUE, expected, update);
+        if (count.get() == expected) {
+            HappensBefore.raising(count, SLOT_VALUE, expected, update);
+        }
         long witness = count.compareAndExchangeAcquire(expected, update);
         HappensBefore.acquireVolatile(count, SLOT_VALUE, witness);
         if (witness == expected) {
@@ -4151,8 +4323,7 @@ public final class TelemetryRegistry {
     public static long compareAndExchangeReleaseAtomicLong(AtomicLong count, long expected, long update) {
         ControlledSchedule.point();
         AgentConcurrencyUtilHooks.atomicSwapped(count);
-        HappensBefore.raising(count, SLOT_VALUE, expected, update);
-        long witness = exchangeValue(count, SLOT_VALUE, expected, update, false, null,
+        long witness = exchangeValue(NumberIn.COUNTER, count, SLOT_VALUE, expected, update, false, count::get,
                 () -> count.compareAndExchangeRelease(expected, update));
         if (witness == expected) {
             drainSwapped(count, expected, update);
@@ -4173,7 +4344,9 @@ public final class TelemetryRegistry {
     public static boolean weakCompareAndSetAcquireAtomicLong(AtomicLong count, long expected, long update) {
         ControlledSchedule.point();
         AgentConcurrencyUtilHooks.atomicSwapped(count);
-        HappensBefore.raising(count, SLOT_VALUE, expected, update);
+        if (count.get() == expected) {
+            HappensBefore.raising(count, SLOT_VALUE, expected, update);
+        }
         boolean won = count.weakCompareAndSetAcquire(expected, update);
         if (won) {
             primitiveSlotLoaded(count, expected);
@@ -4194,8 +4367,7 @@ public final class TelemetryRegistry {
     public static boolean weakCompareAndSetReleaseAtomicLong(AtomicLong count, long expected, long update) {
         ControlledSchedule.point();
         AgentConcurrencyUtilHooks.atomicSwapped(count);
-        HappensBefore.raising(count, SLOT_VALUE, expected, update);
-        boolean won = swapValue(count, SLOT_VALUE, expected, update, false, null,
+        boolean won = swapValue(NumberIn.COUNTER, count, SLOT_VALUE, expected, update, false, count::get,
                 () -> count.weakCompareAndSetRelease(expected, update));
         if (won) {
             drainSwapped(count, expected, update);
@@ -4274,8 +4446,7 @@ public final class TelemetryRegistry {
     public static boolean compareAndSetAtomicLong(AtomicLong count, long expected, long update) {
         ControlledSchedule.point();
         AgentConcurrencyUtilHooks.atomicSwapped(count);
-        HappensBefore.raising(count, SLOT_VALUE, expected, update);
-        boolean won = swapValue(count, SLOT_VALUE, expected, update, true, count::get,
+        boolean won = swapValue(NumberIn.COUNTER, count, SLOT_VALUE, expected, update, true, count::get,
                 () -> count.compareAndSet(expected, update));
         if (won) {
             HappensBefore.counted(count, SLOT_VALUE, expected, update);
@@ -4296,7 +4467,9 @@ public final class TelemetryRegistry {
     public static boolean weakCompareAndSetPlainAtomicLong(AtomicLong count, long expected, long update) {
         ControlledSchedule.point();
         AgentConcurrencyUtilHooks.atomicSwapped(count);
-        HappensBefore.raising(count, SLOT_VALUE, expected, update);
+        if (count.get() == expected) {
+            HappensBefore.raising(count, SLOT_VALUE, expected, update);
+        }
         boolean won = count.weakCompareAndSetPlain(expected, update);
         if (won) {
             drainSwapped(count, expected, update);
@@ -4318,7 +4491,9 @@ public final class TelemetryRegistry {
     public static boolean weakCompareAndSetAtomicLong(AtomicLong count, long expected, long update) {
         ControlledSchedule.point();
         AgentConcurrencyUtilHooks.atomicSwapped(count);
-        HappensBefore.raising(count, SLOT_VALUE, expected, update);
+        if (count.get() == expected) {
+            HappensBefore.raising(count, SLOT_VALUE, expected, update);
+        }
         boolean won = count.weakCompareAndSet(expected, update);
         if (won) {
             drainSwapped(count, expected, update);
@@ -4338,8 +4513,7 @@ public final class TelemetryRegistry {
     public static boolean weakCompareAndSetVolatileAtomicLong(AtomicLong count, long expected, long update) {
         ControlledSchedule.point();
         AgentConcurrencyUtilHooks.atomicSwapped(count);
-        HappensBefore.raising(count, SLOT_VALUE, expected, update);
-        boolean won = swapValue(count, SLOT_VALUE, expected, update, true, count::get,
+        boolean won = swapValue(NumberIn.COUNTER, count, SLOT_VALUE, expected, update, true, count::get,
                 () -> count.weakCompareAndSetVolatile(expected, update));
         if (won) {
             drainSwapped(count, expected, update);
@@ -4884,6 +5058,10 @@ public final class TelemetryRegistry {
      * @since 1.12.1
      */
     public static int getAndSetInt(VarHandle handle, Object receiver, int value) {
+        if (handle.varType() != int.class) {
+            return inFieldOfAnotherType(handle, () -> getAndSetLong(handle, receiver, value),
+                    () -> handle.withInvokeBehavior().getAndSet(receiver, value));
+        }
         AgentConcurrencyUtilHooks.updaterSwapped(receiver, SpinLocks.fieldOf(handle));
         ControlledSchedule.point();
         handleStoring(handle, receiver, value);
@@ -4905,6 +5083,10 @@ public final class TelemetryRegistry {
      * @since 1.12.1
      */
     public static int getAndAddInt(VarHandle handle, Object receiver, int delta) {
+        if (handle.varType() != int.class) {
+            return inFieldOfAnotherType(handle, () -> getAndAddLong(handle, receiver, delta),
+                    () -> handle.withInvokeBehavior().getAndAdd(receiver, delta));
+        }
         AgentConcurrencyUtilHooks.updaterIncremented(receiver, SpinLocks.fieldOf(handle));
         ControlledSchedule.point();
         String field = receiver == null ? null : SpinLocks.fieldOf(handle);
@@ -4930,9 +5112,13 @@ public final class TelemetryRegistry {
      */
     public static int compareAndExchangeInt(VarHandle handle, Object receiver, int expected,
                                             int update) {
+        if (handle.varType() != int.class) {
+            return inFieldOfAnotherType(handle, () -> compareAndExchangeLong(handle, receiver, expected, update),
+                    () -> handle.withInvokeBehavior().compareAndExchange(receiver, expected, update));
+        }
         AgentConcurrencyUtilHooks.updaterSwapped(receiver, SpinLocks.fieldOf(handle));
         ControlledSchedule.point();
-        int witness = (int) exchangeValue(receiver, SpinLocks.fieldOf(handle), expected, update, true,
+        int witness = (int) exchangeValue(NumberIn.HANDLED_FIELD, receiver, SpinLocks.fieldOf(handle), expected, update, true,
                 intSlot(handle, receiver),
                 () -> (int) handle.withInvokeBehavior().compareAndExchange(receiver, expected, update));
         if (witness == expected) {
@@ -4954,9 +5140,12 @@ public final class TelemetryRegistry {
      */
     public static boolean weakCompareAndSetInt(VarHandle handle, Object receiver, int expected,
                                                int update) {
+        if (handle.varType() == long.class) {
+            return weakCompareAndSetLong(handle, receiver, expected, update);
+        }
         AgentConcurrencyUtilHooks.updaterSwapped(receiver, SpinLocks.fieldOf(handle));
         ControlledSchedule.point();
-        boolean won = swapValue(receiver, SpinLocks.fieldOf(handle), expected, update, true, intSlot(handle, receiver),
+        boolean won = swapValue(NumberIn.HANDLED_FIELD, receiver, SpinLocks.fieldOf(handle), expected, update, true, intSlot(handle, receiver),
                 () -> handle.withInvokeBehavior().weakCompareAndSet(receiver, expected, update));
         if (won && update != 1) {
             releaseIfSpinLockField(handle, receiver);
@@ -4977,6 +5166,9 @@ public final class TelemetryRegistry {
      */
     public static boolean weakCompareAndSetPlainInt(VarHandle handle, Object receiver, int expected,
                                                     int update) {
+        if (handle.varType() == long.class) {
+            return weakCompareAndSetPlainLong(handle, receiver, expected, update);
+        }
         AgentConcurrencyUtilHooks.updaterSwapped(receiver, SpinLocks.fieldOf(handle));
         ControlledSchedule.point();
         boolean won = handle.withInvokeBehavior().weakCompareAndSetPlain(receiver, expected, update);
@@ -5158,7 +5350,9 @@ public final class TelemetryRegistry {
                                                       Object receiver, int expected, int update) {
         AgentConcurrencyUtilHooks.updaterSwapped(receiver, SpinLocks.fieldOf(updater));
         ControlledSchedule.point();
-        HappensBefore.raising(receiver, SpinLocks.fieldOf(updater), expected, update);
+        if (erased(updater).get(receiver) == expected) {
+            HappensBefore.raising(receiver, SpinLocks.fieldOf(updater), expected, update);
+        }
         boolean won = erased(updater).weakCompareAndSet(receiver, expected, update);
         if (won) {
             drainFieldSwapped(receiver, updater, expected, update);
@@ -5276,8 +5470,7 @@ public final class TelemetryRegistry {
     public static int compareAndExchangeAtomicInteger(AtomicInteger count, int expected, int update) {
         AgentConcurrencyUtilHooks.atomicSwapped(count);
         ControlledSchedule.point();
-        HappensBefore.raising(count, SLOT_VALUE, expected, update);
-        int witness = (int) exchangeValue(count, SLOT_VALUE, expected, update, true, count::get,
+        int witness = (int) exchangeValue(NumberIn.COUNTER, count, SLOT_VALUE, expected, update, true, count::get,
                 () -> count.compareAndExchange(expected, update));
         if (witness == expected) {
             drainSwapped(count, expected, update);
@@ -5301,7 +5494,9 @@ public final class TelemetryRegistry {
                                                               int update) {
         AgentConcurrencyUtilHooks.atomicSwapped(count);
         ControlledSchedule.point();
-        HappensBefore.raising(count, SLOT_VALUE, expected, update);
+        if (count.get() == expected) {
+            HappensBefore.raising(count, SLOT_VALUE, expected, update);
+        }
         boolean won = count.weakCompareAndSetPlain(expected, update);
         if (won) {
             drainSwapped(count, expected, update);
@@ -5326,8 +5521,7 @@ public final class TelemetryRegistry {
                                                                  int update) {
         AgentConcurrencyUtilHooks.atomicSwapped(count);
         ControlledSchedule.point();
-        HappensBefore.raising(count, SLOT_VALUE, expected, update);
-        boolean won = swapValue(count, SLOT_VALUE, expected, update, true, count::get,
+        boolean won = swapValue(NumberIn.COUNTER, count, SLOT_VALUE, expected, update, true, count::get,
                 () -> count.weakCompareAndSetVolatile(expected, update));
         if (won) {
             drainSwapped(count, expected, update);
@@ -5350,7 +5544,7 @@ public final class TelemetryRegistry {
     public static boolean compareAndExchangeAtomicBoolean(AtomicBoolean flag, boolean expected,
                                                           boolean update) {
         ControlledSchedule.point();
-        boolean witness = exchangeValue(flag, SLOT_VALUE, expected ? 1 : 0, update ? 1 : 0, true, () -> flag.get() ? 1 : 0,
+        boolean witness = exchangeValue(NumberIn.ATOMIC, flag, SLOT_VALUE, expected ? 1 : 0, update ? 1 : 0, true, () -> flag.get() ? 1 : 0,
                 () -> flag.compareAndExchange(expected, update) ? 1 : 0) != 0L;
         if (witness == expected && !update) {
             SpinLocks.release(flag);
@@ -5389,7 +5583,7 @@ public final class TelemetryRegistry {
     public static boolean weakCompareAndSetVolatileAtomicBoolean(AtomicBoolean flag,
                                                                  boolean expected, boolean update) {
         ControlledSchedule.point();
-        boolean won = swapValue(flag, SLOT_VALUE, expected ? 1 : 0, update ? 1 : 0, true, () -> flag.get() ? 1 : 0,
+        boolean won = swapValue(NumberIn.ATOMIC, flag, SLOT_VALUE, expected ? 1 : 0, update ? 1 : 0, true, () -> flag.get() ? 1 : 0,
                 () -> flag.weakCompareAndSetVolatile(expected, update));
         if (won && !update) {
             SpinLocks.release(flag);
@@ -5414,6 +5608,10 @@ public final class TelemetryRegistry {
      * @since 1.12.2
      */
     public static int getAndSetAcquireInt(VarHandle handle, Object receiver, int value) {
+        if (handle.varType() != int.class) {
+            return inFieldOfAnotherType(handle, () -> getAndSetAcquireLong(handle, receiver, value),
+                    () -> handle.withInvokeBehavior().getAndSetAcquire(receiver, value));
+        }
         AgentConcurrencyUtilHooks.updaterSwapped(receiver, SpinLocks.fieldOf(handle));
         ControlledSchedule.point();
         int previous = (int) handle.withInvokeBehavior().getAndSetAcquire(receiver, value);
@@ -5432,6 +5630,10 @@ public final class TelemetryRegistry {
      * @since 1.12.2
      */
     public static int getAndSetReleaseInt(VarHandle handle, Object receiver, int value) {
+        if (handle.varType() != int.class) {
+            return inFieldOfAnotherType(handle, () -> getAndSetReleaseLong(handle, receiver, value),
+                    () -> handle.withInvokeBehavior().getAndSetRelease(receiver, value));
+        }
         AgentConcurrencyUtilHooks.updaterSwapped(receiver, SpinLocks.fieldOf(handle));
         ControlledSchedule.point();
         handleStoring(handle, receiver, value);
@@ -5450,6 +5652,10 @@ public final class TelemetryRegistry {
      * @since 1.12.2
      */
     public static int getAndAddAcquireInt(VarHandle handle, Object receiver, int delta) {
+        if (handle.varType() != int.class) {
+            return inFieldOfAnotherType(handle, () -> getAndAddAcquireLong(handle, receiver, delta),
+                    () -> handle.withInvokeBehavior().getAndAddAcquire(receiver, delta));
+        }
         AgentConcurrencyUtilHooks.updaterIncremented(receiver, SpinLocks.fieldOf(handle));
         ControlledSchedule.point();
         int previous = (int) handle.withInvokeBehavior().getAndAddAcquire(receiver, delta);
@@ -5467,6 +5673,10 @@ public final class TelemetryRegistry {
      * @since 1.12.2
      */
     public static int getAndAddReleaseInt(VarHandle handle, Object receiver, int delta) {
+        if (handle.varType() != int.class) {
+            return inFieldOfAnotherType(handle, () -> getAndAddReleaseLong(handle, receiver, delta),
+                    () -> handle.withInvokeBehavior().getAndAddRelease(receiver, delta));
+        }
         AgentConcurrencyUtilHooks.updaterIncremented(receiver, SpinLocks.fieldOf(handle));
         ControlledSchedule.point();
         String field = receiver == null ? null : SpinLocks.fieldOf(handle);
@@ -5490,6 +5700,10 @@ public final class TelemetryRegistry {
      */
     public static int compareAndExchangeAcquireInt(VarHandle handle, Object receiver, int expected,
                                                    int update) {
+        if (handle.varType() != int.class) {
+            return inFieldOfAnotherType(handle, () -> compareAndExchangeAcquireLong(handle, receiver, expected, update),
+                    () -> handle.withInvokeBehavior().compareAndExchangeAcquire(receiver, expected, update));
+        }
         AgentConcurrencyUtilHooks.updaterSwapped(receiver, SpinLocks.fieldOf(handle));
         ControlledSchedule.point();
         int witness = (int) handle.withInvokeBehavior()
@@ -5514,9 +5728,13 @@ public final class TelemetryRegistry {
      */
     public static int compareAndExchangeReleaseInt(VarHandle handle, Object receiver, int expected,
                                                    int update) {
+        if (handle.varType() != int.class) {
+            return inFieldOfAnotherType(handle, () -> compareAndExchangeReleaseLong(handle, receiver, expected, update),
+                    () -> handle.withInvokeBehavior().compareAndExchangeRelease(receiver, expected, update));
+        }
         AgentConcurrencyUtilHooks.updaterSwapped(receiver, SpinLocks.fieldOf(handle));
         ControlledSchedule.point();
-        int witness = (int) exchangeValue(receiver, SpinLocks.fieldOf(handle), expected, update, false, null,
+        int witness = (int) exchangeValue(NumberIn.HANDLED_FIELD, receiver, SpinLocks.fieldOf(handle), expected, update, false, intSlot(handle, receiver),
                 () -> (int) handle.withInvokeBehavior().compareAndExchangeRelease(receiver, expected, update));
         if (witness == expected) {
             releaseUnlessLocked(handle, receiver, update);
@@ -5537,6 +5755,9 @@ public final class TelemetryRegistry {
      */
     public static boolean weakCompareAndSetAcquireInt(VarHandle handle, Object receiver, int expected,
                                                       int update) {
+        if (handle.varType() == long.class) {
+            return weakCompareAndSetAcquireLong(handle, receiver, expected, update);
+        }
         AgentConcurrencyUtilHooks.updaterSwapped(receiver, SpinLocks.fieldOf(handle));
         ControlledSchedule.point();
         boolean won = handle.withInvokeBehavior().weakCompareAndSetAcquire(receiver, expected, update);
@@ -5560,9 +5781,12 @@ public final class TelemetryRegistry {
      */
     public static boolean weakCompareAndSetReleaseInt(VarHandle handle, Object receiver, int expected,
                                                       int update) {
+        if (handle.varType() == long.class) {
+            return weakCompareAndSetReleaseLong(handle, receiver, expected, update);
+        }
         AgentConcurrencyUtilHooks.updaterSwapped(receiver, SpinLocks.fieldOf(handle));
         ControlledSchedule.point();
-        boolean won = swapValue(receiver, SpinLocks.fieldOf(handle), expected, update, false, null,
+        boolean won = swapValue(NumberIn.HANDLED_FIELD, receiver, SpinLocks.fieldOf(handle), expected, update, false, intSlot(handle, receiver),
                 () -> handle.withInvokeBehavior().weakCompareAndSetRelease(receiver, expected, update));
         if (won) {
             releaseUnlessLocked(handle, receiver, update);
@@ -5580,6 +5804,10 @@ public final class TelemetryRegistry {
      * @since 1.12.2
      */
     public static int getAndBitwiseOrInt(VarHandle handle, Object receiver, int mask) {
+        if (handle.varType() != int.class) {
+            return inFieldOfAnotherType(handle, () -> getAndBitwiseOrLong(handle, receiver, mask),
+                    () -> handle.withInvokeBehavior().getAndBitwiseOr(receiver, mask));
+        }
         AgentConcurrencyUtilHooks.updaterSwapped(receiver, SpinLocks.fieldOf(handle));
         ControlledSchedule.point();
         String field = receiver == null ? null : SpinLocks.fieldOf(handle);
@@ -5600,6 +5828,10 @@ public final class TelemetryRegistry {
      * @since 1.12.2
      */
     public static int getAndBitwiseOrAcquireInt(VarHandle handle, Object receiver, int mask) {
+        if (handle.varType() != int.class) {
+            return inFieldOfAnotherType(handle, () -> getAndBitwiseOrAcquireLong(handle, receiver, mask),
+                    () -> handle.withInvokeBehavior().getAndBitwiseOrAcquire(receiver, mask));
+        }
         AgentConcurrencyUtilHooks.updaterSwapped(receiver, SpinLocks.fieldOf(handle));
         ControlledSchedule.point();
         int previous = (int) handle.withInvokeBehavior().getAndBitwiseOrAcquire(receiver, mask);
@@ -5617,6 +5849,10 @@ public final class TelemetryRegistry {
      * @since 1.12.2
      */
     public static int getAndBitwiseOrReleaseInt(VarHandle handle, Object receiver, int mask) {
+        if (handle.varType() != int.class) {
+            return inFieldOfAnotherType(handle, () -> getAndBitwiseOrReleaseLong(handle, receiver, mask),
+                    () -> handle.withInvokeBehavior().getAndBitwiseOrRelease(receiver, mask));
+        }
         AgentConcurrencyUtilHooks.updaterSwapped(receiver, SpinLocks.fieldOf(handle));
         ControlledSchedule.point();
         String field = receiver == null ? null : SpinLocks.fieldOf(handle);
@@ -5637,6 +5873,10 @@ public final class TelemetryRegistry {
      * @since 1.12.2
      */
     public static int getAndBitwiseAndInt(VarHandle handle, Object receiver, int mask) {
+        if (handle.varType() != int.class) {
+            return inFieldOfAnotherType(handle, () -> getAndBitwiseAndLong(handle, receiver, mask),
+                    () -> handle.withInvokeBehavior().getAndBitwiseAnd(receiver, mask));
+        }
         AgentConcurrencyUtilHooks.updaterSwapped(receiver, SpinLocks.fieldOf(handle));
         ControlledSchedule.point();
         String field = receiver == null ? null : SpinLocks.fieldOf(handle);
@@ -5657,6 +5897,10 @@ public final class TelemetryRegistry {
      * @since 1.12.2
      */
     public static int getAndBitwiseAndAcquireInt(VarHandle handle, Object receiver, int mask) {
+        if (handle.varType() != int.class) {
+            return inFieldOfAnotherType(handle, () -> getAndBitwiseAndAcquireLong(handle, receiver, mask),
+                    () -> handle.withInvokeBehavior().getAndBitwiseAndAcquire(receiver, mask));
+        }
         AgentConcurrencyUtilHooks.updaterSwapped(receiver, SpinLocks.fieldOf(handle));
         ControlledSchedule.point();
         int previous = (int) handle.withInvokeBehavior().getAndBitwiseAndAcquire(receiver, mask);
@@ -5674,6 +5918,10 @@ public final class TelemetryRegistry {
      * @since 1.12.2
      */
     public static int getAndBitwiseAndReleaseInt(VarHandle handle, Object receiver, int mask) {
+        if (handle.varType() != int.class) {
+            return inFieldOfAnotherType(handle, () -> getAndBitwiseAndReleaseLong(handle, receiver, mask),
+                    () -> handle.withInvokeBehavior().getAndBitwiseAndRelease(receiver, mask));
+        }
         AgentConcurrencyUtilHooks.updaterSwapped(receiver, SpinLocks.fieldOf(handle));
         ControlledSchedule.point();
         String field = receiver == null ? null : SpinLocks.fieldOf(handle);
@@ -5694,6 +5942,10 @@ public final class TelemetryRegistry {
      * @since 1.12.2
      */
     public static int getAndBitwiseXorInt(VarHandle handle, Object receiver, int mask) {
+        if (handle.varType() != int.class) {
+            return inFieldOfAnotherType(handle, () -> getAndBitwiseXorLong(handle, receiver, mask),
+                    () -> handle.withInvokeBehavior().getAndBitwiseXor(receiver, mask));
+        }
         AgentConcurrencyUtilHooks.updaterSwapped(receiver, SpinLocks.fieldOf(handle));
         ControlledSchedule.point();
         String field = receiver == null ? null : SpinLocks.fieldOf(handle);
@@ -5714,6 +5966,10 @@ public final class TelemetryRegistry {
      * @since 1.12.2
      */
     public static int getAndBitwiseXorAcquireInt(VarHandle handle, Object receiver, int mask) {
+        if (handle.varType() != int.class) {
+            return inFieldOfAnotherType(handle, () -> getAndBitwiseXorAcquireLong(handle, receiver, mask),
+                    () -> handle.withInvokeBehavior().getAndBitwiseXorAcquire(receiver, mask));
+        }
         AgentConcurrencyUtilHooks.updaterSwapped(receiver, SpinLocks.fieldOf(handle));
         ControlledSchedule.point();
         int previous = (int) handle.withInvokeBehavior().getAndBitwiseXorAcquire(receiver, mask);
@@ -5731,6 +5987,10 @@ public final class TelemetryRegistry {
      * @since 1.12.2
      */
     public static int getAndBitwiseXorReleaseInt(VarHandle handle, Object receiver, int mask) {
+        if (handle.varType() != int.class) {
+            return inFieldOfAnotherType(handle, () -> getAndBitwiseXorReleaseLong(handle, receiver, mask),
+                    () -> handle.withInvokeBehavior().getAndBitwiseXorRelease(receiver, mask));
+        }
         AgentConcurrencyUtilHooks.updaterSwapped(receiver, SpinLocks.fieldOf(handle));
         ControlledSchedule.point();
         String field = receiver == null ? null : SpinLocks.fieldOf(handle);
@@ -5912,7 +6172,9 @@ public final class TelemetryRegistry {
     public static boolean weakCompareAndSetAtomicInteger(AtomicInteger count, int expected, int update) {
         AgentConcurrencyUtilHooks.atomicSwapped(count);
         ControlledSchedule.point();
-        HappensBefore.raising(count, SLOT_VALUE, expected, update);
+        if (count.get() == expected) {
+            HappensBefore.raising(count, SLOT_VALUE, expected, update);
+        }
         boolean won = count.weakCompareAndSet(expected, update);
         if (won) {
             drainSwapped(count, expected, update);
@@ -5936,7 +6198,9 @@ public final class TelemetryRegistry {
                                                                 int update) {
         AgentConcurrencyUtilHooks.atomicSwapped(count);
         ControlledSchedule.point();
-        HappensBefore.raising(count, SLOT_VALUE, expected, update);
+        if (count.get() == expected) {
+            HappensBefore.raising(count, SLOT_VALUE, expected, update);
+        }
         boolean won = count.weakCompareAndSetAcquire(expected, update);
         if (won) {
             primitiveSlotLoaded(count, expected);
@@ -5961,8 +6225,7 @@ public final class TelemetryRegistry {
                                                                 int update) {
         AgentConcurrencyUtilHooks.atomicSwapped(count);
         ControlledSchedule.point();
-        HappensBefore.raising(count, SLOT_VALUE, expected, update);
-        boolean won = swapValue(count, SLOT_VALUE, expected, update, false, null,
+        boolean won = swapValue(NumberIn.COUNTER, count, SLOT_VALUE, expected, update, false, count::get,
                 () -> count.weakCompareAndSetRelease(expected, update));
         if (won) {
             drainSwapped(count, expected, update);
@@ -5986,7 +6249,9 @@ public final class TelemetryRegistry {
                                                              int update) {
         AgentConcurrencyUtilHooks.atomicSwapped(count);
         ControlledSchedule.point();
-        HappensBefore.raising(count, SLOT_VALUE, expected, update);
+        if (count.get() == expected) {
+            HappensBefore.raising(count, SLOT_VALUE, expected, update);
+        }
         int witness = count.compareAndExchangeAcquire(expected, update);
         HappensBefore.acquireVolatile(count, SLOT_VALUE, witness);
         if (witness == expected) {
@@ -6011,8 +6276,7 @@ public final class TelemetryRegistry {
                                                              int update) {
         AgentConcurrencyUtilHooks.atomicSwapped(count);
         ControlledSchedule.point();
-        HappensBefore.raising(count, SLOT_VALUE, expected, update);
-        int witness = (int) exchangeValue(count, SLOT_VALUE, expected, update, false, null,
+        int witness = (int) exchangeValue(NumberIn.COUNTER, count, SLOT_VALUE, expected, update, false, count::get,
                 () -> count.compareAndExchangeRelease(expected, update));
         if (witness == expected) {
             drainSwapped(count, expected, update);
@@ -6202,7 +6466,7 @@ public final class TelemetryRegistry {
     public static boolean weakCompareAndSetReleaseAtomicBoolean(AtomicBoolean flag, boolean expected,
                                                                 boolean update) {
         ControlledSchedule.point();
-        boolean won = swapValue(flag, SLOT_VALUE, expected ? 1 : 0, update ? 1 : 0, false, null,
+        boolean won = swapValue(NumberIn.ATOMIC, flag, SLOT_VALUE, expected ? 1 : 0, update ? 1 : 0, false, () -> flag.get() ? 1 : 0,
                 () -> flag.weakCompareAndSetRelease(expected, update));
         if (won && !update) {
             SpinLocks.release(flag);
@@ -6242,7 +6506,7 @@ public final class TelemetryRegistry {
     public static boolean compareAndExchangeReleaseAtomicBoolean(AtomicBoolean flag, boolean expected,
                                                                  boolean update) {
         ControlledSchedule.point();
-        boolean witness = exchangeValue(flag, SLOT_VALUE, expected ? 1 : 0, update ? 1 : 0, false, null,
+        boolean witness = exchangeValue(NumberIn.ATOMIC, flag, SLOT_VALUE, expected ? 1 : 0, update ? 1 : 0, false, () -> flag.get() ? 1 : 0,
                 () -> flag.compareAndExchangeRelease(expected, update) ? 1 : 0) != 0L;
         if (witness == expected && !update) {
             SpinLocks.release(flag);
@@ -6783,13 +7047,9 @@ public final class TelemetryRegistry {
                                                @Nullable Object update) {
         AgentConcurrencyUtilHooks.atomicSwapped(slot);
         ControlledSchedule.point();
-        ownershipOffered(update, slot);
-        boolean swapped = swapVolatile(slot, null, 0, SLOT_VALUE, AgentConcurrencyUtilHooks.abaSlot(slot), expected, update,
+        return swapReference(ReferenceIn.ATOMIC, slot, null, 0, SLOT_VALUE, AgentConcurrencyUtilHooks.abaSlot(slot),
+                expected, update, true,
                 (h, s, i) -> asReference(h).get(), (h, s, i, e, u) -> asReference(h).compareAndSet(e, u));
-        if (!swapped) {
-            ownershipRefused(update, slot);
-        }
-        return swapped;
     }
 
     /**
@@ -7234,6 +7494,11 @@ public final class TelemetryRegistry {
     public static @Nullable Object compareAndExchangeReferenceHandle(VarHandle handle, Object receiver,
                                                                      @Nullable Object expected,
                                                                      @Nullable Object update) {
+        if (!readsWhatItSwaps(handle)) {
+            return exchangeOnce(ReferenceIn.FIELD, handle, receiver, handle, 0, ReferenceSlots.fieldOf(handle),
+                    AgentConcurrencyUtilHooks.abaSlot(receiver, handle), expected, update, true,
+                    () -> handle.withInvokeBehavior().compareAndExchange(receiver, expected, update));
+        }
         for (;;) {
             if (compareAndSetReferenceHandle(handle, receiver, expected, update)) {
                 return expected;
@@ -7276,6 +7541,11 @@ public final class TelemetryRegistry {
     public static @Nullable Object compareAndExchangeStaticReferenceHandle(VarHandle handle,
                                                                            @Nullable Object expected,
                                                                            @Nullable Object update) {
+        if (!readsWhatItSwaps(handle)) {
+            return exchangeOnce(ReferenceIn.HANDLED, handle, handle, null, 0, SLOT_VALUE,
+                    AgentConcurrencyUtilHooks.abaSlot(handle), expected, update, true,
+                    () -> handle.withInvokeBehavior().compareAndExchange(expected, update));
+        }
         for (;;) {
             if (compareAndSetStaticReferenceHandle(handle, expected, update)) {
                 return expected;
@@ -7317,6 +7587,11 @@ public final class TelemetryRegistry {
     public static @Nullable Object compareAndExchangeArrayReferenceHandle(VarHandle handle, Object array,
                                                                           int index, @Nullable Object expected,
                                                                           @Nullable Object update) {
+        if (!readsWhatItSwaps(handle)) {
+            return exchangeOnce(ReferenceIn.HANDLED, handle, array, handle, index, ReferenceSlots.element(index),
+                    AgentConcurrencyUtilHooks.abaSlot(array, index), expected, update, true,
+                    () -> handle.withInvokeBehavior().compareAndExchange(array, index, expected, update));
+        }
         for (;;) {
             if (compareAndSetArrayReferenceHandle(handle, array, index, expected, update)) {
                 return expected;
@@ -7350,51 +7625,93 @@ public final class TelemetryRegistry {
     // A release swap publishes what it stored, as compareAndSet does, and acquires nothing, so the
     // witness of a lost compareAndExchangeRelease orders nothing. An acquire swap is the other half:
     // it acquires what the store of the reference it read published, and the one it stores is
-    // published to nobody. Each runs the JDK's own one-sided exchange, never a stronger swap, and a
-    // weak one runs as the strong exchange of the same side, which a weak one may always be.
+    // published to nobody. Each runs the JDK's own one-sided call, never a stronger swap; a weak one of
+    // an atomic or an array runs as the strong exchange of the same side, which a weak one may always be.
 
-    /**
-     * Performs {@code swap}, a release swap of the slot {@code field} names inside {@code holder}:
-     * a won one releases {@code update} to a read that returns it, after the store and announced
-     * before it, as {@link #swapAtomicReference} does (#1328).
-     */
-    private static boolean swapReleasing(Object holder, @Nullable Object selector, int index,
-                                         @Nullable String field, ABAProblemDetector.@Nullable AgentSlot aba,
-                                         @Nullable Object expected, @Nullable Object update,
-                                         ABAProblemDetector.AgentSlot.SlotSwap swap) {
-        return swapOnce(holder, selector, index, field, aba, expected, update, false, true,
-                HappensBefore.releasedSoFar(holder, field), swap);
+    /** What holds a reference a hook swaps. */
+    private enum ReferenceIn {
+
+        /** An {@code AtomicReference}. */
+        ATOMIC(true),
+
+        /** An element of an {@code AtomicReferenceArray}. */
+        ELEMENT(true),
+
+        /** A field an updater or a {@code VarHandle} reaches. */
+        FIELD(false),
+
+        /** An array element a {@code VarHandle} reaches, or a static field, for which its handle stands. */
+        HANDLED(false);
+
+        /** As {@link NumberIn#readDecides}; an updater refuses an object of the wrong type whatever its field holds. */
+        final boolean readDecides;
+
+        ReferenceIn(boolean readDecides) {
+            this.readDecides = readDecides;
+        }
+
+        /**
+         * Offers {@code update} to the slot, named as {@link #slotOffered} is told. Called for a swap about to be made
+         * and not for one a read has decided: an offer costs more than the swap does.
+         */
+        void offered(@Nullable Object update, Object holder, @Nullable Object selector, int index) {
+            switch (this) {
+                case ATOMIC -> ownershipOffered(update, holder);
+                case FIELD -> slotOffered(update, holder, System.identityHashCode(selector));
+                case ELEMENT, HANDLED -> slotOffered(update, holder, index);
+            }
+        }
+
+        /** Takes back what {@link #offered} released, where it does release, because the swap lost. */
+        void refused(@Nullable Object update, Object holder) {
+            if (this == ATOMIC) {
+                ownershipRefused(update, holder);
+            }
+        }
     }
 
     /**
-     * Performs {@code swap}, a volatile compare-and-set of the slot {@code field} names inside {@code holder}, and
+     * Performs {@code swap}, a compare-and-set of the slot {@code field} names inside {@code holder}, and
      * orders the calling thread after the store of what it found there, whether it won or not.
      *
      * <p>It reads the slot first, as a {@code get} does. That is what keeps a slot handed back and forth ordered: a
      * store of the object that is still to be released is waited for here, where nobody can be waiting for this
      * thread, and whoever swaps the expected object back in later reads this thread's own store first, and waits for
-     * its release in turn. The program's own call is made whatever that read says, since it may throw whatever the
-     * slot holds. One that loses although the slot held what it expected goes round again: the store that beat it
-     * is then what the read finds, and the calling thread, which knows that somebody did, comes after it.
+     * its release in turn. The program's own call is made whatever that read says when it may throw whatever the
+     * slot holds ({@link ReferenceIn#readDecides}). One that loses although the slot held what it expected goes round
+     * again: the store that beat it is then what the read finds, and the calling thread, which knows that somebody
+     * did, comes after it.
      *
-     * @param read reads the object the swap will compare, or {@code null} when that cannot be read ({@link #readBy})
+     * @param kind  what holds the reference
+     * @param reads whether the swap reads as a {@code get} does; a release swap does not (#1336), and the read before
+     *              it tells only whether it can win
+     * @param read  reads the object the swap will compare, or {@code null} when that cannot be read ({@link #readBy})
      */
     @SuppressWarnings("ReferenceEquality") // the slot compares by identity
-    private static boolean swapVolatile(Object holder, @Nullable Object selector, int index, @Nullable String field,
-                                        ABAProblemDetector.@Nullable AgentSlot aba, @Nullable Object expected,
-                                        @Nullable Object update, ABAProblemDetector.AgentSlot.@Nullable SlotRead read,
-                                        ABAProblemDetector.AgentSlot.SlotSwap swap) {
+    private static boolean swapReference(ReferenceIn kind, Object holder, @Nullable Object selector, int index,
+                                         @Nullable String field, ABAProblemDetector.@Nullable AgentSlot aba,
+                                         @Nullable Object expected, @Nullable Object update, boolean reads,
+                                         ABAProblemDetector.AgentSlot.@Nullable SlotRead read,
+                                         ABAProblemDetector.AgentSlot.SlotSwap swap) {
         for (;;) {
             Object released = HappensBefore.releasedSoFar(holder, field);
             boolean held = true;
             if (read != null && field != null) {
                 Object seen = read.read(holder, selector, index);
-                slotAcquired(holder, field, seen, released);
+                if (reads) {
+                    slotAcquired(holder, field, seen, released);
+                }
                 held = seen == expected; // NOPMD CompareObjectsWithEquals - the slot compares by identity
             }
-            boolean swapped = swapOnce(holder, selector, index, field, aba, expected, update, true, held, released, swap);
-            if (swapped || !held || read == null || field == null) {
-                return swapped;
+            if ((held || !kind.readDecides) && swapOnce(kind, holder, selector, index, field, aba, expected, update, reads,
+                    held ? released : HappensBefore.DOUBTFUL, swap)) {
+                return true;
+            }
+            if (!held || read == null || field == null || !reads) {
+                if (aba != null) {
+                    aba.refused();
+                }
+                return false;
             }
         }
     }
@@ -7406,7 +7723,11 @@ public final class TelemetryRegistry {
      */
     private static ABAProblemDetector.AgentSlot.@Nullable SlotRead readBy(
             VarHandle handle, ABAProblemDetector.AgentSlot.SlotRead read) {
-        return !handle.varType().isPrimitive() && ReferenceSlots.isDirect(handle) ? read : null;
+        return readsWhatItSwaps(handle) ? read : null;
+    }
+
+    private static boolean readsWhatItSwaps(VarHandle handle) {
+        return !handle.varType().isPrimitive() && ReferenceSlots.isDirect(handle);
     }
 
     /**
@@ -7416,23 +7737,22 @@ public final class TelemetryRegistry {
      * object stored by somebody else. A read that returns the object before the release lands finds the swap
      * announced, waits for it to end, and then finds the release (#1328).
      *
-     * <p>A swap that won looks once more for the store of what it expected: since {@link #swapVolatile} read it,
+     * <p>A swap that won looks once more for the store of what it expected: since {@link #swapReference} read it,
      * another thread may have taken the object out and put it back. That one may still be about to release it, and
      * then this thread waits only once it has released its own.
      *
-     * @param reads     whether the swap reads as a {@code get} does; a release swap does not
-     * @param announced whether to announce it: not when the slot has just been seen to hold something else
-     * @param released  what the slot had released before that
+     * @param reads    whether the swap reads as a {@code get} does; a release swap does not
+     * @param released what the slot had released before it was seen to hold what is expected, or
+     *                 {@link HappensBefore#DOUBTFUL} when it held something else
      */
-    private static boolean swapOnce(Object holder, @Nullable Object selector, int index, @Nullable String field,
-                                    ABAProblemDetector.@Nullable AgentSlot aba, @Nullable Object expected,
-                                    @Nullable Object update, boolean reads, boolean announced,
+    private static boolean swapOnce(ReferenceIn kind, Object holder, @Nullable Object selector, int index,
+                                    @Nullable String field, ABAProblemDetector.@Nullable AgentSlot aba,
+                                    @Nullable Object expected, @Nullable Object update, boolean reads,
                                     @Nullable Object released, ABAProblemDetector.AgentSlot.SlotSwap swap) {
         boolean swapped;
         boolean late = false;
-        if (announced) {
-            HappensBefore.swapping(holder, field, update, released);
-        }
+        kind.offered(update, holder, selector, index);
+        HappensBefore.swapping(holder, field, update, released);
         try {
             swapped = aba == null ? swap.swap(holder, selector, index, expected, update)
                     : aba.compareAndSet(holder, selector, index, expected, update, swap);
@@ -7447,7 +7767,42 @@ public final class TelemetryRegistry {
         if (late) {
             slotAcquired(holder, field, expected, null);
         }
+        if (!swapped) {
+            kind.refused(update, holder);
+        }
         return swapped;
+    }
+
+    /**
+     * Performs {@code exchange}, a compare-and-exchange through a handle whose reads do not say what it compares
+     * ({@link #readsWhatItSwaps}), once: read again, such a slot may seem to hold what was expected although the
+     * exchange lost, which no loop of swaps ends on. It won as far as its witness tells.
+     *
+     * @param reads    whether it reads as a {@code get} does; one that only releases does not
+     * @param exchange the call as the program wrote it, of which the witness is returned
+     */
+    @SuppressWarnings("ReferenceEquality") // the slot compares by identity, except where it holds a primitive
+    private static @Nullable Object exchangeOnce(ReferenceIn kind, VarHandle handle, Object holder,
+                                                 @Nullable Object selector, int index, @Nullable String field,
+                                                 ABAProblemDetector.@Nullable AgentSlot aba, @Nullable Object expected,
+                                                 @Nullable Object update, boolean reads,
+                                                 Supplier<@Nullable Object> exchange) {
+        ControlledSchedule.point();
+        @Nullable Object[] witness = new Object[1];
+        boolean won = swapOnce(kind, holder, selector, index, field, aba, expected, update, reads,
+                HappensBefore.releasedSoFar(holder, field), (h, s, i, e, u) -> {
+                    Object found = exchange.get();
+                    witness[0] = found;
+                    return found == e // NOPMD CompareObjectsWithEquals - the slot compares by identity
+                            || (handle.varType().isPrimitive() && found != null && found.equals(e));
+                });
+        if (!won && reads) {
+            slotAcquired(holder, field, witness[0], null);
+        }
+        if (!won && aba != null) {
+            aba.refused();
+        }
+        return witness[0];
     }
 
     /**
@@ -7464,6 +7819,8 @@ public final class TelemetryRegistry {
                 : aba.compareAndSet(holder, selector, index, expected, update, swap);
         if (swapped) {
             slotAcquired(holder, field, expected, released);
+        } else if (aba != null) {
+            aba.refused();
         }
         return swapped;
     }
@@ -7489,13 +7846,11 @@ public final class TelemetryRegistry {
             @Nullable Object expected, @Nullable Object update) {
         AgentConcurrencyUtilHooks.atomicSwapped(slot);
         ControlledSchedule.point();
-        ownershipOffered(update, slot);
-        boolean swapped = swapReleasing(slot, null, 0, SLOT_VALUE, AgentConcurrencyUtilHooks.abaSlot(slot), expected, update,
+        boolean swapped = swapReference(ReferenceIn.ATOMIC, slot, null, 0, SLOT_VALUE,
+                AgentConcurrencyUtilHooks.abaSlot(slot), expected, update, false, (h, s, i) -> asReference(h).get(),
                 (h, s, i, e, u) -> asReference(h).compareAndExchangeRelease(e, u) == e); // NOPMD CompareObjectsWithEquals - the slot compares by identity
         if (swapped) {
             AgentConcurrencyUtilHooks.atomicPublished(slot, update);
-        } else {
-            ownershipRefused(update, slot);
         }
         return swapped;
     }
@@ -7599,8 +7954,8 @@ public final class TelemetryRegistry {
             AtomicReferenceArray<Object> slots, int index,
             @Nullable Object expected, @Nullable Object update) {
         ControlledSchedule.point();
-        slotOffered(update, slots, index);
-        return swapReleasing(slots, null, index, ReferenceSlots.element(index), AgentConcurrencyUtilHooks.abaSlot(slots, index), expected, update,
+        return swapReference(ReferenceIn.ELEMENT, slots, null, index, ReferenceSlots.element(index),
+                AgentConcurrencyUtilHooks.abaSlot(slots, index), expected, update, false, (h, s, i) -> asArray(h).get(i),
                 (h, s, i, e, u) -> asArray(h).compareAndExchangeRelease(i, e, u) == e); // NOPMD CompareObjectsWithEquals - the element compares by identity
     }
 
@@ -7698,9 +8053,10 @@ public final class TelemetryRegistry {
             VarHandle handle, Object receiver,
             @Nullable Object expected, @Nullable Object update) {
         ControlledSchedule.point();
-        slotOffered(update, receiver, System.identityHashCode(handle));
-        return swapReleasing(receiver, handle, 0, ReferenceSlots.fieldOf(handle), AgentConcurrencyUtilHooks.abaSlot(receiver, handle), expected, update,
-                (h, s, i, e, u) -> (Object) asHandle(s).withInvokeBehavior().compareAndExchangeRelease(h, e, u) == e); // NOPMD CompareObjectsWithEquals - the field compares by identity
+        return swapReference(ReferenceIn.FIELD, receiver, handle, 0, ReferenceSlots.fieldOf(handle),
+                AgentConcurrencyUtilHooks.abaSlot(receiver, handle), expected, update, false,
+                readBy(handle, (h, s, i) -> (Object) asHandle(s).withInvokeBehavior().getVolatile(h)),
+                (h, s, i, e, u) -> (boolean) asHandle(s).withInvokeBehavior().weakCompareAndSetRelease(h, e, u));
     }
 
     /**
@@ -7721,7 +8077,7 @@ public final class TelemetryRegistry {
         ControlledSchedule.point();
         slotOffered(update, receiver, System.identityHashCode(handle));
         return swapAcquiring(receiver, handle, 0, ReferenceSlots.fieldOf(handle), AgentConcurrencyUtilHooks.abaSlot(receiver, handle), expected, update,
-                (h, s, i, e, u) -> (Object) asHandle(s).withInvokeBehavior().compareAndExchangeAcquire(h, e, u) == e); // NOPMD CompareObjectsWithEquals - the field compares by identity
+                (h, s, i, e, u) -> (boolean) asHandle(s).withInvokeBehavior().weakCompareAndSetAcquire(h, e, u));
     }
 
     /**
@@ -7741,6 +8097,11 @@ public final class TelemetryRegistry {
     public static @Nullable Object compareAndExchangeReleaseReferenceHandle(
             VarHandle handle, Object receiver,
             @Nullable Object expected, @Nullable Object update) {
+        if (!readsWhatItSwaps(handle)) {
+            return exchangeOnce(ReferenceIn.FIELD, handle, receiver, handle, 0, ReferenceSlots.fieldOf(handle),
+                    AgentConcurrencyUtilHooks.abaSlot(receiver, handle), expected, update, false,
+                    () -> handle.withInvokeBehavior().compareAndExchangeRelease(receiver, expected, update));
+        }
         for (;;) {
             if (weakCompareAndSetReleaseReferenceHandle(handle, receiver, expected, update)) {
                 return expected;
@@ -7770,6 +8131,13 @@ public final class TelemetryRegistry {
     public static @Nullable Object compareAndExchangeAcquireReferenceHandle(
             VarHandle handle, Object receiver,
             @Nullable Object expected, @Nullable Object update) {
+        if (!readsWhatItSwaps(handle)) {
+            ControlledSchedule.point();
+            Object released = HappensBefore.releasedSoFar(receiver, ReferenceSlots.fieldOf(handle));
+            Object witness = handle.withInvokeBehavior().compareAndExchangeAcquire(receiver, expected, update);
+            slotAcquired(receiver, ReferenceSlots.fieldOf(handle), witness, released);
+            return witness;
+        }
         for (;;) {
             if (weakCompareAndSetAcquireReferenceHandle(handle, receiver, expected, update)) {
                 return expected;
@@ -7796,9 +8164,9 @@ public final class TelemetryRegistry {
             VarHandle handle,
             @Nullable Object expected, @Nullable Object update) {
         ControlledSchedule.point();
-        slotOffered(update, handle, 0);
-        return swapReleasing(handle, null, 0, SLOT_VALUE, AgentConcurrencyUtilHooks.abaSlot(handle), expected, update,
-                (h, s, i, e, u) -> (Object) asHandle(h).withInvokeBehavior().compareAndExchangeRelease(e, u) == e); // NOPMD CompareObjectsWithEquals - the field compares by identity
+        return swapReference(ReferenceIn.HANDLED, handle, null, 0, SLOT_VALUE, AgentConcurrencyUtilHooks.abaSlot(handle),
+                expected, update, false, readBy(handle, (h, s, i) -> (Object) asHandle(h).withInvokeBehavior().getVolatile()),
+                (h, s, i, e, u) -> (boolean) asHandle(h).withInvokeBehavior().weakCompareAndSetRelease(e, u));
     }
 
     /**
@@ -7818,7 +8186,7 @@ public final class TelemetryRegistry {
         ControlledSchedule.point();
         slotOffered(update, handle, 0);
         return swapAcquiring(handle, null, 0, SLOT_VALUE, AgentConcurrencyUtilHooks.abaSlot(handle), expected, update,
-                (h, s, i, e, u) -> (Object) asHandle(h).withInvokeBehavior().compareAndExchangeAcquire(e, u) == e); // NOPMD CompareObjectsWithEquals - the field compares by identity
+                (h, s, i, e, u) -> (boolean) asHandle(h).withInvokeBehavior().weakCompareAndSetAcquire(e, u));
     }
 
     /**
@@ -7837,6 +8205,11 @@ public final class TelemetryRegistry {
     public static @Nullable Object compareAndExchangeReleaseStaticReferenceHandle(
             VarHandle handle,
             @Nullable Object expected, @Nullable Object update) {
+        if (!readsWhatItSwaps(handle)) {
+            return exchangeOnce(ReferenceIn.HANDLED, handle, handle, null, 0, SLOT_VALUE,
+                    AgentConcurrencyUtilHooks.abaSlot(handle), expected, update, false,
+                    () -> handle.withInvokeBehavior().compareAndExchangeRelease(expected, update));
+        }
         for (;;) {
             if (weakCompareAndSetReleaseStaticReferenceHandle(handle, expected, update)) {
                 return expected;
@@ -7865,6 +8238,13 @@ public final class TelemetryRegistry {
     public static @Nullable Object compareAndExchangeAcquireStaticReferenceHandle(
             VarHandle handle,
             @Nullable Object expected, @Nullable Object update) {
+        if (!readsWhatItSwaps(handle)) {
+            ControlledSchedule.point();
+            Object released = HappensBefore.releasedSoFar(handle, SLOT_VALUE);
+            Object witness = handle.withInvokeBehavior().compareAndExchangeAcquire(expected, update);
+            slotAcquired(handle, SLOT_VALUE, witness, released);
+            return witness;
+        }
         for (;;) {
             if (weakCompareAndSetAcquireStaticReferenceHandle(handle, expected, update)) {
                 return expected;
@@ -7893,9 +8273,10 @@ public final class TelemetryRegistry {
             VarHandle handle, Object array, int index,
             @Nullable Object expected, @Nullable Object update) {
         ControlledSchedule.point();
-        slotOffered(update, array, index);
-        return swapReleasing(array, handle, index, ReferenceSlots.element(index), AgentConcurrencyUtilHooks.abaSlot(array, index), expected, update,
-                (h, s, i, e, u) -> (Object) asHandle(s).withInvokeBehavior().compareAndExchangeRelease(h, i, e, u) == e); // NOPMD CompareObjectsWithEquals - the element compares by identity
+        return swapReference(ReferenceIn.HANDLED, array, handle, index, ReferenceSlots.element(index),
+                AgentConcurrencyUtilHooks.abaSlot(array, index), expected, update, false,
+                readBy(handle, (h, s, i) -> (Object) asHandle(s).withInvokeBehavior().getVolatile(h, i)),
+                (h, s, i, e, u) -> (boolean) asHandle(s).withInvokeBehavior().weakCompareAndSetRelease(h, i, e, u));
     }
 
     /**
@@ -7917,7 +8298,7 @@ public final class TelemetryRegistry {
         ControlledSchedule.point();
         slotOffered(update, array, index);
         return swapAcquiring(array, handle, index, ReferenceSlots.element(index), AgentConcurrencyUtilHooks.abaSlot(array, index), expected, update,
-                (h, s, i, e, u) -> (Object) asHandle(s).withInvokeBehavior().compareAndExchangeAcquire(h, i, e, u) == e); // NOPMD CompareObjectsWithEquals - the element compares by identity
+                (h, s, i, e, u) -> (boolean) asHandle(s).withInvokeBehavior().weakCompareAndSetAcquire(h, i, e, u));
     }
 
     /**
@@ -7938,6 +8319,11 @@ public final class TelemetryRegistry {
     public static @Nullable Object compareAndExchangeReleaseArrayReferenceHandle(
             VarHandle handle, Object array, int index,
             @Nullable Object expected, @Nullable Object update) {
+        if (!readsWhatItSwaps(handle)) {
+            return exchangeOnce(ReferenceIn.HANDLED, handle, array, handle, index, ReferenceSlots.element(index),
+                    AgentConcurrencyUtilHooks.abaSlot(array, index), expected, update, false,
+                    () -> handle.withInvokeBehavior().compareAndExchangeRelease(array, index, expected, update));
+        }
         for (;;) {
             if (weakCompareAndSetReleaseArrayReferenceHandle(handle, array, index, expected, update)) {
                 return expected;
@@ -7968,6 +8354,13 @@ public final class TelemetryRegistry {
     public static @Nullable Object compareAndExchangeAcquireArrayReferenceHandle(
             VarHandle handle, Object array, int index,
             @Nullable Object expected, @Nullable Object update) {
+        if (!readsWhatItSwaps(handle)) {
+            ControlledSchedule.point();
+            Object released = HappensBefore.releasedSoFar(array, ReferenceSlots.element(index));
+            Object witness = handle.withInvokeBehavior().compareAndExchangeAcquire(array, index, expected, update);
+            slotAcquired(array, ReferenceSlots.element(index), witness, released);
+            return witness;
+        }
         for (;;) {
             if (weakCompareAndSetAcquireArrayReferenceHandle(handle, array, index, expected, update)) {
                 return expected;
@@ -8038,9 +8431,8 @@ public final class TelemetryRegistry {
             AtomicReferenceFieldUpdater<Object, Object> updater, Object receiver,
             @Nullable Object expected, @Nullable Object update) {
         ControlledSchedule.point();
-        slotOffered(update, receiver, System.identityHashCode(updater));
-        return swapVolatile(receiver, updater, 0, ReferenceSlots.fieldOf(updater),
-                AgentConcurrencyUtilHooks.abaSlot(receiver, updater), expected, update,
+        return swapReference(ReferenceIn.FIELD, receiver, updater, 0, ReferenceSlots.fieldOf(updater),
+                AgentConcurrencyUtilHooks.abaSlot(receiver, updater), expected, update, true,
                 (h, s, i) -> asUpdater(s).get(h), (h, s, i, e, u) -> asUpdater(s).compareAndSet(h, e, u));
     }
 
@@ -8143,9 +8535,8 @@ public final class TelemetryRegistry {
                                                       @Nullable Object expected,
                                                       @Nullable Object update) {
         ControlledSchedule.point();
-        slotOffered(update, slots, index);
-        return swapVolatile(slots, null, index, ReferenceSlots.element(index),
-                AgentConcurrencyUtilHooks.abaSlot(slots, index), expected, update,
+        return swapReference(ReferenceIn.ELEMENT, slots, null, index, ReferenceSlots.element(index),
+                AgentConcurrencyUtilHooks.abaSlot(slots, index), expected, update, true,
                 (h, s, i) -> asArray(h).get(i), (h, s, i, e, u) -> asArray(h).compareAndSet(i, e, u));
     }
 
@@ -8267,9 +8658,8 @@ public final class TelemetryRegistry {
                                                        @Nullable Object expected,
                                                        @Nullable Object update) {
         ControlledSchedule.point();
-        slotOffered(update, receiver, System.identityHashCode(handle));
-        return swapVolatile(receiver, handle, 0, ReferenceSlots.fieldOf(handle),
-                AgentConcurrencyUtilHooks.abaSlot(receiver, handle), expected, update,
+        return swapReference(ReferenceIn.FIELD, receiver, handle, 0, ReferenceSlots.fieldOf(handle),
+                AgentConcurrencyUtilHooks.abaSlot(receiver, handle), expected, update, true,
                 readBy(handle, (h, s, i) -> (Object) asHandle(s).withInvokeBehavior().getVolatile(h)),
                 (h, s, i, e, u) -> (boolean) asHandle(s).withInvokeBehavior().compareAndSet(h, e, u));
     }
@@ -8386,8 +8776,8 @@ public final class TelemetryRegistry {
                                                              @Nullable Object expected,
                                                              @Nullable Object update) {
         ControlledSchedule.point();
-        slotOffered(update, handle, 0);
-        return swapVolatile(handle, null, 0, SLOT_VALUE, AgentConcurrencyUtilHooks.abaSlot(handle), expected, update,
+        return swapReference(ReferenceIn.HANDLED, handle, null, 0, SLOT_VALUE, AgentConcurrencyUtilHooks.abaSlot(handle),
+                expected, update, true,
                 readBy(handle, (h, s, i) -> (Object) asHandle(h).withInvokeBehavior().getVolatile()),
                 (h, s, i, e, u) -> (boolean) asHandle(h).withInvokeBehavior().compareAndSet(e, u));
     }
@@ -8515,9 +8905,8 @@ public final class TelemetryRegistry {
                                                             int index, @Nullable Object expected,
                                                             @Nullable Object update) {
         ControlledSchedule.point();
-        slotOffered(update, array, index);
-        return swapVolatile(array, handle, index, ReferenceSlots.element(index),
-                AgentConcurrencyUtilHooks.abaSlot(array, index), expected, update,
+        return swapReference(ReferenceIn.HANDLED, array, handle, index, ReferenceSlots.element(index),
+                AgentConcurrencyUtilHooks.abaSlot(array, index), expected, update, true,
                 readBy(handle, (h, s, i) -> (Object) asHandle(s).withInvokeBehavior().getVolatile(h, i)),
                 (h, s, i, e, u) -> (boolean) asHandle(s).withInvokeBehavior().compareAndSet(h, i, e, u));
     }
@@ -8644,10 +9033,16 @@ public final class TelemetryRegistry {
      */
     public static void setStampedReference(AtomicStampedReference<Object> slot, @Nullable Object value, int stamp) {
         ControlledSchedule.point();
-        if (!isThere(slot, value, stamp)) {
-            HappensBefore.releasePair(slot, SLOT_VALUE, value, stamp);
-        }
         ABAProblemDetector.AgentSlot aba = stampedAbaSlot(slot);
+        // A set of the pair that is there stores nothing and so publishes nothing. The swap tells that in one step:
+        // read first and set afterwards, another thread's pair may come in between, and then the set does store.
+        if (isPlain(slot) && slot.compareAndSet(value, value, stamp, stamp)) {
+            if (aba != null) {
+                aba.setAgain(value, stamp);
+            }
+            return;
+        }
+        HappensBefore.releasePair(slot, SLOT_VALUE, value, stamp);
         if (aba == null) {
             slot.set(value, stamp);
         } else {
@@ -8690,14 +9085,7 @@ public final class TelemetryRegistry {
         return stampedSwap(slot, expected, update, expectedStamp, newStamp, true);
     }
 
-    /** {@return whether {@code slot} holds that very pair, which the JDK's own class then does not store again} */
-    @SuppressWarnings("ReferenceEquality") // the slot compares identity
-    private static boolean isThere(AtomicStampedReference<Object> slot, @Nullable Object value, int stamp) {
-        int[] held = new int[1];
-        return isPlain(slot) && slot.get(held) == value && held[0] == stamp; // NOPMD CompareObjectsWithEquals - identity
-    }
-
-    /** As {@link #swapVolatile}, for the pair. */
+    /** As {@link #swapReference}, for the pair. */
     @SuppressWarnings("ReferenceEquality") // the slot compares identity
     private static boolean stampedSwap(AtomicStampedReference<Object> slot, @Nullable Object expected,
                                        @Nullable Object update, int expectedStamp, int newStamp, boolean weak) {
@@ -8705,18 +9093,20 @@ public final class TelemetryRegistry {
         boolean known = isPlain(slot);
         for (;;) {
             Object released = HappensBefore.releasedSoFar(slot, SLOT_VALUE);
-            boolean held = true;
             if (known) {
                 int[] stamp = new int[1];
                 Object seen = slot.get(stamp);
                 pairRead(slot, true, seen, stamp[0], released);
-                held = seen == expected && stamp[0] == expectedStamp; // NOPMD CompareObjectsWithEquals - identity
+                if (seen != expected || stamp[0] != expectedStamp) { // NOPMD CompareObjectsWithEquals - identity
+                    if (aba != null) {
+                        aba.refused();
+                    }
+                    return false; // as the swap would: the JDK's does nothing but compare the same two
+                }
             }
             boolean swapped;
             boolean late = false;
-            if (held) {
-                HappensBefore.swappingPair(slot, SLOT_VALUE, update, newStamp, released);
-            }
+            HappensBefore.swappingPair(slot, SLOT_VALUE, update, newStamp, released);
             try {
                 if (aba == null) {
                     swapped = weak ? slot.weakCompareAndSet(expected, update, expectedStamp, newStamp)
@@ -8737,7 +9127,7 @@ public final class TelemetryRegistry {
             if (late) {
                 HappensBefore.acquirePair(slot, SLOT_VALUE, expected, expectedStamp, null);
             }
-            if (swapped || !held || !known) {
+            if (swapped || !known) {
                 return swapped;
             }
         }
@@ -8779,17 +9169,16 @@ public final class TelemetryRegistry {
         int[] stamp = {~newStamp};
         for (;;) {
             Object released = HappensBefore.releasedSoFar(slot, SLOT_VALUE);
-            boolean held = true;
             if (known) {
                 Object seen = slot.get(stamp);
                 pairRead(slot, true, seen, stamp[0], released);
-                held = seen == expected; // NOPMD CompareObjectsWithEquals - identity
+                if (seen != expected) { // NOPMD CompareObjectsWithEquals - identity
+                    return false;
+                }
             }
             boolean set;
             boolean late = false;
-            if (held) {
-                HappensBefore.swappingPair(slot, SLOT_VALUE, expected, newStamp, released);
-            }
+            HappensBefore.swappingPair(slot, SLOT_VALUE, expected, newStamp, released);
             try {
                 set = aba == null ? slot.attemptStamp(expected, newStamp) : aba.attemptStamp(slot, expected, newStamp);
                 if (set) {
@@ -8804,7 +9193,7 @@ public final class TelemetryRegistry {
             if (late) {
                 HappensBefore.acquirePair(slot, SLOT_VALUE, expected, stamp[0], null);
             }
-            if (set || !held || !known) {
+            if (set || !known) {
                 return set;
             }
         }
@@ -8886,10 +9275,10 @@ public final class TelemetryRegistry {
     @SuppressWarnings("ReferenceEquality") // the slot compares identity
     public static void setMarkableReference(AtomicMarkableReference<Object> slot, @Nullable Object value, boolean mark) {
         ControlledSchedule.point();
-        boolean[] held = new boolean[1];
-        if (!isPlain(slot) || slot.get(held) != value || held[0] != mark) { // NOPMD CompareObjectsWithEquals - identity
-            HappensBefore.releasePair(slot, SLOT_VALUE, value, stampOf(mark)); // else the set stores nothing
+        if (isPlain(slot) && slot.compareAndSet(value, value, mark, mark)) {
+            return; // the pair that is there: nothing is stored, as in setStampedReference
         }
+        HappensBefore.releasePair(slot, SLOT_VALUE, value, stampOf(mark));
         slot.set(value, mark);
     }
 
@@ -8936,18 +9325,17 @@ public final class TelemetryRegistry {
         boolean known = isPlain(slot);
         for (;;) {
             Object released = HappensBefore.releasedSoFar(slot, SLOT_VALUE);
-            boolean held = true;
             if (known) {
                 boolean[] mark = new boolean[1];
                 Object seen = slot.get(mark);
                 pairRead(slot, true, seen, stampOf(mark[0]), released);
-                held = seen == expected && mark[0] == expectedMark; // NOPMD CompareObjectsWithEquals - identity
+                if (seen != expected || mark[0] != expectedMark) { // NOPMD CompareObjectsWithEquals - identity
+                    return false; // as in stampedSwap
+                }
             }
             boolean swapped;
             boolean late = false;
-            if (held) {
-                HappensBefore.swappingPair(slot, SLOT_VALUE, update, stampOf(newMark), released);
-            }
+            HappensBefore.swappingPair(slot, SLOT_VALUE, update, stampOf(newMark), released);
             try {
                 swapped = weak ? slot.weakCompareAndSet(expected, update, expectedMark, newMark)
                         : slot.compareAndSet(expected, update, expectedMark, newMark);
@@ -8963,7 +9351,7 @@ public final class TelemetryRegistry {
             if (late) {
                 HappensBefore.acquirePair(slot, SLOT_VALUE, expected, stampOf(expectedMark), null);
             }
-            if (swapped || !held || !known) {
+            if (swapped || !known) {
                 return swapped;
             }
         }
@@ -8986,17 +9374,16 @@ public final class TelemetryRegistry {
         boolean[] mark = {!newMark};
         for (;;) {
             Object released = HappensBefore.releasedSoFar(slot, SLOT_VALUE);
-            boolean held = true;
             if (known) {
                 Object seen = slot.get(mark);
                 pairRead(slot, true, seen, stampOf(mark[0]), released);
-                held = seen == expected; // NOPMD CompareObjectsWithEquals - identity
+                if (seen != expected) { // NOPMD CompareObjectsWithEquals - identity
+                    return false;
+                }
             }
             boolean set;
             boolean late = false;
-            if (held) {
-                HappensBefore.swappingPair(slot, SLOT_VALUE, expected, stampOf(newMark), released);
-            }
+            HappensBefore.swappingPair(slot, SLOT_VALUE, expected, stampOf(newMark), released);
             try {
                 set = slot.attemptMark(expected, newMark);
                 if (set) {
@@ -9011,7 +9398,7 @@ public final class TelemetryRegistry {
             if (late) {
                 HappensBefore.acquirePair(slot, SLOT_VALUE, expected, stampOf(mark[0]), null);
             }
-            if (set || !held || !known) {
+            if (set || !known) {
                 return set;
             }
         }
