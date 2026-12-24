@@ -530,6 +530,8 @@ class PollOrderTest {
         AtomicReference<Object> polled = new AtomicReference<>("one");
         AtomicReference<Object> claimed = new AtomicReference<>("one");
         AtomicReference<Object> owner = new AtomicReference<>();
+        AtomicInteger ownerId = new AtomicInteger();
+        AtomicStampedReference<Object> stampedOwner = new AtomicStampedReference<>(null, 0);
         AtomicReferenceArray<Object> element = new AtomicReferenceArray<>(new Object[] {"one"});
         AtomicStampedReference<Object> stamped = new AtomicStampedReference<>("node", 1);
         AtomicMarkableReference<Object> marked = new AtomicMarkableReference<>("node", true);
@@ -554,6 +556,16 @@ class PollOrderTest {
                                 () -> TelemetryRegistry.compareAndSetAtomicReference(owner, "first", null)),
                         new Side(() -> TelemetryRegistry.compareAndSetAtomicReference(owner, null, "second"),
                                 () -> TelemetryRegistry.compareAndSetAtomicReference(owner, "second", null)))),
+                Map.entry("AtomicInteger, the owner of a lock", List.of(
+                        new Side(() -> TelemetryRegistry.compareAndSetAtomicInteger(ownerId, 0, 2),
+                                () -> TelemetryRegistry.compareAndSetAtomicInteger(ownerId, 2, 0)),
+                        new Side(() -> TelemetryRegistry.compareAndSetAtomicInteger(ownerId, 0, 3),
+                                () -> TelemetryRegistry.compareAndSetAtomicInteger(ownerId, 3, 0)))),
+                Map.entry("AtomicStampedReference, the owner of a lock", List.of(
+                        new Side(() -> TelemetryRegistry.compareAndSetStampedReference(stampedOwner, null, "first", 0, 0),
+                                () -> TelemetryRegistry.compareAndSetStampedReference(stampedOwner, "first", null, 0, 0)),
+                        new Side(() -> TelemetryRegistry.compareAndSetStampedReference(stampedOwner, null, "second", 0, 0),
+                                () -> TelemetryRegistry.compareAndSetStampedReference(stampedOwner, "second", null, 0, 0)))),
                 Map.entry("AtomicReferenceArray", List.of(
                         new Side(() -> TelemetryRegistry.getReferenceArray(element, 0) == "one",
                                 () -> TelemetryRegistry.compareAndSetReferenceArray(element, 0, "one", "two")),
