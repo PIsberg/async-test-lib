@@ -10,6 +10,7 @@ import java.util.Iterator;
 import java.util.List;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionException;
+import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Future;
 import java.util.concurrent.atomic.AtomicReferenceArray;
 
@@ -126,6 +127,9 @@ final class FinishedFutures {
          */
         private volatile @Nullable Outcome replacedBy;
 
+        /** The last run of a periodic task, which leaves its future as it was, {@code null} for any other future. */
+        private volatile @Nullable LastRun lastRun;
+
         /** Whether one of {@link #follows} is enough, as for an {@code anyOf}. */
         private final boolean any;
 
@@ -175,6 +179,11 @@ final class FinishedFutures {
             }
             finished = stamp;
             return true;
+        }
+
+        /** Says that a run of the periodic task behind the future ended. {@code pool} cancels it when that is shut down. */
+        void ranUntil(HappensBefore.Stamp ended, WeakReference<ExecutorService> pool) {
+            lastRun = new LastRun(ended, pool);
         }
 
         private @Nullable Object future() {
@@ -275,6 +284,9 @@ final class FinishedFutures {
             return any;
         }
     }
+
+    /** What a run of a periodic task did, and the pool it was one of. */
+    private record LastRun(HappensBefore.Stamp ended, WeakReference<ExecutorService> pool) { }
 
     /** One of the works that may make a future done, and those handed over before it. */
     private record Work(Outcome outcome, @Nullable Work earlier) { }
@@ -534,6 +546,32 @@ final class FinishedFutures {
         HappensBefore.receive(answerOf(outcome).stamp());
     }
 
+    /**
+     * Orders the calling thread, which found {@code future} cancelled, after what the thread that cancelled it did
+     * before: a woven cancel released that (#2288). The work behind the future may be running still.
+     *
+     * <p>Only a periodic task's future is cancelled by its pool, once that is shut down: by the thread of the last run
+     * at its end, or by the one that shut it down, which found no run under way. So its reader comes after that run
+     * (#2290).
+     *
+     * @param mine the work the calling thread remembers behind it, {@code null} when it remembers none
+     */
+    static void cancelObserved(Object future, @Nullable Handed mine) {
+        HappensBefore.acquire(future);
+        Outcome outcome = latest(future, mine);
+        LastRun last = outcome == null ? null : outcome.lastRun;
+        if (outcome == null || last == null) {
+            return;
+        }
+        // A cancel under way is asked for first: once it is not any more, the outcome knows of it.
+        if (!Completion.isUnderWay(future) && outcome.madeDoneAfter == null) {
+            ExecutorService pool = last.pool().get();
+            if (pool == null || pool.isShutdown()) {
+                HappensBefore.receive(last.ended());
+            }
+        }
+    }
+
     /** Orders the calling thread after what made each of {@code done} so. */
     static void observedAll(List<Outcome> done) {
         for (Outcome outcome : done) {
@@ -581,19 +619,29 @@ final class FinishedFutures {
          * {@return whether no call on {@code future} was under way at any time since {@code calls} were those at its
          * place} Answers no as well when a call on another future that shares the place began or returned meanwhile.
          */
-        @SuppressWarnings("ReferenceEquality") // the very array, and this very future
+        @SuppressWarnings("ReferenceEquality") // the very array
         private static boolean noneSince(Completion @Nullable [] calls, Object future) {
             if (UNDER_WAY.get(placeOf(future)) != calls) { // NOPMD CompareObjectsWithEquals - replaced by every call
                 return false;
             }
+            return !isAmong(calls, future);
+        }
+
+        /** {@return whether a woven call on {@code future} has begun and not returned} */
+        private static boolean isUnderWay(Object future) {
+            return isAmong(UNDER_WAY.get(placeOf(future)), future);
+        }
+
+        @SuppressWarnings("ReferenceEquality") // this very future
+        private static boolean isAmong(Completion @Nullable [] calls, Object future) {
             if (calls != null) {
                 for (Completion call : calls) {
                     if (call.future == future) { // NOPMD CompareObjectsWithEquals - identity
-                        return false;
+                        return true;
                     }
                 }
             }
-            return true;
+            return false;
         }
 
         /**

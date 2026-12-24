@@ -14,10 +14,14 @@ import java.util.Arrays;
 import java.util.Collection;
 import java.util.Comparator;
 import java.util.List;
+import java.util.Timer;
+import java.util.TimerTask;
 import java.util.concurrent.ArrayBlockingQueue;
 import java.util.concurrent.BlockingQueue;
 import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.Executors;
 import java.util.concurrent.LinkedBlockingQueue;
+import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.SynchronousQueue;
 import java.util.concurrent.TimeUnit;
 
@@ -143,6 +147,56 @@ class AgentConcurrencyUtilHooksTest {
             assertFalse(report.hasIssues(), report.toString());
         } finally {
             AsyncTestContext.uninstall();
+        }
+    }
+
+    /** Counts {@code latch} down in each run of a task a pool, or a {@code Timer}, runs over and over, for a while. */
+    private static void countDownInEveryRun(CountDownLatch latch, boolean onATimer) throws InterruptedException {
+        CountDownLatch enough = new CountDownLatch(8);
+        Timer timer = new Timer(true);
+        ScheduledExecutorService pool = Executors.newScheduledThreadPool(2);
+        try {
+            if (onATimer) {
+                AgentConcurrencyUtilHooks.timerSchedule(timer, new TimerTask() {
+                    @Override
+                    public void run() {
+                        AgentConcurrencyUtilHooks.timerTaskStarting(this);
+                        AgentConcurrencyUtilHooks.countDown(latch);
+                        enough.countDown();
+                        AgentConcurrencyUtilHooks.timerTaskEnded(this);
+                    }
+                }, 0, 1);
+            } else {
+                AgentConcurrencyUtilHooks.scheduleAtFixedRate(pool, () -> {
+                    AgentConcurrencyUtilHooks.countDown(latch);
+                    enough.countDown();
+                }, 0, 1, TimeUnit.MILLISECONDS);
+            }
+            assertTrue(enough.await(10, TimeUnit.SECONDS), "it ran eight times");
+        } finally {
+            timer.cancel();
+            pool.shutdownNow();
+            pool.awaitTermination(10, TimeUnit.SECONDS);
+        }
+    }
+
+    @Test
+    @DisplayName("a latch that waits for the first few runs of a periodic task is not counted down too often (#2290)")
+    void aLatchForTheFirstRunsStaysSilent() throws InterruptedException {
+        for (boolean onATimer : new boolean[] {false, true}) {
+            installContext();
+            try {
+                countDownInEveryRun(new CountDownLatch(3), onATimer);
+                LatchMisuseDetector.LatchMisuseReport report = AsyncTestContext.latchMisuseDetector().analyze();
+                assertFalse(report.hasIssues(), report.toString());
+                CountDownLatch overCounted = new CountDownLatch(2);
+                for (int i = 0; i < 3; i++) {
+                    AgentConcurrencyUtilHooks.countDown(overCounted);
+                }
+                assertTrue(AsyncTestContext.latchMisuseDetector().analyze().hasIssues(), "this is no run of one");
+            } finally {
+                AsyncTestContext.uninstall();
+            }
         }
     }
 

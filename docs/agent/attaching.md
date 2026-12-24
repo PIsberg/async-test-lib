@@ -1103,11 +1103,13 @@ future they return (after every task of the service that has ended when they ret
 tasks of an `invokeAll`, which its caller comes after, and of an `invokeAny`, whose caller comes after the
 one it returned the value of, not after one still running (#2290). Each run of a `scheduleAtFixedRate` or `scheduleWithFixedDelay` task
 starts ordered after the call and the run before it. Whoever saw the pool terminated comes after every run, and a `get` that threw
-because a run failed comes after that one; a cancel waits for no run and orders nobody after one. `invokeAny` does not say whose value that is: of two tasks that returned
+because a run failed comes after that one; a cancel waits for no run and orders nobody after one, except the one a pool makes itself
+when it is shut down, after the last run. `invokeAny` does not say whose value that is: of two tasks that returned
 the same object, `null` or a constant, both count. The tasks that failed before count on a `ThreadPoolExecutor`, which looks at each,
 not on a `ForkJoinPool` or a virtual-thread executor. So does each side of an
-`Exchanger.exchange`, ordered before its partner's return. A `FutureTask` whose `run()` a woven class
-calls itself, the Memoizer idiom, is ordered before a woven `get` of it on any thread (#1307). A
+`Exchanger.exchange`, ordered before its partner's return. A `FutureTask` of the program's own is ordered before a woven `get` of it on any
+thread, whether a woven class calls its `run()` itself, the Memoizer idiom, or hands it to `execute`, `submit`, `schedule` or
+`runAsync` (#1307). A
 `Future.isDone()` that answered `true` orders its caller as a returned `get` would, and one that
 answered `false` orders nothing. `isCancelled()`, `isCompletedExceptionally()`, `state()`, `resultNow()`,
 `exceptionNow()` and `getNow` order their caller too when they found the future done. A future that a `cancel`, an `orTimeout` or a `complete` made done while its task

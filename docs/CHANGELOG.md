@@ -15,7 +15,7 @@ Releases 1.13.2 and older are in [CHANGELOG-ARCHIVE.md](CHANGELOG-ARCHIVE.md).
   an `execute`, a `supplyAsync` or `runAsync` and a stage function only, so two such tasks could race on a field unseen. The caller comes
   after the tasks it waited for: all of an `invokeAll`, the one whose future it took from a completion service or from the queue it gave that, and of an `invokeAny` the one whose value it returned and, on a
   `ThreadPoolExecutor`, those that had failed before that, so a task that still runs when `invokeAny` returns can race with the caller. Each run of a periodic task comes after the one
-  before it, and a cancel orders nobody after a run. `ForkJoinTask`s and the subscribers of a `SubmissionPublisher` are still
+  before it, and a cancel orders nobody after a run, unless the pool made it because it was shut down. `ForkJoinTask`s and the subscribers of a `SubmissionPublisher` are still
   not followed.
 
 - **More ways to ask whether another thread is through order the one that asks.** With the agent, code that polled
@@ -472,6 +472,16 @@ Releases 1.13.2 and older are in [CHANGELOG-ARCHIVE.md](CHANGELOG-ARCHIVE.md).
   `live.getAndSet(fresh);` the agent took the replacing thread to own the old object, since that is what `old = live.getAndSet(fresh)`
   means. A thread that knew the old object from before and went on writing to it was then not reported, although another one still used
   it. That goes for an `AtomicReference`, an `AtomicReferenceArray`, a field updater and a `VarHandle`.
+
+- **`executor.execute(task); task.get()` with a `FutureTask` orders the caller after the task** (#1307). Only one whose `run()` the program
+  called itself, or that a `new Thread(task)` ran, did. Handed to `execute`, `submit`, `schedule` or `runAsync`, or taken out of a queue and
+  run as a `Runnable`, it was reported as a race on what it wrote. A second run, which finds the task done, no longer orders anybody.
+
+- **Waiting for a pool to end under another name than the tasks were given to it by orders the caller after them.** Tasks handed to an
+  `Executors.unconfigurableExecutorService(pool)` were unknown to a `pool.awaitTermination`, and the other way round.
+
+- **A latch that a `Timer` task counts down in every run is no longer reported as counted down too often.** `LATCH_MISUSE` took each
+  run after the count was at zero for an arrival too many. The runs of a `scheduleAtFixedRate` or `scheduleWithFixedDelay` task are not counted either.
 
 - **A `VarHandle` publishes whatever it is a handle of** (#1317). With `fields=true` only a handle of an `int`, a `long` or a reference
   field ordered anybody. `READY.setRelease(this, true)` and a `getAcquire` that finds it, a hand-off through a `byte`, a `double`,

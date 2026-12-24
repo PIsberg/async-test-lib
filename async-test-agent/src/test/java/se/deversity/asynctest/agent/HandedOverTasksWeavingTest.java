@@ -191,6 +191,49 @@ class HandedOverTasksWeavingTest {
     }
 
     @Test
+    @DisplayName("the future of a repeated task that its pool cancelled orders its reader after the last run, no other cancel does")
+    void onlyThePoolsOwnCancelComesAfterTheRuns() throws InterruptedException {
+        for (HandedOverBean.Repeating how : HandedOverBean.Repeating.values()) {
+            for (HandedOverBean.Stopping by : HandedOverBean.Stopping.values()) {
+                for (boolean gets : new boolean[] {true, false}) {
+                    CountDownLatch ran = new CountDownLatch(3);
+                    assertEquals(by == HandedOverBean.Stopping.BY_SHUTTING_DOWN, onAPool(pool -> new HandedOverBean().updateOnceStopped(
+                            pool, how, by, gets, ran::countDown, () -> await(ran), future -> future.cancel(false))).isEmpty(),
+                            how + ", " + by + (gets ? ", get" : ", isCancelled"));
+                }
+            }
+        }
+    }
+
+    @Test
+    @DisplayName("a FutureTask of the program's own orders whoever finds it done after its run, whoever ran it (#1307)")
+    void aTaskOfItsOwnOrdersItsReader() throws InterruptedException {
+        List<String> reported = new ArrayList<>();
+        for (HandedOverBean.Runner by : HandedOverBean.Runner.values()) {
+            for (boolean gets : new boolean[] {true, false}) {
+                if (!onAPool(pool -> new HandedOverBean().updateOnceItsOwnTaskIsDone(pool, by, gets)).isEmpty()) {
+                    reported.add(by + (gets ? ", get" : ", isDone"));
+                }
+            }
+        }
+        assertEquals(List.of(), reported);
+        CountDownLatch ran = new CountDownLatch(1);
+        assertFalse(onAWorker(() -> new HandedOverBean().updateBesideASecondRun(ran::countDown, () -> await(ran))).isEmpty(),
+                "a run that finds the task done does nothing, and orders nobody");
+    }
+
+    @Test
+    @DisplayName("a pool's end orders its tasks whichever name of the pool they were given to (#1266)")
+    void thePoolsEndUnderAnotherName() throws InterruptedException {
+        for (boolean polls : new boolean[] {true, false}) {
+            assertEquals(List.of(), onAPool(pool -> new HandedOverBean().updateOnceTheOtherNameEnded(
+                    Executors.unconfigurableExecutorService(pool), pool, polls)), "given to the wrapper");
+            assertEquals(List.of(), onAPool(pool -> new HandedOverBean().updateOnceTheOtherNameEnded(
+                    pool, Executors.unconfigurableScheduledExecutorService(pool), polls)), "given to the pool");
+        }
+    }
+
+    @Test
     @DisplayName("a task that was run over and over is let go of once it is cancelled")
     void aRepeatedTaskIsLetGo() throws InterruptedException {
         ScheduledThreadPoolExecutor pool = new ScheduledThreadPoolExecutor(1);

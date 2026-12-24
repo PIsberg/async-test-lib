@@ -328,14 +328,14 @@ public final class AgentConcurrencyUtilHooks {
     }
 
     /**
-     * The tasks a woven {@link #futureTaskRun} is inside right now. A get on another thread can
+     * The tasks a {@link #runForItsReaders} is inside right now. A get on another thread can
      * return between the task completing and the run returning, and waits out that window in
      * {@link #awaitDirectRun} so that it acquires what the run released (#1307).
      */
     private static final Set<Object> RUNNING_DIRECTLY = ConcurrentHashMap.newKeySet();
 
     /**
-     * Whether any {@code FutureTask} was ever run through {@link #futureTaskRun}. Every executor
+     * Whether any {@code FutureTask} was ever run through {@link #runForItsReaders}. Every executor
      * future is a {@code FutureTask} too, and until this is set a get on one looks nothing up.
      */
     private static volatile boolean futureTaskRunDirectly;
@@ -352,24 +352,38 @@ public final class AgentConcurrencyUtilHooks {
      */
     public static void futureTaskRun(FutureTask<Object> receiver) {
         ControlledSchedule.point();
+        // This row takes a FutureTask-typed run() from the Runnable.run row, a call being
+        // substituted once, so a FutureTask subclass is judged as a callback here too (#2184);
+        // a JDK FutureTask is left out there, since it hides whose task it runs.
+        AgentIoHooks.callbackRun(receiver);
+    }
+
+    /**
+     * Runs {@code task} for the code under test. A {@code FutureTask} of its own that this makes done releases what the
+     * run did, whoever runs it: the caller, a thread of the program's that takes tasks out of a queue, or an executor it
+     * was handed to, which knows nothing of the future its caller asks (#1307, #2290). A run that finds it done does
+     * nothing, and says nothing.
+     */
+    static void runForItsReaders(Runnable task) {
+        if (!(task instanceof FutureTask<?> own) || FinishedFutures.isKnownDone(own)) {
+            task.run();
+            return;
+        }
         futureTaskRunDirectly = true;
-        RUNNING_DIRECTLY.add(receiver);
+        RUNNING_DIRECTLY.add(own);
         try {
-            // This row takes a FutureTask-typed run() from the Runnable.run row, a call being
-            // substituted once, so a FutureTask subclass is judged as a callback here too (#2184);
-            // a JDK FutureTask is left out there, since it hides whose task it runs.
-            AgentIoHooks.callbackRun(receiver);
+            own.run();
         } finally {
-            if (!FinishedFutures.isCancelled(receiver)) { // its reader hears the cancel, not a run that went on (#2288)
-                HappensBefore.release(receiver);
+            if (!FinishedFutures.isCancelled(own)) { // its reader hears the cancel, not a run that went on (#2288)
+                HappensBefore.release(own);
             }
-            RUNNING_DIRECTLY.remove(receiver);
+            RUNNING_DIRECTLY.remove(own);
         }
     }
 
     /**
      * Waits, briefly, for a direct run of {@code task} that has completed it to release: the
-     * runner is between the task's completion and the end of {@link #futureTaskRun}, with no
+     * runner is between the task's completion and the end of {@link #runForItsReaders}, with no
      * scheduling point in between. Bounded, so a task that gets itself costs a pause, not a hang.
      */
     private static void awaitDirectRun(Object task) {
@@ -382,7 +396,7 @@ public final class AgentConcurrencyUtilHooks {
      */
     private static final WeakInstances<Boolean> WAITED_FOR = new WeakInstances<>();
 
-    /** Whether a direct run of a task is still inside {@link #futureTaskRun}; a constant, so no call allocates. */
+    /** Whether a direct run of a task is still inside {@link #runForItsReaders}; a constant, so no call allocates. */
     private static final Predicate<Object> STILL_RUNNING_DIRECTLY = RUNNING_DIRECTLY::contains;
 
     /** Whether a thread has not ended yet; a constant, so no call allocates. */
@@ -576,10 +590,14 @@ public final class AgentConcurrencyUtilHooks {
         if (misuse != null) {
             misuse.observeLatch(receiver);
         }
-        if (receiver.getClass() != CountDownLatch.class || receiver.getCount() > 0) { // else it does nothing
+        boolean spent = receiver.getClass() == CountDownLatch.class && receiver.getCount() == 0; // then it does nothing
+        if (!spent) {
             HappensBefore.release(receiver);
         }
         receiver.countDown();
+        if (spent && AgentHandOffHooks.runsPeriodically()) {
+            return; // whoever waits for the first few runs lets the others count down too: they are no arrivals (#2290)
+        }
         CountDownLatchDetector counts = AsyncTestContext.currentCountDownLatchDetector();
         if (counts != null) {
             counts.recordCountDown(receiver);
@@ -9278,7 +9296,7 @@ public final class AgentConcurrencyUtilHooks {
         ControlledSchedule.point();
         boolean terminated = receiver.isTerminated();
         if (terminated && ranWrappedTasks(receiver)) {
-            HappensBefore.acquire(receiver);
+            HappensBefore.acquire(endedInto(receiver));
         }
         return terminated;
     }
@@ -9323,8 +9341,17 @@ public final class AgentConcurrencyUtilHooks {
      */
     private static void poolTerminated(ExecutorService pool) {
         if (ranWrappedTasks(pool) && pool.isTerminated()) {
-            HappensBefore.acquire(pool);
+            HappensBefore.acquire(endedInto(pool));
         }
+    }
+
+    /**
+     * {@return what the tasks of {@code pool} release into as they end} The pool itself behind the wrappers of
+     * {@code Executors}: a program may hand its tasks to the one and wait for the end of the other (#2290).
+     */
+    static @Nullable Object endedInto(@Nullable Object pool) {
+        Executor behind = pool instanceof Executor executor ? behind(executor) : null;
+        return behind == null ? pool : behind;
     }
 
     /** {@return whether {@code pool} is of a kind whose tasks are wrapped, and release into it as they end} */
@@ -10545,15 +10572,13 @@ public final class AgentConcurrencyUtilHooks {
 
     /** As {@link #completionObserved} for a wait that threw because {@code future} was cancelled: its work may run on. */
     private static void cancellationObserved(Future<?> future) {
-        Submissions.forget(future);
-        HappensBefore.acquire(future); // what a woven cancel released (#2288)
+        FinishedFutures.cancelObserved(future, Submissions.forget(future));
     }
 
     /** What {@link #completionObserved} does, given the work known to be behind {@code future}. */
     static void observed(Object future, @Nullable Handed handed) {
         if (FinishedFutures.isCancelled(future)) {
-            // Done, but not by its work, which may be running still (#2278 review); a woven cancel released (#2288).
-            HappensBefore.acquire(future);
+            FinishedFutures.cancelObserved(future, handed); // done, but not by its work, which may be running still (#2278 review)
             return;
         }
         if (future instanceof FutureTask) {

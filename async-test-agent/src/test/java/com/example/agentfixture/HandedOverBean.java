@@ -14,6 +14,7 @@ import java.util.concurrent.Executor;
 import java.util.concurrent.ExecutorCompletionService;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Future;
+import java.util.concurrent.FutureTask;
 import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.ScheduledFuture;
@@ -211,6 +212,106 @@ public class HandedOverBean {
         Future<?> repeated = repeat(pool, how, work);
         waitUntilRun.run();
         return repeated.cancel(false) ? 1 : -1;
+    }
+
+    /** How a task that is run over and over is stopped. */
+    public enum Stopping {
+        BY_SHUTTING_DOWN, BY_A_CANCEL, BY_A_CANCEL_BEFORE_SHUTTING_DOWN, BY_OTHERS
+    }
+
+    /** Updates once the future of a task that updates in every run says that it was cancelled. */
+    public int updateOnceStopped(ScheduledExecutorService pool, Repeating how, Stopping by, boolean gets, Runnable ran,
+                                 Runnable waitUntilRun, Consumer<Future<?>> others) throws InterruptedException, ExecutionException {
+        Future<?> repeated = repeat(pool, how, () -> {
+            ++box.value;
+            ran.run();
+        });
+        waitUntilRun.run();
+        switch (by) {
+            case BY_SHUTTING_DOWN -> pool.shutdown();
+            case BY_A_CANCEL -> repeated.cancel(false);
+            case BY_A_CANCEL_BEFORE_SHUTTING_DOWN -> {
+                repeated.cancel(false);
+                pool.shutdown();
+            }
+            case BY_OTHERS -> others.accept(repeated);
+        }
+        if (gets) {
+            try {
+                repeated.get();
+                return -1;
+            } catch (CancellationException e) {
+                return ++box.value;
+            }
+        }
+        while (!repeated.isCancelled()) {
+            Thread.onSpinWait();
+        }
+        return ++box.value;
+    }
+
+    /** Who runs a {@code FutureTask} of the program's own. */
+    public enum Runner {
+        EXECUTE, SUBMIT, SCHEDULE, AT_FIXED_RATE, RUN_ASYNC, A_LOOP_OF_ITS_OWN
+    }
+
+    /** Updates once a {@code FutureTask} of its own that updates too is done, which nobody told of who runs it. */
+    public int updateOnceItsOwnTaskIsDone(ScheduledExecutorService pool, Runner by, boolean gets)
+            throws InterruptedException, ExecutionException {
+        FutureTask<Integer> own = new FutureTask<>(() -> ++box.value);
+        switch (by) {
+            case EXECUTE -> pool.execute(own);
+            case SUBMIT -> pool.submit(own);
+            case SCHEDULE -> pool.schedule(own, 1, TimeUnit.MILLISECONDS);
+            case AT_FIXED_RATE -> pool.scheduleAtFixedRate(own, 0, 1, TimeUnit.MILLISECONDS);
+            case RUN_ASYNC -> CompletableFuture.runAsync(own, pool);
+            case A_LOOP_OF_ITS_OWN -> {
+                BlockingQueue<Runnable> tasks = new LinkedBlockingQueue<>();
+                new Thread(() -> {
+                    try {
+                        tasks.take().run();
+                    } catch (InterruptedException e) {
+                        Thread.currentThread().interrupt();
+                    }
+                }).start();
+                tasks.add(own);
+            }
+        }
+        if (gets) {
+            own.get();
+        } else {
+            while (!own.isDone()) {
+                Thread.onSpinWait();
+            }
+        }
+        return ++box.value;
+    }
+
+    /** Updates once its own task is done, beside a thread that updates and then runs that task again, for nothing. */
+    public int updateBesideASecondRun(Runnable ran, Runnable waitUntilRun) throws InterruptedException, ExecutionException {
+        FutureTask<Integer> own = new FutureTask<>(() -> 1);
+        own.run();
+        new Thread(() -> {
+            ++box.value;
+            own.run();
+            ran.run();
+        }).start();
+        waitUntilRun.run();
+        own.get();
+        return ++box.value;
+    }
+
+    /** Hands work to {@code given} and updates once {@code awaited}, another name of the same pool, has ended. */
+    public int updateOnceTheOtherNameEnded(ExecutorService given, ExecutorService awaited, boolean polls) throws InterruptedException {
+        given.execute(() -> ++box.value);
+        awaited.shutdown();
+        if (!polls) {
+            return awaited.awaitTermination(10, TimeUnit.SECONDS) ? ++box.value : -1;
+        }
+        while (!awaited.isTerminated()) {
+            Thread.onSpinWait();
+        }
+        return ++box.value;
     }
 
     /** What a pool of the caller's own wants each task to be. */

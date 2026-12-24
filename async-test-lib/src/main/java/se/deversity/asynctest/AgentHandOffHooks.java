@@ -13,6 +13,7 @@ import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionStage;
 import java.util.concurrent.ForkJoinPool;
 import java.util.concurrent.ForkJoinWorkerThread;
+import java.util.concurrent.ExecutorService;
 import java.util.concurrent.FutureTask;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.atomic.AtomicLong;
@@ -476,7 +477,7 @@ final class AgentHandOffHooks {
                 window = MissedSignalDetector.agentPassStarting(nestedPass);
             }
             try {
-                ((Runnable) given()).run();
+                AgentConcurrencyUtilHooks.runForItsReaders((Runnable) given());
             } catch (Throwable thrown) { // NOPMD AvoidCatchingThrowable - marked and rethrown as is
                 // If it kills this pool thread, the death is the submitting run's (#1253).
                 BodyThreadFailures.handedTaskThrew(submittedIn, thrown);
@@ -488,7 +489,7 @@ final class AgentHandOffHooks {
                     MissedSignalDetector.agentPassEnded(window, nestedPass, sameGate);
                 }
                 leavePool(entered, outer);
-                HappensBefore.release(pool);
+                HappensBefore.release(AgentConcurrencyUtilHooks.endedInto(pool));
                 leaveForItsTaker();
                 outcome.finishedWith(HappensBefore.taskEnding(outerLaunch));
                 TelemetryRegistry.taskEnded();
@@ -527,7 +528,7 @@ final class AgentHandOffHooks {
                 }
                 ended(outerRunning);
                 leavePool(entered, outer);
-                HappensBefore.release(pool);
+                HappensBefore.release(AgentConcurrencyUtilHooks.endedInto(pool));
                 leaveForItsTaker();
                 outcome.finishedWith(HappensBefore.taskEnding(outerLaunch));
                 TelemetryRegistry.taskEnded();
@@ -566,7 +567,7 @@ final class AgentHandOffHooks {
                 }
                 ended(outerRunning);
                 leavePool(entered, outer);
-                HappensBefore.release(pool);
+                HappensBefore.release(AgentConcurrencyUtilHooks.endedInto(pool));
                 leaveForItsTaker();
                 outcome.finishedWith(HappensBefore.taskEnding(outerLaunch));
                 TelemetryRegistry.taskEnded();
@@ -930,13 +931,16 @@ final class AgentHandOffHooks {
      * A task a scheduler runs over and over (#2290). Each run works for the run that scheduled it, and comes after the
      * schedule and the run before it, whichever threads of the pool they get.
      *
-     * <p>Its future is never done by a run that succeeds: a cancel makes it done, which waits for nobody, or a run
-     * that throws. Only that one is the {@link #failing work} whoever sees the future done comes after.
+     * <p>Its future is never done by a run that succeeds: a run that throws makes it done, the {@link #failing work}
+     * whoever sees that comes after, or a cancel. The program's own cancel waits for no run. The pool's, once it is shut
+     * down, comes after the last one.
      */
     static final class RepeatedTask implements Runnable {
 
         private final Runnable task;
         private final ScheduledExecutorService pool;
+        /** The {@link #pool} for whoever keeps the future, which keeps no pool. */
+        private final WeakReference<ExecutorService> stoppedBy;
         private final @Nullable AsyncTestContext submittedIn;
         private final @Nullable LockOrderValidator order;
         private final Handed failing = new FailingRun();
@@ -948,6 +952,7 @@ final class AgentHandOffHooks {
         RepeatedTask(Runnable task, ScheduledExecutorService pool) {
             this.task = task;
             this.pool = pool;
+            this.stoppedBy = new WeakReference<>(pool);
             this.submittedIn = AsyncTestContext.agentContext();
             this.order = submittedIn == null ? null : submittedIn.lockOrderValidator;
             this.before = HappensBefore.taskSubmitted();
@@ -970,17 +975,21 @@ final class AgentHandOffHooks {
             TelemetryRegistry.taskStarted(token);
             AgentConcurrencyUtilHooks.mdcAtTaskStart();
             long taskBefore = AgentConcurrencyUtilHooks.enterTask();
+            RepeatedTask outer = RUNNING_REPEATED.get();
+            RUNNING_REPEATED.set(this);
             boolean failed = true;
             try {
-                task.run();
+                AgentConcurrencyUtilHooks.runForItsReaders(task);
                 failed = false;
             } finally {
-                HappensBefore.release(pool);
+                HappensBefore.release(AgentConcurrencyUtilHooks.endedInto(pool));
                 before = HappensBefore.taskSubmitted();
                 HappensBefore.Stamp ended = HappensBefore.taskEnding(outerLaunch);
+                RUNNING_REPEATED.set(outer);
                 if (failed) {
                     failing.outcome.finishedWith(ended);
                 } else {
+                    failing.outcome.ranUntil(ended, stoppedBy);
                     // While the thread still works for the run: the bridge takes a token from no other.
                     token = Handed.TOKENS.incrementAndGet();
                     TelemetryRegistry.taskSubmitted(token);
@@ -997,6 +1006,16 @@ final class AgentHandOffHooks {
         public String toString() {
             return task.toString();
         }
+    }
+
+    /** The periodic task whose run the calling thread is in. */
+    private static final ThreadLocal<@Nullable RepeatedTask> RUNNING_REPEATED = new ThreadLocal<>();
+
+    /** {@return whether the calling thread is in a run of a periodic task, of a scheduler or a {@code Timer}} */
+    static boolean runsPeriodically() {
+        RunningTimerTask onATimer = RUNNING_TIMER_TASK.get();
+        ScheduledTimerTask scheduled = onATimer == null ? null : SCHEDULED_TIMER_TASKS.get(onATimer.task());
+        return RUNNING_REPEATED.get() != null || (scheduled != null && scheduled.periodic);
     }
 
     /** The run that ended a {@link RepeatedTask}, if one did. */

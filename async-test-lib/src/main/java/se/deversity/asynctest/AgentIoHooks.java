@@ -872,11 +872,11 @@ public final class AgentIoHooks {
     public static void callbackRun(Runnable target) {
         AlienCallUnderLockDetector detector = openCallback(target, "Runnable.run");
         if (detector == null) {
-            target.run();
+            AgentConcurrencyUtilHooks.runForItsReaders(target);
             return;
         }
         try {
-            target.run();
+            AgentConcurrencyUtilHooks.runForItsReaders(target);
         } finally {
             detector.exitWovenCallback();
         }
