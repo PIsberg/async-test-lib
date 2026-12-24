@@ -369,12 +369,15 @@ class HandedBatchTest {
             try {
                 RaceConditionDetector races = new RaceConditionDetector();
                 Box mine = new Box();
+                CountDownLatch otherRuns = new CountDownLatch(1);
                 CountDownLatch written = new CountDownLatch(1);
                 assertEquals("v", AgentConcurrencyUtilHooks.invokeAny(executor, List.of(() -> {
+                    await(otherRuns); // or one thread runs both, and then its clock carries the order
                     races.recordFieldWrite(mine, "value");
                     written.countDown();
                     throw new IllegalStateException("mine");
                 }, () -> {
+                    otherRuns.countDown();
                     await(written);
                     Thread.sleep(50); // the first has ended by then
                     return "v";

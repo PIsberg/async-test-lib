@@ -564,7 +564,9 @@ public final class AgentConcurrencyUtilHooks {
         if (misuse != null) {
             misuse.observeLatch(receiver);
         }
-        HappensBefore.release(receiver);
+        if (receiver.getClass() != CountDownLatch.class || receiver.getCount() > 0) { // else it does nothing
+            HappensBefore.release(receiver);
+        }
         receiver.countDown();
         CountDownLatchDetector counts = AsyncTestContext.currentCountDownLatchDetector();
         if (counts != null) {
@@ -4427,7 +4429,8 @@ public final class AgentConcurrencyUtilHooks {
      */
     public static CompletableFuture<Object> copy(CompletableFuture<Object> receiver) {
         ControlledSchedule.point();
-        return copied(receiver, receiver.copy());
+        CompletableFuture<Object> copy = receiver.copy();
+        return JDK_COPIES.get(receiver.getClass()) ? copied(receiver, copy) : copy;
     }
 
     /**
@@ -4440,8 +4443,22 @@ public final class AgentConcurrencyUtilHooks {
      */
     public static CompletionStage<Object> minimalCompletionStage(CompletableFuture<Object> receiver) {
         ControlledSchedule.point();
-        return copied(receiver, receiver.minimalCompletionStage());
+        CompletionStage<Object> copy = receiver.minimalCompletionStage();
+        return JDK_COPIES.get(receiver.getClass()) ? copied(receiver, copy) : copy;
     }
+
+    /** Per future class: whether the copies it makes are the JDK's, which complete when the original does. */
+    private static final ClassValue<Boolean> JDK_COPIES = new ClassValue<>() {
+        @Override
+        protected Boolean computeValue(Class<?> type) {
+            try {
+                return type.getMethod("copy").getDeclaringClass() == CompletableFuture.class
+                        && type.getMethod("minimalCompletionStage").getDeclaringClass() == CompletableFuture.class;
+            } catch (NoSuchMethodException | RuntimeException | LinkageError unreadable) { // NOPMD - not known to be
+                return false;
+            }
+        }
+    };
 
     /**
      * Weaves {@code CompletionStage.toCompletableFuture()}. A {@code CompletableFuture} returns itself. A

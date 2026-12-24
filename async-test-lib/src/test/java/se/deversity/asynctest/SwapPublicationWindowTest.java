@@ -384,10 +384,11 @@ class SwapPublicationWindowTest {
      * {@code slot} and stalls there without storing or releasing, and a reader that gets from
      * the slot while the writer is stalled and then uses {@code box}.
      *
+     * @param meanwhile what this thread does between the announcement and the read
      * @return whether the detector reported the reader's use of the box
      */
     private static boolean reportedWithAStalledAnnouncement(AtomicReference<Object> slot, Box box,
-                                                            RaceConditionDetector detector)
+                                                            RaceConditionDetector detector, Runnable meanwhile)
             throws InterruptedException {
         CountDownLatch announced = new CountDownLatch(1);
         CountDownLatch read = new CountDownLatch(1);
@@ -404,12 +405,6 @@ class SwapPublicationWindowTest {
             HappensBefore.swapEnded();
         });
         Thread reader = new Thread(() -> {
-            try {
-                announced.await();
-            } catch (InterruptedException e) {
-                Thread.currentThread().interrupt();
-                return;
-            }
             TelemetryRegistry.getAtomicReference(slot);
             detector.recordFieldRead(box, "value");
             box.value++;
@@ -417,6 +412,8 @@ class SwapPublicationWindowTest {
             read.countDown();
         });
         writer.start();
+        announced.await();
+        meanwhile.run();
         reader.start();
         reader.join(TimeUnit.SECONDS.toMillis(30));
         read.countDown();
@@ -429,7 +426,7 @@ class SwapPublicationWindowTest {
     @DisplayName("a stalled swap of another object orders nothing for a get that returned something else")
     void aStalledSwapOfAnotherObjectPublishesNothing() throws InterruptedException {
         AtomicReference<Object> slot = new AtomicReference<>(new Box());
-        assertTrue(reportedWithAStalledAnnouncement(slot, new Box(), new RaceConditionDetector()),
+        assertTrue(reportedWithAStalledAnnouncement(slot, new Box(), new RaceConditionDetector(), () -> { }),
                 "The get returned the object the slot already held, not the one being swapped "
                         + "in, so the announced swap never reached this reader.");
     }
@@ -439,8 +436,8 @@ class SwapPublicationWindowTest {
     void aReleaseThatStoredTheObjectWinsOverAStalledAnnouncementOfIt() throws InterruptedException {
         Box box = new Box();
         AtomicReference<Object> slot = new AtomicReference<>();
-        TelemetryRegistry.setAtomicReference(slot, box); // this thread's store put the box there
-        assertTrue(reportedWithAStalledAnnouncement(slot, box, new RaceConditionDetector()),
+        assertTrue(reportedWithAStalledAnnouncement(slot, box, new RaceConditionDetector(),
+                        () -> TelemetryRegistry.setAtomicReference(slot, box)), // this thread's store put the box there
                 "The box was stored and released by this thread. The other thread's swap of the "
                         + "same box is only announced, so its write to the box is ordered before "
                         + "nothing the reader does.");

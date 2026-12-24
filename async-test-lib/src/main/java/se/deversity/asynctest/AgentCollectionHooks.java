@@ -3144,10 +3144,13 @@ public final class AgentCollectionHooks {
         }
         Object[] released = null;
         HappensBefore.@Nullable Withdrawable[] releases = null;
+        HappensBefore.@Nullable Withdrawable[] slots = null;
         try {
             released = elements.toArray();
             releases = new HappensBefore.Withdrawable[released.length];
+            slots = new HappensBefore.Withdrawable[released.length];
             for (int i = 0; i < released.length; i++) {
+                slots[i] = publishingSlot(receiver, released[i]);
                 releases[i] = HappensBefore.releaseWithdrawable(released[i]);
             }
         } catch (RuntimeException ignored) { // NOPMD - recording never fails the caller
@@ -3161,8 +3164,9 @@ public final class AgentCollectionHooks {
             completed = true;
             return changed;
         } finally {
-            if (!changed && released != null && releases != null) {
+            if (!changed && released != null && releases != null && slots != null) {
                 withdrawFromBatch(receiver, released, releases, completed);
+                withdrawFromBatch(receiver, released, slots, completed);
             }
         }
     }

@@ -22,7 +22,9 @@ Releases 1.13.2 and older are in [CHANGELOG-ARCHIVE.md](CHANGELOG-ARCHIVE.md).
   collection, `AtomicStampedReference.getStamp()` or `Thread.getState()` until it said yes, and then used what the other
   thread wrote, was reported as a race. So was any hand-off through an `AtomicMarkableReference`, and one through
   a stage that `toCompletableFuture()` or `minimalCompletionStage()` made. A poll that says no still orders nothing, and a
-  `String` found in one collection says nothing of who added it to another.
+  `String` found in one collection says nothing of who added it to another. `containsKey` and `contains` find an equal
+  key in a `ConcurrentHashMap` and its key sets only; elsewhere the object asked for has to be the one that was put in, and
+  a `String` or a boxed number still orders nothing there.
 
 - **A lock-order inversion between threads the body starts is reported** (#2276). With the agent and
   `collections=true`, `LOCK_ORDER` recorded only what a worker nested itself, so two threads of the
@@ -39,6 +41,10 @@ Releases 1.13.2 and older are in [CHANGELOG-ARCHIVE.md](CHANGELOG-ARCHIVE.md).
   thread nests, changes a flag under a lock and signals, and another waits for that flag before it
   nests the other way round, was reported as a possible deadlock. It counts for a thread that found the flag
   changed already too. Only this detector credits it, and only where a thread the body started takes part.
+
+- **A method reference to an atomic counts as the call it makes.** With the agent, a flag polled through a
+  `BooleanSupplier` made of `flag::get`, or set through `slot::set`, ordered nobody, so what it published was
+  reported as a race. A serializable one is still left alone.
 
 - **A `Future` got by a thread that did not submit it orders that thread after the task** (#2278).
   `get`, `join`, a true `isDone` and a stage registered on it were seen on the submitting thread alone, so
@@ -448,6 +454,18 @@ Releases 1.13.2 and older are in [CHANGELOG-ARCHIVE.md](CHANGELOG-ARCHIVE.md).
   release script, the gates that exempt history and the 1.13.0 migration note know both files.
 
 ### Fixed
+
+- **Claiming a state with a `compareAndSet` orders the claimer after the thread that stored it.** With `fields=true`,
+  `if (state.compareAndSet(READY, TAKEN)) use(data)` was reported as a race on `data` unless the code also read
+  `state` with a `get`. It holds now for every atomic, updater, `VarHandle` and array element the agent follows, for a
+  stamped and a markable reference, and for a swap that lost. A swap from 0 or `false` to 1 or `true` still orders
+  nobody: that is how a spinlock is taken, and the lockset judges locks.
+
+- **Two threads that take turns through the same few states are no longer reported now and then.** A won swap is
+  published just after it is made, and a reader that came in between took an older store of the same state for the
+  one it saw, or, on an `AtomicInteger`, a `long`, an updater or a handle, found nothing. The reader now waits for the
+  swap under way, at most a millisecond, as one of a reference slot already did for an object nobody had stored before
+  (#1328).
 
 - **`supplyAsync(work).exceptionally(handler).join()` is ordered after `work`.** With the agent, a stage whose
   function is never called, an `exceptionally` after a success or a `thenApply` after a failure, ordered nobody

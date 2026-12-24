@@ -47,33 +47,43 @@ class AtomicCountdownOrderTest {
         }
     }
 
+    /** The steps that do not tell the caller what they found, and those that are a compare-and-set. */
     private static Stream<Named<Consumer<Pending>>> countdowns() {
+        return Stream.concat(decrements(), swaps());
+    }
+
+    /** Whoever counts with a compare-and-set has read the count: it cannot name the value it expects otherwise. */
+    private static Stream<Named<Consumer<Pending>>> swaps() {
+        return Stream.of(
+                Named.of("AtomicInteger.compareAndSet", p -> {
+                    int seen = p.count.get();
+                    assertTrue(TelemetryRegistry.compareAndSetAtomicInteger(p.count, seen, seen - 1));
+                }),
+                Named.of("AtomicLong.compareAndSet", p -> {
+                    long seen = p.total.get();
+                    assertTrue(TelemetryRegistry.compareAndSetAtomicLong(p.total, seen, seen - 1L));
+                }),
+                Named.of("AtomicIntegerFieldUpdater.compareAndSet", p ->
+                        assertTrue(TelemetryRegistry.compareAndSetIntUpdater(Pending.LEFT, p, p.left, p.left - 1))),
+                Named.of("AtomicLongFieldUpdater.compareAndSet", p -> assertTrue(
+                        TelemetryRegistry.compareAndSetLongUpdater(Pending.LEFT_LONG, p, p.leftLong, p.leftLong - 1L))));
+    }
+
+    private static Stream<Named<Consumer<Pending>>> decrements() {
         return Stream.of(
                 Named.of("AtomicInteger.decrementAndGet", p -> TelemetryRegistry.decrementAndGetAtomicInteger(p.count)),
                 Named.of("AtomicInteger.addAndGet", p -> TelemetryRegistry.addAndGetAtomicInteger(p.count, -1)),
                 Named.of("AtomicInteger.updateAndGet",
                         p -> TelemetryRegistry.updateAndGetAtomicInteger(p.count, c -> c - 1)),
-                Named.of("AtomicInteger.compareAndSet", p -> {
-                    int seen = p.count.get();
-                    assertTrue(TelemetryRegistry.compareAndSetAtomicInteger(p.count, seen, seen - 1));
-                }),
                 Named.of("AtomicLong.getAndAdd", p -> TelemetryRegistry.getAndAddAtomicLong(p.total, -1L)),
-                Named.of("AtomicLong.compareAndSet", p -> {
-                    long seen = p.total.get();
-                    assertTrue(TelemetryRegistry.compareAndSetAtomicLong(p.total, seen, seen - 1L));
-                }),
                 Named.of("AtomicIntegerFieldUpdater.decrementAndGet",
                         p -> TelemetryRegistry.decrementAndGetIntUpdater(Pending.LEFT, p)),
-                Named.of("AtomicIntegerFieldUpdater.compareAndSet", p ->
-                        assertTrue(TelemetryRegistry.compareAndSetIntUpdater(Pending.LEFT, p, p.left, p.left - 1))),
-                Named.of("AtomicLongFieldUpdater.compareAndSet", p -> assertTrue(
-                        TelemetryRegistry.compareAndSetLongUpdater(Pending.LEFT_LONG, p, p.leftLong, p.leftLong - 1L))),
                 Named.of("AtomicLongFieldUpdater.decrementAndGet",
                         p -> TelemetryRegistry.decrementAndGetLongUpdater(Pending.LEFT_LONG, p)));
     }
 
     @TestFactory
-    @DisplayName("the decrement that reaches zero is ordered after every earlier one, and no other is")
+    @DisplayName("the step that reaches zero is ordered after every earlier one")
     Stream<DynamicTest> theLastOneOutKnowsTheOthers() {
         return DynamicTest.stream(countdowns(), countDown -> {
             Pending pending = new Pending();
@@ -81,9 +91,32 @@ class AtomicCountdownOrderTest {
             Party second = after(() -> countDown.accept(pending));
             Party last = after(() -> countDown.accept(pending));
 
-            assertFalse(knows(second, first), "a decrement that leaves some pending waited for nobody");
             assertTrue(knows(last, first), "the first was counted down before zero was reached");
             assertTrue(knows(last, second), "so was the second");
+        });
+    }
+
+    @TestFactory
+    @DisplayName("a decrement that leaves some pending waited for nobody, and is ordered after nobody")
+    Stream<DynamicTest> aDecrementOnTheWayDownKnowsNobody() {
+        return DynamicTest.stream(decrements(), countDown -> {
+            Pending pending = new Pending();
+            Party first = after(() -> countDown.accept(pending));
+            Party second = after(() -> countDown.accept(pending));
+
+            assertFalse(knows(second, first), "who came first was luck");
+        });
+    }
+
+    @TestFactory
+    @DisplayName("a step made with a compare-and-set read the count, so it is ordered after the step before")
+    Stream<DynamicTest> aSwapReadTheCount() {
+        return DynamicTest.stream(swaps(), countDown -> {
+            Pending pending = new Pending();
+            Party first = after(() -> countDown.accept(pending));
+            Party second = after(() -> countDown.accept(pending));
+
+            assertTrue(knows(second, first), "it expected the value that the first one stored");
         });
     }
 

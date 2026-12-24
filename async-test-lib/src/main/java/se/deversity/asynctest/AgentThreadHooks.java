@@ -522,6 +522,7 @@ public final class AgentThreadHooks {
      * @return whether it is alive
      */
     public static boolean threadIsAlive(Thread receiver) {
+        ControlledSchedule.point(); // a loop that polls this has to let the thread run
         boolean alive = receiver.isAlive();
         if (!alive) {
             HappensBefore.join(receiver);
@@ -538,6 +539,7 @@ public final class AgentThreadHooks {
      * @since 1.17.0
      */
     public static Thread.State threadGetState(Thread receiver) {
+        ControlledSchedule.point(); // as in threadIsAlive
         Thread.State state = receiver.getState();
         if (state == Thread.State.TERMINATED) {
             HappensBefore.join(receiver);

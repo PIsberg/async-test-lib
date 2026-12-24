@@ -1,8 +1,10 @@
 package se.deversity.asynctest.diagnostics;
 
+import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
 
 import org.jspecify.annotations.Nullable;
@@ -11,6 +13,7 @@ import org.junit.jupiter.api.Test;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertTimeout;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
@@ -1125,5 +1128,49 @@ class HappensBeforeTest {
         assertTrue(HappensBefore.simpleNameHash("com.example.Sub.ready")
                         != HappensBefore.simpleNameHash("com.example.Sub.closed"),
                 "and fields of different names reject each other by the hash alone");
+    }
+
+    @Test
+    @DisplayName("a swap of an object for itself does not wait for its own thread")
+    void aSwapDoesNotWaitForItself() {
+        Object same = new Object();
+        // A wait lasts a millisecond, so waiting would take 5 s.
+        assertTimeout(Duration.ofSeconds(4), () -> {
+            for (int slot = 0; slot < 5000; slot++) {
+                Object owner = new Object();
+                HappensBefore.swapping(owner, "value", same);
+                HappensBefore.acquireVolatileReference(owner, "value", same, null);
+                HappensBefore.swapEnded();
+            }
+        });
+    }
+
+    @Test
+    @DisplayName("a read of a value that a thread keeps trying to store, in vain, waits for one attempt at most")
+    void aThreadThatKeepsFailingHoldsNobodyUp() throws InterruptedException {
+        Object slot = new Object();
+        AtomicBoolean stop = new AtomicBoolean();
+        CountDownLatch started = new CountDownLatch(1);
+        Thread failing = new Thread(() -> {
+            while (!stop.get()) {
+                HappensBefore.swappingValue(slot, "value", 1);
+                started.countDown();
+                Thread.onSpinWait();
+                HappensBefore.swapEnded();
+            }
+        });
+        failing.start();
+        try {
+            started.await();
+            // Waiting for a moment without any attempt could take up to a millisecond per read, 20 s in all.
+            assertTimeout(Duration.ofSeconds(15), () -> {
+                for (int read = 0; read < 20_000; read++) {
+                    HappensBefore.acquireVolatile(slot, "value", 1);
+                }
+            });
+        } finally {
+            stop.set(true);
+            failing.join();
+        }
     }
 }
