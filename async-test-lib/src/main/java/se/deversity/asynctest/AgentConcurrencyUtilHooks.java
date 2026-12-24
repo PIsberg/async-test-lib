@@ -116,6 +116,7 @@ import org.jspecify.annotations.Nullable;
 
 import se.deversity.asynctest.diagnostics.AlienCallUnderLockDetector;
 import se.deversity.asynctest.diagnostics.BlockingCleanerActionDetector;
+import se.deversity.asynctest.diagnostics.CarriedLocks;
 import se.deversity.asynctest.diagnostics.CompletableFutureObtrudeDetector;
 import se.deversity.asynctest.diagnostics.MissedSignalDetector;
 import se.deversity.asynctest.diagnostics.ThreadPoolMonitor;
@@ -130,6 +131,7 @@ import se.deversity.asynctest.diagnostics.ExecutorShutdownDetector;
 import se.deversity.asynctest.diagnostics.FutureIgnoredDetector;
 import se.deversity.asynctest.diagnostics.HappensBefore;
 import se.deversity.asynctest.diagnostics.LatchMisuseDetector;
+import se.deversity.asynctest.diagnostics.LockOrderValidator;
 import se.deversity.asynctest.diagnostics.BlockingOnNonBlockingThreadDetector;
 import se.deversity.asynctest.diagnostics.AtomicNonAtomicUpdateDetector;
 import se.deversity.asynctest.diagnostics.DiscardedTaskFutureDetector;
@@ -1680,7 +1682,7 @@ public final class AgentConcurrencyUtilHooks {
      */
     public static @Nullable Object join(CompletableFuture<Object> receiver) {
         awaitingResult(receiver);
-        if (!receiver.isDone()) {
+        if (!FinishedFutures.isDone(receiver)) {
             awaitedFromAPool(receiver);
             blocking("CompletableFuture.join", true);
         }
@@ -1712,7 +1714,7 @@ public final class AgentConcurrencyUtilHooks {
     public static @Nullable Object get(Future<Object> receiver)
             throws InterruptedException, ExecutionException {
         awaitingResult(receiver);
-        if (!receiver.isDone()) {
+        if (!FinishedFutures.isDone(receiver)) {
             blockingOn(receiver);
         }
         Object siblingPool = siblingWaitBegins(receiver);
@@ -1751,7 +1753,7 @@ public final class AgentConcurrencyUtilHooks {
     public static @Nullable Object get(Future<Object> receiver, long timeout, TimeUnit unit)
             throws InterruptedException, ExecutionException, TimeoutException {
         ControlledSchedule.point();
-        if (!receiver.isDone()) {
+        if (!FinishedFutures.isDone(receiver)) {
             blockingOn(receiver);
         }
         Object siblingPool = siblingWaitBegins(receiver);
@@ -5664,31 +5666,66 @@ public final class AgentConcurrencyUtilHooks {
         private final HappensBefore.Stamp started = HappensBefore.handOff();
         private final long token = TOKENS.incrementAndGet();
         private final @Nullable AsyncTestContext startedIn = AsyncTestContext.agentContext();
-        private final Map<Long, HappensBefore.Stamp> helpers = new ConcurrentHashMap<>();
+        /** The run's lock-order validator, and the locks the caller holds while it waits for the helpers (#2279). */
+        private final @Nullable LockOrderValidator order = startedIn == null ? null : startedIn.lockOrderValidator;
+        private final @Nullable CarriedLocks startedUnder = order == null ? null : order.handingOver();
+        /**
+         * How the threads that ran elements stood when they last did, per phase of the pipeline: a
+         * {@code sorted} takes in every element before it hands on the first, so what runs after one comes
+         * after all that ran before it.
+         */
+        private final List<Map<Long, HappensBefore.Stamp>> helpers;
 
         ParallelForEach() {
-            TelemetryRegistry.taskSubmitted(token);
+            this(null);
         }
 
-        @SuppressWarnings("ReferenceEquality") // the calling thread, by identity
+        /** Lends itself to every slot of {@code stages}, the woven stages behind the operation. */
+        ParallelForEach(@Nullable List<StageSlot> stages) {
+            TelemetryRegistry.taskSubmitted(token);
+            int phases = 1;
+            for (StageSlot slot : stages == null ? List.<StageSlot>of() : stages) {
+                slot.phase = phases - 1;
+                if (slot.sorts) {
+                    phases++;
+                }
+            }
+            List<Map<Long, HappensBefore.Stamp>> each = new ArrayList<>(phases);
+            for (int i = 0; i < phases; i++) {
+                each.add(new ConcurrentHashMap<>());
+            }
+            helpers = each;
+        }
+
+        /** Runs {@code body}, a lambda of the terminal operation. */
         void element(Runnable body) {
+            element(helpers.size() - 1, body);
+        }
+
+        /** Runs {@code body}, a lambda of a stage in {@code phase}. */
+        @SuppressWarnings("ReferenceEquality") // the calling thread, by identity
+        void element(int phase, Runnable body) {
+            receiveUpTo(phase - 1);
+            Map<Long, HappensBefore.Stamp> ran = helpers.get(phase);
             Thread thread = Thread.currentThread();
             if (thread == caller) { // NOPMD CompareObjectsWithEquals - the same thread
                 body.run();
                 // For a combine on a helper, which may merge what this element built (#1172).
-                helpers.put(thread.threadId(), HappensBefore.handOff());
+                ran.put(thread.threadId(), HappensBefore.handOff());
                 return;
             }
             HappensBefore.receive(started);
             AsyncTestContext lentBefore = AsyncTestContext.lend(startedIn);
+            Object orderBefore = LockOrderValidator.taskStarting(order, startedUnder);
             TelemetryRegistry.taskStarted(token);
             long taskBefore = enterTask();
             try {
                 body.run();
             } finally {
-                helpers.put(thread.threadId(), HappensBefore.handOff());
+                ran.put(thread.threadId(), HappensBefore.handOff());
                 TelemetryRegistry.taskEnded();
                 leaveTask(taskBefore);
+                LockOrderValidator.taskEnded(orderBefore);
                 AsyncTestContext.restoreLent(lentBefore);
             }
         }
@@ -5704,8 +5741,19 @@ public final class AgentConcurrencyUtilHooks {
          * not merged here, which the read of the map that carries the clocks does order.
          */
         void combined(Runnable body) {
-            helpers.values().forEach(HappensBefore::receive);
-            element(body);
+            combined(helpers.size() - 1, body);
+        }
+
+        /** {@link #combined(Runnable)} for a comparator of a {@code sorted} stage in {@code phase}. */
+        void combined(int phase, Runnable body) {
+            receiveUpTo(phase);
+            element(phase, body);
+        }
+
+        private void receiveUpTo(int phase) {
+            for (int i = 0; i <= phase; i++) {
+                helpers.get(i).values().forEach(HappensBefore::receive);
+            }
         }
 
         /** The clock of the thread that ran the latest {@link #ordered} action, taken as it ended. */
@@ -5736,7 +5784,7 @@ public final class AgentConcurrencyUtilHooks {
 
         /** Orders the caller after every helper; the operation has returned. */
         void joined() {
-            helpers.values().forEach(HappensBefore::receive);
+            receiveUpTo(helpers.size() - 1);
         }
     }
 
@@ -5773,16 +5821,40 @@ public final class AgentConcurrencyUtilHooks {
      */
     static final class StageSlot {
 
+        /** Whether every element has passed this stage before one leaves it: a {@code sorted}. */
+        private final boolean sorts;
+
+        /** How many such stages come before this one; written before {@link #operation}, and read after it. */
+        private int phase;
+
         private volatile @Nullable ParallelForEach operation;
 
+        StageSlot() {
+            this(false);
+        }
+
+        StageSlot(boolean sorts) {
+            this.sorts = sorts;
+        }
+
         <T> T element(Supplier<T> body) {
-            return inElement(operation, body);
+            ParallelForEach running = operation;
+            return running == null ? body.get() : resultOf(wrapped -> running.element(phase, wrapped), body);
         }
 
         /** Runs a {@code sorted} comparator, which compares what other subtasks produced, as a combine. */
         <T> T combine(Supplier<T> body) {
-            return inCombine(operation, body);
+            ParallelForEach running = operation;
+            return running == null ? body.get() : resultOf(wrapped -> running.combined(phase, wrapped), body);
         }
+    }
+
+    /** {@return what {@code body} returned when {@code runner} ran it} */
+    @SuppressWarnings("unchecked")
+    private static <T> T resultOf(Consumer<Runnable> runner, Supplier<T> body) {
+        Object[] result = new Object[1];
+        runner.accept(() -> result[0] = body.get());
+        return (T) result[0];
     }
 
     /**
@@ -5801,14 +5873,8 @@ public final class AgentConcurrencyUtilHooks {
      * @param <T>       what it returns
      * @return what {@code body} returned
      */
-    @SuppressWarnings("unchecked")
     private static <T> T inElement(@Nullable ParallelForEach operation, Supplier<T> body) {
-        if (operation == null) {
-            return body.get();
-        }
-        Object[] result = new Object[1];
-        operation.element(() -> result[0] = body.get());
-        return (T) result[0];
+        return operation == null ? body.get() : resultOf(operation::element, body);
     }
 
     /**
@@ -5820,14 +5886,8 @@ public final class AgentConcurrencyUtilHooks {
      * @param <T>       what it returns
      * @return what {@code body} returned
      */
-    @SuppressWarnings("unchecked")
     private static <T> T inCombine(@Nullable ParallelForEach operation, Supplier<T> body) {
-        if (operation == null) {
-            return body.get();
-        }
-        Object[] result = new Object[1];
-        operation.combined(() -> result[0] = body.get());
-        return (T) result[0];
+        return operation == null ? body.get() : resultOf(operation::combined, body);
     }
 
     /**
@@ -5848,6 +5908,12 @@ public final class AgentConcurrencyUtilHooks {
             PIPELINES.put(result, slots);
         }
         return result;
+    }
+
+    /** {@link #staged} for a {@code sorted} that runs no lambda: it only parts what ran before it from what runs after. */
+    private static <S extends BaseStream<?, ?>> S sortedStage(BaseStream<?, ?> receiver, S result) {
+        return AsyncTestContext.agentContext() == null ? result
+                : staged(receiver, result, PIPELINES.containsKey(receiver) ? new StageSlot(true) : null);
     }
 
     /**
@@ -5871,7 +5937,7 @@ public final class AgentConcurrencyUtilHooks {
         if (!receiver.isParallel() || AsyncTestContext.agentContext() == null) {
             return operation.apply(null);
         }
-        ParallelForEach parallel = new ParallelForEach();
+        ParallelForEach parallel = new ParallelForEach(stages);
         if (stages != null) {
             stages.forEach(slot -> slot.operation = parallel);
         }
@@ -6622,7 +6688,7 @@ public final class AgentConcurrencyUtilHooks {
     public static Stream<Object> streamSorted(Stream<Object> receiver) {
         ControlledSchedule.point();
         Stream<Object> result = receiver.sorted();
-        return AsyncTestContext.agentContext() == null ? result : staged(receiver, result, null);
+        return sortedStage(receiver, result);
     }
 
     /**
@@ -6725,7 +6791,7 @@ public final class AgentConcurrencyUtilHooks {
         if (AsyncTestContext.agentContext() == null) {
             return receiver.sorted(comparator);
         }
-        StageSlot slot = new StageSlot();
+        StageSlot slot = new StageSlot(true);
         return staged(receiver, receiver.sorted((value, other) -> slot.combine(() -> comparator.compare(value, other))), slot);
     }
 
@@ -7040,7 +7106,7 @@ public final class AgentConcurrencyUtilHooks {
             synchronized (this) {
                 active++;
                 if (active == 1) {
-                    parallel = new ParallelForEach();
+                    parallel = new ParallelForEach(stages);
                     ParallelForEach lent = parallel;
                     stages.forEach(slot -> slot.operation = lent);
                 } else {
@@ -7490,7 +7556,7 @@ public final class AgentConcurrencyUtilHooks {
     public static IntStream intStreamSorted(IntStream receiver) {
         ControlledSchedule.point();
         IntStream result = receiver.sorted();
-        return AsyncTestContext.agentContext() == null ? result : staged(receiver, result, null);
+        return sortedStage(receiver, result);
     }
 
     /**
@@ -7694,7 +7760,7 @@ public final class AgentConcurrencyUtilHooks {
     public static LongStream longStreamSorted(LongStream receiver) {
         ControlledSchedule.point();
         LongStream result = receiver.sorted();
-        return AsyncTestContext.agentContext() == null ? result : staged(receiver, result, null);
+        return sortedStage(receiver, result);
     }
 
     /**
@@ -7884,7 +7950,7 @@ public final class AgentConcurrencyUtilHooks {
     public static DoubleStream doubleStreamSorted(DoubleStream receiver) {
         ControlledSchedule.point();
         DoubleStream result = receiver.sorted();
-        return AsyncTestContext.agentContext() == null ? result : staged(receiver, result, null);
+        return sortedStage(receiver, result);
     }
 
     /**
@@ -9700,7 +9766,7 @@ public final class AgentConcurrencyUtilHooks {
     @SuppressWarnings("ReferenceEquality") // the same pool, by identity
     private static @Nullable Object siblingWaitBegins(Future<?> future) {
         HandedTask running = RUNNING_HANDED.get();
-        if (running == null || running.executor == null || future.isDone()
+        if (running == null || running.executor == null || FinishedFutures.isDone(future)
                 || !(Submissions.peek(future) instanceof HandedTask nested)
                 || nested.executor != running.executor) { // NOPMD CompareObjectsWithEquals - identity
             return null;
@@ -9969,7 +10035,7 @@ public final class AgentConcurrencyUtilHooks {
      * stall bound and counted an escape that ended the seed's replay (#1514).
      */
     private static void awaitingResult(Future<?> future) {
-        if (future.isDone()) {
+        if (FinishedFutures.isDone(future)) {
             // A task not started by now never will be: the executor skips the task of a done
             // future. Its slot is done, or the plain point hands the round to it and waits.
             if (Submissions.peek(future) instanceof HandedTask handed) {
@@ -10203,7 +10269,11 @@ public final class AgentConcurrencyUtilHooks {
     static void observed(Object future, @Nullable Handed handed) {
         if (future instanceof CompletableFuture) {
             HappensBefore.acquire(future);
-        } else if (future instanceof FutureTask) {
+        }
+        if (FinishedFutures.isCancelled(future)) {
+            return; // done, but not by its work, which may be running still (#2278 review)
+        }
+        if (future instanceof FutureTask) {
             if (futureTaskRunDirectly) {
                 // A task its caller ran itself released at the end of that run (#1307).
                 awaitDirectRun(future);
@@ -10215,9 +10285,8 @@ public final class AgentConcurrencyUtilHooks {
         if (handed instanceof HandedAll all) {
             all.observed();
         }
-        if (handed != null) {
-            HappensBefore.receive(handed.finished());
-        }
+        // A thread that did not submit the work finds only how it finished (#2278).
+        HappensBefore.receive(handed != null ? handed.finished() : FinishedFutures.stampOf(future));
         // A composed stage completes when the stage its function returned does, so what was
         // released to that one (#741), and what the work behind it did, is observed too.
         HandedStage.followComposed(handed);

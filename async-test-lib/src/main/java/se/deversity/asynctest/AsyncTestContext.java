@@ -2919,9 +2919,9 @@ public final class AsyncTestContext {
      *
      * <p>Same contract as {@link #currentSharedCollectionDetector()}, for the same reason:
      * {@link AgentLockHooks} runs inside woven code that does not know a test is in progress. A
-     * thread the body started, or one running a task it submitted, records as a helper, whose
-     * nestings the validator judges by what orders them. One lent to the run in another way, a stage
-     * function's, a stream's or a coroutine's, records nothing, and neither does a thread no run owns
+     * thread the body started, or one running a task it submitted, a stage function or a parallel
+     * stream's lambda (#2279), records as a helper, whose nestings the validator judges by what orders
+     * them. A coroutine's thread records nothing, and neither does a thread no run owns
      * ({@link #ownedContext()}): what orders them is not known.
      */
     static @Nullable LockOrderValidator currentLockOrderValidator() {

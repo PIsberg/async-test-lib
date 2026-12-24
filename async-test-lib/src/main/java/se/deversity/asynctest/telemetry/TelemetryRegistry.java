@@ -383,6 +383,19 @@ public final class TelemetryRegistry {
     }
 
     /**
+     * {@link #flagStore} for a plain {@code Thread} field, which lends an object to the thread it names (#2273).
+     *
+     * @param owner  the object the field belongs to
+     * @param holder what is stored
+     * @param field  combined {@code declaringClass.field} identifier
+     * @param takes  whether the method had just found {@code null} or the current thread there
+     * @since 1.17.0
+     */
+    public static void ownerStore(@Nullable Object owner, @Nullable Thread holder, String field, boolean takes) {
+        FlagLocks.owning(owner, holder, field, takes);
+    }
+
+    /**
      * {@link #flagStore} where the storing method made {@code owner} itself, as a pool that grows does: the
      * store takes the flag when it changes it (#2270).
      *
@@ -3341,7 +3354,34 @@ public final class TelemetryRegistry {
     }
 
     /**
-     * Weaves what follows an {@code AtomicInteger} increment whose value the method may compare
+     * Weaves the {@code LCMP} of a comparison one side of which is the value an increment returned, a count in
+     * an {@code AtomicLong} or one compared with a {@code long} (#2266). Whether an equal answer completes the
+     * count depends on the jump that follows, which {@link #countFound} stands before.
+     *
+     * @param one one side of the comparison
+     * @param other the other side
+     * @param site the number of the increment, as {@link #countMade} was given it
+     * @return what {@code LCMP} leaves: -1, 0 or 1
+     * @since 1.17.0
+     */
+    public static int compareCount(long one, long other, int site) {
+        HappensBefore.countMeets(one, other, site);
+        return Long.compare(one, other);
+    }
+
+    /**
+     * Weaves the jump after {@link #compareCount}, in the forms whoever completes a count writes (#2266):
+     * see {@link HappensBefore#countFound}.
+     *
+     * @param site the number of the increment, as {@link #countMade} was given it
+     * @since 1.17.0
+     */
+    public static void countFound(int site) {
+        HappensBefore.countFound(site);
+    }
+
+    /**
+     * Weaves what follows an increment of an atomic counter whose value the method may compare
      * (#2266): see {@link HappensBefore#countMade}.
      *
      * @param site the number of the increment in the woven code, never 0

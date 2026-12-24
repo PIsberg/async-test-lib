@@ -93,9 +93,12 @@ previous one, with nothing changed in between, is not sent again
     other value in that object's field: `if (busy) return false;` or `while (busy) wait();`, not a test that
     goes on either way, and with no lock taken, wait, callback or call outside `java.*` in between. An object the method
     has just made counts too, for a pool that grows. For the rest of the run the flag counts no more on an object where a store took it while it
-    was taken or without looking, where another thread cleared it, or where its stores share no lock; nor
+    was taken (a `Thread owner` that stores itself again aside) or without looking, where another thread cleared it, or where its stores share no lock; nor
     does a field that 32 stores took and nobody ever cleared, which marks something done.
-    A flag checked in one method and set in another, one a constructor sets, an `int` or a `Thread owner` field used as one, and a
+    A `Thread owner` field is such a flag too (#2273): `owner = Thread.currentThread()` takes it where the
+    method has just found `null` or the current thread there, so a hand-written lock that can be entered twice
+    counts, and `owner = null` gives it back.
+    A flag checked in one method and set in another, one a constructor sets, an `int` used as one, and a
     volatile flag are not recognised: declare those with `AsyncTestContext.holdingLock`.
   - **A mutex written on `AbstractQueuedSynchronizer` counts without implementing `Lock`** (#2271, #2272),
     and on the `long` twin too, from a `tryAcquire` that answers `true` to a `tryRelease` that does: so for

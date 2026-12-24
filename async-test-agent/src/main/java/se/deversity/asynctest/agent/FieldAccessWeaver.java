@@ -569,7 +569,7 @@ final class FieldAccessWeaver {
             }
         }
 
-        /** {@return per method, the boolean stores that take a flag (#2270); empty when the analysis fails} */
+        /** {@return per method, the flag stores that take a flag (#2270, #2273); empty when the analysis fails} */
         private static Map<String, FlagTakeAnalysis.Takes> flagTakes(byte[] bytes) {
             try {
                 return FlagTakeAnalysis.takesByMethod(bytes);
@@ -797,7 +797,7 @@ final class FieldAccessWeaver {
         private final FlagTakeAnalysis.Takes flagTakes;
 
         /** How many stores of a boolean instance field have been visited. */
-        private int booleanStores;
+        private int flagStores;
 
         /** Names of this class's fields the method caches a computed value in (#1252). */
         private final Set<String> singleCheckCaches;
@@ -2118,8 +2118,8 @@ final class FieldAccessWeaver {
                 monitorFieldStep = 0;
             }
             boolean write = opcode == Opcodes.PUTFIELD || opcode == Opcodes.PUTSTATIC;
-            if (FlagTakeAnalysis.isBooleanStore(opcode, descriptor)) {
-                booleanStores++;
+            if (FlagTakeAnalysis.isFlagStore(opcode, descriptor)) {
+                flagStores++;
             }
             int tag = constantTag(write, identifier);
             if (!write) {
@@ -2176,6 +2176,8 @@ final class FieldAccessWeaver {
                     emitVolatileStore(hookOwner, isStatic, descriptor, identifier);
                 } else if (isWrite && !isStatic && "Z".equals(descriptor)) {
                     emitFlagStore(owner, name, identifier);
+                } else if (isWrite && !isStatic && FlagTakeAnalysis.isFlagStore(opcode, descriptor)) {
+                    emitOwnerStore(identifier);
                 } else if ((isVolatile || guardedLoad) && !isStatic) {
                     // A copy of the receiver waits under the load, for the call after it (#742).
                     super.visitInsn(Opcodes.DUP);
@@ -2269,7 +2271,7 @@ final class FieldAccessWeaver {
          */
         private void emitFlagStore(String owner, String name, String identifier) {
             super.visitInsn(Opcodes.DUP2);                         // obj, v -> obj, v, obj, v
-            if (flagTakes.ofNew().get(booleanStores - 1)) {
+            if (flagTakes.ofNew().get(flagStores - 1)) {
                 super.visitInsn(Opcodes.SWAP);
                 super.visitInsn(Opcodes.DUP_X1);                   //        -> obj, v, obj, v, obj
                 super.visitFieldInsn(Opcodes.GETFIELD, owner, name, "Z");
@@ -2279,9 +2281,18 @@ final class FieldAccessWeaver {
                 return;
             }
             super.visitLdcInsn(identifier);
-            super.visitInsn(flagTakes.looked().get(booleanStores - 1) ? Opcodes.ICONST_1 : Opcodes.ICONST_0);
+            super.visitInsn(flagTakes.looked().get(flagStores - 1) ? Opcodes.ICONST_1 : Opcodes.ICONST_0);
             super.visitMethodInsn(Opcodes.INVOKESTATIC, REGISTRY, "flagStore",
                     "(Ljava/lang/Object;ZLjava/lang/String;Z)V", false);
+        }
+
+        /** {@link #emitFlagStore} for a plain {@code Thread} field, {@code owner = Thread.currentThread()} (#2273). */
+        private void emitOwnerStore(String identifier) {
+            super.visitInsn(Opcodes.DUP2);                         // obj, v -> obj, v, obj, v
+            super.visitLdcInsn(identifier);
+            super.visitInsn(flagTakes.looked().get(flagStores - 1) ? Opcodes.ICONST_1 : Opcodes.ICONST_0);
+            super.visitMethodInsn(Opcodes.INVOKESTATIC, REGISTRY, "ownerStore",
+                    "(Ljava/lang/Object;Ljava/lang/Thread;Ljava/lang/String;Z)V", false);
         }
 
         /**

@@ -19,6 +19,7 @@ import java.util.function.Supplier;
 
 import org.jspecify.annotations.Nullable;
 
+import se.deversity.asynctest.FinishedFutures.Outcome;
 import se.deversity.asynctest.diagnostics.CarriedLocks;
 import se.deversity.asynctest.diagnostics.CompletableFutureBlockingCallbackDetector;
 import se.deversity.asynctest.diagnostics.CompletableFutureCommonPoolBlockingDetector;
@@ -85,7 +86,7 @@ final class AgentHandOffHooks {
 
         void observed() {
             for (int i = 0; i < children.length; i++) {
-                if (!onlyTheDone || children[i].isDone()) {
+                if (!onlyTheDone || FinishedFutures.isDone(children[i])) {
                     AgentConcurrencyUtilHooks.observed(children[i], work[i]);
                 }
             }
@@ -102,11 +103,41 @@ final class AgentHandOffHooks {
         /** Where task tokens come from; unique in the JVM, which is what the bridge matches on. */
         static final AtomicLong TOKENS = new AtomicLong();
 
-        volatile HappensBefore.@Nullable Stamp finished;
+        private volatile HappensBefore.@Nullable Stamp finished;
+
+        /** Where a thread that did not hand this work over finds {@link #finished}, once its future is known. */
+        private volatile @Nullable Outcome outcome;
 
         /** {@return the stamp the work finished with, {@code null} while it has not} */
         final HappensBefore.@Nullable Stamp finished() {
             return finished;
+        }
+
+        /**
+         * Publishes the stamp the work finished with, before its future completes. When the future is done
+         * already, a {@code cancel}, a timeout or a {@code complete} did that, and whoever sees it done knows
+         * nothing of what this work did, unless the work itself did it: a woven {@code complete} released then, a
+         * {@code cancel} did not.
+         */
+        final void finishedWith(HappensBefore.Stamp stamp) {
+            Outcome known = outcome;
+            if (known != null && known.isDone()) {
+                return;
+            }
+            finished = stamp;
+            known = outcome;
+            if (known != null) {
+                known.finished = stamp;
+            }
+        }
+
+        /** Ties this work to the future its executor returned; the work may have finished already. */
+        final void isBehind(Outcome made) {
+            outcome = made;
+            HappensBefore.Stamp done = finished; // written before outcome is read there, so one of the two sees the other
+            if (done != null) {
+                made.finished = done;
+            }
         }
     }
 
@@ -349,7 +380,7 @@ final class AgentHandOffHooks {
                 }
                 leavePool(entered, outer);
                 HappensBefore.release(pool);
-                finished = HappensBefore.taskEnding(outerLaunch);
+                finishedWith(HappensBefore.taskEnding(outerLaunch));
                 TelemetryRegistry.taskEnded();
                 AgentConcurrencyUtilHooks.leaveTask(taskBefore);
                 AgentConcurrencyUtilHooks.mdcAtTaskEnd();
@@ -388,7 +419,7 @@ final class AgentHandOffHooks {
                 AgentConcurrencyUtilHooks.RUNNING_HANDED.set(outerRunning);
                 leavePool(entered, outer);
                 HappensBefore.release(pool);
-                finished = HappensBefore.taskEnding(outerLaunch);
+                finishedWith(HappensBefore.taskEnding(outerLaunch));
                 TelemetryRegistry.taskEnded();
                 AgentConcurrencyUtilHooks.leaveTask(taskBefore);
                 AgentConcurrencyUtilHooks.mdcAtTaskEnd();
@@ -427,7 +458,7 @@ final class AgentHandOffHooks {
                 AgentConcurrencyUtilHooks.RUNNING_HANDED.set(outerRunning);
                 leavePool(entered, outer);
                 HappensBefore.release(pool);
-                finished = HappensBefore.taskEnding(outerLaunch);
+                finishedWith(HappensBefore.taskEnding(outerLaunch));
                 TelemetryRegistry.taskEnded();
                 AgentConcurrencyUtilHooks.leaveTask(taskBefore);
                 AgentConcurrencyUtilHooks.mdcAtTaskEnd();
@@ -469,6 +500,13 @@ final class AgentHandOffHooks {
         private final @Nullable Handed otherWork;
         private final long token;
         private final @Nullable AsyncTestContext registeredIn;
+
+        /** As {@link HandedTask}'s: the run's lock-order validator, and the locks held at the registration (#2279). */
+        private final @Nullable LockOrderValidator order;
+        private final @Nullable CarriedLocks registeredUnder;
+
+        /** What the thread was running before this function; used by that thread alone. */
+        private @Nullable Object orderBefore;
 
         /**
          * The {@code CompletableFuture} the function returned, for {@code thenCompose} and
@@ -512,6 +550,8 @@ final class AgentHandOffHooks {
             this.otherWork = other == null ? null : Submissions.peek(other);
             this.token = TOKENS.incrementAndGet();
             this.registeredIn = AsyncTestContext.agentContext();
+            this.order = registeredIn == null ? null : registeredIn.lockOrderValidator;
+            this.registeredUnder = order == null ? null : order.handingOver();
             TelemetryRegistry.taskSubmitted(token);
         }
 
@@ -533,15 +573,20 @@ final class AgentHandOffHooks {
                 all.observed();
             } else if (sourceWork != null) {
                 HappensBefore.receive(sourceWork.finished());
+            } else if (source != null) {
+                HappensBefore.receive(FinishedFutures.stampOf(source));
             }
             followComposed(sourceWork);
             if (otherWork instanceof HandedAll all) {
                 all.observed();
             } else if (otherWork != null) {
                 HappensBefore.receive(otherWork.finished());
+            } else if (other != null) {
+                HappensBefore.receive(FinishedFutures.stampOf(other));
             }
             followComposed(otherWork);
             AsyncTestContext lentBefore = AsyncTestContext.lend(registeredIn);
+            orderBefore = LockOrderValidator.stageStarting(order, registeredUnder);
             TelemetryRegistry.taskStarted(token);
             // Inside the loan, so a callback a pool thread runs for the run is the run's.
             CompletableFutureBlockingCallbackDetector callbacks =
@@ -567,8 +612,9 @@ final class AgentHandOffHooks {
             if (callbacks != null) {
                 callbacks.recordExitCallback(Thread.currentThread());
             }
-            finished = HappensBefore.handOff();
+            finishedWith(HappensBefore.handOff());
             TelemetryRegistry.taskEnded();
+            LockOrderValidator.taskEnded(orderBefore);
             AsyncTestContext.restoreLent(lentBefore);
         }
     }
@@ -710,8 +756,9 @@ final class AgentHandOffHooks {
      * <p>A future the JDK returns cannot carry the task's clock, and a map keyed by every future
      * would cost an entry per submission. What a get needs is almost always a future its own
      * thread submitted, so each thread keeps its last ones, up to {@link #MAX_KEPT}, and a get forgets the one it
-     * found. A get on another thread, or of a future pushed out by later submissions, finds
-     * nothing and orders nothing, which is the answer the model had before.
+     * found. Any other get, on another thread or of a future no longer kept, asks
+     * {@link FinishedFutures}, which knows only the end of the work: what an {@code allOf} waited
+     * for, and the stage a composing function returned, are found on the submitting thread alone.
      */
     static final class Submissions {
 
@@ -744,6 +791,11 @@ final class AgentHandOffHooks {
             mine.futures[mine.next] = future;
             mine.tasks[mine.next] = task;
             mine.next++;
+            if (!(task instanceof HandedAll)) {
+                Outcome outcome = new Outcome(future);
+                task.isBehind(outcome);
+                FinishedFutures.remember(future, outcome);
+            }
             return future;
         }
 

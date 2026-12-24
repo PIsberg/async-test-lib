@@ -187,13 +187,13 @@ import org.jspecify.annotations.Nullable;
  *       is a thread a body started through a woven {@code Thread.start}, once it has ended
  *       (#1861); one still running keeps its entry.
  *   <li>A submitted task's end is found by the future its submitter was handed, among the last
- *       16 that thread submitted and has not got yet; a get on another thread, or of an older
- *       future, receives nothing. An object handed through an {@code Exchanger} is released by
+ *       1,024 that thread submitted and has not got yet, or, by any thread, in a table of 4,096
+ *       futures where a later one may have taken its place (#2278). An object handed through an {@code Exchanger} is released by
  *       identity like a queue element, so one object two pairs exchange at once orders each
  *       taker after both givers.
  *   <li>A function a dependent {@code CompletableFuture} stage runs ({@code thenApply} and the
  *       rest) is ordered after the registering thread and the completions it waits for, and a
- *       join of its stage on the registering thread after it; an {@code Either} stage carries
+ *       join of its stage after it; an {@code Either} stage carries
  *       only the registering thread's clock (#741).
  *   <li>A {@code CyclicBarrier}'s barrier action is ordered after every party's arrival and
  *       before every party's return (#1267). A barrier whose fields cannot be read, because
@@ -669,6 +669,34 @@ public final class HappensBefore {
     public static void countReached(long value, int site) {
         ThreadClock me = CLOCKS.get();
         acquireStamp(me, me.lastCount.completed(value, site));
+    }
+
+    /**
+     * The first half of {@link #countReached} where the comparison and the jump on it are two instructions
+     * (#2266): whether the count met the number it was compared with. An unequal comparison is told as well, or
+     * the jump after it would take the one before, a limit check's, for its own.
+     *
+     * @param one   one side of the comparison
+     * @param other the other side
+     * @param site  the raise the count came from
+     * @since 1.17.0
+     */
+    @API(status = Status.INTERNAL)
+    public static void countMeets(long one, long other, int site) {
+        CLOCKS.get().lastCount.meets(one, other, site);
+    }
+
+    /**
+     * The other half: the code jumps on that comparison as whoever completes a count does. Does what
+     * {@link #countReached} does when the comparison just made found the count equal ({@link #countMeets}), and nothing otherwise.
+     *
+     * @param site the raise the count came from
+     * @since 1.17.0
+     */
+    @API(status = Status.INTERNAL)
+    public static void countFound(int site) {
+        ThreadClock me = CLOCKS.get();
+        acquireStamp(me, me.lastCount.found(site));
     }
 
     /**

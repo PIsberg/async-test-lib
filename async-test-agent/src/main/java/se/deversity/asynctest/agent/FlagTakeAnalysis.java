@@ -53,9 +53,17 @@ import java.util.regex.Pattern;
  * <p>A store of a constant to an object made in the same method, with none of that since, takes the flag too
  * when the class has a store of the same value that takes the same field: a pool that lends what it has just
  * added. The woven code then compares it with what the constructor left there, because a store that changes
- * nothing, {@code item.inUse = false}, lends nothing. A method that cannot be analysed has no such store, which can report an access and never hide one.
+ * nothing, {@code item.inUse = false}, lends nothing.
+ *
+ * <p>A {@code Thread} field is such a flag as well (#2273): {@code owner = Thread.currentThread()} takes it where
+ * the method has just found {@code owner} to be {@code null} or the current thread, which are both ways to find
+ * that no other thread has it.
+ *
+ * <p>A method that cannot be analysed has no such store, which can report an access and never hide one.
  */
 final class FlagTakeAnalysis {
+
+    private static final String THREAD = "Ljava/lang/Thread;";
 
     private static final Pattern CALLBACK =
             Pattern.compile("Ljava/(util/function/|lang/Runnable;|util/concurrent/Callable;|util/Comparator;).*\\)");
@@ -64,9 +72,10 @@ final class FlagTakeAnalysis {
 
     /**
      * The stores of one method that take a flag, each by its place among the method's {@code PUTFIELD}s of a
-     * boolean.
+     * boolean or a {@code Thread}.
      *
-     * @param looked those that store the opposite of what the method found
+     * @param looked those that store the opposite of what the method found, or the current thread where it found
+     *               that no other has the object
      * @param ofNew  those to an object the method made, which take the flag if they change it
      */
     record Takes(BitSet looked, BitSet ofNew) {
@@ -84,7 +93,7 @@ final class FlagTakeAnalysis {
      * @param classBytes the class file's bytes, as they are about to be woven
      */
     static Map<String, Takes> takesByMethod(byte[] classBytes) {
-        if (!storesABoolean(classBytes)) {
+        if (!storesAFlag(classBytes)) {
             return Map.of();
         }
         ClassNode type = new ClassNode();
@@ -122,12 +131,16 @@ final class FlagTakeAnalysis {
         return takes;
     }
 
-    /** {@return whether the instruction stores a boolean instance field, which is what the ordinals count} */
-    static boolean isBooleanStore(int opcode, String descriptor) {
-        return opcode == Opcodes.PUTFIELD && "Z".equals(descriptor);
+    /** {@return whether the instruction stores a flag, a boolean or a Thread instance field: what the ordinals count} */
+    static boolean isFlagStore(int opcode, String descriptor) {
+        return opcode == Opcodes.PUTFIELD && isFlag(descriptor);
     }
 
-    private static boolean storesABoolean(byte[] classBytes) {
+    private static boolean isFlag(String descriptor) {
+        return "Z".equals(descriptor) || THREAD.equals(descriptor);
+    }
+
+    private static boolean storesAFlag(byte[] classBytes) {
         boolean[] found = new boolean[1];
         new ClassReader(classBytes).accept(new ClassVisitor(Opcodes.ASM9) {
             @Override
@@ -136,7 +149,7 @@ final class FlagTakeAnalysis {
                 return found[0] ? null : new MethodVisitor(Opcodes.ASM9) {
                     @Override
                     public void visitFieldInsn(int opcode, String owner, String field, String type) {
-                        found[0] |= isBooleanStore(opcode, type);
+                        found[0] |= isFlagStore(opcode, type);
                     }
                 };
             }
@@ -144,16 +157,20 @@ final class FlagTakeAnalysis {
         return found[0];
     }
 
-    /** {@return whether the method loads a boolean field, branches, and stores a constant to a field so named} */
+    /** {@return whether the method loads a flag, branches, and stores what may take it to a field so named} */
     private static boolean mayLookAndStore(MethodNode method) {
         Set<String> loaded = new HashSet<>();
         boolean branches = false;
         for (AbstractInsnNode insn : method.instructions) {
             if (insn instanceof FieldInsnNode field && field.getOpcode() == Opcodes.GETFIELD
-                    && "Z".equals(field.desc)) {
+                    && isFlag(field.desc)) {
                 loaded.add(field.name);
             }
-            branches |= insn.getOpcode() == Opcodes.IFEQ || insn.getOpcode() == Opcodes.IFNE;
+            branches |= switch (insn.getOpcode()) {
+                case Opcodes.IFEQ, Opcodes.IFNE, Opcodes.IFNULL, Opcodes.IFNONNULL,
+                     Opcodes.IF_ACMPEQ, Opcodes.IF_ACMPNE -> true;
+                default -> false;
+            };
         }
         return branches && !loaded.isEmpty() && storesAConstantTo(loaded, method);
     }
@@ -169,10 +186,13 @@ final class FlagTakeAnalysis {
 
     private static boolean storesAConstantTo(@Nullable Set<String> names, MethodNode method) {
         for (AbstractInsnNode insn : method.instructions) {
-            if (insn instanceof FieldInsnNode field && isBooleanStore(field.getOpcode(), field.desc)
-                    && (names == null || names.contains(field.name)) && insn.getPrevious() != null
-                    && (insn.getPrevious().getOpcode() == Opcodes.ICONST_0
-                            || insn.getPrevious().getOpcode() == Opcodes.ICONST_1)) {
+            if (!(insn instanceof FieldInsnNode field) || !isFlagStore(field.getOpcode(), field.desc)
+                    || (names != null && !names.contains(field.name)) || insn.getPrevious() == null) {
+                continue;
+            }
+            int before = insn.getPrevious().getOpcode();
+            if (THREAD.equals(field.desc) ? names != null && before != Opcodes.ACONST_NULL
+                    : before == Opcodes.ICONST_0 || before == Opcodes.ICONST_1) {
                 return true;
             }
         }
@@ -189,15 +209,16 @@ final class FlagTakeAnalysis {
         }
         int ordinal = 0;
         for (int i = 0; i < method.instructions.size(); i++) {
-            if (method.instructions.get(i) instanceof FieldInsnNode put && isBooleanStore(put.getOpcode(), put.desc)) {
+            if (method.instructions.get(i) instanceof FieldInsnNode put && isFlagStore(put.getOpcode(), put.desc)) {
                 if (frames[i] instanceof FlagFrame before) { // null for code nothing reaches
                     Known value = before.getStack(before.getStackSize() - 1);
                     Known target = before.getStack(before.getStackSize() - 2);
-                    if (value.constant >= 0) {
+                    boolean isOwner = THREAD.equals(put.desc);
+                    if (isOwner ? value.constant == 1 : value.constant >= 0) {
                         Integer found = before.found.get(keyOf(target, put));
                         stores.add(new Store(method.name + method.desc, ordinal, put.owner + '.' + put.name,
                                 value.constant, found != null && found != value.constant,
-                                before.made.contains(target.source)));
+                                !isOwner && before.made.contains(target.source)));
                     }
                 }
                 ordinal++;
@@ -227,7 +248,7 @@ final class FlagTakeAnalysis {
 
     /**
      * A value: its type, where it came from, its value when it is a small constant, and for a flag just loaded
-     * which one.
+     * which one. For a thread the constant is 0 for {@code null} and 1 for the current one.
      */
     private record Known(BasicValue type, String source, int constant, @Nullable String flag, int loadedAt)
             implements Value {
@@ -298,6 +319,9 @@ final class FlagTakeAnalysis {
             if (opcode == Opcodes.ICONST_0 || opcode == Opcodes.ICONST_1) {
                 return new Known(type, "const" + opcode + ';', opcode - Opcodes.ICONST_0, null, -1);
             }
+            if (opcode == Opcodes.ACONST_NULL) {
+                return new Known(type, "null;", 0, null, -1);
+            }
             if (insn instanceof FieldInsnNode field) {
                 return new Known(type, field.owner + '.' + field.name + since(field) + ';');
             }
@@ -319,7 +343,7 @@ final class FlagTakeAnalysis {
                 return new Known(type, value.source);
             }
             if (insn instanceof FieldInsnNode field && field.getOpcode() == Opcodes.GETFIELD) {
-                if ("Z".equals(field.desc)) {
+                if (isFlag(field.desc)) {
                     return new Known(type, here(insn), -1, keyOf(value, field), code.indexOf(insn));
                 }
                 return new Known(type, value.source + '.' + field.name + since(field) + ';');
@@ -345,7 +369,12 @@ final class FlagTakeAnalysis {
         @Override
         public @Nullable Known naryOperation(AbstractInsnNode insn, List<? extends Known> values)
                 throws AnalyzerException {
-            return known(types.naryOperation(insn, null), insn);
+            BasicValue type = types.naryOperation(insn, null);
+            if (type != null && insn instanceof MethodInsnNode call && "java/lang/Thread".equals(call.owner)
+                    && "currentThread".equals(call.name)) {
+                return new Known(type, "current;", 1, null, -1);
+            }
+            return known(type, insn);
         }
 
         @Override
@@ -404,6 +433,8 @@ final class FlagTakeAnalysis {
         private String numbersSince = "";
         /** The flag the branch being executed tests. */
         private @Nullable String tested;
+        /** What was known of it before that branch, one frame serving both ways. */
+        private @Nullable Integer foundBefore;
         private final int id;
         private final Symbols symbols;
         /** The last instruction executed on this frame and the way its branch went, else {@code null}. */
@@ -482,7 +513,15 @@ final class FlagTakeAnalysis {
             if (opcode == Opcodes.IFEQ || opcode == Opcodes.IFNE) {
                 Known condition = getStack(getStackSize() - 1);
                 tested = loads.contains(condition.loadedAt) ? condition.flag : null;
+            } else if (opcode == Opcodes.IFNULL || opcode == Opcodes.IFNONNULL) {
+                tested = ownerIn(getStack(getStackSize() - 1));
+            } else if (opcode == Opcodes.IF_ACMPEQ || opcode == Opcodes.IF_ACMPNE) {
+                Known one = getStack(getStackSize() - 2);
+                Known other = getStack(getStackSize() - 1);
+                // compared with the current thread, or written as a comparison with null
+                tested = other.constant >= 0 ? ownerIn(one) : one.constant >= 0 ? ownerIn(other) : null;
             }
+            foundBefore = tested == null ? null : found.get(tested);
             String constructed = null;
             if (insn instanceof MethodInsnNode call) {
                 if ("<init>".equals(call.name)) {
@@ -501,17 +540,23 @@ final class FlagTakeAnalysis {
             if (constructed != null) {
                 made.add(constructed);
             }
-            if (insn instanceof FieldInsnNode field && opcode == Opcodes.GETFIELD && "Z".equals(field.desc)) {
+            if (insn instanceof FieldInsnNode field && opcode == Opcodes.GETFIELD && isFlag(field.desc)) {
                 loads.add(symbols.code.indexOf(insn));
             }
         }
 
+        /** {@return the flag a thread was loaded from, while its answer holds, or {@code null}} */
+        private @Nullable String ownerIn(Known thread) {
+            return loads.contains(thread.loadedAt) ? thread.flag : null;
+        }
+
         private void stored(AbstractInsnNode insn, String here) {
+            if (insn instanceof FieldInsnNode owner && isFlagStore(owner.getOpcode(), owner.desc)) {
+                loads.clear(); // any object may be the one stored to
+                found.keySet().removeIf(key -> key.endsWith('#' + owner.name));
+            }
             if (insn instanceof FieldInsnNode field && field.desc.length() == 1) {
-                if ("Z".equals(field.desc)) {
-                    loads.clear(); // any object may be the one stored to
-                    found.keySet().removeIf(key -> key.endsWith('#' + field.name));
-                } else {
+                if (!"Z".equals(field.desc)) {
                     numbersSince = here;
                 }
                 return;
@@ -524,9 +569,24 @@ final class FlagTakeAnalysis {
             if (executed != null) {
                 executed = executed.substring(0, executed.indexOf(';') + 1) + (target == null ? "on" : "jump");
             }
-            if (tested != null) {
-                boolean isZero = (opcode == Opcodes.IFEQ) == (target != null);
-                found.put(tested, isZero ? 0 : 1);
+            if (tested == null) {
+                return;
+            }
+            boolean jumps = target != null;
+            switch (opcode) {
+                case Opcodes.IFEQ, Opcodes.IFNULL -> found.put(tested, jumps ? 0 : 1);
+                case Opcodes.IFNE, Opcodes.IFNONNULL -> found.put(tested, jumps ? 1 : 0);
+                default -> {
+                    // The current thread's, or nobody's: no other thread has it either way. Not the current
+                    // one's says nothing that was not known, and this frame may come from the other way.
+                    if (jumps == (opcode == Opcodes.IF_ACMPEQ)) {
+                        found.put(tested, 0);
+                    } else if (foundBefore == null) {
+                        found.remove(tested);
+                    } else {
+                        found.put(tested, foundBefore);
+                    }
+                }
             }
         }
 

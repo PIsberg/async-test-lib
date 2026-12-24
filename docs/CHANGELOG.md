@@ -16,6 +16,35 @@ Releases 1.13.2 and older are in [CHANGELOG-ARCHIVE.md](CHANGELOG-ARCHIVE.md).
   now, as a `HIGH` prompt, and only when both nestings fell in one round and no start, join, result,
   latch, hand-off or terminated pool the agent saw orders them. An inversion between two workers is judged as before.
 
+- **`LOCK_ORDER` hears `CompletableFuture` stage functions and the lambdas of a parallel stream** (#2279).
+  Two of them that can run at once and nest two locks the opposite way round are reported as two tasks are; a stage that follows the
+  other, or runs while its registrar waits under a common lock, is not.
+
+- **A `notify` or a `Condition.signal` keeps two nestings apart in `LOCK_ORDER`** (#2278). Code where one
+  thread nests, changes a flag under a lock and signals, and another waits for that flag before it
+  nests the other way round, was reported as a possible deadlock. It counts for a thread that found the flag
+  changed already too. Only this detector credits it, and only where a thread the body started takes part.
+
+- **A `Future` got by a thread that did not submit it orders that thread after the task** (#2278).
+  `get`, `join`, a true `isDone` and a stage registered on it were seen on the submitting thread alone, so
+  code that shares a future between threads was reported as a race on what the task wrote, and by
+  `LOCK_ORDER` when the getter then nested the same locks the other way round.
+
+- **A cancelled task's writes are no longer taken as seen by whoever finds its future done** (#2278). The same
+  goes for the future of one task or stage that a timeout or a `complete` finished while the task still ran. That hid a race between
+  such a task and the thread that went on without it. A future class with an `isDone` or `isCancelled` of its own
+  still orders its reader after the task.
+
+- **A `Future` whose `isDone` throws a `RuntimeException` can be read with the agent attached** (#2278). `get` and
+  `join` threw that exception, although the same call returns the value without the agent.
+
+- **What a parallel stream runs after a `sorted` comes after all it ran before it**, so a plain field that one
+  side writes and the other reads is no longer reported.
+
+- **A count in an `AtomicLong` orders whoever completes it** (#2266), as one in an `AtomicInteger` does:
+  with `fields=true`, the thread that finds `bytes.incrementAndGet() == total` comes after the others, so what
+  it then reads of theirs is no longer reported. So does an `int` count compared with a `long`.
+
 - **Four more detectors hear the threads the body starts** (#2277). A thread left running, a queue
   element dropped because nobody read what `offer` returned, and a value swapped out and back were
   reported only when a worker did it. With the agent and `collections=true` they are now reported on a
@@ -422,6 +451,10 @@ Releases 1.13.2 and older are in [CHANGELOG-ARCHIVE.md](CHANGELOG-ARCHIVE.md).
   was reported, and its `StringBuilder` as a `VERDICT`. The flag now counts as a lock between the store that
   takes it and the holder's store that gives it back, as long as nothing seen of it says otherwise: a flag
   that is set without a look at it, cleared by another thread or stored under no common lock guards nothing.
+
+- **A hand-written lock that keeps its owner counts as a lock** (#2273). With `fields=true`, a plain
+  `Thread owner` field that a method sets to the current thread after finding it `null`, or its own already,
+  now guards what that thread does until it stores `null`, as a `boolean` flag does.
 
 - **A mutex written on `AbstractQueuedSynchronizer` counts as a lock** (#2271, #2272), as a class that
   implements `Lock` always did: through `acquire`, through a `tryLock` that calls `tryAcquire`, and around a

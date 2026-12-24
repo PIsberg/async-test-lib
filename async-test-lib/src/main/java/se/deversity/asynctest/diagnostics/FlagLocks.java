@@ -10,7 +10,7 @@ import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicInteger;
 
 /**
- * The locks code builds from a plain {@code boolean} field (#2270).
+ * The locks code builds from a plain {@code boolean} field (#2270), or a {@code Thread} one (#2273).
  *
  * <p>A hand-written pool finds an item with {@code !item.inUse} and sets {@code item.inUse = true} under
  * the pool's monitor; until {@code giveBack} clears it, that thread alone uses the item. No lock is held
@@ -21,7 +21,7 @@ import java.util.concurrent.atomic.AtomicInteger;
  * <p>A flag guards only while everything seen of it agrees with that. It is given up for the rest of the
  * run, for that object, when it is
  * <ul>
- *   <li>taken while taken, or set to the taken value by a store that did not look: it keeps nobody out;</li>
+ *   <li>taken while taken, unless the thread that has it stores itself as the owner again, or set to the taken value by a store that did not look: it keeps nobody out;</li>
  *   <li>cleared by a thread other than the one that took it: it is a signal, and what the first thread did
  *       after the clearing is ordered with nothing;</li>
  *   <li>stored under no lock that every store of it had in common.</li>
@@ -31,7 +31,7 @@ import java.util.concurrent.atomic.AtomicInteger;
  * hide one.
  *
  * <p>Not followed: a flag looked at in one method and set in another, or set after a call to other code, one
- * an item's constructor sets, an {@code int} or a reference used as one, and a volatile flag, whose stores and
+ * an item's constructor sets, an {@code int} or another reference used as one, and a volatile flag, whose stores and
  * loads order the threads already.
  *
  * @since 1.17.0
@@ -58,6 +58,26 @@ public final class FlagLocks {
      * @param takes   whether the storing method had just found the other value there, or made the object
      */
     public static void storing(@Nullable Object owner, boolean value, String field, boolean takes) {
+        storing(owner, value, field, takes, false);
+    }
+
+    /**
+     * {@link #storing} for a plain {@code Thread} field (#2273): the current thread takes it by storing itself,
+     * and gives it back by storing {@code null}. One that has it may store itself again, as a lock that can be
+     * entered twice does. A thread that stores another one takes nothing, and the field is no lock then.
+     *
+     * @param owner  the object the field belongs to
+     * @param holder the thread it stores, or {@code null}
+     * @param field  the field, as {@code declaringClass.field}
+     * @param takes  whether the storing method had just found {@code null} or the current thread there
+     */
+    @SuppressWarnings("ReferenceEquality") // the same thread
+    public static void owning(@Nullable Object owner, @Nullable Thread holder, String field, boolean takes) {
+        boolean mine = holder == Thread.currentThread(); // NOPMD CompareObjectsWithEquals - the same thread
+        storing(owner, holder != null, field, takes && mine, mine);
+    }
+
+    private static void storing(@Nullable Object owner, boolean value, String field, boolean takes, boolean mine) {
         Use use = USES.get(field);
         if (owner == null || (use == null && !takes)) {
             return;
@@ -72,7 +92,7 @@ public final class FlagLocks {
             flag = FLAGS.computeIfAbsent(owner, () -> new ConcurrentHashMap<>(2))
                     .computeIfAbsent(field, name -> new Flag(owner, name, value, used));
         }
-        flag.storing(owner, value, takes);
+        flag.storing(owner, value, takes, mine);
     }
 
     /** Forgets every flag, at the start of a run. */
@@ -118,7 +138,7 @@ public final class FlagLocks {
             this.use = use;
         }
 
-        synchronized void storing(Object instance, boolean value, boolean takes) {
+        synchronized void storing(Object instance, boolean value, boolean takes, boolean mine) {
             if (noLock) {
                 return;
             }
@@ -127,6 +147,9 @@ public final class FlagLocks {
             if (locks.length == 0) {
                 noLock = true;
             } else if (value == taken) {
+                if (mine && holder == me) {
+                    return; // it has the object, and says so again
+                }
                 if (holder == NOBODY && takes) {
                     use.takes.incrementAndGet();
                     holder = me;

@@ -3,12 +3,21 @@ package com.example.agentfixture;
 import java.util.List;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicIntegerFieldUpdater;
+import java.util.concurrent.atomic.AtomicLong;
+import java.util.concurrent.atomic.AtomicLongFieldUpdater;
 
 /** Parties that count themselves in and compare the count with how many there are (#2266). */
 public class CountedUp {
 
     private static final AtomicIntegerFieldUpdater<CountedUp> FIELD =
             AtomicIntegerFieldUpdater.newUpdater(CountedUp.class, "field");
+
+    private static final AtomicLongFieldUpdater<CountedUp> LONG_FIELD =
+            AtomicLongFieldUpdater.newUpdater(CountedUp.class, "longField");
+
+    private final AtomicLong bytes = new AtomicLong();
+    private final AtomicLong allBytes = new AtomicLong();
+    volatile long longField;
 
     private final AtomicInteger done = new AtomicInteger();
     private final AtomicInteger total = new AtomicInteger();
@@ -68,6 +77,92 @@ public class CountedUp {
 
     public boolean throughAnUpdater() {
         return FIELD.incrementAndGet(this) == parties.length;
+    }
+
+    public boolean longEqualToTheNumber() {
+        return bytes.incrementAndGet() == parties.length;
+    }
+
+    public boolean theLongNumberFirst() {
+        long all = parties.length;
+        return all == bytes.addAndGet(1L);
+    }
+
+    public boolean longNotYet() {
+        if (bytes.incrementAndGet() != parties()) {
+            return false;
+        }
+        return true;
+    }
+
+    public boolean longAtLeast() {
+        return bytes.incrementAndGet() >= parties.length;
+    }
+
+    public boolean longAtMostFirst() {
+        return parties.length <= bytes.incrementAndGet();
+    }
+
+    public boolean longKeptInALocal() {
+        long all = parties.length;
+        long count = bytes.incrementAndGet();
+        return count == all;
+    }
+
+    public boolean longAssignedInTheTest() {
+        long count;
+        return (count = bytes.incrementAndGet()) == parties.length && count > 0;
+    }
+
+    public boolean theLongBefore() {
+        return bytes.getAndIncrement() == parties.length - 1L;
+    }
+
+    public boolean throughALongUpdater() {
+        return LONG_FIELD.incrementAndGet(this) == parties.length;
+    }
+
+    /** {@return whether the count of an {@code int} counter met a {@code long}} */
+    public boolean anIntAgainstALong() {
+        long all = parties.length;
+        return done.incrementAndGet() == all;
+    }
+
+    public boolean longOverTheLimit() {
+        return bytes.incrementAndGet() > parties.length;
+    }
+
+    /** {@return whether the count is one, asked after a limit check that the count just met} */
+    public boolean aLimitAndThenAnotherLook() {
+        long count = bytes.incrementAndGet();
+        if (count > parties.length) {
+            return false;
+        }
+        return count == 1L;
+    }
+
+    public boolean theLongLimitUnder() {
+        return parties.length < bytes.incrementAndGet();
+    }
+
+    public boolean noLongSlotLeft() {
+        return bytes.getAndIncrement() >= parties.length;
+    }
+
+    /** A gauge, kept while another {@code long} counter that only goes up passes the same number. */
+    public boolean whileAnotherLongGoesUp() {
+        long now = bytes.incrementAndGet();
+        allBytes.incrementAndGet();
+        return now == parties.length;
+    }
+
+    /** {@return how the count compares with the number, by a branch for each answer} */
+    public int comparedBothWays() {
+        long count = bytes.incrementAndGet();
+        if (count < parties.length) {
+            return -1;
+        }
+        return count > parties.length ? 1 : 0;
     }
 
     /** {@return whether the caller is one too many: the last one let in has waited for nobody} */
@@ -198,6 +293,10 @@ public class CountedUp {
 
     public void leave() {
         done.decrementAndGet();
+    }
+
+    public void longLeave() {
+        bytes.decrementAndGet();
     }
 
     public void startAgain() {

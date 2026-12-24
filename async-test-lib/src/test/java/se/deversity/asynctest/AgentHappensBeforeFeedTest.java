@@ -28,6 +28,7 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.concurrent.LinkedBlockingQueue;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
@@ -2564,6 +2565,295 @@ class AgentHappensBeforeFeedTest {
                 "the output was read before the get, which orders nothing after the task");
         assertTrue(submissionReported(Submission.UNWOVEN),
                 "the unwoven twin: nothing told the model");
+    }
+
+    /** What the thread that did not submit does with the future it was given. */
+    private enum Elsewhere {
+        GET, POLL_IS_DONE, JOIN, STAGE, GET_AFTER_THE_SUBMITTER, READ_FIRST, GET_ANOTHER
+    }
+
+    /**
+     * One thread submits a task that writes an output, and another, which got the future through a
+     * plain field, waits for it and reads the output (#2278). Nothing else orders the two.
+     */
+    @SuppressWarnings("unchecked")
+    private static boolean observedElsewhereReported(Elsewhere how) throws Exception {
+        RaceConditionDetector detector = new RaceConditionDetector();
+        Box output = new Box();
+        ExecutorService writers = Executors.newSingleThreadExecutor();
+        ExecutorService others = Executors.newSingleThreadExecutor();
+        AtomicReference<Future<Object>> shared = new AtomicReference<>();
+        AtomicReference<Future<Object>> unrelated = new AtomicReference<>();
+        AtomicReference<Throwable> failed = new AtomicReference<>();
+        try {
+            Runnable write = () -> {
+                output.value = 1;
+                detector.recordFieldWrite(output, "value");
+            };
+            Thread submitter = new Thread(() -> {
+                Object future = how == Elsewhere.JOIN || how == Elsewhere.STAGE
+                        ? AgentConcurrencyUtilHooks.runAsync(write, writers)
+                        : AgentConcurrencyUtilHooks.submit(writers, write);
+                shared.set((Future<Object>) future);
+                unrelated.set((Future<Object>) AgentConcurrencyUtilHooks.submit(others, () -> { }));
+                if (how == Elsewhere.GET_AFTER_THE_SUBMITTER) {
+                    try {
+                        AgentConcurrencyUtilHooks.get(shared.get());
+                    } catch (InterruptedException | ExecutionException e) {
+                        failed.set(e);
+                    }
+                }
+            });
+            submitter.start();
+            submitter.join(); // unwoven, as the reference is: it orders nothing here
+            Thread observer = new Thread(() -> {
+                try {
+                    Future<Object> future = shared.get();
+                    switch (how) {
+                        case GET, GET_AFTER_THE_SUBMITTER -> AgentConcurrencyUtilHooks.get(future);
+                        case POLL_IS_DONE -> {
+                            while (!AgentConcurrencyUtilHooks.isDone(future)) {
+                                Thread.onSpinWait();
+                            }
+                        }
+                        case JOIN -> AgentConcurrencyUtilHooks.join((CompletableFuture<Object>) future);
+                        case STAGE -> {
+                            future.get(); // unwoven: only so that the stage runs on this thread
+                            AgentConcurrencyUtilHooks.thenRun((CompletableFuture<Object>) future,
+                                    () -> detector.recordFieldRead(output, "value"));
+                        }
+                        case READ_FIRST -> {
+                            future.get();
+                            detector.recordFieldRead(output, "value");
+                            AgentConcurrencyUtilHooks.get(future);
+                        }
+                        case GET_ANOTHER -> {
+                            future.get();
+                            AgentConcurrencyUtilHooks.get(unrelated.get());
+                        }
+                        default -> throw new AssertionError(how);
+                    }
+                    if (how != Elsewhere.STAGE && how != Elsewhere.READ_FIRST) {
+                        detector.recordFieldRead(output, "value");
+                    }
+                } catch (Throwable thrown) { // NOPMD AvoidCatchingThrowable - asserted on the test thread
+                    failed.set(thrown);
+                }
+            });
+            observer.start();
+            observer.join();
+        } finally {
+            writers.shutdownNow();
+            others.shutdownNow();
+        }
+        assertNull(failed.get(), "the set-up failed");
+        return detector.analyzeRaceConditions().hasIssues();
+    }
+
+    @Test
+    @DisplayName("a future observed on a thread that did not submit it orders that thread after the task (#2278)")
+    void aFutureGotByAnotherThreadPublishes() throws Exception {
+        for (Elsewhere how : List.of(Elsewhere.GET, Elsewhere.POLL_IS_DONE, Elsewhere.JOIN, Elsewhere.STAGE,
+                Elsewhere.GET_AFTER_THE_SUBMITTER)) {
+            assertFalse(observedElsewhereReported(how), how + ": the task had ended when the future said so");
+        }
+        assertTrue(observedElsewhereReported(Elsewhere.READ_FIRST), "read before the woven get");
+        assertTrue(observedElsewhereReported(Elsewhere.GET_ANOTHER), "the result of another task says nothing");
+    }
+
+    /**
+     * A future that is done although its task still runs, by {@code finish}, and that a thread sees done after
+     * the task has written its output all the same (#2278 review).
+     */
+    private static boolean outputOfAnAbandonedTaskReported(boolean completable, boolean bySubmitter,
+                                                           java.util.function.Consumer<Future<Object>> finish)
+            throws Exception {
+        RaceConditionDetector detector = new RaceConditionDetector();
+        Box output = new Box();
+        ExecutorService writers = Executors.newSingleThreadExecutor();
+        CountDownLatch started = new CountDownLatch(1);
+        CountDownLatch abandoned = new CountDownLatch(1);
+        AtomicReference<Throwable> failed = new AtomicReference<>();
+        AtomicReference<Future<Object>> shared = new AtomicReference<>();
+        Runnable write = () -> {
+            started.countDown();
+            try {
+                abandoned.await(); // unwoven, as every latch here: the model sees none of this order
+            } catch (InterruptedException e) {
+                failed.set(e);
+            }
+            output.value = 1;
+            detector.recordFieldWrite(output, "value");
+        };
+        Runnable observe = () -> {
+            assertTrue(AgentConcurrencyUtilHooks.isDone(shared.get()));
+            detector.recordFieldRead(output, "value");
+        };
+        Thread submitter = new Thread(() -> {
+            try {
+                shared.set((Future<Object>) (Object) (completable
+                        ? AgentConcurrencyUtilHooks.runAsync(write, writers)
+                        : AgentConcurrencyUtilHooks.submit(writers, write)));
+                started.await();
+                finish.accept(shared.get());
+                abandoned.countDown();
+                writers.shutdown();
+                assertTrue(writers.awaitTermination(30, TimeUnit.SECONDS));
+                if (bySubmitter) {
+                    observe.run();
+                }
+            } catch (Throwable thrown) { // NOPMD AvoidCatchingThrowable - asserted on the test thread
+                failed.set(thrown);
+            }
+        });
+        submitter.start();
+        submitter.join();
+        if (!bySubmitter) {
+            Thread observer = new Thread(() -> {
+                try {
+                    observe.run();
+                } catch (Throwable thrown) { // NOPMD AvoidCatchingThrowable - asserted on the test thread
+                    failed.set(thrown);
+                }
+            });
+            observer.start();
+            observer.join();
+        }
+        assertNull(failed.get(), "the set-up failed");
+        return detector.analyzeRaceConditions().hasIssues();
+    }
+
+    @Test
+    @DisplayName("a future done by a cancel, a timeout or a complete says nothing of what its task did (#2278)")
+    void aFutureItsTaskDidNotCompletePublishesNothing() throws Exception {
+        for (boolean bySubmitter : new boolean[] {true, false}) {
+            assertTrue(outputOfAnAbandonedTaskReported(false, bySubmitter, future -> future.cancel(false)),
+                    "a cancelled FutureTask, seen by its submitter: " + bySubmitter);
+            assertTrue(outputOfAnAbandonedTaskReported(true, bySubmitter, future -> future.cancel(false)),
+                    "a cancelled CompletableFuture, seen by its submitter: " + bySubmitter);
+            assertTrue(outputOfAnAbandonedTaskReported(true, bySubmitter,
+                    future -> ((CompletableFuture<Object>) future).complete(null)),
+                    "a value of somebody else's, seen by its submitter: " + bySubmitter);
+        }
+    }
+
+    @Test
+    @DisplayName("a minimal stage, which refuses isDone and isCancelled, runs as it does without the agent (#2278)")
+    void aMinimalStageIsNotAsked() {
+        CompletableFuture<Object> composed = AgentConcurrencyUtilHooks.thenCompose(
+                AgentConcurrencyUtilHooks.supplyAsync(() -> 1),
+                value -> CompletableFuture.completedStage(value));
+        assertEquals(1, AgentConcurrencyUtilHooks.join(composed));
+
+        CompletableFuture<Object> source = new CompletableFuture<>();
+        java.util.concurrent.CompletionStage<Object> mapped =
+                AgentConcurrencyUtilHooks.thenApply(source.minimalCompletionStage(), value -> value + "!");
+        AgentConcurrencyUtilHooks.complete(source, "done");
+        assertEquals("done!", mapped.toCompletableFuture().join());
+    }
+
+    /** A future whose own answer asks it again, through the hook the agent weaves into it. */
+    private static final class AsksItself extends CompletableFuture<Object> {
+
+        @Override
+        public boolean isCancelled() {
+            return AgentConcurrencyUtilHooks.isDone(erased(this)) && super.isCancelled();
+        }
+    }
+
+    @Test
+    @DisplayName("a future whose isCancelled asks its own isDone answers as it does without the agent (#2278)")
+    void aFutureThatAsksItselfIsAskedOnce() throws Exception {
+        AsksItself kept = new AsksItself();
+        kept.complete("v");
+        assertEquals("v", AgentConcurrencyUtilHooks.join(kept));
+        assertEquals("v", AgentConcurrencyUtilHooks.get(kept));
+        assertTrue(AgentConcurrencyUtilHooks.isDone(erased(kept)));
+
+        CompletableFuture<Object> plain = new CompletableFuture<>() { };
+        plain.cancel(false);
+        assertTrue(FinishedFutures.isCancelled(plain), "a subclass that leaves the answer to the JDK is asked");
+    }
+
+    /** A future that asks another the first time it is asked, and keeps what it found. */
+    private static final class Caching extends CompletableFuture<Object> {
+
+        private final java.util.concurrent.Future<Object> inner;
+        private final RaceConditionDetector detector;
+        private boolean read;
+
+        Caching(java.util.concurrent.Future<Object> inner, RaceConditionDetector detector) {
+            this.inner = inner;
+            this.detector = detector;
+        }
+
+        @Override
+        public boolean isDone() {
+            if (!read) {
+                read = true;
+                try {
+                    detector.recordFieldRead(AgentConcurrencyUtilHooks.get(inner), "value");
+                } catch (InterruptedException | ExecutionException e) {
+                    throw new AssertionError(e);
+                }
+                complete("v");
+            }
+            return super.isDone();
+        }
+    }
+
+    @Test
+    @DisplayName("what a future's isDone reads after a get of its own is ordered, whoever asked (#2278)")
+    void aGetInsideAnAnswerOrders() throws Exception {
+        RaceConditionDetector detector = new RaceConditionDetector();
+        FutureTask<Object> task = boxWritingTask(detector);
+        Thread runner = new Thread(() -> AgentConcurrencyUtilHooks.futureTaskRun(task));
+        runner.start();
+        runner.join();
+        assertEquals("v", AgentConcurrencyUtilHooks.get(new Caching(task, detector)));
+        assertFalse(detector.analyzeRaceConditions().hasIssues(), "the get came before the read");
+    }
+
+    @Test
+    @DisplayName("a future that refuses isDone still hands out its value (#2278)")
+    void aFutureThatRefusesIsDoneIsStillRead() throws Exception {
+        CompletableFuture<Object> refusing = new CompletableFuture<>() {
+            @Override
+            public boolean isDone() {
+                throw new UnsupportedOperationException();
+            }
+        };
+        refusing.complete("v");
+        assertEquals("v", AgentConcurrencyUtilHooks.join(refusing));
+        assertEquals("v", AgentConcurrencyUtilHooks.get(refusing));
+        assertEquals("v", AgentConcurrencyUtilHooks.get(refusing, 1, java.util.concurrent.TimeUnit.SECONDS));
+        assertEquals("v", AgentConcurrencyUtilHooks.join(AgentConcurrencyUtilHooks.anyOf(
+                new CompletableFuture<?>[] {refusing})));
+    }
+
+    @Test
+    @DisplayName("a FutureTask cancelled while its caller runs it says nothing of what the callable did (#2278)")
+    void aCancelledDirectRunPublishesNothing() throws InterruptedException {
+        RaceConditionDetector detector = new RaceConditionDetector();
+        Box output = new Box();
+        CountDownLatch started = new CountDownLatch(1);
+        CountDownLatch cancelled = new CountDownLatch(1);
+        FutureTask<Object> task = new FutureTask<>(() -> {
+            started.countDown();
+            cancelled.await();
+            output.value = 1;
+            detector.recordFieldWrite(output, "value");
+            return null;
+        });
+        Thread runner = new Thread(() -> AgentConcurrencyUtilHooks.futureTaskRun(task));
+        runner.start();
+        started.await();
+        task.cancel(false);
+        cancelled.countDown();
+        runner.join();
+        assertTrue(AgentConcurrencyUtilHooks.isDone(task));
+        detector.recordFieldRead(output, "value");
+        assertTrue(detector.analyzeRaceConditions().hasIssues(), "the callable ran on after the cancel");
     }
 
     /**

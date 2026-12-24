@@ -91,8 +91,10 @@ final class LockNestings {
         final @Nullable CarriedLocks carried;
         private final HappensBefore.Stamp[] stamps;
         private final int[] rounds;
+        private final SignalHandOffs signals;
 
-        EdgeRecord(long threadId, boolean helper, Guarded guarded) {
+        EdgeRecord(long threadId, boolean helper, Guarded guarded, SignalHandOffs signals) {
+            this.signals = signals;
             this.threadId = threadId;
             this.helper = helper;
             this.guard = guarded.guard;
@@ -125,7 +127,9 @@ final class LockNestings {
                 for (int j = 0; j < other.stamps.length; j++) {
                     if (rounds[i] == other.rounds[j]
                             && !HappensBefore.ordered(threadId, stamps[i], other.threadId, other.stamps[j])
-                            && !HappensBefore.ordered(other.threadId, other.stamps[j], threadId, stamps[i])) {
+                            && !HappensBefore.ordered(other.threadId, other.stamps[j], threadId, stamps[i])
+                            && !signals.ordered(threadId, stamps[i], other.stamps[j], rounds[i])
+                            && !signals.ordered(other.threadId, other.stamps[j], stamps[i], rounds[i])) {
                         return true;
                     }
                 }
@@ -247,24 +251,18 @@ final class LockNestings {
         /** {@return the locks this thread holds and those its own work came with, {@code null} for none} */
         @Nullable CarriedLocks handOver(@Nullable CarriedLocks carried) {
             dropStaleHolds();
-            int more = carried == null ? 0 : carried.locks.length;
-            if (size + more == 0) {
-                return null;
+            if (size == 0) {
+                return carried;
             }
-            IdentityKey[] locks = new IdentityKey[size + more];
-            boolean[] modes = new boolean[size + more];
-            long[] holders = new long[size + more];
+            IdentityKey[] locks = new IdentityKey[size];
+            boolean[] modes = new boolean[size];
+            long[] holders = new long[size];
             for (int i = 0; i < size; i++) {
                 locks[i] = keyAt(i);
                 modes[i] = shared[i];
                 holders[i] = threadId;
             }
-            if (carried != null) {
-                System.arraycopy(carried.locks, 0, locks, size, more);
-                System.arraycopy(carried.shared, 0, modes, size, more);
-                System.arraycopy(carried.holders, 0, holders, size, more);
-            }
-            return new CarriedLocks(locks, modes, holders);
+            return CarriedLocks.both(new CarriedLocks(locks, modes, holders), carried);
         }
 
         /** {@return whether {@link #heldByCurrentThread} can tell for {@code lock}} */
@@ -324,7 +322,8 @@ final class LockNestings {
             return Thread.holdsLock(lock);
         }
 
-        void acquire(Object lock, boolean blocking, boolean unseenExit, boolean sharedHold, int round) {
+        void acquire(Object lock, boolean blocking, boolean unseenExit, boolean sharedHold, int round,
+                     SignalHandOffs signals) {
             dropStaleHolds();
             boolean confirmHold = unseenExit || (helper && answers(lock));
             int index = indexOf(lock);
@@ -339,6 +338,9 @@ final class LockNestings {
                 shared[index] = exclusiveCounts[index] == 0;
                 return;
             }
+            for (int held = 0; signals.any() && held < size; held++) {
+                signals.holding(heldLocks[held], round); // before the edges: they come after what was signalled
+            }
             IdentityKey key = null;
             if (blocking) {
                 // Every lock still held is nested by the one we are taking now: "while holding
@@ -347,6 +349,9 @@ final class LockNestings {
                 for (int held = 0; held < size; held++) {
                     if (!helper || answers(heldLocks[held])) {
                         key = recordEdge(held, lock, key, round);
+                        if (helper) {
+                            signals.helperNested();
+                        }
                     }
                 }
             }
