@@ -31,6 +31,7 @@ import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.ScheduledThreadPoolExecutor;
 import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.UnaryOperator;
@@ -163,8 +164,12 @@ class HandedOverTasksWeavingTest {
     void eachRunComesAfterTheOneBefore() throws InterruptedException {
         for (HandedOverBean.Repeating how : HandedOverBean.Repeating.values()) {
             Set<Thread> threads = ConcurrentHashMap.newKeySet();
-            assertEquals(List.of(), onAPool(pool -> new HandedOverBean().updateInEachRun(pool, how, 100,
-                    () -> threads.add(Thread.currentThread()))), how.name());
+            AtomicInteger runs = new AtomicInteger();
+            long end = System.nanoTime() + TimeUnit.SECONDS.toNanos(20);
+            assertEquals(List.of(), onAPool(pool -> new HandedOverBean().updateInEachRun(pool, how, () -> {
+                threads.add(Thread.currentThread());
+                return (runs.incrementAndGet() >= 100 && threads.size() == 2) || System.nanoTime() - end > 0;
+            })), how.name());
             assertEquals(2, threads.size(), "both threads of the pool ran it, or this shows nothing");
             CountDownLatch ran = new CountDownLatch(3);
             assertEquals(List.of(), onAPool(pool -> new HandedOverBean().updateOnceTheRepeatingEnded(pool, how,

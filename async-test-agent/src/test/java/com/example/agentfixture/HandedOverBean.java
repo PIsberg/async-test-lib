@@ -20,6 +20,7 @@ import java.util.concurrent.ScheduledFuture;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.function.BooleanSupplier;
 import java.util.function.Consumer;
 
 /**
@@ -155,13 +156,13 @@ public class HandedOverBean {
         return ++box.value;
     }
 
-    /** Writes, has a task update in each of its runs until it fails, and updates once the future says so. */
-    public int updateInEachRun(ScheduledExecutorService pool, Repeating how, int runs, Runnable running)
+    /** Writes, has a task update in each of its runs until it fails in the last, and updates once the future says so. */
+    public int updateInEachRun(ScheduledExecutorService pool, Repeating how, BooleanSupplier isLast)
             throws InterruptedException {
         box.value = 0;
         Future<?> failing = repeat(pool, how, () -> {
-            running.run();
-            if (++box.value == runs) {
+            ++box.value;
+            if (isLast.getAsBoolean()) {
                 throw new IllegalStateException("enough");
             }
         });
@@ -169,7 +170,7 @@ public class HandedOverBean {
             failing.get();
             return -1;
         } catch (ExecutionException e) {
-            return ++box.value == runs + 1 ? 1 : -1;
+            return ++box.value;
         }
     }
 
