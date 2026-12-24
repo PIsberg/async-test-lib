@@ -1644,6 +1644,7 @@ public final class AgentConcurrencyUtilHooks {
     public static void obtrudeValue(CompletableFuture<Object> receiver, @Nullable Object value) {
         ControlledSchedule.point();
         noteObtrude(receiver);
+        FinishedFutures.aboutToBeReplaced(receiver);
         HappensBefore.release(receiver);
         boolean obtruded = false;
         try {
@@ -1669,6 +1670,7 @@ public final class AgentConcurrencyUtilHooks {
     public static void obtrudeException(CompletableFuture<Object> receiver, Throwable failure) {
         ControlledSchedule.point();
         noteObtrude(receiver);
+        FinishedFutures.aboutToBeReplaced(receiver);
         HappensBefore.release(receiver);
         boolean obtruded = false;
         try {
@@ -1702,9 +1704,12 @@ public final class AgentConcurrencyUtilHooks {
         Object value;
         try {
             value = receiver.join();
-        } catch (CompletionException | CancellationException failed) {
+        } catch (CompletionException failed) {
             completionObserved(receiver);
             throw failed;
+        } catch (CancellationException cancelled) {
+            cancellationObserved(receiver);
+            throw cancelled;
         } finally {
             LockOrderValidator.waitEnded(lockScope);
             siblingWaitEnds(siblingPool);
@@ -1740,7 +1745,7 @@ public final class AgentConcurrencyUtilHooks {
             failureRead(receiver);
             throw failed;
         } catch (CancellationException cancelled) {
-            completionObserved(receiver);
+            cancellationObserved(receiver);
             throw cancelled;
         } finally {
             LockOrderValidator.waitEnded(lockScope);
@@ -1784,7 +1789,7 @@ public final class AgentConcurrencyUtilHooks {
             failureRead(receiver);
             throw failed;
         } catch (CancellationException cancelled) {
-            completionObserved(receiver);
+            cancellationObserved(receiver);
             throw cancelled;
         } catch (TimeoutException late) {
             // The caller stops waiting: what the task writes from here on outlives its deadline (#2186).
@@ -4334,7 +4339,6 @@ public final class AgentConcurrencyUtilHooks {
                                                               @Nullable Object value, long timeout,
                                                               TimeUnit unit) {
         ControlledSchedule.point();
-        FinishedFutures.timeoutMayComplete(receiver);
         CompletableFuture<Object> bounded = receiver.completeOnTimeout(value, timeout, unit);
         AgentDeadlineHooks.bound(bounded, true);
         return bounded;
@@ -4439,9 +4443,12 @@ public final class AgentConcurrencyUtilHooks {
         Object value;
         try {
             value = receiver.getNow(valueIfAbsent);
-        } catch (CompletionException | CancellationException failed) {
+        } catch (CompletionException failed) {
             completionObserved(receiver);
             throw failed;
+        } catch (CancellationException cancelled) {
+            cancellationObserved(receiver);
+            throw cancelled;
         }
         seen(receiver, done || value != valueIfAbsent); // NOPMD CompareObjectsWithEquals - identity
         return value;
@@ -4476,13 +4483,19 @@ public final class AgentConcurrencyUtilHooks {
         HappensBefore.release(receiver);
         boolean cancelled = false;
         try {
-            cancelled = receiver.cancel(mayInterruptIfRunning);
+            // Its own cancel answers true to one that came second as well; this is what it does, and says who was first.
+            cancelled = receiver.getClass() == CompletableFuture.class
+                    ? !receiver.isDone()
+                            && ((CompletableFuture<?>) receiver).completeExceptionally(new CancellationException())
+                    : receiver.cancel(mayInterruptIfRunning);
         } finally {
-            if (!cancelled) {
+            if (cancelled) {
+                FinishedFutures.madeDone(receiver);
+            } else {
                 HappensBefore.retract(receiver);
             }
         }
-        return cancelled;
+        return cancelled || FinishedFutures.isCancelled(receiver);
     }
 
     /**
@@ -10413,6 +10426,12 @@ public final class AgentConcurrencyUtilHooks {
      */
     private static void completionObserved(Object future) {
         observed(future, Submissions.forget(future));
+    }
+
+    /** As {@link #completionObserved} for a wait that threw because {@code future} was cancelled: its work may run on. */
+    private static void cancellationObserved(Future<?> future) {
+        Submissions.forget(future);
+        HappensBefore.acquire(future); // what a woven cancel released (#2288)
     }
 
     /** What {@link #completionObserved} does, given the work known to be behind {@code future}. */

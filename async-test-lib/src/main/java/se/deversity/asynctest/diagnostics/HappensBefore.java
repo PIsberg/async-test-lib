@@ -1345,6 +1345,34 @@ public final class HappensBefore {
     }
 
     /**
+     * {@return everything {@link #release} calls on {@code sync} have published by now, {@code null} for none}
+     * For a hand-off through a chain of objects: {@link #receive} of it is what {@link #acquire} does.
+     *
+     * @param sync the object the hand-off goes through, compared by identity; {@code null} for none
+     * @since 1.17.0
+     */
+    @API(status = Status.INTERNAL, since = "1.17.0")
+    public static @Nullable Stamp released(@Nullable Object sync) {
+        SyncClock clock = sync == null ? null : SYNC.get(new IdentityKey.Weak(sync, null));
+        return clock == null ? null : clock.get();
+    }
+
+    /**
+     * {@return a stamp that covers both, {@code null} when neither is one} One of the two when it covers the other.
+     *
+     * @param one   a stamp, or {@code null}
+     * @param other a stamp, or {@code null}
+     * @since 1.17.0
+     */
+    @API(status = Status.INTERNAL, since = "1.17.0")
+    public static @Nullable Stamp merged(@Nullable Stamp one, @Nullable Stamp other) {
+        if (one == null || other == null) {
+            return one == null ? other : one;
+        }
+        return one.join(other, NO_OWNER);
+    }
+
+    /**
      * {@link #handOff} for a task being submitted. The stamp also names this one submission: it counts
      * the calling thread one step past its last launch, so who knows of that one does not seem to know
      * of this (#2262).

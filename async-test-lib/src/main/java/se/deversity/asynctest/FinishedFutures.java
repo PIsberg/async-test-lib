@@ -3,11 +3,10 @@ package se.deversity.asynctest;
 import java.lang.ref.WeakReference;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
-import java.util.Collections;
 import java.util.Deque;
 import java.util.IdentityHashMap;
+import java.util.Iterator;
 import java.util.List;
-import java.util.Set;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionException;
 import java.util.concurrent.Future;
@@ -16,7 +15,6 @@ import java.util.concurrent.atomic.AtomicReferenceArray;
 import org.jspecify.annotations.Nullable;
 
 import se.deversity.asynctest.AgentHandOffHooks.Handed;
-import se.deversity.asynctest.AgentHandOffHooks.HandedTask;
 import se.deversity.asynctest.AgentHandOffHooks.Submissions;
 import se.deversity.asynctest.diagnostics.HappensBefore;
 
@@ -55,7 +53,9 @@ final class FinishedFutures {
      * nothing of the user's.
      *
      * <p>A task or a stage function that ended is a stamp. A future made of others, an {@code allOf}, a copy, a
-     * stage whose function returned another or was never called, is the outcomes it {@link #follows}.
+     * stage whose function returned another or was never called, is the outcomes it {@link #follows}. The first
+     * thread that finds the future done settles which it was, into one {@link Answer}, and the outcome lets go of
+     * what it followed: a loop that joins each link of a chain it grows would walk all of it every time.
      */
     static final class Outcome {
 
@@ -64,10 +64,19 @@ final class FinishedFutures {
 
         private volatile HappensBefore.@Nullable Stamp finished;
 
-        /** Set when a woven call made the future done, or a timeout did, rather than what it waits for (#2288). */
+        /** Set when a woven call made the future done rather than what it waits for (#2288). */
         private volatile boolean elsewhere;
 
         private volatile List<Outcome> follows = List.of();
+
+        /** What a thread that found the future done made of all this, for good; set before {@link #follows} is dropped. */
+        private volatile @Nullable Answer answer;
+
+        /**
+         * What holds for the future since a woven {@code obtrude} on it, done already, replaced its result. What
+         * followed it keeps this outcome.
+         */
+        private volatile @Nullable Outcome replacedBy;
 
         /** Whether one of {@link #follows} is enough, as for an {@code anyOf}. */
         private final boolean any;
@@ -112,8 +121,21 @@ final class FinishedFutures {
             return known != null && known.refersTo(asked);
         }
 
+        /** {@return whether the future is done, or was collected, which one still to be done by its work is not} */
+        private boolean isOver() {
+            WeakReference<Object> known = future;
+            if (known == null) {
+                return false;
+            }
+            Object still = known.get();
+            return still == null || (ANSWERED_BY_THE_JDK.get(still.getClass()) && isDone(still));
+        }
+
         /** {@return whether the future is known not to be done yet} */
         private boolean isPending() {
+            if (answer != null) {
+                return false;
+            }
             Object known = future();
             if (known instanceof Future<?> asked && ANSWERED_BY_THE_JDK.get(known.getClass())) {
                 try {
@@ -140,10 +162,114 @@ final class FinishedFutures {
         }
     }
 
+    /** What made one future done: everything its reader comes after, {@code null} when nothing is known. */
+    private record Answer(HappensBefore.@Nullable Stamp stamp) {
+        static final Answer NOTHING = new Answer(null);
+    }
+
+    /** One outcome on the way to an answer: what is known of it by now, and which others are still to be asked. */
+    private static final class Visit {
+
+        private final Outcome outcome;
+
+        /** Whether no later look can find more. Asked first: what is read after it is then complete. */
+        private final boolean over;
+
+        private final Iterator<Outcome> toAsk;
+
+        private HappensBefore.@Nullable Stamp stamp;
+
+        Visit(Outcome outcome) {
+            this.outcome = outcome;
+            this.over = outcome.isOver();
+            Object future = outcome.future();
+            // What a woven complete or cancel released.
+            this.stamp = future instanceof CompletableFuture ? HappensBefore.released(future) : null;
+            List<Outcome> follows = List.of();
+            if (!outcome.elsewhere && !outcome.waits()
+                    && (future == null || !(isCancelled(future) || failedByItself(future)))) {
+                heard(outcome.finished);
+                follows = outcome.follows;
+                if (outcome.any) {
+                    follows = follows.stream().filter(one -> !one.isPending()).toList();
+                }
+            } // else its work may be running still
+            Answer settledMeanwhile = outcome.answer;
+            if (settledMeanwhile != null) { // and what it followed is gone
+                heard(settledMeanwhile.stamp());
+                follows = List.of();
+            }
+            this.toAsk = follows.iterator();
+        }
+
+        void heard(HappensBefore.@Nullable Stamp more) {
+            stamp = HappensBefore.merged(stamp, more);
+        }
+
+        Answer end() {
+            Answer answer = stamp == null ? Answer.NOTHING : new Answer(stamp);
+            if (over) {
+                outcome.answer = answer;
+                outcome.follows = List.of();
+            }
+            return answer;
+        }
+    }
+
+    /**
+     * {@return what made the done future of {@code first} done} A loop, each outcome once: a chain of futures is
+     * as long as the program made it, and two of a pair may follow the same one (#2288).
+     */
+    private static Answer answerOf(Outcome first) {
+        Answer known = first.answer;
+        if (known != null) {
+            return known;
+        }
+        Visit visit = new Visit(first);
+        if (!visit.toAsk.hasNext()) { // most futures have a task or a function behind them
+            return visit.end();
+        }
+        IdentityHashMap<Outcome, Answer> asked = new IdentityHashMap<>();
+        Deque<Visit> path = new ArrayDeque<>();
+        for (;;) {
+            if (visit.toAsk.hasNext()) {
+                Outcome next = visit.toAsk.next();
+                // One on the path is marked too, should a future ever follow itself.
+                Answer answer = next.answer != null ? next.answer : asked.putIfAbsent(next, Answer.NOTHING);
+                if (answer != null) {
+                    visit.heard(answer.stamp());
+                } else {
+                    path.push(visit);
+                    visit = new Visit(next);
+                }
+            } else {
+                Answer answer = visit.end();
+                if (path.isEmpty()) {
+                    return answer;
+                }
+                asked.put(visit.outcome, answer);
+                visit = path.pop();
+                visit.heard(answer.stamp());
+            }
+        }
+    }
+
+    /** {@return what this thread or the table knows of {@code future}, {@code null} for nothing} */
+    private static @Nullable Outcome known(Object future) {
+        return latest(future, Submissions.peek(future));
+    }
+
+    private static @Nullable Outcome latest(Object future, @Nullable Handed mine) {
+        Outcome latest = mine != null ? mine.outcome : outcomeOf(future);
+        while (latest != null && latest.replacedBy != null) {
+            latest = latest.replacedBy;
+        }
+        return latest;
+    }
+
     /** {@return how {@code future} comes to be done, as far as this thread or the table knows} */
     static Outcome of(Object future) {
-        Handed mine = Submissions.peek(future);
-        Outcome known = mine != null ? mine.outcome : outcomeOf(future);
+        Outcome known = known(future);
         if (known != null) {
             return known;
         }
@@ -169,74 +295,45 @@ final class FinishedFutures {
      * @param mine the work the calling thread remembers behind it, {@code null} when it remembers none
      */
     static void observed(Object future, @Nullable Handed mine) {
-        Outcome outcome = mine != null ? mine.outcome : outcomeOf(future);
+        Outcome outcome = latest(future, mine);
         if (outcome == null) {
             if (future instanceof CompletableFuture) {
                 HappensBefore.acquire(future); // what a woven complete released
             }
             return;
         }
-        observedAll(after(outcome));
+        HappensBefore.receive(answerOf(outcome).stamp());
     }
 
-    /**
-     * Orders the calling thread after each of {@code first} and what those follow. A loop, each outcome once: a
-     * chain of futures is as long as the program made it, and two of a pair may follow the same one (#2288).
-     */
-    static void observedAll(List<Outcome> first) {
-        List<Outcome> next = first;
-        for (int link = 0; link < 8 && next.size() == 1; link++) { // most chains end here, and need no set
-            next = after(next.get(0));
+    /** Orders the calling thread after what made each of {@code done} so. */
+    static void observedAll(List<Outcome> done) {
+        for (Outcome outcome : done) {
+            HappensBefore.receive(answerOf(outcome).stamp());
         }
-        if (next.isEmpty()) {
-            return;
-        }
-        Deque<Outcome> toFollow = new ArrayDeque<>(next);
-        Set<Outcome> followed = Collections.newSetFromMap(new IdentityHashMap<>());
-        for (Outcome outcome = toFollow.poll(); outcome != null; outcome = toFollow.poll()) {
-            if (followed.add(outcome)) {
-                toFollow.addAll(after(outcome));
-            }
-        }
-    }
-
-    /** Orders the calling thread after what is known of one done future, {@return what that one follows in turn} */
-    private static List<Outcome> after(Outcome outcome) {
-        Object future = outcome.future();
-        if (future instanceof CompletableFuture) {
-            HappensBefore.acquire(future); // what a woven complete or cancel released
-        }
-        if (outcome.elsewhere || outcome.waits()
-                || (future != null && (isCancelled(future) || failedByItself(future)))) {
-            return List.of(); // its work may be running still
-        }
-        HappensBefore.receive(outcome.finished);
-        List<Outcome> follows = outcome.follows;
-        return outcome.any ? follows.stream().filter(one -> !one.isPending()).toList() : follows;
     }
 
     /** Called when a woven call made {@code future} done, after it released: what the future waits for did not. */
     static void madeDone(Object future) {
-        Outcome outcome = outcomeOf(future);
-        if (outcome != null) {
-            outcome.elsewhere = true;
+        Outcome outcome = known(future);
+        if (outcome == null) {
+            return;
         }
+        if (outcome.answer == null) {
+            outcome.elsewhere = true;
+            return;
+        }
+        // Read as done before this: what followed it keeps that answer, and a reader from here on gets the new one.
+        Outcome again = new Outcome(false);
+        again.future = outcome.future;
+        again.elsewhere = true;
+        outcome.replacedBy = again;
     }
 
-    /**
-     * Called before a {@code completeOnTimeout} on {@code future}, whose value cannot be told from its work's own:
-     * looks, once it is done, whether what it waits for is.
-     */
-    static void timeoutMayComplete(CompletableFuture<Object> future) {
-        Handed mine = Submissions.peek(future);
-        if (mine != null && !(mine instanceof HandedTask) && future.getClass() == CompletableFuture.class
-                && !future.isDone()) {
-            Outcome outcome = mine.outcome;
-            future.whenComplete((value, failure) -> {
-                if (failure == null && outcome.waits()) {
-                    outcome.elsewhere = true;
-                }
-            });
+    /** Called before a woven {@code obtrude}, which may replace the result of a {@code future} others followed. */
+    static void aboutToBeReplaced(Object future) {
+        Outcome outcome = known(future);
+        if (outcome != null && isDone(future)) {
+            answerOf(outcome);
         }
     }
 
@@ -263,13 +360,36 @@ final class FinishedFutures {
         @Override
         protected Boolean computeValue(Class<?> type) {
             try {
-                return type.getMethod("isDone").getDeclaringClass().getClassLoader() == null
-                        && type.getMethod("isCancelled").getDeclaringClass().getClassLoader() == null;
+                return isOfTheJdk(type, "isDone") && isOfTheJdk(type, "isCancelled");
             } catch (NoSuchMethodException | LinkageError | SecurityException unknown) {
                 return false;
             }
         }
     };
+
+    private static boolean isOfTheJdk(Class<?> type, String method) throws NoSuchMethodException {
+        return type.getMethod(method).getDeclaringClass().getClassLoader() == null;
+    }
+
+    /** Whether a class of stage leaves {@code toCompletableFuture} to the JDK. */
+    private static final ClassValue<Boolean> CONVERTED_BY_THE_JDK = new ClassValue<>() {
+        @Override
+        protected Boolean computeValue(Class<?> type) {
+            try {
+                return isOfTheJdk(type, "toCompletableFuture");
+            } catch (NoSuchMethodException | LinkageError | SecurityException unknown) {
+                return false;
+            }
+        }
+    };
+
+    /**
+     * {@return whether a stage whose function returned {@code result} waits for that very object} The JDK asks it
+     * for its {@code toCompletableFuture}, and one that answers for itself may name another.
+     */
+    static boolean isWaitedForItself(@Nullable Object result) {
+        return result instanceof CompletableFuture && CONVERTED_BY_THE_JDK.get(result.getClass());
+    }
 
     /**
      * {@return whether {@code future} says it is done} One that throws a {@code RuntimeException} instead does

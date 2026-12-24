@@ -288,6 +288,11 @@ class FutureFinishedElsewhereTest {
                 case COMPLETE -> assertTrue(AgentConcurrencyUtilHooks.complete(made, null));
                 case COMPLETE_EXCEPTIONALLY -> assertTrue(
                         AgentConcurrencyUtilHooks.completeExceptionally(made, new IllegalStateException("mine")));
+                case COMPLETE_ON_TIMEOUT -> { // nothing but a look while the work runs can tell this value from its own
+                    while (!AgentConcurrencyUtilHooks.isDone(made)) {
+                        Thread.onSpinWait();
+                    }
+                }
                 default -> untilDone(made);
             }
             abandoned.countDown();

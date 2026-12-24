@@ -570,7 +570,7 @@ final class AgentHandOffHooks {
             AsyncTestContext lentBefore = begin();
             try {
                 Object result = ((Function<@Nullable Object, @Nullable Object>) function).apply(value);
-                if (composing && result instanceof CompletableFuture) {
+                if (composing && FinishedFutures.isWaitedForItself(result)) {
                     composed = result;
                 }
                 return result;

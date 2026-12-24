@@ -453,9 +453,9 @@ Releases 1.13.2 and older are in [CHANGELOG-ARCHIVE.md](CHANGELOG-ARCHIVE.md).
   woven now and publishes what its thread did, as `complete` does. A `get` or `join` that throws the
   `CancellationException` hears it too.
 
-- **An `allOf`, an `anyOf`, a `copy` or a composed stage that a cancel, a timeout or a `complete` made done no
+- **An `allOf`, an `anyOf`, a `copy` or a composed stage that a `cancel`, an `orTimeout` or a `complete` made done no
   longer orders its reader after the work behind it** (#2288). That work may be running still, so a race with it
-  was hidden.
+  was hidden. A `completeOnTimeout` is told apart when the future is read while that work still runs.
 
 - **A future made of others orders a thread that did not make it.** What an `allOf` waited for, and the future a
   composing function returned, were known to the thread that made the future alone.
