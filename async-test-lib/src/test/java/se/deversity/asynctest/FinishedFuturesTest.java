@@ -23,6 +23,7 @@ import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
 
+import se.deversity.asynctest.FinishedFutures.Completion;
 import se.deversity.asynctest.diagnostics.RaceConditionDetector;
 import se.deversity.asynctest.telemetry.TelemetryRegistry;
 
@@ -398,6 +399,64 @@ class FinishedFuturesTest {
 
         assertEquals("first", AgentConcurrencyUtilHooks.join(copy));
         assertTrue(readIsReported(), "the refused complete made nothing done");
+    }
+
+    @Test
+    @DisplayName("a refused complete with the very value the work returned does not hide who completed the future")
+    void aRefusedCompletionWithTheSameValue() throws Exception {
+        Object shared = List.of(); // one object for everybody
+        CompletableFuture<Object> task = erased(AgentConcurrencyUtilHooks.supplyAsync(() -> {
+            awaitGoOn();
+            write();
+            return shared;
+        }));
+        Completion refused = Completion.of(task, shared); // began while the task ran
+        goOn.countDown();
+        untilDone(task);
+        boolean reported = onAThread(() -> {
+            AgentConcurrencyUtilHooks.join(task); // as a function would that ran inside the call
+            return readIsReported();
+        });
+        refused.returned(false);
+        assertFalse(reported, "the task made it done");
+    }
+
+    @Test
+    @DisplayName("a complete or a cancel that was refused found the future done, and comes after what made it so")
+    void aRefusedCallerComesAfterTheWork() throws Exception {
+        for (int how = 0; how < 3; how++) {
+            RaceConditionDetector races = new RaceConditionDetector(); // of its own: the calls are not ordered
+            Object box = new Object();
+            CompletableFuture<Object> task = erased(
+                    AgentConcurrencyUtilHooks.runAsync(() -> races.recordFieldWrite(box, "value")));
+            untilDone(task);
+            int asked = how;
+            assertFalse(onAThread(() -> {
+                assertFalse(switch (asked) {
+                    case 0 -> AgentConcurrencyUtilHooks.complete(task, "late");
+                    case 1 -> AgentConcurrencyUtilHooks.completeExceptionally(task, new IllegalStateException());
+                    default -> AgentConcurrencyUtilHooks.cancel(task, true);
+                });
+                races.recordFieldRead(box, "value");
+                return races.analyzeRaceConditions().hasIssues();
+            }), "call " + how);
+        }
+    }
+
+    @Test
+    @DisplayName("an answer is kept while a complete of some other future is under way")
+    void aCompleteOfAnotherFutureDelaysNothing() {
+        CompletableFuture<Object> child = CompletableFuture.completedFuture(null);
+        CompletableFuture<Object> parent = allOf(child);
+        CompletableFuture<Object> other = new CompletableFuture<>();
+        while (FinishedFutures.placeOf(other) != FinishedFutures.placeOf(parent)
+                && FinishedFutures.placeOf(other) != FinishedFutures.placeOf(child)) {
+            other = new CompletableFuture<>();
+        }
+        Completion underWay = Completion.of(other, "v");
+        AgentConcurrencyUtilHooks.join(parent);
+        assertEquals(List.of(), FinishedFutures.of(parent).follows(), "else a chain grown now is walked at every join");
+        underWay.returned(false);
     }
 
     /**

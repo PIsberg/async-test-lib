@@ -13,8 +13,8 @@ Releases 1.13.2 and older are in [CHANGELOG-ARCHIVE.md](CHANGELOG-ARCHIVE.md).
 - **A race between tasks handed over through `invokeAll`, `invokeAny`, a one-shot `schedule`, `completeAsync` or an
   `ExecutorCompletionService` is reported** (#2290). The agent counted a pool thread's accesses as the run's for a `submit`,
   an `execute`, a `supplyAsync` or `runAsync` and a stage function only, so two such tasks could race on a field unseen. The caller comes
-  after the tasks it waited for: all of an `invokeAll`, and of an `invokeAny` the one whose value it returned and those that had failed before
-  that, so a task that still runs when `invokeAny` returns can race with the caller. Periodic tasks, `ForkJoinTask`s and the
+  after the tasks it waited for: all of an `invokeAll`, and of an `invokeAny` the one whose value it returned and, on a
+  `ThreadPoolExecutor`, those that had failed before that, so a task that still runs when `invokeAny` returns can race with the caller. Periodic tasks, `ForkJoinTask`s and the
   subscribers of a `SubmissionPublisher` are still not followed.
 
 - **More ways to ask whether another thread is through order the one that asks.** With the agent, code that polled

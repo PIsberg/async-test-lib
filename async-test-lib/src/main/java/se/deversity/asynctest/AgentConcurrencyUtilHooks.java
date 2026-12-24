@@ -1654,7 +1654,15 @@ public final class AgentConcurrencyUtilHooks {
         } finally {
             completion.returned(completed); // already complete, or the call threw: nothing was published
         }
-        return completed;
+        return completed || foundDone(receiver);
+    }
+
+    /** {@return false} Orders the calling thread, whose call to make {@code future} done was refused, after what did. */
+    private static boolean foundDone(Future<?> future) {
+        if (FinishedFutures.isKnownDone(future)) {
+            observed(future, Submissions.peek(future));
+        }
+        return false;
     }
 
     /**
@@ -1676,7 +1684,7 @@ public final class AgentConcurrencyUtilHooks {
         } finally {
             completion.returned(completed);
         }
-        return completed;
+        return completed || foundDone(receiver);
     }
 
     /** Tells the run's obtrude detector: the call is the finding, whether or not it then throws. */
@@ -4326,7 +4334,7 @@ public final class AgentConcurrencyUtilHooks {
         }
         MissedSignalDetector.agentScheduleCalling();
         try {
-            return answered(receiver.completeAsync(handed == null ? supplier : handed));
+            return handedOver(answered(receiver.completeAsync(handed == null ? supplier : handed)), handed);
         } catch (RuntimeException | Error e) {
             MissedSignalDetector.agentScheduleThrew();
             throw e;
@@ -4356,11 +4364,18 @@ public final class AgentConcurrencyUtilHooks {
         }
         MissedSignalDetector.agentScheduleCalling();
         try {
-            return answered(receiver.completeAsync(handed == null ? supplier : handed, executor));
+            return handedOver(answered(receiver.completeAsync(handed == null ? supplier : handed, executor)), handed);
         } catch (RuntimeException | Error e) {
             MissedSignalDetector.agentScheduleThrew();
             throw e;
         }
+    }
+
+    private static CompletableFuture<Object> handedOver(CompletableFuture<Object> future, @Nullable HandedTask work) {
+        if (work != null) {
+            work.isBehind(future);
+        }
+        return future;
     }
 
     /** {@return {@code supplier} as work that may make {@code receiver} done, or {@code null} to hand it over as it is} */
@@ -4631,7 +4646,7 @@ public final class AgentConcurrencyUtilHooks {
         } finally {
             completion.returned(cancelled);
         }
-        return cancelled;
+        return cancelled || foundDone(receiver);
     }
 
     /**
@@ -9433,7 +9448,7 @@ public final class AgentConcurrencyUtilHooks {
     private static List<Runnable> unwrapped(List<Runnable> queued) {
         List<Runnable> unwrapped = null;
         for (int i = 0; i < queued.size(); i++) {
-            if (queued.get(i) instanceof HandedTask handed && handed.task instanceof Runnable task) {
+            if (queued.get(i) instanceof HandedTask handed && handed.task() instanceof Runnable task) {
                 handed.abandoned();
                 if (unwrapped == null) {
                     unwrapped = new ArrayList<>(queued);
@@ -9564,7 +9579,7 @@ public final class AgentConcurrencyUtilHooks {
     /** {@return the wrapper around {@code task} in {@code pool}'s queue, or {@code null}} */
     private static @Nullable HandedTask queuedAround(ThreadPoolExecutor pool, @Nullable Runnable task) {
         for (Runnable queued : pool.getQueue()) {
-            if (queued instanceof HandedTask handed && Objects.equals(task, handed.task)) {
+            if (queued instanceof HandedTask handed && Objects.equals(task, handed.task())) {
                 return handed;
             }
         }
@@ -9886,7 +9901,7 @@ public final class AgentConcurrencyUtilHooks {
      * @since 1.14.3
      */
     public static Runnable poolTask(Runnable task) {
-        return task instanceof HandedTask handed && handed.task instanceof Runnable given ? given : task;
+        return task instanceof HandedTask handed && handed.task() instanceof Runnable given ? given : task;
     }
 
     /**
@@ -9964,14 +9979,21 @@ public final class AgentConcurrencyUtilHooks {
      * {@code ForkJoinPool} that implements the interface since JDK 25 included.
      */
     private static boolean schedulesInvisibly(Executor scheduler) {
-        @Nullable Executor behind = scheduler;
+        Executor behind = behind(scheduler);
+        return behind != null && behind.getClass() == ScheduledThreadPoolExecutor.class;
+    }
+
+    /** {@return the executor that the wrappers an {@code Executors} factory put around it forward to, or {@code null}
+     * if it cannot be read} One that is not wrapped is its own answer. */
+    private static @Nullable Executor behind(Executor executor) {
+        @Nullable Executor behind = executor;
         // Nested wrappers resolve as executesInvisibly resolves them; the depth bounds a cycle.
         for (int depth = 0; depth < 8 && behind != null
                 && behind.getClass().getName().startsWith("java.util.concurrent.Executors$"); depth++) {
             Executor unwrapped = UNCONFIGURABLE.get(behind);
             behind = unwrapped != null ? unwrapped : delegate(behind);
         }
-        return behind != null && behind.getClass() == ScheduledThreadPoolExecutor.class;
+        return behind;
     }
 
     /** {@return {@code task} as {@code scheduler} is to run it, or {@code null} when it is to run the task itself} */
@@ -10003,12 +10025,12 @@ public final class AgentConcurrencyUtilHooks {
     @SuppressWarnings("ReferenceEquality") // the same pool, by identity
     private static @Nullable Object siblingWaitBegins(Future<?> future) {
         HandedTask running = RUNNING_HANDED.get();
-        if (running == null || running.executor == null || FinishedFutures.isDone(future)
+        if (running == null || running.runsOn == null || FinishedFutures.isDone(future)
                 || !(Submissions.peek(future) instanceof HandedTask nested)
-                || nested.executor != running.executor) { // NOPMD CompareObjectsWithEquals - identity
+                || nested.executor != running.runsOn) { // NOPMD CompareObjectsWithEquals - identity
             return null;
         }
-        return recordSiblingWait(running.executor, 1);
+        return recordSiblingWait(running.runsOn, 1);
     }
 
     /**
@@ -10070,7 +10092,7 @@ public final class AgentConcurrencyUtilHooks {
     @SuppressWarnings("ReferenceEquality") // the same pool, by identity
     private static @Nullable Object runningOn(ExecutorService pool) {
         HandedTask running = RUNNING_HANDED.get();
-        return running != null && running.executor == pool ? pool : null; // NOPMD CompareObjectsWithEquals - identity
+        return running != null && running.runsOn == pool ? pool : null; // NOPMD CompareObjectsWithEquals - identity
     }
 
     /**
@@ -10386,7 +10408,8 @@ public final class AgentConcurrencyUtilHooks {
         if (FinishedFutures.isKnown(taken) || FinishedFutures.isCancelled(taken)) {
             observed(taken, Submissions.peek(taken));
         } else {
-            // Taken before the submit that made it has returned: after every task that ended by now, this one among them.
+            // Taken before the submit that made it has returned, or not known any more, with more futures around than are
+            // remembered: after every task that ended by now, this one among them.
             HappensBefore.acquire(service);
         }
     }
@@ -10663,9 +10686,22 @@ public final class AgentConcurrencyUtilHooks {
         return task != null && !(task instanceof ForkJoinTask) && runsInvisibly(executor);
     }
 
-    /** {@return whether {@code executor} is one of the JDK's, which hands the tasks it is given to nobody} */
+    /**
+     * {@return whether {@code executor} is one of the JDK's, which hands the tasks it is given to nobody} Behind an
+     * {@code Executors} wrapper may be one of the user's, whose {@code newTaskFor} looks at what it is given.
+     */
     static boolean runsInvisibly(ExecutorService executor) {
-        return executor.getClass().getName().startsWith("java.util.concurrent.");
+        Executor behind = behind(executor);
+        return behind == null || behind.getClass().getName().startsWith("java.util.concurrent.");
+    }
+
+    /**
+     * {@return whether an {@code invokeAny} on {@code executor} looks at each task that fails before it goes on}
+     * {@code AbstractExecutorService}'s does. The others wait for the first value, or for the last failure.
+     */
+    static boolean looksAtEachFailure(ExecutorService executor) {
+        Executor behind = behind(executor);
+        return behind == null || (behind instanceof AbstractExecutorService && !(behind instanceof ForkJoinPool));
     }
 
     /**

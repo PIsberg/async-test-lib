@@ -1099,26 +1099,30 @@ nothing: they name no element that was handed over, and most are documented as e
 `CompletableFuture.supplyAsync`/`runAsync`, which starts ordered after the call and is ordered before
 a `get` or `join` of its future on any thread (#2278), as is one handed to `schedule` (once, not periodically),
 `completeAsync` or an `ExecutorCompletionService`, whose `take` and `poll` order their caller after the task whose
-future they return; the tasks of an `invokeAll`, which its caller comes after, and of an `invokeAny`, whose caller comes after the
-one it returned the value of and those that had failed before, not after one still running (#2290); and each side of an
+future they return (after every task of the service that has ended when they return it before the submit that made it is back); the
+tasks of an `invokeAll`, which its caller comes after, and of an `invokeAny`, whose caller comes after the
+one it returned the value of, not after one still running (#2290). `invokeAny` does not say whose value that is: of two tasks that returned
+the same object, `null` or a constant, both count. The tasks that failed before count on a `ThreadPoolExecutor`, which looks at each,
+not on a `ForkJoinPool` or a virtual-thread executor. So does each side of an
 `Exchanger.exchange`, ordered before its partner's return. A `FutureTask` whose `run()` a woven class
 calls itself, the Memoizer idiom, is ordered before a woven `get` of it on any thread (#1307). A
 `Future.isDone()` that answered `true` orders its caller as a returned `get` would, and one that
 answered `false` orders nothing. `isCancelled()`, `isCompletedExceptionally()`, `state()`, `resultNow()`,
 `exceptionNow()` and `getNow` order their caller too when they found the future done. A future that a `cancel`, an `orTimeout` or a `complete` made done while its task
 still ran orders nobody after that task, and neither does an `allOf`, an `anyOf`, a `copy` or a composed stage
-finished that way (#2288). After a `completeOnTimeout` the same goes for a task's own future, and for one made of
+finished that way (#2288). After a `completeOnTimeout` or a `completeAsync` the same goes for a task's own future, and for one made of
 others if somebody looked at it while the work behind it still ran, since the value does not say where it came
 from. A future made done by a `complete` or a `cancel` orders its reader after the thread that called it, so a task
 that cancels its own future is seen. That holds for a function that runs inside the `complete` too, unless the value is `null`, a
-boxed primitive or an enum constant: the work behind the future may have given it the same one just before, so the function is
-then ordered after both. Of two threads that cancel a `CompletableFuture` at the same moment both count, as the JDK tells both that
-they did it. A stage whose function was never called, an `exceptionally` after a success or a
+boxed primitive or an enum constant, or the work behind the future had ended by then: the work may have given it the same one just
+before, so the function is then ordered after both. Of two threads that cancel a `CompletableFuture` at the same moment both count, as the JDK tells both that
+they did it. A `complete`, `completeExceptionally` or `cancel` that the future refused, since it was done, orders its caller as an
+`isDone()` that answered `true` does. A stage whose function was never called, an `exceptionally` after a success or a
 `thenApply` after a failure, orders its reader after the stage before it, except in the `Either` forms. A future class with an `isDone` or `isCancelled` of its own is not
 asked how it came to be done, and orders its reader after the task either way; a `join` of a `CompletableFuture.copy()` observes the future
 copied, as does one of what `toCompletableFuture()` makes of a minimal stage and a stage registered on a
 `minimalCompletionStage()`, and a `join` of an `anyOf` observes the children that are done when it returns. The submitted task runs wrapped, which only
-the JDK's own executors get, since only there nothing a caller can reach returns the task. A get on
+the JDK's own executors get, also behind an `Executors.unconfigurable*` wrapper, since only there nothing a caller can reach returns the task. A get on
 a thread that did not submit it finds the same, unless a later future took its place in a table of 4,096, and
 except for what a `complete` released to a future behind it that nobody holds any more.
 A function registered on a `CompletableFuture` with `thenApply`, `thenAccept`, `thenRun`,
@@ -1129,7 +1133,8 @@ waits for, and a `join` or `get` of the stage it returned, on any thread, is ord
 after it. A `thenCompose` or `exceptionallyCompose` stage completes when the stage its function
 returned does, so its join, and a stage registered on it, is also ordered after what a woven
 `complete` of that stage released and after the task or stage behind it, when the function's own
-thread submitted or registered that one (a `supplyAsync` inside the function, say).
+thread submitted or registered that one (a `supplyAsync` inside the function, say) and it was not done when the
+function returned it; of one done by then, only what was known of it at that moment counts.
 The `Either` forms carry only the registering thread's clock, since which stage they followed is
 not known. A call typed against `CompletionStage` is woven too, and wraps the function
 only when the stage is a `CompletableFuture`: any other implementation gets the caller's own

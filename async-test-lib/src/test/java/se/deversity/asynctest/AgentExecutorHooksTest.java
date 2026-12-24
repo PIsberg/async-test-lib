@@ -8,6 +8,7 @@ import se.deversity.asynctest.diagnostics.FutureIgnoredDetector;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.concurrent.ArrayBlockingQueue;
 import java.util.concurrent.Callable;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CountDownLatch;
@@ -188,6 +189,35 @@ class AgentExecutorHooksTest {
                 assertEquals(wovenAndDirect.get(1), wovenAndDirect.get(0),
                         "the woven call must fail as the pool's own call does: " + answers);
             }
+        } finally {
+            AsyncTestContext.uninstall();
+        }
+    }
+
+    @Test
+    @DisplayName("a task its caller ran itself waits on the pool from outside, and is not reported")
+    void aTaskTheCallerRanWaitsFromOutside() throws Exception {
+        ThreadPoolExecutor pool = new ThreadPoolExecutor(1, 1, 0, TimeUnit.SECONDS, new ArrayBlockingQueue<>(1),
+                new ThreadPoolExecutor.CallerRunsPolicy());
+        kept(pool);
+        AsyncTestContext context = installed();
+        try {
+            CountDownLatch goOn = new CountDownLatch(1);
+            AgentConcurrencyUtilHooks.submit(pool, (Callable<Object>) () -> goOn.await(30, TimeUnit.SECONDS));
+            AgentConcurrencyUtilHooks.submit(pool, (Callable<Object>) () -> "fills the queue");
+            Future<Object> inline = AgentConcurrencyUtilHooks.submit(pool, (Callable<Object>) () -> {
+                goOn.countDown();
+                while (!pool.getQueue().isEmpty()) {
+                    Thread.onSpinWait();
+                }
+                Future<Object> nested = AgentConcurrencyUtilHooks.submit(pool, (Callable<Object>) () -> {
+                    Thread.sleep(50);
+                    return "done";
+                });
+                return AgentConcurrencyUtilHooks.get(nested);
+            });
+            assertTrue(inline.isDone(), "it ran inside the submit");
+            assertFalse(context.executorDeadlockDetector.analyze().hasIssues(), "the pool's one thread was free to run it");
         } finally {
             AsyncTestContext.uninstall();
         }

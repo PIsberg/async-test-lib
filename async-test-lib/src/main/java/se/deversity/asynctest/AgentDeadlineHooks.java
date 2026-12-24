@@ -127,8 +127,9 @@ public final class AgentDeadlineHooks {
 
     private static void deadlineOf(HandedTask task, DeadlineOutlivedMutationDetector detector,
                                    @Nullable CompletableFuture<?> bounded, boolean substitutes) {
-        if (task.deadline == null) {
-            task.deadline = new Deadline(detector, bounded, substitutes, handedTo(task.task));
+        Object function = task.task();
+        if (task.deadline == null && function != null) { // else it has ended, and changes nothing any more
+            task.deadline = new Deadline(detector, bounded, substitutes, handedTo(function));
         }
         seen = true;
     }

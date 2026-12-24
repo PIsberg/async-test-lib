@@ -4,7 +4,9 @@ import java.util.List;
 import java.util.concurrent.Callable;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionService;
+import java.util.concurrent.Executor;
 import java.util.concurrent.ExecutorCompletionService;
+import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Future;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
@@ -115,6 +117,74 @@ public class HandedOverBean {
             }
         }
         return 1;
+    }
+
+    /** What a pool of the caller's own wants each task to be. */
+    public interface Named {
+    }
+
+    /** Hands named work over in every way that lets the executor make its own future of it, and adds the answers up. */
+    public int sumOfNamedWork(ExecutorService pool) throws Exception {
+        Callable<Integer> work = (Callable<Integer> & Named) () -> 1;
+        return pool.invokeAll(List.of(work)).get(0).get() + pool.invokeAll(List.of(work), 10, TimeUnit.SECONDS).get(0).get()
+                + pool.invokeAny(List.of(work)) + pool.invokeAny(List.of(work), 10, TimeUnit.SECONDS)
+                + pool.submit(work).get();
+    }
+
+    /** How a caller gets a future back from a completion service. */
+    public enum Taking {
+        TAKE, POLL, POLL_TIMED
+    }
+
+    /** Updates once the future of some work came out of its completion service, without asking for its value. */
+    public int updateOnceTaken(ScheduledExecutorService pool, Taking how) throws InterruptedException {
+        CompletionService<Integer> service = new ExecutorCompletionService<>(pool);
+        service.submit(() -> ++box.value);
+        Future<Integer> taken = null;
+        while (taken == null) {
+            taken = switch (how) {
+                case TAKE -> service.take();
+                case POLL -> service.poll();
+                case POLL_TIMED -> service.poll(1, TimeUnit.SECONDS);
+            };
+        }
+        return ++box.value;
+    }
+
+    /** Updates after a poll that found nothing, since the work had written and still ran. */
+    public int updateAfterAnEmptyPoll(ScheduledExecutorService pool, Runnable wrote, Runnable waitUntilWritten,
+                                      Runnable waitUntilUpdated, Runnable updated) {
+        CompletionService<Integer> service = new ExecutorCompletionService<>(pool);
+        service.submit(() -> {
+            int made = ++box.value;
+            wrote.run();
+            waitUntilUpdated.run();
+            return made;
+        });
+        waitUntilWritten.run();
+        boolean nothing = service.poll() == null;
+        int made = ++box.value;
+        updated.run();
+        return nothing ? made : -1;
+    }
+
+    /** Another thread takes the future, updates, and says so, before the submit that made it has returned. */
+    public int updateBeforeTheSubmitReturns(Executor startsAndWaits, Runnable taken) throws InterruptedException {
+        CompletionService<Integer> service = new ExecutorCompletionService<>(startsAndWaits);
+        Thread taker = new Thread(() -> {
+            try {
+                service.take();
+                ++box.value;
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+            } finally {
+                taken.run();
+            }
+        });
+        taker.start();
+        service.submit(() -> ++box.value);
+        taker.join();
+        return ++box.value;
     }
 
     /** A timed {@code invokeAll} gives up on work that ignores the interrupt, writes later and says when it did. */

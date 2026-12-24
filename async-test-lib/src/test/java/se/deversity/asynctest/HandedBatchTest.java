@@ -1,8 +1,14 @@
 package se.deversity.asynctest;
 
+import java.lang.ref.WeakReference;
+import java.util.AbstractCollection;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Collection;
+import java.util.Iterator;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.concurrent.AbstractExecutorService;
 import java.util.concurrent.Callable;
 import java.util.concurrent.CompletableFuture;
@@ -11,11 +17,17 @@ import java.util.concurrent.ExecutionException;
 import java.util.concurrent.ExecutorCompletionService;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.ForkJoinPool;
 import java.util.concurrent.Future;
+import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.RunnableFuture;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.ScheduledFuture;
+import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.Supplier;
 
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -115,19 +127,69 @@ class HandedBatchTest {
         assertFalse(readIsReported(), "the get found the task done");
     }
 
+    /** Waits until {@code executor} has run {@code tasks} of its tasks, which says nothing to the hooks. */
+    private static void untilCompleted(ThreadPoolExecutor executor, int tasks) {
+        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(30);
+        while (executor.getCompletedTaskCount() < tasks) {
+            assertTrue(System.nanoTime() - deadline < 0, "fewer than " + tasks + " tasks completed");
+            Thread.onSpinWait();
+        }
+    }
+
     @Test
     @DisplayName("invokeAny orders its caller after a task that had failed before the one it returned")
     void invokeAnyComesAfterAFailureItSaw() throws Exception {
-        ExecutorService one = Executors.newSingleThreadExecutor(); // so the first has ended when the second starts
+        ThreadPoolExecutor two = (ThreadPoolExecutor) Executors.newFixedThreadPool(2);
         try {
-            Object value = AgentConcurrencyUtilHooks.invokeAny(one, List.of(() -> {
+            CountDownLatch bothRun = new CountDownLatch(2); // on a thread each, so that no thread orders the two
+            Object value = AgentConcurrencyUtilHooks.invokeAny(two, List.of(() -> {
+                bothRun.countDown();
+                await(bothRun);
                 write();
                 throw new IllegalStateException("mine");
-            }, () -> "v"));
+            }, () -> {
+                bothRun.countDown();
+                untilCompleted(two, 1);
+                return "v";
+            }));
             assertEquals("v", value);
-            assertFalse(readIsReported(), "invokeAny went on to the second when it had seen the first fail");
+            assertFalse(readIsReported(), "invokeAny waited on for the second when it had seen the first fail");
         } finally {
-            one.shutdownNow();
+            two.shutdownNow();
+        }
+    }
+
+    @Test
+    @DisplayName("invokeAny orders its caller after no task that failed between the end of the one it returned and its own")
+    void invokeAnyDoesNotComeAfterAFailureItDidNotSee() throws Exception {
+        CountDownLatch firstMayReturn = new CountDownLatch(1);
+        CountDownLatch secondMayFail = new CountDownLatch(1);
+        AtomicInteger threads = new AtomicInteger();
+        AtomicReference<ThreadPoolExecutor> self = new AtomicReference<>();
+        // The caller starts the third thread, between handing over the third task and looking for a result.
+        ThreadPoolExecutor three = new ThreadPoolExecutor(3, 3, 0, TimeUnit.SECONDS, new LinkedBlockingQueue<>(), task -> {
+            if (threads.incrementAndGet() == 3) {
+                firstMayReturn.countDown();
+                untilCompleted(self.get(), 1);
+                secondMayFail.countDown();
+                untilCompleted(self.get(), 2);
+            }
+            return new Thread(task);
+        });
+        self.set(three);
+        try {
+            Object value = AgentConcurrencyUtilHooks.invokeAny(three, List.of(() -> {
+                await(firstMayReturn);
+                return "v";
+            }, () -> {
+                await(secondMayFail);
+                write();
+                throw new IllegalStateException("mine");
+            }, () -> "third"));
+            assertEquals("v", value);
+            assertTrue(readIsReported(), "invokeAny returned the first result there was");
+        } finally {
+            three.shutdownNow();
         }
     }
 
@@ -244,12 +306,214 @@ class HandedBatchTest {
             }
         };
         Callable<Object> task = () -> "v";
-        assertEquals("v", AgentConcurrencyUtilHooks.invokeAll(own, List.of(task)).get(0).get());
-        assertEquals("v", AgentConcurrencyUtilHooks.invokeAny(own, List.of(task)));
-        ExecutorCompletionService<Object> service = new ExecutorCompletionService<>(own);
-        Future<Object> submitted = AgentConcurrencyUtilHooks.completionSubmit(service, task);
-        assertSame(submitted, AgentConcurrencyUtilHooks.completionPoll(service));
-        assertEquals(List.of(task, task, task), seen);
+        // Behind a wrapper of the JDK's it is the user's executor all the same.
+        for (ExecutorService executor : List.of(own, AgentConcurrencyUtilHooks.unconfigurableExecutorService(own))) {
+            seen.clear();
+            assertEquals("v", AgentConcurrencyUtilHooks.invokeAll(executor, List.of(task)).get(0).get());
+            assertEquals("v", AgentConcurrencyUtilHooks.invokeAny(executor, List.of(task)));
+            assertEquals("v", AgentConcurrencyUtilHooks.submit(executor, task).get());
+            ExecutorCompletionService<Object> service = new ExecutorCompletionService<>(executor);
+            Future<Object> submitted = AgentConcurrencyUtilHooks.completionSubmit(service, task);
+            assertSame(submitted, AgentConcurrencyUtilHooks.completionPoll(service));
+            // A service in front of the wrapper makes the future itself, and its executor sees that.
+            assertEquals(executor == own ? List.of(task, task, task, task) : List.of(task, task, task), seen);
+        }
+    }
+
+    @Test
+    @DisplayName("the tasks are read as the executor asks for them, so one may wait for the one before it")
+    void theTasksAreReadOneByOne() throws Exception {
+        for (boolean all : new boolean[] {true, false}) {
+            CountDownLatch firstRan = new CountDownLatch(1);
+            Iterator<Callable<Object>> tasks = List.<Callable<Object>>of(() -> {
+                firstRan.countDown();
+                return "v";
+            }, () -> "v").iterator();
+            Collection<Callable<Object>> given = new AbstractCollection<>() {
+                @Override
+                public Iterator<Callable<Object>> iterator() {
+                    return new Iterator<>() {
+                        private boolean first = true;
+
+                        @Override
+                        public boolean hasNext() {
+                            return tasks.hasNext();
+                        }
+
+                        @Override
+                        public Callable<Object> next() {
+                            if (!first) {
+                                await(firstRan);
+                            }
+                            first = false;
+                            return tasks.next();
+                        }
+                    };
+                }
+
+                @Override
+                public int size() {
+                    return 2;
+                }
+            };
+            Object value = all ? AgentConcurrencyUtilHooks.invokeAll(pool, given).get(1).get()
+                    : AgentConcurrencyUtilHooks.invokeAny(pool, given);
+            assertEquals("v", value);
+        }
+    }
+
+    @Test
+    @DisplayName("invokeAny on an executor that does not look at each failure orders its caller after none")
+    void invokeAnyWhereNobodyLooksAtFailures() throws Exception {
+        for (ExecutorService executor : List.of(new ForkJoinPool(4), Executors.newVirtualThreadPerTaskExecutor())) {
+            try {
+                RaceConditionDetector races = new RaceConditionDetector();
+                Box mine = new Box();
+                CountDownLatch written = new CountDownLatch(1);
+                assertEquals("v", AgentConcurrencyUtilHooks.invokeAny(executor, List.of(() -> {
+                    races.recordFieldWrite(mine, "value");
+                    written.countDown();
+                    throw new IllegalStateException("mine");
+                }, () -> {
+                    await(written);
+                    Thread.sleep(50); // the first has ended by then
+                    return "v";
+                })));
+                races.recordFieldRead(mine, "value");
+                assertTrue(races.analyzeRaceConditions().hasIssues(), executor.getClass().getName());
+            } finally {
+                executor.shutdownNow();
+            }
+        }
+    }
+
+    /** A future that something else would make done, but not before {@code goOn}. */
+    private Map<String, CompletableFuture<Object>> waitingForSomethingElse(CountDownLatch goOn) {
+        CompletableFuture<Object> pending = new CompletableFuture<>();
+        CompletableFuture<Object> done = CompletableFuture.completedFuture("v");
+        Map<String, CompletableFuture<Object>> waiting = new LinkedHashMap<>();
+        waiting.put("a stage of a pending future", AgentConcurrencyUtilHooks.thenApply(pending, value -> value));
+        waiting.put("a copy of one", AgentConcurrencyUtilHooks.copy(pending));
+        waiting.put("a stage composed with one", AgentConcurrencyUtilHooks.thenCompose(done, value -> pending));
+        waiting.put("a task", AgentConcurrencyUtilHooks.supplyAsync(() -> {
+            await(goOn);
+            return "slow";
+        }, pool));
+        waiting.put("a stage whose function runs", AgentConcurrencyUtilHooks.thenApplyAsync(done, value -> {
+            await(goOn);
+            return "slow";
+        }, pool));
+        return waiting;
+    }
+
+    @Test
+    @DisplayName("a completeAsync is heard on a future that waits for something else")
+    void completeAsyncOnAFutureThatWaits() {
+        CountDownLatch goOn = new CountDownLatch(1);
+        waitingForSomethingElse(goOn).forEach((what, future) -> {
+            AgentConcurrencyUtilHooks.completeAsync(future, () -> {
+                write();
+                return "fast";
+            });
+            assertEquals("fast", AgentConcurrencyUtilHooks.join(future), what);
+            assertFalse(readIsReported(), what);
+        });
+        goOn.countDown();
+    }
+
+    @Test
+    @DisplayName("a completeAsync is heard on a stage whose function starts after it")
+    void completeAsyncBeforeTheFunctionStarts() {
+        CountDownLatch busy = new CountDownLatch(1);
+        CountDownLatch running = new CountDownLatch(1);
+        CountDownLatch goOn = new CountDownLatch(1);
+        ExecutorService one = Executors.newSingleThreadExecutor();
+        try {
+            one.execute(() -> await(busy));
+            CompletableFuture<Object> stage = AgentConcurrencyUtilHooks.thenApplyAsync(
+                    CompletableFuture.completedFuture((Object) "v"), value -> {
+                        running.countDown();
+                        await(goOn);
+                        return "slow";
+                    }, one);
+            AgentConcurrencyUtilHooks.completeAsync(stage, () -> {
+                await(running);
+                write();
+                return "fast";
+            });
+            busy.countDown();
+            assertEquals("fast", AgentConcurrencyUtilHooks.join(stage));
+            assertFalse(readIsReported(), "the supplier made it done");
+        } finally {
+            goOn.countDown();
+            one.shutdownNow();
+        }
+    }
+
+    @Test
+    @DisplayName("a completeAsync on a future done already leaves nothing behind")
+    void completeAsyncOnADoneFuture() {
+        CompletableFuture<Object> done = CompletableFuture.completedFuture("v");
+        for (int i = 0; i < 200_000; i++) { // took a minute when each was kept and copied
+            AgentConcurrencyUtilHooks.completeAsync(done, () -> "too late", Runnable::run);
+        }
+        assertEquals("v", AgentConcurrencyUtilHooks.join(done));
+    }
+
+    @Test
+    @DisplayName("a task that ran is let go of, however long its future is kept")
+    void aTaskThatRanIsLetGo() throws Exception {
+        CompletableFuture<Object> completed = new CompletableFuture<>();
+        List<WeakReference<Object>> captured = new ArrayList<>();
+        List<Future<?>> kept = List.of(
+                AgentConcurrencyUtilHooks.submit(pool, (Callable<Object>) holding(captured)),
+                AgentConcurrencyUtilHooks.schedule(pool, (Callable<Object>) holding(captured), 0, TimeUnit.SECONDS),
+                AgentConcurrencyUtilHooks.schedule(pool, (Runnable) holding(captured), 0, TimeUnit.SECONDS),
+                AgentConcurrencyUtilHooks.supplyAsync(holding(captured), pool),
+                AgentConcurrencyUtilHooks.runAsync(holding(captured), pool),
+                AgentConcurrencyUtilHooks.completeAsync(completed, holding(captured), pool));
+        for (Future<?> future : kept) {
+            future.get(); // not through a hook, which would forget the task
+        }
+        for (int i = 0; i < captured.size(); i++) {
+            WeakReference<Object> one = captured.get(i);
+            for (int tries = 0; tries < 100 && !one.refersTo(null); tries++) {
+                System.gc();
+                Thread.sleep(20);
+            }
+            assertTrue(one.refersTo(null), "task " + i + " is still held");
+        }
+        assertEquals(6, kept.size());
+    }
+
+    /** Work of every shape that holds an object, added to {@code captured}. */
+    private static final class Holding implements Runnable, Callable<Object>, Supplier<Object> {
+        private final Object held;
+
+        Holding(Object held) {
+            this.held = held;
+        }
+
+        @Override
+        public void run() {
+            get();
+        }
+
+        @Override
+        public Object call() {
+            return get();
+        }
+
+        @Override
+        public Object get() {
+            return held.hashCode();
+        }
+    }
+
+    private static Holding holding(List<WeakReference<Object>> captured) {
+        Object held = new Object();
+        captured.add(new WeakReference<>(held));
+        return new Holding(held);
     }
 
     @Test

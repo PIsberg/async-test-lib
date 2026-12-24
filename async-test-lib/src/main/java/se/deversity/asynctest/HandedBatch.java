@@ -1,7 +1,9 @@
 package se.deversity.asynctest;
 
+import java.util.AbstractCollection;
 import java.util.ArrayList;
 import java.util.Collection;
+import java.util.Iterator;
 import java.util.List;
 import java.util.concurrent.Callable;
 import java.util.concurrent.ExecutorService;
@@ -57,14 +59,18 @@ final class HandedBatch {
 
     private final AtomicInteger ended = new AtomicInteger();
 
-    /** One for each task given, {@code null} for a {@code null} one, which is the executor's to refuse. */
-    private final List<@Nullable Member> members;
+    private final ExecutorService executor;
+    private final Collection<? extends @Nullable Callable<Object>> given;
 
-    private HandedBatch(ExecutorService executor, Collection<? extends @Nullable Callable<Object>> tasks) {
-        this.members = new ArrayList<>(tasks.size());
-        for (Callable<Object> task : tasks) {
-            members.add(task == null ? null : new Member(HandedTask.outsideTheRound(task).onExecutor(executor)));
-        }
+    /**
+     * One for each task the executor asked for, {@code null} for a {@code null} one, which is the executor's to
+     * refuse. Used by the calling thread alone.
+     */
+    private final List<@Nullable Member> members = new ArrayList<>();
+
+    private HandedBatch(ExecutorService executor, Collection<? extends @Nullable Callable<Object>> given) {
+        this.executor = executor;
+        this.given = given;
     }
 
     /**
@@ -77,10 +83,44 @@ final class HandedBatch {
                 : new HandedBatch(executor, tasks);
     }
 
-    /** {@return the tasks to hand the executor, in the order given} */
-    @SuppressWarnings("NullAway") // a null task is passed on for the executor to refuse
-    List<Callable<Object>> tasks() {
-        return new ArrayList<>(members);
+    /**
+     * {@return the tasks to hand the executor, in the order given} Each is read when the executor asks for it: a
+     * collection may make its tasks as they are read, and one of them only once an earlier one ran.
+     */
+    Collection<Callable<Object>> tasks() {
+        return new AbstractCollection<>() {
+            @Override
+            public Iterator<Callable<Object>> iterator() {
+                Iterator<? extends @Nullable Callable<Object>> asked = given.iterator();
+                members.clear();
+                return new Iterator<>() {
+                    @Override
+                    public boolean hasNext() {
+                        return asked.hasNext();
+                    }
+
+                    @Override
+                    @SuppressWarnings("NullAway") // a null task is passed on for the executor to refuse
+                    public Callable<Object> next() {
+                        Callable<Object> task = asked.next();
+                        Member member = task == null ? null
+                                : new Member(HandedTask.outsideTheRound(task).onExecutor(executor));
+                        members.add(member);
+                        return member;
+                    }
+                };
+            }
+
+            @Override
+            public int size() {
+                return given.size();
+            }
+
+            @Override
+            public boolean isEmpty() {
+                return given.isEmpty();
+            }
+        };
     }
 
     /** Orders the calling thread, whose {@code invokeAll} returned {@code futures}, after each task not cancelled. */
@@ -97,8 +137,8 @@ final class HandedBatch {
 
     /**
      * Orders the calling thread, whose {@code invokeAny} returned {@code value}, after the task that returned it.
-     * After the ones that had failed by then too: the call went on to the next when it saw each fail. Another that
-     * returned the very same value counts as well, since the call does not say whose it was.
+     * After the ones that had failed by then too, where the call goes on to the next when it saw each fail. Another
+     * that returned the very same value counts as well, since the call does not say whose it was.
      */
     @SuppressWarnings("ReferenceEquality") // the very object returned
     void anyReturned(@Nullable Object value) {
@@ -109,10 +149,11 @@ final class HandedBatch {
                 last = member.place;
             }
         }
+        boolean failuresToo = AgentConcurrencyUtilHooks.looksAtEachFailure(executor);
         List<Outcome> seen = new ArrayList<>();
         for (Member member : members) {
             if (member != null && member.place > 0 && member.place <= last
-                    && (member.failed || member.value == value)) { // NOPMD CompareObjectsWithEquals - identity
+                    && (member.failed ? failuresToo : member.value == value)) { // NOPMD CompareObjectsWithEquals - identity
                 seen.add(member.handed.outcome);
             }
         }

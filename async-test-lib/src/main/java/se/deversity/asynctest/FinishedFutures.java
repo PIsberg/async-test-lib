@@ -3,6 +3,7 @@ package se.deversity.asynctest;
 import java.lang.ref.WeakReference;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Deque;
 import java.util.IdentityHashMap;
 import java.util.Iterator;
@@ -10,7 +11,6 @@ import java.util.List;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionException;
 import java.util.concurrent.Future;
-import java.util.concurrent.atomic.AtomicIntegerArray;
 import java.util.concurrent.atomic.AtomicReferenceArray;
 
 import org.jspecify.annotations.Nullable;
@@ -39,14 +39,36 @@ final class FinishedFutures {
     }
 
     /**
-     * How many woven calls that may make a future done have begun, and how many have returned, by the future's
-     * identity hash. Two futures may share a place: a call on the one then only delays an answer about the other.
+     * The woven calls that may make a future done and have not returned yet, by the future's identity hash. An array
+     * here is never changed but replaced, by a new empty one too, so whoever finds the same one twice knows that no
+     * call began or returned in between. Not a count of calls: one that lasts, a program that runs inside a
+     * {@code complete}, would leave every future that shares its place unsettled.
      */
-    private static final AtomicIntegerArray BEGUN = new AtomicIntegerArray(1024);
-    private static final AtomicIntegerArray RETURNED = new AtomicIntegerArray(1024);
+    private static final AtomicReferenceArray<Completion @Nullable []> UNDER_WAY = new AtomicReferenceArray<>(1024);
 
-    private static int placeOf(Object future) {
-        return System.identityHashCode(future) & (BEGUN.length() - 1);
+    static int placeOf(Object future) {
+        return System.identityHashCode(future) & (UNDER_WAY.length() - 1);
+    }
+
+    private static void begins(Completion call, int place) {
+        Completion[] before;
+        Completion[] with;
+        do {
+            before = UNDER_WAY.get(place);
+            with = before == null ? new Completion[1] : Arrays.copyOf(before, before.length + 1);
+            with[with.length - 1] = call;
+        } while (!UNDER_WAY.compareAndSet(place, before, with));
+    }
+
+    @SuppressWarnings("ReferenceEquality") // this very call
+    private static void ends(Completion call, int place) {
+        Completion[] before;
+        Completion[] without;
+        do {
+            before = UNDER_WAY.get(place);
+            without = before == null ? new Completion[0] : Arrays.stream(before)
+                    .filter(one -> one != call).toArray(Completion[]::new); // NOPMD CompareObjectsWithEquals - identity
+        } while (!UNDER_WAY.compareAndSet(place, before, without));
     }
 
     /** Keeps {@code outcome} for whoever finds {@code future} done. */
@@ -82,10 +104,10 @@ final class FinishedFutures {
          */
         private volatile HappensBefore.@Nullable Stamp madeDoneAfter;
 
-        /** The last woven call that began to make the future done, until it returns. */
-        private volatile @Nullable Completion underWay;
-
         private volatile List<Outcome> follows = List.of();
+
+        /** What a {@code completeAsync} handed over to make the future done, whatever that waits for (#2290). */
+        private volatile @Nullable Work alsoBy;
 
         /** What a thread that found the future done made of all this, for good; set before {@link #follows} is dropped. */
         private volatile @Nullable Answer answer;
@@ -108,11 +130,22 @@ final class FinishedFutures {
             follows = next;
         }
 
-        /** Says that the future waits for {@code one} as well. */
-        synchronized void alsoFollow(Outcome one) {
-            List<Outcome> more = new ArrayList<>(follows);
-            more.add(one);
-            follows = more;
+        /** Says that {@code work} makes the future done too, unless something else does first. */
+        synchronized void alsoBy(Outcome work) {
+            alsoBy = new Work(work, alsoBy);
+        }
+
+        /** {@return whether some work ended before the future was done, and so may be what made it so} */
+        private boolean hasFinished() {
+            if (finished != null) {
+                return true;
+            }
+            for (Work one = alsoBy; one != null; one = one.earlier()) {
+                if (one.outcome().finished != null) {
+                    return true;
+                }
+            }
+            return false;
         }
 
         /** {@return what the future waits for} */
@@ -160,14 +193,22 @@ final class FinishedFutures {
          * {@return what the thread had done whose woven call made {@code known} done, {@code null} when none did or
          * it cannot be told} A thread may see the future done before that call returns, and says so after it: a
          * function that depends on the future runs inside the call.
+         *
+         * @param calls the calls under way at the future's place
          */
-        private HappensBefore.@Nullable Stamp madeDoneAfter(@Nullable Object known) {
+        @SuppressWarnings("ReferenceEquality") // a call on this very future
+        private HappensBefore.@Nullable Stamp madeDoneAfter(@Nullable Object known, Completion @Nullable [] calls) {
             HappensBefore.Stamp after = madeDoneAfter;
-            if (after != null) {
+            if (after != null || known == null || calls == null) {
                 return after;
             }
-            Completion call = underWay;
-            return call != null && known != null && call.gaveItsValueTo(known) ? call.before : null;
+            for (Completion call : calls) {
+                if (call.future == known && call.gaveItsValueTo(known)) { // NOPMD CompareObjectsWithEquals - identity
+                    after = HappensBefore.merged(after, call.before);
+                }
+            }
+            // The work may have returned the very same object, an empty list say. It says it ended before the future is done.
+            return after != null && hasFinished() ? null : after;
         }
 
         /** {@return whether the future is known not to be done yet} */
@@ -215,6 +256,9 @@ final class FinishedFutures {
         }
     }
 
+    /** One of the works that may make a future done, and those handed over before it. */
+    private record Work(Outcome outcome, @Nullable Work earlier) { }
+
     /**
      * What made one future done: everything its reader comes after, {@code null} when nothing is known.
      *
@@ -243,22 +287,26 @@ final class FinishedFutures {
         Visit(Outcome outcome) {
             this.outcome = outcome;
             Object future = outcome.future();
-            int place = future == null ? -1 : placeOf(future);
-            // Asked before all else, and how many had begun after it: equal means that none was under way meanwhile.
-            int returned = place < 0 ? 0 : RETURNED.get(place);
+            // Asked before all else, and once more at the end.
+            Completion[] calls = future == null ? null : UNDER_WAY.get(placeOf(future));
             this.over = outcome.isOver();
             List<Outcome> follows = List.of();
-            HappensBefore.Stamp after = outcome.madeDoneAfter(future);
+            HappensBefore.Stamp after = outcome.madeDoneAfter(future, calls);
             if (after != null) { // and its work may be running still
                 hears(after);
             } else {
                 // What a woven complete or cancel released, on a future nothing was known of then.
                 hears(future instanceof CompletableFuture ? HappensBefore.released(future) : null);
-                if (!outcome.waits() && (future == null || !(isCancelled(future) || failedByItself(future)))) {
-                    hears(outcome.finished);
-                    follows = outcome.follows;
-                    if (outcome.any) {
-                        follows = follows.stream().filter(one -> !one.isPending()).toList();
+                if (future == null || !(isCancelled(future) || failedByItself(future))) {
+                    for (Work one = outcome.alsoBy; one != null; one = one.earlier()) {
+                        hears(one.outcome().finished);
+                    }
+                    if (!outcome.waits()) {
+                        hears(outcome.finished);
+                        follows = outcome.follows;
+                        if (outcome.any) {
+                            follows = follows.stream().filter(one -> !one.isPending()).toList();
+                        }
                     }
                 }
             }
@@ -267,7 +315,7 @@ final class FinishedFutures {
                 hears(settledMeanwhile.stamp());
                 follows = List.of();
             }
-            this.stands = place < 0 || BEGUN.get(place) == returned;
+            this.stands = future == null || Completion.noneSince(calls, future);
             this.toAsk = follows.iterator();
         }
 
@@ -285,6 +333,7 @@ final class FinishedFutures {
             if (over && stands) {
                 outcome.answer = answer;
                 outcome.follows = List.of();
+                outcome.alsoBy = null;
             }
             return answer;
         }
@@ -376,17 +425,21 @@ final class FinishedFutures {
 
     /**
      * Called before {@code work} is handed over that makes {@code future} done unless something else does first
-     * (#2290). What followed the future before hears the work too.
+     * (#2290). What followed the future before hears the work too. A future done already is left as it is: the JDK
+     * does not run the work.
      */
     @SuppressWarnings("ReferenceEquality") // this work's own outcome, not one like it
     static void mayBeDoneBy(Object future, Handed work) {
+        if (isKnownDone(future)) {
+            return;
+        }
         Outcome known = known(future);
         Outcome kept = known != null ? known : registered(future, work.outcome);
         if (kept == work.outcome) { // NOPMD CompareObjectsWithEquals - identity
             Submissions.remember(future, work); // on this thread too, which forgets less
         } else {
             work.outcome.future = new WeakReference<>(future);
-            kept.alsoFollow(work.outcome);
+            kept.alsoBy(work.outcome);
         }
     }
 
@@ -461,12 +514,32 @@ final class FinishedFutures {
                 this.release = null;
                 return;
             }
-            BEGUN.incrementAndGet(placeOf(future));
-            Outcome outcome = known(future);
-            if (outcome != null) {
-                outcome.underWay = this;
+            begins(this, placeOf(future));
+            try {
+                this.release = HappensBefore.releaseWithdrawable(future);
+            } catch (Throwable failed) { // NOPMD AvoidCatchingThrowable - a stack overflow, say: nobody will call returned
+                ends(this, placeOf(future));
+                throw failed;
             }
-            this.release = HappensBefore.releaseWithdrawable(future);
+        }
+
+        /**
+         * {@return whether no call on {@code future} was under way at any time since {@code calls} were those at its
+         * place} Answers no as well when a call on another future that shares the place began or returned meanwhile.
+         */
+        @SuppressWarnings("ReferenceEquality") // the very array, and this very future
+        private static boolean noneSince(Completion @Nullable [] calls, Object future) {
+            if (UNDER_WAY.get(placeOf(future)) != calls) { // NOPMD CompareObjectsWithEquals - replaced by every call
+                return false;
+            }
+            if (calls != null) {
+                for (Completion call : calls) {
+                    if (call.future == future) { // NOPMD CompareObjectsWithEquals - identity
+                        return false;
+                    }
+                }
+            }
+            return true;
         }
 
         /**
@@ -499,11 +572,8 @@ final class FinishedFutures {
                 } else if (!madeItDone) {
                     HappensBefore.withdraw(release);
                 }
-                if (outcome != null) {
-                    outcome.underWay = null;
-                }
             } finally {
-                RETURNED.incrementAndGet(placeOf(future));
+                ends(this, placeOf(future));
             }
         }
 

@@ -16,16 +16,22 @@ import java.util.EnumMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.Callable;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.CyclicBarrier;
+import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.LinkedBlockingQueue;
+import java.util.concurrent.RunnableFuture;
 import java.util.concurrent.ScheduledExecutorService;
+import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
@@ -151,6 +157,74 @@ class HandedOverTasksWeavingTest {
         CyclicBarrier both = new CyclicBarrier(2);
         assertFalse(onAPool(pool -> new HandedOverBean().updateBesideTheLoser(pool, () -> meet(both), won::countDown,
                 () -> await(won), wrote::countDown, () -> await(wrote))).isEmpty(), "it ran on");
+    }
+
+    @Test
+    @DisplayName("whoever takes a future from a completion service comes after its work, before it asks for the value")
+    void takingAFutureOrders() throws InterruptedException {
+        for (HandedOverBean.Taking how : HandedOverBean.Taking.values()) {
+            assertEquals(List.of(), onAPool(pool -> new HandedOverBean().updateOnceTaken(pool, how)), how.name());
+        }
+    }
+
+    @Test
+    @DisplayName("a poll of a completion service that finds nothing orders nothing")
+    void anEmptyPollOrdersNothing() throws InterruptedException {
+        CountDownLatch wrote = new CountDownLatch(1);
+        CountDownLatch updated = new CountDownLatch(1);
+        assertFalse(onAPool(pool -> new HandedOverBean().updateAfterAnEmptyPoll(pool, wrote::countDown,
+                () -> await(wrote), () -> await(updated), updated::countDown)).isEmpty(), "the work still ran");
+    }
+
+    @Test
+    @DisplayName("a future taken before the submit that made it has returned orders its taker as well")
+    void takenBeforeTheSubmitReturned() throws InterruptedException {
+        CountDownLatch taken = new CountDownLatch(1);
+        // The submit starts the thread, and waits in there while the task runs and its future is taken.
+        ThreadPoolExecutor one = new ThreadPoolExecutor(1, 1, 0, TimeUnit.SECONDS, new LinkedBlockingQueue<>(),
+                task -> new Thread(task) {
+                    @Override
+                    public void start() {
+                        super.start();
+                        HandedOverTasksWeavingTest.await(taken);
+                    }
+                });
+        try {
+            assertEquals(List.of(), onAWorker(
+                    () -> new HandedOverBean().updateBeforeTheSubmitReturns(one, taken::countDown)));
+        } finally {
+            one.shutdownNow();
+        }
+    }
+
+    /** Makes a future of {@link HandedOverBean.Named} work only. */
+    private static final class NamedWorkPool extends ThreadPoolExecutor {
+        NamedWorkPool() {
+            super(1, 1, 0, TimeUnit.SECONDS, new LinkedBlockingQueue<>());
+        }
+
+        @Override
+        protected <T> RunnableFuture<T> newTaskFor(Callable<T> task) {
+            assertInstanceOf(HandedOverBean.Named.class, task);
+            return super.newTaskFor(task);
+        }
+    }
+
+    @Test
+    @DisplayName("a pool of the caller's own sees the caller's tasks, behind a wrapper of the JDK's as well")
+    void aPoolBehindAWrapperSeesTheTasks() throws InterruptedException {
+        ThreadPoolExecutor own = new NamedWorkPool();
+        try {
+            for (ExecutorService pool : List.of(own, Executors.unconfigurableExecutorService(own),
+                    Executors.unconfigurableExecutorService(Executors.unconfigurableExecutorService(own)))) {
+                onAWorker(() -> {
+                    assertEquals(5, new HandedOverBean().sumOfNamedWork(pool));
+                    return 1;
+                });
+            }
+        } finally {
+            own.shutdownNow();
+        }
     }
 
     private static void meet(CyclicBarrier both) {

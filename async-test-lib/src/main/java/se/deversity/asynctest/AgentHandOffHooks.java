@@ -1,9 +1,11 @@
 package se.deversity.asynctest;
 
+import java.lang.ref.WeakReference;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.TimerTask;
 import java.util.WeakHashMap;
 import java.util.concurrent.Callable;
@@ -11,6 +13,7 @@ import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionStage;
 import java.util.concurrent.ForkJoinPool;
 import java.util.concurrent.ForkJoinWorkerThread;
+import java.util.concurrent.FutureTask;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.function.BiConsumer;
 import java.util.function.BiFunction;
@@ -128,7 +131,16 @@ final class AgentHandOffHooks {
      */
     static final class HandedTask extends Handed implements Runnable, Callable<Object>, Supplier<Object> {
 
-        final Object task;
+        /** The caller's task, {@code null} once it was let go of ({@link #letGo}). */
+        private volatile @Nullable Object task;
+
+        /** The task let go of, for whoever asks later what this was. */
+        private volatile @Nullable WeakReference<Object> ran;
+
+        /** Whether the task has run, and whether it will not run again: a future of the JDK's then drops it too. */
+        private volatile boolean hasRun;
+        private volatile boolean runsOnce;
+
         private final HappensBefore.Stamp submitted;
         private final long token;
         private final @Nullable AsyncTestContext submittedIn;
@@ -142,6 +154,16 @@ final class AgentHandOffHooks {
 
         /** The executor a woven submit gave this task to, or {@code null}. */
         @Nullable Object executor;
+
+        /**
+         * The executor whose thread runs this task, set when it starts, or {@code null}. Not {@link #executor} for a
+         * task that the calling thread runs before the call that handed it over returns, under a caller-runs policy.
+         */
+        @Nullable Object runsOn;
+
+        /** The thread that handed this task over, and whether the call it did so with has returned; for {@link #runsOn}. */
+        private final long handedOverBy = Thread.currentThread().threadId();
+        private boolean handedOver;
 
         /**
          * The deadline a woven {@code orTimeout}, {@code completeOnTimeout} or timed {@code get} put
@@ -236,6 +258,56 @@ final class AgentHandOffHooks {
             return this;
         }
 
+        /** {@return the caller's task, {@code null} when it ran and is gone} */
+        @Nullable Object task() {
+            Object given = task;
+            WeakReference<Object> gone = given == null ? ran : null;
+            return gone == null ? given : gone.get();
+        }
+
+        /**
+         * Called on the thread that handed this task over once it has {@code future} for it. What this thread
+         * remembers of the future would keep the task, and all that it captured, long after it ran.
+         */
+        void isBehind(Object future) {
+            handedOver = true;
+            if (future instanceof FutureTask || future instanceof CompletableFuture) { // a ForkJoinTask may run again
+                runsOnce = true;
+                if (hasRun) {
+                    letGo();
+                }
+            }
+        }
+
+        private Object given() {
+            return Objects.requireNonNull(task, "a task that runs once ran again");
+        }
+
+        private void letGo() {
+            Object given = task;
+            if (given != null) {
+                ran = new WeakReference<>(given);
+                task = null; // NOPMD NullAssignment - the point
+            }
+        }
+
+        /** {@return what the calling thread was running until now, when it starts to run this} Pair with {@link #ended}. */
+        private @Nullable HandedTask started() {
+            HandedTask outer = AgentConcurrencyUtilHooks.RUNNING_HANDED.get();
+            boolean insideItsHandOver = Thread.currentThread().threadId() == handedOverBy && !handedOver;
+            runsOn = !insideItsHandOver ? executor : outer == null ? null : outer.runsOn;
+            AgentConcurrencyUtilHooks.RUNNING_HANDED.set(this);
+            return outer;
+        }
+
+        private void ended(@Nullable HandedTask outer) {
+            AgentConcurrencyUtilHooks.RUNNING_HANDED.set(outer);
+            hasRun = true;
+            if (runsOnce) {
+                letGo();
+            }
+        }
+
         /** {@return this task, remembering the drain gate its schedule opened, if any (#2148)} */
         HandedTask drains(@Nullable Object gate) {
             drainGate = gate;
@@ -288,7 +360,7 @@ final class AgentHandOffHooks {
             CompletableFutureCommonPoolBlockingDetector pool =
                     AsyncTestContext.currentCfCommonPoolBlockingDetector();
             if (pool != null) {
-                pool.recordCommonPoolSubmission(this, Thread.currentThread(), AgentConcurrencyUtilHooks.callbackLabel(task));
+                pool.recordCommonPoolSubmission(this, Thread.currentThread(), AgentConcurrencyUtilHooks.callbackLabel(given()));
                 commonPool = true;
             }
             return this;
@@ -350,8 +422,7 @@ final class AgentHandOffHooks {
             long taskBefore = AgentConcurrencyUtilHooks.enterTask();
             HandedTask outer = AgentConcurrencyUtilHooks.COMMON_POOL_TASK.get();
             boolean entered = enterPool();
-            HandedTask outerRunning = AgentConcurrencyUtilHooks.RUNNING_HANDED.get();
-            AgentConcurrencyUtilHooks.RUNNING_HANDED.set(this);
+            HandedTask outerRunning = started();
             Object window = null;
             boolean nestedPass = false;
             Object sameGate = null;
@@ -361,13 +432,13 @@ final class AgentHandOffHooks {
                 window = MissedSignalDetector.agentPassStarting(nestedPass);
             }
             try {
-                ((Runnable) task).run();
+                ((Runnable) given()).run();
             } catch (Throwable thrown) { // NOPMD AvoidCatchingThrowable - marked and rethrown as is
                 // If it kills this pool thread, the death is the submitting run's (#1253).
                 BodyThreadFailures.handedTaskThrew(submittedIn, thrown);
                 throw thrown;
             } finally {
-                AgentConcurrencyUtilHooks.RUNNING_HANDED.set(outerRunning);
+                ended(outerRunning);
                 if (drainGate != null) {
                     // a drain pass's take window ends with it, unless an outer pass of this gate goes on (#2148)
                     MissedSignalDetector.agentPassEnded(window, nestedPass, sameGate);
@@ -398,12 +469,11 @@ final class AgentHandOffHooks {
             long taskBefore = AgentConcurrencyUtilHooks.enterTask();
             HandedTask outer = AgentConcurrencyUtilHooks.COMMON_POOL_TASK.get();
             boolean entered = enterPool();
-            HandedTask outerRunning = AgentConcurrencyUtilHooks.RUNNING_HANDED.get();
-            AgentConcurrencyUtilHooks.RUNNING_HANDED.set(this);
+            HandedTask outerRunning = started();
             Consumer<@Nullable Throwable> interrupts = AsyncTestContext.taskStarting(submittedIn, submittedBy);
             Throwable failed = null;
             try {
-                return ((Callable<?>) task).call();
+                return ((Callable<?>) given()).call();
             } catch (Throwable thrown) { // NOPMD AvoidCatchingThrowable - noted for the interrupt judgement and rethrown
                 failed = thrown;
                 throw thrown;
@@ -411,7 +481,7 @@ final class AgentHandOffHooks {
                 if (interrupts != null) {
                     judged(interrupts, failed); // first, while the flag is as the task left it (#2077)
                 }
-                AgentConcurrencyUtilHooks.RUNNING_HANDED.set(outerRunning);
+                ended(outerRunning);
                 leavePool(entered, outer);
                 HappensBefore.release(pool);
                 HappensBefore.release(service);
@@ -438,12 +508,11 @@ final class AgentHandOffHooks {
             long taskBefore = AgentConcurrencyUtilHooks.enterTask();
             HandedTask outer = AgentConcurrencyUtilHooks.COMMON_POOL_TASK.get();
             boolean entered = enterPool();
-            HandedTask outerRunning = AgentConcurrencyUtilHooks.RUNNING_HANDED.get();
-            AgentConcurrencyUtilHooks.RUNNING_HANDED.set(this);
+            HandedTask outerRunning = started();
             Consumer<@Nullable Throwable> interrupts = AsyncTestContext.taskStarting(submittedIn, submittedBy);
             Throwable failed = null;
             try {
-                return ((Supplier<?>) task).get();
+                return ((Supplier<?>) given()).get();
             } catch (Throwable thrown) { // NOPMD AvoidCatchingThrowable - noted for the interrupt judgement and rethrown
                 failed = thrown;
                 throw thrown;
@@ -451,7 +520,7 @@ final class AgentHandOffHooks {
                 if (interrupts != null) {
                     judged(interrupts, failed); // first, while the flag is as the task left it (#2077)
                 }
-                AgentConcurrencyUtilHooks.RUNNING_HANDED.set(outerRunning);
+                ended(outerRunning);
                 leavePool(entered, outer);
                 HappensBefore.release(pool);
                 HappensBefore.release(service);
@@ -469,7 +538,8 @@ final class AgentHandOffHooks {
         /** The task's own, so a future that prints its task prints the caller's. */
         @Override
         public String toString() {
-            return task.toString();
+            Object given = task();
+            return given == null ? "a task that ran" : given.toString();
         }
     }
 
@@ -750,6 +820,9 @@ final class AgentHandOffHooks {
             mine.futures[mine.next] = future;
             mine.tasks[mine.next] = task;
             mine.next++;
+            if (task instanceof HandedTask handed) {
+                handed.isBehind(future);
+            }
             FinishedFutures.remember(future, task.outcome);
             return future;
         }
