@@ -32,7 +32,8 @@ Releases 1.13.2 and older are in [CHANGELOG-ARCHIVE.md](CHANGELOG-ARCHIVE.md).
 
 - **A cancelled task's writes are no longer taken as seen by whoever finds its future done** (#2278). The same
   goes for the future of one task or stage that a timeout or a `complete` finished while the task still ran. That hid a race between
-  such a task and the thread that went on without it.
+  such a task and the thread that went on without it. A future class with an `isDone` or `isCancelled` of its own
+  still orders its reader after the task.
 
 - **A `Future` whose `isDone` throws a `RuntimeException` can be read with the agent attached** (#2278). `get` and
   `join` threw that exception, although the same call returns the value without the agent.
