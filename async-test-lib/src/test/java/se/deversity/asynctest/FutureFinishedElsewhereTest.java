@@ -194,6 +194,47 @@ class FutureFinishedElsewhereTest {
         };
         assertEquals("mine", org.junit.jupiter.api.Assertions.assertThrows(IllegalStateException.class,
                 () -> AgentConcurrencyUtilHooks.cancel(refusing, true)).getMessage());
+        // One of two that race to cancel a FutureTask is told false, though it finds the task cancelled.
+        java.util.concurrent.FutureTask<Object> lost = new java.util.concurrent.FutureTask<>(() -> 1) {
+            @Override
+            public boolean cancel(boolean mayInterruptIfRunning) {
+                super.cancel(mayInterruptIfRunning);
+                return super.cancel(mayInterruptIfRunning);
+            }
+        };
+        assertFalse(AgentConcurrencyUtilHooks.cancel(lost, true), "the other thread's cancel did it");
+        assertTrue(lost.isCancelled());
+    }
+
+    @Test
+    @DisplayName("a cancel of a done future runs the functions still waiting on it, as the JDK's does (#2288)")
+    void aLateCancelRunsWhatWaits() throws Exception {
+        CompletableFuture<Object> source = new CompletableFuture<>();
+        CompletableFuture<Object> waiting = source.thenApply(value -> value); // run last: the newest goes first
+        AtomicReference<Boolean> ranInTheCancel = new AtomicReference<>();
+        source.thenRun(() -> {
+            assertFalse(AgentConcurrencyUtilHooks.cancel(source, false));
+            ranInTheCancel.set(waiting.isDone());
+        });
+        onAThread(() -> source.complete("v"));
+
+        assertEquals(true, ranInTheCancel.get(), "a function that waits for it here would wait for ever");
+    }
+
+    @Test
+    @DisplayName("getNow asks a class of the user's nothing the program did not (#2288)")
+    void getNowAsksTheUsersClassNothing() {
+        Object absent = new Object();
+        class ByGetNow extends CompletableFuture<Object> {
+            @Override
+            public boolean isDone() {
+                return AgentConcurrencyUtilHooks.getNow(this, absent) != absent;
+            }
+        }
+        ByGetNow future = new ByGetNow();
+        assertFalse(future.isDone());
+        future.complete("v");
+        assertTrue(future.isDone());
     }
 
     // ---- a future made of others --------------------------------------------------------------

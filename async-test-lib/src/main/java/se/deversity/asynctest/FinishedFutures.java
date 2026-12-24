@@ -10,6 +10,7 @@ import java.util.List;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionException;
 import java.util.concurrent.Future;
+import java.util.concurrent.atomic.AtomicIntegerArray;
 import java.util.concurrent.atomic.AtomicReferenceArray;
 
 import org.jspecify.annotations.Nullable;
@@ -35,6 +36,17 @@ final class FinishedFutures {
 
     private static int slotOf(Object future) {
         return System.identityHashCode(future) & (TABLE.length() - 1);
+    }
+
+    /**
+     * How many woven calls that may make a future done have begun, and how many have returned, by the future's
+     * identity hash. Two futures may share a place: a call on the one then only delays an answer about the other.
+     */
+    private static final AtomicIntegerArray BEGUN = new AtomicIntegerArray(1024);
+    private static final AtomicIntegerArray RETURNED = new AtomicIntegerArray(1024);
+
+    private static int placeOf(Object future) {
+        return System.identityHashCode(future) & (BEGUN.length() - 1);
     }
 
     /** Keeps {@code outcome} for whoever finds {@code future} done. */
@@ -64,8 +76,14 @@ final class FinishedFutures {
 
         private volatile HappensBefore.@Nullable Stamp finished;
 
-        /** Set when a woven call made the future done rather than what it waits for (#2288). */
-        private volatile boolean elsewhere;
+        /**
+         * What the thread had done whose woven call made the future done, {@code null} when what the future waits
+         * for did (#2288). The two threads whose cancels raced are both told that theirs did, and count together.
+         */
+        private volatile HappensBefore.@Nullable Stamp madeDoneAfter;
+
+        /** The last woven call that began to make the future done, until it returns. */
+        private volatile @Nullable Completion underWay;
 
         private volatile List<Outcome> follows = List.of();
 
@@ -104,7 +122,7 @@ final class FinishedFutures {
          */
         boolean finishedWith(HappensBefore.Stamp stamp) {
             Object known = future();
-            if (known != null && ANSWERED_BY_THE_JDK.get(known.getClass()) && isDone(known)) {
+            if (known != null && isKnownDone(known)) {
                 return false;
             }
             finished = stamp;
@@ -128,7 +146,21 @@ final class FinishedFutures {
                 return false;
             }
             Object still = known.get();
-            return still == null || (ANSWERED_BY_THE_JDK.get(still.getClass()) && isDone(still));
+            return still == null || isKnownDone(still) || isDoneMinimalStage(still);
+        }
+
+        /**
+         * {@return what the thread had done whose woven call made {@code known} done, {@code null} when none did or
+         * it cannot be told} A thread may see the future done before that call returns, and says so after it: a
+         * function that depends on the future runs inside the call.
+         */
+        private HappensBefore.@Nullable Stamp madeDoneAfter(@Nullable Object known) {
+            HappensBefore.Stamp after = madeDoneAfter;
+            if (after != null) {
+                return after;
+            }
+            Completion call = underWay;
+            return call != null && known != null && call.gaveItsValueTo(known) ? call.before : null;
         }
 
         /** {@return whether the future is known not to be done yet} */
@@ -147,6 +179,20 @@ final class FinishedFutures {
             return false;
         }
 
+        /** Called when a woven call by a thread that had done {@code before} made the future done, or {@code replaced} its result. */
+        private synchronized void madeDone(HappensBefore.Stamp before, boolean replaced) {
+            Answer known = answer;
+            if (!replaced && known == null) {
+                madeDoneAfter = HappensBefore.merged(madeDoneAfter, before);
+                return;
+            }
+            // Read as done before this: what followed it keeps that answer, and a reader from here on gets the new one.
+            Outcome again = new Outcome(false);
+            again.future = future;
+            again.madeDoneAfter = replaced || known == null ? before : HappensBefore.merged(known.stamp(), before);
+            replacedBy = again;
+        }
+
         /** {@return whether what the future waits for is known to be unfinished, so nothing of that made it done} */
         private boolean waits() {
             List<Outcome> waitedFor = follows;
@@ -162,9 +208,14 @@ final class FinishedFutures {
         }
     }
 
-    /** What made one future done: everything its reader comes after, {@code null} when nothing is known. */
-    private record Answer(HappensBefore.@Nullable Stamp stamp) {
-        static final Answer NOTHING = new Answer(null);
+    /**
+     * What made one future done: everything its reader comes after, {@code null} when nothing is known.
+     *
+     * @param stands whether that is all that was read; no when a woven call that may have made the future done, or
+     *               one it follows, had begun and not returned: what it publishes is taken back when it is refused
+     */
+    private record Answer(HappensBefore.@Nullable Stamp stamp, boolean stands) {
+        static final Answer NOTHING = new Answer(null, true);
     }
 
     /** One outcome on the way to an answer: what is known of it by now, and which others are still to be asked. */
@@ -179,36 +230,52 @@ final class FinishedFutures {
 
         private HappensBefore.@Nullable Stamp stamp;
 
+        /** Whether everything read so far stands, see {@link Answer}. */
+        private boolean stands;
+
         Visit(Outcome outcome) {
             this.outcome = outcome;
-            this.over = outcome.isOver();
             Object future = outcome.future();
-            // What a woven complete or cancel released.
-            this.stamp = future instanceof CompletableFuture ? HappensBefore.released(future) : null;
+            int place = future == null ? -1 : placeOf(future);
+            // Asked before all else, and how many had begun after it: equal means that none was under way meanwhile.
+            int returned = place < 0 ? 0 : RETURNED.get(place);
+            this.over = outcome.isOver();
             List<Outcome> follows = List.of();
-            if (!outcome.elsewhere && !outcome.waits()
-                    && (future == null || !(isCancelled(future) || failedByItself(future)))) {
-                heard(outcome.finished);
-                follows = outcome.follows;
-                if (outcome.any) {
-                    follows = follows.stream().filter(one -> !one.isPending()).toList();
+            HappensBefore.Stamp after = outcome.madeDoneAfter(future);
+            if (after != null) { // and its work may be running still
+                hears(after);
+            } else {
+                // What a woven complete or cancel released, on a future nothing was known of then.
+                hears(future instanceof CompletableFuture ? HappensBefore.released(future) : null);
+                if (!outcome.waits() && (future == null || !(isCancelled(future) || failedByItself(future)))) {
+                    hears(outcome.finished);
+                    follows = outcome.follows;
+                    if (outcome.any) {
+                        follows = follows.stream().filter(one -> !one.isPending()).toList();
+                    }
                 }
-            } // else its work may be running still
+            }
             Answer settledMeanwhile = outcome.answer;
             if (settledMeanwhile != null) { // and what it followed is gone
-                heard(settledMeanwhile.stamp());
+                hears(settledMeanwhile.stamp());
                 follows = List.of();
             }
+            this.stands = place < 0 || BEGUN.get(place) == returned;
             this.toAsk = follows.iterator();
         }
 
-        void heard(HappensBefore.@Nullable Stamp more) {
+        private void hears(HappensBefore.@Nullable Stamp more) {
             stamp = HappensBefore.merged(stamp, more);
         }
 
+        void heard(Answer answer) {
+            hears(answer.stamp());
+            stands &= answer.stands();
+        }
+
         Answer end() {
-            Answer answer = stamp == null ? Answer.NOTHING : new Answer(stamp);
-            if (over) {
+            Answer answer = stamp == null && stands ? Answer.NOTHING : new Answer(stamp, stands);
+            if (over && stands) {
                 outcome.answer = answer;
                 outcome.follows = List.of();
             }
@@ -237,7 +304,7 @@ final class FinishedFutures {
                 // One on the path is marked too, should a future ever follow itself.
                 Answer answer = next.answer != null ? next.answer : asked.putIfAbsent(next, Answer.NOTHING);
                 if (answer != null) {
-                    visit.heard(answer.stamp());
+                    visit.heard(answer);
                 } else {
                     path.push(visit);
                     visit = new Visit(next);
@@ -249,7 +316,7 @@ final class FinishedFutures {
                 }
                 asked.put(visit.outcome, answer);
                 visit = path.pop();
-                visit.heard(answer.stamp());
+                visit.heard(answer);
             }
         }
     }
@@ -260,22 +327,39 @@ final class FinishedFutures {
     }
 
     private static @Nullable Outcome latest(Object future, @Nullable Handed mine) {
-        Outcome latest = mine != null ? mine.outcome : outcomeOf(future);
+        Outcome first = mine != null ? mine.outcome : outcomeOf(future);
+        Outcome latest = first;
         while (latest != null && latest.replacedBy != null) {
             latest = latest.replacedBy;
+        }
+        if (first != null && first.replacedBy != null) {
+            first.replacedBy = latest; // the ones between are not walked again
         }
         return latest;
     }
 
-    /** {@return how {@code future} comes to be done, as far as this thread or the table knows} */
+    /**
+     * {@return how {@code future} comes to be done, as far as this thread or the table knows} One nothing is known
+     * of is kept from here on, so a woven call that makes it done is known when the future itself is gone.
+     */
     static Outcome of(Object future) {
         Outcome known = known(future);
         if (known != null) {
             return known;
         }
         Outcome unknown = new Outcome(false);
-        unknown.future = new WeakReference<>(future);
+        remember(future, unknown);
         return unknown;
+    }
+
+    /**
+     * {@return an outcome that is {@link #of} the {@code future} when that is done, and nothing until then} For one
+     * that may be what a stage waits for: the stage is done before it when it is not.
+     */
+    static Outcome ofIfDone(Object future) {
+        Outcome maybe = new Outcome(true);
+        maybe.follow(List.of(of(future)));
+        return maybe;
     }
 
     /** {@return {@link #of} for each of {@code futures} there is} */
@@ -312,28 +396,92 @@ final class FinishedFutures {
         }
     }
 
-    /** Called when a woven call made {@code future} done, after it released: what the future waits for did not. */
-    static void madeDone(Object future) {
-        Outcome outcome = known(future);
-        if (outcome == null) {
-            return;
-        }
-        if (outcome.answer == null) {
-            outcome.elsewhere = true;
-            return;
-        }
-        // Read as done before this: what followed it keeps that answer, and a reader from here on gets the new one.
-        Outcome again = new Outcome(false);
-        again.future = outcome.future;
-        again.elsewhere = true;
-        outcome.replacedBy = again;
-    }
+    /**
+     * A woven call that may make a future done: a {@code complete}, a {@code cancel} or an {@code obtrude}. What the
+     * calling thread did before is published while the call runs, since another thread, or a function that runs
+     * inside the call, may find the future done before it returns; and for good when the call made it done.
+     */
+    static final class Completion {
 
-    /** Called before a woven {@code obtrude}, which may replace the result of a {@code future} others followed. */
-    static void aboutToBeReplaced(Object future) {
-        Outcome outcome = known(future);
-        if (outcome != null && isDone(future)) {
-            answerOf(outcome);
+        /** The call came after the future was done, and publishes nothing. */
+        private static final Completion TOO_LATE = new Completion(null, null, false);
+
+        private final @Nullable Object future;
+        private final @Nullable Object value;
+        private final boolean replaces;
+
+        /** What the calling thread did before the call. */
+        private final HappensBefore.Stamp before = HappensBefore.handOff();
+
+        private final HappensBefore.@Nullable Withdrawable release;
+
+        private Completion(@Nullable Object future, @Nullable Object value, boolean replaces) {
+            this.future = future;
+            this.value = value;
+            this.replaces = replaces;
+            if (future == null) {
+                this.release = null;
+                return;
+            }
+            BEGUN.incrementAndGet(placeOf(future));
+            Outcome outcome = known(future);
+            if (outcome != null) {
+                outcome.underWay = this;
+            }
+            this.release = HappensBefore.releaseWithdrawable(future);
+        }
+
+        /**
+         * Called before a {@code complete} or a {@code cancel} of {@code future}. Pair with {@link #returned}.
+         *
+         * @param value what the call would make it done with, {@code null} when that is no value
+         */
+        static Completion of(Object future, @Nullable Object value) {
+            return isKnownDone(future) ? TOO_LATE : new Completion(future, value, false);
+        }
+
+        /** Called before an {@code obtrude}, which may replace the result of a {@code future} others followed. */
+        static Completion replacing(Object future) {
+            Outcome outcome = known(future);
+            if (outcome != null && isKnownDone(future)) {
+                answerOf(outcome); // while it can be read
+            }
+            return new Completion(future, null, true);
+        }
+
+        /** Called once the call returned or threw. */
+        void returned(boolean madeItDone) {
+            if (future == null) {
+                return;
+            }
+            try {
+                Outcome outcome = known(future);
+                if (madeItDone && outcome != null) {
+                    outcome.madeDone(before, replaces);
+                } else if (!madeItDone) {
+                    HappensBefore.withdraw(release);
+                }
+                if (outcome != null) {
+                    outcome.underWay = null;
+                }
+            } finally {
+                RETURNED.incrementAndGet(placeOf(future));
+            }
+        }
+
+        /**
+         * {@return whether {@code done} holds the very value of this call, which its work would hardly return} That
+         * is not said of a value many hold: the work may have made it done with the same one just before.
+         */
+        @SuppressWarnings("ReferenceEquality") // the very object given
+        private boolean gaveItsValueTo(Object done) {
+            if (value == null || value instanceof Boolean || value instanceof Number || value instanceof Character
+                    || value instanceof Enum || done.getClass() != CompletableFuture.class) {
+                return false;
+            }
+            Future<?> asked = (Future<?>) done;
+            return asked.state() == Future.State.SUCCESS
+                    && asked.resultNow() == value; // NOPMD CompareObjectsWithEquals - identity
         }
     }
 
@@ -366,6 +514,18 @@ final class FinishedFutures {
             }
         }
     };
+
+    /** {@return whether {@code future} is done, asked of the JDK's own code alone} */
+    static boolean isKnownDone(Object future) {
+        return ANSWERED_BY_THE_JDK.get(future.getClass()) && isDone(future);
+    }
+
+    private static final Class<?> MINIMAL_STAGE = CompletableFuture.completedStage(null).getClass();
+
+    /** {@return whether {@code future} is a stage of the JDK's that refuses to say it is done, and is} Its copy says. */
+    private static boolean isDoneMinimalStage(Object future) {
+        return future.getClass() == MINIMAL_STAGE && ((CompletableFuture<?>) future).toCompletableFuture().isDone();
+    }
 
     private static boolean isOfTheJdk(Class<?> type, String method) throws NoSuchMethodException {
         return type.getMethod(method).getDeclaringClass().getClassLoader() == null;

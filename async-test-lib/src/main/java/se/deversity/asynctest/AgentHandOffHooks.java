@@ -2,6 +2,7 @@ package se.deversity.asynctest;
 
 import java.util.Arrays;
 import java.util.Collections;
+import java.util.List;
 import java.util.Map;
 import java.util.TimerTask;
 import java.util.WeakHashMap;
@@ -537,7 +538,11 @@ final class AgentHandOffHooks {
                 callbacks.recordExitCallback(Thread.currentThread());
             }
             if (outcome.finishedWith(HappensBefore.handOff()) && composed != null) {
-                follow(composed);
+                if (FinishedFutures.isWaitedForItself(composed)) {
+                    follow(composed);
+                } else {
+                    outcome.follow(List.of(FinishedFutures.ofIfDone(composed)));
+                }
             }
             TelemetryRegistry.taskEnded();
             LockOrderValidator.taskEnded(orderBefore);
@@ -570,7 +575,7 @@ final class AgentHandOffHooks {
             AsyncTestContext lentBefore = begin();
             try {
                 Object result = ((Function<@Nullable Object, @Nullable Object>) function).apply(value);
-                if (composing && FinishedFutures.isWaitedForItself(result)) {
+                if (composing && result instanceof CompletableFuture) {
                     composed = result;
                 }
                 return result;

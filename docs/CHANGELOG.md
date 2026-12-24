@@ -465,7 +465,8 @@ Releases 1.13.2 and older are in [CHANGELOG-ARCHIVE.md](CHANGELOG-ARCHIVE.md).
   was hidden. A `completeOnTimeout` is told apart when the future is read while that work still runs.
 
 - **A future made of others orders a thread that did not make it.** What an `allOf` waited for, and the future a
-  composing function returned, were known to the thread that made the future alone.
+  composing function returned, were known to the thread that made the future alone. It holds when the program has
+  dropped the future waited for as well: a `complete` of one that was garbage since was forgotten with it.
 
 - **Correct code is no longer reported when the lock is one the JDK takes around it** (#1982, #2269).
   Nothing in `java.base` is woven, so with `fields=true` or `collections=true` these counted as

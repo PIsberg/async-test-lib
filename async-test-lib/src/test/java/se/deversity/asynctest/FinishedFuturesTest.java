@@ -1,11 +1,20 @@
 package se.deversity.asynctest;
 
 import java.lang.ref.WeakReference;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.concurrent.Callable;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CompletionStage;
 import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.concurrent.atomic.AtomicReferenceArray;
+import java.util.function.BiConsumer;
 import java.util.function.Function;
 
 import org.junit.jupiter.api.AfterEach;
@@ -130,6 +139,62 @@ class FinishedFuturesTest {
             AgentConcurrencyUtilHooks.join(skipping);
         }
         assertTrue(all.isDone() && skipping.isDone());
+    }
+
+    @Test
+    @Timeout(60) // 1 s; a chain of 30,000 walked at each step took minutes
+    @DisplayName("nor is a chain of minimal stages, which refuse to say whether they are done")
+    void aGrowingChainOfMinimalStagesIsWalkedOnce() {
+        CompletionStage<Object> chain = CompletableFuture.failedStage(new IllegalStateException("mine"));
+        for (int i = 0; i < 30_000; i++) {
+            chain = AgentConcurrencyUtilHooks.thenApply(chain, value -> value);
+            AgentConcurrencyUtilHooks.handle(chain, (value, failure) -> value);
+        }
+        assertTrue(chain.toCompletableFuture().isCompletedExceptionally());
+    }
+
+    @Test
+    @DisplayName("threads that find a future done at the same moment are all ordered after its work")
+    void readersAtTheSameMomentAreAllOrdered() throws Exception {
+        List<Thread> readers = new ArrayList<>();
+        int rounds = 4_000;
+        AtomicReferenceArray<CompletableFuture<Object>> futures = new AtomicReferenceArray<>(rounds);
+        Box[] boxes = new Box[rounds];
+        AtomicInteger readable = new AtomicInteger();
+        CountDownLatch ended = new CountDownLatch(4);
+        for (int i = 0; i < 4; i++) {
+            Thread reader = new Thread(() -> {
+                for (int round = 0; round < rounds; round++) {
+                    CompletableFuture<Object> made;
+                    while ((made = futures.get(round)) == null) {
+                        Thread.onSpinWait();
+                    }
+                    while (!AgentConcurrencyUtilHooks.isDone(made)) {
+                        Thread.onSpinWait();
+                    }
+                    detector.recordFieldRead(boxes[round], "value");
+                    readable.incrementAndGet();
+                }
+                ended.countDown();
+            });
+            reader.setDaemon(true);
+            reader.start();
+            readers.add(reader);
+        }
+        for (int i = 0; i < rounds; i++) {
+            int round = i;
+            boxes[round] = new Box();
+            CompletableFuture<Object> work = erased(AgentConcurrencyUtilHooks.runAsync(() -> {
+                boxes[round].value++;
+                detector.recordFieldWrite(boxes[round], "value");
+            }));
+            futures.set(round, AgentConcurrencyUtilHooks.copy(allOf(AgentConcurrencyUtilHooks.copy(work))));
+            while (readable.get() < 4 * (round + 1) && readers.stream().allMatch(Thread::isAlive)) {
+                Thread.onSpinWait();
+            }
+        }
+        assertTrue(ended.await(60, TimeUnit.SECONDS));
+        assertFalse(detector.analyzeRaceConditions().hasIssues(), "each found the task's own copy done");
     }
 
     @Test
@@ -276,7 +341,163 @@ class FinishedFuturesTest {
         assertTrue(readIsReported(), "the function ran on after the cancel");
     }
 
+    // ---- a completion still under way (second review of #2288) ---------------------------------
+
+    /** Runs what it was given when a {@code complete} on it begins, and only then completes. */
+    private static final class Contended extends CompletableFuture<Object> {
+        private final AtomicReference<Callable<?>> first = new AtomicReference<>();
+
+        @Override
+        public boolean complete(Object value) {
+            Callable<?> before = first.getAndSet(null);
+            if (before != null) {
+                try {
+                    before.call();
+                } catch (Exception e) {
+                    throw new AssertionError(e);
+                }
+            }
+            return super.complete(value);
+        }
+    }
+
+    @Test
+    @DisplayName("a look while a complete is being refused leaves no order after the thread that was refused")
+    void aRefusedCompletionIsNotKept() throws Exception {
+        Contended contended = new Contended();
+        CompletableFuture<Object> copy = AgentConcurrencyUtilHooks.copy(contended);
+        contended.first.set(() -> onAThread(() -> {
+            assertTrue(AgentConcurrencyUtilHooks.complete(contended, "first"));
+            return onAThread(() -> AgentConcurrencyUtilHooks.isDone(copy));
+        }));
+        onAThread(() -> {
+            write();
+            assertFalse(AgentConcurrencyUtilHooks.complete(contended, "second"));
+            return null;
+        });
+
+        assertEquals("first", AgentConcurrencyUtilHooks.join(copy));
+        assertTrue(readIsReported(), "the other thread's complete made it done");
+    }
+
+    /**
+     * A stage behind a done task waits for a busy executor, and a thread that knows nothing of the task completes it
+     * by hand. {@code registers} adds what depends on the stage and is given the read.
+     */
+    private boolean reportedBehindAStageCompletedByHand(BiConsumer<CompletableFuture<Object>, Runnable> registers)
+            throws Exception {
+        ExecutorService busy = Executors.newSingleThreadExecutor();
+        try {
+            busy.execute(this::awaitGoOn);
+            AtomicReference<CompletableFuture<Object>> stage = new AtomicReference<>();
+            AtomicBoolean reported = new AtomicBoolean();
+            CountDownLatch read = new CountDownLatch(1);
+            onAThread(() -> {
+                CompletableFuture<Object> task = erased(AgentConcurrencyUtilHooks.runAsync(this::write));
+                stage.set(AgentConcurrencyUtilHooks.thenApplyAsync(task, value -> value, busy));
+                registers.accept(stage.get(), () -> {
+                    reported.set(readIsReported());
+                    read.countDown();
+                });
+                untilDone(task);
+                return null;
+            });
+            onAThread(() -> AgentConcurrencyUtilHooks.complete(stage.get(), "by hand"));
+            goOn.countDown();
+            assertTrue(read.await(60, TimeUnit.SECONDS));
+            return reported.get();
+        } finally {
+            busy.shutdownNow();
+        }
+    }
+
+    @Test
+    @DisplayName("a function that runs inside a complete comes after that complete, not after the work it overtook")
+    void aFunctionInsideACompleteKnowsWhoCompleted() throws Exception {
+        assertTrue(reportedBehindAStageCompletedByHand(
+                (stage, read) -> AgentConcurrencyUtilHooks.thenRun(stage, read)), "the task did not make the stage done");
+    }
+
+    @Test
+    @DisplayName("a function that runs later is not ordered by what one inside the complete found")
+    void aFunctionAfterACompleteKnowsWhoCompleted() throws Exception {
+        ExecutorService later = Executors.newSingleThreadExecutor();
+        CountDownLatch completed = new CountDownLatch(1);
+        try {
+            later.execute(() -> {
+                try {
+                    completed.await();
+                } catch (InterruptedException e) {
+                    throw new AssertionError(e);
+                }
+            });
+            assertTrue(reportedBehindAStageCompletedByHand((stage, read) -> {
+                AgentConcurrencyUtilHooks.thenRunAsync(stage, read, later);
+                stage.thenRun(completed::countDown); // unwoven, and run after the one below
+                AgentConcurrencyUtilHooks.thenRun(stage, () -> { });
+            }), "the task did not make the stage done");
+        } finally {
+            later.shutdownNow();
+        }
+    }
+
+    @Test
+    @DisplayName("a look at a future still to be done settles nothing, whatever its class says of itself")
+    void aLookTooEarlySettlesNothing() throws Exception {
+        CompletableFuture<Object> source = new Answering();
+        CompletableFuture<Object> stage = AgentConcurrencyUtilHooks.thenApplyAsync(source, value -> {
+            awaitGoOn();
+            write();
+            return value;
+        });
+        source.complete("v");
+        CompletableFuture<Object> any = AgentConcurrencyUtilHooks.anyOf(
+                new CompletableFuture<?>[] {stage, CompletableFuture.completedFuture("v")});
+        AgentConcurrencyUtilHooks.join(any);
+        goOn.countDown();
+
+        AgentConcurrencyUtilHooks.join(stage);
+        assertFalse(readIsReported(), "the join waited for the function");
+    }
+
+    @Test
+    @DisplayName("a parent keeps what a complete released to its child when nothing holds the child any more")
+    void aParentOutlivesItsChild() throws Exception {
+        AtomicReference<CompletableFuture<Object>> child = new AtomicReference<>(new CompletableFuture<>());
+        WeakReference<Object> collected = new WeakReference<>(child.get());
+        CompletableFuture<Object> all = onAThread(() -> allOf(child.get())); // that thread remembers its own, and ends
+        onAThread(() -> {
+            write();
+            return AgentConcurrencyUtilHooks.complete(child.getAndSet(null), "v");
+        });
+        assertTrue(isCollected(collected), "nothing holds the child");
+
+        AgentConcurrencyUtilHooks.join(all);
+        assertFalse(readIsReported(), "the child's complete made the allOf done");
+    }
+
     // ---- which future is meant ----------------------------------------------------------------
+
+    @Test
+    @DisplayName("a composed stage is ordered after a future whose class converts it to itself")
+    void aComposedFutureThatNamesItself() throws Exception {
+        CompletableFuture<Object> itself = new CompletableFuture<>() {
+            @Override
+            public CompletableFuture<Object> toCompletableFuture() {
+                return this;
+            }
+        };
+        CompletableFuture<Object> source = new CompletableFuture<>();
+        CompletableFuture<Object> stage = AgentConcurrencyUtilHooks.thenCompose(source, value -> itself);
+        AgentConcurrencyUtilHooks.complete(source, "v");
+        onAThread(() -> {
+            write();
+            return AgentConcurrencyUtilHooks.complete(itself, "v");
+        });
+
+        assertEquals("v", AgentConcurrencyUtilHooks.join(stage));
+        assertFalse(readIsReported(), "the stage waited for that complete");
+    }
 
     @Test
     @DisplayName("a composed stage that waits for another future than the one returned is ordered after its function")

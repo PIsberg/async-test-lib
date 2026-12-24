@@ -1105,7 +1105,10 @@ still ran orders nobody after that task, and neither does an `allOf`, an `anyOf`
 finished that way (#2288). After a `completeOnTimeout` the same goes for a task's own future, and for one made of
 others if somebody looked at it while the work behind it still ran, since the value does not say where it came
 from. A future made done by a `complete` or a `cancel` orders its reader after the thread that called it, so a task
-that cancels its own future is seen. A stage whose function was never called, an `exceptionally` after a success or a
+that cancels its own future is seen. That holds for a function that runs inside the `complete` too, unless the value is `null`, a
+boxed primitive or an enum constant: the work behind the future may have given it the same one just before, so the function is
+then ordered after both. Of two threads that cancel a `CompletableFuture` at the same moment both count, as the JDK tells both that
+they did it. A stage whose function was never called, an `exceptionally` after a success or a
 `thenApply` after a failure, orders its reader after the stage before it, except in the `Either` forms. A future class with an `isDone` or `isCancelled` of its own is not
 asked how it came to be done, and orders its reader after the task either way; a `join` of a `CompletableFuture.copy()` observes the future
 copied, as does one of what `toCompletableFuture()` makes of a minimal stage and a stage registered on a

@@ -152,6 +152,7 @@ import se.deversity.asynctest.AgentHandOffHooks.HandedTask;
 import se.deversity.asynctest.AgentHandOffHooks.StageBiFunction;
 import se.deversity.asynctest.AgentHandOffHooks.StageFunction;
 import se.deversity.asynctest.AgentHandOffHooks.Submissions;
+import se.deversity.asynctest.FinishedFutures.Completion;
 
 /**
  * Hooks for the {@code java.util.concurrent} coordination primitives.
@@ -1643,16 +1644,12 @@ public final class AgentConcurrencyUtilHooks {
      */
     public static boolean complete(CompletableFuture<Object> receiver, @Nullable Object value) {
         ControlledSchedule.point();
-        HappensBefore.release(receiver);
+        Completion completion = Completion.of(receiver, value);
         boolean completed = false;
         try {
             completed = receiver.complete(value);
         } finally {
-            if (completed) {
-                FinishedFutures.madeDone(receiver);
-            } else { // already complete, or the call threw: nothing was published
-                HappensBefore.retract(receiver);
-            }
+            completion.returned(completed); // already complete, or the call threw: nothing was published
         }
         return completed;
     }
@@ -1669,16 +1666,12 @@ public final class AgentConcurrencyUtilHooks {
     public static boolean completeExceptionally(CompletableFuture<Object> receiver,
                                                 Throwable failure) {
         ControlledSchedule.point();
-        HappensBefore.release(receiver);
+        Completion completion = Completion.of(receiver, null);
         boolean completed = false;
         try {
             completed = receiver.completeExceptionally(failure);
         } finally {
-            if (completed) {
-                FinishedFutures.madeDone(receiver);
-            } else {
-                HappensBefore.retract(receiver);
-            }
+            completion.returned(completed);
         }
         return completed;
     }
@@ -1703,18 +1696,13 @@ public final class AgentConcurrencyUtilHooks {
     public static void obtrudeValue(CompletableFuture<Object> receiver, @Nullable Object value) {
         ControlledSchedule.point();
         noteObtrude(receiver);
-        FinishedFutures.aboutToBeReplaced(receiver);
-        HappensBefore.release(receiver);
+        Completion completion = Completion.replacing(receiver);
         boolean obtruded = false;
         try {
             receiver.obtrudeValue(value);
             obtruded = true;
         } finally {
-            if (obtruded) {
-                FinishedFutures.madeDone(receiver);
-            } else {
-                HappensBefore.retract(receiver);
-            }
+            completion.returned(obtruded);
         }
     }
 
@@ -1729,18 +1717,13 @@ public final class AgentConcurrencyUtilHooks {
     public static void obtrudeException(CompletableFuture<Object> receiver, Throwable failure) {
         ControlledSchedule.point();
         noteObtrude(receiver);
-        FinishedFutures.aboutToBeReplaced(receiver);
-        HappensBefore.release(receiver);
+        Completion completion = Completion.replacing(receiver);
         boolean obtruded = false;
         try {
             receiver.obtrudeException(failure);
             obtruded = true;
         } finally {
-            if (obtruded) {
-                FinishedFutures.madeDone(receiver);
-            } else {
-                HappensBefore.retract(receiver);
-            }
+            completion.returned(obtruded);
         }
     }
 
@@ -4521,7 +4504,8 @@ public final class AgentConcurrencyUtilHooks {
     /**
      * Weaves {@code CompletableFuture.getNow(Object)}: a call that returned something other than
      * {@code valueIfAbsent}, or threw what the future failed with, read the completion, as a {@link #join} would.
-     * One that returned {@code valueIfAbsent} did if the future was done before.
+     * One that returned {@code valueIfAbsent} did if the future was done before, which a class with an
+     * {@code isDone} of its own is not asked.
      *
      * @param receiver      the future
      * @param valueIfAbsent what to return while it is not done
@@ -4531,7 +4515,7 @@ public final class AgentConcurrencyUtilHooks {
     @SuppressWarnings("ReferenceEquality") // the very object handed in, not an equal one
     public static @Nullable Object getNow(CompletableFuture<Object> receiver, @Nullable Object valueIfAbsent) {
         ControlledSchedule.point();
-        boolean done = FinishedFutures.isDone(receiver);
+        boolean done = FinishedFutures.isKnownDone(receiver);
         Object value;
         try {
             value = receiver.getNow(valueIfAbsent);
@@ -4560,7 +4544,8 @@ public final class AgentConcurrencyUtilHooks {
     /**
      * Weaves {@code Future.cancel(boolean)}: whoever finds the future cancelled is ordered after what this
      * thread did before the call, as after a {@link #complete}, and after nothing its task did (#2288). One that
-     * found it done already publishes nothing, although the JDK answers {@code true} again for a cancelled one.
+     * found it done already publishes nothing, although the JDK answers {@code true} again for a cancelled one. Two
+     * that race to cancel a {@code CompletableFuture} are both told {@code true}, and both publish.
      *
      * @param receiver              the future
      * @param mayInterruptIfRunning whether to interrupt the thread running its task
@@ -4569,25 +4554,14 @@ public final class AgentConcurrencyUtilHooks {
      */
     public static boolean cancel(Future<?> receiver, boolean mayInterruptIfRunning) {
         ControlledSchedule.point();
-        if (FinishedFutures.isCancelled(receiver)) {
-            return receiver.cancel(mayInterruptIfRunning);
-        }
-        HappensBefore.release(receiver);
+        Completion completion = Completion.of(receiver, null);
         boolean cancelled = false;
         try {
-            // Its own cancel answers true to one that came second as well; this is what it does, and says who was first.
-            cancelled = receiver.getClass() == CompletableFuture.class
-                    ? !receiver.isDone()
-                            && ((CompletableFuture<?>) receiver).completeExceptionally(new CancellationException())
-                    : receiver.cancel(mayInterruptIfRunning);
+            cancelled = receiver.cancel(mayInterruptIfRunning);
         } finally {
-            if (cancelled) {
-                FinishedFutures.madeDone(receiver);
-            } else {
-                HappensBefore.retract(receiver);
-            }
+            completion.returned(cancelled);
         }
-        return cancelled || FinishedFutures.isCancelled(receiver);
+        return cancelled;
     }
 
     /**
