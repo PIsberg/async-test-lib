@@ -473,9 +473,14 @@ Releases 1.13.2 and older are in [CHANGELOG-ARCHIVE.md](CHANGELOG-ARCHIVE.md).
   means. A thread that knew the old object from before and went on writing to it was then not reported, although another one still used
   it. That goes for an `AtomicReference`, an `AtomicReferenceArray`, a field updater and a `VarHandle`.
 
+- **A `VarHandle` publishes whatever it is a handle of** (#1317). With `fields=true` only a handle of an `int`, a `long` or a reference
+  field ordered anybody. `READY.setRelease(this, true)` and a `getAcquire` that finds it, a hand-off through a `byte`, a `double`,
+  a `static` number or an element of an `int[]`, or through a field that holds its number boxed, was reported as a race on what
+  it published. It meets a direct read or write of the same volatile field as well.
+
 - **A number swapped through a `VarHandle` orders its reader whatever the code takes the answer as.** `Object old = COUNT.getAndAdd(this, 1)`,
   `Integer old = …`, a `long` from a call given an `int`, and `() -> COUNT.getAndAdd(this, 1)` as a `Runnable` were not seen by the
-  agent, so what they published was reported as a race. So was what went through a field that holds its number boxed.
+  agent, so what they published was reported as a race.
 
 - **A `getAndSet` through a `VarHandle`, a field updater or an `AtomicReferenceArray` orders its caller after the store of what it found.**
   Only one of an `AtomicReference` did, so a hand-off taken with `SLOT.getAndSet(this, null)` was reported when what it guarded was

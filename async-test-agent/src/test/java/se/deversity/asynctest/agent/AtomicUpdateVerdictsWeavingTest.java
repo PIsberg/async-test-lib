@@ -8,6 +8,7 @@ import net.bytebuddy.dynamic.ClassFileLocator;
 import org.junit.jupiter.api.Test;
 import org.objectweb.asm.ClassReader;
 import org.objectweb.asm.ClassVisitor;
+import org.objectweb.asm.Handle;
 import org.objectweb.asm.MethodVisitor;
 import org.objectweb.asm.Opcodes;
 
@@ -28,6 +29,8 @@ class AtomicUpdateVerdictsWeavingTest {
 
     private static final String BEAN = "com/example/agentfixture/SequenceNumberPoolBean";
     private static final String TELEMETRY = "se/deversity/asynctest/telemetry/TelemetryRegistry";
+    private static final String UPDATE =
+            "(incrementAndGet|getAndIncrement|decrementAndGet|getAndDecrement|addAndGet|getAndAdd)(Acquire|Release)?";
 
     @Test
     void aChangeCounterBumpedOnEveryPathTakesTheUnrelatedTwins() throws IOException {
@@ -46,7 +49,7 @@ class AtomicUpdateVerdictsWeavingTest {
     @Test
     void updaterAndHandleBumpsOnEveryPathTakeTheUnrelatedTwins() throws IOException {
         assertEquals(List.of("incrementAndGetLongUpdaterUnrelated", "getAndIncrementIntUpdaterUnrelated",
-                        "intUpdateAsStatement getAndAddUnrelated"), // its answer is ignored, so the hook is told the form
+                        "getAndAddUnrelated"), // the handle's, which is linked to the hook of that name when it runs
                 updateHooksIn(woven(UpdatedSequenceNumberBean.class), "release"));
     }
 
@@ -54,7 +57,7 @@ class AtomicUpdateVerdictsWeavingTest {
     void updaterAndHandleUpdatesAReadDecidesKeepTheCheckThenActHooks() throws IOException {
         byte[] woven = woven(UpdatedSequenceNumberBean.class);
         assertEquals(List.of("incrementAndGetIntUpdater"), updateHooksIn(woven, "admit"));
-        assertEquals(List.of("getAndAddInt"), updateHooksIn(woven, "admitThroughTheHandle"));
+        assertEquals(List.of("getAndAdd"), updateHooksIn(woven, "admitThroughTheHandle"));
     }
 
     private static byte[] woven() throws IOException {
@@ -76,7 +79,7 @@ class AtomicUpdateVerdictsWeavingTest {
                 .getBytes();
     }
 
-    /** {@return the arithmetic-update hooks the woven method calls, in order, each with the form it is told, if any} */
+    /** {@return the arithmetic-update hooks the woven method calls, or is linked to, in order} */
     private static List<String> updateHooksIn(byte[] woven, String method) {
         List<String> hooks = new ArrayList<>();
         new ClassReader(woven).accept(new ClassVisitor(Opcodes.ASM9) {
@@ -87,22 +90,18 @@ class AtomicUpdateVerdictsWeavingTest {
                     return null;
                 }
                 return new MethodVisitor(Opcodes.ASM9) {
-                    private Object constant = "";
-
-                    @Override
-                    public void visitLdcInsn(Object value) {
-                        constant = value;
-                    }
-
                     @Override
                     public void visitMethodInsn(int opcode, String owner, String hook, String desc,
                                                 boolean isInterface) {
-                        if (TELEMETRY.equals(owner) && hook.matches("(incrementAndGet|getAndIncrement|"
-                                + "decrementAndGet|getAndDecrement|addAndGet|getAndAdd)(Acquire|Release)?"
-                                + "(Atomic|IntUpdater|LongUpdater|Int|Long).*")) {
+                        if (TELEMETRY.equals(owner) && hook.matches(UPDATE + "(Atomic|IntUpdater|LongUpdater).*")) {
                             hooks.add(hook);
-                        } else if (TELEMETRY.equals(owner) && hook.endsWith("UpdateAsStatement")) {
-                            hooks.add(hook + " " + constant);
+                        }
+                    }
+
+                    @Override
+                    public void visitInvokeDynamicInsn(String hook, String desc, Handle bootstrap, Object... arguments) {
+                        if (TELEMETRY.equals(bootstrap.getOwner()) && hook.matches(UPDATE + "(Unrelated)?")) {
+                            hooks.add(hook);
                         }
                     }
                 };

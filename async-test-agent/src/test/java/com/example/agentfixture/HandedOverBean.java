@@ -320,6 +320,24 @@ public class HandedOverBean {
         return ++box.value;
     }
 
+    /** What a program puts into the queue of a completion service itself. */
+    public enum ByHand { A_POOLS_FUTURE, A_COMPLETABLE_FUTURE }
+
+    /** Updates once a future it put into a completion service's queue itself came out of it and happens to be done. */
+    public int updateOnceTakenAsItWasPutThere(ExecutorService pool, ByHand what, Consumer<Future<?>> waitUntilDone)
+            throws InterruptedException {
+        BlockingQueue<Future<Integer>> completed = new LinkedBlockingQueue<>();
+        CompletionService<Integer> service = new ExecutorCompletionService<>(pool, completed);
+        service.submit(() -> 1);
+        completed.take();
+        Future<Integer> own = what == ByHand.A_POOLS_FUTURE ? pool.submit(() -> ++box.value)
+                : CompletableFuture.supplyAsync(() -> ++box.value, pool);
+        completed.add(own);
+        waitUntilDone.accept(own);
+        waitUntilDone.accept(service.submit(() -> 2));
+        return completed.take() == own ? ++box.value : -1;
+    }
+
     /** Updates after a poll that found nothing, since the work had written and still ran. */
     public int updateAfterAnEmptyPoll(ScheduledExecutorService pool, Runnable wrote, Runnable waitUntilWritten,
                                       Runnable waitUntilUpdated, Runnable updated) {

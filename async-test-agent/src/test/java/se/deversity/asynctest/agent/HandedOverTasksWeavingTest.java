@@ -259,6 +259,23 @@ class HandedOverTasksWeavingTest {
     }
 
     @Test
+    @DisplayName("a future the program put into a completion service's queue itself orders nothing, though its work has ended")
+    void takingAFuturePutThereByHandOrdersNothing() throws InterruptedException {
+        for (HandedOverBean.ByHand what : HandedOverBean.ByHand.values()) {
+            ExecutorService one = Executors.newSingleThreadExecutor(); // so what the service collected last ended after it
+            try {
+                assertFalse(onAWorker(() -> new HandedOverBean().updateOnceTakenAsItWasPutThere(one, what, future -> {
+                    while (!future.isDone()) {
+                        Thread.onSpinWait();
+                    }
+                })).isEmpty(), what + " might as well have been taken while its work ran");
+            } finally {
+                one.shutdownNow();
+            }
+        }
+    }
+
+    @Test
     @DisplayName("a submitter that asks for each answer itself comes after the work, however many there are")
     void theSubmitterGetsEach() throws InterruptedException {
         // As many as a thread remembers. The table every thread shares has 4,096 places, and some of these share one.

@@ -7,7 +7,9 @@ import se.deversity.asynctest.diagnostics.WeakInstances;
 import java.lang.constant.ClassDesc;
 import java.lang.constant.ConstantDesc;
 import java.lang.constant.ConstantDescs;
+import java.lang.constant.DirectMethodHandleDesc;
 import java.lang.invoke.VarHandle;
+import java.lang.ref.WeakReference;
 import java.lang.reflect.Constructor;
 import java.lang.reflect.Field;
 import java.lang.reflect.Modifier;
@@ -87,6 +89,42 @@ final class ReferenceSlots {
         return field.isEmpty() ? null : field;
     }
 
+    /** Which static field each handle reaches; {@link #NO_STATIC_FIELD} for one that cannot say. */
+    private static final WeakInstances<StaticField> STATIC_FIELDS = new WeakInstances<>();
+
+    private static final StaticField NO_STATIC_FIELD = new StaticField(new WeakReference<>(null), "");
+
+    /** A static field as the weaver names a direct access to it: the class that declares it, and its full name. */
+    record StaticField(WeakReference<Class<?>> declaring, String name) {
+
+        @Nullable Class<?> owner() {
+            return declaring.get();
+        }
+    }
+
+    /**
+     * {@return the static field {@code handle} reaches, or {@code null}}
+     *
+     * @param loader finds the declaring class, of which the handle gives the name alone
+     */
+    static @Nullable StaticField staticFieldOf(VarHandle handle, @Nullable ClassLoader loader) {
+        StaticField field = STATIC_FIELDS.get(handle);
+        if (field == null) {
+            field = STATIC_FIELDS.computeIfAbsent(handle, () -> describeStatic(handle, loader));
+        }
+        return field.name().isEmpty() ? null : field;
+    }
+
+    private static StaticField describeStatic(VarHandle handle, @Nullable ClassLoader loader) {
+        try {
+            String name = handle.coordinateTypes().isEmpty() ? nameOf(handle, ConstantDescs.BSM_VARHANDLE_STATIC_FIELD) : "";
+            return name.isEmpty() ? NO_STATIC_FIELD
+                    : new StaticField(new WeakReference<>(Class.forName(name.substring(0, name.lastIndexOf('.')), false, loader)), name);
+        } catch (ClassNotFoundException | LinkageError e) { // NOPMD - an undescribable handle is only an unresolved one
+            return NO_STATIC_FIELD;
+        }
+    }
+
     /**
      * {@return whether {@code handle} reaches a field or an array element directly, so that a read through it returns
      * the very object a swap through it compares}
@@ -114,13 +152,14 @@ final class ReferenceSlots {
      * handle, a static field, an array element or a hidden class describes itself as nothing.
      */
     static String describe(VarHandle handle) {
+        return handle.coordinateTypes().size() == 1 ? nameOf(handle, ConstantDescs.BSM_VARHANDLE_FIELD) : "";
+    }
+
+    /** {@return {@code declaringClass.field} for a handle its descriptor would make with {@code kind}, else ""} */
+    private static String nameOf(VarHandle handle, DirectMethodHandleDesc kind) {
         try {
-            if (handle.coordinateTypes().size() != 1) {
-                return "";
-            }
             Optional<VarHandle.VarHandleDesc> described = handle.describeConstable();
-            if (described.isEmpty()
-                    || !ConstantDescs.BSM_VARHANDLE_FIELD.equals(described.get().bootstrapMethod())) {
+            if (described.isEmpty() || !kind.equals(described.get().bootstrapMethod())) {
                 return "";
             }
             VarHandle.VarHandleDesc desc = described.get();

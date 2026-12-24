@@ -694,11 +694,10 @@ class SwapHooksTest {
             run(failed, () -> {
                 box.value = 1;
                 detector.recordFieldWrite(box, "value");
-                assertEquals(5, release ? TelemetryRegistry.compareAndExchangeReleaseLong(BOXED_LONG, holder, 5, 6)
-                        : TelemetryRegistry.compareAndExchangeLong(BOXED_LONG, holder, 5, 6));
+                assertEquals(5L, linked(release ? "compareAndExchangeRelease" : "compareAndExchange", long.class, long.class, BOXED_LONG, holder, 5, 6));
             });
             run(failed, () -> {
-                assertEquals(6, TelemetryRegistry.getVolatileLong(BOXED_LONG, holder));
+                assertEquals(6L, linked("getVolatile", long.class, long.class, BOXED_LONG, holder, 0, 0));
                 detector.recordFieldRead(box, "value");
                 box.value++;
                 detector.recordFieldWrite(box, "value");
@@ -807,11 +806,11 @@ class SwapHooksTest {
             Long held = holder.boxedLong;
             assertTrue(reportedInTurn((box, detector) -> {
                 write(box, detector);
-                assertEquals(5_000, release ? TelemetryRegistry.compareAndExchangeReleaseLong(BOXED_LONG, holder, 5_000, 6_000)
-                        : TelemetryRegistry.compareAndExchangeLong(BOXED_LONG, holder, 5_000, 6_000));
+                assertEquals(5_000L, linked(release ? "compareAndExchangeRelease" : "compareAndExchange", long.class, long.class,
+                        BOXED_LONG, holder, 5_000, 6_000));
                 assertSame(held, holder.boxedLong, "a boxed long is compared by identity");
-            }, (box, detector) -> TelemetryRegistry.setVolatileLong(BOXED_LONG, holder, 6_000), (box, detector) -> {
-                assertEquals(6_000, TelemetryRegistry.getVolatileLong(BOXED_LONG, holder));
+            }, (box, detector) -> linked("setVolatile", long.class, void.class, BOXED_LONG, holder, 0, 6_000), (box, detector) -> {
+                assertEquals(6_000L, linked("getVolatile", long.class, long.class, BOXED_LONG, holder, 0, 0));
                 use(box, detector);
             }), "with release " + release);
         }
@@ -849,88 +848,6 @@ class SwapHooksTest {
         }));
     }
 
-    @Test
-    @DisplayName("an int given to a long field is stored as it is without the agent, whatever becomes of the result")
-    void anIntGivenToAFieldOfAnotherType() {
-        List<Call> calls = new ArrayList<>(List.of(
-                new Call("a long set", h -> { TALLY.getAndSet(h, 3); return h.tally; },
-                        h -> { TelemetryRegistry.intUpdateAsStatement(TALLY, h, 3, "getAndSet"); return h.tally; }),
-                new Call("a long set, acquiring", h -> { TALLY.getAndSetAcquire(h, 3); return h.tally; },
-                        h -> { TelemetryRegistry.intUpdateAsStatement(TALLY, h, 3, "getAndSetAcquire"); return h.tally; }),
-                new Call("a long set, releasing", h -> { TALLY.getAndSetRelease(h, 3); return h.tally; },
-                        h -> { TelemetryRegistry.intUpdateAsStatement(TALLY, h, 3, "getAndSetRelease"); return h.tally; }),
-                new Call("a long added to", h -> { TALLY.getAndAdd(h, 3); return h.tally; },
-                        h -> { TelemetryRegistry.intUpdateAsStatement(TALLY, h, 3, "getAndAdd"); return h.tally; }),
-                new Call("a long added to, unread", h -> { TALLY.getAndAdd(h, 3); return h.tally; },
-                        h -> { TelemetryRegistry.intUpdateAsStatement(TALLY, h, 3, "getAndAddUnrelated"); return h.tally; }),
-                new Call("a long added to, acquiring", h -> { TALLY.getAndAddAcquire(h, 3); return h.tally; },
-                        h -> { TelemetryRegistry.intUpdateAsStatement(TALLY, h, 3, "getAndAddAcquire"); return h.tally; }),
-                new Call("a long added to, releasing", h -> { TALLY.getAndAddRelease(h, 3); return h.tally; },
-                        h -> { TelemetryRegistry.intUpdateAsStatement(TALLY, h, 3, "getAndAddRelease"); return h.tally; }),
-                new Call("bits set in a long", h -> { TALLY.getAndBitwiseOr(h, 3); return h.tally; },
-                        h -> { TelemetryRegistry.intUpdateAsStatement(TALLY, h, 3, "getAndBitwiseOr"); return h.tally; }),
-                new Call("bits set in a long, acquiring", h -> { TALLY.getAndBitwiseOrAcquire(h, 3); return h.tally; },
-                        h -> { TelemetryRegistry.intUpdateAsStatement(TALLY, h, 3, "getAndBitwiseOrAcquire"); return h.tally; }),
-                new Call("bits set in a long, releasing", h -> { TALLY.getAndBitwiseOrRelease(h, 3); return h.tally; },
-                        h -> { TelemetryRegistry.intUpdateAsStatement(TALLY, h, 3, "getAndBitwiseOrRelease"); return h.tally; }),
-                new Call("bits kept in a long", h -> { TALLY.getAndBitwiseAnd(h, 3); return h.tally; },
-                        h -> { TelemetryRegistry.intUpdateAsStatement(TALLY, h, 3, "getAndBitwiseAnd"); return h.tally; }),
-                new Call("bits kept in a long, acquiring", h -> { TALLY.getAndBitwiseAndAcquire(h, 3); return h.tally; },
-                        h -> { TelemetryRegistry.intUpdateAsStatement(TALLY, h, 3, "getAndBitwiseAndAcquire"); return h.tally; }),
-                new Call("bits kept in a long, releasing", h -> { TALLY.getAndBitwiseAndRelease(h, 3); return h.tally; },
-                        h -> { TelemetryRegistry.intUpdateAsStatement(TALLY, h, 3, "getAndBitwiseAndRelease"); return h.tally; }),
-                new Call("bits changed in a long", h -> { TALLY.getAndBitwiseXor(h, 3); return h.tally; },
-                        h -> { TelemetryRegistry.intUpdateAsStatement(TALLY, h, 3, "getAndBitwiseXor"); return h.tally; }),
-                new Call("bits changed in a long, acquiring", h -> { TALLY.getAndBitwiseXorAcquire(h, 3); return h.tally; },
-                        h -> { TelemetryRegistry.intUpdateAsStatement(TALLY, h, 3, "getAndBitwiseXorAcquire"); return h.tally; }),
-                new Call("bits changed in a long, releasing", h -> { TALLY.getAndBitwiseXorRelease(h, 3); return h.tally; },
-                        h -> { TelemetryRegistry.intUpdateAsStatement(TALLY, h, 3, "getAndBitwiseXorRelease"); return h.tally; })));
-        calls.addAll(List.of(
-                new Call("a float set", h -> { WEIGHT.getAndSet(h, 3); return h.weight; },
-                        h -> { TelemetryRegistry.intUpdateAsStatement(WEIGHT, h, 3, "getAndSet"); return h.weight; }),
-                new Call("a float added to", h -> { WEIGHT.getAndAdd(h, 3); return h.weight; },
-                        h -> { TelemetryRegistry.intUpdateAsStatement(WEIGHT, h, 3, "getAndAdd"); return h.weight; }),
-                new Call("a float added to, releasing", h -> { WEIGHT.getAndAddRelease(h, 3); return h.weight; },
-                        h -> { TelemetryRegistry.intUpdateAsStatement(WEIGHT, h, 3, "getAndAddRelease"); return h.weight; }),
-                new Call("a double set to a long", h -> { MASS.getAndSet(h, 3L); return h.mass; },
-                        h -> { TelemetryRegistry.longUpdateAsStatement(MASS, h, 3L, "getAndSet"); return h.mass; }),
-                new Call("a long added to a double", h -> { MASS.getAndAdd(h, 3L); return h.mass; },
-                        h -> { TelemetryRegistry.longUpdateAsStatement(MASS, h, 3L, "getAndAdd"); return h.mass; }),
-                new Call("a long added to a double, releasing", h -> { MASS.getAndAddRelease(h, 3L); return h.mass; },
-                        h -> { TelemetryRegistry.longUpdateAsStatement(MASS, h, 3L, "getAndAddRelease"); return h.mass; }),
-                new Call("a long added to a double, acquiring", h -> { MASS.getAndAddAcquire(h, 3L); return h.mass; },
-                        h -> { TelemetryRegistry.longUpdateAsStatement(MASS, h, 3L, "getAndAddAcquire"); return h.mass; }),
-                new Call("a long added to a boxed one", h -> { BOXED_LONG.getAndAdd(h, 3L); return h.boxedLong; },
-                        h -> { TelemetryRegistry.longUpdateAsStatement(BOXED_LONG, h, 3L, "getAndAdd"); return h.boxedLong; }),
-                new Call("bits set in a double", h -> { MASS.getAndBitwiseOr(h, 3L); return h.mass; },
-                        h -> { TelemetryRegistry.longUpdateAsStatement(MASS, h, 3L, "getAndBitwiseOr"); return h.mass; }),
-                new Call("a long swapped", h -> TALLY.compareAndSet(h, 5, 6) + "" + h.tally,
-                        h -> TelemetryRegistry.compareAndSetInt(TALLY, h, 5, 6) + "" + h.tally),
-                new Call("a long not swapped", h -> TALLY.weakCompareAndSet(h, 4, 6) + "" + h.tally,
-                        h -> TelemetryRegistry.weakCompareAndSetInt(TALLY, h, 4, 6) + "" + h.tally),
-                new Call("a long exchanged", h -> { TALLY.compareAndExchange(h, 5, 6); return h.tally; },
-                        h -> { TelemetryRegistry.intExchangeAsStatement(TALLY, h, 5, 6, "compareAndExchange"); return h.tally; }),
-                new Call("a long exchanged, acquiring", h -> { TALLY.compareAndExchangeAcquire(h, 5, 6); return h.tally; },
-                        h -> { TelemetryRegistry.intExchangeAsStatement(TALLY, h, 5, 6, "compareAndExchangeAcquire"); return h.tally; }),
-                new Call("a long exchanged, releasing", h -> { TALLY.compareAndExchangeRelease(h, 5, 6); return h.tally; },
-                        h -> { TelemetryRegistry.intExchangeAsStatement(TALLY, h, 5, 6, "compareAndExchangeRelease"); return h.tally; }),
-                new Call("a float exchanged", h -> { WEIGHT.compareAndExchange(h, 5, 6); return h.weight; },
-                        h -> { TelemetryRegistry.intExchangeAsStatement(WEIGHT, h, 5, 6, "compareAndExchange"); return h.weight; }),
-                new Call("a double exchanged", h -> { MASS.compareAndExchange(h, 5L, 6L); return h.mass; },
-                        h -> { TelemetryRegistry.longExchangeAsStatement(MASS, h, 5L, 6L, "compareAndExchange"); return h.mass; }),
-                new Call("a double exchanged, acquiring", h -> { MASS.compareAndExchangeAcquire(h, 5L, 6L); return h.mass; },
-                        h -> { TelemetryRegistry.longExchangeAsStatement(MASS, h, 5L, 6L, "compareAndExchangeAcquire"); return h.mass; }),
-                new Call("a double exchanged, releasing", h -> { MASS.compareAndExchangeRelease(h, 5L, 6L); return h.mass; },
-                        h -> { TelemetryRegistry.longExchangeAsStatement(MASS, h, 5L, 6L, "compareAndExchangeRelease"); return h.mass; }),
-                new Call("a boxed long set where there was none", h -> { h.boxedLong = null; BOXED_LONG.getAndSet(h, 3L); return h.boxedLong; },
-                        h -> { h.boxedLong = null; TelemetryRegistry.longUpdateAsStatement(BOXED_LONG, h, 3L, "getAndSet"); return h.boxedLong; }),
-                new Call("a boxed long exchanged where there was none", h -> { h.boxedLong = null; BOXED_LONG.compareAndExchange(h, 5L, 6L); return h.boxedLong; },
-                        h -> { h.boxedLong = null; TelemetryRegistry.longExchangeAsStatement(BOXED_LONG, h, 5L, 6L, "compareAndExchange"); return h.boxedLong; }),
-                new Call("an int swapped for a long", h -> NUMBER.compareAndExchange(h, 1000L, 6L),
-                        h -> TelemetryRegistry.compareAndExchangeLong(NUMBER, h, 1000L, 6L))));
-        eachIsTheSame(calls.toArray(Call[]::new));
-    }
-
     /** The number each field holds, or none where it can hold none. */
     private static Holder holding(@Nullable Object value) {
         Holder holder = new Holder();
@@ -962,9 +879,18 @@ class SwapHooksTest {
         return value == null ? "null" : value.getClass().getSimpleName() + ' ' + value;
     }
 
+    /** Makes one call of {@link Site}. */
+    private static @Nullable Object linked(String form, Class<?> type, Class<?> answer, VarHandle handle, Holder holder, long expected, long update) {
+        try {
+            return new Site(form, type, answer).woven(handle, holder, expected, update);
+        } catch (Exception e) {
+            throw new AssertionError(e);
+        }
+    }
+
     /**
      * A call of a handle that is given numbers of {@code type}, or asks for one, and takes an {@code answer}: what the
-     * JDK does with it, and what the hook does that the agent puts in its place.
+     * JDK does with it, and what the agent links in its place does.
      */
     private record Site(String form, Class<?> type, Class<?> answer) {
 
@@ -975,7 +901,7 @@ class SwapHooksTest {
 
         static List<Site> all() {
             List<Site> sites = new ArrayList<>();
-            for (Class<?> type : List.of(int.class, long.class)) {
+            for (Class<?> type : List.of(int.class, long.class, Integer.class, Long.class)) {
                 for (String form : FORMS) {
                     if (form.startsWith("set")) {
                         sites.add(new Site(form, type, void.class));
@@ -1012,6 +938,10 @@ class SwapHooksTest {
                     && (!form.startsWith("getAnd") || form.startsWith("getAndSet"));
         }
 
+        boolean isInt() {
+            return type == int.class || type == Integer.class;
+        }
+
         private List<Class<?>> operands() {
             return Collections.nCopies(swaps() ? 2 : form.startsWith("getAnd") || form.startsWith("set") ? 1 : 0, type);
         }
@@ -1020,7 +950,7 @@ class SwapHooksTest {
             List<Object> numbers = new ArrayList<>();
             for (int left = operands().size(); left > 0; left--) {
                 long number = left == 2 ? expected : update;
-                numbers.add(type == int.class ? (Object) (int) number : (Object) number);
+                numbers.add(isInt() ? (Object) (int) number : (Object) number);
             }
             return numbers;
         }
@@ -1034,19 +964,11 @@ class SwapHooksTest {
         }
 
         Object woven(VarHandle handle, @Nullable Object receiver, long expected, long update) throws Exception {
-            List<Class<?>> parameters = new ArrayList<>(List.of(VarHandle.class, Object.class));
-            parameters.addAll(operands());
+            MethodHandle linked = TelemetryRegistry.handleCall(MethodHandles.lookup(), form,
+                    MethodType.methodType(answer, VarHandle.class, Object.class).appendParameterTypes(operands())).getTarget();
             List<Object> arguments = new ArrayList<>(Arrays.asList(handle, receiver));
             arguments.addAll(given(expected, update));
-            boolean unrelated = form.endsWith("Unrelated");
-            String hook = form.replace("Unrelated", "") + (type == int.class ? "Int" : "Long") + (unrelated ? "Unrelated" : "");
-            if (answer != type && (form.startsWith("getAnd") || form.startsWith("compareAndExchange"))) {
-                hook = type + (swaps() ? "Exchange" : "Update") + (answer == void.class ? "AsStatement" : answer == long.class ? "AsLong" : "AsObject");
-                parameters.add(String.class);
-                arguments.add(form);
-            }
-            Method method = TelemetryRegistry.class.getMethod(hook, parameters.toArray(Class[]::new));
-            return untilWon(() -> method.invoke(null, arguments.toArray()));
+            return untilWon(() -> invoked(linked, arguments));
         }
 
         /** A weak swap may fail for no reason, so it gets more than one try. */
@@ -1060,7 +982,7 @@ class SwapHooksTest {
 
         @Override
         public String toString() {
-            return form + " given " + type + " for " + answer.getSimpleName();
+            return form + " given " + type.getSimpleName() + " for " + answer.getSimpleName();
         }
     }
 
@@ -1103,7 +1025,7 @@ class SwapHooksTest {
                 }
             }
         }
-        assertTrue(compared > 50_000, "only " + compared + " calls");
+        assertTrue(compared > 100_000, "only " + compared + " calls");
         assertEquals("", differ.stream().limit(20).collect(Collectors.joining("\n")));
     }
 
@@ -1122,7 +1044,7 @@ class SwapHooksTest {
         for (Site site : Site.all()) {
             for (Map.Entry<String, VarHandle> field : fields.entrySet()) {
                 VarHandle handle = field.getValue();
-                Object five = handle.varType() == long.class || site.type() == long.class ? (Object) 5L : (Object) 5;
+                Object five = handle.varType() == long.class || !site.isInt() ? (Object) 5L : (Object) 5;
                 if (!answers(() -> site.plain(handle, fresh(handle, five), 5, 6))) {
                     continue;
                 }
@@ -1143,7 +1065,7 @@ class SwapHooksTest {
                 }
             }
         }
-        assertTrue(asked > 250, "only " + asked + " calls the JDK makes");
+        assertTrue(asked > 500, "only " + asked + " calls the JDK makes");
         assertEquals("", String.join("\n", wrong));
     }
 
@@ -1220,12 +1142,12 @@ class SwapHooksTest {
     void aSwapFromZeroOfAFieldThatIsNoInt() {
         eachIsTheSame(
                 new Call("a float", h -> { h.weight = 0; return "" + WEIGHT.compareAndSet(h, 0, 1) + WEIGHT.compareAndSet(h, 0, 1); },
-                        h -> { h.weight = 0; return "" + TelemetryRegistry.compareAndSetInt(WEIGHT, h, 0, 1)
-                                + TelemetryRegistry.compareAndSetInt(WEIGHT, h, 0, 1); }),
+                        h -> { h.weight = 0; return "" + linked("compareAndSet", int.class, boolean.class, WEIGHT, h, 0, 1)
+                                + linked("compareAndSet", int.class, boolean.class, WEIGHT, h, 0, 1); }),
                 new Call("an Integer", h -> { h.boxedInt = 0; boolean first = BOXED_INT.compareAndSet(h, 0, 1); h.boxedInt = null;
                         return "" + first + BOXED_INT.compareAndSet(h, 0, 1); },
-                        h -> { h.boxedInt = 0; boolean first = TelemetryRegistry.compareAndSetInt(BOXED_INT, h, 0, 1); h.boxedInt = null;
-                                return "" + first + TelemetryRegistry.compareAndSetInt(BOXED_INT, h, 0, 1); }));
+                        h -> { h.boxedInt = 0; Object first = linked("compareAndSet", int.class, boolean.class, BOXED_INT, h, 0, 1); h.boxedInt = null;
+                                return "" + first + linked("compareAndSet", int.class, boolean.class, BOXED_INT, h, 0, 1); }));
     }
 
     /** Lets a class be loaded without one its field is of. */

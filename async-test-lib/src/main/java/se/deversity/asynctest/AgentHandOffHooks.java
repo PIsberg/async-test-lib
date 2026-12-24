@@ -269,6 +269,11 @@ final class AgentHandOffHooks {
             return this;
         }
 
+        /** {@return whether a completion service puts this task's future into {@code queue}} */
+        boolean isCollectedIn(Object queue) {
+            return completionQueue != null && completionQueue.refersTo(queue);
+        }
+
         /** {@return this task, which the executor it goes to runs at most once: it lets go of the caller's when it ends} */
         HandedTask once() {
             runsOnce = !mayRunAgain;

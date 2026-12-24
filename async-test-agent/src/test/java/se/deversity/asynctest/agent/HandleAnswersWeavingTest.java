@@ -6,6 +6,8 @@ import com.example.agentfixture.HandleAnswersBean.BoxedStore;
 import com.example.agentfixture.HandleAnswersBean.Count;
 import com.example.agentfixture.HandleAnswersBean.Field;
 import com.example.agentfixture.HandleAnswersBean.Replacing;
+import com.example.agentfixture.HandleNumbersBean;
+import com.example.agentfixture.HandleNumbersBean.Spelling;
 import net.bytebuddy.agent.ByteBuddyAgent;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeAll;
@@ -16,6 +18,7 @@ import se.deversity.asynctest.diagnostics.AtomicityValidator;
 import se.deversity.asynctest.telemetry.TelemetryBridge;
 import se.deversity.asynctest.telemetry.TelemetryRegistry;
 
+import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Set;
@@ -26,6 +29,7 @@ import java.util.function.Consumer;
 import java.util.function.ToIntFunction;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertTimeoutPreemptively;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
@@ -71,6 +75,21 @@ class HandleAnswersWeavingTest {
     }
 
     @Test
+    @DisplayName("a number or a flag orders its reader whatever the handle reaches and however the calls are spelled (#1317)")
+    void aNumberOrdersWhereverItIsHeld() throws InterruptedException {
+        List<String> wrong = new ArrayList<>();
+        for (Spelling how : Spelling.values()) {
+            if (races(new HandleNumbersBean(), bean -> bean.publish(how), bean -> bean.bumpAfter(how), 2, ".data")) {
+                wrong.add(how + " is reported although its reader comes after its writer");
+            }
+            if (!races(new HandleNumbersBean(), bean -> bean.publishNothing(how), bean -> bean.bumpAfter(how), 2, ".data")) {
+                wrong.add(how + " is silent although nothing was published");
+            }
+        }
+        assertEquals("", String.join("\n", wrong));
+    }
+
+    @Test
     @DisplayName("a number in a field of a boxed type orders every reader after every store, through the handle or directly")
     void aBoxedNumberOrdersEveryReader() throws InterruptedException {
         List<String> raced = new ArrayList<>();
@@ -93,6 +112,12 @@ class HandleAnswersWeavingTest {
                 bean -> bean.bumpAfter(Field.INTEGER, BoxedRead.DIRECT), 2, ".data"), "an acquiring one publishes nothing");
         assertTrue(races(bean -> bean.publish(Field.INTEGER, BoxedStore.DIRECT),
                 HandleAnswersBean::bumpAfterAReleasingSwap, 2, ".data"), "a releasing one reads nothing");
+    }
+
+    @Test
+    @DisplayName("a handle that converts works as without the agent, also when a method named findVarHandle made it")
+    void aConvertingHandleOfTheProgramsOwnMaking() {
+        assertEquals("true 5 6 10", assertTimeoutPreemptively(Duration.ofSeconds(20), () -> new HandleAnswersBean().useAConvertingHandle()));
     }
 
     @Test
@@ -140,7 +165,11 @@ class HandleAnswersWeavingTest {
     /** Runs the writer to completion, then the reader, on two workers the model does not order. */
     private static boolean races(Consumer<HandleAnswersBean> writer, ToIntFunction<HandleAnswersBean> reader, int expected,
                                  String field) throws InterruptedException {
-        HandleAnswersBean bean = new HandleAnswersBean();
+        return races(new HandleAnswersBean(), writer, reader, expected, field);
+    }
+
+    private static <T> boolean races(T bean, Consumer<T> writer, ToIntFunction<T> reader, int expected, String field)
+            throws InterruptedException {
         int[] result = new int[1];
         AtomicityValidator validator = new AtomicityValidator();
         Set<Long> workers = ConcurrentHashMap.newKeySet();

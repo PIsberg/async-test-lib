@@ -137,16 +137,15 @@ final class NumberSwaps {
     }
 
     /**
-     * {@return a volatile read of the {@code int} field {@code handle} reaches, or {@code null} for one of another
-     * type, or one that no handle writes} A swap of an {@code Integer} compares by identity, which its value does not
-     * tell, and one of a {@code final} field is refused whatever that holds.
+     * {@return a volatile read of the {@code int} field {@code handle} reaches, or {@code null} for one that no handle
+     * writes} A swap of a {@code final} field is refused whatever that holds.
      */
     static @Nullable LongSupplier intSlot(VarHandle handle, @Nullable Object receiver) {
-        return handle.varType() == int.class && ReferenceSwaps.isSwappable(handle) ? () -> (int) handle.withInvokeBehavior().getVolatile(receiver) : null;
+        return ReferenceSwaps.isSwappable(handle) ? () -> (int) handle.withInvokeBehavior().getVolatile(receiver) : null;
     }
 
     /** {@link #intSlot} for a {@code long} field. */
     static @Nullable LongSupplier longSlot(VarHandle handle, @Nullable Object receiver) {
-        return handle.varType() == long.class && ReferenceSwaps.isSwappable(handle) ? () -> (long) handle.withInvokeBehavior().getVolatile(receiver) : null;
+        return ReferenceSwaps.isSwappable(handle) ? () -> (long) handle.withInvokeBehavior().getVolatile(receiver) : null;
     }
 }

@@ -1,10 +1,14 @@
 package com.example.agentfixture;
 
+import java.lang.invoke.MethodHandle;
 import java.lang.invoke.MethodHandles;
+import java.lang.invoke.MethodType;
 import java.lang.invoke.VarHandle;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.concurrent.atomic.AtomicReferenceArray;
 import java.util.concurrent.atomic.AtomicReferenceFieldUpdater;
+import java.util.function.Consumer;
+import java.util.function.UnaryOperator;
 
 /**
  * What a program does with the answer of a call that stores through a {@code VarHandle} or an atomic reference: javac
@@ -221,7 +225,8 @@ public class HandleAnswersBean {
 
     /** What holds the buffer a program replaces, and what it does with the answer. */
     public enum Replacing {
-        A_REFERENCE, A_REFERENCE_IN_A_LAMBDA, AN_UPDATED_FIELD, AN_ARRAY_ELEMENT, A_FIELD, A_FIELD_IN_A_LAMBDA, A_STATIC_FIELD, AN_ELEMENT
+        A_REFERENCE, A_REFERENCE_IN_A_LAMBDA, A_REFERENCE_BY_ITS_METHOD, AN_UPDATED_FIELD, AN_ARRAY_ELEMENT, A_FIELD, A_FIELD_IN_A_LAMBDA,
+        A_STATIC_FIELD, AN_ELEMENT
     }
 
     /** Holds the buffer as a thread does that read it before it was replaced. */
@@ -235,6 +240,7 @@ public class HandleAnswersBean {
         switch (what) {
             case A_REFERENCE -> reference.getAndSet(new Buffer());
             case A_REFERENCE_IN_A_LAMBDA -> run(() -> reference.getAndSet(new Buffer()));
+            case A_REFERENCE_BY_ITS_METHOD -> give(new Buffer(), reference::getAndSet);
             case AN_UPDATED_FIELD -> UPDATER.getAndSet(this, new Buffer());
             case AN_ARRAY_ELEMENT -> array.getAndSet(0, new Buffer());
             case A_FIELD -> LIVE.getAndSet(this, new Buffer());
@@ -251,6 +257,7 @@ public class HandleAnswersBean {
         common = first;
         Buffer taken = switch (what) {
             case A_REFERENCE, A_REFERENCE_IN_A_LAMBDA -> reference.getAndSet(new Buffer());
+            case A_REFERENCE_BY_ITS_METHOD -> exchange(new Buffer(), reference::getAndSet);
             case AN_UPDATED_FIELD -> UPDATER.getAndSet(this, new Buffer());
             case AN_ARRAY_ELEMENT -> array.getAndSet(0, new Buffer());
             case A_FIELD, A_FIELD_IN_A_LAMBDA -> (Buffer) LIVE.getAndSet(this, new Buffer());
@@ -266,7 +273,7 @@ public class HandleAnswersBean {
         data = data + 1;
         Buffer made = new Buffer();
         switch (where) {
-            case A_REFERENCE, A_REFERENCE_IN_A_LAMBDA -> reference.set(made);
+            case A_REFERENCE, A_REFERENCE_IN_A_LAMBDA, A_REFERENCE_BY_ITS_METHOD -> reference.set(made);
             case AN_UPDATED_FIELD, A_FIELD, A_FIELD_IN_A_LAMBDA -> live = made;
             case AN_ARRAY_ELEMENT -> array.set(0, made);
             case A_STATIC_FIELD -> COMMON.setVolatile(made);
@@ -278,7 +285,7 @@ public class HandleAnswersBean {
     public void publishNoBuffer(Replacing where) {
         data = data + 1;
         switch (where) {
-            case A_REFERENCE, A_REFERENCE_IN_A_LAMBDA -> reference.set(null);
+            case A_REFERENCE, A_REFERENCE_IN_A_LAMBDA, A_REFERENCE_BY_ITS_METHOD -> reference.set(null);
             case AN_UPDATED_FIELD, A_FIELD, A_FIELD_IN_A_LAMBDA -> live = null;
             case AN_ARRAY_ELEMENT -> array.set(0, null);
             case A_STATIC_FIELD -> COMMON.setVolatile((Buffer) null);
@@ -291,6 +298,7 @@ public class HandleAnswersBean {
         Buffer mine = new Buffer();
         Buffer taken = switch (where) {
             case A_REFERENCE, A_REFERENCE_IN_A_LAMBDA -> reference.getAndSet(mine);
+            case A_REFERENCE_BY_ITS_METHOD -> exchange(mine, reference::getAndSet);
             case AN_UPDATED_FIELD -> UPDATER.getAndSet(this, mine);
             case AN_ARRAY_ELEMENT -> array.getAndSet(0, mine);
             case A_FIELD, A_FIELD_IN_A_LAMBDA -> (Buffer) LIVE.getAndSet(this, mine);
@@ -305,6 +313,7 @@ public class HandleAnswersBean {
         switch (where) {
             case A_REFERENCE -> reference.getAndSet(first);
             case A_REFERENCE_IN_A_LAMBDA -> run(() -> reference.getAndSet(first));
+            case A_REFERENCE_BY_ITS_METHOD -> give(first, reference::getAndSet);
             case AN_UPDATED_FIELD -> UPDATER.getAndSet(this, first);
             case AN_ARRAY_ELEMENT -> array.getAndSet(0, first);
             case A_FIELD -> LIVE.getAndSet(this, first);
@@ -322,6 +331,49 @@ public class HandleAnswersBean {
 
     private static void run(Runnable call) {
         call.run();
+    }
+
+    private static void give(Buffer fresh, Consumer<Buffer> to) {
+        to.accept(fresh);
+    }
+
+    private static Buffer exchange(Buffer fresh, UnaryOperator<Buffer> with) {
+        return with.apply(fresh);
+    }
+
+    private static final VarHandle ONE_MORE = findVarHandle(HandleAnswersBean.class, "level", int.class);
+
+    private volatile int level;
+
+    /** Not the JDK's method of that name: the field holds one more than the program gives and gets through this one. */
+    private static VarHandle findVarHandle(Class<?> owner, String name, Class<?> type) {
+        try {
+            MethodHandles.Lookup lookup = MethodHandles.lookup();
+            MethodType oneToOne = MethodType.methodType(int.class, int.class);
+            // Preview API on JDK 21, which javac refuses and reflection does not.
+            return (VarHandle) MethodHandles.class.getMethod("filterValue", VarHandle.class, MethodHandle.class, MethodHandle.class)
+                    .invoke(null, lookup.findVarHandle(owner, name, type), lookup.findStatic(HandleAnswersBean.class, "oneMore", oneToOne),
+                            lookup.findStatic(HandleAnswersBean.class, "oneLess", oneToOne));
+        } catch (ReflectiveOperationException e) {
+            throw new ExceptionInInitializerError(e);
+        }
+    }
+
+    private static int oneMore(int number) {
+        return number + 1;
+    }
+
+    private static int oneLess(int number) {
+        return number - 1;
+    }
+
+    /** Swaps and adds through a handle that converts, by what each call answered and what the field held in the end. */
+    public String useAConvertingHandle() {
+        level = 1;
+        boolean won = ONE_MORE.compareAndSet(this, 0, 5);
+        int witness = (int) ONE_MORE.compareAndExchange(this, 5, 6);
+        int seen = (int) ONE_MORE.getAndAdd(this, 2);
+        return won + " " + witness + " " + seen + " " + level;
     }
 
     private static void expect(boolean held) {
