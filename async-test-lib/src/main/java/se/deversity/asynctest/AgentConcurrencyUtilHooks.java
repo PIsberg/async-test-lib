@@ -148,7 +148,6 @@ import se.deversity.asynctest.AgentHandOffHooks.Handed;
 import se.deversity.asynctest.AgentHandOffHooks.HandedAll;
 import se.deversity.asynctest.AgentHandOffHooks.HandedStage;
 import se.deversity.asynctest.AgentHandOffHooks.HandedTask;
-import se.deversity.asynctest.AgentHandOffHooks.Outcome;
 import se.deversity.asynctest.AgentHandOffHooks.StageBiFunction;
 import se.deversity.asynctest.AgentHandOffHooks.StageFunction;
 import se.deversity.asynctest.AgentHandOffHooks.Submissions;
@@ -10271,7 +10270,7 @@ public final class AgentConcurrencyUtilHooks {
         if (future instanceof CompletableFuture) {
             HappensBefore.acquire(future);
         }
-        if (Outcome.isCancelled(future)) {
+        if (FinishedFutures.Outcome.isCancelled(future)) {
             return; // done, but not by its work, which may be running still (#2278 review)
         }
         if (future instanceof FutureTask) {
@@ -10287,7 +10286,7 @@ public final class AgentConcurrencyUtilHooks {
             all.observed();
         }
         // A thread that did not submit the work finds only how it finished (#2278).
-        HappensBefore.receive(handed != null ? handed.finished() : Submissions.finishedElsewhere(future));
+        HappensBefore.receive(handed != null ? handed.finished() : FinishedFutures.stampOf(future));
         // A composed stage completes when the stage its function returned does, so what was
         // released to that one (#741), and what the work behind it did, is observed too.
         HandedStage.followComposed(handed);

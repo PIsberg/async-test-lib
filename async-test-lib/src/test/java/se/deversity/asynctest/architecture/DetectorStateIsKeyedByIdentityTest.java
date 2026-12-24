@@ -71,6 +71,9 @@ class DetectorStateIsKeyedByIdentityTest {
     private static final Map<String, String> DELIBERATE = Map.ofEntries(
             Map.entry("AtomicityValidator.java", "keys ownership, publication and lock guard state "
                     + "by identity hash on purpose; per-instance grouping is keyed by object"),
+            Map.entry("FinishedFutures.java", "a table of a fixed size, one slot per hash, whose entry holds "
+                    + "the future weakly and is asked refersTo on every lookup: a colliding second future "
+                    + "replaces the first, which can only leave a get unordered"),
             Map.entry("SpinLocks.java", "keys by hash plus a weak reference, so nothing is retained, and checks "
                     + "Lock.isFor on every lookup: a colliding second object goes undeclared, which "
                     + "can only report an access, never hide one"));

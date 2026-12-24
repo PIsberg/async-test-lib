@@ -1,6 +1,5 @@
 package se.deversity.asynctest;
 
-import java.lang.ref.WeakReference;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.Map;
@@ -11,18 +10,16 @@ import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionStage;
 import java.util.concurrent.ForkJoinPool;
 import java.util.concurrent.ForkJoinWorkerThread;
-import java.util.concurrent.Future;
 import java.util.concurrent.atomic.AtomicLong;
-import java.util.concurrent.atomic.AtomicReferenceArray;
 import java.util.function.BiConsumer;
 import java.util.function.BiFunction;
 import java.util.function.Consumer;
 import java.util.function.Function;
-import java.util.function.Predicate;
 import java.util.function.Supplier;
 
 import org.jspecify.annotations.Nullable;
 
+import se.deversity.asynctest.FinishedFutures.Outcome;
 import se.deversity.asynctest.diagnostics.CarriedLocks;
 import se.deversity.asynctest.diagnostics.CompletableFutureBlockingCallbackDetector;
 import se.deversity.asynctest.diagnostics.CompletableFutureCommonPoolBlockingDetector;
@@ -140,40 +137,6 @@ final class AgentHandOffHooks {
             HappensBefore.Stamp done = finished; // written before outcome is read there, so one of the two sees the other
             if (done != null) {
                 made.finished = done;
-            }
-        }
-    }
-
-    /**
-     * How the work behind one future finished, for a thread other than the one that handed it over
-     * (#2278). Holds neither the work nor, strongly, the future, so it keeps nothing of the user's.
-     */
-    static final class Outcome extends WeakReference<Object> {
-
-        volatile HappensBefore.@Nullable Stamp finished;
-
-        Outcome(Object future) {
-            super(future);
-        }
-
-        boolean isDone() {
-            return says(get(), Future::isDone);
-        }
-
-        /** {@return whether {@code future} was cancelled, which its work did not do and may not know of yet} */
-        static boolean isCancelled(Object future) {
-            return says(future, Future::isCancelled);
-        }
-
-        /**
-         * Asks a future of the user's. A minimal stage, {@code completedStage} and what is derived from one, is a
-         * {@code Future} that refuses both questions, and a subclass may do anything: that says no.
-         */
-        private static boolean says(@Nullable Object future, Predicate<Future<?>> question) {
-            try {
-                return future instanceof Future<?> asked && question.test(asked);
-            } catch (RuntimeException refused) { // NOPMD AvoidCatchingGenericException - the user's code goes on
-                return false;
             }
         }
     }
@@ -611,7 +574,7 @@ final class AgentHandOffHooks {
             } else if (sourceWork != null) {
                 HappensBefore.receive(sourceWork.finished());
             } else if (source != null) {
-                HappensBefore.receive(Submissions.finishedElsewhere(source));
+                HappensBefore.receive(FinishedFutures.stampOf(source));
             }
             followComposed(sourceWork);
             if (otherWork instanceof HandedAll all) {
@@ -619,7 +582,7 @@ final class AgentHandOffHooks {
             } else if (otherWork != null) {
                 HappensBefore.receive(otherWork.finished());
             } else if (other != null) {
-                HappensBefore.receive(Submissions.finishedElsewhere(other));
+                HappensBefore.receive(FinishedFutures.stampOf(other));
             }
             followComposed(otherWork);
             AsyncTestContext lentBefore = AsyncTestContext.lend(registeredIn);
@@ -794,7 +757,7 @@ final class AgentHandOffHooks {
      * would cost an entry per submission. What a get needs is almost always a future its own
      * thread submitted, so each thread keeps its last ones, up to {@link #MAX_KEPT}, and a get forgets the one it
      * found. Any other get, on another thread or of a future no longer kept, asks
-     * {@link #finishedElsewhere}, which knows only the end of the work: what an {@code allOf} waited
+     * {@link FinishedFutures}, which knows only the end of the work: what an {@code allOf} waited
      * for, and the stage a composing function returned, are found on the submitting thread alone.
      */
     static final class Submissions {
@@ -810,26 +773,6 @@ final class AgentHandOffHooks {
         static final int MAX_KEPT = 1024;
 
         private static final ThreadLocal<Submissions> MINE = ThreadLocal.withInitial(Submissions::new);
-
-        /**
-         * The futures of every thread, each in the one slot its identity hash names: a table of a fixed
-         * size, so a submission costs one small object and no map entry. A later future in the same slot
-         * replaces the earlier one, whose get on another thread then orders nothing (#2278).
-         */
-        private static final AtomicReferenceArray<Outcome> SHARED = new AtomicReferenceArray<>(4096);
-
-        private static int slotOf(Object future) {
-            return System.identityHashCode(future) & (SHARED.length() - 1);
-        }
-
-        /**
-         * {@return the stamp the work behind {@code future} finished with, whichever thread handed it over,
-         * or {@code null} when it has not finished or is not known}
-         */
-        static HappensBefore.@Nullable Stamp finishedElsewhere(Object future) {
-            Outcome outcome = SHARED.get(slotOf(future));
-            return outcome != null && outcome.refersTo(future) ? outcome.finished : null;
-        }
 
         private @Nullable Object[] futures = new Object[INITIAL_KEPT];
         private @Nullable Handed[] tasks = new Handed[INITIAL_KEPT];
@@ -851,7 +794,7 @@ final class AgentHandOffHooks {
             if (!(task instanceof HandedAll)) {
                 Outcome outcome = new Outcome(future);
                 task.isBehind(outcome);
-                SHARED.set(slotOf(future), outcome);
+                FinishedFutures.remember(future, outcome);
             }
             return future;
         }
