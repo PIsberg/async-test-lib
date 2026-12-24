@@ -154,6 +154,7 @@ import se.deversity.asynctest.AgentHandOffHooks.Handed;
 import se.deversity.asynctest.AgentHandOffHooks.HandedAll;
 import se.deversity.asynctest.AgentHandOffHooks.HandedStage;
 import se.deversity.asynctest.AgentHandOffHooks.HandedTask;
+import se.deversity.asynctest.AgentHandOffHooks.RepeatedTask;
 import se.deversity.asynctest.AgentHandOffHooks.StageBiFunction;
 import se.deversity.asynctest.AgentHandOffHooks.StageFunction;
 import se.deversity.asynctest.AgentHandOffHooks.Submissions;
@@ -5536,13 +5537,14 @@ public final class AgentConcurrencyUtilHooks {
     }
 
     /**
-     * Weaves {@code ScheduledExecutorService.scheduleAtFixedRate}: the task is scheduled as it
-     * was, and its future is handed to the ignored-future detector, which reports it at analysis
-     * if the task threw, since the executor then cancels every later run and nobody reads a
-     * periodic task's future (#1254).
+     * Weaves {@code ScheduledExecutorService.scheduleAtFixedRate}: on the JDK's own scheduler each
+     * run works for the run that scheduled it and comes after the run before it (#2290), and the
+     * future is handed to the ignored-future detector, which reports it at analysis if the task
+     * threw, since the executor then cancels every later run and nobody reads a periodic task's
+     * future (#1254).
      *
      * @param receiver     the scheduler
-     * @param task         the periodic task, scheduled unchanged
+     * @param task         the periodic task; on the JDK's own scheduler it is wrapped
      * @param initialDelay the delay before the first run
      * @param period       the period between the starts of runs
      * @param unit         the unit of both
@@ -5558,7 +5560,7 @@ public final class AgentConcurrencyUtilHooks {
      * Weaves {@code ScheduledExecutorService.scheduleAtFixedRate} with the place of the call (#1828).
      *
      * @param receiver     the scheduler
-     * @param task         the periodic task, scheduled unchanged
+     * @param task         the periodic task; on the JDK's own scheduler it is wrapped
      * @param initialDelay the delay before the first run
      * @param period       the period between the starts of runs
      * @param unit         the unit of both
@@ -5572,7 +5574,9 @@ public final class AgentConcurrencyUtilHooks {
         MissedSignalDetector.agentScheduleCalling();
         ScheduledFuture<?> future;
         try {
-            future = receiver.scheduleAtFixedRate(task, initialDelay, period, unit);
+            RepeatedTask repeated = repeated(receiver, task);
+            future = repeated == null ? receiver.scheduleAtFixedRate(task, initialDelay, period, unit)
+                    : repeated.isBehind(receiver.scheduleAtFixedRate(repeated, initialDelay, period, unit));
         } catch (RuntimeException | Error e) {
             MissedSignalDetector.agentScheduleThrew();
             throw e;
@@ -5587,7 +5591,7 @@ public final class AgentConcurrencyUtilHooks {
      * {@link #scheduleAtFixedRate}.
      *
      * @param receiver     the scheduler
-     * @param task         the periodic task, scheduled unchanged
+     * @param task         the periodic task; on the JDK's own scheduler it is wrapped
      * @param initialDelay the delay before the first run
      * @param delay        the delay between the end of one run and the start of the next
      * @param unit         the unit of both
@@ -5603,7 +5607,7 @@ public final class AgentConcurrencyUtilHooks {
      * Weaves {@code ScheduledExecutorService.scheduleWithFixedDelay} with the place of the call (#1828).
      *
      * @param receiver     the scheduler
-     * @param task         the periodic task, scheduled unchanged
+     * @param task         the periodic task; on the JDK's own scheduler it is wrapped
      * @param initialDelay the delay before the first run
      * @param delay        the delay between the end of one run and the start of the next
      * @param unit         the unit of both
@@ -5617,7 +5621,9 @@ public final class AgentConcurrencyUtilHooks {
         MissedSignalDetector.agentScheduleCalling();
         ScheduledFuture<?> future;
         try {
-            future = receiver.scheduleWithFixedDelay(task, initialDelay, delay, unit);
+            RepeatedTask repeated = repeated(receiver, task);
+            future = repeated == null ? receiver.scheduleWithFixedDelay(task, initialDelay, delay, unit)
+                    : repeated.isBehind(receiver.scheduleWithFixedDelay(repeated, initialDelay, delay, unit));
         } catch (RuntimeException | Error e) {
             MissedSignalDetector.agentScheduleThrew();
             throw e;
@@ -10048,6 +10054,11 @@ public final class AgentConcurrencyUtilHooks {
     private static @Nullable HandedTask scheduled(ScheduledExecutorService scheduler, @Nullable Object task) {
         // It ends in this pool, and is not said to run on it: a queue of delayed tasks is no queue of waiting ones.
         return task == null || !schedulesInvisibly(scheduler) ? null : HandedTask.outsideTheRound(task).endsIn(scheduler);
+    }
+
+    /** As {@link #scheduled}, for a task that {@code scheduler} is to run over and over. */
+    private static @Nullable RepeatedTask repeated(ScheduledExecutorService scheduler, @Nullable Runnable task) {
+        return task == null || !schedulesInvisibly(scheduler) ? null : new RepeatedTask(task, scheduler);
     }
 
     /**

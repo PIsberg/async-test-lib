@@ -1097,11 +1097,13 @@ nothing: they name no element that was handed over, and most are documented as e
 `complete`, `completeExceptionally` or an `obtrude` call and a `join` or `get` that observed it, where a
 `complete` the future refused publishes nothing; a task handed to `ExecutorService.submit` or
 `CompletableFuture.supplyAsync`/`runAsync`, which starts ordered after the call and is ordered before
-a `get` or `join` of its future on any thread (#2278), as is one handed to `schedule` (once, not periodically),
+a `get` or `join` of its future on any thread (#2278), as is one handed to `schedule`,
 `completeAsync` or an `ExecutorCompletionService`, whose `take` and `poll` order their caller after the task whose
 future they return (after every task of the service that has ended when they return it before the submit that made it is back); the
 tasks of an `invokeAll`, which its caller comes after, and of an `invokeAny`, whose caller comes after the
-one it returned the value of, not after one still running (#2290). `invokeAny` does not say whose value that is: of two tasks that returned
+one it returned the value of, not after one still running (#2290). Each run of a `scheduleAtFixedRate` or `scheduleWithFixedDelay` task
+starts ordered after the call and the run before it. Whoever saw the pool terminated comes after every run, and a `get` that threw
+because a run failed comes after that one; a cancel waits for no run and orders nobody after one. `invokeAny` does not say whose value that is: of two tasks that returned
 the same object, `null` or a constant, both count. The tasks that failed before count on a `ThreadPoolExecutor`, which looks at each,
 not on a `ForkJoinPool` or a virtual-thread executor. So does each side of an
 `Exchanger.exchange`, ordered before its partner's return. A `FutureTask` whose `run()` a woven class

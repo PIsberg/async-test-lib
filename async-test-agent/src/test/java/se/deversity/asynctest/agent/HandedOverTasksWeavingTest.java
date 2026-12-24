@@ -28,6 +28,7 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.RunnableFuture;
 import java.util.concurrent.ScheduledExecutorService;
+import java.util.concurrent.ScheduledThreadPoolExecutor;
 import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
@@ -143,6 +144,75 @@ class HandedOverTasksWeavingTest {
             }
         }
         assertEquals(List.of(), silent, "nothing orders the two");
+    }
+
+    @Test
+    @DisplayName("a race with a task that a scheduler runs over and over is reported (#2290)")
+    void aRaceWithARepeatedTaskIsReported() throws InterruptedException {
+        for (HandedOverBean.Repeating how : HandedOverBean.Repeating.values()) {
+            for (int from : new int[] {1, 3}) {
+                CountDownLatch ran = new CountDownLatch(1);
+                assertFalse(onAPool(pool -> new HandedOverBean().updateBesideARepeatedTask(pool, how, from, ran::countDown,
+                        () -> await(ran))).isEmpty(), how + ", from run " + from + " on");
+            }
+        }
+    }
+
+    @Test
+    @DisplayName("a run comes after the schedule and the run before it, and before who saw its failure or the pool's end")
+    void eachRunComesAfterTheOneBefore() throws InterruptedException {
+        for (HandedOverBean.Repeating how : HandedOverBean.Repeating.values()) {
+            Set<Thread> threads = ConcurrentHashMap.newKeySet();
+            assertEquals(List.of(), onAPool(pool -> new HandedOverBean().updateInEachRun(pool, how, 100,
+                    () -> threads.add(Thread.currentThread()))), how.name());
+            assertEquals(2, threads.size(), "both threads of the pool ran it, or this shows nothing");
+            CountDownLatch ran = new CountDownLatch(3);
+            assertEquals(List.of(), onAPool(pool -> new HandedOverBean().updateOnceTheRepeatingEnded(pool, how,
+                    ran::countDown, () -> await(ran))), how + ", the pool ended");
+        }
+    }
+
+    @Test
+    @DisplayName("cancelling a task that a scheduler runs over and over does not order its runs, ended or under way")
+    void aRunThatOutlivesItsCancelIsReported() throws InterruptedException {
+        for (HandedOverBean.Repeating how : HandedOverBean.Repeating.values()) {
+            CountDownLatch wrote = new CountDownLatch(1);
+            CountDownLatch updated = new CountDownLatch(1);
+            assertFalse(onAPool(pool -> new HandedOverBean().updateAfterCancellingARun(pool, how, wrote::countDown,
+                    () -> await(wrote), () -> await(updated), updated::countDown)).isEmpty(), how + ": it ran on");
+            assertFalse(onAPool(pool -> new HandedOverBean().updateAfterCancellingARun(pool, how, () -> { },
+                    () -> awaitARun((ThreadPoolExecutor) pool), () -> { }, () -> { })).isEmpty(), how + ": no run waits for a cancel");
+        }
+    }
+
+    @Test
+    @DisplayName("a task that was run over and over is let go of once it is cancelled")
+    void aRepeatedTaskIsLetGo() throws InterruptedException {
+        ScheduledThreadPoolExecutor pool = new ScheduledThreadPoolExecutor(1);
+        pool.setRemoveOnCancelPolicy(true);
+        CountDownLatch ran = new CountDownLatch(2);
+        AtomicReference<WeakReference<Runnable>> kept = new AtomicReference<>();
+        try {
+            onAWorker(() -> {
+                Runnable work = new Runnable() {
+                    @Override
+                    public void run() {
+                        ran.countDown();
+                    }
+                };
+                kept.set(new WeakReference<>(work));
+                int done = new HandedOverBean().repeatForAWhile(pool, HandedOverBean.Repeating.AT_FIXED_RATE, work, () -> await(ran));
+                work = null; // NOPMD NullAssignment - so that this frame does not hold it
+                for (int i = 0; i < 100 && !kept.get().refersTo(null); i++) {
+                    System.gc();
+                    Thread.sleep(20);
+                }
+                return done;
+            });
+            assertTrue(kept.get().refersTo(null), "still held");
+        } finally {
+            pool.shutdownNow();
+        }
     }
 
     @Test
@@ -301,6 +371,14 @@ class HandedOverTasksWeavingTest {
             both.await(10, TimeUnit.SECONDS);
         } catch (Exception e) { // NOPMD AvoidCatchingGenericException - the fixture then fails, which fails the test
             throw new IllegalStateException(e);
+        }
+    }
+
+    private static void awaitARun(ThreadPoolExecutor pool) {
+        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10);
+        while (pool.getCompletedTaskCount() == 0) {
+            assertTrue(System.nanoTime() < deadline, "waited 10 s in vain");
+            Thread.onSpinWait();
         }
     }
 

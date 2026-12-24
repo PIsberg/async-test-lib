@@ -14,6 +14,7 @@ import java.util.concurrent.CompletionStage;
 import java.util.concurrent.ForkJoinPool;
 import java.util.concurrent.ForkJoinWorkerThread;
 import java.util.concurrent.FutureTask;
+import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.function.BiConsumer;
 import java.util.function.BiFunction;
@@ -913,6 +914,83 @@ final class AgentHandOffHooks {
             }
             return null;
         }
+    }
+
+    /**
+     * A task a scheduler runs over and over (#2290). Each run works for the run that scheduled it, and comes after the
+     * schedule and the run before it, whichever threads of the pool they get.
+     *
+     * <p>Its future is never done by a run that succeeds: a cancel makes it done, which waits for nobody, or a run
+     * that throws. Only that one is the {@link #failing work} whoever sees the future done comes after.
+     */
+    static final class RepeatedTask implements Runnable {
+
+        private final Runnable task;
+        private final ScheduledExecutorService pool;
+        private final @Nullable AsyncTestContext submittedIn;
+        private final @Nullable LockOrderValidator order;
+        private final Handed failing = new FailingRun();
+
+        /** What the next run comes after, and the token it goes by. The pool hands them from run to run. */
+        private HappensBefore.Stamp before;
+        private long token;
+
+        RepeatedTask(Runnable task, ScheduledExecutorService pool) {
+            this.task = task;
+            this.pool = pool;
+            this.submittedIn = AsyncTestContext.agentContext();
+            this.order = submittedIn == null ? null : submittedIn.lockOrderValidator;
+            this.before = HappensBefore.taskSubmitted();
+            this.token = Handed.TOKENS.incrementAndGet();
+            TelemetryRegistry.taskSubmitted(token);
+        }
+
+        /** {@return {@code future}, by which the calling thread, and any other, finds the run that failed} */
+        <F> F isBehind(F future) {
+            Submissions.keep(new WeakReference<Object>(future), failing); // which does not hold the task
+            FinishedFutures.remember(future, failing.outcome);
+            return future;
+        }
+
+        @Override
+        public void run() {
+            HappensBefore.Stamp outerLaunch = HappensBefore.taskStarting(before);
+            AsyncTestContext lentBefore = AsyncTestContext.lend(submittedIn);
+            Object orderBefore = LockOrderValidator.taskStarting(order, null); // nobody waits for it
+            TelemetryRegistry.taskStarted(token);
+            AgentConcurrencyUtilHooks.mdcAtTaskStart();
+            long taskBefore = AgentConcurrencyUtilHooks.enterTask();
+            boolean failed = true;
+            try {
+                task.run();
+                failed = false;
+            } finally {
+                HappensBefore.release(pool);
+                before = HappensBefore.taskSubmitted();
+                HappensBefore.Stamp ended = HappensBefore.taskEnding(outerLaunch);
+                if (failed) {
+                    failing.outcome.finishedWith(ended);
+                } else {
+                    // While the thread still works for the run: the bridge takes a token from no other.
+                    token = Handed.TOKENS.incrementAndGet();
+                    TelemetryRegistry.taskSubmitted(token);
+                }
+                TelemetryRegistry.taskEnded();
+                AgentConcurrencyUtilHooks.leaveTask(taskBefore);
+                AgentConcurrencyUtilHooks.mdcAtTaskEnd();
+                LockOrderValidator.taskEnded(orderBefore);
+                AsyncTestContext.restoreLent(lentBefore);
+            }
+        }
+
+        @Override
+        public String toString() {
+            return task.toString();
+        }
+    }
+
+    /** The run that ended a {@link RepeatedTask}, if one did. */
+    private static final class FailingRun extends Handed {
     }
 
     // ---- java.util.Timer tasks (#1351) ------------------------------------------------------

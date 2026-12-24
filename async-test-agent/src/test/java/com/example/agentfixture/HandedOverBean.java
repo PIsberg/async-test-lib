@@ -3,6 +3,7 @@ package com.example.agentfixture;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.Callable;
+import java.util.concurrent.CancellationException;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionService;
 import java.util.concurrent.ExecutionException;
@@ -11,6 +12,7 @@ import java.util.concurrent.ExecutorCompletionService;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Future;
 import java.util.concurrent.ScheduledExecutorService;
+import java.util.concurrent.ScheduledFuture;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
 import java.util.concurrent.atomic.AtomicBoolean;
@@ -121,6 +123,88 @@ public class HandedOverBean {
             }
         }
         return 1;
+    }
+
+    /** How a task is handed over that the scheduler runs over and over. */
+    public enum Repeating {
+        AT_FIXED_RATE, WITH_FIXED_DELAY
+    }
+
+    private static ScheduledFuture<?> repeat(ScheduledExecutorService pool, Repeating how, Runnable work) {
+        return switch (how) {
+            case AT_FIXED_RATE -> pool.scheduleAtFixedRate(work, 0, 1, TimeUnit.MILLISECONDS);
+            case WITH_FIXED_DELAY -> pool.scheduleWithFixedDelay(work, 0, 1, TimeUnit.MILLISECONDS);
+        };
+    }
+
+    /** Updates while a task is run over and over that updates as well, from the given run on. */
+    public int updateBesideARepeatedTask(ScheduledExecutorService pool, Repeating how, int from, Runnable ran, Runnable waitUntilRun) {
+        int[] runs = {0};
+        repeat(pool, how, () -> {
+            if (++runs[0] >= from) {
+                ++box.value;
+                ran.run();
+            }
+        });
+        waitUntilRun.run();
+        return ++box.value;
+    }
+
+    /** Writes, has a task update in each of its runs until it fails, and updates once the future says so. */
+    public int updateInEachRun(ScheduledExecutorService pool, Repeating how, int runs, Runnable running)
+            throws InterruptedException {
+        box.value = 0;
+        Future<?> failing = repeat(pool, how, () -> {
+            running.run();
+            if (++box.value == runs) {
+                throw new IllegalStateException("enough");
+            }
+        });
+        try {
+            failing.get();
+            return -1;
+        } catch (ExecutionException e) {
+            return ++box.value == runs + 1 ? 1 : -1;
+        }
+    }
+
+    /** Updates once the pool that ran a task over and over has ended. */
+    public int updateOnceTheRepeatingEnded(ScheduledExecutorService pool, Repeating how, Runnable ran, Runnable waitUntilRun)
+            throws InterruptedException {
+        repeat(pool, how, () -> {
+            ++box.value;
+            ran.run();
+        });
+        waitUntilRun.run();
+        pool.shutdown();
+        return pool.awaitTermination(10, TimeUnit.SECONDS) ? ++box.value : -1;
+    }
+
+    /** Updates after cancelling a task that has written, and runs until the caller has updated or has ended a run. */
+    public int updateAfterCancellingARun(ScheduledExecutorService pool, Repeating how, Runnable wrote, Runnable waitUntilWritten,
+                                         Runnable waitUntilUpdated, Runnable updated) throws InterruptedException, ExecutionException {
+        Future<?> repeated = repeat(pool, how, () -> {
+            ++box.value;
+            wrote.run();
+            waitUntilUpdated.run();
+        });
+        waitUntilWritten.run();
+        repeated.cancel(false);
+        try {
+            repeated.get();
+            return -1;
+        } catch (CancellationException e) {
+            return ++box.value;
+        } finally {
+            updated.run();
+        }
+    }
+
+    /** Has a task run over and over, and cancels it once it has. */
+    public int repeatForAWhile(ScheduledExecutorService pool, Repeating how, Runnable work, Runnable waitUntilRun) {
+        Future<?> repeated = repeat(pool, how, work);
+        waitUntilRun.run();
+        return repeated.cancel(false) ? 1 : -1;
     }
 
     /** What a pool of the caller's own wants each task to be. */
