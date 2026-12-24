@@ -272,11 +272,12 @@ class FutureFinishedElsewhereTest {
             }
         };
         onAThread(() -> {
-            CompletableFuture<Object> made = bounded(made(parent, write, childBody, pool, child), finish);
+            CompletableFuture<Object> made = made(parent, write, childBody, pool, child);
             while (child.get() == null) {
                 Thread.onSpinWait();
             }
             TimeUnit.MILLISECONDS.sleep(parent.name().startsWith("COMPOSED") ? 20 : 0); // the function has returned
+            bounded(made, finish); // only now: a stage timed out before its function started never calls it
             if (finish.byItsWork()) {
                 abandoned.countDown();
                 untilDone(made);
