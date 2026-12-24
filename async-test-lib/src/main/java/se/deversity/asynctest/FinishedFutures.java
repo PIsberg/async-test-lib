@@ -66,8 +66,13 @@ final class FinishedFutures {
         Completion[] without;
         do {
             before = UNDER_WAY.get(place);
-            without = before == null ? new Completion[0] : Arrays.stream(before)
-                    .filter(one -> one != call).toArray(Completion[]::new); // NOPMD CompareObjectsWithEquals - identity
+            int others = before == null ? 0 : before.length - 1; // the call is among them
+            without = new Completion[others];
+            for (int i = 0, kept = 0; kept < others; i++) {
+                if (before[i] != call) { // NOPMD CompareObjectsWithEquals - identity
+                    without[kept++] = before[i];
+                }
+            }
         } while (!UNDER_WAY.compareAndSet(place, before, without));
     }
 
@@ -111,6 +116,9 @@ final class FinishedFutures {
 
         /** What a thread that found the future done made of all this, for good; set before {@link #follows} is dropped. */
         private volatile @Nullable Answer answer;
+
+        /** As {@link #answer}, while some of what the future came of is still {@link Answer#open}. */
+        private volatile @Nullable Answer soFar;
 
         /**
          * What holds for the future since a woven {@code obtrude} on it, done already, replaced its result. What
@@ -203,12 +211,24 @@ final class FinishedFutures {
                 return after;
             }
             for (Completion call : calls) {
-                if (call.future == known && call.gaveItsValueTo(known)) { // NOPMD CompareObjectsWithEquals - identity
+                if (call.future == known && call.gaveItsValueTo(known) // NOPMD CompareObjectsWithEquals - identity
+                        && !wasPassedOn(call)) {
                     after = HappensBefore.merged(after, call.before);
                 }
             }
             // The work may have returned the very same object, an empty list say. It says it ended before the future is done.
             return after != null && hasFinished() ? null : after;
+        }
+
+        /** {@return whether a future this one waits for is done with the very value of {@code call}} A copy passes it on. */
+        private boolean wasPassedOn(Completion call) {
+            for (Outcome one : follows) {
+                Object source = one.future();
+                if (source != null && call.gaveItsValueTo(source)) {
+                    return true;
+                }
+            }
+            return false;
         }
 
         /** {@return whether the future is known not to be done yet} */
@@ -229,7 +249,7 @@ final class FinishedFutures {
 
         /** Called when a woven call by a thread that had done {@code before} made the future done, or {@code replaced} its result. */
         private synchronized void madeDone(HappensBefore.Stamp before, boolean replaced) {
-            Answer known = answer;
+            Answer known = answer != null ? answer : soFar;
             if (!replaced && known == null) {
                 madeDoneAfter = HappensBefore.merged(madeDoneAfter, before);
                 return;
@@ -262,11 +282,18 @@ final class FinishedFutures {
     /**
      * What made one future done: everything its reader comes after, {@code null} when nothing is known.
      *
-     * @param stands whether that is all that was read; no when a woven call that may have made the future done, or
-     *               one it follows, had begun and not returned: what it publishes is taken back when it is refused
+     * @param stamp   all that was read
+     * @param settled what of it holds for good
+     * @param open    whose part does not, and is to be asked again: a woven call that may have made that future done
+     *                had begun and not returned, and what it publishes is taken back when it is refused
      */
-    private record Answer(HappensBefore.@Nullable Stamp stamp, boolean stands) {
-        static final Answer NOTHING = new Answer(null, true);
+    private record Answer(HappensBefore.@Nullable Stamp stamp, HappensBefore.@Nullable Stamp settled,
+                          List<Outcome> open) {
+
+        static final Answer NOTHING = new Answer(null, null, List.of());
+
+        /** How many are kept to be asked again; with more, the one that follows them all is. */
+        static final int MOST_OPEN = 8;
     }
 
     /** One outcome on the way to an answer: what is known of it by now, and which others are still to be asked. */
@@ -279,10 +306,13 @@ final class FinishedFutures {
 
         private final Iterator<Outcome> toAsk;
 
+        /** As in {@link Answer}. One object while nothing is open. */
         private HappensBefore.@Nullable Stamp stamp;
+        private HappensBefore.@Nullable Stamp settled;
+        private List<Outcome> open = List.of();
 
-        /** Whether everything read so far stands, see {@link Answer}. */
-        private boolean stands;
+        /** Whether no woven call that may have made this very future done was under way. */
+        private final boolean stands;
 
         Visit(Outcome outcome) {
             this.outcome = outcome;
@@ -310,11 +340,12 @@ final class FinishedFutures {
                     }
                 }
             }
-            Answer settledMeanwhile = outcome.answer;
-            if (settledMeanwhile != null) { // and what it followed is gone
-                hears(settledMeanwhile.stamp());
-                follows = List.of();
+            Answer known = outcome.answer != null ? outcome.answer : outcome.soFar;
+            if (known != null) { // and what it followed is gone, or about to be
+                hears(known.settled());
+                follows = known.open();
             }
+            this.settled = stamp;
             this.stands = future == null || Completion.noneSince(calls, future);
             this.toAsk = follows.iterator();
         }
@@ -323,15 +354,34 @@ final class FinishedFutures {
             stamp = HappensBefore.merged(stamp, more);
         }
 
+        @SuppressWarnings("ReferenceEquality") // the very same stamps, so one is enough
         void heard(Answer answer) {
+            boolean one = settled == stamp && answer.settled() == answer.stamp(); // NOPMD CompareObjectsWithEquals - identity
             hears(answer.stamp());
-            stands &= answer.stands();
+            settled = one ? stamp : HappensBefore.merged(settled, answer.settled());
+            for (Outcome still : answer.open()) {
+                if (!open.contains(still)) {
+                    open = open.isEmpty() ? new ArrayList<>() : open;
+                    open.add(still);
+                }
+            }
         }
 
+        /**
+         * {@return what was found} Once the future is done, that takes the place of what it followed, but for what is
+         * open: a chain grown inside the {@code complete} of its first future is not walked to the start each time.
+         */
         Answer end() {
-            Answer answer = stamp == null && stands ? Answer.NOTHING : new Answer(stamp, stands);
-            if (over && stands) {
-                outcome.answer = answer;
+            if (!stands || open.size() > Answer.MOST_OPEN) {
+                return new Answer(stamp, null, List.of(outcome));
+            }
+            Answer answer = stamp == null && open.isEmpty() ? Answer.NOTHING : new Answer(stamp, settled, open);
+            if (over) {
+                if (open.isEmpty()) {
+                    outcome.answer = answer;
+                } else {
+                    outcome.soFar = answer;
+                }
                 outcome.follows = List.of();
                 outcome.alsoBy = null;
             }
@@ -436,7 +486,7 @@ final class FinishedFutures {
         Outcome known = known(future);
         Outcome kept = known != null ? known : registered(future, work.outcome);
         if (kept == work.outcome) { // NOPMD CompareObjectsWithEquals - identity
-            Submissions.remember(future, work); // on this thread too, which forgets less
+            Submissions.keep(future, work); // on this thread too, which forgets less
         } else {
             work.outcome.future = new WeakReference<>(future);
             kept.alsoBy(work.outcome);

@@ -487,8 +487,13 @@ class DiscardedTaskFutureDetectorTest {
         List<Callable<String>> tasks = List.of(() -> "done");
         assertNull(detector.invokeAllStarts(null, tasks));
         assertNull(detector.invokeAllStarts(pool(1, new ThreadPoolExecutor.DiscardPolicy()), null));
-        assertNull(detector.invokeAllStarts(pool(1, new ThreadPoolExecutor.DiscardPolicy()),
-                Collections.<Callable<String>>singletonList(null)), "the pool refuses a missing task itself");
+        ThreadPoolExecutor silent = pool(1, new ThreadPoolExecutor.DiscardPolicy());
+        DiscardedTaskFutureDetector.InvokeAllCall<String> missing =
+                detector.invokeAllStarts(silent, Collections.<Callable<String>>singletonList(null));
+        assertNotNull(missing);
+        assertThrows(NullPointerException.class, () -> silent.invokeAll(missing.tasks()),
+                "the pool refuses a missing task itself");
+        detector.invokeAllEnded(missing);
         assertNull(detector.invokeAllStarts(pool(1, new ThreadPoolExecutor.CallerRunsPolicy()), tasks));
         ThreadPoolExecutor neverFull = new ThreadPoolExecutor(1, 1, 1, TimeUnit.SECONDS, new LinkedBlockingQueue<>(),
                 new ThreadPoolExecutor.DiscardPolicy());

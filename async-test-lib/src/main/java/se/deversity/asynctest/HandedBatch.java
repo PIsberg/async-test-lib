@@ -23,17 +23,21 @@ import se.deversity.asynctest.FinishedFutures.Outcome;
 final class HandedBatch {
 
     /** One task, with what became of it. */
-    private final class Member implements Callable<Object> {
+    private static final class Member implements Callable<Object> {
 
         private final HandedTask handed;
+
+        /** How many of the batch have ended. All that a task still running when the call returned keeps of the others. */
+        private final AtomicInteger ended;
         private volatile @Nullable Object value;
         private volatile boolean failed;
 
         /** The task's place among those that ended, 0 until it has. Set last. */
         private volatile int place;
 
-        Member(HandedTask handed) {
+        Member(HandedTask handed, AtomicInteger ended) {
             this.handed = handed;
+            this.ended = ended;
         }
 
         @Override
@@ -85,7 +89,9 @@ final class HandedBatch {
 
     /**
      * {@return the tasks to hand the executor, in the order given} Each is read when the executor asks for it: a
-     * collection may make its tasks as they are read, and one of them only once an earlier one ran.
+     * collection may make its tasks as they are read, and one of them only once an earlier one ran. A task comes
+     * after what the thread had done when it read it. A timed {@code invokeAll} reads them all before it executes the
+     * first, so what reading a later one did is before an earlier one too, and not counted.
      */
     Collection<Callable<Object>> tasks() {
         return new AbstractCollection<>() {
@@ -104,7 +110,7 @@ final class HandedBatch {
                     public Callable<Object> next() {
                         Callable<Object> task = asked.next();
                         Member member = task == null ? null
-                                : new Member(HandedTask.outsideTheRound(task).onExecutor(executor));
+                                : new Member(HandedTask.outsideTheRound(task).onExecutor(executor).once(), ended);
                         members.add(member);
                         return member;
                     }
@@ -123,6 +129,11 @@ final class HandedBatch {
         };
     }
 
+    /** {@return how many tasks the executor has read} The collection is not asked: its size may cost, or have changed. */
+    int read() {
+        return members.size();
+    }
+
     /** Orders the calling thread, whose {@code invokeAll} returned {@code futures}, after each task not cancelled. */
     void allDone(List<Future<Object>> futures) {
         for (int i = 0; i < futures.size(); i++) { // as many as there were tasks, and in their order
@@ -138,7 +149,8 @@ final class HandedBatch {
     /**
      * Orders the calling thread, whose {@code invokeAny} returned {@code value}, after the task that returned it.
      * After the ones that had failed by then too, where the call goes on to the next when it saw each fail. Another
-     * that returned the very same value counts as well, since the call does not say whose it was.
+     * that returned the very same value counts as well, since the call does not say whose it was, and so does one that
+     * failed in the instant before the call took the value: its place is given before its future can be taken.
      */
     @SuppressWarnings("ReferenceEquality") // the very object returned
     void anyReturned(@Nullable Object value) {

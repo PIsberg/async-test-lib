@@ -143,6 +143,54 @@ class FinishedFuturesTest {
     }
 
     @Test
+    @Timeout(30) // 1 s; walking the whole chain at each join took minutes
+    @DisplayName("nor is one that is grown inside the complete of the future it starts from")
+    void aChainGrownInsideACompleteIsWalkedOnce() {
+        CompletableFuture<Object> root = new CompletableFuture<>();
+        AtomicReference<CompletableFuture<Object>> last = new AtomicReference<>();
+        root.thenRun(() -> {
+            CompletableFuture<Object> chain = root;
+            for (int i = 0; i < 30_000; i++) {
+                chain = AgentConcurrencyUtilHooks.copy(chain);
+                AgentConcurrencyUtilHooks.join(chain);
+            }
+            last.set(chain);
+        });
+        AgentConcurrencyUtilHooks.complete(root, "v");
+        assertEquals("v", AgentConcurrencyUtilHooks.join(last.get()));
+    }
+
+    @Test
+    @DisplayName("what is found inside a complete of the first future still comes after everything behind the others")
+    void aChainGrownInsideACompleteLosesNothing() throws Exception {
+        CompletableFuture<Object> root = new CompletableFuture<>();
+        CompletableFuture<Object> written = erased(AgentConcurrencyUtilHooks.runAsync(this::write));
+        untilDone(written);
+        AtomicReference<CompletableFuture<Object>> last = new AtomicReference<>();
+        AtomicBoolean reported = new AtomicBoolean(true);
+        root.thenRun(() -> {
+            CompletableFuture<Object> chain = AgentConcurrencyUtilHooks.copy(allOf(root, written));
+            for (int i = 0; i < 3; i++) {
+                AtomicReference<CompletableFuture<Object>> joined = new AtomicReference<>(chain);
+                try {
+                    onAThread(() -> AgentConcurrencyUtilHooks.join(joined.get())); // settles what it can
+                } catch (Exception e) {
+                    throw new IllegalStateException(e);
+                }
+                chain = AgentConcurrencyUtilHooks.copy(chain);
+            }
+            last.set(chain);
+        });
+        onAThread(() -> AgentConcurrencyUtilHooks.complete(root, "v"));
+        onAThread(() -> {
+            AgentConcurrencyUtilHooks.join(last.get());
+            reported.set(readIsReported());
+            return null;
+        });
+        assertFalse(reported.get());
+    }
+
+    @Test
     @Timeout(60) // 1 s; a chain of 30,000 walked at each step took minutes
     @DisplayName("nor is a chain of minimal stages, which refuse to say whether they are done")
     void aGrowingChainOfMinimalStagesIsWalkedOnce() {
@@ -419,6 +467,41 @@ class FinishedFuturesTest {
         });
         refused.returned(false);
         assertFalse(reported, "the task made it done");
+    }
+
+    @Test
+    @DisplayName("nor on a future that only passes that value on")
+    void aRefusedCompletionWithTheSameValueFurtherOn() throws Exception {
+        for (int how = 0; how < 3; how++) {
+            RaceConditionDetector races = new RaceConditionDetector(); // of its own: the futures are not ordered
+            Object mine = new Object();
+            Object shared = List.of();
+            CountDownLatch mayRun = new CountDownLatch(1);
+            CompletableFuture<Object> task = erased(AgentConcurrencyUtilHooks.supplyAsync(() -> {
+                try {
+                    mayRun.await();
+                } catch (InterruptedException e) {
+                    throw new IllegalStateException(e);
+                }
+                races.recordFieldWrite(mine, "value");
+                return shared;
+            }));
+            CompletableFuture<Object> passing = switch (how) {
+                case 0 -> AgentConcurrencyUtilHooks.copy(task);
+                case 1 -> AgentConcurrencyUtilHooks.anyOf(new CompletableFuture<?>[] {task});
+                default -> AgentConcurrencyUtilHooks.exceptionally(task, failure -> "recovered");
+            };
+            Completion refused = Completion.of(passing, shared);
+            mayRun.countDown();
+            untilDone(passing);
+            boolean reported = onAThread(() -> {
+                AgentConcurrencyUtilHooks.join(passing);
+                races.recordFieldRead(mine, "value");
+                return races.analyzeRaceConditions().hasIssues();
+            });
+            refused.returned(false);
+            assertFalse(reported, "the task made it done, " + how);
+        }
     }
 
     @Test

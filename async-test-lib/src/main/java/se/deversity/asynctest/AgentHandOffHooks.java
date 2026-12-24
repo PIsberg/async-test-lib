@@ -161,6 +161,9 @@ final class AgentHandOffHooks {
          */
         @Nullable Object runsOn;
 
+        /** As {@link #runsOn}, also for a task that came through an {@code execute}, which is not judged itself. */
+        private @Nullable Object threadOf;
+
         /** The thread that handed this task over, and whether the call it did so with has returned; for {@link #runsOn}. */
         private final long handedOverBy = Thread.currentThread().threadId();
         private boolean handedOver;
@@ -258,6 +261,12 @@ final class AgentHandOffHooks {
             return this;
         }
 
+        /** {@return this task, which the executor it goes to runs at most once: it lets go of the caller's when it ends} */
+        HandedTask once() {
+            runsOnce = true;
+            return this;
+        }
+
         /** {@return the caller's task, {@code null} when it ran and is gone} */
         @Nullable Object task() {
             Object given = task;
@@ -295,7 +304,13 @@ final class AgentHandOffHooks {
         private @Nullable HandedTask started() {
             HandedTask outer = AgentConcurrencyUtilHooks.RUNNING_HANDED.get();
             boolean insideItsHandOver = Thread.currentThread().threadId() == handedOverBy && !handedOver;
-            runsOn = !insideItsHandOver ? executor : outer == null ? null : outer.runsOn;
+            if (insideItsHandOver) {
+                threadOf = outer == null ? null : outer.threadOf;
+                runsOn = threadOf;
+            } else {
+                threadOf = executor != null ? executor : pool;
+                runsOn = executor;
+            }
             AgentConcurrencyUtilHooks.RUNNING_HANDED.set(this);
             return outer;
         }
@@ -807,8 +822,18 @@ final class AgentHandOffHooks {
         private @Nullable Handed[] tasks = new Handed[INITIAL_KEPT];
         private int next;
 
-        /** {@return {@code future}, remembered on this thread with the task behind it} */
+        /** {@return {@code future}, remembered on this thread with the task behind it, which the thread has handed over} */
         static <F> F remember(F future, Handed task) {
+            keep(future, task);
+            if (task instanceof HandedTask handed) {
+                handed.isBehind(future);
+            }
+            FinishedFutures.remember(future, task.outcome);
+            return future;
+        }
+
+        /** Remembers {@code future} on this thread with the task that may be behind it, handed over or about to be. */
+        static void keep(Object future, Handed task) {
             Submissions mine = MINE.get();
             if (mine.next == mine.futures.length && mine.futures.length < MAX_KEPT) {
                 mine.futures = Arrays.copyOf(mine.futures, mine.futures.length * 2);
@@ -820,11 +845,6 @@ final class AgentHandOffHooks {
             mine.futures[mine.next] = future;
             mine.tasks[mine.next] = task;
             mine.next++;
-            if (task instanceof HandedTask handed) {
-                handed.isBehind(future);
-            }
-            FinishedFutures.remember(future, task.outcome);
-            return future;
         }
 
         /** {@return the task behind {@code future}, forgotten, or {@code null} if not remembered} */

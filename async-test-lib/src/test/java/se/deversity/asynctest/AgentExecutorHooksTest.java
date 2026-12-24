@@ -194,32 +194,81 @@ class AgentExecutorHooksTest {
         }
     }
 
-    @Test
-    @DisplayName("a task its caller ran itself waits on the pool from outside, and is not reported")
-    void aTaskTheCallerRanWaitsFromOutside() throws Exception {
+    /** {@return a pool of one thread and a queue of one, whose callers run what it refuses} */
+    private ThreadPoolExecutor poolWhoseCallersRun() {
         ThreadPoolExecutor pool = new ThreadPoolExecutor(1, 1, 0, TimeUnit.SECONDS, new ArrayBlockingQueue<>(1),
                 new ThreadPoolExecutor.CallerRunsPolicy());
         kept(pool);
-        AsyncTestContext context = installed();
-        try {
-            CountDownLatch goOn = new CountDownLatch(1);
-            AgentConcurrencyUtilHooks.submit(pool, (Callable<Object>) () -> goOn.await(30, TimeUnit.SECONDS));
-            AgentConcurrencyUtilHooks.submit(pool, (Callable<Object>) () -> "fills the queue");
-            Future<Object> inline = AgentConcurrencyUtilHooks.submit(pool, (Callable<Object>) () -> {
-                goOn.countDown();
-                while (!pool.getQueue().isEmpty()) {
-                    Thread.onSpinWait();
+        return pool;
+    }
+
+    @Test
+    @DisplayName("a task its caller ran itself waits on the pool from outside, and is not reported")
+    void aTaskTheCallerRanWaitsFromOutside() throws Exception {
+        for (boolean submitted : new boolean[] {true, false}) {
+            ThreadPoolExecutor pool = poolWhoseCallersRun();
+            AsyncTestContext context = installed();
+            try {
+                CountDownLatch goOn = new CountDownLatch(1);
+                AgentConcurrencyUtilHooks.submit(pool, (Callable<Object>) () -> goOn.await(30, TimeUnit.SECONDS));
+                AgentConcurrencyUtilHooks.submit(pool, (Callable<Object>) () -> "fills the queue");
+                Callable<Object> task = () -> {
+                    goOn.countDown();
+                    while (!pool.getQueue().isEmpty()) {
+                        Thread.onSpinWait();
+                    }
+                    Future<Object> nested = AgentConcurrencyUtilHooks.submit(pool, (Callable<Object>) () -> {
+                        Thread.sleep(50);
+                        return "done";
+                    });
+                    return AgentConcurrencyUtilHooks.get(nested);
+                };
+                Future<Object> inline = submitted ? AgentConcurrencyUtilHooks.submit(pool, task)
+                        : AgentConcurrencyUtilHooks.completeAsync(new CompletableFuture<>(), () -> {
+                            try {
+                                return task.call();
+                            } catch (Exception e) { // reported by the get below
+                                throw new IllegalStateException(e);
+                            }
+                        }, pool);
+                assertTrue(inline.isDone(), "it ran inside the hand-over");
+                assertEquals("done", inline.get());
+                assertFalse(context.executorDeadlockDetector.analyze().hasIssues(),
+                        "the pool's one thread was free to run it, submitted=" + submitted);
+            } finally {
+                AsyncTestContext.uninstall();
+            }
+        }
+    }
+
+    @Test
+    @DisplayName("a task that a pool's own thread ran inside its hand-over waits on that thread, however the outer one came")
+    void aTaskThePoolsThreadRanInsideItsHandOverIsReported() throws Exception {
+        for (boolean submitted : new boolean[] {true, false}) {
+            ThreadPoolExecutor pool = poolWhoseCallersRun();
+            AsyncTestContext context = installed();
+            try {
+                CountDownLatch over = new CountDownLatch(1);
+                Runnable outer = () -> {
+                    pool.getQueue().add(() -> { }); // so the pool refuses the next one, which runs here
+                    AgentConcurrencyUtilHooks.submit(pool, (Callable<Object>) () -> {
+                        pool.getQueue().clear();
+                        Future<Object> nested = AgentConcurrencyUtilHooks.submit(pool, (Callable<Object>) () -> "never");
+                        return AgentConcurrencyUtilHooks.get(nested, 100, TimeUnit.MILLISECONDS);
+                    });
+                    over.countDown();
+                };
+                if (submitted) {
+                    AgentConcurrencyUtilHooks.submit(pool, outer);
+                } else {
+                    AgentConcurrencyUtilHooks.execute(pool, outer);
                 }
-                Future<Object> nested = AgentConcurrencyUtilHooks.submit(pool, (Callable<Object>) () -> {
-                    Thread.sleep(50);
-                    return "done";
-                });
-                return AgentConcurrencyUtilHooks.get(nested);
-            });
-            assertTrue(inline.isDone(), "it ran inside the submit");
-            assertFalse(context.executorDeadlockDetector.analyze().hasIssues(), "the pool's one thread was free to run it");
-        } finally {
-            AsyncTestContext.uninstall();
+                assertTrue(over.await(30, TimeUnit.SECONDS));
+                assertTrue(context.executorDeadlockDetector.analyze().hasIssues(),
+                        "the pool's one thread waits for a task only it could run, submitted=" + submitted);
+            } finally {
+                AsyncTestContext.uninstall();
+            }
         }
     }
 

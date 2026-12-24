@@ -370,8 +370,8 @@ public final class AgentConcurrencyUtilHooks {
      * runner is between the task's completion and the end of {@link #futureTaskRun}, with no
      * scheduling point in between. Bounded, so a task that gets itself costs a pause, not a hang.
      */
-    private static void awaitDirectRun(Object task) {
-        spinWhile(STILL_RUNNING_DIRECTLY, task);
+    private static void awaitDirectRun(Object task, long atMostNanos) {
+        spinWhile(STILL_RUNNING_DIRECTLY, task, atMostNanos);
     }
 
     /** Whether a direct run of a task is still inside {@link #futureTaskRun}; a constant, so no call allocates. */
@@ -381,16 +381,16 @@ public final class AgentConcurrencyUtilHooks {
     private static final Predicate<Thread> STILL_ALIVE = Thread::isAlive;
 
     /**
-     * Spins while {@code going} holds for {@code subject}, for at most
-     * {@link #DIRECT_RUN_RETURN_NANOS}: the wait between a task completing and the run that
+     * Spins while {@code going} holds for {@code subject}, for at most {@code atMostNanos}, which is
+     * {@link #DIRECT_RUN_RETURN_NANOS} for a caller that waited for the result: the wait between a task completing and the run that
      * completed it handing over (#1307, #1350). Bounded, so a task that gets itself costs a pause,
      * not a hang.
      */
-    private static <T> void spinWhile(Predicate<T> going, T subject) {
+    private static <T> void spinWhile(Predicate<T> going, T subject, long atMostNanos) {
         if (!going.test(subject)) {
             return;
         }
-        long deadline = System.nanoTime() + DIRECT_RUN_RETURN_NANOS;
+        long deadline = System.nanoTime() + atMostNanos;
         while (going.test(subject) && System.nanoTime() - deadline < 0) {
             Thread.onSpinWait();
         }
@@ -405,12 +405,12 @@ public final class AgentConcurrencyUtilHooks {
      * {@link #awaitDirectRun}: a thread still alive after it is not joined, since
      * {@link HappensBefore#join} orders nothing for a live thread.
      */
-    private static void joinThreadThatRan(Object task) {
+    private static void joinThreadThatRan(Object task, long atMostNanos) {
         Thread runner = AgentThreadHooks.runnerOf(task);
         if (runner == null) {
             return;
         }
-        spinWhile(STILL_ALIVE, runner);
+        spinWhile(STILL_ALIVE, runner, atMostNanos);
         HappensBefore.join(runner);
     }
 
@@ -1662,10 +1662,16 @@ public final class AgentConcurrencyUtilHooks {
     /** {@return false} Orders the calling thread, whose call to make {@code future} done was refused, after what did. */
     private static boolean foundDone(Future<?> future) {
         if (FinishedFutures.isKnownDone(future)) {
-            observed(future, Submissions.peek(future));
+            observed(future, Submissions.peek(future), REFUSED_CALL_NANOS);
         }
         return false;
     }
+
+    /**
+     * How long a call that was refused waits for the run that beat it to hand over: long enough for a thread on its
+     * way out, and no longer, since the caller may have asked for nothing the task did.
+     */
+    private static final long REFUSED_CALL_NANOS = TimeUnit.MILLISECONDS.toNanos(1);
 
     /**
      * Weaves {@code CompletableFuture.completeExceptionally(Throwable)}, a completion like
@@ -4339,6 +4345,7 @@ public final class AgentConcurrencyUtilHooks {
             return handedOver(answered(receiver.completeAsync(handed == null ? supplier : handed)), handed);
         } catch (RuntimeException | Error e) {
             MissedSignalDetector.agentScheduleThrew();
+            notHandedOver(receiver, handed);
             throw e;
         }
     }
@@ -4369,7 +4376,16 @@ public final class AgentConcurrencyUtilHooks {
             return handedOver(answered(receiver.completeAsync(handed == null ? supplier : handed, executor)), handed);
         } catch (RuntimeException | Error e) {
             MissedSignalDetector.agentScheduleThrew();
+            notHandedOver(receiver, handed);
             throw e;
+        }
+    }
+
+    /** Forgets the {@code work} an executor refused, which nothing else keeps. */
+    @SuppressWarnings("ReferenceEquality") // this very work
+    private static void notHandedOver(CompletableFuture<Object> future, @Nullable HandedTask work) {
+        if (work != null && Submissions.peek(future) == work) { // NOPMD CompareObjectsWithEquals - identity
+            Submissions.forget(future);
         }
     }
 
@@ -4662,6 +4678,12 @@ public final class AgentConcurrencyUtilHooks {
             cancelled = receiver.cancel(mayInterruptIfRunning);
         } finally {
             completion.returned(cancelled);
+        }
+        if (cancelled && FinishedFutures.isCancelled(receiver)
+                && Submissions.forget(receiver) instanceof HandedTask handed) {
+            // The future dropped its task, which may hold what it likes, and so does this thread. Had it not started,
+            // it never will: a later wait, which would have told the schedule so (#1514), finds nothing to tell.
+            handed.abandoned();
         }
         return cancelled || foundDone(receiver);
     }
@@ -10079,7 +10101,8 @@ public final class AgentConcurrencyUtilHooks {
 
     /**
      * {@return how many tasks {@code tasks} holds, or 0 for {@code null}}, which is the pool's to
-     * refuse with its own exception once the call is handed on (#1415).
+     * refuse with its own exception once the call is handed on (#1415). The collection answers for itself, so it is
+     * asked only where the answer is needed: the executor asks it too.
      */
     private static int taskCount(@Nullable Collection<?> tasks) {
         return tasks == null ? 0 : tasks.size();
@@ -10128,19 +10151,19 @@ public final class AgentConcurrencyUtilHooks {
                                                  Collection<? extends Callable<Object>> tasks)
             throws InterruptedException {
         ControlledSchedule.point();
-        int count = taskCount(tasks); // read before the call, which the tasks may change
         DiscardedTaskFutureDetector discarded = AsyncTestContext.currentDiscardedTaskFutureDetector();
         HandedBatch batch = HandedBatch.of(receiver, tasks);
+        int count = batch == null ? taskCount(tasks) : 0; // read before the call, which the tasks may change
         Collection<? extends Callable<Object>> given = batch == null ? tasks : batch.tasks();
         var followed = discarded == null ? null : discarded.invokeAllStarts(threadPool(receiver), given);
-        Object pool = runningOn(receiver) == null ? null : recordSiblingWait(receiver, count);
+        Object pool = runningOn(receiver) == null ? null : recordSiblingWait(receiver, taskCount(tasks));
         MissedSignalDetector.agentScheduleCalling(); // a Callable is no drain (#2105)
         boolean accepted = false;
         try {
             var result = receiver.invokeAll(followed == null ? given : followed.tasks());
             // No tasks accepted none, left for a fallback execute; decided from the tasks, not from
             // the result, which an executor may return as null (#2105 review).
-            accepted = count > 0;
+            accepted = (batch == null ? count : batch.read()) > 0;
             if (batch != null) {
                 batch.allDone(result);
             }
@@ -10273,9 +10296,9 @@ public final class AgentConcurrencyUtilHooks {
                                                  long timeout, TimeUnit unit)
             throws InterruptedException {
         ControlledSchedule.point();
-        int count = taskCount(tasks); // read before the call, which the tasks may change
         HandedBatch batch = HandedBatch.of(receiver, tasks);
-        Object pool = runningOn(receiver) == null ? null : recordSiblingWait(receiver, count);
+        int count = batch == null ? taskCount(tasks) : 0; // read before the call, which the tasks may change
+        Object pool = runningOn(receiver) == null ? null : recordSiblingWait(receiver, taskCount(tasks));
         MissedSignalDetector.agentScheduleCalling(); // a Callable is no drain (#2105)
         boolean accepted = false;
         try {
@@ -10287,7 +10310,8 @@ public final class AgentConcurrencyUtilHooks {
             // own invokeAll, which returns every task cancelled before handing one over. Both are left
             // for a fallback execute (#2105 review). The timeout's sign is read, not the unit, which
             // the call may have accepted as null.
-            accepted = count > 0 && (timeout > 0 || !handsOverNothingOnceElapsed(receiver));
+            accepted = (batch == null ? count : batch.read()) > 0
+                    && (timeout > 0 || !handsOverNothingOnceElapsed(receiver));
             return result;
         } catch (InterruptedException e) {
             // Thrown once the tasks were accepted (some may have been cancelled unrun): answered.
@@ -10322,11 +10346,21 @@ public final class AgentConcurrencyUtilHooks {
         MissedSignalDetector.agentScheduleCalling(); // a Callable is no drain (#2105)
         try {
             return answered(handed == null ? receiver.submit(task)
-                    : Submissions.remember(receiver.submit((Callable<Object>) handed), handed));
+                    : toCollect(receiver.submit((Callable<Object>) handed), handed));
         } catch (RuntimeException | Error e) {
             MissedSignalDetector.agentScheduleThrew();
             throw e;
         }
+    }
+
+    /**
+     * {@return {@code future}, remembered for whoever takes it from the service} Not on this thread, which would keep
+     * it and its value: it is seldom the submitter's to ask, and one the table no longer knows is known by the service.
+     */
+    private static Future<Object> toCollect(Future<Object> future, HandedTask work) {
+        work.isBehind(future);
+        FinishedFutures.remember(future, work.outcome);
+        return future;
     }
 
     /**
@@ -10346,7 +10380,7 @@ public final class AgentConcurrencyUtilHooks {
         MissedSignalDetector.agentScheduleCalling();
         try {
             return answered(handed == null ? receiver.submit(task, result)
-                    : Submissions.remember(receiver.submit((Runnable) handed, result), handed));
+                    : toCollect(receiver.submit((Runnable) handed, result), handed));
         } catch (RuntimeException | Error e) {
             MissedSignalDetector.agentScheduleThrew();
             throw e;
@@ -10740,6 +10774,11 @@ public final class AgentConcurrencyUtilHooks {
 
     /** What {@link #completionObserved} does, given the work known to be behind {@code future}. */
     static void observed(Object future, @Nullable Handed handed) {
+        observed(future, handed, DIRECT_RUN_RETURN_NANOS);
+    }
+
+    /** As {@link #observed(Object, Handed)}, waiting that long at most for the thread that ran the work itself. */
+    private static void observed(Object future, @Nullable Handed handed, long atMostNanos) {
         if (FinishedFutures.isCancelled(future)) {
             // Done, but not by its work, which may be running still (#2278 review); a woven cancel released (#2288).
             HappensBefore.acquire(future);
@@ -10748,11 +10787,11 @@ public final class AgentConcurrencyUtilHooks {
         if (future instanceof FutureTask) {
             if (futureTaskRunDirectly) {
                 // A task its caller ran itself released at the end of that run (#1307).
-                awaitDirectRun(future);
+                awaitDirectRun(future, atMostNanos);
                 HappensBefore.acquire(future);
             }
             // A task a woven new Thread(task) ran is ordered by that thread's end (#1350).
-            joinThreadThatRan(future);
+            joinThreadThatRan(future, atMostNanos);
         }
         FinishedFutures.observed(future, handed);
     }

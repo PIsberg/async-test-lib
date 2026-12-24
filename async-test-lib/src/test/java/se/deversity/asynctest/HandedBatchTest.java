@@ -10,8 +10,10 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.AbstractExecutorService;
+import java.util.concurrent.ArrayBlockingQueue;
 import java.util.concurrent.Callable;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CompletionService;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.ExecutorCompletionService;
@@ -19,10 +21,13 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ForkJoinPool;
 import java.util.concurrent.Future;
+import java.util.concurrent.FutureTask;
 import java.util.concurrent.LinkedBlockingQueue;
+import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.RunnableFuture;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.ScheduledFuture;
+import java.util.concurrent.ScheduledThreadPoolExecutor;
 import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -362,6 +367,93 @@ class HandedBatchTest {
         }
     }
 
+    /** Two tasks read one at a time, and how often the collection was asked for its size and its iterator. */
+    private static final class Counting extends AbstractCollection<Callable<Object>> {
+        private final AtomicInteger sized = new AtomicInteger();
+        private final AtomicInteger iterated = new AtomicInteger();
+        private final Supplier<Callable<Object>> first;
+        private final Supplier<Callable<Object>> second;
+
+        Counting(Supplier<Callable<Object>> first, Supplier<Callable<Object>> second) {
+            this.first = first;
+            this.second = second;
+        }
+
+        @Override
+        public Iterator<Callable<Object>> iterator() {
+            iterated.incrementAndGet();
+            return new Iterator<>() {
+                private int read;
+
+                @Override
+                public boolean hasNext() {
+                    return read < 2;
+                }
+
+                @Override
+                public Callable<Object> next() {
+                    read++;
+                    return (read == 1 ? first : second).get();
+                }
+            };
+        }
+
+        @Override
+        public int size() {
+            sized.incrementAndGet();
+            return 2;
+        }
+    }
+
+    @Test
+    @DisplayName("a bounded pool that drops tasks in silence is handed them as any other is")
+    void theTasksOfASilentPoolAreReadOneByOne() throws Exception {
+        ThreadPoolExecutor silent = new ThreadPoolExecutor(2, 2, 0, TimeUnit.SECONDS, new ArrayBlockingQueue<>(4),
+                new ThreadPoolExecutor.DiscardPolicy());
+        AsyncTestContext.install(new AsyncTestContext(AsyncTestConfig.builder().detectAll(true).build()));
+        try {
+            CountDownLatch firstRan = new CountDownLatch(1);
+            Callable<Object> first = () -> {
+                firstRan.countDown();
+                return "v";
+            };
+            Counting waiting = new Counting(() -> first, () -> {
+                await(firstRan);
+                return () -> "w";
+            });
+            assertEquals("w", AgentConcurrencyUtilHooks.invokeAll(silent, waiting).get(1).get());
+            assertEquals(1, waiting.iterated.get());
+
+            Counting withNull = new Counting(() -> () -> "v", () -> null);
+            assertThrows(NullPointerException.class, () -> AgentConcurrencyUtilHooks.invokeAll(silent, withNull));
+            assertEquals(1, withNull.iterated.get(), "one that can be read only once would seem empty the next time");
+
+            CountDownLatch ran = new CountDownLatch(1);
+            Counting failing = new Counting(() -> () -> {
+                ran.countDown();
+                return "v";
+            }, () -> {
+                await(ran);
+                throw new IllegalStateException("midway");
+            });
+            assertThrows(IllegalStateException.class, () -> AgentConcurrencyUtilHooks.invokeAll(silent, failing));
+        } finally {
+            AsyncTestContext.uninstall();
+            silent.shutdownNow();
+        }
+    }
+
+    @Test
+    @DisplayName("the collection is asked for its size as often as without the agent")
+    void theSizeIsAskedOnce() throws Exception {
+        Counting plain = new Counting(() -> () -> "v", () -> () -> "w");
+        pool.invokeAll(plain);
+        Counting woven = new Counting(() -> () -> "v", () -> () -> "w");
+        AgentConcurrencyUtilHooks.invokeAll(pool, woven);
+        assertEquals(plain.sized.get(), woven.sized.get());
+        assertEquals(plain.iterated.get(), woven.iterated.get());
+    }
+
     @Test
     @DisplayName("invokeAny on an executor that does not look at each failure orders its caller after none")
     void invokeAnyWhereNobodyLooksAtFailures() throws Exception {
@@ -479,14 +571,128 @@ class HandedBatchTest {
             future.get(); // not through a hook, which would forget the task
         }
         for (int i = 0; i < captured.size(); i++) {
-            WeakReference<Object> one = captured.get(i);
-            for (int tries = 0; tries < 100 && !one.refersTo(null); tries++) {
-                System.gc();
-                Thread.sleep(20);
-            }
-            assertTrue(one.refersTo(null), "task " + i + " is still held");
+            assertTrue(isCollected(captured.get(i)), "task " + i + " is still held");
         }
         assertEquals(6, kept.size());
+    }
+
+    /** {@return whether the garbage collector took the object} */
+    private static boolean isCollected(WeakReference<?> reference) {
+        for (int i = 0; i < 100 && !reference.refersTo(null); i++) {
+            System.gc();
+            try {
+                Thread.sleep(20);
+            } catch (InterruptedException cancelled) { // a straggler here runs on
+                Thread.onSpinWait();
+            }
+        }
+        return reference.refersTo(null);
+    }
+
+    @Test
+    @DisplayName("a task that will never run is let go of")
+    void aTaskThatNeverRunsIsLetGo() {
+        List<WeakReference<Object>> captured = new ArrayList<>();
+        Future<?> scheduled = AgentConcurrencyUtilHooks.schedule(pool, (Callable<Object>) holding(captured), 1, TimeUnit.HOURS);
+        assertTrue(AgentConcurrencyUtilHooks.cancel(scheduled, false));
+        CompletableFuture<Object> refused = new CompletableFuture<>();
+        assertThrows(RejectedExecutionException.class, () -> AgentConcurrencyUtilHooks.completeAsync(refused,
+                holding(captured), command -> {
+                    throw new RejectedExecutionException();
+                }));
+        ((ScheduledThreadPoolExecutor) pool).purge(); // the pool's own queue holds a cancelled task too
+        assertTrue(isCollected(captured.get(0)), "the cancelled one");
+        assertTrue(isCollected(captured.get(1)), "the refused one");
+        assertFalse(refused.isDone() || !scheduled.isDone());
+    }
+
+    @Test
+    @DisplayName("an ended task of an invokeAll is let go of while a later one runs")
+    void anEndedTaskOfABatchIsLetGo() throws Exception {
+        List<WeakReference<Object>> captured = new ArrayList<>();
+        AtomicReference<Object> freed = new AtomicReference<>();
+        ExecutorService one = Executors.newSingleThreadExecutor();
+        try {
+            AgentConcurrencyUtilHooks.invokeAll(one, new Counting(() -> holding(captured), () -> () -> {
+                freed.set(isCollected(captured.get(0)));
+                return "w";
+            }));
+        } finally {
+            one.shutdownNow();
+        }
+        assertEquals(true, freed.get());
+    }
+
+    @Test
+    @DisplayName("a task that runs on after its invokeAny returned holds none of the others")
+    void aStragglerHoldsOnlyItself() throws Exception {
+        List<WeakReference<Object>> captured = new ArrayList<>();
+        CountDownLatch end = new CountDownLatch(1);
+        CountDownLatch running = new CountDownLatch(1);
+        try {
+            anyOfAStragglerAndAnother(captured, running, end);
+            assertTrue(isCollected(captured.get(0)));
+        } finally {
+            end.countDown();
+        }
+    }
+
+    private void anyOfAStragglerAndAnother(List<WeakReference<Object>> captured, CountDownLatch running,
+                                           CountDownLatch end) throws Exception {
+        Holding other = holding(captured);
+        AgentConcurrencyUtilHooks.invokeAny(pool, List.of(() -> {
+            running.countDown();
+            await(end);
+            return "late";
+        }, () -> {
+            await(running);
+            return other.call();
+        }));
+    }
+
+    @Test
+    @DisplayName("what a completion service handed to another thread is not held by the one that submitted it")
+    void aResultAnotherThreadTookIsLetGo() throws Exception {
+        CompletionService<Object> service = new ExecutorCompletionService<>(pool);
+        AtomicReference<WeakReference<Object>> result = new AtomicReference<>();
+        AgentConcurrencyUtilHooks.completionSubmit(service, () -> {
+            Object made = new Object();
+            result.set(new WeakReference<>(made));
+            return made;
+        });
+        Thread consumer = new Thread(() -> {
+            try {
+                AgentConcurrencyUtilHooks.get(AgentConcurrencyUtilHooks.completionTake(service));
+            } catch (InterruptedException | ExecutionException e) {
+                throw new IllegalStateException(e);
+            }
+        });
+        consumer.start();
+        consumer.join();
+        assertTrue(isCollected(result.get()));
+    }
+
+    @Test
+    @Timeout(10) // each of these waited 100 ms for a thread that had more to do
+    @DisplayName("a cancel that comes too late does not wait for the thread that ran the task")
+    void aLateCancelDoesNotWait() throws Exception {
+        CountDownLatch end = new CountDownLatch(1);
+        FutureTask<Object> task = new FutureTask<>(() -> "v") {
+            @Override
+            protected void done() {
+                await(end);
+            }
+        };
+        Thread runner = AgentThreadHooks.threadBuilderUnstarted(Thread.ofPlatform(), task);
+        runner.start();
+        while (!task.isDone()) {
+            Thread.onSpinWait();
+        }
+        for (int i = 0; i < 300; i++) {
+            assertFalse(AgentConcurrencyUtilHooks.cancel(task, false));
+        }
+        end.countDown();
+        runner.join();
     }
 
     /** Work of every shape that holds an object, added to {@code captured}. */
