@@ -28,6 +28,7 @@ class DroppedAnswersTest {
         assertEquals("dropped", answerOf(code -> {
             Label shared = new Label();
             code.visitJumpInsn(Opcodes.GOTO, shared);
+            code.visitVarInsn(Opcodes.ASTORE, 1); // the other branch
             code.visitLabel(shared);
             code.visitInsn(Opcodes.POP);
         }), "as kotlinc compiles the last statement of a branch");
