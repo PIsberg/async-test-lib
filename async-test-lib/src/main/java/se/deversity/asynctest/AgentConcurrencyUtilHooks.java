@@ -1528,6 +1528,7 @@ public final class AgentConcurrencyUtilHooks {
         if (noted != null) {
             for (Object element : noted) {
                 HappensBefore.acquire(element);
+                tookFrom(receiver, element);
             }
             return;
         }
@@ -1538,7 +1539,9 @@ public final class AgentConcurrencyUtilHooks {
         try {
             int size = list.size();
             for (Iterator<Object> moved = list.listIterator(Math.max(0, size - drained)); moved.hasNext();) {
-                HappensBefore.acquire(moved.next());
+                Object element = moved.next();
+                HappensBefore.acquire(element);
+                tookFrom(receiver, element);
             }
         } catch (RuntimeException ignored) { // NOPMD - recording never fails the caller
             // A list that cannot be walked now leaves the drain as it was before #1295.
@@ -10182,23 +10185,43 @@ public final class AgentConcurrencyUtilHooks {
             return null;
         }
         Object executor = COMPLETION_EXECUTOR.of(service);
-        if (executor == null || (executor instanceof AbstractExecutorService pool && !runsInvisibly(pool))) {
+        Object queue = COMPLETION_QUEUE.of(service);
+        if (executor == null || queue == null || (executor instanceof AbstractExecutorService pool && !runsInvisibly(pool))) {
             return null;
         }
-        return HandedTask.outsideTheRound(task).onExecutor(executor).once().collectedBy(service); // it makes its own future
+        return HandedTask.outsideTheRound(task).onExecutor(executor).once().collectedIn(queue); // it makes its own future
     }
 
     /** Orders the calling thread, which got {@code taken} from {@code service}, after the work behind it. */
     private static void collectedOne(CompletionService<Object> service, @Nullable Future<Object> taken) {
-        if (taken == null || !FinishedFutures.isKnownDone(taken)) {
-            return;
+        if (taken != null && FinishedFutures.isKnownDone(taken)) {
+            endedBefore(taken, service instanceof ExecutorCompletionService<Object> known ? COMPLETION_QUEUE.of(known) : null);
         }
-        if (FinishedFutures.isKnown(taken) || FinishedFutures.isCancelled(taken)) {
-            observed(taken, Submissions.peek(taken));
-        } else {
+    }
+
+    /**
+     * Orders the calling thread, which took {@code taken} out of {@code queue}, after the work behind it, where a
+     * completion service puts the futures of what ended into that queue. The program may have given it the queue, and
+     * takes from it directly then. A queue of futures that nobody knows to be done says nothing of their work.
+     *
+     * @param queue the queue, or {@code null} when it is not known
+     * @param taken what left it
+     */
+    public static void tookFrom(@Nullable Object queue, @Nullable Object taken) {
+        if (taken instanceof Future<?> future && HappensBefore.hasReleased(queue, HandedTask.COMPLETED)
+                && FinishedFutures.isKnownDone(future)) {
+            endedBefore(future, queue);
+        }
+    }
+
+    /** Orders the calling thread after the work behind {@code future}, which came out of a completion service. */
+    private static void endedBefore(Future<?> future, @Nullable Object queue) {
+        if (FinishedFutures.isKnown(future) || FinishedFutures.isCancelled(future)) {
+            observed(future, Submissions.peek(future));
+        } else if (queue != null) {
             // Taken before the submit that made it has returned, or not known any more, with more futures around than are
             // remembered: after every task that ended by now, this one among them.
-            HappensBefore.acquire(service);
+            HappensBefore.acquireVolatile(queue, HandedTask.COMPLETED);
         }
     }
 
@@ -10423,6 +10446,10 @@ public final class AgentConcurrencyUtilHooks {
     /** {@code ExecutorCompletionService}'s private {@code executor} field, where it hands its tasks (#2290). */
     private static final JdkField COMPLETION_EXECUTOR =
             new JdkField("java.util.concurrent.ExecutorCompletionService", "executor", Executor.class);
+
+    /** Its private {@code completionQueue} field, where it puts the futures of the tasks that ended. */
+    private static final JdkField COMPLETION_QUEUE =
+            new JdkField("java.util.concurrent.ExecutorCompletionService", "completionQueue", BlockingQueue.class);
 
     /**
      * A private field of a class of the JDK's, which needs {@code java.util.concurrent} open to this library. The

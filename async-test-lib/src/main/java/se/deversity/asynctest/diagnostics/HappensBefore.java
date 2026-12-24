@@ -670,6 +670,13 @@ public final class HappensBefore {
         acquireVolatileReference(owner, field, value, null);
     }
 
+    /** {@return whether anything was released through {@code field} of {@code owner} so far, {@code null} never} */
+    @API(status = Status.INTERNAL)
+    public static boolean hasReleased(@Nullable Object owner, String field) {
+        SyncClock clock = owner == null ? null : SYNC.get(new IdentityKey.Weak(owner, null));
+        return clock != null && clock.find(field) != null;
+    }
+
     /**
      * {@return what {@code owner}'s reference slot {@code field} has released so far, for a hook
      * to take before its read and hand {@link #acquireVolatileReference(Object, String, Object,
@@ -800,15 +807,6 @@ public final class HappensBefore {
 
     /** What a swap announces in the place of a {@code null} reference. */
     private static final Object NO_REFERENCE = new Object();
-
-    /**
-     * Given in the place of {@link #releasedSoFar} when a swap is announced: its slot has just been seen to hold
-     * something else than the swap expects. A reader of the value it would store waits for such a swap to end, since the
-     * expected value may have come back before it was made, but where the wait runs out it takes nothing of its thread:
-     * far more of them lose than win.
-     */
-    @API(status = Status.INTERNAL)
-    public static final Object DOUBTFUL = new Object();
 
     /** What a swap of a primitive announces, with its bits. */
     private static final Object PRIMITIVE = new Object();
@@ -1062,9 +1060,9 @@ public final class HappensBefore {
      * so everything its thread did before announcing is before the read. What this gets wrong is an
      * object that the slot held before the announcement, or that an unwoven store put there, while
      * another thread's failing swap of the same object is stalled: the read is then ordered after a
-     * thread that published nothing. So read the slot first, and announce the swap as {@link #DOUBTFUL} when that
-     * read returned something else than it expects. That still leaves a swap that stores the object it expects, and
-     * one through a handle whose reads do not say what its swaps compare.
+     * thread that published nothing. So read the slot first, and announce no swap when that read returned something
+     * else than it expects. That still leaves a swap that stores the object it expects, and one through a handle whose
+     * reads do not say what its swaps compare.
      *
      * <p>A thread that waits for others while it is announced itself can meet one that waits for it;
      * {@link #acquireReferenceIfReleased} is the lookup that does not wait.
@@ -1097,8 +1095,7 @@ public final class HappensBefore {
      * @param owner  the object the slot belongs to; {@code null} is ignored
      * @param field  the slot's name within it; {@code null} is ignored
      * @param value  the object the swap would store, {@code null} included
-     * @param before what {@link #releasedSoFar} returned before the hook read the slot, or {@link #DOUBTFUL};
-     *               {@code null} for nothing
+     * @param before what {@link #releasedSoFar} returned before the hook read the slot; {@code null} for nothing
      * @since 1.17.0
      */
     @API(status = Status.INTERNAL)
@@ -1116,8 +1113,7 @@ public final class HappensBefore {
      * @param owner  the object the slot belongs to; {@code null} is ignored
      * @param field  the slot's name within it; {@code null} is ignored
      * @param value  the value the swap would store, as its bits
-     * @param before what {@link #releasedSoFar} returned before the hook read the slot, or {@link #DOUBTFUL};
-     *               {@code null} for nothing
+     * @param before what {@link #releasedSoFar} returned before the hook read the slot; {@code null} for nothing
      * @since 1.17.0
      */
     @API(status = Status.INTERNAL)
@@ -1135,8 +1131,7 @@ public final class HappensBefore {
      * @param field  the slot's name within it; {@code null} is ignored
      * @param value  the object the swap would store, {@code null} included
      * @param stamp  the stamp it would store with it, a mark as 0 or 1
-     * @param before what {@link #releasedSoFar} returned before the hook read the slot, or {@link #DOUBTFUL};
-     *               {@code null} for nothing
+     * @param before what {@link #releasedSoFar} returned before the hook read the slot; {@code null} for nothing
      * @since 1.17.0
      */
     @API(status = Status.INTERNAL)
@@ -1158,7 +1153,6 @@ public final class HappensBefore {
         me.swaps++;
         me.swappingBits = bits;
         me.swappingAfter = before instanceof FieldRelease earlier ? earlier : null;
-        me.swappingInDoubt = before == DOUBTFUL; // NOPMD CompareObjectsWithEquals - the marker itself
         me.swapping = value;
         int start = (int) (me.thread & (Swappers.SIZE - 1));
         // A full table hands on to the next, made the first time more threads swap at once (#1330).
@@ -2275,7 +2269,7 @@ public final class HappensBefore {
         /**
          * Waits for every announced swap of {@code value}, with {@code stamp}, into the field to end, for at most
          * {@link Swappers#WAIT_NANOS} in all. {@return the clock of a thread whose swap was still
-         * announced when the wait ran out, {@code null} when every swap ended or that one was {@link #DOUBTFUL}}
+         * announced when the wait ran out, {@code null} when every swap ended}
          *
          * <p>A swap lasts a store and a release, so the wait is a few spins unless the swapping
          * thread lost its processor in between, which is what the bound is for (#1328). The clock
@@ -2313,7 +2307,7 @@ public final class HappensBefore {
                             deadline = System.nanoTime() + Swappers.WAIT_NANOS;
                         } else if (System.nanoTime() - deadline > 0L) {
                             Stamp announced = swapper.current;
-                            boolean other = swapper.swappingInDoubt || releasedAfter(swapper.swappingAfter, value, bits);
+                            boolean other = releasedAfter(swapper.swappingAfter, value, bits);
                             return swapper.isSwapping(attempt, value, bits) && link.get(i) == swapper // NOPMD CompareObjectsWithEquals - identity is the point
                                     && !other ? announced : null;
                         }
@@ -2675,9 +2669,6 @@ public final class HappensBefore {
 
         /** The slot's last release when the swap was announced. Written before {@link #swapping}. */
         volatile @Nullable FieldRelease swappingAfter;
-
-        /** Whether the swap was announced as {@link HappensBefore#DOUBTFUL}. Written before {@link #swapping}. */
-        volatile boolean swappingInDoubt;
 
         /** How many swaps this thread has announced, which tells one attempt from the next. Written first. */
         volatile int swaps;

@@ -39,6 +39,21 @@ public class ReferenceSlotPublicationBean {
         }
     }
 
+    @SuppressWarnings({"unchecked", "rawtypes"}) // so that it can be given what its field does not hold
+    private static final AtomicReferenceFieldUpdater<Object, Object> TYPED = (AtomicReferenceFieldUpdater)
+            AtomicReferenceFieldUpdater.newUpdater(ReferenceSlotPublicationBean.class, Integer.class, "typed");
+
+    private volatile Integer typed = 1;
+
+    /** What becomes of a swap that expects something else than the field holds. */
+    public String swapsThatLose(Object expected, Object update) {
+        try {
+            return TYPED.compareAndSet(this, expected, update) + " " + typed;
+        } catch (ClassCastException e) {
+            return "refused " + typed;
+        }
+    }
+
     public int data;
 
     private volatile Object slot;

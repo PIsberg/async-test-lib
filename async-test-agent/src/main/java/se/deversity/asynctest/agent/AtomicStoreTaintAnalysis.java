@@ -134,7 +134,8 @@ final class AtomicStoreTaintAnalysis {
                 || contains(classBytes, VAR_HANDLE_BYTES);
     }
 
-    private static boolean contains(byte[] haystack, byte[] needle) {
+    /** {@return whether the bytes of a class file hold those of a name, which its constant pool does for each it uses} */
+    static boolean contains(byte[] haystack, byte[] needle) {
         outer:
         for (int i = 0; i <= haystack.length - needle.length; i++) {
             for (int j = 0; j < needle.length; j++) {

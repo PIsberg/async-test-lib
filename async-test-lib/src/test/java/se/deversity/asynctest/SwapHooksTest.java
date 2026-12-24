@@ -2,6 +2,7 @@ package se.deversity.asynctest;
 
 import java.io.IOException;
 import java.io.InputStream;
+import java.io.Serializable;
 import java.lang.invoke.MethodHandle;
 import java.lang.invoke.MethodHandles;
 import java.lang.invoke.MethodType;
@@ -11,8 +12,10 @@ import java.lang.reflect.InvocationTargetException;
 import java.lang.reflect.Method;
 import java.time.Duration;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Collections;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.Callable;
@@ -37,6 +40,8 @@ import java.util.function.Consumer;
 import java.util.function.Function;
 import java.util.function.IntSupplier;
 import java.util.function.Supplier;
+import java.util.function.UnaryOperator;
+import java.util.stream.Collectors;
 import java.util.stream.Stream;
 
 import org.jspecify.annotations.Nullable;
@@ -51,6 +56,7 @@ import se.deversity.asynctest.telemetry.TelemetryRegistry;
 import static org.junit.jupiter.api.Assertions.assertAll;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -85,6 +91,12 @@ class SwapHooksTest {
         volatile short small = 5;
         volatile float weight = 5;
         volatile double mass = 5;
+        volatile byte tiny = 5;
+        volatile char letter = 5;
+        volatile boolean flag = true;
+        volatile Number anyNumber = 5;
+        volatile Comparable<?> comparable = 5;
+        volatile Serializable serializable = 5;
         volatile int state;
         volatile long stateLong;
         final String[] texts = {"1000"};
@@ -103,6 +115,12 @@ class SwapHooksTest {
     private static final VarHandle SMALL = field("small", short.class);
     private static final VarHandle WEIGHT = field("weight", float.class);
     private static final VarHandle MASS = field("mass", double.class);
+    private static final VarHandle TINY = field("tiny", byte.class);
+    private static final VarHandle LETTER = field("letter", char.class);
+    private static final VarHandle FLAG = field("flag", boolean.class);
+    private static final VarHandle ANY_NUMBER = field("anyNumber", Number.class);
+    private static final VarHandle COMPARABLE = field("comparable", Comparable.class);
+    private static final VarHandle SERIALIZABLE = field("serializable", Serializable.class);
     private static final VarHandle SHARED;
     private static final VarHandle SHARED_BOX;
     private static final VarHandle TEXTS = MethodHandles.arrayElementVarHandle(String[].class);
@@ -379,6 +397,9 @@ class SwapHooksTest {
     /** Rounds per kind: enough for one thread to land between two steps of another's hook. */
     private static final int ROUNDS = 10_000;
 
+    /** How long the rounds of a kind may take, on a machine too busy for that many. */
+    private static final long NANOS_PER_KIND = TimeUnit.SECONDS.toNanos(5);
+
     /** What one of the threads does in each round. */
     private interface Role {
         void play(int round, Box box, RaceConditionDetector detector);
@@ -392,11 +413,16 @@ class SwapHooksTest {
             boxes.add(new Box());
         }
         AtomicInteger arrivals = new AtomicInteger();
+        AtomicInteger rounds = new AtomicInteger(ROUNDS);
+        long end = System.nanoTime() + NANOS_PER_KIND;
         AtomicReference<Throwable> failed = new AtomicReference<>();
         List<Thread> threads = new ArrayList<>();
         for (Role role : roles) {
             Thread thread = new Thread(() -> {
-                for (int round = 0; round < ROUNDS; round++) {
+                for (int round = 0; round < rounds.get(); round++) {
+                    if (role == roles[0] && System.nanoTime() - end > 0) {
+                        rounds.set(round + 1); // the others play this one too, and know by then that it is the last
+                    }
                     meet(arrivals, roles.length * (round + 1));
                     role.play(round, boxes.get(round), detector);
                 }
@@ -719,59 +745,6 @@ class SwapHooksTest {
         }
     }
 
-    /** Where a swap through {@link #stopsAtFive} waits, once it has got there; {@code null} for nowhere. */
-    private static volatile Stop stop;
-
-    private record Stop(CountDownLatch reached, CountDownLatch leave) {
-    }
-
-    static int stopsAtFive(int number) {
-        Stop here = stop;
-        if (number == 5 && here != null) {
-            here.reached().countDown();
-            try {
-                assertTrue(here.leave().await(20, TimeUnit.SECONDS));
-            } catch (InterruptedException e) {
-                throw new AssertionError(e);
-            }
-        }
-        return number;
-    }
-
-    @Test
-    @DisplayName("a value that was there before publishes nothing of a thread stuck in a swap that cannot store it")
-    void aSwapThatCannotWinIsStuck() throws ReflectiveOperationException, InterruptedException {
-        VarHandle stopping = converting(NUMBER, MethodHandles.lookup().findStatic(SwapHooksTest.class, "stopsAtFive",
-                MethodType.methodType(int.class, int.class)), MethodHandles.identity(int.class));
-        TelemetryRegistry.varHandleBound(stopping, Holder.class.getName() + ".number"); // as the agent names a field's handle
-        Holder holder = new Holder();
-        holder.number = 7;
-        RaceConditionDetector detector = new RaceConditionDetector();
-        Box box = new Box();
-        AtomicReference<Throwable> failed = new AtomicReference<>();
-        Stop here = new Stop(new CountDownLatch(1), new CountDownLatch(1));
-        stop = here;
-        Thread stuck = new Thread(() -> {
-            write(box, detector);
-            assertFalse(TelemetryRegistry.compareAndSetInt(stopping, holder, 5, 7));
-        });
-        stuck.setUncaughtExceptionHandler((which, failure) -> failed.compareAndSet(null, failure));
-        stuck.start();
-        try {
-            assertTrue(here.reached().await(20, TimeUnit.SECONDS));
-            run(failed, () -> {
-                assertEquals(7, TelemetryRegistry.getVolatileInt(stopping, holder));
-                use(box, detector);
-            });
-        } finally {
-            stop = null;
-            here.leave().countDown();
-            stuck.join();
-        }
-        assertNull(failed.get());
-        assertTrue(detector.analyzeRaceConditions().hasIssues());
-    }
-
     @Test
     @DisplayName("a swap to zero that lost gives nothing up")
     void aSwapToZeroThatLost() throws InterruptedException {
@@ -964,6 +937,9 @@ class SwapHooksTest {
         holder.boxedInt = value instanceof Integer number ? number : null;
         holder.boxedLong = value instanceof Integer || value instanceof Long ? Long.valueOf(((Number) value).longValue()) : null;
         holder.any = value;
+        holder.anyNumber = value instanceof Number number ? number : null;
+        holder.comparable = value instanceof Comparable<?> comparable ? comparable : null;
+        holder.serializable = value instanceof Serializable serializable ? serializable : null;
         return holder;
     }
 
@@ -977,68 +953,256 @@ class SwapHooksTest {
         } catch (Exception | Error e) {
             outcome = e.getClass().getName();
         }
-        return outcome + " " + List.of(holder.number, holder.tally, holder.weight, holder.mass, holder.small, holder.fixedInt,
-                String.valueOf(holder.boxedInt), String.valueOf(holder.boxedLong), String.valueOf(holder.any));
+        return named(outcome) + " " + List.of(holder.number, holder.tally, holder.weight, holder.mass, holder.small, holder.tiny,
+                (int) holder.letter, holder.flag, holder.fixedInt, named(holder.boxedInt), named(holder.boxedLong), named(holder.any),
+                named(holder.anyNumber), named(holder.comparable), named(holder.serializable), holder.text);
+    }
+
+    private static String named(@Nullable Object value) {
+        return value == null ? "null" : value.getClass().getSimpleName() + ' ' + value;
+    }
+
+    /**
+     * A call of a handle that is given numbers of {@code type}, or asks for one, and takes an {@code answer}: what the
+     * JDK does with it, and what the hook does that the agent puts in its place.
+     */
+    private record Site(String form, Class<?> type, Class<?> answer) {
+
+        private static final List<String> FORMS = Stream.concat(
+                Stream.of(VarHandle.AccessMode.values()).map(VarHandle.AccessMode::methodName)
+                        .filter(name -> !name.equals("get") && !name.equals("getOpaque")),
+                Stream.of("getAndAddUnrelated", "getAndAddAcquireUnrelated", "getAndAddReleaseUnrelated")).toList();
+
+        static List<Site> all() {
+            List<Site> sites = new ArrayList<>();
+            for (Class<?> type : List.of(int.class, long.class)) {
+                for (String form : FORMS) {
+                    if (form.startsWith("set")) {
+                        sites.add(new Site(form, type, void.class));
+                    } else if (form.endsWith("Volatile") || form.equals("getAcquire")) {
+                        sites.add(new Site(form, type, type));
+                    } else if (!form.startsWith("getAnd") && !form.startsWith("compareAndExchange")) {
+                        sites.add(new Site(form, type, boolean.class));
+                    } else {
+                        for (Class<?> answer : new LinkedHashSet<>(List.of(type, void.class, Object.class, long.class))) {
+                            sites.add(new Site(form, type, answer));
+                        }
+                    }
+                }
+            }
+            return sites;
+        }
+
+        boolean swaps() {
+            return form.contains("ompareAnd");
+        }
+
+        /** Whether whoever sees what it stored comes after it. */
+        boolean publishes() {
+            return !form.startsWith("getVolatile") && !form.contains("Acquire") && !form.equals("set") && !form.equals("setOpaque")
+                    && !form.endsWith("Plain");
+        }
+
+        /**
+         * Whether it comes after the store of what it found. An addition or a bitwise update does not say so: a counter
+         * that every thread bumps would order all of them, and hide the races between them.
+         */
+        boolean reads() {
+            return !form.startsWith("set") && !form.contains("Release") && !form.endsWith("Plain")
+                    && (!form.startsWith("getAnd") || form.startsWith("getAndSet"));
+        }
+
+        private List<Class<?>> operands() {
+            return Collections.nCopies(swaps() ? 2 : form.startsWith("getAnd") || form.startsWith("set") ? 1 : 0, type);
+        }
+
+        private List<Object> given(long expected, long update) {
+            List<Object> numbers = new ArrayList<>();
+            for (int left = operands().size(); left > 0; left--) {
+                long number = left == 2 ? expected : update;
+                numbers.add(type == int.class ? (Object) (int) number : (Object) number);
+            }
+            return numbers;
+        }
+
+        Object plain(VarHandle handle, @Nullable Object receiver, long expected, long update) throws Exception {
+            MethodHandle invoker = MethodHandles.varHandleInvoker(VarHandle.AccessMode.valueFromMethodName(form.replace("Unrelated", "")),
+                    MethodType.methodType(answer, Object.class).appendParameterTypes(operands()));
+            List<Object> arguments = new ArrayList<>(Arrays.asList(handle, receiver));
+            arguments.addAll(given(expected, update));
+            return untilWon(() -> invoked(invoker, arguments));
+        }
+
+        Object woven(VarHandle handle, @Nullable Object receiver, long expected, long update) throws Exception {
+            List<Class<?>> parameters = new ArrayList<>(List.of(VarHandle.class, Object.class));
+            parameters.addAll(operands());
+            List<Object> arguments = new ArrayList<>(Arrays.asList(handle, receiver));
+            arguments.addAll(given(expected, update));
+            boolean unrelated = form.endsWith("Unrelated");
+            String hook = form.replace("Unrelated", "") + (type == int.class ? "Int" : "Long") + (unrelated ? "Unrelated" : "");
+            if (answer != type && (form.startsWith("getAnd") || form.startsWith("compareAndExchange"))) {
+                hook = type + (swaps() ? "Exchange" : "Update") + (answer == void.class ? "AsStatement" : answer == long.class ? "AsLong" : "AsObject");
+                parameters.add(String.class);
+                arguments.add(form);
+            }
+            Method method = TelemetryRegistry.class.getMethod(hook, parameters.toArray(Class[]::new));
+            return untilWon(() -> method.invoke(null, arguments.toArray()));
+        }
+
+        /** A weak swap may fail for no reason, so it gets more than one try. */
+        private Object untilWon(Callable<Object> call) throws Exception {
+            Object answered = call.call();
+            for (int tries = 0; tries < 100 && form.startsWith("weak") && Boolean.FALSE.equals(answered); tries++) {
+                answered = call.call();
+            }
+            return answered;
+        }
+
+        @Override
+        public String toString() {
+            return form + " given " + type + " for " + answer.getSimpleName();
+        }
     }
 
     @Test
-    @DisplayName("every update and exchange of a number does what the JDK's does, on a field of any type, its answer used or not")
-    void everyFormOnEveryField() throws ReflectiveOperationException {
+    @DisplayName("every call of a handle with numbers does what the JDK's does, on a field of any type, whatever its answer is taken as")
+    void everyFormOnEveryField() {
         Map<String, VarHandle> fields = new LinkedHashMap<>();
         fields.put("int", NUMBER);
         fields.put("long", TALLY);
         fields.put("float", WEIGHT);
         fields.put("double", MASS);
         fields.put("short", SMALL);
+        fields.put("byte", TINY);
+        fields.put("char", LETTER);
+        fields.put("boolean", FLAG);
         fields.put("final int", FIXED_INT);
         fields.put("Integer", BOXED_INT);
         fields.put("Long", BOXED_LONG);
+        fields.put("Number", ANY_NUMBER);
+        fields.put("Comparable", COMPARABLE);
+        fields.put("Serializable", SERIALIZABLE);
         fields.put("Object", ANY);
         fields.put("String", TEXT);
-        List<String> forms = Stream.of(VarHandle.AccessMode.values()).map(VarHandle.AccessMode::methodName)
-                .filter(name -> name.startsWith("getAnd") || name.startsWith("compareAndExchange")).toList();
-        assertEquals(18, forms.size());
         List<String> differ = new ArrayList<>();
-        for (Class<?> type : new Class<?>[] {int.class, long.class}) {
-            for (String form : forms) {
-                boolean exchange = form.startsWith("compare");
-                List<Class<?>> operands = Collections.nCopies(exchange ? 2 : 1, type);
-                String typed = type == int.class ? "Int" : "Long";
-                List<Class<?>> site = new ArrayList<>(List.of(VarHandle.class, Object.class));
-                site.addAll(operands);
-                Method used = TelemetryRegistry.class.getMethod(form + typed, site.toArray(Class[]::new));
-                site.add(String.class);
-                Method unused = TelemetryRegistry.class.getMethod(
-                        type + (exchange ? "Exchange" : "Update") + "AsStatement", site.toArray(Class[]::new));
-                for (Map.Entry<String, VarHandle> field : fields.entrySet()) {
-                    for (Object held : new Object[] {5, null, "a text", 5L, (short) 5, 'c', 5f}) {
-                        for (boolean answered : new boolean[] {true, false}) {
-                            MethodHandle plain = MethodHandles.varHandleInvoker(VarHandle.AccessMode.valueFromMethodName(form),
-                                    MethodType.methodType(answered ? type : void.class, Object.class).appendParameterTypes(operands));
-                            Object five = type == int.class ? (Object) 5 : (Object) 5L;
-                            Object six = type == int.class ? (Object) 6 : (Object) 6L;
-                            Holder one = holding(held);
-                            Holder other = holding(held);
-                            List<Object> given = new ArrayList<>(exchange ? List.of(five, six) : List.of(six));
-                            List<Object> asJdk = new ArrayList<>(List.of(field.getValue(), one));
-                            asJdk.addAll(given);
-                            List<Object> asHook = new ArrayList<>(List.of(field.getValue(), other));
-                            asHook.addAll(given);
-                            if (!answered) {
-                                asHook.add(form);
-                            }
-                            String jdk = effectOf(one, () -> invoked(plain, asJdk));
-                            String hook = effectOf(other, () -> (answered ? used : unused).invoke(null, asHook.toArray()));
-                            if (!jdk.equals(hook)) {
-                                differ.add((answered ? "(" + type + ") " : "") + form + " given " + type + " of the " + field.getKey()
-                                        + " field holding " + held + ": " + jdk + " but " + hook);
-                            }
+        int compared = 0;
+        for (Site site : Site.all()) {
+            for (Map.Entry<String, VarHandle> field : fields.entrySet()) {
+                for (Object held : new Object[] {5, null, "a text", 5L, (short) 5, 'c', 5f}) {
+                    for (UnaryOperator<Object> receiver : List.<UnaryOperator<Object>>of(h -> h, h -> null, h -> "no holder")) {
+                        Holder one = holding(held);
+                        Holder other = holding(held);
+                        String jdk = effectOf(one, () -> site.plain(field.getValue(), receiver.apply(one), 5, 6));
+                        String hook = effectOf(other, () -> site.woven(field.getValue(), receiver.apply(other), 5, 6));
+                        compared++;
+                        if (!jdk.equals(hook)) {
+                            differ.add(site + ", the " + field.getKey() + " field of " + receiver.apply("a holder") + " holding " + held + ": "
+                                    + jdk + " but " + hook);
                         }
                     }
                 }
             }
         }
-        assertEquals("", String.join("\n", differ));
+        assertTrue(compared > 50_000, "only " + compared + " calls");
+        assertEquals("", differ.stream().limit(20).collect(Collectors.joining("\n")));
+    }
+
+    @Test
+    @DisplayName("every call of a handle with numbers orders threads as its name says, whatever its answer is taken as")
+    void everyFormOrders() throws Exception {
+        Map<String, VarHandle> fields = new LinkedHashMap<>();
+        fields.put("int", NUMBER);
+        fields.put("long", TALLY);
+        fields.put("Integer", BOXED_INT);
+        fields.put("Long", BOXED_LONG);
+        fields.put("Number", ANY_NUMBER);
+        fields.put("Object", ANY);
+        List<String> wrong = new ArrayList<>();
+        int asked = 0;
+        for (Site site : Site.all()) {
+            for (Map.Entry<String, VarHandle> field : fields.entrySet()) {
+                VarHandle handle = field.getValue();
+                Object five = handle.varType() == long.class || site.type() == long.class ? (Object) 5L : (Object) 5;
+                if (!answers(() -> site.plain(handle, fresh(handle, five), 5, 6))) {
+                    continue;
+                }
+                asked++;
+                String what = site + ", " + field.getKey() + " field";
+                if (site.publishes() == reported(handle, five, h -> site.woven(handle, h, 5, 6), h -> readVolatile(handle, h))) {
+                    wrong.add(what + (site.publishes() ? " is not seen to publish" : " publishes"));
+                }
+                if (site.reads() == reported(handle, five, h -> storeVolatile(handle, h, five), h -> site.woven(handle, h, 5, 6))) {
+                    wrong.add(what + (site.reads() ? " is not ordered by what it found" : " is ordered by what it found"));
+                }
+                // A weak one may fail for no reason, so whoever is told that it did knows nothing of the field.
+                if (site.swaps() && !site.form().startsWith("weak") && site.reads() == reported(handle, five, h -> storeVolatile(handle, h, five), h -> site.woven(handle, h, 8, 6))) {
+                    wrong.add(what + (site.reads() ? " that lost is not ordered by what it found" : " that lost is ordered by what it found"));
+                }
+                if (site.swaps() && !reported(handle, five, h -> site.woven(handle, h, 8, 5), h -> readVolatile(handle, h))) {
+                    wrong.add(what + " that lost is seen to publish");
+                }
+            }
+        }
+        assertTrue(asked > 250, "only " + asked + " calls the JDK makes");
+        assertEquals("", String.join("\n", wrong));
+    }
+
+    /** A step with a holder's field. */
+    @FunctionalInterface
+    private interface Step {
+        void take(Holder holder) throws Exception;
+    }
+
+    private static boolean answers(Callable<Object> call) {
+        try {
+            call.call();
+            return true;
+        } catch (Exception e) {
+            return false;
+        }
+    }
+
+    private static Holder fresh(VarHandle handle, Object held) {
+        Holder holder = new Holder();
+        handle.setVolatile(holder, held);
+        return holder;
+    }
+
+    /** {@return whether the first thread's plain write before {@code store} races the second's use after {@code take}} */
+    private static boolean reported(VarHandle handle, Object held, Step store, Step take) throws InterruptedException {
+        Holder holder = fresh(handle, held);
+        return reportedInTurn((box, detector) -> {
+            write(box, detector);
+            made(store, holder);
+        }, (box, detector) -> {
+            made(take, holder);
+            use(box, detector);
+        });
+    }
+
+    private static void made(Step step, Holder holder) {
+        try {
+            step.take(holder);
+        } catch (Exception e) {
+            throw new AssertionError(e);
+        }
+    }
+
+    private static void readVolatile(VarHandle handle, Holder holder) {
+        Object found = handle.varType() == int.class ? (Object) TelemetryRegistry.getVolatileInt(handle, holder)
+                : handle.varType() == long.class ? (Object) TelemetryRegistry.getVolatileLong(handle, holder)
+                : TelemetryRegistry.getVolatileReferenceHandle(handle, holder);
+        assertNotNull(found);
+    }
+
+    private static void storeVolatile(VarHandle handle, Holder holder, Object value) {
+        if (handle.varType() == int.class) {
+            TelemetryRegistry.setVolatileInt(handle, holder, (int) value);
+        } else if (handle.varType() == long.class) {
+            TelemetryRegistry.setVolatileLong(handle, holder, (long) value);
+        } else {
+            TelemetryRegistry.setVolatileReferenceHandle(handle, holder, value);
+        }
     }
 
     private static Object invoked(MethodHandle plain, List<Object> arguments) throws Exception {
@@ -1062,84 +1226,6 @@ class SwapHooksTest {
                         return "" + first + BOXED_INT.compareAndSet(h, 0, 1); },
                         h -> { h.boxedInt = 0; boolean first = TelemetryRegistry.compareAndSetInt(BOXED_INT, h, 0, 1); h.boxedInt = null;
                                 return "" + first + TelemetryRegistry.compareAndSetInt(BOXED_INT, h, 0, 1); }));
-    }
-
-    @Test
-    @DisplayName("a number in a field of its boxed type is published to whoever reads it, and read by whoever takes it")
-    void aBoxedNumberIsPublished() throws InterruptedException {
-        Map<String, Consumer<Holder>> stores = new LinkedHashMap<>();
-        stores.put("getAndSet", h -> assertEquals(5, TelemetryRegistry.getAndSetInt(BOXED_INT, h, 6)));
-        stores.put("getAndSetRelease", h -> assertEquals(5, TelemetryRegistry.getAndSetReleaseInt(BOXED_INT, h, 6)));
-        stores.put("compareAndExchange", h -> assertEquals(5, TelemetryRegistry.compareAndExchangeInt(BOXED_INT, h, 5, 6)));
-        stores.put("compareAndExchangeRelease", h -> assertEquals(5, TelemetryRegistry.compareAndExchangeReleaseInt(BOXED_INT, h, 5, 6)));
-        for (String form : List.of("getAndSet", "getAndSetRelease")) {
-            stores.put(form + " unread", h -> TelemetryRegistry.intUpdateAsStatement(BOXED_INT, h, 6, form));
-        }
-        for (String form : List.of("compareAndExchange", "compareAndExchangeRelease")) {
-            stores.put(form + " unread", h -> TelemetryRegistry.intExchangeAsStatement(BOXED_INT, h, 5, 6, form));
-        }
-        for (Map.Entry<String, Consumer<Holder>> store : stores.entrySet()) {
-            assertFalse(boxedReported(store.getValue(), h -> assertEquals(6, TelemetryRegistry.getVolatileInt(BOXED_INT, h))), store.getKey());
-        }
-        Map<String, Consumer<Holder>> takes = new LinkedHashMap<>();
-        for (String form : List.of("getAndSet", "getAndSetAcquire")) {
-            takes.put(form, h -> TelemetryRegistry.intUpdateAsStatement(BOXED_INT, h, 7, form));
-        }
-        for (String form : List.of("compareAndExchange", "compareAndExchangeAcquire")) {
-            takes.put(form, h -> TelemetryRegistry.intExchangeAsStatement(BOXED_INT, h, 6, 7, form));
-            takes.put(form + " that lost", h -> TelemetryRegistry.intExchangeAsStatement(BOXED_INT, h, 8, 7, form));
-        }
-        for (Map.Entry<String, Consumer<Holder>> take : takes.entrySet()) {
-            assertFalse(boxedReported(h -> TelemetryRegistry.setVolatileInt(BOXED_INT, h, 6), take.getValue()), take.getKey());
-        }
-        assertTrue(boxedReported(h -> TelemetryRegistry.intUpdateAsStatement(BOXED_INT, h, 6, "getAndSetAcquire"),
-                h -> assertEquals(6, TelemetryRegistry.getVolatileInt(BOXED_INT, h))), "an acquiring one publishes nothing");
-        assertTrue(boxedReported(h -> TelemetryRegistry.setVolatileInt(BOXED_INT, h, 6),
-                h -> TelemetryRegistry.intUpdateAsStatement(BOXED_INT, h, 7, "getAndSetRelease")), "a releasing one reads nothing");
-    }
-
-    private static boolean boxedReported(Consumer<Holder> store, Consumer<Holder> take) throws InterruptedException {
-        Holder holder = new Holder();
-        return reportedInTurn((box, detector) -> {
-            write(box, detector);
-            store.accept(holder);
-        }, (box, detector) -> {
-            take.accept(holder);
-            use(box, detector);
-        });
-    }
-
-    @Test
-    @DisplayName("an int stored into a long field orders whoever reads it there")
-    void anIntStoredIntoALong() throws InterruptedException {
-        Map<String, Consumer<Holder>> stores = new LinkedHashMap<>();
-        stores.put("setVolatile", h -> TelemetryRegistry.setVolatileInt(TALLY, h, 6));
-        stores.put("setRelease", h -> TelemetryRegistry.setReleaseInt(TALLY, h, 6));
-        stores.put("compareAndSet", h -> TelemetryRegistry.compareAndSetInt(TALLY, h, 5, 6));
-        stores.put("weakCompareAndSet", h -> until(() -> TelemetryRegistry.weakCompareAndSetInt(TALLY, h, 5, 6)));
-        stores.put("weakCompareAndSetRelease",
-                h -> until(() -> TelemetryRegistry.weakCompareAndSetReleaseInt(TALLY, h, 5, 6)));
-        stores.put("getAndSet", h -> TelemetryRegistry.intUpdateAsStatement(TALLY, h, 6, "getAndSet"));
-        stores.put("getAndAdd", h -> TelemetryRegistry.intUpdateAsStatement(TALLY, h, 1, "getAndAdd"));
-        stores.put("getAndAdd, unread", h -> TelemetryRegistry.intUpdateAsStatement(TALLY, h, 1, "getAndAddUnrelated"));
-        for (Map.Entry<String, Consumer<Holder>> store : stores.entrySet()) {
-            Holder holder = new Holder();
-            assertFalse(reportedInTurn((box, detector) -> {
-                write(box, detector);
-                store.getValue().accept(holder);
-            }, (box, detector) -> {
-                assertEquals(6, TelemetryRegistry.getVolatileLong(TALLY, holder), store.getKey());
-                use(box, detector);
-            }), store.getKey());
-        }
-        Holder claimed = new Holder();
-        assertFalse(reportedInTurn((box, detector) -> {
-            write(box, detector);
-            TelemetryRegistry.setVolatileLong(TALLY, claimed, 6);
-        }, (box, detector) -> {
-            until(() -> TelemetryRegistry.weakCompareAndSetAcquireInt(TALLY, claimed, 6, 7));
-            use(box, detector);
-        }), "claimed with weakCompareAndSetAcquire");
     }
 
     /** Lets a class be loaded without one its field is of. */

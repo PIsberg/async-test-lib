@@ -39,6 +39,9 @@ final class ReferenceSlots {
     /** Which field each updater or handle reaches; the empty string for one that cannot say. */
     private static final Map<Object, String> FIELDS = new ConcurrentHashMap<>();
 
+    /** What type the field of each updater in {@link #FIELDS} has, where that names one. */
+    private static final Map<Object, Class<?>> TYPES = new ConcurrentHashMap<>();
+
     /** Whether each handle reaches its slot directly ({@link #isDirect}), for as long as the program keeps it. */
     private static final WeakInstances<Boolean> DIRECT = new WeakInstances<>();
 
@@ -67,6 +70,11 @@ final class ReferenceSlots {
             FIELDS.put(updater, field);
         }
         return field.isEmpty() ? null : field;
+    }
+
+    /** {@return the type of the field {@code updater} reaches, or {@code null} when {@link #fieldOf} names none} */
+    static @Nullable Class<?> typeOf(AtomicReferenceFieldUpdater<?, ?> updater) {
+        return fieldOf(updater) == null ? null : TYPES.get(updater);
     }
 
     /** {@return the instance field {@code handle} reaches, as {@code declaringClass.field}, or {@code null}} */
@@ -156,7 +164,7 @@ final class ReferenceSlots {
             }
             long offset = offsetField.getLong(updater);
             Class<?> target = (Class<?>) targetField.get(updater);
-            String found = null;
+            Field found = null;
             for (Field candidate : target.getDeclaredFields()) {
                 int modifiers = candidate.getModifiers();
                 if (candidate.getType().isPrimitive() || !Modifier.isVolatile(modifiers)
@@ -168,10 +176,14 @@ final class ReferenceSlots {
                     if (found != null) {
                         return "";
                     }
-                    found = candidate.getName();
+                    found = candidate;
                 }
             }
-            return found == null ? "" : target.getName() + '.' + found;
+            if (found == null) {
+                return "";
+            }
+            TYPES.put(updater, found.getType());
+            return target.getName() + '.' + found.getName();
         } catch (ReflectiveOperationException | RuntimeException | LinkageError e) { // NOPMD - unresolved is the safe answer
             return "";
         }

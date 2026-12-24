@@ -159,6 +159,20 @@ class ReferenceSlotPublicationWeavingTest {
                 "and neither does the witness of a lost one");
     }
 
+    @Test
+    @DisplayName("an updater refuses what its field cannot hold, and nothing else, whatever that holds")
+    void anUpdaterRefusesWhatItsFieldCannotHold() {
+        ReferenceSlotPublicationBean bean = new ReferenceSlotPublicationBean();
+
+        assertEquals("refused 1", bean.swapsThatLose(7, "a text"));
+        assertEquals("refused 1", bean.swapsThatLose(null, "a text"));
+        assertEquals("refused 1", bean.swapsThatLose(1, "a text"));
+        assertEquals("false 1", bean.swapsThatLose("a text", 2), "it only never finds it");
+        assertEquals("false 1", bean.swapsThatLose(7, 2));
+        assertEquals("false 1", bean.swapsThatLose(7, null));
+        assertEquals("true 2", bean.swapsThatLose(1, 2));
+    }
+
     private static void assertRaces(Runnable writer, IntSupplier reader, String why)
             throws InterruptedException {
         int[] result = new int[1];

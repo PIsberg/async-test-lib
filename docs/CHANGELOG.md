@@ -13,7 +13,7 @@ Releases 1.13.2 and older are in [CHANGELOG-ARCHIVE.md](CHANGELOG-ARCHIVE.md).
 - **A race between tasks handed over through `invokeAll`, `invokeAny`, `schedule`, `scheduleAtFixedRate`,
   `scheduleWithFixedDelay`, `completeAsync` or an `ExecutorCompletionService` is reported** (#2290). The agent counted a pool thread's accesses as the run's for a `submit`,
   an `execute`, a `supplyAsync` or `runAsync` and a stage function only, so two such tasks could race on a field unseen. The caller comes
-  after the tasks it waited for: all of an `invokeAll`, and of an `invokeAny` the one whose value it returned and, on a
+  after the tasks it waited for: all of an `invokeAll`, the one whose future it took from a completion service or from the queue it gave that, and of an `invokeAny` the one whose value it returned and, on a
   `ThreadPoolExecutor`, those that had failed before that, so a task that still runs when `invokeAny` returns can race with the caller. Each run of a periodic task comes after the one
   before it, and a cancel orders nobody after a run. `ForkJoinTask`s and the subscribers of a `SubmissionPublisher` are still
   not followed.
@@ -467,6 +467,19 @@ Releases 1.13.2 and older are in [CHANGELOG-ARCHIVE.md](CHANGELOG-ARCHIVE.md).
 - **What `SLOT.getAndSet(this, value);` stores orders whoever reads it.** Through a `VarHandle` of a reference field, a
   static one or an array element, a `getAndSet` or `compareAndExchange` whose answer the code ignored was not seen
   by the agent, so what it published was reported as a race. The same call with its answer used was seen.
+
+- **An object replaced with a `getAndSet` whose answer is dropped is no longer taken to be handed over.** After
+  `live.getAndSet(fresh);` the agent took the replacing thread to own the old object, since that is what `old = live.getAndSet(fresh)`
+  means. A thread that knew the old object from before and went on writing to it was then not reported, although another one still used
+  it. That goes for an `AtomicReference`, an `AtomicReferenceArray`, a field updater and a `VarHandle`.
+
+- **A number swapped through a `VarHandle` orders its reader whatever the code takes the answer as.** `Object old = COUNT.getAndAdd(this, 1)`,
+  `Integer old = …`, a `long` from a call given an `int`, and `() -> COUNT.getAndAdd(this, 1)` as a `Runnable` were not seen by the
+  agent, so what they published was reported as a race. So was what went through a field that holds its number boxed.
+
+- **A `getAndSet` through a `VarHandle`, a field updater or an `AtomicReferenceArray` orders its caller after the store of what it found.**
+  Only one of an `AtomicReference` did, so a hand-off taken with `SLOT.getAndSet(this, null)` was reported when what it guarded was
+  not the object itself.
 
 - **`COUNT.getAndAdd(this, 1);` on a `long` field no longer throws under the agent.** Written as a statement, a
   `VarHandle` call may pass an `int` where the field is a `long`, `float` or `double`. With `fields=true` such a

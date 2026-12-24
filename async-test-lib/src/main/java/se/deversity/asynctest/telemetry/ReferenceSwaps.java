@@ -9,6 +9,7 @@ import java.lang.invoke.VarHandle;
 import java.util.concurrent.atomic.AtomicMarkableReference;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.concurrent.atomic.AtomicReferenceArray;
+import java.util.concurrent.atomic.AtomicReferenceFieldUpdater;
 import java.util.concurrent.atomic.AtomicStampedReference;
 import java.util.function.Supplier;
 
@@ -25,22 +26,36 @@ final class ReferenceSwaps {
     enum ReferenceIn {
 
         /** An {@code AtomicReference}. */
-        ATOMIC(true),
+        ATOMIC,
 
         /** An element of an {@code AtomicReferenceArray}. */
-        ELEMENT(true),
+        ELEMENT,
 
         /** A field an updater or a {@code VarHandle} reaches. */
-        FIELD(false),
+        FIELD,
 
         /** An array element a {@code VarHandle} reaches, or a static field, for which its handle stands. */
-        HANDLED(false);
+        HANDLED;
 
-        /** As {@link NumberSwaps.NumberIn#readDecides}; an updater refuses an object of the wrong type whatever its field holds. */
-        final boolean readDecides;
+        /**
+         * {@return whether the slot, a named one, refuses a swap whatever it holds, with an exception} An atomic takes
+         * any object. A handle and an updater refuse one the slot cannot hold, and a handle also expects none such.
+         */
+        boolean refuses(Object holder, @Nullable Object selector, @Nullable Object expected, @Nullable Object update) {
+            if (this == ATOMIC || this == ELEMENT) {
+                return false;
+            }
+            if (selector instanceof AtomicReferenceFieldUpdater<?, ?> updater) {
+                Class<?> type = ReferenceSlots.typeOf(updater);
+                return type == null || !holds(type, update);
+            }
+            Class<?> type = TelemetryRegistry.asHandle(selector == null ? holder : selector).varType();
+            Class<?> stored = this == HANDLED && selector != null ? holder.getClass().getComponentType() : type;
+            return !holds(type, expected) || !holds(stored, update);
+        }
 
-        ReferenceIn(boolean readDecides) {
-            this.readDecides = readDecides;
+        private static boolean holds(Class<?> type, @Nullable Object value) {
+            return value == null || type.isInstance(value);
         }
 
         /**
@@ -70,8 +85,8 @@ final class ReferenceSwaps {
      * <p>It reads the slot first, as a {@code get} does. That is what keeps a slot handed back and forth ordered: a
      * store of the object that is still to be released is waited for here, where nobody can be waiting for this
      * thread, and whoever swaps the expected object back in later reads this thread's own store first, and waits for
-     * its release in turn. The program's own call is made whatever that read says when it may throw whatever the
-     * slot holds ({@link ReferenceIn#readDecides}). One that loses although the slot held what it expected goes round
+     * its release in turn. A read that found something else decides the swap, unless that throws whatever the slot
+     * holds ({@link ReferenceIn#refuses}): then the program's own call is made. One that loses although the slot held what it expected goes round
      * again: the store that beat it is then what the read finds, and the calling thread, which knows that somebody
      * did, comes after it.
      *
@@ -96,8 +111,8 @@ final class ReferenceSwaps {
                 }
                 held = seen == expected; // NOPMD CompareObjectsWithEquals - the slot compares by identity
             }
-            if ((held || !kind.readDecides) && swapOnce(kind, holder, selector, index, field, aba, expected, update, reads,
-                    held ? released : HappensBefore.DOUBTFUL, swap)) {
+            if ((held || kind.refuses(holder, selector, expected, update))
+                    && swapOnce(kind, holder, selector, index, field, aba, expected, update, reads, released, swap)) {
                 return true;
             }
             if (!held || read == null || field == null || !reads) {
@@ -112,7 +127,7 @@ final class ReferenceSwaps {
     /**
      * {@return {@code read}, or {@code null} when what it reads through {@code handle} is not what a swap through it
      * compares} A handle that converts what it reads makes another object of it each time, and one of a primitive
-     * boxes it.
+     * boxes it. One of a {@code final} field compares nothing.
      */
     static ABAProblemDetector.AgentSlot.@Nullable SlotRead readBy(
             VarHandle handle, ABAProblemDetector.AgentSlot.SlotRead read) {
@@ -120,7 +135,12 @@ final class ReferenceSwaps {
     }
 
     static boolean readsWhatItSwaps(VarHandle handle) {
-        return !handle.varType().isPrimitive() && ReferenceSlots.isDirect(handle);
+        return !handle.varType().isPrimitive() && ReferenceSlots.isDirect(handle) && isSwappable(handle);
+    }
+
+    /** {@return whether a swap through {@code handle} is not refused whatever it is given, as of a {@code final} field} */
+    static boolean isSwappable(VarHandle handle) {
+        return handle.isAccessModeSupported(VarHandle.AccessMode.COMPARE_AND_SET);
     }
 
     /**
@@ -135,8 +155,7 @@ final class ReferenceSwaps {
      * then this thread waits only once it has released its own.
      *
      * @param reads    whether the swap reads as a {@code get} does; a release swap does not
-     * @param released what the slot had released before it was seen to hold what is expected, or
-     *                 {@link HappensBefore#DOUBTFUL} when it held something else
+     * @param released what the slot had released before it was seen to hold what is expected
      */
     static boolean swapOnce(ReferenceIn kind, Object holder, @Nullable Object selector, int index,
                             @Nullable String field, ABAProblemDetector.@Nullable AgentSlot aba,
@@ -216,6 +235,29 @@ final class ReferenceSwaps {
             aba.refused();
         }
         return swapped;
+    }
+
+    /**
+     * Performs {@code exchange}, a {@code getAndSet} of the slot {@code field} names inside {@code holder}: a store, and
+     * a read of what was there, which orders the calling thread after the store of that.
+     *
+     * @param reads    whether it reads as a {@code get} does; one that only releases does not
+     * @param releases whether it stores as a {@code set} does; one that only acquires does not
+     * @return what the slot held
+     */
+    static @Nullable Object replace(Object holder, @Nullable Object selector, int index, @Nullable String field,
+                                    ABAProblemDetector.@Nullable AgentSlot aba, @Nullable Object value, boolean reads,
+                                    boolean releases, ABAProblemDetector.AgentSlot.SlotExchange exchange) {
+        Object released = reads ? HappensBefore.releasedSoFar(holder, field) : null;
+        if (releases) {
+            slotReleased(holder, field, value);
+        }
+        Object found = aba == null ? exchange.exchange(holder, selector, index, value)
+                : aba.getAndSet(holder, selector, index, value, exchange);
+        if (reads) {
+            slotAcquired(holder, field, found, released);
+        }
+        return found;
     }
 
     /** The release half of a store into a reference slot; nothing when the slot cannot be named. */

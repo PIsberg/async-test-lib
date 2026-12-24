@@ -244,6 +244,16 @@ class HandedOverTasksWeavingTest {
     }
 
     @Test
+    @DisplayName("a future taken from a queue that no completion service fills orders nothing, though its work has ended")
+    void takingAFutureFromAnotherQueueOrdersNothing() throws InterruptedException {
+        assertFalse(onAPool(pool -> new HandedOverBean().updateOnceTakenFromAQueueOfItsOwn(pool, future -> {
+            while (!future.isDone()) {
+                Thread.onSpinWait();
+            }
+        })).isEmpty(), "it might as well have been taken while the work ran");
+    }
+
+    @Test
     @DisplayName("a submitter that asks for each answer itself comes after the work, however many there are")
     void theSubmitterGetsEach() throws InterruptedException {
         // As many as a thread remembers. The table every thread shares has 4,096 places, and some of these share one.

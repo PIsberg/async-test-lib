@@ -255,17 +255,17 @@ final class AgentHandOffHooks {
         }
 
         /**
-         * The completion service that hands out this task's future, or {@code null} (#2290). Weakly: the thread that
-         * handed this over remembers it for a while, and the service has every answer nobody took.
+         * The queue a completion service puts this task's future into, or {@code null} (#2290). Weakly: the thread that
+         * handed this over remembers it for a while, and the queue has every answer nobody took.
          */
-        private @Nullable WeakReference<Object> service;
+        private @Nullable WeakReference<Object> completionQueue;
 
         /**
-         * {@return this task, releasing into {@code completionService} too when it ends} The future may be taken there
-         * before the submit that made it has returned and could be known.
+         * {@return this task, releasing into {@code queue} too when it ends} The future may be taken there before the
+         * submit that made it has returned and could be known.
          */
-        HandedTask collectedBy(Object completionService) {
-            service = new WeakReference<>(completionService);
+        HandedTask collectedIn(Object queue) {
+            completionQueue = new WeakReference<>(queue);
             return this;
         }
 
@@ -302,10 +302,15 @@ final class AgentHandOffHooks {
             handedOver = true;
         }
 
-        /** Whoever finds this task's future in the completion service comes after the task. */
+        /** Whoever finds this task's future in the completion service, or in its queue, comes after the task. */
         private void leaveForItsTaker() {
-            HappensBefore.release(service == null ? null : service.get());
+            if (completionQueue != null) {
+                HappensBefore.releaseVolatile(completionQueue.get(), COMPLETED);
+            }
         }
+
+        /** What the tasks of a completion service release into its queue under: nothing else the queue is used for. */
+        static final String COMPLETED = "completed";
 
         private Object given() {
             return Objects.requireNonNull(task, "a task that runs once ran again");

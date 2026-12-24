@@ -1,15 +1,9 @@
 package se.deversity.asynctest.telemetry;
 
 import org.jspecify.annotations.Nullable;
-import se.deversity.asynctest.AgentConcurrencyUtilHooks;
 import se.deversity.asynctest.diagnostics.HappensBefore;
 
-import java.lang.invoke.MethodHandle;
-import java.lang.invoke.MethodHandles;
-import java.lang.invoke.MethodType;
 import java.lang.invoke.VarHandle;
-import java.lang.reflect.UndeclaredThrowableException;
-import java.util.Collections;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicIntegerArray;
@@ -21,8 +15,7 @@ import java.util.function.LongSupplier;
 /**
  * How the hooks in {@link TelemetryRegistry} make the program's own compare-and-set of a number or a flag, and order
  * the calling thread by what the slot held: read first, announce the swap, make it, and release what it stored once
- * it won. With them the calls through a {@code VarHandle} whose answer the program ignores, made as it wrote them
- * where the field holds neither an {@code int} nor a {@code long}.
+ * it won.
  */
 final class NumberSwaps {
 
@@ -57,21 +50,18 @@ final class NumberSwaps {
         }
         for (;;) {
             Object released = HappensBefore.releasedSoFar(owner, field);
-            boolean held = true;
             if (slot != null) {
                 long seen = slot.getAsLong();
                 if (reads) {
                     HappensBefore.acquireVolatile(owner, field, seen);
                 }
-                held = seen == expected;
-                if (!held && kind.readDecides) {
-                    return false;
+                if (seen != expected) {
+                    return false; // as the swap would: it could have thrown only what the read throws
                 }
             }
-            kind.moving(owner, field, expected, update); // of a kind that moves anything, only where the slot held what is expected
-            boolean won = swapValueOnce(owner, field, expected, update, reads,
-                    held ? released : HappensBefore.DOUBTFUL, swap);
-            if (won || !held || slot == null || !reads) {
+            kind.moving(owner, field, expected, update);
+            boolean won = swapValueOnce(owner, field, expected, update, reads, released, swap);
+            if (won || slot == null || !reads) {
                 return won;
             }
         }
@@ -81,26 +71,16 @@ final class NumberSwaps {
     enum NumberIn {
 
         /** An {@code AtomicBoolean}, or an element of an {@code AtomicIntegerArray} or {@code AtomicLongArray}. */
-        ATOMIC(true),
+        ATOMIC,
 
         /** An {@code AtomicInteger} or {@code AtomicLong}, which may count something. */
-        COUNTER(true),
+        COUNTER,
 
         /** A field an updater reaches, which may count something, or say who runs a drain loop. */
-        UPDATED_FIELD(true),
+        UPDATED_FIELD,
 
         /** A field a {@code VarHandle} reaches. */
-        HANDLED_FIELD(false);
-
-        /**
-         * Whether a read that found something else decides the swap: it would lose, and could have thrown only what the
-         * read throws. A handle may refuse a swap whatever its field holds, so the program's own call is made then too.
-         */
-        final boolean readDecides;
-
-        NumberIn(boolean readDecides) {
-            this.readDecides = readDecides;
-        }
+        HANDLED_FIELD;
 
         /** Called before a swap that the slot, as far as is known, lets win. */
         void moving(@Nullable Object owner, @Nullable String field, long expected, long update) {
@@ -157,115 +137,16 @@ final class NumberSwaps {
     }
 
     /**
-     * A compare-and-exchange of a field of a boxed type, which the JDK compares by identity: whether it won is told by
-     * the very object, not by its number.
-     *
-     * @param call the form the call site named
-     * @return the witness, which may be no number at all: only a program that asks for one minds that
-     */
-    @SuppressWarnings("ReferenceEquality") // as the field compares
-    static @Nullable Object exchangeBoxed(VarHandle handle, Object receiver, @Nullable String field,
-                                          Number expected, Number update, String call) {
-        VarHandle slot = handle.withInvokeBehavior();
-        if ("compareAndExchangeAcquire".equals(call)) {
-            Object found = slot.compareAndExchangeAcquire(receiver, expected, update);
-            boxedFound(receiver, field, found, expected);
-            return found;
-        }
-        boolean reads = "compareAndExchange".equals(call);
-        Object[] witness = new Object[1];
-        boolean won = swapValue(NumberIn.HANDLED_FIELD, receiver, field, expected.longValue(), update.longValue(), reads, null, () -> {
-            witness[0] = reads ? slot.compareAndExchange(receiver, expected, update)
-                    : slot.compareAndExchangeRelease(receiver, expected, update);
-            return witness[0] == expected; // NOPMD CompareObjectsWithEquals - identity
-        });
-        if (!won && reads) {
-            boxedFound(receiver, field, witness[0], expected);
-        }
-        return witness[0];
-    }
-
-    /** The acquire half of a read that found {@code found} in a field of a boxed type, a number like {@code given}. */
-    static void boxedFound(@Nullable Object receiver, @Nullable String field, @Nullable Object found, Number given) {
-        if (receiver != null && field != null && found instanceof Number number && found.getClass() == given.getClass()) {
-            HappensBefore.acquireVolatile(receiver, field, number.longValue());
-        }
-    }
-
-    /** {@return {@code found} as a call site that asks for a {@code long} gets it, which throws as the JDK does} */
-    static long asLong(@Nullable Object found) {
-        return switch (found) {
-            case Long value -> value;
-            case Integer value -> value;
-            case Short value -> value;
-            case Byte value -> value;
-            case Character value -> value;
-            case null -> throw new NullPointerException("the field held null");
-            default -> throw new ClassCastException("a " + found.getClass().getName() + " is no long");
-        };
-    }
-
-    /** {@link #asLong} for one that asks for an {@code int}. */
-    static int asInt(@Nullable Object found) {
-        if (found instanceof Long) {
-            throw new ClassCastException("a java.lang.Long is no int");
-        }
-        return (int) asLong(found);
-    }
-
-    /**
-     * An update of a field that is neither an {@code int} nor a {@code long}, as the program wrote it. A
-     * {@code getAndSet} of one that holds the boxed number publishes it, and comes after the store of what it found.
-     */
-    static void updateAsWritten(VarHandle handle, Object receiver, @Nullable String field, Number operand,
-                                String call, AsWritten update) {
-        boolean follows = receiver != null && call.startsWith("getAndSet")
-                && handle.varType().isAssignableFrom(operand.getClass());
-        if (follows) {
-            AgentConcurrencyUtilHooks.updaterSwapped(receiver, field);
-        }
-        ControlledSchedule.point();
-        if (follows && field != null && !call.endsWith("Acquire")) {
-            HappensBefore.releaseVolatile(receiver, field, operand.longValue());
-        }
-        Object found = made(call, update);
-        if (follows && !call.endsWith("Release")) {
-            boxedFound(receiver, field, found, operand);
-        }
-    }
-
-    /** A call through a handle, made by its name. */
-    @FunctionalInterface
-    interface AsWritten {
-        @Nullable Object make(String form) throws Throwable;
-    }
-
-    static @Nullable Object made(String call, AsWritten written) {
-        try {
-            return written.make(call.endsWith("Unrelated") ? call.substring(0, call.length() - "Unrelated".length()) : call);
-        } catch (RuntimeException | Error e) {
-            throw e;
-        } catch (Throwable e) { // NOPMD - what a handle does throws nothing checked
-            throw new UndeclaredThrowableException(e);
-        }
-    }
-
-    /** {@return what calls {@code form} as a call site does that passes {@code operands} numbers of {@code type}} */
-    static MethodHandle caller(String form, Class<?> type, int operands) {
-        return MethodHandles.varHandleInvoker(VarHandle.AccessMode.valueFromMethodName(form),
-                MethodType.methodType(Object.class, Object.class).appendParameterTypes(Collections.nCopies(operands, type)));
-    }
-
-    /**
      * {@return a volatile read of the {@code int} field {@code handle} reaches, or {@code null} for one of another
-     * type} A swap of an {@code Integer} compares by identity, which its value does not tell.
+     * type, or one that no handle writes} A swap of an {@code Integer} compares by identity, which its value does not
+     * tell, and one of a {@code final} field is refused whatever that holds.
      */
     static @Nullable LongSupplier intSlot(VarHandle handle, @Nullable Object receiver) {
-        return handle.varType() == int.class ? () -> (int) handle.withInvokeBehavior().getVolatile(receiver) : null;
+        return handle.varType() == int.class && ReferenceSwaps.isSwappable(handle) ? () -> (int) handle.withInvokeBehavior().getVolatile(receiver) : null;
     }
 
     /** {@link #intSlot} for a {@code long} field. */
     static @Nullable LongSupplier longSlot(VarHandle handle, @Nullable Object receiver) {
-        return handle.varType() == long.class ? () -> (long) handle.withInvokeBehavior().getVolatile(receiver) : null;
+        return handle.varType() == long.class && ReferenceSwaps.isSwappable(handle) ? () -> (long) handle.withInvokeBehavior().getVolatile(receiver) : null;
     }
 }

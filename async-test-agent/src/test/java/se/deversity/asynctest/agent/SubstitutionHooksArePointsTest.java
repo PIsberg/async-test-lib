@@ -32,7 +32,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * check-then-act through it in one turn, so a seed can never split it. Read from the bytecode, a
  * hook reaches a point when it calls one of {@code ControlledSchedule}'s point entries or a static
  * method of its own class that does, which is how an overload that delegates to its sibling is
- * counted. The entries are {@code point()} and the three that are a point naming what the worker
+ * counted, or of {@code HandleForms}, which picks one of the registry's hooks by name. The entries are {@code point()} and the three that are a point naming what the worker
  * waits for: {@code acquiring} (a lock), {@code joining} (a thread) and {@code awaitingTask} (a
  * task's result, #1049).
  */
@@ -81,7 +81,9 @@ class SubstitutionHooksArePointsTest {
             "superQueueOffer", "superQueuePut", "queueBehindView",
             // Inserted at the entry and before each return of a TimerTask's run(), which the timer
             // thread calls, not the code under test (#1351).
-            "timerTaskStarting", "timerTaskEnded");
+            "timerTaskStarting", "timerTaskEnded",
+            // Called with what a take from a queue returned, after the point the take is (#2290).
+            "tookFrom");
 
     @Test
     void everyCollectionWeaverHookReachesAPoint() {
@@ -102,7 +104,7 @@ class SubstitutionHooksArePointsTest {
     }
 
     @Test
-    void everyRegistryHookTheFieldWeaverNamesReachesAPoint() {
+    void everyRegistryHookTheFieldWeaverNamesReachesAPoint() throws ClassNotFoundException {
         // The weaver builds a hook's name from the JDK method's and a suffix naming the receiver
         // ("compareAndSet" + "AtomicInteger"), so the suffixes are what its constant pool holds.
         Set<String> suffixes = new HashSet<>();
@@ -117,6 +119,7 @@ class SubstitutionHooksArePointsTest {
             }
         }
         ClassCalls calls = ClassCalls.of(TelemetryRegistry.class);
+        calls.follow(Class.forName("se.deversity.asynctest.telemetry.HandleForms"));
         List<String> missing = new ArrayList<>();
         int checked = 0;
         for (String method : calls.publicStatic) {
@@ -169,15 +172,23 @@ class SubstitutionHooksArePointsTest {
 
         static ClassCalls of(Class<?> type) {
             ClassCalls calls = new ClassCalls(type.getName().replace('.', '/'));
+            calls.publicStatic.addAll(calls.follow(type));
+            return calls;
+        }
+
+        /** Reads {@code type}'s calls, for the ones made to it; {@return its public static methods} */
+        Set<String> follow(Class<?> type) {
+            String followed = type.getName().replace('.', '/');
+            Set<String> hooks = new TreeSet<>();
             read(type).accept(new ClassVisitor(Opcodes.ASM9) {
                 @Override
                 public MethodVisitor visitMethod(int access, String name, String descriptor,
                                                  String signature, String[] exceptions) {
                     String key = name + descriptor;
                     if ((access & Opcodes.ACC_PUBLIC) != 0 && (access & Opcodes.ACC_STATIC) != 0) {
-                        calls.publicStatic.add(key);
+                        hooks.add(key);
                     }
-                    List<String[]> out = calls.invokes.computeIfAbsent(key, k -> new ArrayList<>());
+                    List<String[]> out = invokes.computeIfAbsent(followed + '.' + key, k -> new ArrayList<>());
                     return new MethodVisitor(Opcodes.ASM9) {
                         @Override
                         public void visitMethodInsn(int opcode, String owner, String method,
@@ -189,10 +200,14 @@ class SubstitutionHooksArePointsTest {
                     };
                 }
             }, ClassReader.SKIP_DEBUG);
-            return calls;
+            return hooks;
         }
 
         boolean reachesPoint(String method, Set<String> seen) {
+            return reaches(owner + '.' + method, seen);
+        }
+
+        private boolean reaches(String method, Set<String> seen) {
             if (!seen.add(method)) {
                 return false;
             }
@@ -200,7 +215,7 @@ class SubstitutionHooksArePointsTest {
                 if (POINT_OWNER.equals(call[0]) && POINT_ENTRIES.contains(call[1])) {
                     return true;
                 }
-                if (owner.equals(call[0]) && reachesPoint(call[1] + call[2], seen)) {
+                if (reaches(call[0] + '.' + call[1] + call[2], seen)) {
                     return true;
                 }
             }

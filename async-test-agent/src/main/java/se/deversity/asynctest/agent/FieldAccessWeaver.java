@@ -18,6 +18,7 @@ import net.bytebuddy.jar.asm.Type;
 import net.bytebuddy.pool.TypePool;
 import org.jspecify.annotations.Nullable;
 
+import java.util.BitSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -207,6 +208,7 @@ final class FieldAccessWeaver {
                                      boolean analyseStores) implements AsmVisitorWrapper {
 
         private static final FlagTakeAnalysis.Takes NO_TAKES = new FlagTakeAnalysis.Takes();
+        private static final BitSet NONE_DROPPED = new BitSet();
 
         @Override
         public int mergeWriter(int flags) {
@@ -237,7 +239,7 @@ final class FieldAccessWeaver {
                     SingleCheckCacheAnalysis.canBeCache(field.getModifiers(), field.getDescriptor()));
             if (!analyseStores && !scanLocalZero && !weaveFieldInstructions) {
                 return weaving(instrumentedType, classVisitor, typePool, false, false, Map.of(), Set.of(), Map.of(),
-                        Map.of());
+                        Map.of(), Map.of());
             }
             // Buffer the class as handed to us, analyse exactly those bytes, then replay them into
             // the weaving visitor with the reader flags the rest of the chain expects (#1191). A
@@ -253,7 +255,8 @@ final class FieldAccessWeaver {
                                     analyseStores ? storeVerdicts(bytes) : Map.of(),
                                     scanLocalZero ? methodsOverwritingThis(bytes) : Set.of(),
                                     scanCaches ? singleCheckCaches(bytes) : Map.of(),
-                                    weaveFieldInstructions ? flagTakes(bytes) : Map.of()),
+                                    weaveFieldInstructions ? flagTakes(bytes) : Map.of(),
+                                    weaveFieldInstructions ? droppedAnswers(bytes) : Map.of()),
                             readerFlags);
                 }
             };
@@ -287,6 +290,15 @@ final class FieldAccessWeaver {
         private static Map<String, FlagTakeAnalysis.Takes> flagTakes(byte[] bytes) {
             try {
                 return FlagTakeAnalysis.takesByMethod(bytes);
+            } catch (RuntimeException | LinkageError e) {
+                return Map.of();
+            }
+        }
+
+        /** {@return per method, the getAndSet calls whose answer it drops; empty when they cannot be looked up} */
+        private static Map<String, BitSet> droppedAnswers(byte[] bytes) {
+            try {
+                return DroppedAnswers.byMethod(bytes);
             } catch (RuntimeException | LinkageError e) {
                 return Map.of();
             }
@@ -330,7 +342,8 @@ final class FieldAccessWeaver {
                                      TypePool typePool, boolean stream, boolean synchronizer,
                                      Map<String, List<Boolean>> storeVerdicts,
                                      Set<String> overwriteThis, Map<String, Set<String>> caches,
-                                     Map<String, FlagTakeAnalysis.Takes> flagTakes) {
+                                     Map<String, FlagTakeAnalysis.Takes> flagTakes,
+                                     Map<String, BitSet> droppedAnswers) {
             return new ClassVisitor(Opcodes.ASM9, classVisitor) {
 
                 /* The class being woven, and whether its version supports {@code ldc} of a class. */
@@ -384,7 +397,8 @@ final class FieldAccessWeaver {
                             "<init>".equals(name), monitorLoadsFromThis, staticMethod,
                             internalName, classConstantsUsable, verdicts,
                             caches.getOrDefault(name + descriptor, Set.of()),
-                            flagTakes.getOrDefault(name + descriptor, NO_TAKES));
+                            flagTakes.getOrDefault(name + descriptor, NO_TAKES),
+                            droppedAnswers.getOrDefault(name + descriptor, NONE_DROPPED));
                     return weaveInstructions ? new CountedUpWeaver(accesses) : accesses; // (#2266)
                 }
             };
@@ -510,6 +524,12 @@ final class FieldAccessWeaver {
         /** Which stores of a boolean instance field take it, by their place in the method (#2270). */
         private final FlagTakeAnalysis.Takes flagTakes;
 
+        /** The {@code getAndSet} calls of this method whose answer it drops, by their place among them. */
+        private final BitSet droppedAnswers;
+
+        /** How many {@code getAndSet} calls of this method have been visited. */
+        private int getAndSets;
+
         /** How many stores of a boolean instance field have been visited. */
         private int flagStores;
 
@@ -625,8 +645,9 @@ final class FieldAccessWeaver {
                                  boolean methodSynchronized, boolean methodStatic,
                                  String classInternalName, boolean classConstantsUsable,
                                  List<Boolean> storeVerdicts, Set<String> singleCheckCaches,
-                                 FlagTakeAnalysis.Takes flagTakes) {
+                                 FlagTakeAnalysis.Takes flagTakes, BitSet droppedAnswers) {
             super(Opcodes.ASM9, delegate);
+            this.droppedAnswers = droppedAnswers;
             this.storeVerdicts = storeVerdicts;
             this.flagTakes = flagTakes;
             this.singleCheckCaches = singleCheckCaches;
@@ -1015,6 +1036,12 @@ final class FieldAccessWeaver {
             }
             String slotHook = weaveFieldInstructions && hook == null
                     ? referenceSlotHook(opcode, owner, name, descriptor) : null;
+            // A getAndSet hands its caller what left the slot, unless the caller does not look (review of #2288).
+            boolean dropped = false;
+            if (DroppedAnswers.isCounted(name)) {
+                dropped = droppedAnswers.get(getAndSets) || descriptor.endsWith(")V");
+                getAndSets++;
+            }
             boolean messagePassingOffer = weaveFieldInstructions
                     && isMessagePassingQueueCall(opcode, owner, name, descriptor, true);
             boolean messagePassingPoll = weaveFieldInstructions
@@ -1053,17 +1080,20 @@ final class FieldAccessWeaver {
                 // Same arguments, same result, one static call instead of the virtual one.
                 // The twin takes the hook's own descriptor, which is derived from the hook's name.
                 String twin = unrelatedTwin ? "Unrelated" : "";
-                boolean asStatement = hook.endsWith(AS_STATEMENT);
-                if (asStatement) {
+                String hookDescriptor = spinLockHookDescriptor(atomicOwner, hook, descriptor);
+                if (isToldTheForm(hook)) {
                     super.visitLdcInsn(name + twin);
+                    super.visitMethodInsn(Opcodes.INVOKESTATIC, REGISTRY, hook, hookDescriptor, false);
+                    castToCallSiteResult(owner, hookDescriptor, descriptor);
+                } else {
+                    super.visitMethodInsn(Opcodes.INVOKESTATIC, REGISTRY, hook + twin, hookDescriptor, false);
                 }
-                super.visitMethodInsn(Opcodes.INVOKESTATIC, REGISTRY, asStatement ? hook : hook + twin,
-                        spinLockHookDescriptor(atomicOwner, hook, descriptor), false);
             } else if (slotHook != null) {
                 // The same substitution for a reference slot (#664): the hook publishes the offer or
                 // the take with the slot in hand, and returns what the call returned.
                 String slotHookDescriptor = referenceSlotHookDescriptor(owner, slotHook, descriptor);
-                super.visitMethodInsn(Opcodes.INVOKESTATIC, REGISTRY, slotHook, slotHookDescriptor, false);
+                super.visitMethodInsn(Opcodes.INVOKESTATIC, REGISTRY, dropped ? slotHook + "Ignored" : slotHook,
+                        slotHookDescriptor, false);
                 castToCallSiteResult(owner, slotHookDescriptor, descriptor);
             } else {
                 super.visitMethodInsn(opcode, owner, name, descriptor, isInterface);
@@ -1096,7 +1126,7 @@ final class FieldAccessWeaver {
                 super.visitMethodInsn(Opcodes.INVOKESTATIC, REGISTRY, "atomicUpdaterBound",
                         "(Ljava/lang/Object;Ljava/lang/String;)V", false);
             }
-            if (weaveFieldInstructions && slotHook == null
+            if (weaveFieldInstructions && slotHook == null && hook == null && !dropped
                     && isReferenceTake(opcode, owner, name, descriptor)) {
                 // The returned reference is on top of the stack: hand a copy to the registry and
                 // leave the original where the caller expects it. Stack-neutral and branch-free.
@@ -1198,63 +1228,60 @@ final class FieldAccessWeaver {
         }
 
         /**
-         * Ends the name of a hook for a {@code VarHandle} call whose answer the call site ignores. The call says nothing
-         * of the field's type then, so the hook is told which form it was and answers nothing (#658, #1494).
+         * End the name of a hook for a {@code VarHandle} call given numbers whose answer the call site does not take as
+         * the field's type: it ignores it, takes it as an object, or as a {@code long} although it gave an {@code int}.
+         * The call says nothing of the field's type then, so the hook is told which form it was (#658, #1494).
          */
         private static final String AS_STATEMENT = "AsStatement";
+        private static final String AS_OBJECT = "AsObject";
+        private static final String AS_LONG = "AsLong";
 
-        /** {@return the {@code VarHandle} hook for an {@code int} instance-field call, or {@code null}} */
+        private static boolean isToldTheForm(String hook) {
+            return hook.endsWith(AS_STATEMENT) || hook.endsWith(AS_OBJECT) || hook.endsWith(AS_LONG);
+        }
+
+        /** {@return the {@code VarHandle} hook for a call on an instance field given or answering numbers, or {@code null}} */
         private static @Nullable String varHandleHook(String name, String descriptor) {
             if (!descriptor.startsWith("(L")) {
                 return null;
             }
-            int firstSemicolon = descriptor.indexOf(';');
-            String tail = descriptor.substring(firstSemicolon + 1);
-            // compareAndSet and the weak swaps are declared boolean, so their descriptor is fixed.
-            // The getAnd forms and compareAndExchange are declared Object: the call site says
-            // (int) when the result is used and void when it is a statement (#658); any other
-            // result type is left alone.
-            boolean ignored = tail.endsWith(")V");
-            boolean intOrVoid = tail.endsWith(")I") || ignored;
-            String intHook = switch (name) {
-                case "compareAndSet", "weakCompareAndSet", "weakCompareAndSetPlain",
-                     "weakCompareAndSetAcquire", "weakCompareAndSetRelease" ->
-                        "II)Z".equals(tail) ? name + "Int" : null;
-                case "compareAndExchange", "compareAndExchangeAcquire", "compareAndExchangeRelease" ->
-                        !tail.startsWith("II)") || !intOrVoid ? null : ignored ? "intExchange" + AS_STATEMENT : name + "Int";
-                case "getAndSet", "getAndSetAcquire", "getAndSetRelease",
-                     "getAndAdd", "getAndAddAcquire", "getAndAddRelease",
-                     "getAndBitwiseOr", "getAndBitwiseOrAcquire", "getAndBitwiseOrRelease",
-                     "getAndBitwiseAnd", "getAndBitwiseAndAcquire", "getAndBitwiseAndRelease",
-                     "getAndBitwiseXor", "getAndBitwiseXorAcquire", "getAndBitwiseXorRelease" ->
-                        !tail.startsWith("I)") || !intOrVoid ? null : ignored ? "intUpdate" + AS_STATEMENT : name + "Int";
-                case "set", "setVolatile", "setRelease", "setOpaque" ->
-                        "I)V".equals(tail) ? name + "Int" : null;
-                // The acquiring reads, for publication and the check of a check-then-act (#1275, #1317).
-                case "getVolatile", "getAcquire" -> ")I".equals(tail) ? name + "Int" : null;
-                default -> null;
-            };
-            if (intHook != null) {
-                return intHook;
-            }
-            // The same forms on a long field, for publication and check-then-act only: a long is
-            // never a spinlock flag (#1275, #1317).
-            boolean longOrVoid = tail.endsWith(")J") || ignored;
+            String tail = descriptor.substring(descriptor.indexOf(';') + 1);
+            // compareAndSet and the weak swaps are declared boolean, so their descriptor is fixed. The getAnd
+            // forms and compareAndExchange are declared Object: the call site says what it takes the answer as.
             return switch (name) {
                 case "compareAndSet", "weakCompareAndSet", "weakCompareAndSetPlain",
                      "weakCompareAndSetAcquire", "weakCompareAndSetRelease" ->
-                        "JJ)Z".equals(tail) ? name + "Long" : null;
+                        "II)Z".equals(tail) ? name + "Int" : "JJ)Z".equals(tail) ? name + "Long" : null;
                 case "compareAndExchange", "compareAndExchangeAcquire", "compareAndExchangeRelease" ->
-                        !tail.startsWith("JJ)") || !longOrVoid ? null : ignored ? "longExchange" + AS_STATEMENT : name + "Long";
+                        tail.startsWith("II)") ? answeringHook(name, "intExchange", descriptor)
+                                : tail.startsWith("JJ)") ? answeringHook(name, "longExchange", descriptor) : null;
                 case "getAndSet", "getAndSetAcquire", "getAndSetRelease",
                      "getAndAdd", "getAndAddAcquire", "getAndAddRelease",
                      "getAndBitwiseOr", "getAndBitwiseOrAcquire", "getAndBitwiseOrRelease",
                      "getAndBitwiseAnd", "getAndBitwiseAndAcquire", "getAndBitwiseAndRelease",
                      "getAndBitwiseXor", "getAndBitwiseXorAcquire", "getAndBitwiseXorRelease" ->
-                        !tail.startsWith("J)") || !longOrVoid ? null : ignored ? "longUpdate" + AS_STATEMENT : name + "Long";
+                        tail.startsWith("I)") ? answeringHook(name, "intUpdate", descriptor)
+                                : tail.startsWith("J)") ? answeringHook(name, "longUpdate", descriptor) : null;
                 case "set", "setVolatile", "setRelease", "setOpaque" ->
-                        "J)V".equals(tail) ? name + "Long" : null;
-                case "getVolatile", "getAcquire" -> ")J".equals(tail) ? name + "Long" : null;
+                        "I)V".equals(tail) ? name + "Int" : "J)V".equals(tail) ? name + "Long" : null;
+                // The acquiring reads, for publication and the check of a check-then-act (#1275, #1317).
+                case "getVolatile", "getAcquire" ->
+                        ")I".equals(tail) ? name + "Int" : ")J".equals(tail) ? name + "Long" : null;
+                default -> null;
+            };
+        }
+
+        /**
+         * {@return the hook of a call given an {@code int} or a {@code long}, as {@code told} begins, by what the call
+         * site takes its answer as; {@code null} for a type no hook answers with}
+         */
+        private static @Nullable String answeringHook(String name, String told, String descriptor) {
+            boolean ints = told.startsWith("int");
+            return switch (Type.getReturnType(descriptor).getSort()) {
+                case Type.VOID -> told + AS_STATEMENT;
+                case Type.OBJECT, Type.ARRAY -> told + AS_OBJECT;
+                case Type.INT -> ints ? name + "Int" : null;
+                case Type.LONG -> ints ? told + AS_LONG : name + "Long";
                 default -> null;
             };
         }
@@ -1267,9 +1294,10 @@ final class FieldAccessWeaver {
          * erased {@code Object} receiver and {@code int} values the registry declares instead.
          */
         private static String spinLockHookDescriptor(String owner, String hook, String descriptor) {
-            if (hook.endsWith(AS_STATEMENT)) {
+            if (isToldTheForm(hook)) {
                 return "(Ljava/lang/invoke/VarHandle;Ljava/lang/Object;"
-                        + descriptor.substring(descriptor.indexOf(';') + 1, descriptor.indexOf(')')) + "Ljava/lang/String;)V";
+                        + descriptor.substring(descriptor.indexOf(';') + 1, descriptor.indexOf(')')) + "Ljava/lang/String;)"
+                        + (hook.endsWith(AS_STATEMENT) ? "V" : hook.endsWith(AS_LONG) ? "J" : "Ljava/lang/Object;");
             }
             if (VAR_HANDLE.equals(owner) && hook.endsWith("Long")) {
                 String prefix = "(Ljava/lang/invoke/VarHandle;Ljava/lang/Object;";

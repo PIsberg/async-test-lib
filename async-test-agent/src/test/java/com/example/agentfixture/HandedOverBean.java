@@ -1,7 +1,10 @@
 package com.example.agentfixture;
 
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Set;
+import java.util.concurrent.BlockingQueue;
 import java.util.concurrent.Callable;
 import java.util.concurrent.CancellationException;
 import java.util.concurrent.CompletableFuture;
@@ -11,11 +14,13 @@ import java.util.concurrent.Executor;
 import java.util.concurrent.ExecutorCompletionService;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Future;
+import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.ScheduledFuture;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.function.Consumer;
 
 /**
  * A plain field that work handed over in one of the less common ways touches (#2290). Woven by the e2e test that
@@ -273,14 +278,15 @@ public class HandedOverBean {
         }).get();
     }
 
-    /** How a caller gets a future back from a completion service. */
+    /** How a caller gets a future back from a completion service, or out of the queue it gave that. */
     public enum Taking {
-        TAKE, POLL, POLL_TIMED
+        TAKE, POLL, POLL_TIMED, TAKE_FROM_ITS_QUEUE, POLL_ITS_QUEUE, POLL_ITS_QUEUE_TIMED, DRAIN_ITS_QUEUE, DRAIN_ITS_QUEUE_INTO_A_SET
     }
 
     /** Updates once the future of some work came out of its completion service, without asking for its value. */
     public int updateOnceTaken(ScheduledExecutorService pool, Taking how) throws InterruptedException {
-        CompletionService<Integer> service = new ExecutorCompletionService<>(pool);
+        BlockingQueue<Future<Integer>> completed = new LinkedBlockingQueue<>();
+        CompletionService<Integer> service = new ExecutorCompletionService<>(pool, completed);
         service.submit(() -> ++box.value);
         Future<Integer> taken = null;
         while (taken == null) {
@@ -288,8 +294,28 @@ public class HandedOverBean {
                 case TAKE -> service.take();
                 case POLL -> service.poll();
                 case POLL_TIMED -> service.poll(1, TimeUnit.SECONDS);
+                case TAKE_FROM_ITS_QUEUE -> completed.take();
+                case POLL_ITS_QUEUE -> completed.poll();
+                case POLL_ITS_QUEUE_TIMED -> completed.poll(1, TimeUnit.SECONDS);
+                case DRAIN_ITS_QUEUE -> {
+                    List<Future<Integer>> all = new ArrayList<>();
+                    yield completed.drainTo(all) == 0 ? null : all.get(0);
+                }
+                case DRAIN_ITS_QUEUE_INTO_A_SET -> {
+                    Set<Future<Integer>> all = new HashSet<>();
+                    yield completed.drainTo(all) == 0 ? null : all.iterator().next();
+                }
             };
         }
+        return ++box.value;
+    }
+
+    /** Updates once the future of some work, put into a queue before that ended, came out of it and happens to be done. */
+    public int updateOnceTakenFromAQueueOfItsOwn(ExecutorService pool, Consumer<Future<?>> waitUntilDone) throws InterruptedException {
+        BlockingQueue<Future<Integer>> handedOver = new LinkedBlockingQueue<>();
+        handedOver.add(pool.submit(() -> ++box.value));
+        waitUntilDone.accept(handedOver.peek());
+        handedOver.take();
         return ++box.value;
     }
 
