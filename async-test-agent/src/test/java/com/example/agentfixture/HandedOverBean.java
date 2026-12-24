@@ -431,9 +431,16 @@ public class HandedOverBean {
         CompletionService<Integer> service = new ExecutorCompletionService<>(pool, completed);
         service.submit(() -> 1);
         completed.take();
-        Future<Integer> own = what == ByHand.A_POOLS_FUTURE ? pool.submit(() -> ++box.value)
-                : CompletableFuture.supplyAsync(() -> ++box.value, pool);
-        completed.add(own);
+        Future<Integer> own;
+        if (what == ByHand.A_POOLS_FUTURE) {
+            own = pool.submit(() -> ++box.value);
+            completed.add(own);
+        } else { // by a thread of its own, so that this one does not know whose work it is
+            Thread maker = new Thread(() -> completed.add(CompletableFuture.supplyAsync(() -> ++box.value, pool)));
+            maker.start();
+            maker.join();
+            own = completed.peek();
+        }
         waitUntilDone.accept(own);
         waitUntilDone.accept(service.submit(() -> 2));
         return completed.take() == own ? ++box.value : -1;
