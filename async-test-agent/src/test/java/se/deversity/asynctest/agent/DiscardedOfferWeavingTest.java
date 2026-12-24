@@ -759,6 +759,10 @@ class DiscardedOfferWeavingTest {
             return receiver.isDone();
         }
 
+        public static boolean cancel(java.util.concurrent.Future<?> receiver, boolean mayInterruptIfRunning) {
+            return receiver.cancel(mayInterruptIfRunning);
+        }
+
         public static java.util.List<java.util.concurrent.Future<Object>> invokeAll(
                 java.util.concurrent.ExecutorService receiver,
                 java.util.Collection<? extends java.util.concurrent.Callable<Object>> tasks)

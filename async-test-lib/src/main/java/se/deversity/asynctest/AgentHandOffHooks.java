@@ -51,20 +51,16 @@ final class AgentHandOffHooks {
     }
 
     /**
-     * The futures an {@code allOf} waits for, and the work this thread knew to be behind each. It
-     * completes only once they all have, so observing it observes every one of them. An
+     * The futures an {@code allOf}, an {@code anyOf} or a copy waits for. An {@code allOf} completes only once
+     * they all have, so observing it observes every one of them. An
      * {@code anyOf} completes once one of them has, so observing it observes the ones that are
      * done when the observer looks: reading that a child is done is the read a join of it would
-     * make, whichever child completed the {@code anyOf}. Taken when
+     * make, whichever child completed the {@code anyOf}. Neither holds when a cancel, a timeout or a
+     * {@code complete} made it done ({@link FinishedFutures}). What is known of each child is looked up when
      * {@code allOf} is called, because a thread remembers only its last {@link Submissions#MAX_KEPT}
-     * submissions: a child submitted further back than that, like one this thread did not submit, is
-     * observed only through what a woven {@code complete} released to it.
+     * submissions.
      */
     static final class HandedAll extends Handed {
-
-        private final CompletableFuture<?>[] children;
-        private final @Nullable Handed[] work;
-        private final boolean onlyTheDone;
 
         HandedAll(CompletableFuture<?>[] children) {
             this(children, false);
@@ -76,68 +72,42 @@ final class AgentHandOffHooks {
          *                    for an {@code anyOf}
          */
         HandedAll(CompletableFuture<?>[] children, boolean onlyTheDone) {
-            this.onlyTheDone = onlyTheDone;
-            this.children = children.clone();
-            this.work = new Handed[children.length];
-            for (int i = 0; i < children.length; i++) {
-                work[i] = Submissions.peek(children[i]);
-            }
-        }
-
-        void observed() {
-            for (int i = 0; i < children.length; i++) {
-                if (!onlyTheDone || FinishedFutures.isDone(children[i])) {
-                    AgentConcurrencyUtilHooks.observed(children[i], work[i]);
-                }
-            }
+            super(new Outcome(onlyTheDone));
+            follow((Object[]) children.clone());
         }
     }
 
     /**
-     * Work handed to another thread, or to a later moment, with the stamp of the thread that ran
-     * it taken when it finished; {@code null} until then. The stamp is what a get or join on the
-     * thread that handed it over receives (#741).
+     * Work handed to another thread, or to a later moment, and the {@link Outcome} its future has: the stamp of
+     * the thread that ran it, taken when it finished, is what a get or join of the future receives (#741).
      */
     abstract static class Handed {
 
         /** Where task tokens come from; unique in the JVM, which is what the bridge matches on. */
         static final AtomicLong TOKENS = new AtomicLong();
 
-        private volatile HappensBefore.@Nullable Stamp finished;
-
-        /** Where a thread that did not hand this work over finds {@link #finished}, once its future is known. */
-        private volatile @Nullable Outcome outcome;
-
-        /** {@return the stamp the work finished with, {@code null} while it has not} */
-        final HappensBefore.@Nullable Stamp finished() {
-            return finished;
-        }
+        final Outcome outcome;
 
         /**
-         * Publishes the stamp the work finished with, before its future completes. When the future is done
-         * already, a {@code cancel}, a timeout or a {@code complete} did that, and whoever sees it done knows
-         * nothing of what this work did, unless the work itself did it: a woven {@code complete} released then, a
-         * {@code cancel} did not.
+         * The futures {@link #outcome} follows. It names them weakly, and what a woven {@code complete} released
+         * to one is collected with it, so they are held here for as long as the work is.
          */
-        final void finishedWith(HappensBefore.Stamp stamp) {
-            Outcome known = outcome;
-            if (known != null && known.isDone()) {
-                return;
-            }
-            finished = stamp;
-            known = outcome;
-            if (known != null) {
-                known.finished = stamp;
-            }
+        @SuppressWarnings({"UnusedVariable", "PMD.UnusedPrivateField", "PMD.SingularField"})
+        private @Nullable Object[] followed = {};
+
+        /** Work that is one task, whose end makes its future done. */
+        Handed() {
+            this(new Outcome(false));
         }
 
-        /** Ties this work to the future its executor returned; the work may have finished already. */
-        final void isBehind(Outcome made) {
-            outcome = made;
-            HappensBefore.Stamp done = finished; // written before outcome is read there, so one of the two sees the other
-            if (done != null) {
-                made.finished = done;
-            }
+        Handed(Outcome outcome) {
+            this.outcome = outcome;
+        }
+
+        /** Says which futures make the one in front of this work done, as the calling thread knows them. */
+        final void follow(@Nullable Object... futures) {
+            followed = futures;
+            outcome.follow(FinishedFutures.of(futures));
         }
     }
 
@@ -380,7 +350,7 @@ final class AgentHandOffHooks {
                 }
                 leavePool(entered, outer);
                 HappensBefore.release(pool);
-                finishedWith(HappensBefore.taskEnding(outerLaunch));
+                outcome.finishedWith(HappensBefore.taskEnding(outerLaunch));
                 TelemetryRegistry.taskEnded();
                 AgentConcurrencyUtilHooks.leaveTask(taskBefore);
                 AgentConcurrencyUtilHooks.mdcAtTaskEnd();
@@ -419,7 +389,7 @@ final class AgentHandOffHooks {
                 AgentConcurrencyUtilHooks.RUNNING_HANDED.set(outerRunning);
                 leavePool(entered, outer);
                 HappensBefore.release(pool);
-                finishedWith(HappensBefore.taskEnding(outerLaunch));
+                outcome.finishedWith(HappensBefore.taskEnding(outerLaunch));
                 TelemetryRegistry.taskEnded();
                 AgentConcurrencyUtilHooks.leaveTask(taskBefore);
                 AgentConcurrencyUtilHooks.mdcAtTaskEnd();
@@ -458,7 +428,7 @@ final class AgentHandOffHooks {
                 AgentConcurrencyUtilHooks.RUNNING_HANDED.set(outerRunning);
                 leavePool(entered, outer);
                 HappensBefore.release(pool);
-                finishedWith(HappensBefore.taskEnding(outerLaunch));
+                outcome.finishedWith(HappensBefore.taskEnding(outerLaunch));
                 TelemetryRegistry.taskEnded();
                 AgentConcurrencyUtilHooks.leaveTask(taskBefore);
                 AgentConcurrencyUtilHooks.mdcAtTaskEnd();
@@ -494,10 +464,6 @@ final class AgentHandOffHooks {
     abstract static class HandedStage extends Handed {
 
         private final HappensBefore.Stamp registered;
-        private final @Nullable Object source;
-        private final @Nullable Object other;
-        private final @Nullable Handed sourceWork;
-        private final @Nullable Handed otherWork;
         private final long token;
         private final @Nullable AsyncTestContext registeredIn;
 
@@ -509,32 +475,13 @@ final class AgentHandOffHooks {
         private @Nullable Object orderBefore;
 
         /**
-         * The {@code CompletableFuture} the function returned, for {@code thenCompose} and
-         * {@code exceptionallyCompose}: the stage completes when that one does (#741).
+         * The {@code CompletableFuture} a composing function returned, for {@code thenCompose} and
+         * {@code exceptionallyCompose}: the stage completes when that one does (#741). An inner
+         * {@code supplyAsync} task or stage completes its future in JDK code, with no woven {@code complete} to
+         * release anything, so what is known of it is looked up by the thread that ran the function, which
+         * remembers what it submitted. Used by that thread alone.
          */
-        volatile @Nullable Object composed;
-
-        /**
-         * The work behind {@link #composed}, when the function's thread submitted or registered
-         * it: an inner {@code supplyAsync} task or stage completes its future in JDK code, with
-         * no woven {@code complete} to release anything, so what it did reaches a later observer
-         * only through this. {@link Submissions} is per thread, so it is looked up on the thread
-         * that ran the function, and written before {@link #composed}.
-         */
-        volatile @Nullable Handed composedWork;
-
-        /**
-         * Orders the calling thread after the stage {@code work}'s function returned, when it is
-         * a composing stage: the stage completed when that inner one did.
-         */
-        static void followComposed(@Nullable Handed work) {
-            if (work instanceof HandedStage stage) {
-                Object inner = stage.composed;
-                if (inner != null) {
-                    AgentConcurrencyUtilHooks.observed(inner, stage.composedWork);
-                }
-            }
-        }
+        @Nullable Object composed;
 
         /**
          * Takes the registering thread's clock, on that thread.
@@ -544,10 +491,7 @@ final class AgentHandOffHooks {
          */
         HandedStage(@Nullable Object source, @Nullable Object other) {
             this.registered = HappensBefore.handOff();
-            this.source = source;
-            this.other = other;
-            this.sourceWork = source == null ? null : Submissions.peek(source);
-            this.otherWork = other == null ? null : Submissions.peek(other);
+            follow(source, other);
             this.token = TOKENS.incrementAndGet();
             this.registeredIn = AsyncTestContext.agentContext();
             this.order = registeredIn == null ? null : registeredIn.lockOrderValidator;
@@ -563,28 +507,8 @@ final class AgentHandOffHooks {
          */
         final @Nullable AsyncTestContext begin() {
             HappensBefore.receive(registered);
-            if (source != null) {
-                HappensBefore.acquire(source);
-            }
-            if (other != null) {
-                HappensBefore.acquire(other);
-            }
-            if (sourceWork instanceof HandedAll all) {
-                all.observed();
-            } else if (sourceWork != null) {
-                HappensBefore.receive(sourceWork.finished());
-            } else if (source != null) {
-                HappensBefore.receive(FinishedFutures.stampOf(source));
-            }
-            followComposed(sourceWork);
-            if (otherWork instanceof HandedAll all) {
-                all.observed();
-            } else if (otherWork != null) {
-                HappensBefore.receive(otherWork.finished());
-            } else if (other != null) {
-                HappensBefore.receive(FinishedFutures.stampOf(other));
-            }
-            followComposed(otherWork);
+            FinishedFutures.observedAll(outcome.follows());
+            follow(); // from here on the function makes the stage done, and a long chain keeps no stage before it
             AsyncTestContext lentBefore = AsyncTestContext.lend(registeredIn);
             orderBefore = LockOrderValidator.stageStarting(order, registeredUnder);
             TelemetryRegistry.taskStarted(token);
@@ -612,7 +536,9 @@ final class AgentHandOffHooks {
             if (callbacks != null) {
                 callbacks.recordExitCallback(Thread.currentThread());
             }
-            finishedWith(HappensBefore.handOff());
+            if (outcome.finishedWith(HappensBefore.handOff()) && composed != null) {
+                follow(composed);
+            }
             TelemetryRegistry.taskEnded();
             LockOrderValidator.taskEnded(orderBefore);
             AsyncTestContext.restoreLent(lentBefore);
@@ -624,6 +550,9 @@ final class AgentHandOffHooks {
             implements Function<Object, Object>, Consumer<Object>, BiConsumer<Object, Object>, Runnable {
 
         private final Object function;
+
+        /** Whether the stage waits for the future the function returns; a {@code thenApply} may return one too. */
+        private boolean composing;
 
         StageFunction(Object function, @Nullable Object source, @Nullable Object other) {
             super(source, other);
@@ -641,8 +570,7 @@ final class AgentHandOffHooks {
             AsyncTestContext lentBefore = begin();
             try {
                 Object result = ((Function<@Nullable Object, @Nullable Object>) function).apply(value);
-                if (result instanceof CompletableFuture) {
-                    composedWork = Submissions.peek(result);
+                if (composing && result instanceof CompletableFuture) {
                     composed = result;
                 }
                 return result;
@@ -686,6 +614,7 @@ final class AgentHandOffHooks {
         /** {@return this function as {@code thenCompose} takes it} */
         @SuppressWarnings("unchecked") // apply returns what the caller's function returned
         Function<Object, CompletionStage<Object>> composing() {
+            composing = true;
             return (Function<Object, CompletionStage<Object>>) (Function<?, ?>) this;
         }
 
@@ -698,6 +627,7 @@ final class AgentHandOffHooks {
         /** {@return this function as {@code exceptionallyCompose} takes it} */
         @SuppressWarnings("unchecked") // as composing and recovering together
         Function<Throwable, CompletionStage<Object>> recoveringBy() {
+            composing = true;
             return (Function<Throwable, CompletionStage<Object>>) (Function<?, ?>) this;
         }
 
@@ -756,9 +686,7 @@ final class AgentHandOffHooks {
      * <p>A future the JDK returns cannot carry the task's clock, and a map keyed by every future
      * would cost an entry per submission. What a get needs is almost always a future its own
      * thread submitted, so each thread keeps its last ones, up to {@link #MAX_KEPT}, and a get forgets the one it
-     * found. Any other get, on another thread or of a future no longer kept, asks
-     * {@link FinishedFutures}, which knows only the end of the work: what an {@code allOf} waited
-     * for, and the stage a composing function returned, are found on the submitting thread alone.
+     * found. Any other get, on another thread or of a future no longer kept, asks {@link FinishedFutures}.
      */
     static final class Submissions {
 
@@ -791,11 +719,7 @@ final class AgentHandOffHooks {
             mine.futures[mine.next] = future;
             mine.tasks[mine.next] = task;
             mine.next++;
-            if (!(task instanceof HandedAll)) {
-                Outcome outcome = new Outcome(future);
-                task.isBehind(outcome);
-                FinishedFutures.remember(future, outcome);
-            }
+            FinishedFutures.remember(future, task.outcome);
             return future;
         }
 

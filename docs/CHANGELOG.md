@@ -434,6 +434,26 @@ Releases 1.13.2 and older are in [CHANGELOG-ARCHIVE.md](CHANGELOG-ARCHIVE.md).
 
 ### Fixed
 
+- **`supplyAsync(work).exceptionally(handler).join()` is ordered after `work`.** With the agent, a stage whose
+  function is never called, an `exceptionally` after a success or a `thenApply` after a failure, ordered nobody
+  after the stage before it, so a plain field the task wrote and the code after the `join` read was reported as
+  a race. Any chain that ended in such a stage was affected, on the thread that built it and on others.
+
+- **A long chain of futures can be joined with the agent attached.** A loop of asynchronous steps,
+  `step().thenCompose(x -> loop(i + 1))`, 10,000 long, or an `allOf` of an `allOf` 3,000 deep, threw a
+  `StackOverflowError` from the woven `join`, although the same code returns without the agent.
+
+- **A task that cancels its own future is ordered before whoever finds it cancelled** (#2288). `Future.cancel` is
+  woven now and publishes what its thread did, as `complete` does. A `get` or `join` that throws the
+  `CancellationException` hears it too.
+
+- **An `allOf`, an `anyOf`, a `copy` or a composed stage that a cancel, a timeout or a `complete` made done no
+  longer orders its reader after the work behind it** (#2288). That work may be running still, so a race with it
+  was hidden.
+
+- **A future made of others orders a thread that did not make it.** What an `allOf` waited for, and the future a
+  composing function returned, were known to the thread that made the future alone.
+
 - **Correct code is no longer reported when the lock is one the JDK takes around it** (#1982, #2269).
   Nothing in `java.base` is woven, so with `fields=true` or `collections=true` these counted as
   unguarded, a `StringBuilder` in the first as a `VERDICT`:
