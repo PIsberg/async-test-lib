@@ -1104,7 +1104,9 @@ tasks of an `invokeAll`, which its caller comes after, and of an `invokeAny`, wh
 one it returned the value of, not after one still running (#2290). A `RecursiveTask` or `RecursiveAction` of a woven class starts
 ordered after the thread that forked or invoked it or gave it to a `ForkJoinPool`, and is ordered before whoever finds it done: a `join`,
 `get`, `invoke`, `invokeAll` or `quietlyJoin` that returned, an `isDone`, `isCompletedNormally` or `isCompletedAbnormally` that said yes, and, for every
-task of a pool, a `helpQuiesce` or `awaitQuiescence`. One that was cancelled while it ran orders nobody, and a `complete` orders the
+task of a pool that one of its threads ran, a `helpQuiesce` or an `awaitQuiescence` or `isQuiescent` that said yes. A pool counts its own
+threads only: a task that a thread from outside ran, as it helped the common pool or in an `invokeAll`, may still be under way, so two test
+threads that both fork into the common pool and wait for it to be quiescent can race. One that was cancelled while it ran orders nobody, and a `complete` orders the
 reader after the thread that called it (#2290). Each run of a `scheduleAtFixedRate` or `scheduleWithFixedDelay` task
 starts ordered after the call and the run before it. Whoever saw the pool terminated comes after every run, and a `get` that threw
 because a run failed comes after that one; a cancel waits for no run and orders nobody after one, except the one a pool makes itself

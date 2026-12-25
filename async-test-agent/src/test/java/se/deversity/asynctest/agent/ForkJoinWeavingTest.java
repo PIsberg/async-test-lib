@@ -16,9 +16,12 @@ import java.util.Set;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.CyclicBarrier;
 import java.util.concurrent.ForkJoinPool;
+import java.util.concurrent.ForkJoinTask;
+import java.util.concurrent.atomic.AtomicInteger;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 import static se.deversity.asynctest.agent.HandedOverTasksWeavingTest.await;
 import static se.deversity.asynctest.agent.HandedOverTasksWeavingTest.meet;
 import static se.deversity.asynctest.agent.HandedOverTasksWeavingTest.onAWorker;
@@ -122,6 +125,46 @@ class ForkJoinWeavingTest {
         }
         for (int i = 0; i < 20; i++) { // now a pool thread runs the task, now the one that waits
             assertEquals(List.of(), onAWorker(() -> new ForkJoinBean().updateOnceTheCommonPoolIsQuiet()), "the common pool");
+        }
+    }
+
+    @Test
+    @DisplayName("a pool that says it is quiescent orders its tasks before whoever asked")
+    void aPoolThatSaysSoOrdersItsTasks() throws InterruptedException {
+        assertEquals(List.of(), onAPool(pool -> new ForkJoinBean().updateOnceThePoolSaysSo(pool)));
+    }
+
+    @Test
+    @DisplayName("a class whose compute() is empty is woven as any other")
+    void anEmptyComputeIsWoven() throws InterruptedException {
+        CyclicBarrier both = new CyclicBarrier(2);
+        assertFalse(onAPool(pool -> new ForkJoinBean().raceBesideAnEmptyCompute(pool, () -> meet(both))).isEmpty());
+    }
+
+    @Test
+    @DisplayName("a task that is not followed is nobody's either when a thread runs it that waits inside one that is")
+    void anUnfollowedTaskIsNobodys() throws InterruptedException {
+        AtomicInteger helped = new AtomicInteger();
+        for (int i = 0; i < 20; i++) {
+            CountDownLatch forked = new CountDownLatch(1);
+            ForkJoinPool two = new ForkJoinPool(2);
+            try {
+                assertEquals(List.of(), onAWorker(() -> {
+                    int ran = new ForkJoinBean().updateInAnUnfollowedTask(two, forked::countDown, () -> await(forked),
+                            ForkJoinWeavingTest::waitUnseen);
+                    helped.addAndGet(ran == 1 ? 1 : 0);
+                    return ran;
+                }));
+            } finally {
+                two.shutdownNow();
+            }
+        }
+        assertTrue(helped.get() > 0, "the thread that waited never ran the task");
+    }
+
+    private static void waitUnseen(ForkJoinTask<?> task) {
+        while (!task.isDone()) {
+            Thread.onSpinWait();
         }
     }
 

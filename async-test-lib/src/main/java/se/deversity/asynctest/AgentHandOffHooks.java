@@ -490,6 +490,7 @@ final class AgentHandOffHooks {
                 }
                 leavePool(entered, outer);
                 HappensBefore.release(AgentConcurrencyUtilHooks.endedInto(pool));
+                AgentForkJoinHooks.endsInItsPool();
                 leaveForItsTaker();
                 outcome.finishedWith(HappensBefore.taskEnding(outerLaunch));
                 TelemetryRegistry.taskEnded();
@@ -529,6 +530,7 @@ final class AgentHandOffHooks {
                 ended(outerRunning);
                 leavePool(entered, outer);
                 HappensBefore.release(AgentConcurrencyUtilHooks.endedInto(pool));
+                AgentForkJoinHooks.endsInItsPool();
                 leaveForItsTaker();
                 outcome.finishedWith(HappensBefore.taskEnding(outerLaunch));
                 TelemetryRegistry.taskEnded();
@@ -568,6 +570,7 @@ final class AgentHandOffHooks {
                 ended(outerRunning);
                 leavePool(entered, outer);
                 HappensBefore.release(AgentConcurrencyUtilHooks.endedInto(pool));
+                AgentForkJoinHooks.endsInItsPool();
                 leaveForItsTaker();
                 outcome.finishedWith(HappensBefore.taskEnding(outerLaunch));
                 TelemetryRegistry.taskEnded();
@@ -678,6 +681,7 @@ final class AgentHandOffHooks {
             if (callbacks != null) {
                 callbacks.recordExitCallback(Thread.currentThread());
             }
+            AgentForkJoinHooks.endsInItsPool();
             if (outcome.finishedWith(HappensBefore.handOff()) && composed != null) {
                 if (FinishedFutures.isWaitedForItself(composed)) {
                     follow(composed);
@@ -986,6 +990,7 @@ final class AgentHandOffHooks {
                 failed = false;
             } finally {
                 HappensBefore.release(AgentConcurrencyUtilHooks.endedInto(pool));
+                AgentForkJoinHooks.endsInItsPool();
                 before = HappensBefore.taskSubmitted();
                 HappensBefore.Stamp ended = HappensBefore.taskEnding(outerLaunch);
                 RUNNING_REPEATED.set(outer);

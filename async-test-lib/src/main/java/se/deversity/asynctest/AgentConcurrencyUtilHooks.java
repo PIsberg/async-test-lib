@@ -1730,7 +1730,7 @@ public final class AgentConcurrencyUtilHooks {
         Object lockScope = FinishedFutures.isDone(receiver) ? null : LockOrderValidator.waitStarting();
         Object value;
         try {
-            value = receiver.join();
+            value = joined(receiver);
         } catch (CompletionException failed) {
             completionObserved(receiver);
             throw failed;
@@ -1743,6 +1743,37 @@ public final class AgentConcurrencyUtilHooks {
         }
         completionObserved(receiver);
         return value;
+    }
+
+    /** The join itself: what a pool thread runs meanwhile is not the run's it works for ({@link AgentForkJoinHooks}). */
+    private static @Nullable Object joined(CompletableFuture<Object> receiver) {
+        Object aside = AgentForkJoinHooks.waitStarting(receiver);
+        try {
+            return receiver.join();
+        } finally {
+            AgentForkJoinHooks.waitEnded(aside);
+        }
+    }
+
+    /** The get itself, as {@link #joined} is the join. */
+    private static @Nullable Object got(Future<Object> receiver) throws InterruptedException, ExecutionException {
+        Object aside = AgentForkJoinHooks.waitStarting(receiver);
+        try {
+            return receiver.get();
+        } finally {
+            AgentForkJoinHooks.waitEnded(aside);
+        }
+    }
+
+    /** The timed get itself, as {@link #joined} is the join. */
+    private static @Nullable Object got(Future<Object> receiver, long timeout, TimeUnit unit)
+            throws InterruptedException, ExecutionException, TimeoutException {
+        Object aside = AgentForkJoinHooks.waitStarting(receiver);
+        try {
+            return receiver.get(timeout, unit);
+        } finally {
+            AgentForkJoinHooks.waitEnded(aside);
+        }
     }
 
     /**
@@ -1766,7 +1797,7 @@ public final class AgentConcurrencyUtilHooks {
         Object lockScope = FinishedFutures.isDone(receiver) ? null : LockOrderValidator.waitStarting();
         Object value;
         try {
-            value = receiver.get();
+            value = got(receiver);
         } catch (ExecutionException failed) {
             completionObserved(receiver);
             failureRead(receiver);
@@ -1810,7 +1841,7 @@ public final class AgentConcurrencyUtilHooks {
         Object lockScope = FinishedFutures.isDone(receiver) ? null : LockOrderValidator.waitStarting();
         Object value;
         try {
-            value = receiver.get(timeout, unit);
+            value = got(receiver, timeout, unit);
         } catch (ExecutionException failed) {
             completionObserved(receiver);
             failureRead(receiver);

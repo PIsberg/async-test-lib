@@ -255,6 +255,9 @@ public final class AsyncTestContext {
      */
     private static final ThreadLocal<AsyncTestContext> LENT = new ThreadLocal<>();
 
+    /** This run, for {@link #weakly}. */
+    private final WeakReference<AsyncTestContext> weakly = new WeakReference<>(this);
+
     /** Holds detector instances; extracted to keep this class small. */
     private final DetectorRegistry registry;
 
@@ -1260,6 +1263,27 @@ public final class AsyncTestContext {
             SelfGuard.Scope.lend(context.sharingScope);
         }
         return before;
+    }
+
+    /**
+     * Has the calling thread work for nobody, unless it is a worker, while it waits inside a task it was lent for: the
+     * JDK has a {@code ForkJoin} worker run others' tasks meanwhile. Pair with {@link #restoreLent} in a {@code finally}.
+     *
+     * @return what the thread was lent, {@code null} when it was not, and then there is nothing to put back
+     */
+    static @Nullable AsyncTestContext setLoanAside() {
+        AsyncTestContext before = LENT.get();
+        if (before != null) {
+            LoanNumbers.begin(false);
+            LENT.remove();
+            SelfGuard.Scope.lend(null);
+        }
+        return before;
+    }
+
+    /** {@return this run, for what outlives it and must not keep it} */
+    WeakReference<AsyncTestContext> weakly() {
+        return weakly;
     }
 
     /**

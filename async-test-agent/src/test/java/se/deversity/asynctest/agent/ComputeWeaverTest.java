@@ -1,8 +1,14 @@
 package se.deversity.asynctest.agent;
 
 import net.bytebuddy.ByteBuddy;
+import net.bytebuddy.asm.AsmVisitorWrapper;
+import net.bytebuddy.description.field.FieldDescription;
+import net.bytebuddy.description.field.FieldList;
+import net.bytebuddy.description.method.MethodList;
+import net.bytebuddy.description.type.TypeDescription;
 import net.bytebuddy.dynamic.ClassFileLocator;
 import net.bytebuddy.dynamic.loading.ByteArrayClassLoader;
+import net.bytebuddy.implementation.Implementation;
 import net.bytebuddy.pool.TypePool;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -19,6 +25,7 @@ import java.util.Map;
 import java.util.Queue;
 import java.util.concurrent.ConcurrentLinkedQueue;
 import java.util.concurrent.ForkJoinTask;
+import java.util.concurrent.RecursiveAction;
 import java.util.concurrent.RecursiveTask;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -121,7 +128,8 @@ class ComputeWeaverTest {
 
     private static Object made(Class<?> type, Integer way) throws Exception {
         ClassLoader loader = new ByteArrayClassLoader.ChildFirst(ComputeWeaverTest.class.getClassLoader(),
-                Map.of(Shapes.class.getName(), woven(Shapes.class), Above.class.getName(), woven(Above.class)),
+                Map.of(Shapes.class.getName(), woven(Shapes.class), Above.class.getName(), woven(Above.class),
+                        Empty.class.getName(), woven(Empty.class)),
                 ByteArrayClassLoader.PersistenceHandler.MANIFEST);
         return loader.loadClass(type.getName()).getConstructor(Integer.class).newInstance(way);
     }
@@ -239,6 +247,51 @@ class ComputeWeaverTest {
         compute.visitEnd();
         writer.visitEnd();
         return writer.toByteArray();
+    }
+
+    /** Does nothing at all. */
+    public static class Empty extends RecursiveAction {
+        public Empty(Integer way) {
+        }
+
+        @Override
+        protected void compute() {
+        }
+    }
+
+    @Test
+    @DisplayName("an empty compute() says that its handler needs a stack, for whoever reads the class next")
+    void anEmptyComputeCanBeReadAgain() throws Exception {
+        List<Integer> stack = new ArrayList<>();
+        new ByteBuddy().redefine(Empty.class).visit(new AsmVisitorWrapper.AbstractBase() {
+            @Override
+            public net.bytebuddy.jar.asm.ClassVisitor wrap(TypeDescription type, net.bytebuddy.jar.asm.ClassVisitor next,
+                                                          Implementation.Context context, TypePool pool,
+                                                          FieldList<FieldDescription.InDefinedShape> fields, MethodList<?> methods,
+                                                          int writerFlags, int readerFlags) {
+                // stands after the weaver, and sees the numbers it hands on
+                return ComputeWeaver.of(Hooks.class).wrap(type, new net.bytebuddy.jar.asm.ClassVisitor(Opcodes.ASM9, next) {
+                    @Override
+                    public net.bytebuddy.jar.asm.MethodVisitor visitMethod(int access, String name, String descriptor,
+                                                                          String signature, String[] exceptions) {
+                        return new net.bytebuddy.jar.asm.MethodVisitor(Opcodes.ASM9,
+                                super.visitMethod(access, name, descriptor, signature, exceptions)) {
+                            @Override
+                            public void visitMaxs(int maxStack, int maxLocals) {
+                                if ("compute".equals(name)) {
+                                    stack.add(maxStack);
+                                }
+                                super.visitMaxs(maxStack, maxLocals);
+                            }
+                        };
+                    }
+                }, context, pool, fields, methods, writerFlags, readerFlags);
+            }
+        }).make();
+        assertEquals(List.of(1), stack);
+        CALLED.clear();
+        ((ForkJoinTask<?>) made(Empty.class, 0)).invoke();
+        assertEquals(List.of("start", "end"), List.copyOf(CALLED));
     }
 
     @Test

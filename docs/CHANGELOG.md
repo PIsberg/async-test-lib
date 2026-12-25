@@ -20,7 +20,8 @@ Releases 1.13.2 and older are in [CHANGELOG-ARCHIVE.md](CHANGELOG-ARCHIVE.md).
 
 - **A race between `RecursiveTask`s or `RecursiveAction`s is reported** (#2290). With `collections=true` the agent follows a task of a woven
   class from its `fork`, `invoke`, `invokeAll` or `ForkJoinPool.submit`, `invoke` or `execute` to whoever joins it, so two tasks that update the
-  same field, or a task and the one that forked it before the `join`, are seen. A `CountedCompleter` and a task made with `ForkJoinTask.adapt` are still
+  same field, or a task and the one that forked it before the `join`, are seen. Whoever finds a pool quiescent comes after what its threads ran,
+  but not after a task that a thread from outside helped with, which the pool does not wait for. A `CountedCompleter` and a task made with `ForkJoinTask.adapt` are still
   not followed.
 
 - **More ways to ask whether another thread is through order the one that asks.** With the agent, code that polled

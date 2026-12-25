@@ -59,10 +59,11 @@ public final class WeakInstances<V> {
      *
      * @param instance compared by reference
      * @param state    its new state
+     * @return the one it had, {@code null} for none
      */
-    public void put(Object instance, V state) {
+    public @Nullable V put(Object instance, V state) {
         dropCollected();
-        states.put(new IdentityKey.Weak(instance, collected), state);
+        return states.put(new IdentityKey.Weak(instance, collected), state);
     }
 
     /**

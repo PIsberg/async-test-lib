@@ -1796,6 +1796,7 @@ final class CollectionAccessWeaver {
             Entry.staticCall(java.util.concurrent.ForkJoinTask.class, "helpQuiesce", "helpQuiesce"),
             Entry.call(java.util.concurrent.ForkJoinPool.class, "awaitQuiescence", "awaitQuiescence",
                     long.class, TimeUnit.class),
+            Entry.call(java.util.concurrent.ForkJoinPool.class, "isQuiescent", "isQuiescent"),
             Entry.call(java.util.concurrent.ForkJoinPool.class, "invoke", "poolInvoke", java.util.concurrent.ForkJoinTask.class),
             Entry.call(java.util.concurrent.ForkJoinPool.class, "submit", "poolSubmit", java.util.concurrent.ForkJoinTask.class),
             Entry.call(java.util.concurrent.ForkJoinPool.class, "lazySubmit", "poolLazySubmit",

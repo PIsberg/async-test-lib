@@ -167,7 +167,7 @@ final class ComputeWeaver implements AsmVisitorWrapper {
             }
             ended();
             super.visitInsn(Opcodes.ATHROW);
-            super.visitMaxs(maxStack, maxLocals);
+            super.visitMaxs(Math.max(maxStack, 1), maxLocals); // an empty body has none, and the handler starts with one
         }
 
         private void ended() {

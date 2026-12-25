@@ -10,9 +10,12 @@ import se.deversity.asynctest.telemetry.ControlledSchedule;
 import se.deversity.asynctest.telemetry.Perturbation;
 import se.deversity.asynctest.telemetry.TelemetryRegistry;
 
+import java.lang.ref.WeakReference;
 import java.util.Collection;
 import java.util.concurrent.ForkJoinPool;
 import java.util.concurrent.ForkJoinTask;
+import java.util.concurrent.ForkJoinWorkerThread;
+import java.util.concurrent.Future;
 import java.util.concurrent.RecursiveAction;
 import java.util.concurrent.RecursiveTask;
 import java.util.concurrent.TimeUnit;
@@ -33,6 +36,9 @@ import java.util.concurrent.TimeUnit;
  * <p>The tasks stay outside a controlled round, as the ones of an {@code invokeAll} do: who waits for one waits
  * inside the JDK.
  *
+ * <p>A pool thread that waits inside a task runs others meanwhile, and those may be nobody's that is followed. So what
+ * the thread does for a run is set aside for the wait ({@link #waitStarting}); a task handed over in a run brings its own.
+ *
  * @since 1.17.0
  */
 @API(status = Status.INTERNAL, since = "1.17.0")
@@ -45,13 +51,13 @@ public final class AgentForkJoinHooks {
     private static final class HandOver {
         private final HappensBefore.Stamp submitted = HappensBefore.taskSubmitted();
         private final long token = AgentHandOffHooks.Handed.TOKENS.incrementAndGet();
-        private final @Nullable AsyncTestContext submittedIn = AsyncTestContext.agentContext();
+        /** Weakly: a task that never runs stays in {@link #HANDED_OVER} for as long as the program keeps it. */
+        private final @Nullable WeakReference<AsyncTestContext> submittedIn = here();
         private final @Nullable Object perturbed = Perturbation.submitting();
-        /** Whose queue the task is in, {@code null} when it is in none. */
-        private final @Nullable ForkJoinPool pool;
 
-        private HandOver(@Nullable ForkJoinPool pool) {
-            this.pool = pool;
+        private static @Nullable WeakReference<AsyncTestContext> here() {
+            AsyncTestContext context = AsyncTestContext.agentContext();
+            return context == null ? null : context.weakly();
         }
     }
 
@@ -69,7 +75,6 @@ public final class AgentForkJoinHooks {
         private @Nullable AsyncTestContext lentBefore;
         private @Nullable Object orderBefore;
         private @Nullable Object pausedBefore;
-        private @Nullable ForkJoinPool pool;
 
         private Computing(@Nullable Computing outer, @Nullable ForkJoinTask<?> task) {
             this.outer = outer;
@@ -77,20 +82,19 @@ public final class AgentForkJoinHooks {
         }
 
         private void starts(HandOver handOver) {
-            pool = handOver.pool;
+            AsyncTestContext submittedIn = handOver.submittedIn == null ? null : handOver.submittedIn.get();
             pausedBefore = Perturbation.taskStarting(handOver.perturbed);
             outerLaunch = HappensBefore.taskStarting(handOver.submitted);
-            lentBefore = AsyncTestContext.lend(handOver.submittedIn);
+            lentBefore = AsyncTestContext.lend(submittedIn);
             // Without the locks it was handed over under: who joins it may run it, and holds them itself then.
-            orderBefore = LockOrderValidator.taskStarting(
-                    handOver.submittedIn == null ? null : handOver.submittedIn.lockOrderValidator, null);
+            orderBefore = LockOrderValidator.taskStarting(submittedIn == null ? null : submittedIn.lockOrderValidator, null);
             TelemetryRegistry.taskStarted(handOver.token);
         }
 
         private void ends(ForkJoinTask<?> done) {
             // Before the JDK marks the task as done, so whoever finds it done finds this.
             HappensBefore.release(done);
-            HappensBefore.release(pool); // for whoever waits until it is quiescent: that thread may be the one that ran this
+            endsInItsPool();
             HappensBefore.taskEnding(outerLaunch);
             TelemetryRegistry.taskEnded();
             LockOrderValidator.taskEnded(orderBefore);
@@ -102,10 +106,56 @@ public final class AgentForkJoinHooks {
     private static final ThreadLocal<@Nullable Computing> COMPUTING = new ThreadLocal<>();
 
     /**
+     * Orders whoever finds the pool of the calling thread quiescent after the task that ends on it. A thread outside of
+     * a pool, which helps one or runs a task itself, is none of those a pool waits for.
+     */
+    static void endsInItsPool() {
+        HappensBefore.release(ForkJoinTask.getPool());
+    }
+
+    /** What {@link #waitStarting} set aside: whether the accesses were a run's, whose hooks' run it was, and its lock order. */
+    private record SetAside(boolean task, @Nullable AsyncTestContext lent, @Nullable Object order) {
+    }
+
+    /**
+     * Notes that the calling thread is about to wait inside the JDK: a pool thread runs others' tasks meanwhile, which
+     * are not part of the run it works for just now. Those that were handed over in a run say so themselves.
+     *
+     * @param awaited what it waits for, if that is one future; one that is done already is not waited for
+     * @return what to hand {@link #waitEnded}
+     */
+    static @Nullable Object waitStarting(@Nullable Future<?> awaited) {
+        if (!(Thread.currentThread() instanceof ForkJoinWorkerThread) 
+                || (awaited != null && FinishedFutures.isDone(awaited))) {
+            return null;
+        }
+        boolean task = TelemetryRegistry.taskSetAside();
+        AsyncTestContext lent = AsyncTestContext.setLoanAside();
+        return task || lent != null ? new SetAside(task, lent, LockOrderValidator.taskStarting(null, null)) : null;
+    }
+
+    /**
+     * Ends what {@link #waitStarting} began.
+     *
+     * @param before what it returned
+     */
+    static void waitEnded(@Nullable Object before) {
+        if (before instanceof SetAside aside) {
+            LockOrderValidator.taskEnded(aside.order);
+            if (aside.lent != null) {
+                AsyncTestContext.restoreLent(aside.lent);
+            }
+            if (aside.task) {
+                TelemetryRegistry.taskEnded();
+            }
+        }
+    }
+
+    /**
      * The start of the {@code compute()} of a {@code RecursiveTask} or {@code RecursiveAction}. Each is followed by one
      * {@link #computeEnded}, however it ends.
      *
-     * @param task the task
+     * @param task whose {@code compute()} it is
      */
     public static void computeStarting(ForkJoinTask<?> task) {
         HandOver handOver = HANDED_OVER.remove(task);
@@ -132,22 +182,24 @@ public final class AgentForkJoinHooks {
         }
     }
 
-    /** Called before the calling thread forks {@code task}, into the pool it is in or else the common one. */
-    private static void forking(@Nullable ForkJoinTask<?> task) {
-        ForkJoinPool mine = ForkJoinTask.getPool();
-        handing(task, mine == null ? ForkJoinPool.commonPool() : mine);
-    }
-
-    /** Called before {@code task} is handed to {@code pool}: another thread may run it before the call returns. */
-    private static void handing(@Nullable ForkJoinTask<?> task, @Nullable ForkJoinPool pool) {
+    /**
+     * Called before {@code task} is handed over: another thread may run it before the call returns. If it was before,
+     * and never started, the calling thread took it out of a queue, and so comes after the one that put it there.
+     */
+    private static void handing(@Nullable ForkJoinTask<?> task) {
         if (task instanceof RecursiveTask || task instanceof RecursiveAction) {
-            HandOver handOver = new HandOver(pool);
-            HANDED_OVER.put(task, handOver);
+            HandOver handOver = new HandOver();
+            HandOver before = HANDED_OVER.put(task, handOver);
+            if (before != null) {
+                HappensBefore.receive(before.submitted);
+                handOver = new HandOver();
+                HANDED_OVER.put(task, handOver);
+            }
             TelemetryRegistry.taskSubmitted(handOver.token);
         }
     }
 
-    /** The pool did not take {@code task}. */
+    /** {@code task} was not taken, or is over and done with: nobody will ask for its hand-over. */
     private static void refused(@Nullable ForkJoinTask<?> task) {
         if (task != null) {
             HANDED_OVER.remove(task);
@@ -169,7 +221,7 @@ public final class AgentForkJoinHooks {
      */
     public static ForkJoinTask<Object> fork(ForkJoinTask<Object> receiver) {
         ControlledSchedule.point();
-        forking(receiver);
+        handing(receiver);
         boolean taken = false;
         try {
             ForkJoinTask<Object> forked = receiver.fork();
@@ -190,9 +242,11 @@ public final class AgentForkJoinHooks {
      */
     public static @Nullable Object join(ForkJoinTask<Object> receiver) {
         ControlledSchedule.point();
+        Object aside = waitStarting(receiver);
         try {
             return receiver.join();
         } finally {
+            waitEnded(aside);
             waited(receiver);
         }
     }
@@ -204,7 +258,12 @@ public final class AgentForkJoinHooks {
      */
     public static void quietlyJoin(ForkJoinTask<?> receiver) {
         ControlledSchedule.point();
-        receiver.quietlyJoin();
+        Object aside = waitStarting(receiver);
+        try {
+            receiver.quietlyJoin();
+        } finally {
+            waitEnded(aside);
+        }
         waited(receiver);
     }
 
@@ -219,7 +278,13 @@ public final class AgentForkJoinHooks {
      */
     public static boolean quietlyJoin(ForkJoinTask<?> receiver, long timeout, TimeUnit unit) throws InterruptedException {
         ControlledSchedule.point();
-        boolean done = receiver.quietlyJoin(timeout, unit);
+        Object aside = waitStarting(receiver);
+        boolean done;
+        try {
+            done = receiver.quietlyJoin(timeout, unit);
+        } finally {
+            waitEnded(aside);
+        }
         waited(done ? receiver : null);
         return done;
     }
@@ -234,7 +299,13 @@ public final class AgentForkJoinHooks {
      */
     public static boolean quietlyJoinUninterruptibly(ForkJoinTask<?> receiver, long timeout, TimeUnit unit) {
         ControlledSchedule.point();
-        boolean done = receiver.quietlyJoinUninterruptibly(timeout, unit);
+        Object aside = waitStarting(receiver);
+        boolean done;
+        try {
+            done = receiver.quietlyJoinUninterruptibly(timeout, unit);
+        } finally {
+            waitEnded(aside);
+        }
         waited(done ? receiver : null);
         return done;
     }
@@ -247,10 +318,11 @@ public final class AgentForkJoinHooks {
      */
     public static @Nullable Object invoke(ForkJoinTask<Object> receiver) {
         ControlledSchedule.point();
-        handing(receiver, null);
+        handing(receiver);
         try {
             return receiver.invoke();
         } finally {
+            refused(receiver); // unless it ran, when there is nothing left to forget
             waited(receiver);
         }
     }
@@ -262,8 +334,12 @@ public final class AgentForkJoinHooks {
      */
     public static void quietlyInvoke(ForkJoinTask<?> receiver) {
         ControlledSchedule.point();
-        handing(receiver, null);
-        receiver.quietlyInvoke();
+        handing(receiver);
+        try {
+            receiver.quietlyInvoke();
+        } finally {
+            refused(receiver);
+        }
         waited(receiver);
     }
 
@@ -275,11 +351,13 @@ public final class AgentForkJoinHooks {
      */
     public static void invokeAll(ForkJoinTask<?> one, ForkJoinTask<?> other) {
         ControlledSchedule.point();
-        forking(one);
-        forking(other);
+        handing(one);
+        handing(other);
+        Object aside = waitStarting(null);
         try {
             ForkJoinTask.invokeAll(one, other);
         } finally {
+            waitEnded(aside);
             waited(one);
             waited(other);
         }
@@ -288,7 +366,7 @@ public final class AgentForkJoinHooks {
     /**
      * Weaves {@code ForkJoinTask.invokeAll(ForkJoinTask...)}, as {@link #invokeAll(ForkJoinTask, ForkJoinTask)}.
      *
-     * @param tasks the tasks
+     * @param tasks run by the calling thread or by others
      */
     public static void invokeAll(ForkJoinTask<?>... tasks) {
         ControlledSchedule.point();
@@ -298,7 +376,7 @@ public final class AgentForkJoinHooks {
     /**
      * Weaves {@code ForkJoinTask.invokeAll(Collection)}, as {@link #invokeAll(ForkJoinTask, ForkJoinTask)}.
      *
-     * @param tasks the tasks
+     * @param tasks run by the calling thread or by others
      * @return {@code tasks}
      */
     public static Collection<ForkJoinTask<?>> invokeAll(Collection<ForkJoinTask<?>> tasks) {
@@ -311,11 +389,13 @@ public final class AgentForkJoinHooks {
     private static void invokeEach(ForkJoinTask<?>[] tasks) {
         ForkJoinTask<?>[] given = tasks.clone(); // the program may change its own meanwhile
         for (ForkJoinTask<?> task : given) {
-            forking(task);
+            handing(task);
         }
+        Object aside = waitStarting(null);
         try {
             ForkJoinTask.invokeAll(tasks);
         } finally {
+            waitEnded(aside);
             for (ForkJoinTask<?> task : given) {
                 waited(task);
             }
@@ -407,9 +487,27 @@ public final class AgentForkJoinHooks {
      */
     public static void helpQuiesce() {
         ControlledSchedule.point();
-        ForkJoinTask.helpQuiesce();
+        Object aside = waitStarting(null);
+        try {
+            ForkJoinTask.helpQuiesce();
+        } finally {
+            waitEnded(aside);
+        }
         ForkJoinPool pool = ForkJoinTask.getPool();
         HappensBefore.acquire(pool == null ? ForkJoinPool.commonPool() : pool);
+    }
+
+    /**
+     * Weaves {@code ForkJoinPool.isQuiescent()}: a {@code true} orders the calling thread as {@link #helpQuiesce} does.
+     *
+     * @param receiver the pool
+     * @return whether it has nothing to do
+     */
+    public static boolean isQuiescent(ForkJoinPool receiver) {
+        ControlledSchedule.point();
+        boolean quiescent = receiver.isQuiescent();
+        HappensBefore.acquire(quiescent ? receiver : null);
+        return quiescent;
     }
 
     /**
@@ -422,7 +520,13 @@ public final class AgentForkJoinHooks {
      */
     public static boolean awaitQuiescence(ForkJoinPool receiver, long timeout, TimeUnit unit) {
         ControlledSchedule.point();
-        boolean quiescent = receiver.awaitQuiescence(timeout, unit);
+        Object aside = waitStarting(null);
+        boolean quiescent;
+        try {
+            quiescent = receiver.awaitQuiescence(timeout, unit);
+        } finally {
+            waitEnded(aside);
+        }
         HappensBefore.acquire(quiescent ? receiver : null);
         return quiescent;
     }
@@ -431,16 +535,18 @@ public final class AgentForkJoinHooks {
      * Weaves {@code ForkJoinPool.invoke(ForkJoinTask)}: a submit and a join.
      *
      * @param receiver the pool
-     * @param task     the task
+     * @param task     what the pool is to run
      * @return its result
      */
     public static @Nullable Object poolInvoke(ForkJoinPool receiver, ForkJoinTask<Object> task) {
         ControlledSchedule.point();
-        handing(task, receiver);
+        handing(task);
+        Object aside = waitStarting(null);
         try {
             return receiver.invoke(task);
         } finally {
-            refused(task); // unless it ran, when there is nothing left to forget
+            waitEnded(aside);
+            refused(task);
             waited(task);
         }
     }
@@ -449,12 +555,12 @@ public final class AgentForkJoinHooks {
      * Weaves {@code ForkJoinPool.submit(ForkJoinTask)}, as {@link #fork}.
      *
      * @param receiver the pool
-     * @param task     the task
+     * @param task     what the pool is to run
      * @return the task
      */
     public static ForkJoinTask<Object> poolSubmit(ForkJoinPool receiver, ForkJoinTask<Object> task) {
         ControlledSchedule.point();
-        handing(task, receiver);
+        handing(task);
         boolean taken = false;
         try {
             ForkJoinTask<Object> submitted = receiver.submit(task);
@@ -471,12 +577,12 @@ public final class AgentForkJoinHooks {
      * Weaves {@code ForkJoinPool.lazySubmit(ForkJoinTask)}, as {@link #fork}.
      *
      * @param receiver the pool
-     * @param task     the task
+     * @param task     what the pool is to run
      * @return the task
      */
     public static ForkJoinTask<Object> poolLazySubmit(ForkJoinPool receiver, ForkJoinTask<Object> task) {
         ControlledSchedule.point();
-        handing(task, receiver);
+        handing(task);
         boolean taken = false;
         try {
             ForkJoinTask<Object> submitted = receiver.lazySubmit(task);
@@ -493,12 +599,12 @@ public final class AgentForkJoinHooks {
      * Weaves {@code ForkJoinPool.externalSubmit(ForkJoinTask)}, as {@link #fork}.
      *
      * @param receiver the pool
-     * @param task     the task
+     * @param task     what the pool is to run
      * @return the task
      */
     public static ForkJoinTask<Object> poolExternalSubmit(ForkJoinPool receiver, ForkJoinTask<Object> task) {
         ControlledSchedule.point();
-        handing(task, receiver);
+        handing(task);
         boolean taken = false;
         try {
             ForkJoinTask<Object> submitted = receiver.externalSubmit(task);
@@ -515,11 +621,11 @@ public final class AgentForkJoinHooks {
      * Weaves {@code ForkJoinPool.execute(ForkJoinTask)}, as {@link #fork}.
      *
      * @param receiver the pool
-     * @param task     the task
+     * @param task     what the pool is to run
      */
     public static void poolExecute(ForkJoinPool receiver, ForkJoinTask<?> task) {
         ControlledSchedule.point();
-        handing(task, receiver);
+        handing(task);
         boolean taken = false;
         try {
             receiver.execute(task);

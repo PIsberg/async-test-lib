@@ -9,6 +9,7 @@ import java.util.concurrent.RecursiveAction;
 import java.util.concurrent.RecursiveTask;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
+import java.util.function.Consumer;
 
 /** Work split into fork/join tasks, with and without the race (#2290). */
 public class ForkJoinBean {
@@ -290,6 +291,65 @@ public class ForkJoinBean {
             return pool.awaitTermination(10, TimeUnit.SECONDS) ? ++box.value : -1;
         }
         return pool.awaitQuiescence(10, TimeUnit.SECONDS) ? ++box.value : -1;
+    }
+
+    /** Updates once the pool says that it has nothing to do. */
+    public int updateOnceThePoolSaysSo(ForkJoinPool pool) {
+        pool.execute(new Update(box, () -> { }, false));
+        while (!pool.isQuiescent()) {
+            Thread.onSpinWait();
+        }
+        return ++box.value;
+    }
+
+    /** Does nothing, and has nothing to say about the stack its class file needs. */
+    private static final class Nothing extends RecursiveAction {
+        @Override
+        protected void compute() {
+        }
+
+        private static int update(Box box) {
+            return ++box.value;
+        }
+    }
+
+    /** Has two threads race in a class whose {@code compute()} is empty. */
+    public int raceBesideAnEmptyCompute(ForkJoinPool pool, Runnable meet) {
+        new Nothing().invoke();
+        return pool.invoke(new Root(() -> {
+            ForkJoinTask<Integer> forked = new Root(() -> {
+                meet.run();
+                return Nothing.update(box);
+            }).fork();
+            meet.run();
+            return Nothing.update(box) + forked.join();
+        }));
+    }
+
+    /**
+     * Has the thread that waits for one task run what that task forked: an update in a task that is not followed, after
+     * one the task made itself. {@code forked} says that both are, and {@code untilForked} waits for that.
+     *
+     * @return whether that thread ran it, 1 for yes
+     */
+    public int updateInAnUnfollowedTask(ForkJoinPool pool, Runnable forked, Runnable untilForked, Consumer<ForkJoinTask<?>> untilDone) {
+        Thread[] ran = new Thread[1];
+        return pool.invoke(new Root(() -> {
+            ForkJoinTask<Integer> left = new Root(() -> {
+                box.value++;
+                ForkJoinTask<?> unfollowed = ForkJoinTask.adapt(() -> {
+                    ran[0] = Thread.currentThread();
+                    box.value++;
+                }).fork();
+                forked.run();
+                untilDone.accept(unfollowed);
+                unfollowed.join();
+                return ++box.value;
+            }).fork();
+            untilForked.run();
+            left.join();
+            return ran[0] == Thread.currentThread() ? 1 : 2;
+        }));
     }
 
     /** Forks from outside of any pool, and helps the common one until it has nothing to do. */

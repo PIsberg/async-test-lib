@@ -167,9 +167,9 @@ or `lock::lock` compiles to an `invokedynamic`, and the JVM makes the call from 
   unjudged is a helper thread still blocked when the run is analysed, in a `wait`, an `await` or
   a `CountDownLatch.await`: it may be signalled or counted down after the run, so it is neither a
   lost signal nor a missing countdown (`LatchMisuseDetector` records such a thread's await only
-  once it has come back). Attribution goes by thread, not by task: a fork-join
-  worker that, while waiting inside a task of the run, helps with work the run did not hand it (a
-  parallel stream's subtasks, say) has that work counted as the run's, which can only add a
+  once it has come back). A fork-join worker that waits inside a task of the run, in a woven `join`, `get`, `invokeAll` or
+  `helpQuiesce`, works for nobody meanwhile, unless what it helps with was handed over in a run (#2290). In a wait in unwoven code, or in a
+  terminal operation of a parallel stream, what it helps with counts as the run's, which can only add a
   finding. A thread started in unwoven code is never attributed: telling it apart would need a
   check on every access or an inherited attribution that pool threads would carry into later runs.
   The same holds for a task that unwoven code hands to a pool: the JDK's `HttpClient` hands a

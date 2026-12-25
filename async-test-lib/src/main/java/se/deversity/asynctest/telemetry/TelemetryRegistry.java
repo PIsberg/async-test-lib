@@ -8771,6 +8771,24 @@ public final class TelemetryRegistry {
     }
 
     /**
+     * Records that what the calling thread does next is not the handed task's it is running, as a pool thread runs
+     * others' tasks while it waits inside one (#2290). A task handed over in a run says so itself.
+     *
+     * @return whether it runs one, and then {@link #taskEnded} must follow on the same thread
+     * @since 1.17.0
+     */
+    public static boolean taskSetAside() {
+        if (TASK_DEPTH.get()[0] == 0) {
+            return false;
+        }
+        taskStarted(NO_TASK);
+        return true;
+    }
+
+    /** The token of no task: nobody submits it, so what a thread does under it is no run's. */
+    private static final long NO_TASK = 0L;
+
+    /**
      * Records that the calling thread finished the task it began last (#745), and how many handed
      * tasks it is still running (#834).
      *
