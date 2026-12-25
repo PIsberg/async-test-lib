@@ -513,7 +513,8 @@ Releases 1.13.2 and older are in [CHANGELOG-ARCHIVE.md](CHANGELOG-ARCHIVE.md).
 - **Whoever finds a pool shut down comes after the thread that shut it down.** `results.add(last); pool.shutdown();` on one thread, and a read of
   `results` on another after `pool.isShutdown()`, `isTerminating()`, `isTerminated()` or `awaitTermination` said yes, or after the pool refused a
   task, was reported as a race. A periodic or delayed task that a shut-down pool cancelled orders its reader the same way. What a pool's own
-  `shutdown()` does before its super call counts, and a second `shutdown()`, which changes nothing, orders nobody. And `((Future<?>) task).cancel(false)` on what `shutdownNow()` handed back comes
+  `shutdown()` does before its super call counts, and a second `shutdown()`, which changes nothing, orders nobody. A `shutdownNow()` by a thread that lost patience
+  after the `shutdown()` comes before whoever finds the pool ended. A handler that a shut-down pool calls with a refused task comes after the shutdown too. And `((Future<?>) task).cancel(false)` on what `shutdownNow()` handed back comes
   after the task's last run.
 
 - **Whoever finds a thread interrupted comes after the thread that interrupted it.** `reason = "stop"; worker.interrupt();` and a read of

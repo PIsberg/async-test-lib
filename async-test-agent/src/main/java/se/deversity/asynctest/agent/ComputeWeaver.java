@@ -14,6 +14,7 @@ import net.bytebuddy.jar.asm.Opcodes;
 import net.bytebuddy.jar.asm.Type;
 import net.bytebuddy.pool.TypePool;
 
+import java.util.Collection;
 import java.util.Set;
 import java.util.concurrent.ForkJoinPool;
 import java.util.concurrent.ForkJoinTask;
@@ -51,6 +52,12 @@ final class ComputeWeaver implements AsmVisitorWrapper {
     private static final Set<String> POLLS = Set.of("pollTask", "pollNextLocalTask", "pollSubmission");
     private static final String POLL_DESCRIPTOR = "()Ljava/util/concurrent/ForkJoinTask;";
 
+    /** The method of a pool that takes all it can, into a collection, and the hook that is given both that and its answer. */
+    private static final String DRAIN = "drainTasksTo";
+    private static final String DRAIN_DESCRIPTOR = "(Ljava/util/Collection;)I";
+    private static final String DRAINED = "drained";
+    private static final String DRAINED_DESCRIPTOR = "(Ljava/util/Collection;I)I";
+
     private static final Object[] NOTHING = {};
     private static final Object[] ONE_THROWABLE = {"java/lang/Throwable"};
 
@@ -71,6 +78,7 @@ final class ComputeWeaver implements AsmVisitorWrapper {
             hooks.getMethod(STARTING, ForkJoinTask.class);
             hooks.getMethod(ENDED);
             hooks.getMethod(POLLED, ForkJoinTask.class);
+            hooks.getMethod(DRAINED, Collection.class, int.class);
             return new ComputeWeaver(Type.getInternalName(hooks));
         } catch (NoSuchMethodException e) {
             throw new IllegalStateException("no compute hooks on " + hooks.getName()
@@ -152,8 +160,15 @@ final class ComputeWeaver implements AsmVisitorWrapper {
 
         @Override
         public void visitMethodInsn(int opcode, String owner, String name, String descriptor, boolean isInterface) {
+            boolean drains = DRAIN.equals(name) && DRAIN_DESCRIPTOR.equals(descriptor);
+            if (drains) {
+                polls = true;
+                super.visitInsn(Opcodes.DUP_X1); // the collection, below the pool, for the hook
+            }
             super.visitMethodInsn(opcode, owner, name, descriptor, isInterface);
-            if (POLLS.contains(name) && POLL_DESCRIPTOR.equals(descriptor)) {
+            if (drains) {
+                super.visitMethodInsn(Opcodes.INVOKESTATIC, hookOwner, DRAINED, DRAINED_DESCRIPTOR, false);
+            } else if (POLLS.contains(name) && POLL_DESCRIPTOR.equals(descriptor)) {
                 polls = true;
                 super.visitInsn(Opcodes.DUP);
                 super.visitMethodInsn(Opcodes.INVOKESTATIC, hookOwner, POLLED, STARTING_DESCRIPTOR, false);

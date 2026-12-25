@@ -74,6 +74,8 @@ class SubstitutionHooksArePointsTest {
             // rejectedExecution, which the pool calls, not the code under test (#1173); and the
             // agent's report, made while it weaves.
             "poolTask", "poolTaskOverrideWoven", "rejectionHandlerMade",
+            // At the start of a rejection handler, which the pool calls from the execute that was the point (#2290).
+            "refusing",
             // The super call inside a pool's own execute, remove or shutdownNow: the call that led to
             // the override was the point (#1238). And the agent's report of such a pool.
             "superExecute", "superRemove", "superShutdown", "superShutdownNow", "poolSuperCallsWoven",
@@ -86,7 +88,7 @@ class SubstitutionHooksArePointsTest {
             // Around a compute(), which the pool or a thread that joins calls (#2290).
             "computeStarting", "computeEnded",
             // After a poll of a fork/join queue, with what it returned (#2290).
-            "polled",
+            "polled", "drained",
             // Called with what a take from a queue returned, after the point the take is (#2290).
             "tookFrom");
 

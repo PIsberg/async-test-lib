@@ -12,6 +12,8 @@ import se.deversity.asynctest.telemetry.TelemetryRegistry;
 
 import java.lang.ref.WeakReference;
 import java.util.Collection;
+import java.util.ConcurrentModificationException;
+import java.util.concurrent.ExecutorService;
 import java.util.concurrent.ForkJoinPool;
 import java.util.concurrent.ForkJoinTask;
 import java.util.concurrent.ForkJoinWorkerThread;
@@ -134,6 +136,17 @@ public final class AgentForkJoinHooks {
     }
 
     /**
+     * Notes that the calling thread is about to wait for a batch, where that is a fork/join pool's own: a thread of one runs
+     * other tasks meanwhile, as in a {@code join} (#2290). An override may do anything, and that is the caller's work.
+     *
+     * @return what to hand {@link #waitEnded}
+     */
+    static @Nullable Object batchStarting(ExecutorService pool, String method, Class<?>... takes) {
+        return waitStarting(!(pool instanceof ForkJoinPool)
+                || !FinishedFutures.isTheJdks(pool.getClass(), method, takes));
+    }
+
+    /**
      * Ends what {@link #waitStarting} began.
      *
      * @param before what it returned
@@ -203,6 +216,28 @@ public final class AgentForkJoinHooks {
         }
     }
 
+    /**
+     * Called with what a {@code drainTasksTo} returned, and the collection it filled: the calling thread comes after the ones
+     * that put those tasks into the pool.
+     *
+     * @param tasks the collection
+     * @param count how many tasks were added to it
+     * @return {@code count}
+     */
+    public static int drained(Collection<? super ForkJoinTask<?>> tasks, int count) {
+        if (count > 0 && tasks.getClass().getClassLoader() == null) { // one of the program's is not asked for its iterator
+            try {
+                for (Object task : tasks) {
+                    if (task instanceof ForkJoinTask<?> drained) {
+                        polled(drained);
+                    }
+                }
+            } catch (ConcurrentModificationException another) { // NOPMD EmptyCatchBlock - another thread fills it as well
+            }
+        }
+        return count;
+    }
+
     /** {@code task} was not taken, or is over and done with: nobody will ask for its hand-over. */
     private static void refused(@Nullable ForkJoinTask<?> task) {
         if (task != null) {
@@ -213,7 +248,7 @@ public final class AgentForkJoinHooks {
     /** {@code pool} did not take {@code task}, and threw {@code thrown}. */
     private static void refused(@Nullable ForkJoinTask<?> task, ForkJoinPool pool, Throwable thrown) {
         refused(task);
-        AgentConcurrencyUtilHooks.refusedBy(pool, thrown);
+        EndedPools.refusedBy(pool, thrown);
     }
 
     /** The calling thread has seen {@code task} done, unless it only gave up waiting: it comes after the task. */
@@ -556,7 +591,7 @@ public final class AgentForkJoinHooks {
             return receiver.invoke(task);
         } catch (RejectedExecutionException e) {
             if (!task.isDone()) { // else it is what the task threw
-                AgentConcurrencyUtilHooks.refusedBy(receiver, e);
+                EndedPools.refusedBy(receiver, e);
             }
             throw e;
         } finally {

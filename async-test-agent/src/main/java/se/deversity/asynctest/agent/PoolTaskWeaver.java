@@ -40,7 +40,8 @@ import java.util.concurrent.ThreadPoolExecutor;
  * entry of each of these three methods, in a woven class, this weaver inserts
  * {@code ALOAD task; INVOKESTATIC poolTask(Runnable)Runnable; ASTORE task}: the hook returns the
  * task the wrapper holds, or its argument unchanged, and the method then runs as written. The
- * parameter keeps its type, so frames stay valid and only maxStack grows.
+ * parameter keeps its type, so frames stay valid and only maxStack grows. A handler then also says which pool it is, by
+ * {@code ALOAD pool; INVOKESTATIC refusing(ThreadPoolExecutor)}: if that is shut down, the handler was called for it (#2290).
  *
  * <p>The weaver also reports each class it rewrites to the library ({@code poolTaskOverrideWoven}),
  * which only then counts these overrides as seeing no wrapper. A class outside {@code includes=},
@@ -103,6 +104,10 @@ final class PoolTaskWeaver implements AsmVisitorWrapper {
     /** The hook that gives the queue behind that view, before a cast the view would fail. */
     static final String VIEW_HOOK = "queueBehindView";
     private static final String VIEW_HOOK_DESCRIPTOR = "(Ljava/lang/Object;)Ljava/lang/Object;";
+
+    /** The hook a rejection handler starts with, given the pool; in a library that has {@link #SUPER_REPORT}. */
+    static final String REFUSING_HOOK = "refusing";
+    private static final String REFUSING_HOOK_DESCRIPTOR = "(Ljava/util/concurrent/ThreadPoolExecutor;)V";
 
     /** The types the library's view of a queue is itself: a cast to one keeps the view. */
     private static final Set<String> VIEW_TYPES = Set.of("java/util/concurrent/BlockingQueue", "java/util/Queue",
@@ -433,6 +438,10 @@ final class PoolTaskWeaver implements AsmVisitorWrapper {
                         super.visitVarInsn(Opcodes.ALOAD, site.slot());
                         super.visitMethodInsn(Opcodes.INVOKESTATIC, hookOwner, HOOK, HOOK_DESCRIPTOR, false);
                         super.visitVarInsn(Opcodes.ASTORE, site.slot());
+                        if (superReport != null && site.descriptor().endsWith(HANDLED)) {
+                            super.visitVarInsn(Opcodes.ALOAD, site.slot() + 1);
+                            super.visitMethodInsn(Opcodes.INVOKESTATIC, hookOwner, REFUSING_HOOK, REFUSING_HOOK_DESCRIPTOR, false);
+                        }
                         if (override != null && !reported) {
                             reported = true;
                             report(report, className);

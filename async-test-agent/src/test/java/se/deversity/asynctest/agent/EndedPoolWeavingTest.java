@@ -11,13 +11,16 @@ import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import se.deversity.asynctest.telemetry.TelemetryRegistry;
 
+import java.lang.ref.WeakReference;
 import java.util.List;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ForkJoinPool;
 import java.util.concurrent.ThreadPoolExecutor;
+import java.util.concurrent.atomic.AtomicReference;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static se.deversity.asynctest.agent.HandedOverTasksWeavingTest.await;
 import static se.deversity.asynctest.agent.HandedOverTasksWeavingTest.onWorkers;
 
@@ -56,6 +59,78 @@ class EndedPoolWeavingTest {
         Box box = new Box();
         NotingPool pool = new NotingPool(box, true);
         assertFalse(onWorkers(() -> bean.end(pool, box, false, false), () -> bean.updateOnceItIsShutDown(pool, box)).isEmpty());
+    }
+
+    @Test
+    @DisplayName("a rejection handler comes after the thread that shut its pool down, and so does the one it was called by")
+    void aHandlerIsOrdered() throws InterruptedException {
+        for (boolean lambda : List.of(false, true)) {
+            Box box = new Box();
+            ThreadPoolExecutor pool = bean.withAHandler(box, lambda);
+            assertEquals(List.of(), onWorkers(() -> bean.end(pool, box, false, true),
+                    () -> bean.executeOnceItIsShutDown(pool, box, () -> {
+                        while (!pool.isShutdown()) { // unwoven
+                            Thread.onSpinWait();
+                        }
+                    })), "lambda: " + lambda);
+        }
+    }
+
+    @Test
+    @DisplayName("a refusal that a completion service passes on comes after the thread that shut its pool down")
+    void aCompletionServicesRefusalIsOrdered() throws InterruptedException {
+        for (boolean value : List.of(false, true)) {
+            Box box = new Box();
+            ThreadPoolExecutor pool = new ThreadPoolExecutor(1, 1, 1, java.util.concurrent.TimeUnit.SECONDS,
+                    new java.util.concurrent.LinkedBlockingQueue<>());
+            assertEquals(List.of(), onWorkers(() -> bean.end(pool, box, false, true),
+                    () -> bean.submitOnceItIsShutDown(pool, box, value, () -> {
+                        while (!pool.isShutdown()) { // unwoven
+                            Thread.onSpinWait();
+                        }
+                    })), "with a value: " + value);
+        }
+    }
+
+    @Test
+    @DisplayName("a periodic task's cancel is known to be its pool's when nobody has the wrapper left it was scheduled through")
+    void aCollectedWrapperStillOrders() throws InterruptedException {
+        Box box = new Box();
+        AtomicReference<WeakReference<Object>> wrapper = new AtomicReference<>();
+        CountDownLatch ended = new CountDownLatch(1);
+        assertEquals(List.of(), onWorkers(() -> {
+            int updated = bean.scheduleAndEnd(box, made -> wrapper.set(new WeakReference<>(made)));
+            ended.countDown();
+            return updated;
+        }, () -> bean.updateOnceItWasCancelled(box, () -> {
+            await(ended);
+            for (int i = 0; i < 500 && wrapper.get().get() != null; i++) {
+                System.gc();
+                Thread.onSpinWait();
+            }
+            assertNull(wrapper.get().get(), "somebody still has the wrapper, so this shows nothing");
+        })));
+    }
+
+    @Test
+    @DisplayName("whoever finds a pool ended comes after the one that lost patience with it, after its shutdown")
+    void aPoolStoppedAfterItsShutdownIsOrdered() throws InterruptedException {
+        for (boolean ask : List.of(false, true)) {
+            Box box = new Box();
+            ThreadPoolExecutor pool = new ThreadPoolExecutor(1, 1, 1, java.util.concurrent.TimeUnit.SECONDS,
+                    new java.util.concurrent.LinkedBlockingQueue<>());
+            CountDownLatch busy = new CountDownLatch(1);
+            pool.execute(() -> {
+                busy.countDown();
+                await(new CountDownLatch(1)); // until it is interrupted
+            });
+            await(busy);
+            CountDownLatch shutDown = new CountDownLatch(1);
+            assertEquals(List.of(), onWorkers(() -> bean.endInTwoSteps(pool, box, shutDown::countDown), () -> {
+                await(shutDown);
+                return bean.updateOnceItHasEnded(pool, box, ask);
+            }), "asks: " + ask);
+        }
     }
 
     @Test

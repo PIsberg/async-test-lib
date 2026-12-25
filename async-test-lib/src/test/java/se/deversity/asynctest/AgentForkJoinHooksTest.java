@@ -11,6 +11,8 @@ import se.deversity.asynctest.diagnostics.RaceConditionDetector;
 import java.lang.ref.WeakReference;
 import java.util.ArrayList;
 import java.util.Collection;
+import java.util.Collections;
+import java.util.HashSet;
 import java.util.List;
 import java.util.concurrent.Callable;
 import java.util.concurrent.CompletableFuture;
@@ -537,6 +539,126 @@ class AgentForkJoinHooksTest {
         });
         List<Object> own = List.of(run, "locks");
         assertEquals(List.of(own, own, own), seen);
+    }
+
+    private interface Batch {
+        Object on(ForkJoinPool pool, List<Callable<Object>> tasks) throws Exception;
+    }
+
+    @Test
+    @DisplayName("what a pool thread runs while it waits for a batch of tasks is not the run's either")
+    void whatAWaitForABatchHelpsWithIsNotTheRuns() throws InterruptedException {
+        AsyncTestContext run = aRun();
+        List<Batch> ways = List.of(AgentConcurrencyUtilHooks::invokeAll,
+                (two, tasks) -> AgentConcurrencyUtilHooks.invokeAll(two, tasks, 1, TimeUnit.DAYS),
+                (two, tasks) -> String.valueOf(AgentConcurrencyUtilHooks.invokeAny(two, List.of(tasks.get(0)))),
+                (two, tasks) -> String.valueOf(AgentConcurrencyUtilHooks.invokeAny(two, List.of(tasks.get(0)), 1, TimeUnit.DAYS)));
+        for (Batch way : ways) {
+            // A thread that waits for the first of several may give up helping before there is anything to help with.
+            ForkJoinPool two = new ForkJoinPool(ways.indexOf(way) < 2 ? 2 : 3);
+            List<Object> unseen = Collections.synchronizedList(new ArrayList<>());
+            List<Object> seen = new ArrayList<>();
+            CountDownLatch forked = new CountDownLatch(1);
+            Task root = new Task(() -> {
+                Thread here = Thread.currentThread();
+                way.on(two, List.of(() -> {
+                    // forked by code the agent does not weave, and left to whichever thread is free
+                    ForkJoinTask<?> other = ForkJoinTask.adapt(() -> unseen.add(workingFor())).fork();
+                    forked.countDown();
+                    waitUnseen(other);
+                    return "forked";
+                }, () -> {
+                    if (Thread.currentThread() == here) {
+                        await(forked);
+                    }
+                    return "waited";
+                }));
+                seen.add(workingFor());
+            });
+            try {
+                inRun(run, () -> {
+                    AgentForkJoinHooks.poolExecute(two, root);
+                    root.join();
+                });
+            } finally {
+                two.shutdownNow();
+            }
+            assertEquals(List.of(List.of("nobody", "no locks")), unseen, "way " + ways.indexOf(way));
+            assertEquals(List.of(List.of(run, "locks")), seen, "way " + ways.indexOf(way));
+        }
+    }
+
+    /** A future that makes its value itself in one of the three ways, and leaves the others to the JDK. */
+    private static List<CompletableFuture<Object>> overridingOne() {
+        return List.of(new CompletableFuture<>() {
+            @Override
+            public Object join() {
+                return "own";
+            }
+        }, new CompletableFuture<>() {
+            @Override
+            public Object get() {
+                return "own";
+            }
+        }, new CompletableFuture<>() {
+            @Override
+            public Object get(long timeout, TimeUnit unit) {
+                return "own";
+            }
+        });
+    }
+
+    @Test
+    @DisplayName("each way to wait for a future is judged by itself")
+    void eachWaitIsJudgedByItself() {
+        List<List<Boolean>> inTheJdk = overridingOne().stream().map(future -> List.of(FinishedFutures.joinsInTheJdk(future),
+                FinishedFutures.getsInTheJdk(future), FinishedFutures.getsInTimeInTheJdk(future))).toList();
+        assertEquals(List.of(List.of(false, true, true), List.of(true, false, true), List.of(true, true, false)), inTheJdk);
+    }
+
+    /** A pool that hands out what is queued in it, as the agent's weaver has it say so. */
+    private static final class Draining extends ForkJoinPool {
+        Draining() {
+            super(1);
+        }
+
+        int drainInto(Collection<ForkJoinTask<?>> tasks) {
+            return AgentForkJoinHooks.drained(tasks, drainTasksTo(tasks));
+        }
+    }
+
+    @Test
+    @DisplayName("whoever drains a pool's queue comes after the threads that put the tasks there")
+    void drainedTasksAreOrdered() throws InterruptedException {
+        for (Collection<ForkJoinTask<?>> into : List.<Collection<ForkJoinTask<?>>>of(new ArrayList<>(), new HashSet<>())) {
+            Draining one = new Draining();
+            CountDownLatch end = new CountDownLatch(1);
+            CountDownLatch begun = new CountDownLatch(1);
+            one.execute(() -> {
+                begun.countDown();
+                try {
+                    await(end);
+                } catch (InterruptedException e) {
+                    throw new IllegalStateException(e);
+                }
+            });
+            await(begun);
+            List<String> fields = List.of("one of " + into.getClass(), "other of " + into.getClass());
+            for (String field : fields) {
+                onAThread(() -> {
+                    update(field);
+                    AgentForkJoinHooks.poolExecute(one, new Task(() -> { }));
+                });
+            }
+            onAThread(() -> {
+                assertEquals(2, one.drainInto(into));
+                fields.forEach(this::update);
+            });
+            end.countDown();
+            one.shutdownNow();
+            assertFalse(racy());
+        }
+        assertEquals(0, new Draining().drainInto(new ArrayList<>(List.of(new Task(() -> { })))));
     }
 
     /** {@return whether a function registered under no lock and run here takes over a lock} */

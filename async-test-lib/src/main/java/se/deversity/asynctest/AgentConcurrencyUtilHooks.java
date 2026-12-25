@@ -4320,6 +4320,7 @@ public final class AgentConcurrencyUtilHooks {
             // Any throw means the task never ran: a rejection, a null executor, a handler that
             // throws its own exception. Left adopted, its slot stalls the round (#1360).
             handed.abandoned();
+            EndedPools.refusedBy(executor, e);
             throw e;
         }
     }
@@ -4378,6 +4379,7 @@ public final class AgentConcurrencyUtilHooks {
         } catch (RuntimeException | Error e) {
             MissedSignalDetector.agentScheduleThrew();
             notHandedOver(receiver, handed);
+            EndedPools.refusedBy(executor, e);
             throw e;
         }
     }
@@ -4744,6 +4746,7 @@ public final class AgentConcurrencyUtilHooks {
             // Any throw means the task never ran: a rejection, a null executor, a handler that
             // throws its own exception. Left adopted, its slot stalls the round (#1360).
             handed.abandoned();
+            EndedPools.refusedBy(executor, e);
             throw e;
         }
     }
@@ -5476,7 +5479,7 @@ public final class AgentConcurrencyUtilHooks {
                 MissedSignalDetector.agentScheduleThrew();
             }
             scheduleRefused(gated);
-            refusedBy(receiver, e);
+            EndedPools.refusedBy(receiver, e);
             throw e;
         }
         if (delay > 0) {
@@ -5507,7 +5510,7 @@ public final class AgentConcurrencyUtilHooks {
                     : Submissions.remember(receiver.schedule((Callable<Object>) handed, delay, unit), handed));
         } catch (RuntimeException | Error e) {
             MissedSignalDetector.agentScheduleThrew();
-            refusedBy(receiver, e);
+            EndedPools.refusedBy(receiver, e);
             throw e;
         }
     }
@@ -5579,7 +5582,7 @@ public final class AgentConcurrencyUtilHooks {
                     : repeated.isBehind(receiver.scheduleAtFixedRate(repeated, initialDelay, period, unit));
         } catch (RuntimeException | Error e) {
             MissedSignalDetector.agentScheduleThrew();
-            refusedBy(receiver, e);
+            EndedPools.refusedBy(receiver, e);
             throw e;
         }
         answered(future); // a periodic task is no drain (#2105)
@@ -5627,7 +5630,7 @@ public final class AgentConcurrencyUtilHooks {
                     : repeated.isBehind(receiver.scheduleWithFixedDelay(repeated, initialDelay, delay, unit));
         } catch (RuntimeException | Error e) {
             MissedSignalDetector.agentScheduleThrew();
-            refusedBy(receiver, e);
+            EndedPools.refusedBy(receiver, e);
             throw e;
         }
         answered(future); // a periodic task is no drain (#2105)
@@ -5853,13 +5856,6 @@ public final class AgentConcurrencyUtilHooks {
     }
 
     /**
-     * Wrappers a woven {@code Executors.unconfigurable*} call made, to the executor each forwards
-     * to (#1107). Weak on the wrapper, which the executor behind it never references.
-     */
-    private static final Map<Executor, Executor> UNCONFIGURABLE =
-            Collections.synchronizedMap(new WeakHashMap<>());
-
-    /**
      * Weaves {@code Executors.unconfigurableExecutorService(ExecutorService)}: remembers what the
      * wrapper forwards to, so a woven {@code execute} on it decides by the executor behind it
      * (#1107). kotlinx's {@code newSingleThreadContext} wraps a {@code ScheduledThreadPoolExecutor}
@@ -5872,7 +5868,7 @@ public final class AgentConcurrencyUtilHooks {
     public static ExecutorService unconfigurableExecutorService(ExecutorService executor) {
         ControlledSchedule.point();
         ExecutorService wrapper = Executors.unconfigurableExecutorService(executor);
-        UNCONFIGURABLE.put(wrapper, executor);
+        EndedPools.UNCONFIGURABLE.put(wrapper, executor);
         return wrapper;
     }
 
@@ -5888,7 +5884,7 @@ public final class AgentConcurrencyUtilHooks {
             ScheduledExecutorService executor) {
         ControlledSchedule.point();
         ScheduledExecutorService wrapper = Executors.unconfigurableScheduledExecutorService(executor);
-        UNCONFIGURABLE.put(wrapper, executor);
+        EndedPools.UNCONFIGURABLE.put(wrapper, executor);
         return wrapper;
     }
 
@@ -9220,40 +9216,13 @@ public final class AgentConcurrencyUtilHooks {
      */
     public static void shutdown(ExecutorService receiver) {
         ControlledSchedule.point();
-        shuttingDown(receiver);
-        receiver.shutdown();
-    }
-
-    /** The name under which {@link HappensBefore} keeps what the threads that shut a pool down had done before. */
-    private static final String SHUT_DOWN = "shut down";
-
-    /**
-     * Called before a call that shuts {@code pool} down. One that finds it shut down already comes after the thread that did
-     * so, and changes nothing by which another could tell that it was made. Of two at once both count.
-     */
-    private static void shuttingDown(ExecutorService pool) {
-        if (isKnownShutDown(pool)) {
-            foundShutDown(pool);
-        } else {
-            HappensBefore.releaseVolatile(endedInto(pool), SHUT_DOWN);
-        }
-    }
-
-    /** {@return whether {@code pool} is shut down, asked of the JDK's own code alone} */
-    private static boolean isKnownShutDown(ExecutorService pool) {
-        return endedInto(pool) instanceof ExecutorService asked && ranWrappedTasks(asked)
-                && FinishedFutures.isTheJdks(asked.getClass(), "isShutdown") && asked.isShutdown();
-    }
-
-    /**
-     * Orders the calling thread, whose task {@code executor} did not take, after the thread that shut the executor down, if
-     * it is shut down and refused the task.
-     *
-     * @param thrown what the call threw
-     */
-    static void refusedBy(Object executor, Throwable thrown) {
-        if (thrown instanceof RejectedExecutionException && executor instanceof ExecutorService pool && isKnownShutDown(pool)) {
-            foundShutDown(pool);
+        boolean first = EndedPools.shuttingDown(receiver);
+        try {
+            receiver.shutdown();
+        } finally {
+            if (first) {
+                EndedPools.leftOpen(receiver);
+            }
         }
     }
 
@@ -9283,14 +9252,9 @@ public final class AgentConcurrencyUtilHooks {
 
     private static boolean foundEnding(ExecutorService pool, boolean terminating) {
         if (terminating) {
-            foundShutDown(pool);
+            EndedPools.foundShutDown(pool);
         }
         return terminating;
-    }
-
-    /** Orders the calling thread, which found {@code pool} shut down, after the threads that did so. */
-    static void foundShutDown(ExecutorService pool) {
-        HappensBefore.acquireVolatile(endedInto(pool), SHUT_DOWN);
     }
 
     /**
@@ -9304,8 +9268,8 @@ public final class AgentConcurrencyUtilHooks {
     public static boolean isShutdown(ExecutorService receiver) {
         ControlledSchedule.point();
         boolean shutDown = receiver.isShutdown();
-        if (shutDown && ranWrappedTasks(receiver)) {
-            foundShutDown(receiver);
+        if (shutDown && EndedPools.ranWrappedTasks(receiver)) {
+            EndedPools.foundShutDown(receiver);
         }
         return shutDown;
     }
@@ -9321,8 +9285,7 @@ public final class AgentConcurrencyUtilHooks {
      */
     public static @Nullable List<Runnable> shutdownNow(ExecutorService receiver) {
         ControlledSchedule.point();
-        shuttingDown(receiver);
-        Interrupts.comingToTheTasksOf(receiver);
+        EndedPools.stopping(receiver);
         return unwrapped(receiver.shutdownNow());
     }
 
@@ -9349,7 +9312,7 @@ public final class AgentConcurrencyUtilHooks {
      * Weaves {@code ExecutorService.awaitTermination(long, TimeUnit)} (#1266): a {@code true}
      * return means every task the pool ran has ended, so the caller is ordered after what each
      * task a woven submit or execute wrapped did; each released into the pool as it ended. A
-     * {@code false} return orders nothing. See {@link #poolTerminated} for which pools count.
+     * {@code false} return orders nothing. See {@link EndedPools#poolTerminated} for which pools count.
      *
      * @param receiver the executor
      * @param timeout  how long to wait
@@ -9364,7 +9327,7 @@ public final class AgentConcurrencyUtilHooks {
         awaited(receiver);
         boolean terminated = receiver.awaitTermination(timeout, unit);
         if (terminated) {
-            poolTerminated(receiver);
+            EndedPools.poolTerminated(receiver);
         }
         return terminated;
     }
@@ -9382,9 +9345,8 @@ public final class AgentConcurrencyUtilHooks {
         // A point: a loop polling this under a controlled schedule has to let the tasks run.
         ControlledSchedule.point();
         boolean terminated = receiver.isTerminated();
-        if (terminated && ranWrappedTasks(receiver)) {
-            HappensBefore.acquire(endedInto(receiver));
-            foundShutDown(receiver);
+        if (terminated && EndedPools.ranWrappedTasks(receiver)) {
+            EndedPools.foundEnded(receiver);
         }
         return terminated;
     }
@@ -9393,7 +9355,7 @@ public final class AgentConcurrencyUtilHooks {
      * Weaves {@code ExecutorService.close()} (#1266), the end of a try-with-resources block over
      * an executor: it returns once every task has ended, so the caller is ordered after them as
      * after {@link #awaitTermination}. The common pool's {@code close} does nothing, which
-     * {@link #poolTerminated} sees.
+     * {@link EndedPools#poolTerminated} sees.
      *
      * @param receiver the executor
      * @since 1.14.3
@@ -9402,9 +9364,9 @@ public final class AgentConcurrencyUtilHooks {
         ControlledSchedule.point();
         AgentLockHooks.userOwnerClosing(receiver); // the close weaver never sees this call (#2250)
         awaited(receiver);
-        shuttingDown(receiver);
+        EndedPools.shuttingDown(receiver);
         receiver.close();
-        poolTerminated(receiver);
+        EndedPools.poolTerminated(receiver);
     }
 
     /**
@@ -9418,36 +9380,6 @@ public final class AgentConcurrencyUtilHooks {
         if (detector != null) {
             detector.recordAwaitTerminationCalled(pool);
         }
-    }
-
-    /**
-     * The acquire half of a pool's termination: what every wrapped task released into
-     * {@code pool} as it ended, when the pool reports itself terminated. Asked of the JDK's
-     * executors and of a {@code ThreadPoolExecutor} subclass only, whose tasks are the only ones
-     * wrapped, so no user executor is asked anything its caller did not ask. The common pool never
-     * terminates, so its {@code close}, which waits for nothing, and its {@code awaitTermination},
-     * which only waits for quiet, acquire nothing.
-     */
-    private static void poolTerminated(ExecutorService pool) {
-        if (ranWrappedTasks(pool) && pool.isTerminated()) {
-            HappensBefore.acquire(endedInto(pool));
-            foundShutDown(pool);
-        }
-    }
-
-    /**
-     * {@return what the tasks of {@code pool} release into as they end} The pool itself behind the wrappers of
-     * {@code Executors}: a program may hand its tasks to the one and wait for the end of the other (#2290).
-     */
-    static @Nullable Object endedInto(@Nullable Object pool) {
-        Executor behind = pool instanceof Executor executor ? behind(executor) : null;
-        return behind == null ? pool : behind;
-    }
-
-    /** {@return whether {@code pool} is of a kind whose tasks are wrapped, and release into it as they end} */
-    private static boolean ranWrappedTasks(ExecutorService pool) {
-        return pool instanceof ThreadPoolExecutor
-                || pool.getClass().getName().startsWith("java.util.concurrent.");
     }
 
     /**
@@ -9583,7 +9515,12 @@ public final class AgentConcurrencyUtilHooks {
                 // Already wrapped: a JDK handler hands the refused wrapper back to execute, as
                 // DiscardOldestPolicy does, and wrapping it again hides the task (#2242 review).
                 || command instanceof HandedTask) {
-            original.invoke(pool, command);
+            try {
+                original.invoke(pool, command);
+            } catch (RejectedExecutionException refused) {
+                EndedPools.refusedBy(pool, refused); // the override may keep it to itself
+                throw refused;
+            }
             return;
         }
         led.task = command;
@@ -9595,6 +9532,7 @@ public final class AgentConcurrencyUtilHooks {
             led.handed = null;
         } catch (RuntimeException | Error refused) { // it never ran, or ran inline and threw, as in execute
             handed.abandoned();
+            EndedPools.refusedBy(pool, refused); // as above
             throw refused;
         }
     }
@@ -9753,8 +9691,7 @@ public final class AgentConcurrencyUtilHooks {
     @SuppressWarnings("unchecked") // what ThreadPoolExecutor.shutdownNow returns
     public static @Nullable List<Runnable> superShutdownNow(ThreadPoolExecutor pool, MethodHandle original)
             throws Throwable {
-        shuttingDown(pool);
-        Interrupts.comingToTheTasksOf(pool);
+        EndedPools.stopping(pool);
         return unwrapped((List<Runnable>) original.invoke(pool));
     }
 
@@ -9768,7 +9705,7 @@ public final class AgentConcurrencyUtilHooks {
      * @since 1.17.0
      */
     public static void superShutdown(ThreadPoolExecutor pool, MethodHandle original) throws Throwable {
-        shuttingDown(pool);
+        EndedPools.shuttingDown(pool);
         original.invoke(pool);
     }
 
@@ -9853,6 +9790,19 @@ public final class AgentConcurrencyUtilHooks {
     }
 
     /**
+     * Inserted at the start of a {@code rejectedExecution} of the program's own, or of what a lambda or a method reference
+     * makes one: a pool that is shut down refused the task for that reason, so the handler, and whoever it throws at, comes
+     * after the thread that did it. One that is shut down later, while the handler still waits for room, did not (#2290).
+     * Not a schedule point, and must not throw.
+     *
+     * @param pool the pool that refused a task
+     * @since 1.17.0
+     */
+    public static void refusing(@Nullable ThreadPoolExecutor pool) {
+        EndedPools.refusing(pool);
+    }
+
+    /**
      * Records a rejected submission with the run's {@code ThreadPoolMonitor} and hands the same
      * exception back to be rethrown unchanged (#1055). A rejection that propagates fails the test
      * anyway; one the calling code catches and drops loses the task silently, and this record is
@@ -9866,7 +9816,7 @@ public final class AgentConcurrencyUtilHooks {
         if (pools != null) {
             pools.recordRejectedExecution(executor, e);
         }
-        refusedBy(executor, e);
+        EndedPools.refusedBy(executor, e);
         return e;
     }
 
@@ -9896,21 +9846,8 @@ public final class AgentConcurrencyUtilHooks {
      * {@code ForkJoinPool} that implements the interface since JDK 25 included.
      */
     private static boolean schedulesInvisibly(Executor scheduler) {
-        Executor behind = behind(scheduler);
+        Executor behind = EndedPools.behind(scheduler);
         return behind != null && behind.getClass() == ScheduledThreadPoolExecutor.class;
-    }
-
-    /** {@return the executor that the wrappers an {@code Executors} factory put around it forward to, or {@code null}
-     * if it cannot be read} One that is not wrapped is its own answer. */
-    private static @Nullable Executor behind(Executor executor) {
-        @Nullable Executor behind = executor;
-        // Nested wrappers resolve as executesInvisibly resolves them; the depth bounds a cycle.
-        for (int depth = 0; depth < 8 && behind != null
-                && behind.getClass().getName().startsWith("java.util.concurrent.Executors$"); depth++) {
-            Executor unwrapped = UNCONFIGURABLE.get(behind);
-            behind = unwrapped != null ? unwrapped : delegate(behind);
-        }
-        return behind;
     }
 
     /** {@return {@code task} as {@code scheduler} is to run it, or {@code null} when it is to run the task itself} */
@@ -10044,7 +9981,13 @@ public final class AgentConcurrencyUtilHooks {
         MissedSignalDetector.agentScheduleCalling(); // a Callable is no drain (#2105)
         boolean accepted = false;
         try {
-            var result = receiver.invokeAll(followed == null ? given : followed.tasks());
+            List<Future<Object>> result;
+            Object aside = AgentForkJoinHooks.batchStarting(receiver, "invokeAll", Collection.class);
+            try {
+                result = receiver.invokeAll(followed == null ? given : followed.tasks());
+            } finally {
+                AgentForkJoinHooks.waitEnded(aside);
+            }
             // No tasks accepted none, left for a fallback execute; decided from the tasks, not from
             // the result, which an executor may return as null (#2105 review).
             accepted = (batch == null ? count : batch.read()) > 0;
@@ -10053,7 +9996,7 @@ public final class AgentConcurrencyUtilHooks {
             }
             return result;
         } catch (RejectedExecutionException e) {
-            refusedBy(receiver, e);
+            EndedPools.refusedBy(receiver, e);
             throw e;
         } catch (InterruptedException e) {
             // Thrown once the tasks were accepted (some may have been cancelled unrun): answered.
@@ -10094,14 +10037,20 @@ public final class AgentConcurrencyUtilHooks {
         MissedSignalDetector.agentScheduleCalling(); // a Callable is no drain (#2105)
         boolean accepted = false;
         try {
-            var result = receiver.invokeAny(batch == null ? tasks : batch.tasks());
+            Object result;
+            Object aside = AgentForkJoinHooks.batchStarting(receiver, "invokeAny", Collection.class);
+            try {
+                result = receiver.invokeAny(batch == null ? tasks : batch.tasks());
+            } finally {
+                AgentForkJoinHooks.waitEnded(aside);
+            }
             accepted = true;
             if (batch != null) {
                 batch.anyReturned(result);
             }
             return result;
         } catch (RejectedExecutionException e) {
-            refusedBy(receiver, e);
+            EndedPools.refusedBy(receiver, e);
             throw e;
         } catch (ExecutionException e) {
             accepted = true;
@@ -10147,14 +10096,20 @@ public final class AgentConcurrencyUtilHooks {
         MissedSignalDetector.agentScheduleCalling(); // a Callable is no drain (#2105)
         boolean accepted = false;
         try {
-            var result = receiver.invokeAny(batch == null ? tasks : batch.tasks(), timeout, unit);
+            Object result;
+            Object aside = AgentForkJoinHooks.batchStarting(receiver, "invokeAny", Collection.class, long.class, TimeUnit.class);
+            try {
+                result = receiver.invokeAny(batch == null ? tasks : batch.tasks(), timeout, unit);
+            } finally {
+                AgentForkJoinHooks.waitEnded(aside);
+            }
             accepted = true;
             if (batch != null) {
                 batch.anyReturned(result);
             }
             return result;
         } catch (RejectedExecutionException e) {
-            refusedBy(receiver, e);
+            EndedPools.refusedBy(receiver, e);
             throw e;
         } catch (ExecutionException e) {
             accepted = true;
@@ -10199,7 +10154,13 @@ public final class AgentConcurrencyUtilHooks {
         MissedSignalDetector.agentScheduleCalling(); // a Callable is no drain (#2105)
         boolean accepted = false;
         try {
-            var result = receiver.invokeAll(batch == null ? tasks : batch.tasks(), timeout, unit);
+            List<Future<Object>> result;
+            Object aside = AgentForkJoinHooks.batchStarting(receiver, "invokeAll", Collection.class, long.class, TimeUnit.class);
+            try {
+                result = receiver.invokeAll(batch == null ? tasks : batch.tasks(), timeout, unit);
+            } finally {
+                AgentForkJoinHooks.waitEnded(aside);
+            }
             if (batch != null) {
                 batch.allDone(result);
             }
@@ -10211,7 +10172,7 @@ public final class AgentConcurrencyUtilHooks {
                     && (timeout > 0 || !handsOverNothingOnceElapsed(receiver));
             return result;
         } catch (RejectedExecutionException e) {
-            refusedBy(receiver, e);
+            EndedPools.refusedBy(receiver, e);
             throw e;
         } catch (InterruptedException e) {
             // Thrown once the tasks were accepted (some may have been cancelled unrun): answered.
@@ -10249,6 +10210,7 @@ public final class AgentConcurrencyUtilHooks {
                     : Submissions.rememberWeakly(receiver.submit((Callable<Object>) handed), handed));
         } catch (RuntimeException | Error e) {
             MissedSignalDetector.agentScheduleThrew();
+            EndedPools.refusedBy(executorOf(receiver), e);
             throw e;
         }
     }
@@ -10273,6 +10235,7 @@ public final class AgentConcurrencyUtilHooks {
                     : Submissions.rememberWeakly(receiver.submit((Runnable) handed, result), handed));
         } catch (RuntimeException | Error e) {
             MissedSignalDetector.agentScheduleThrew();
+            EndedPools.refusedBy(executorOf(receiver), e);
             throw e;
         }
     }
@@ -10340,6 +10303,11 @@ public final class AgentConcurrencyUtilHooks {
             return null;
         }
         return HandedTask.outsideTheRound(task).onExecutor(executor).once().collectedIn(queue); // it makes its own future
+    }
+
+    /** {@return the executor {@code service} submits to, {@code null} for one that is not the JDK's} */
+    private static @Nullable Object executorOf(CompletionService<Object> service) {
+        return service.getClass() == ExecutorCompletionService.class ? COMPLETION_EXECUTOR.of(service) : null;
     }
 
     /** Orders the calling thread, which got {@code taken} from {@code service}, after the work behind it. */
@@ -10534,6 +10502,11 @@ public final class AgentConcurrencyUtilHooks {
         }
     };
 
+    /** {@return whether the agent wove what a rejection handler of class {@code type} runs, or that is the JDK's} */
+    static boolean handlerSeesNoWrapper(Class<?> type) {
+        return HANDLER_SEES_NO_WRAPPER.get(type);
+    }
+
     /**
      * {@return whether {@code execute} wraps its task for {@code executor}}
      *
@@ -10565,7 +10538,7 @@ public final class AgentConcurrencyUtilHooks {
         if (!type.getName().startsWith("java.util.concurrent.Executors$")) {
             return false;
         }
-        Executor behind = UNCONFIGURABLE.get(executor);
+        Executor behind = EndedPools.UNCONFIGURABLE.get(executor);
         if (behind == null) {
             behind = delegate(executor);
         }
@@ -10645,7 +10618,7 @@ public final class AgentConcurrencyUtilHooks {
     }
 
     /** {@return the executor {@code wrapper} forwards to, or {@code null} if it cannot be read} */
-    private static @Nullable Executor delegate(Executor wrapper) {
+    static @Nullable Executor delegate(Executor wrapper) {
         return (Executor) DELEGATE.of(wrapper);
     }
 
@@ -10663,7 +10636,7 @@ public final class AgentConcurrencyUtilHooks {
      * {@code Executors} wrapper may be one of the user's, whose {@code newTaskFor} looks at what it is given.
      */
     static boolean runsInvisibly(ExecutorService executor) {
-        Executor behind = behind(executor);
+        Executor behind = EndedPools.behind(executor);
         return behind == null || behind.getClass().getName().startsWith("java.util.concurrent.");
     }
 
@@ -10672,7 +10645,7 @@ public final class AgentConcurrencyUtilHooks {
      * user's that runs a task again, one that failed say.
      */
     static boolean isOpaque(Object executor) {
-        return executor instanceof Executor wrapper && behind(wrapper) == null
+        return executor instanceof Executor wrapper && EndedPools.behind(wrapper) == null
                 && !SINGLE_THREAD_WRAPPERS.contains(wrapper.getClass().getName());
     }
 
@@ -10681,7 +10654,7 @@ public final class AgentConcurrencyUtilHooks {
      * {@code AbstractExecutorService}'s does. The others wait for the first value, or for the last failure.
      */
     static boolean looksAtEachFailure(ExecutorService executor) {
-        Executor behind = behind(executor);
+        Executor behind = EndedPools.behind(executor);
         return behind == null || (behind instanceof AbstractExecutorService && !(behind instanceof ForkJoinPool));
     }
 

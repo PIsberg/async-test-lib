@@ -20,6 +20,7 @@ import org.objectweb.asm.MethodVisitor;
 import org.objectweb.asm.Opcodes;
 
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.List;
 import java.util.Map;
 import java.util.Queue;
@@ -53,6 +54,11 @@ class ComputeWeaverTest {
         public static void polled(ForkJoinTask<?> task) {
             CALLED.add(task == null ? "polled nothing" : "polled");
         }
+
+        public static int drained(Collection<?> tasks, int count) {
+            CALLED.add("drained " + tasks);
+            return count;
+        }
     }
 
     /** Takes a task it forked out of its own queue again. */
@@ -76,6 +82,10 @@ class ComputeWeaverTest {
 
         public ForkJoinTask<?> next() {
             return pollSubmission();
+        }
+
+        public long all(Collection<ForkJoinTask<?>> tasks) {
+            return 7L + drainTasksTo(tasks);
         }
     }
 
@@ -158,7 +168,8 @@ class ComputeWeaverTest {
     private static Object made(Class<?> type, Integer way) throws Exception {
         ClassLoader loader = new ByteArrayClassLoader.ChildFirst(ComputeWeaverTest.class.getClassLoader(),
                 Map.of(Shapes.class.getName(), woven(Shapes.class), Above.class.getName(), woven(Above.class),
-                        Empty.class.getName(), woven(Empty.class), Taking.class.getName(), woven(Taking.class)),
+                        Empty.class.getName(), woven(Empty.class), Taking.class.getName(), woven(Taking.class),
+                        HandingOut.class.getName(), woven(HandingOut.class)),
                 ByteArrayClassLoader.PersistenceHandler.MANIFEST);
         return loader.loadClass(type.getName()).getConstructor(Integer.class).newInstance(way);
     }
@@ -202,6 +213,16 @@ class ComputeWeaverTest {
         }
         assertEquals(List.of("start", "polled", "polled nothing", "polled nothing", "end"), List.copyOf(CALLED));
         assertEquals(List.of("polled"), hooksIn(woven(HandingOut.class), "next", "()Ljava/util/concurrent/ForkJoinTask;"));
+    }
+
+    @Test
+    @DisplayName("a pool that drains its queue into a collection says into which, and gets its count back")
+    void aDrainedQueueIsReported() throws Exception {
+        CALLED.clear();
+        try (ForkJoinPool pool = (ForkJoinPool) made(HandingOut.class, 0)) {
+            assertEquals(7L, pool.getClass().getMethod("all", Collection.class).invoke(pool, new ArrayList<>()));
+        }
+        assertEquals(List.of("drained []"), List.copyOf(CALLED));
     }
 
     @Test

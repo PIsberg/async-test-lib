@@ -42,7 +42,7 @@ final class Interrupts {
 
     /** Called before {@code pool} interrupts the threads that run its tasks. */
     static void comingToTheTasksOf(ExecutorService pool) {
-        HappensBefore.releaseVolatile(AgentConcurrencyUtilHooks.endedInto(pool), INTERRUPTED);
+        HappensBefore.releaseVolatile(EndedPools.endedInto(pool), INTERRUPTED);
     }
 
     /** The calling thread found that {@code thread} was interrupted. */
@@ -67,6 +67,6 @@ final class Interrupts {
 
     private static void foundIn(@Nullable Object work, @Nullable Object pool) {
         HappensBefore.acquireVolatile(work, INTERRUPTED);
-        HappensBefore.acquireVolatile(AgentConcurrencyUtilHooks.endedInto(pool), INTERRUPTED);
+        HappensBefore.acquireVolatile(EndedPools.endedInto(pool), INTERRUPTED);
     }
 }

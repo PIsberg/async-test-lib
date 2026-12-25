@@ -56,6 +56,11 @@ final class AgentHandOffHooks {
     private AgentHandOffHooks() {
     }
 
+    /** {@return the pool that may cancel a task given to {@code scheduler}: the one behind a wrapper, which the program may drop} */
+    private static WeakReference<ExecutorService> stops(ExecutorService scheduler) {
+        return new WeakReference<>(EndedPools.endedInto(scheduler) instanceof ExecutorService behind ? behind : scheduler);
+    }
+
     /**
      * The futures an {@code allOf}, an {@code anyOf} or a copy waits for. An {@code allOf} completes only once
      * they all have, so observing it observes every one of them. An
@@ -254,7 +259,7 @@ final class AgentHandOffHooks {
          * it is shut down.
          */
         HandedTask waitsIn(ExecutorService scheduler) {
-            outcome.ranUntil(submitted, new WeakReference<>(scheduler));
+            outcome.ranUntil(submitted, stops(scheduler));
             return endsIn(scheduler);
         }
 
@@ -503,7 +508,7 @@ final class AgentHandOffHooks {
                     MissedSignalDetector.agentPassEnded(window, nestedPass, sameGate);
                 }
                 leavePool(entered, outer);
-                HappensBefore.release(AgentConcurrencyUtilHooks.endedInto(pool));
+                HappensBefore.release(EndedPools.endedInto(pool));
                 AgentForkJoinHooks.endsInItsPool();
                 leaveForItsTaker();
                 outcome.finishedWith(HappensBefore.taskEnding(outerLaunch));
@@ -543,7 +548,7 @@ final class AgentHandOffHooks {
                 }
                 ended(outerRunning);
                 leavePool(entered, outer);
-                HappensBefore.release(AgentConcurrencyUtilHooks.endedInto(pool));
+                HappensBefore.release(EndedPools.endedInto(pool));
                 AgentForkJoinHooks.endsInItsPool();
                 leaveForItsTaker();
                 outcome.finishedWith(HappensBefore.taskEnding(outerLaunch));
@@ -583,7 +588,7 @@ final class AgentHandOffHooks {
                 }
                 ended(outerRunning);
                 leavePool(entered, outer);
-                HappensBefore.release(AgentConcurrencyUtilHooks.endedInto(pool));
+                HappensBefore.release(EndedPools.endedInto(pool));
                 AgentForkJoinHooks.endsInItsPool();
                 leaveForItsTaker();
                 outcome.finishedWith(HappensBefore.taskEnding(outerLaunch));
@@ -973,7 +978,7 @@ final class AgentHandOffHooks {
         RepeatedTask(Runnable task, ScheduledExecutorService pool) {
             this.task = task;
             this.pool = pool;
-            this.stoppedBy = new WeakReference<>(pool);
+            this.stoppedBy = stops(pool);
             this.submittedIn = AsyncTestContext.agentContext();
             this.order = submittedIn == null ? null : submittedIn.lockOrderValidator;
             this.before = HappensBefore.taskSubmitted();
@@ -1014,7 +1019,7 @@ final class AgentHandOffHooks {
                 FutureTaskRuns.runAny(task);
                 failed = false;
             } finally {
-                HappensBefore.release(AgentConcurrencyUtilHooks.endedInto(pool));
+                HappensBefore.release(EndedPools.endedInto(pool));
                 before = HappensBefore.taskSubmitted();
                 HappensBefore.Stamp ended = HappensBefore.taskEnding(outerLaunch);
                 RUNNING_REPEATED.set(outer);

@@ -583,7 +583,7 @@ final class FinishedFutures {
         if (!Completion.isUnderWay(future) && CANCELLED_BY_HAND.get(future) == null && (pool == null || pool.isShutdown())) {
             HappensBefore.receive(last.ended());
             if (pool != null) {
-                AgentConcurrencyUtilHooks.foundShutDown(pool);
+                EndedPools.foundStopped(pool);
             }
         }
     }
