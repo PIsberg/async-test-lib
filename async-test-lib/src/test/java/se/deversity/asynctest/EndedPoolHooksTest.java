@@ -483,6 +483,91 @@ class EndedPoolHooksTest {
         }
     }
 
+    /** A pool that hands a task on to the JDK's {@code submit}, which nobody wove. */
+    private static final class OwnSubmit extends ThreadPoolExecutor {
+        OwnSubmit() {
+            super(1, 1, 1, TimeUnit.SECONDS, new LinkedBlockingQueue<>());
+        }
+
+        @Override
+        public Future<?> submit(Runnable task) {
+            return super.submit(task);
+        }
+    }
+
+    @Test
+    @DisplayName("nor is a method that takes a task and a pool believed of a pool that nobody asked since, once the JDK's own handler refuses")
+    void whatAMethodSaidOfAnOpenPoolIsNoRefusal() throws InterruptedException {
+        Box box = new Box();
+        OwnSubmit pool = new OwnSubmit();
+        inTurn(() -> {
+            AgentConcurrencyUtilHooks.refusing(pool); // static void hand(Runnable task, ThreadPoolExecutor pool)
+            inTurn(() -> {
+                box.update("ordered");
+                AgentConcurrencyUtilHooks.shutdown(pool);
+            });
+            assertThrows(RejectedExecutionException.class, () -> AgentConcurrencyUtilHooks.submit(pool, () -> { }));
+            box.update("ordered");
+        });
+        assertEquals(List.of(), box.reported());
+    }
+
+    /** A pool that refuses a task on its own account while it is paused, whether it is shut down or not. */
+    private static final class Pausing extends ThreadPoolExecutor {
+        private static final MethodHandle EXECUTE;
+
+        static {
+            try {
+                EXECUTE = MethodHandles.lookup().findSpecial(ThreadPoolExecutor.class, "execute",
+                        MethodType.methodType(void.class, Runnable.class), Pausing.class);
+            } catch (ReflectiveOperationException e) {
+                throw new ExceptionInInitializerError(e);
+            }
+        }
+
+        private boolean paused;
+
+        Pausing() {
+            super(1, 1, 1, TimeUnit.SECONDS, new LinkedBlockingQueue<>(), new DiscardPolicy());
+        }
+
+        @Override
+        public void execute(Runnable command) {
+            if (paused) {
+                throw new RejectedExecutionException("paused");
+            }
+            try {
+                AgentConcurrencyUtilHooks.superExecute(this, command, EXECUTE);
+            } catch (Throwable e) {
+                throw new AssertionError(e);
+            }
+        }
+    }
+
+    @Test
+    @DisplayName("a thread whose task was dropped without a word comes after nobody, whatever it is told later")
+    void aTaskDroppedSilentlyOrdersNobody() throws InterruptedException {
+        Map<String, Consumer<Pausing>> later = Map.of(
+                "refused by a paused pool", pool -> {
+                    pool.paused = true;
+                    assertThrows(RejectedExecutionException.class, () -> AgentConcurrencyUtilHooks.execute(pool, () -> { }));
+                },
+                "a method that takes a task and a pool", AgentConcurrencyUtilHooks::refusing);
+        for (Map.Entry<String, Consumer<Pausing>> next : later.entrySet()) {
+            Box box = new Box();
+            Pausing pool = new Pausing();
+            inTurn(() -> {
+                box.update("racy");
+                AgentConcurrencyUtilHooks.shutdown(pool);
+            }, () -> {
+                AgentConcurrencyUtilHooks.execute(pool, () -> { });
+                next.getValue().accept(pool);
+                box.update("racy");
+            });
+            assertEquals(List.of("racy"), box.reported(), next.getKey());
+        }
+    }
+
     /** A refusal that does not say where it was made. */
     private static final class Traceless extends RejectedExecutionException {
         private static final long serialVersionUID = 1L;

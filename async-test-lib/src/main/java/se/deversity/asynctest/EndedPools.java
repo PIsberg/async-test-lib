@@ -47,14 +47,20 @@ final class EndedPools {
     static final Map<Executor, Executor> UNCONFIGURABLE =
             Collections.synchronizedMap(new WeakHashMap<>());
 
-    /** The pool that was shut down before this thread last asked it to take a task ({@link #handing}). */
-    private static final ThreadLocal<@Nullable WeakReference<Object>> SHUT_DOWN_BEFORE = new ThreadLocal<>();
+    /** What a thread knows of the last pool that it asked to take a task. */
+    private static final class Asked {
 
-    /** The pool that was open still when it last called a rejection handler on this thread that tells so ({@link #refusing}). */
-    private static final ThreadLocal<@Nullable WeakReference<Object>> OPEN_WHEN_IT_REFUSED = new ThreadLocal<>();
+        /** That pool, when it was shut down before ({@link #handing}). */
+        private @Nullable WeakReference<Object> shutDownBefore;
 
-    /** What this thread's last call of a pool threw for a task it did not take: a call around that one may throw it on. */
-    private static final ThreadLocal<@Nullable WeakReference<Object>> REFUSAL = new ThreadLocal<>();
+        /** A pool that was open still when it called a rejection handler on this thread that tells so ({@link #refusing}). */
+        private @Nullable WeakReference<Object> openWhenItRefused;
+
+        /** What the call threw for a task that was not taken: a call around that one may throw it on. */
+        private @Nullable WeakReference<Object> refusal;
+    }
+
+    private static final ThreadLocal<Asked> ASKED = ThreadLocal.withInitial(Asked::new);
 
     /** The calls that hand a pool a task. */
     private static final Set<String> TAKING = Set.of("execute", "submit", "schedule", "scheduleAtFixedRate",
@@ -220,34 +226,32 @@ final class EndedPools {
      */
     static void handing(@Nullable Object executor) {
         ExecutorService pool = askable(executor);
-        if (pool != null && LEFT.get(pool.getClass()).taking()) {
-            asking(pool);
+        if (pool != null) {
+            asking(pool, LEFT.get(pool.getClass()).taking());
         }
     }
 
     /** The same for the {@code super.execute} of a pool, unless a class between it and the JDK's has an {@code execute} too. */
     static void handingOn(ThreadPoolExecutor pool) {
-        if (LEFT.get(pool.getClass()).superExecute()) {
-            asking(pool);
+        asking(pool, LEFT.get(pool.getClass()).superExecute());
+    }
+
+    /**
+     * What earlier calls noted is forgotten: one that took a task and dropped it said nothing of the shutdown.
+     *
+     * @param next whether the JDK's code is what looks at the task next
+     */
+    private static void asking(ExecutorService pool, boolean next) {
+        Asked asked = ASKED.get();
+        asked.openWhenItRefused = null;
+        if (!next || !isBeyondOpen(pool, false)) {
+            asked.shutDownBefore = null;
+        } else if (!isNoted(asked.shutDownBefore, pool)) {
+            asked.shutDownBefore = new WeakReference<>(pool);
         }
     }
 
-    private static void asking(ExecutorService pool) {
-        if (isBeyondOpen(pool, false)) {
-            note(SHUT_DOWN_BEFORE, pool);
-        } else if (isNoted(OPEN_WHEN_IT_REFUSED, pool)) {
-            OPEN_WHEN_IT_REFUSED.remove(); // what it says is of an earlier call
-        }
-    }
-
-    private static void note(ThreadLocal<@Nullable WeakReference<Object>> where, Object what) {
-        if (!isNoted(where, what)) {
-            where.set(new WeakReference<>(what));
-        }
-    }
-
-    private static boolean isNoted(ThreadLocal<@Nullable WeakReference<Object>> where, @Nullable Object what) {
-        WeakReference<Object> noted = where.get();
+    private static boolean isNoted(@Nullable WeakReference<Object> noted, @Nullable Object what) {
         return noted != null && noted.refersTo(what);
     }
 
@@ -267,19 +271,24 @@ final class EndedPools {
         if (!(thrown instanceof RejectedExecutionException) || !(executor instanceof ExecutorService pool)) {
             return;
         }
-        boolean again = isNoted(REFUSAL, thrown);
-        note(REFUSAL, thrown);
-        if (isKnownShutDown(pool) && (isNoted(SHUT_DOWN_BEFORE, endedInto(pool)) || (!again
-                && (!(endedInto(pool) instanceof ThreadPoolExecutor threads) || wasShutDownWhenItRefused(threads, thrown))))) {
+        Asked asked = ASKED.get();
+        boolean again = isNoted(asked.refusal, thrown);
+        if (!again) {
+            asked.refusal = new WeakReference<>(thrown);
+        }
+        Object behind = endedInto(pool);
+        if (isKnownShutDown(pool) && (isNoted(asked.shutDownBefore, behind) || (!again && (!(behind instanceof ThreadPoolExecutor)
+                || wasShutDownWhenItRefused(thrown, isNoted(asked.openWhenItRefused, behind)))))) {
             foundShutDown(pool);
         }
     }
 
-    /** {@return whether {@code pool}, which was shut down after it was asked to take a task, was so when it refused that} */
-    private static boolean wasShutDownWhenItRefused(ThreadPoolExecutor pool, Throwable thrown) {
-        if (isNoted(OPEN_WHEN_IT_REFUSED, pool)) {
-            return false;
-        }
+    /**
+     * {@return whether a pool that was shut down after it was asked to take a task was so when it refused that}
+     *
+     * @param wasOpen what a method said that took a task and the pool on this thread, which may have been its handler or not
+     */
+    private static boolean wasShutDownWhenItRefused(Throwable thrown, boolean wasOpen) {
         StackTraceElement[] trace = FinishedFutures.isTheJdks(thrown.getClass(), "getStackTrace") ? thrown.getStackTrace()
                 : new StackTraceElement[0];
         String handler = "";
@@ -295,7 +304,7 @@ final class EndedPools {
             called = type;
         }
         return handler.equals(ThreadPoolExecutor.AbortPolicy.class.getName())
-                || (!handler.isEmpty() && !handler.startsWith(ThreadPoolExecutor.class.getName()));
+                || (!wasOpen && !handler.isEmpty() && !handler.startsWith(ThreadPoolExecutor.class.getName()));
     }
 
     /** {@return whether a method is the one by which a {@code ThreadPoolExecutor} calls its rejection handler} */
@@ -311,12 +320,15 @@ final class EndedPools {
         if (pool == null) {
             return;
         }
+        Asked asked = ASKED.get();
         if (!isKnownShutDown(pool)) {
-            note(OPEN_WHEN_IT_REFUSED, pool);
+            if (!isNoted(asked.openWhenItRefused, pool)) {
+                asked.openWhenItRefused = new WeakReference<>(pool);
+            }
             return;
         }
-        OPEN_WHEN_IT_REFUSED.remove();
-        if (isNoted(SHUT_DOWN_BEFORE, pool) || StackWalker.getInstance().walk(frames -> frames
+        asked.openWhenItRefused = null;
+        if (StackWalker.getInstance().walk(frames -> frames
                 .dropWhile(frame -> frame.getClassName().equals(EndedPools.class.getName())
                         || frame.getClassName().equals(AgentConcurrencyUtilHooks.class.getName()))
                 .skip(1) // the handler, which one that takes many forms may have been called by
