@@ -50,8 +50,9 @@ final class QueuePollAnalysis {
     private QueuePollAnalysis() {}
 
     /**
-     * {@return whether the call is a no-argument {@code poll()} returning {@code Object}, on any
-     * receiver}; the one predicate the analysis and the weaver count polls with
+     * {@return whether the call is a no-argument {@code poll()} returning an object, on any
+     * receiver}; the one predicate the analysis and the weaver count polls with. A
+     * {@code DelayQueue}'s returns a {@code Delayed}
      *
      * @param opcode     the call's opcode
      * @param name       the method name
@@ -59,7 +60,7 @@ final class QueuePollAnalysis {
      */
     static boolean isPoll(int opcode, String name, String descriptor) {
         return (opcode == Opcodes.INVOKEVIRTUAL || opcode == Opcodes.INVOKEINTERFACE)
-                && "poll".equals(name) && "()Ljava/lang/Object;".equals(descriptor);
+                && "poll".equals(name) && descriptor.startsWith("()L");
     }
 
     /**

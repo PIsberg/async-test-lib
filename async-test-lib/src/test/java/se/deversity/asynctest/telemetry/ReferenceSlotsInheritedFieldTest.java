@@ -3,6 +3,7 @@ package se.deversity.asynctest.telemetry;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 
+import java.io.IOException;
 import java.lang.invoke.MethodHandles;
 import java.lang.invoke.VarHandle;
 import java.util.List;
@@ -55,13 +56,14 @@ class ReferenceSlotsInheritedFieldTest {
         @Override
         protected Class<?> loadClass(String name, boolean resolve) throws ClassNotFoundException {
             asked++;
-            Throwable failure = answer.get();
-            if (failure instanceof RuntimeException unchecked) {
-                throw unchecked;
-            } else if (failure instanceof Error error) {
-                throw error;
-            }
-            throw new ClassNotFoundException(name);
+            Strange.<ClassNotFoundException>throwAny(answer.get());
+            return Object.class;
+        }
+
+        /** Throws what it is given as it is, declared or not. */
+        @SuppressWarnings("unchecked")
+        private static <T extends Throwable> void throwAny(Throwable failure) throws T {
+            throw (T) failure;
         }
     }
 
@@ -70,20 +72,22 @@ class ReferenceSlotsInheritedFieldTest {
     void aStrangeLoaderIsAskedOnce() throws Exception {
         VarHandle handle = MethodHandles.lookup().findStaticVarHandle(ReferenceSlotsInheritedFieldTest.class, "shared", int.class);
         List<Strange> loaders = List.of(new Strange(ClassNotFoundException::new), new Strange(() -> new IllegalStateException("closed")),
-                new Strange(() -> new NoClassDefFoundError("a class it needs")));
+                new Strange(() -> new NoClassDefFoundError("a class it needs")), new Strange(() -> new AssertionError("its own check")),
+                new Strange(StackOverflowError::new), new Strange(() -> new IOException("unreachable")));
+        List<Integer> onceEach = List.of(1, 1, 1, 1, 1, 1);
 
         for (int i = 0; i < 5; i++) {
             for (Strange loader : loaders) {
                 assertNull(ReferenceSlots.staticFieldOf(handle, loader));
             }
         }
-        assertEquals(List.of(1, 1, 1), loaders.stream().map(loader -> loader.asked).toList(), "the program did not ask them at all");
+        assertEquals(onceEach, loaders.stream().map(loader -> loader.asked).toList(), "the program did not ask them at all");
         ReferenceSlots.StaticField field = ReferenceSlots.staticFieldOf(handle, getClass().getClassLoader());
         assertSame(getClass(), field == null ? null : field.owner());
         for (Strange loader : loaders) {
             assertSame(field, ReferenceSlots.staticFieldOf(handle, loader));
         }
-        assertEquals(List.of(1, 1, 1), loaders.stream().map(loader -> loader.asked).toList());
+        assertEquals(onceEach, loaders.stream().map(loader -> loader.asked).toList());
     }
 
     @Test

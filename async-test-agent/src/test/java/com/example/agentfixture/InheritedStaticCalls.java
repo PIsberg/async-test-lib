@@ -45,6 +45,34 @@ public final class InheritedStaticCalls {
         }
     }
 
+    /** Has a {@code sleep} of its own beside the one it inherits. */
+    public static class HalfSleepless extends Thread {
+        public static int asked;
+
+        public static void sleep(long millis) {
+            asked++;
+        }
+
+        public static void sleep(String how) {
+            asked++;
+        }
+
+        public static void nap() throws InterruptedException {
+            sleep(1, 0);
+            sleep(1);
+        }
+    }
+
+    /** Has a {@code sleep} that takes something else. */
+    public static class Sleeper extends Thread {
+        public static void sleep(String how) {
+        }
+
+        public static void nap() throws InterruptedException {
+            sleep(1);
+        }
+    }
+
     /** Starts work as a {@code CompletableFuture} does. */
     public static class Promise extends CompletableFuture<Integer> {
         public static CompletableFuture<Integer> later(Supplier<Integer> work) {

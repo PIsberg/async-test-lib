@@ -47,6 +47,7 @@ import se.deversity.asynctest.telemetry.TelemetryRegistry;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertSame;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -2810,7 +2811,13 @@ class AgentHappensBeforeFeedTest {
         Thread runner = new Thread(() -> AgentConcurrencyUtilHooks.futureTaskRun(task));
         runner.start();
         runner.join();
-        assertEquals("v", AgentConcurrencyUtilHooks.get(new Caching(task, detector)));
+        Caching caching = new Caching(task, detector);
+        assertFalse(FinishedFutures.isCancelled(caching));
+        assertThrows(java.util.concurrent.TimeoutException.class,
+                () -> AgentConcurrencyUtilHooks.get(caching, 1, java.util.concurrent.TimeUnit.MILLISECONDS),
+                "nobody has asked yet, and a hook that did would complete it");
+        assertTrue(AgentConcurrencyUtilHooks.isDone(erased(caching)));
+        assertEquals("v", AgentConcurrencyUtilHooks.get(caching));
         assertFalse(detector.analyzeRaceConditions().hasIssues(), "the get came before the read");
     }
 

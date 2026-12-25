@@ -20,7 +20,7 @@ import java.lang.ref.WeakReference;
  * object it returned and not to another object sharing its hash (#813), with no allocation
  * beyond the record a release makes anyway and without keeping alive anything the program
  * stored. A stored object that has been collected cannot be the object a read holds. Immutable
- * but for {@link #previous}, which is only ever cleared, or moved past a release that says nothing more.
+ * but for {@link #previous}, which is only ever cleared, or moved past releases that say nothing more.
  */
 final class FieldRelease extends WeakReference<Object> {
 
@@ -52,6 +52,9 @@ final class FieldRelease extends WeakReference<Object> {
     /** Whether the value is an object, which this record then refers to weakly. */
     final boolean reference;
 
+    /** Whether the store may not come about, and this release then be withdrawn ({@link HappensBefore#releaseAttempted}). */
+    final boolean attempted;
+
     /**
      * The release before this one; {@code null} for none, and cleared once
      * as many later releases follow it as the field keeps, so it keeps at most that many. A read
@@ -60,51 +63,56 @@ final class FieldRelease extends WeakReference<Object> {
      */
     @Nullable FieldRelease previous;
 
-    FieldRelease(Stamp stamp, long value, boolean known, @Nullable Object stored, boolean reference,
+    FieldRelease(Stamp stamp, long value, boolean known, @Nullable Object stored, boolean reference, boolean attempted,
             @Nullable FieldRelease previous) {
         super(reference ? stored : null);
         this.stamp = stamp;
         this.value = value;
         this.known = known;
         this.reference = reference;
+        this.attempted = attempted;
         this.previous = previous;
     }
 
     /**
      * {@return the release that follows this one when a thread with clock {@code mine} writes
      * {@code nextValue}, the object {@code nextStored} when {@code nextReference}; this very
-     * release when that changes nothing}
+     * release when that changes nothing, and it cannot be withdrawn}
      */
     FieldRelease then(Stamp mine, long nextValue, boolean nextKnown, @Nullable Object nextStored,
-                 boolean nextReference) {
+                 boolean nextReference, boolean nextAttempted) {
         Stamp merged = stamp.join(mine, HappensBefore.NO_OWNER);
-        if (merged == stamp && nextValue == value && nextKnown == known // NOPMD CompareObjectsWithEquals - join returns its receiver when nothing changed
+        if (!attempted && merged == stamp && nextValue == value && nextKnown == known // NOPMD CompareObjectsWithEquals - join returns its receiver when nothing changed
                 && nextReference == reference && (!reference || refersTo(nextStored))) {
             return this;
         }
-        return new FieldRelease(merged, nextValue, nextKnown, nextStored, nextReference, this);
+        return new FieldRelease(merged, nextValue, nextKnown, nextStored, nextReference, nextAttempted, this);
     }
 
     /**
-     * Of the releases in a row that stored the same, this one being the latest, leaves out all but two. A read of that
-     * value takes the latest, so the others only used up places of the ones that are {@link #KEPT}: three threads
-     * that spin on {@code getAndSet(1)} had pushed out the release of the 0 before the one that read it looked. Two
-     * are left, since the latest may yet be withdrawn. One left out keeps its own link, for {@link #keptIn}. There is
-     * more than one to leave out when other threads have released since their own turn to do this.
+     * Of the releases in a row that stored the same, this one being the latest, leaves out those before the last one
+     * that stays. A read of that value takes the latest, so the others only used up places of the ones that are
+     * {@link #KEPT}: three threads that spin on {@code getAndSet(1)} had pushed out the release of the 0 before the one
+     * that read it looked. What comes after the one that stays, or a whole row of attempts, is kept: any of them may be
+     * withdrawn, and a read must then find the store that came about. One left out keeps its own link, for
+     * {@link #keptIn}. There is more than one to leave out when other threads have released since their own turn to do
+     * this.
      */
     void leaveOutRepeats() {
-        FieldRelease second = previous;
-        if (second == null || !storesAsMuchAs(second)) {
-            return;
+        FieldRelease stays = this;
+        while (stays.attempted) {
+            stays = stays.previous;
+            if (stays == null || !storesAsMuchAs(stays)) {
+                return;
+            }
         }
-        FieldRelease other = second.previous;
-        boolean repeats = false;
+        FieldRelease before = stays.previous;
+        FieldRelease other = before;
         while (other != null && storesAsMuchAs(other)) {
-            repeats = true;
             other = other.previous;
         }
-        if (repeats) {
-            second.previous = other;
+        if (other != before) { // NOPMD CompareObjectsWithEquals - the very release
+            stays.previous = other;
         }
     }
 

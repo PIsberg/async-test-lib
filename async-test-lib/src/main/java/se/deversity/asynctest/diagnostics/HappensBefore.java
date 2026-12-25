@@ -408,6 +408,20 @@ public final class HappensBefore {
     }
 
     /**
+     * {@link #releaseVolatile(Object, String, long)} for a store that may not come about: the attempt of an atomic
+     * update's compare-and-set loop, which releases before its swap and calls {@link #withdrawVolatile} once that lost.
+     *
+     * @param owner the object the field belongs to; {@code null} is ignored
+     * @param field the field's name, qualified or simple
+     * @param value the value about to be stored: a primitive's bits
+     * @since 1.17.0
+     */
+    @API(status = Status.INTERNAL)
+    public static void releaseAttempted(@Nullable Object owner, String field, long value) {
+        releaseVolatile(owner, field, value, true, null, false, false, true);
+    }
+
+    /**
      * The release half of a volatile write of a reference, which the agent's hook does: as
      * {@link #releaseVolatile(Object, String, long)} with the object's identity hash, and the
      * object itself compared by identity, so a read of another object that shares the hash does
@@ -452,17 +466,17 @@ public final class HappensBefore {
     private static void releaseVolatile(@Nullable Object owner, String field, long value,
                                         boolean known, @Nullable Object stored,
                                         boolean reference) {
-        releaseVolatile(owner, field, value, known, stored, reference, false);
+        releaseVolatile(owner, field, value, known, stored, reference, false, false);
     }
 
     /**
      * The same, and when {@code guarded} the field is a lock's guarded hand-off ({@link
      * #releaseGuarded}), whose releases are kept per object once they leave the field's window
-     * (#1753).
+     * (#1753). When {@code attempted} the release may yet be withdrawn ({@link #releaseAttempted}).
      */
     private static void releaseVolatile(@Nullable Object owner, String field, long value,
                                         boolean known, @Nullable Object stored,
-                                        boolean reference, boolean guarded) {
+                                        boolean reference, boolean guarded, boolean attempted) {
         if (owner == null) {
             return;
         }
@@ -471,9 +485,9 @@ public final class HappensBefore {
         if (guarded && !clock.guarded) {
             clock.guarded = true;
         }
-        FieldRelease installed = clock.release(me.current, value, known, stored, reference);
-        me.lastVolatileClock = installed == null ? null : clock;
-        me.lastVolatileRelease = installed;
+        FieldRelease installed = clock.release(me.current, value, known, stored, reference, attempted);
+        me.lastVolatileClock = attempted ? clock : null;
+        me.lastVolatileRelease = attempted ? installed : null;
         // An object's release can no longer be retracted once a volatile field has released.
         me.forgetRelease();
         me.published = true;
@@ -874,7 +888,7 @@ public final class HappensBefore {
         for (int i = 0; i < depth; i++) {
             Object lock = HeldLocks.exclusiveFromTopAsLastConfirmed(i);
             if (lock != null) {
-                releaseVolatile(lock, field, value, true, stored, true, true);
+                releaseVolatile(lock, field, value, true, stored, true, true, false);
             }
         }
     }
@@ -974,7 +988,7 @@ public final class HappensBefore {
 
     /** Publishes a use as {@code lock} is let go; see {@link #noteGuardedUse}. */
     static void releaseUse(Object lock, Object owner, String field, Object used) {
-        releaseVolatile(lock, field, guardedValue(owner, used) ^ USE_TAG, true, used, true, true);
+        releaseVolatile(lock, field, guardedValue(owner, used) ^ USE_TAG, true, used, true, true, false);
     }
 
     /** Receives every use of {@code used} published under {@code lock}; see {@link #takeGuarded}. */
@@ -1300,7 +1314,7 @@ public final class HappensBefore {
     }
 
     /**
-     * Takes back the calling thread's last {@link #releaseVolatile(Object, String, long)} of
+     * Takes back the calling thread's last {@link #releaseAttempted} of
      * {@code owner}'s {@code field}, for a write that released before it stored and then did not
      * store: the lost attempt of an atomic update's compare-and-set loop (#1316).
      *
@@ -2221,12 +2235,12 @@ public final class HappensBefore {
          * the reason {@link SyncClock#field} gives.
          */
         @Nullable FieldRelease release(Stamp mine, long value, boolean known, @Nullable Object stored,
-                                  boolean reference) {
+                                  boolean reference, boolean attempted) {
             for (;;) {
                 FieldRelease seen = latest;
                 FieldRelease next = seen == null
-                        ? new FieldRelease(mine, value, known, stored, reference, null)
-                        : seen.then(mine, value, known, stored, reference);
+                        ? new FieldRelease(mine, value, known, stored, reference, attempted, null)
+                        : seen.then(mine, value, known, stored, reference, attempted);
                 if (next == seen) { // NOPMD CompareObjectsWithEquals - then returns its receiver when nothing changed
                     return null;
                 }

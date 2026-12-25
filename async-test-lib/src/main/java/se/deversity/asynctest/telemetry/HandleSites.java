@@ -289,7 +289,7 @@ final class HandleSites {
                 }
                 continue;
             }
-            HappensBefore.releaseVolatile(owner, field, next);
+            HappensBefore.releaseAttempted(owner, field, next);
             if (won(swap, handle, receiver, index, seen, next)) {
                 return seen;
             }

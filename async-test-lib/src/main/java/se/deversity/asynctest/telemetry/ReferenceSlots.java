@@ -136,7 +136,7 @@ final class ReferenceSlots {
         }
         try {
             return new StaticField(new WeakReference<>(Class.forName(name.substring(0, name.lastIndexOf('.')), false, loader)), name, null);
-        } catch (ClassNotFoundException | RuntimeException | LinkageError e) { // NOPMD - the loader may be the program's, and throw what it likes
+        } catch (Throwable e) { // NOPMD - the loader may be the program's, and throw what it likes: the program did not ask it
             WeakInstances<Boolean> notFoundBy = before == null ? new WeakInstances<>() : before;
             notFoundBy.put(loader == null ? BOOTSTRAP : loader, true);
             return new StaticField(new WeakReference<>(null), "", notFoundBy);

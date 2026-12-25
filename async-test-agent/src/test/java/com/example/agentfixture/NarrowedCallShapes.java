@@ -43,6 +43,11 @@ public final class NarrowedCallShapes {
         return queue.poll().getDelay(TimeUnit.SECONDS);
     }
 
+    public static <T extends Delayed> long delayIfAny(DelayQueue<T> queue) {
+        T first = queue.poll();
+        return first == null ? -1 : first.getDelay(TimeUnit.SECONDS);
+    }
+
     public static MappedByteBuffer flip(MappedByteBuffer buffer) {
         return buffer.flip();
     }

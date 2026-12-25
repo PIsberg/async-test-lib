@@ -41,7 +41,7 @@ final class PublishingUpdates {
             int seen = count.get();
             int next = seen + delta;
             giveUpOwnershipAtZero(count, next, delta < 0);
-            TelemetryRegistry.primitiveSlotStoring(count, next);
+            HappensBefore.releaseAttempted(count, TelemetryRegistry.SLOT_VALUE, next);
             HappensBefore.raising(count, TelemetryRegistry.SLOT_VALUE, seen, next);
             if (count.compareAndSet(seen, next)) {
                 takeOwnershipFromZero(count, seen, delta > 0);
@@ -58,7 +58,7 @@ final class PublishingUpdates {
             long seen = count.get();
             long next = seen + delta;
             giveUpOwnershipAtZero(count, next, delta < 0L);
-            TelemetryRegistry.primitiveSlotStoring(count, next);
+            HappensBefore.releaseAttempted(count, TelemetryRegistry.SLOT_VALUE, next);
             HappensBefore.raising(count, TelemetryRegistry.SLOT_VALUE, seen, next);
             if (count.compareAndSet(seen, next)) {
                 takeOwnershipFromZero(count, seen, delta > 0L);
@@ -89,7 +89,7 @@ final class PublishingUpdates {
         for (;;) {
             int seen = count.get();
             int next = function.applyAsInt(seen);
-            TelemetryRegistry.primitiveSlotStoring(count, next);
+            HappensBefore.releaseAttempted(count, TelemetryRegistry.SLOT_VALUE, next);
             HappensBefore.raising(count, TelemetryRegistry.SLOT_VALUE, seen, next);
             if (count.compareAndSet(seen, next)) {
                 HappensBefore.counted(count, TelemetryRegistry.SLOT_VALUE, seen, next);
@@ -111,7 +111,7 @@ final class PublishingUpdates {
         for (;;) {
             long seen = count.get();
             long next = function.applyAsLong(seen);
-            TelemetryRegistry.primitiveSlotStoring(count, next);
+            HappensBefore.releaseAttempted(count, TelemetryRegistry.SLOT_VALUE, next);
             HappensBefore.raising(count, TelemetryRegistry.SLOT_VALUE, seen, next);
             if (count.compareAndSet(seen, next)) {
                 HappensBefore.counted(count, TelemetryRegistry.SLOT_VALUE, seen, next);
@@ -142,7 +142,7 @@ final class PublishingUpdates {
             int seen = target.get(receiver);
             int next = seen + delta;
             giveUpSlotAtZero(receiver, field, seen, next);
-            HappensBefore.releaseVolatile(receiver, field, next);
+            HappensBefore.releaseAttempted(receiver, field, next);
             HappensBefore.raising(receiver, field, seen, next);
             if (target.compareAndSet(receiver, seen, next)) {
                 takeSlotFromZero(receiver, field, seen, next);
@@ -180,7 +180,7 @@ final class PublishingUpdates {
             int seen = target.get(receiver);
             int next = function.applyAsInt(seen);
             giveUpSlotAtZero(receiver, field, seen, next);
-            HappensBefore.releaseVolatile(receiver, field, next);
+            HappensBefore.releaseAttempted(receiver, field, next);
             HappensBefore.raising(receiver, field, seen, next);
             if (target.compareAndSet(receiver, seen, next)) {
                 takeSlotFromZero(receiver, field, seen, next);
@@ -208,7 +208,7 @@ final class PublishingUpdates {
             long seen = target.get(receiver);
             long next = seen + delta;
             giveUpSlotAtZero(receiver, field, seen, next);
-            HappensBefore.releaseVolatile(receiver, field, next);
+            HappensBefore.releaseAttempted(receiver, field, next);
             HappensBefore.raising(receiver, field, seen, next);
             if (target.compareAndSet(receiver, seen, next)) {
                 takeSlotFromZero(receiver, field, seen, next);
@@ -245,7 +245,7 @@ final class PublishingUpdates {
             long seen = target.get(receiver);
             long next = function.applyAsLong(seen);
             giveUpSlotAtZero(receiver, field, seen, next);
-            HappensBefore.releaseVolatile(receiver, field, next);
+            HappensBefore.releaseAttempted(receiver, field, next);
             HappensBefore.raising(receiver, field, seen, next);
             if (target.compareAndSet(receiver, seen, next)) {
                 takeSlotFromZero(receiver, field, seen, next);
@@ -282,7 +282,7 @@ final class PublishingUpdates {
                 case HANDLE_XOR -> seen ^ operand;
                 default -> seen + operand;
             };
-            HappensBefore.releaseVolatile(receiver, field, next);
+            HappensBefore.releaseAttempted(receiver, field, next);
             HappensBefore.raising(receiver, field, seen, next);
             if (exact.compareAndSet(receiver, seen, next)) {
                 return seen;
@@ -307,7 +307,7 @@ final class PublishingUpdates {
                 case HANDLE_XOR -> seen ^ operand;
                 default -> seen + operand;
             };
-            HappensBefore.releaseVolatile(receiver, field, next);
+            HappensBefore.releaseAttempted(receiver, field, next);
             HappensBefore.raising(receiver, field, seen, next);
             if (exact.compareAndSet(receiver, seen, next)) {
                 return seen;
@@ -321,7 +321,7 @@ final class PublishingUpdates {
         for (;;) {
             int seen = slots.get(index);
             int next = seen + delta;
-            TelemetryRegistry.arrayStoring(slots, index, next);
+            HappensBefore.releaseAttempted(slots, ReferenceSlots.element(index), next);
             if (slots.compareAndSet(index, seen, next)) {
                 return previous ? seen : next;
             }
@@ -334,7 +334,7 @@ final class PublishingUpdates {
         for (;;) {
             int seen = slots.get(index);
             int next = function.applyAsInt(seen);
-            TelemetryRegistry.arrayStoring(slots, index, next);
+            HappensBefore.releaseAttempted(slots, ReferenceSlots.element(index), next);
             if (slots.compareAndSet(index, seen, next)) {
                 return previous ? seen : next;
             }
@@ -347,7 +347,7 @@ final class PublishingUpdates {
         for (;;) {
             long seen = slots.get(index);
             long next = seen + delta;
-            TelemetryRegistry.arrayStoring(slots, index, next);
+            HappensBefore.releaseAttempted(slots, ReferenceSlots.element(index), next);
             if (slots.compareAndSet(index, seen, next)) {
                 return previous ? seen : next;
             }
@@ -360,7 +360,7 @@ final class PublishingUpdates {
         for (;;) {
             long seen = slots.get(index);
             long next = function.applyAsLong(seen);
-            TelemetryRegistry.arrayStoring(slots, index, next);
+            HappensBefore.releaseAttempted(slots, ReferenceSlots.element(index), next);
             if (slots.compareAndSet(index, seen, next)) {
                 return previous ? seen : next;
             }

@@ -2,6 +2,7 @@ package se.deversity.asynctest.agent;
 
 import com.example.agentfixture.InheritedStaticCalls;
 import com.example.agentfixture.NarrowedCallShapes;
+import com.example.agentfixture.NarrowedOverrides;
 import net.bytebuddy.ByteBuddy;
 import net.bytebuddy.asm.AsmVisitorWrapper;
 import net.bytebuddy.dynamic.DynamicType;
@@ -27,16 +28,19 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Iterator;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.PrimitiveIterator;
 import java.util.Set;
 import java.util.TreeSet;
+import java.util.concurrent.BlockingQueue;
 import java.util.concurrent.Callable;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.DelayQueue;
 import java.util.concurrent.Delayed;
+import java.util.concurrent.ExecutorService;
 import java.util.concurrent.ForkJoinPool;
 import java.util.concurrent.ForkJoinTask;
 import java.util.concurrent.TimeUnit;
@@ -81,6 +85,9 @@ class NarrowedCallsTest {
     void everyNarrowerOverrideIsWovenOrExcused() throws IOException {
         Map<String, List<Method>> rows = new LinkedHashMap<>();
         for (String site : CollectionAccessWeaver.wovenCallSites()) {
+            if (Runtime.version().feature() < 24 && site.equals("java.lang.Process#waitFor(java.time.Duration)")) {
+                continue; // came with JDK 24
+            }
             Method woven = methodAt(site);
             if (!Modifier.isStatic(woven.getModifiers())) {
                 rows.computeIfAbsent(woven.getName(), name -> new ArrayList<>()).add(woven);
@@ -104,7 +111,7 @@ class NarrowedCallsTest {
                 .filter(excuse -> Runtime.version().feature() >= 24 || !excuse.startsWith("java.lang.classfile.")).toList();
         missed.removeIf(site -> NOT_WOVEN.keySet().stream().anyMatch(site::startsWith));
         assertEquals(Set.of(), missed, "a call on a variable of this type is not followed. Add the type to"
-                + " CollectionAccessWeaver.NARROWING, or an excuse with its reason here");
+                + " NarrowingTypes, or an excuse with its reason here");
         assertEquals(List.of(), unused, "excuses nothing");
     }
 
@@ -229,6 +236,10 @@ class NarrowedCallsTest {
         assertEquals(List.of("InheritedStaticCalls$Sleepless.sleep"), shapesOf(InheritedStaticCalls.Sleepless.class).get("nap"));
         assertEquals(List.of("InheritedStaticCalls$SleeplessToo.sleep"),
                 shapesOf(InheritedStaticCalls.SleeplessToo.class).get("nap"));
+        assertEquals(List.of("AgentSleepHooks.sleep", "InheritedStaticCalls$HalfSleepless.sleep"),
+                shapesOf(InheritedStaticCalls.HalfSleepless.class).get("nap"), "one inherited, one its own");
+        assertEquals(List.of("AgentSleepHooks.sleep"), shapesOf(InheritedStaticCalls.Sleeper.class).get("nap"),
+                "its own takes something else");
         assertEquals(List.of("AgentConcurrencyUtilHooks.supplyAsync"), shapesOf(InheritedStaticCalls.Promise.class).get("later"));
         Class<?> worker = woven(InheritedStaticCalls.Worker.class).load(new ClassLoader(NarrowedCallsTest.class.getClassLoader()) { },
                 ClassLoadingStrategy.Default.CHILD_FIRST).getLoaded();
@@ -244,10 +255,57 @@ class NarrowedCallsTest {
         assertEquals(List.of("AgentConcurrencyUtilHooks.submit", "cast ForkJoinTask",
                 "AgentConcurrencyUtilHooks.submitResultDiscarded"), shapes.get("submitAndForget"));
         assertEquals(List.of("AgentCollectionHooks.mapKeySet", "cast ConcurrentHashMap$KeySetView"), shapes.get("keys"));
-        assertEquals(List.of("AgentConcurrencyUtilHooks.put", "AgentConcurrencyUtilHooks.poll", "cast Delayed",
+        assertEquals(List.of("AgentConcurrencyUtilHooks.put", "AgentConcurrencyUtilHooks.pollUnchecked", "cast Delayed",
                 "Delayed.getDelay"), shapes.get("delayOfTheFirst").stream().filter(step -> !step.contains("Objects")).toList());
+        assertEquals(List.of("AgentConcurrencyUtilHooks.poll", "cast Delayed", "Delayed.getDelay"), shapes.get("delayIfAny"));
         assertEquals(List.of("AgentSharedInstanceHooks.flip", "cast MappedByteBuffer"), shapes.get("flip"));
         assertEquals(List.of("AgentSharedInstanceHooks.iteratorNext", "cast Integer", "Integer.intValue"), shapes.get("next"));
+    }
+
+    private static <T> T newWoven(Class<? extends T> type) throws Exception {
+        return woven(type).load(new ClassLoader(NarrowedCallsTest.class.getClassLoader()) { },
+                ClassLoadingStrategy.Default.CHILD_FIRST).getLoaded().getConstructor().newInstance();
+    }
+
+    @Test
+    @DisplayName("a class that overrides a method with narrower types is called once for a call of the wider one")
+    @SuppressWarnings("unchecked")
+    void anOverrideIsReachedThroughItsBridge() throws Exception {
+        ExecutorService pool = newWoven(NarrowedOverrides.CountingPool.class);
+        try {
+            assertEquals(7, pool.submit(() -> 7).get(10, TimeUnit.SECONDS));
+        } finally {
+            pool.shutdownNow();
+        }
+        assertEquals(1, pool.getClass().getField("submitted").getInt(pool));
+
+        BlockingQueue<Delayed> queue = newWoven(NarrowedOverrides.CountingQueue.class);
+        Delayed due = due(-3);
+        queue.put(due);
+        assertSame(due, queue.poll());
+        assertEquals(1, queue.getClass().getField("put").getInt(queue));
+
+        Map<String, String> map = newWoven(NarrowedOverrides.KeyedMap.class);
+        map.put("a", "b");
+        assertEquals(Set.of("a"), map.keySet());
+
+        Iterator<Integer> numbers = newWoven(NarrowedOverrides.Numbers.class);
+        assertEquals(1, numbers.next());
+        assertEquals(2, numbers.next());
+    }
+
+    private static Delayed due(long delay) {
+        return new Delayed() {
+            @Override
+            public long getDelay(TimeUnit unit) {
+                return delay;
+            }
+
+            @Override
+            public int compareTo(Delayed other) {
+                return 0;
+            }
+        };
     }
 
     @SuppressWarnings("unchecked")
@@ -274,19 +332,8 @@ class NarrowedCallsTest {
         assertSame(map.keySet(), calls.getMethod("keys", ConcurrentHashMap.class).invoke(null, map));
         assertSame(map.keySet(), ((Supplier<?>) calls.getMethod("keysLater", ConcurrentHashMap.class).invoke(null, map)).get());
         assertSame(map.keySet(), keysOf(calls.getMethod("keysOfAny").invoke(null), map));
-        Delayed due = new Delayed() {
-            @Override
-            public long getDelay(TimeUnit unit) {
-                return -3;
-            }
-
-            @Override
-            public int compareTo(Delayed other) {
-                return 0;
-            }
-        };
         assertEquals(-3L, calls.getMethod("delayOfTheFirst", DelayQueue.class, Delayed.class)
-                .invoke(null, new DelayQueue<>(), due));
+                .invoke(null, new DelayQueue<>(), due(-3)));
         assertEquals(1, calls.getMethod("next", PrimitiveIterator.OfInt.class).invoke(null, IntStream.of(1).iterator()));
     }
 }

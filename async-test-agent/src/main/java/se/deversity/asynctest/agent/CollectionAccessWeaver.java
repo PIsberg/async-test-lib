@@ -463,78 +463,17 @@ final class CollectionAccessWeaver {
         return site.append(')').toString();
     }
 
-    /**
-     * JDK types that declare a method of a table with narrower types, as {@code ForkJoinPool.submit} does, which returns a
-     * {@code ForkJoinTask}. A call on a variable of such a type has a descriptor of its own, which no row for the supertype
-     * matches. Only types whose hooks return what the call returned belong here: the answer is cast.
-     * {@code NarrowedCallsTest} looks for others.
-     */
-    private static final List<Class<?>> NARROWING = List.of(
-            java.util.concurrent.ForkJoinPool.class,
-            java.util.concurrent.DelayQueue.class,
-            java.util.concurrent.ConcurrentHashMap.class,
-            java.util.concurrent.ConcurrentNavigableMap.class,
-            java.nio.MappedByteBuffer.class,
-            java.util.PrimitiveIterator.OfInt.class,
-            java.util.PrimitiveIterator.OfLong.class,
-            java.util.PrimitiveIterator.OfDouble.class);
-
-    /** {@return {@code rows}, and each again for the {@link #NARROWING} types that declare its method with narrower types} */
+    /** {@return {@code rows}, and each again for the {@link NarrowingTypes} that declare its method with narrower types} */
     private static List<Entry> withNarrowed(List<Entry> rows) {
         List<Entry> all = new ArrayList<>(rows);
-        for (Class<?> type : NARROWING) {
-            Method[] declared = type.getDeclaredMethods();
-            for (Entry row : rows) {
-                Method narrower = row.isStatic() || !row.declaredBy().isAssignableFrom(type) ? null : narrowed(declared, row);
-                if (narrower != null) {
+        for (Entry row : rows) {
+            if (!row.isStatic()) {
+                for (Method narrower : NarrowingTypes.narrowed(row.declaredBy(), row.method(), row.parameters())) {
                     all.add(row.narrowedTo(narrower));
                 }
             }
         }
         return List.copyOf(all);
-    }
-
-    /**
-     * {@return which of the methods {@code declared} by one type overrides that of {@code row} with a narrower parameter or
-     * return type, or {@code null}} With a narrower parameter it overrides through a bridge that has the row's own.
-     */
-    private static @org.jspecify.annotations.Nullable Method narrowed(Method[] declared, Entry row) {
-        boolean bridged = false;
-        Method narrower = null;
-        for (Method method : declared) {
-            if (!method.getName().equals(row.method())) {
-                continue;
-            }
-            boolean same = java.util.Arrays.equals(method.getParameterTypes(), row.parameters());
-            if (method.isBridge()) {
-                bridged |= same;
-            } else if (same) {
-                return row.declaredBy() == method.getDeclaringClass() || returnsWhatItDoesIn(row, method) ? null : method;
-            } else if (takesNarrower(method.getParameterTypes(), row.parameters())) {
-                narrower = method;
-            }
-        }
-        return bridged ? narrower : null;
-    }
-
-    private static boolean returnsWhatItDoesIn(Entry row, Method override) {
-        try {
-            return row.declaredBy().getMethod(row.method(), row.parameters()).getReturnType() == override.getReturnType();
-        } catch (NoSuchMethodException e) {
-            return true; // not there on this JDK, which building the table says better
-        }
-    }
-
-    private static boolean takesNarrower(Class<?>[] narrower, Class<?>[] wider) {
-        if (narrower.length != wider.length) {
-            return false;
-        }
-        for (int i = 0; i < wider.length; i++) {
-            if (!wider[i].isAssignableFrom(narrower[i])) {
-                return false;
-            }
-        }
-        return true;
     }
 
     private static final List<Entry> ENTRIES = withNarrowed(List.of(
@@ -3538,6 +3477,12 @@ final class CollectionAccessWeaver {
                     if (delegate == null
                             || (sparesTypeInitializer && ("<clinit>".equals(name)
                                     || initializerHelpers.contains(name + descriptor)))) {
+                        return delegate;
+                    }
+                    // A bridge calls the method that overrides the wider one with narrower types.
+                    // That call names a row's own type too, and its hook would call the wider one,
+                    // which is the bridge again, until the stack ran out.
+                    if ((access & Opcodes.ACC_BRIDGE) != 0) {
                         return delegate;
                     }
                     return new SubstitutingMethodVisitor(delegate, targets, typePool, assignable,

@@ -491,6 +491,10 @@ Releases 1.13.2 and older are in [CHANGELOG-ARCHIVE.md](CHANGELOG-ARCHIVE.md).
   reported as a race. The same goes for `keySet()` of a `ConcurrentHashMap` or `ConcurrentNavigableMap`, `flip`, `clear`, `rewind` and
   `compact` of a `MappedByteBuffer`, and `next()` of a `PrimitiveIterator`.
 
+- **What a thread stored in a volatile field is no longer forgotten when another thread's update of it fails.** Where the store said nothing new, as a
+  second `flag = 1` does, it had no place of its own, and went with the failed attempt it came after. A thread that then read the value was reported
+  as racing with the one that stored it.
+
 - **A static method of a JDK class called through a subclass is followed**: `sleep(100)` in a class that extends `Thread`, or `supplyAsync(work)`
   in one that extends `CompletableFuture`.
 
