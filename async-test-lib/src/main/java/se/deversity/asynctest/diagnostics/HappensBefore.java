@@ -585,7 +585,7 @@ public final class HappensBefore {
         FieldClock clock = fieldClock(me, owner, field);
         acquireStamp(me, clock.awaitSwapOf(PRIMITIVE, value, me));
         Stamp published = clock.publishedBy(value, null, false);
-        acquireStamp(me, published != null ? published : clock.publishedEarlierBy(value, (FieldRelease) before));
+        acquireStamp(me, published != null ? published : clock.publishedEarlierBy(value, before));
     }
 
     /**
@@ -817,7 +817,7 @@ public final class HappensBefore {
     /**
      * {@return what {@code owner}'s reference slot {@code field} has released so far, for a hook
      * to take before its read and hand {@link #acquireVolatileReference(Object, String, Object,
-     * Object)} after it; {@code null} for nothing}
+     * Object)} after it; {@code null} without a slot}
      *
      * <p>A slot keeps its last few releases, and a read looks for the one that stored its value
      * only after it returned. A reader that loses its processor in between finds the slot several
@@ -833,7 +833,8 @@ public final class HappensBefore {
         if (owner == null || field == null) {
             return null;
         }
-        return fieldClock(CLOCKS.get(), owner, field).latest();
+        FieldRelease latest = fieldClock(CLOCKS.get(), owner, field).latest();
+        return latest == null ? FieldRelease.NOTHING_YET : latest;
     }
 
     /**
@@ -972,7 +973,7 @@ public final class HappensBefore {
             published = clock.leftPublishedBy(bits, value);
         }
         if (published == null && stalled == null) {
-            published = clock.oldestSince((FieldRelease) before);
+            published = clock.oldestSince(before, value == null);
         }
         acquireStamp(me, published);
     }
@@ -2549,15 +2550,16 @@ public final class HappensBefore {
         /**
          * {@return what the store of the number {@code value} published, which is none of the latest releases}
          *
-         * @param before the latest release when the reader had yet to read, {@code null} when there was none or it did not look
+         * @param before what {@link #releasedSoFar} said when the reader had yet to read, {@code null} when it did not look
          */
-        @Nullable Stamp publishedEarlierBy(long value, @Nullable FieldRelease before) {
+        @Nullable Stamp publishedEarlierBy(long value, @Nullable Object before) {
             FieldRelease newest = latest;
             FieldRelease oldest = newest == null ? null : newest.oldest(FieldRelease.KEPT);
             if (oldest == null || (oldest.previous == null && !oldest.cut)) {
                 return null; // every release there was is among the latest, and no thread is about to cut some off
             }
-            Stamp published = before == null ? null : before.publishedBy(value, null, false, FieldRelease.KEPT);
+            Stamp published = before instanceof FieldRelease earlier
+                    ? earlier.publishedBy(value, null, false, FieldRelease.KEPT) : null;
             LeftWindow ring = left;
             if (published == null && ring != null) {
                 published = ring.publishedBy(value, null, false);
@@ -2565,7 +2567,7 @@ public final class HappensBefore {
             if (published == null && ring == null) {
                 LEFT.compareAndSet(this, null, new LeftWindow());
             }
-            return published != null ? published : oldestSince(before);
+            return published != null ? published : oldestSince(before, value == 0L);
         }
 
         /**
@@ -2573,11 +2575,12 @@ public final class HappensBefore {
          * otherwise} A reader that finds that, and not what it read, came after one of those that are gone, and the oldest takes in
          * what they had published. That may be more than it read, so it is for a reader that finds nothing better.
          *
-         * @param before the latest release when the reader had yet to read, {@code null} when there was none or it did not look
+         * @param before what {@link #releasedSoFar} said when the reader had yet to read, {@code null} when it did not look
+         * @param unset  whether it read what a slot holds that nothing was stored in
          */
-        @Nullable Stamp oldestSince(@Nullable FieldRelease before) {
+        @Nullable Stamp oldestSince(@Nullable Object before, boolean unset) {
             FieldRelease newest = latest;
-            return before == null || newest == null || before.keptIn(newest) != null ? null : newest.oldest(kept()).stamp;
+            return before == null || newest == null ? null : newest.oldestSince(before, unset, kept());
         }
 
         /**

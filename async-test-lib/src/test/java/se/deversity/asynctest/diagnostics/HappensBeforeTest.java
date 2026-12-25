@@ -15,7 +15,7 @@ import org.junit.jupiter.api.Test;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
-import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertTimeout;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -428,6 +428,40 @@ class HappensBeforeTest {
     }
 
     @Test
+    @DisplayName("a reader that looked before the first release, and came back after many, comes after what it read")
+    void aReaderEarlierThanTheFirstReleaseIsOrdered() throws InterruptedException {
+        for (boolean reference : List.of(false, true)) {
+            Object slot = new Object();
+            List<Object> stored = new ArrayList<>();
+            List<Recorded> storing = new ArrayList<>();
+            Recorded late = onNewThread(() -> {
+                Object before = HappensBefore.releasedSoFar(slot, "value");
+                for (long value = 1; value <= 40; value++) {
+                    long next = value;
+                    Object object = new Object();
+                    stored.add(object);
+                    storing.add(onNewThread(() -> { }, true, () -> {
+                        if (reference) {
+                            HappensBefore.releaseVolatileReference(slot, "value", object);
+                        } else {
+                            HappensBefore.releaseVolatile(slot, "value", next);
+                        }
+                    }));
+                }
+                if (reference) {
+                    HappensBefore.acquireVolatileReference(slot, "value", stored.get(4), before);
+                } else {
+                    HappensBefore.acquireVolatile(slot, "value", 5L, before);
+                }
+            }, false, () -> { });
+            for (int i = 0; i < 5; i++) {
+                assertTrue(ordered(storing.get(i), late), "it read the 5th, after the " + i + "th, a reference: " + reference);
+            }
+            assertFalse(ordered(storing.get(39), late), "the oldest one still kept is what it takes, not the latest");
+        }
+    }
+
+    @Test
     @DisplayName("a number nobody released costs little to look for, though the counter keeps more after a reader came too late")
     void aNumberFromAnUnseenStoreIsSoonLookedFor() throws InterruptedException {
         Object count = new Object();
@@ -463,7 +497,7 @@ class HappensBeforeTest {
         });
         Recorded reader = onNewThread(() -> HappensBefore.acquireVolatile(slot, "value", 1L), false, () -> { });
         assertFalse(ordered(lost, reader));
-        assertNull(HappensBefore.releasedSoFar(slot, "value"));
+        assertSame(HappensBefore.releasedSoFar(new Object(), "value"), HappensBefore.releasedSoFar(slot, "value"));
     }
 
     @Test

@@ -517,14 +517,29 @@ class PollOrderTest {
     @Test
     @DisplayName("the next holder of a spinlock is not ordered after the last one by the hand-off itself")
     void aSpinlockHandOffOrdersNothing() throws InterruptedException {
-        AtomicBoolean busy = new AtomicBoolean(true);
-        assertTrue(reported(box -> TelemetryRegistry.setAtomicBoolean(busy, false),
-                () -> TelemetryRegistry.compareAndSetAtomicBoolean(busy, false, true)));
-        AtomicInteger owned = new AtomicInteger(1);
-        assertTrue(reported(box -> TelemetryRegistry.setAtomicInteger(owned, 0),
-                () -> TelemetryRegistry.compareAndSetAtomicInteger(owned, 0, 1)));
+        AtomicBoolean busy = new AtomicBoolean();
+        assertTrue(reported(box -> {
+            assertTrue(TelemetryRegistry.compareAndSetAtomicBoolean(busy, false, true));
+            TelemetryRegistry.setAtomicBoolean(busy, false);
+        }, () -> TelemetryRegistry.compareAndSetAtomicBoolean(busy, false, true)));
+        AtomicInteger owned = new AtomicInteger();
+        assertTrue(reported(box -> {
+            assertTrue(TelemetryRegistry.compareAndSetAtomicInteger(owned, 0, 1));
+            TelemetryRegistry.setAtomicInteger(owned, 0);
+        }, () -> TelemetryRegistry.compareAndSetAtomicInteger(owned, 0, 1)));
         assertTrue(reported(box -> TelemetryRegistry.setAtomicBoolean(busy, true),
                 () -> !TelemetryRegistry.compareAndSetAtomicBoolean(busy, false, true)), "nor whoever finds it taken");
+    }
+
+    @Test
+    @DisplayName("whoever takes a flag that was closed from the start comes after the thread that opened it, which never took it")
+    void anOpenedFlagOrdersItsTaker() throws InterruptedException {
+        AtomicBoolean gate = new AtomicBoolean(true);
+        assertFalse(reported(box -> TelemetryRegistry.setAtomicBoolean(gate, false),
+                () -> TelemetryRegistry.compareAndSetAtomicBoolean(gate, false, true)));
+        AtomicInteger turn = new AtomicInteger(1);
+        assertFalse(reported(box -> TelemetryRegistry.setAtomicInteger(turn, 0),
+                () -> TelemetryRegistry.compareAndSetAtomicInteger(turn, 0, 1)));
     }
 
     /** One side of an exchange: whether it is this side's turn, and how it hands the turn over. */

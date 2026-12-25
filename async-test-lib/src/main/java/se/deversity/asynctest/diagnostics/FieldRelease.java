@@ -24,6 +24,9 @@ import java.lang.ref.WeakReference;
  */
 final class FieldRelease extends WeakReference<Object> {
 
+    /** What stands for the release before a field's first. */
+    static final Object NOTHING_YET = new Object();
+
     /** How many releases of a field a read looks back over, the latest included. */
     static final int KEPT = 4;
 
@@ -145,6 +148,20 @@ final class FieldRelease extends WeakReference<Object> {
             }
         }
         return null;
+    }
+
+    /**
+     * {@return what the oldest of the {@code kept} releases published, this one being the latest, when a release made since
+     * {@code before} may be gone; {@code null} otherwise}
+     *
+     * @param before what {@link HappensBefore#releasedSoFar} said
+     * @param unset  whether the reader found what a slot holds that nothing was stored in
+     */
+    @Nullable Stamp oldestSince(Object before, boolean unset, int kept) {
+        FieldRelease oldest = oldest(kept);
+        boolean isGone = before instanceof FieldRelease earlier ? earlier.keptIn(this) == null
+                : !unset && (oldest.previous != null || oldest.cut);
+        return isGone ? oldest.stamp : null;
     }
 
     /** {@return the {@code kept}th release, counting this one as the first, or the last there is} */
