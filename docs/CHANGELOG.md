@@ -461,8 +461,9 @@ Releases 1.13.2 and older are in [CHANGELOG-ARCHIVE.md](CHANGELOG-ARCHIVE.md).
   `if (state.compareAndSet(READY, TAKEN)) use(data)` was reported as a race on `data` unless the code also read
   `state` with a `get`. It holds now for every atomic, updater, `VarHandle` and array element the agent follows, for a
   stamped and a markable reference, and for a swap that lost, also to one made at the same instant, except through a
-  `VarHandle` whose slot the agent cannot read (`docs/agent/attaching.md` lists them). A swap from 0 or `false` to 1 or
-  `true` of an atomic or an `int` field still orders nobody: that is how a spinlock is taken, and the lockset judges locks.
+  `VarHandle` whose slot the agent cannot read (`docs/agent/attaching.md` lists them). A
+  `compareAndSet` from 0 or `false` to 1 or `true` of an `AtomicInteger`, an `AtomicBoolean` or an `int` field still orders
+  nobody: that is how a spinlock is taken, and the lockset judges locks.
 
 - **What `SLOT.getAndSet(this, value);` stores orders whoever reads it.** Through a `VarHandle` of a reference field, a
   static one or an array element, a `getAndSet` or `compareAndExchange` whose answer the code ignored was not seen
@@ -517,6 +518,11 @@ Releases 1.13.2 and older are in [CHANGELOG-ARCHIVE.md](CHANGELOG-ARCHIVE.md).
   through a `VarHandle` was taken for a spin lock whatever the field's type, and asking later whether it was still held
   read the field as an `int`. On a `float`, `double` or `Object` field that threw, and on an `Integer` one that was
   `null` by then too. Only an `int` field is a spin lock now.
+
+- **A lock taken with `getAndSet` is no longer reported now and then.** Under `while (locked.getAndSet(1) != 0)`, with three
+  threads that try while a fourth holds it, what the lock guards was reported in up to 31 of 40 short runs when the lock was
+  released with a `compareAndSet`, and in up to 7 when it was released with a store. Each try stores the 1 once more, and the last four
+  stores are what a read is matched with, so the 0 that let the next one in was forgotten before that one had looked it up.
 
 - **Two threads that take turns through the same few states are no longer reported now and then.** A won swap is
   published just after it is made, and a reader that came in between took an older store of the same state for the

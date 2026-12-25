@@ -2231,6 +2231,7 @@ public final class HappensBefore {
                     return null;
                 }
                 if (LATEST.compareAndSet(this, seen, next)) {
+                    next.leaveOutRepeats();
                     FieldRelease dropped = next.trim(kept());
                     // A guarded field's take, and a swapped slot's late read (#1331), look for an
                     // object's release after it left the window.
@@ -2328,7 +2329,9 @@ public final class HappensBefore {
             boolean reference = value != PRIMITIVE; // NOPMD CompareObjectsWithEquals - identity is the point
             Object stored = !reference || value == NO_REFERENCE ? null : value; // NOPMD CompareObjectsWithEquals - identity is the point
             long released = reference ? pair(stored, (int) bits) : bits;
-            for (FieldRelease release = latest; release != null && release != before; release = release.previous) { // NOPMD CompareObjectsWithEquals - identity is the point
+            FieldRelease first = latest;
+            FieldRelease until = before == null ? null : before.keptIn(first);
+            for (FieldRelease release = first; release != null && release != until; release = release.previous) { // NOPMD CompareObjectsWithEquals - identity is the point
                 if (release.matches(released, stored, reference)) {
                     return true;
                 }

@@ -20,7 +20,7 @@ import java.lang.ref.WeakReference;
  * object it returned and not to another object sharing its hash (#813), with no allocation
  * beyond the record a release makes anyway and without keeping alive anything the program
  * stored. A stored object that has been collected cannot be the object a read holds. Immutable
- * but for {@link #previous}, which is only ever cleared.
+ * but for {@link #previous}, which is only ever cleared, or moved past a release that says nothing more.
  */
 final class FieldRelease extends WeakReference<Object> {
 
@@ -56,7 +56,7 @@ final class FieldRelease extends WeakReference<Object> {
      * The release before this one; {@code null} for none, and cleared once
      * as many later releases follow it as the field keeps, so it keeps at most that many. A read
      * racing the clearing sees the link or {@code null}, and either is a release it may take
-     * or none; nothing is written here otherwise.
+     * or none. Otherwise it is written only by {@link #leaveOutRepeats}.
      */
     @Nullable FieldRelease previous;
 
@@ -83,6 +83,52 @@ final class FieldRelease extends WeakReference<Object> {
             return this;
         }
         return new FieldRelease(merged, nextValue, nextKnown, nextStored, nextReference, this);
+    }
+
+    /**
+     * Of the releases in a row that stored the same, this one being the latest, leaves out all but two. A read of that
+     * value takes the latest, so the others only used up places of the ones that are {@link #KEPT}: three threads
+     * that spin on {@code getAndSet(1)} had pushed out the release of the 0 before the one that read it looked. Two
+     * are left, since the latest may yet be withdrawn. One left out keeps its own link, for {@link #keptIn}. There is
+     * more than one to leave out when other threads have released since their own turn to do this.
+     */
+    void leaveOutRepeats() {
+        FieldRelease second = previous;
+        if (second == null || !storesAsMuchAs(second)) {
+            return;
+        }
+        FieldRelease other = second.previous;
+        boolean repeats = false;
+        while (other != null && storesAsMuchAs(other)) {
+            repeats = true;
+            other = other.previous;
+        }
+        if (repeats) {
+            second.previous = other;
+        }
+    }
+
+    private boolean storesAsMuchAs(FieldRelease other) {
+        return known && other.known && value == other.value && reference == other.reference
+                && (!reference || refersTo(other.get()));
+    }
+
+    /**
+     * {@return this release if it is still among the kept ones of {@code latest}, or else the last one before it that is;
+     * {@code null} for none}
+     *
+     * @param latest the field's latest release
+     */
+    @SuppressWarnings("ReferenceEquality") // the very release
+    @Nullable FieldRelease keptIn(@Nullable FieldRelease latest) {
+        for (FieldRelease mine = this; mine != null; mine = mine.previous) {
+            for (FieldRelease kept = latest; kept != null; kept = kept.previous) {
+                if (kept == mine) { // NOPMD CompareObjectsWithEquals - identity is the point
+                    return mine;
+                }
+            }
+        }
+        return null;
     }
 
     /**

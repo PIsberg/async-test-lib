@@ -214,6 +214,43 @@ class HappensBeforeTest {
     }
 
     @Test
+    @DisplayName("a value stored over and over leaves the release of the value before it in reach")
+    void aValueStoredOverAndOverHidesNoOther() throws InterruptedException {
+        Object lock = new Object();
+        // let go of by storing 0, while others keep trying getAndSet(1)
+        Recorded letGo = onNewThread(() -> { }, true, () -> HappensBefore.releaseVolatile(lock, "value", 0L));
+        List<Recorded> trying = new ArrayList<>();
+        for (int i = 0; i < 10; i++) {
+            trying.add(onNewThread(() -> { }, true, () -> HappensBefore.releaseVolatile(lock, "value", 1L)));
+        }
+        Recorded took = onNewThread(() -> HappensBefore.acquireVolatile(lock, "value", 0L), false, () -> { });
+        Recorded failed = onNewThread(() -> HappensBefore.acquireVolatile(lock, "value", 1L), false, () -> { });
+
+        assertTrue(ordered(letGo, took), "its getAndSet(1) returned the 0 that was stored");
+        for (Recorded one : trying) {
+            assertFalse(ordered(one, took), "which was there before the 1");
+            assertTrue(ordered(one, failed), "a read of the 1 comes after all who had stored it");
+        }
+    }
+
+    @Test
+    @DisplayName("a withdrawn store of a value stored before leaves the others' releases of it")
+    void aWithdrawnRepeatLeavesTheOthers() throws InterruptedException {
+        Object slot = new Object();
+        Recorded first = onNewThread(() -> { }, true, () -> HappensBefore.releaseVolatile(slot, "value", 1L));
+        Recorded second = onNewThread(() -> { }, true, () -> HappensBefore.releaseVolatile(slot, "value", 1L));
+        Recorded third = onNewThread(() -> { }, true, () -> HappensBefore.releaseVolatile(slot, "value", 1L));
+        Recorded lost = onNewThread(() -> { }, true, () -> {
+            HappensBefore.releaseVolatile(slot, "value", 1L);
+            HappensBefore.withdrawVolatile(slot, "value");
+        });
+        Recorded reader = onNewThread(() -> HappensBefore.acquireVolatile(slot, "value", 1L), false, () -> { });
+
+        assertTrue(ordered(first, reader) && ordered(second, reader) && ordered(third, reader));
+        assertFalse(ordered(lost, reader), "it stored nothing");
+    }
+
+    @Test
     @DisplayName("a reference read takes the release of that object only, not of one sharing its hash (#813)")
     void aReferenceIsMatchedByIdentity() throws InterruptedException {
         Object holder = new Object();
@@ -1143,6 +1180,42 @@ class HappensBeforeTest {
                 HappensBefore.swapEnded();
             }
         });
+    }
+
+    @Test
+    @DisplayName("a stalled swap is found however often another value was stored since it was announced")
+    void aStalledSwapIsFoundBehindRepeats() throws InterruptedException {
+        Object lock = new Object();
+        onNewThread(() -> { }, true, () -> HappensBefore.releaseVolatile(lock, "value", 0L)); // let go of once before
+        onNewThread(() -> { }, true, () -> HappensBefore.releaseVolatile(lock, "value", 1L));
+        CountDownLatch swapped = new CountDownLatch(1);
+        CountDownLatch over = new CountDownLatch(1);
+        AtomicReference<Recorded> holder = new AtomicReference<>();
+        Thread stalled = new Thread(() -> {
+            Object before = HappensBefore.releasedSoFar(lock, "value");
+            holder.set(stampHere(true));
+            HappensBefore.swappingValue(lock, "value", 0L, before);
+            swapped.countDown(); // it has stored the 0, and does not get to release it
+            try {
+                over.await();
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+            }
+            HappensBefore.swapEnded();
+        });
+        stalled.start();
+        try {
+            swapped.await();
+            for (int i = 0; i < 3; i++) {
+                onNewThread(() -> { }, true, () -> HappensBefore.releaseVolatile(lock, "value", 1L));
+            }
+            Recorded took = onNewThread(() -> HappensBefore.acquireVolatile(lock, "value", 0L), false, () -> { });
+
+            assertTrue(ordered(holder.get(), took), "no other store of the 0 was released since: this one is what it read");
+        } finally {
+            over.countDown();
+            stalled.join();
+        }
     }
 
     @Test
