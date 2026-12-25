@@ -4676,10 +4676,7 @@ public final class AgentConcurrencyUtilHooks {
      */
     public static boolean cancel(Future<?> receiver, boolean mayInterruptIfRunning) {
         ControlledSchedule.point();
-        if (mayInterruptIfRunning) {
-            Interrupts.comingToTheTaskOf(receiver);
-        }
-        Completion completion = Completion.of(receiver, null);
+        Completion completion = Completion.cancelling(receiver, mayInterruptIfRunning);
         boolean cancelled = false;
         try {
             cancelled = receiver.cancel(mayInterruptIfRunning);
@@ -9216,13 +9213,11 @@ public final class AgentConcurrencyUtilHooks {
      */
     public static void shutdown(ExecutorService receiver) {
         ControlledSchedule.point();
-        boolean first = EndedPools.shuttingDown(receiver);
+        EndedPools.Ending ending = EndedPools.shuttingDown(receiver);
         try {
             receiver.shutdown();
         } finally {
-            if (first) {
-                EndedPools.leftOpen(receiver);
-            }
+            ending.over();
         }
     }
 
@@ -9285,8 +9280,12 @@ public final class AgentConcurrencyUtilHooks {
      */
     public static @Nullable List<Runnable> shutdownNow(ExecutorService receiver) {
         ControlledSchedule.point();
-        EndedPools.stopping(receiver);
-        return unwrapped(receiver.shutdownNow());
+        EndedPools.Ending ending = EndedPools.stopping(receiver);
+        try {
+            return unwrapped(receiver.shutdownNow());
+        } finally {
+            ending.over();
+        }
     }
 
     /** {@return {@code queued} with each wrapper replaced by the task in it, which will not run now} A stub may hand back none. */
@@ -9364,8 +9363,12 @@ public final class AgentConcurrencyUtilHooks {
         ControlledSchedule.point();
         AgentLockHooks.userOwnerClosing(receiver); // the close weaver never sees this call (#2250)
         awaited(receiver);
-        EndedPools.shuttingDown(receiver);
-        receiver.close();
+        EndedPools.Ending ending = EndedPools.shuttingDown(receiver);
+        try {
+            receiver.close();
+        } finally {
+            ending.over();
+        }
         EndedPools.poolTerminated(receiver);
     }
 
@@ -9982,11 +9985,10 @@ public final class AgentConcurrencyUtilHooks {
         boolean accepted = false;
         try {
             List<Future<Object>> result;
-            Object aside = AgentForkJoinHooks.batchStarting(receiver, "invokeAll", Collection.class);
             try {
                 result = receiver.invokeAll(followed == null ? given : followed.tasks());
             } finally {
-                AgentForkJoinHooks.waitEnded(aside);
+                HandedBatch.waitEnded(batch);
             }
             // No tasks accepted none, left for a fallback execute; decided from the tasks, not from
             // the result, which an executor may return as null (#2105 review).
@@ -10038,11 +10040,10 @@ public final class AgentConcurrencyUtilHooks {
         boolean accepted = false;
         try {
             Object result;
-            Object aside = AgentForkJoinHooks.batchStarting(receiver, "invokeAny", Collection.class);
             try {
                 result = receiver.invokeAny(batch == null ? tasks : batch.tasks());
             } finally {
-                AgentForkJoinHooks.waitEnded(aside);
+                HandedBatch.waitEnded(batch);
             }
             accepted = true;
             if (batch != null) {
@@ -10097,11 +10098,10 @@ public final class AgentConcurrencyUtilHooks {
         boolean accepted = false;
         try {
             Object result;
-            Object aside = AgentForkJoinHooks.batchStarting(receiver, "invokeAny", Collection.class, long.class, TimeUnit.class);
             try {
                 result = receiver.invokeAny(batch == null ? tasks : batch.tasks(), timeout, unit);
             } finally {
-                AgentForkJoinHooks.waitEnded(aside);
+                HandedBatch.waitEnded(batch);
             }
             accepted = true;
             if (batch != null) {
@@ -10155,11 +10155,10 @@ public final class AgentConcurrencyUtilHooks {
         boolean accepted = false;
         try {
             List<Future<Object>> result;
-            Object aside = AgentForkJoinHooks.batchStarting(receiver, "invokeAll", Collection.class, long.class, TimeUnit.class);
             try {
                 result = receiver.invokeAll(batch == null ? tasks : batch.tasks(), timeout, unit);
             } finally {
-                AgentForkJoinHooks.waitEnded(aside);
+                HandedBatch.waitEnded(batch);
             }
             if (batch != null) {
                 batch.allDone(result);

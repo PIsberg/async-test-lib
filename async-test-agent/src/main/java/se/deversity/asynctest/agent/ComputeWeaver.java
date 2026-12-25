@@ -31,7 +31,10 @@ import java.util.concurrent.RecursiveTask;
  * return.
  *
  * <p>A task may take another's out of a queue and run that itself, which orders it after whoever put it there. The calls that
- * do so are protected, so only a task or a pool makes one: after each, {@code DUP; INVOKESTATIC polled(ForkJoinTask)V}.
+ * do so are protected, so only a task or a pool makes one: after each, {@code DUP; INVOKESTATIC polled(ForkJoinTask)V}. The
+ * {@code drainTasksTo} of a pool is called with a collection that does so before it adds to the program's: {@code DUP2;
+ * INVOKESTATIC collecting(Object, Collection)Collection; SWAP; POP} before the call, or for {@code ForkJoinPool}'s own by
+ * {@code super} just {@code INVOKESTATIC collecting(Collection)Collection}.
  *
  * <p>It is the one weaver that adds an exception handler. A {@code compute()} that throws fails its task and not its
  * thread, which goes on to run others' tasks and must not do so for this run. The handler covers the whole body, comes
@@ -48,15 +51,17 @@ final class ComputeWeaver implements AsmVisitorWrapper {
     static final String STARTING_DESCRIPTOR = "(Ljava/util/concurrent/ForkJoinTask;)V";
     static final String POLLED = "polled";
 
-    /** What takes a task out of a pool's queue: the first two are {@code ForkJoinTask}'s, the last is the pool's too. */
+    /** What takes a task out of a pool's queue: static methods of {@code ForkJoinTask}, and the last is a pool's own too. */
     private static final Set<String> POLLS = Set.of("pollTask", "pollNextLocalTask", "pollSubmission");
     private static final String POLL_DESCRIPTOR = "()Ljava/util/concurrent/ForkJoinTask;";
 
-    /** The method of a pool that takes all it can, into a collection, and the hook that is given both that and its answer. */
+    /** The method of a pool that takes all it can, into a collection, and the hook that answers the one to call it with. */
     private static final String DRAIN = "drainTasksTo";
     private static final String DRAIN_DESCRIPTOR = "(Ljava/util/Collection;)I";
-    private static final String DRAINED = "drained";
-    private static final String DRAINED_DESCRIPTOR = "(Ljava/util/Collection;I)I";
+    private static final String COLLECTING = "collecting";
+    private static final String COLLECTING_DESCRIPTOR = "(Ljava/util/Collection;)Ljava/util/Collection;";
+    private static final String COLLECTING_OF_POOL_DESCRIPTOR = "(Ljava/lang/Object;Ljava/util/Collection;)Ljava/util/Collection;";
+    private static final String POOL = Type.getInternalName(ForkJoinPool.class);
 
     private static final Object[] NOTHING = {};
     private static final Object[] ONE_THROWABLE = {"java/lang/Throwable"};
@@ -78,7 +83,8 @@ final class ComputeWeaver implements AsmVisitorWrapper {
             hooks.getMethod(STARTING, ForkJoinTask.class);
             hooks.getMethod(ENDED);
             hooks.getMethod(POLLED, ForkJoinTask.class);
-            hooks.getMethod(DRAINED, Collection.class, int.class);
+            hooks.getMethod(COLLECTING, Collection.class);
+            hooks.getMethod(COLLECTING, Object.class, Collection.class);
             return new ComputeWeaver(Type.getInternalName(hooks));
         } catch (NoSuchMethodException e) {
             throw new IllegalStateException("no compute hooks on " + hooks.getName()
@@ -151,7 +157,7 @@ final class ComputeWeaver implements AsmVisitorWrapper {
     private static final class Polls extends MethodVisitor {
 
         private final String hookOwner;
-        private boolean polls;
+        private int deeper;
 
         Polls(MethodVisitor delegate, String hookOwner) {
             super(Opcodes.ASM9, delegate);
@@ -160,16 +166,20 @@ final class ComputeWeaver implements AsmVisitorWrapper {
 
         @Override
         public void visitMethodInsn(int opcode, String owner, String name, String descriptor, boolean isInterface) {
-            boolean drains = DRAIN.equals(name) && DRAIN_DESCRIPTOR.equals(descriptor);
-            if (drains) {
-                polls = true;
-                super.visitInsn(Opcodes.DUP_X1); // the collection, below the pool, for the hook
+            if (DRAIN.equals(name) && DRAIN_DESCRIPTOR.equals(descriptor)) {
+                if (opcode == Opcodes.INVOKEVIRTUAL) {
+                    deeper = 2;
+                    super.visitInsn(Opcodes.DUP2);
+                    super.visitMethodInsn(Opcodes.INVOKESTATIC, hookOwner, COLLECTING, COLLECTING_OF_POOL_DESCRIPTOR, false);
+                    super.visitInsn(Opcodes.SWAP);
+                    super.visitInsn(Opcodes.POP);
+                } else if (opcode == Opcodes.INVOKESPECIAL && POOL.equals(owner)) {
+                    super.visitMethodInsn(Opcodes.INVOKESTATIC, hookOwner, COLLECTING, COLLECTING_DESCRIPTOR, false);
+                }
             }
             super.visitMethodInsn(opcode, owner, name, descriptor, isInterface);
-            if (drains) {
-                super.visitMethodInsn(Opcodes.INVOKESTATIC, hookOwner, DRAINED, DRAINED_DESCRIPTOR, false);
-            } else if (POLLS.contains(name) && POLL_DESCRIPTOR.equals(descriptor)) {
-                polls = true;
+            if (POLLS.contains(name) && POLL_DESCRIPTOR.equals(descriptor)) {
+                deeper = Math.max(deeper, 1);
                 super.visitInsn(Opcodes.DUP);
                 super.visitMethodInsn(Opcodes.INVOKESTATIC, hookOwner, POLLED, STARTING_DESCRIPTOR, false);
             }
@@ -177,7 +187,7 @@ final class ComputeWeaver implements AsmVisitorWrapper {
 
         @Override
         public void visitMaxs(int maxStack, int maxLocals) {
-            super.visitMaxs(polls ? maxStack + 1 : maxStack, maxLocals);
+            super.visitMaxs(maxStack + deeper, maxLocals);
         }
     }
 

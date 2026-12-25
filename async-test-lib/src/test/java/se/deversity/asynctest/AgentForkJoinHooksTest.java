@@ -16,6 +16,7 @@ import java.util.Collections;
 import java.util.HashSet;
 import java.util.Iterator;
 import java.util.List;
+import java.util.Set;
 import java.util.concurrent.Callable;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CountDownLatch;
@@ -590,6 +591,30 @@ class AgentForkJoinHooksTest {
         }
     }
 
+    @Test
+    @DisplayName("each task of a batch that a pool thread hands to its own pool is the run's, also those it runs while it waits")
+    void aBatchIsTheRunsWhoeverRunsIt() throws InterruptedException {
+        AsyncTestContext run = aRun();
+        List<Batch> ways = List.of(AgentConcurrencyUtilHooks::invokeAll,
+                (one, tasks) -> AgentConcurrencyUtilHooks.invokeAll(one, tasks, 1, TimeUnit.DAYS),
+                (one, tasks) -> String.valueOf(AgentConcurrencyUtilHooks.invokeAny(one, tasks)),
+                (one, tasks) -> String.valueOf(AgentConcurrencyUtilHooks.invokeAny(one, tasks, 1, TimeUnit.DAYS)));
+        for (Batch way : ways) {
+            ForkJoinPool one = new ForkJoinPool(1);
+            List<Object> seen = Collections.synchronizedList(new ArrayList<>());
+            Task root = new Task(() -> way.on(one, List.of(() -> seen.add(workingFor()), () -> seen.add(workingFor()))));
+            try {
+                inRun(run, () -> {
+                    AgentForkJoinHooks.poolExecute(one, root);
+                    root.join();
+                });
+            } finally {
+                one.shutdownNow();
+            }
+            assertEquals(Set.of(List.of(run, "locks")), Set.copyOf(seen), "way " + ways.indexOf(way));
+        }
+    }
+
     /** A pool that does a batch itself, on the thread that hands it over. */
     private static final class Doing extends ForkJoinPool {
         @Override
@@ -659,7 +684,12 @@ class AgentForkJoinHooksTest {
         }
 
         int drainInto(Collection<ForkJoinTask<?>> tasks) {
-            return AgentForkJoinHooks.drained(tasks, drainTasksTo(tasks));
+            return drainTasksTo(collecting(tasks));
+        }
+
+        @SuppressWarnings({"unchecked", "rawtypes"}) // as the weaver passes it
+        private Collection<ForkJoinTask<?>> collecting(Collection<ForkJoinTask<?>> tasks) {
+            return (Collection) AgentForkJoinHooks.collecting(this, (Collection) tasks);
         }
     }
 
@@ -697,14 +727,13 @@ class AgentForkJoinHooksTest {
         assertEquals(0, new Draining().drainInto(new ArrayList<>(List.of(new Task(() -> { })))));
     }
 
-    /** A collection of the program's own, which no hook may walk. */
-    private static final class Unwalked extends AbstractCollection<Object> {
-        private int size;
+    /** A collection of the program's own that can be added to, and nothing else. */
+    private static final class OnlyAdded extends AbstractCollection<Object> {
+        private final List<Object> added = new ArrayList<>();
 
         @Override
         public boolean add(Object task) {
-            size++;
-            return true;
+            return added.add(task);
         }
 
         @Override
@@ -714,29 +743,32 @@ class AgentForkJoinHooksTest {
 
         @Override
         public int size() {
-            return size;
+            throw new IllegalStateException("measured by a hook");
+        }
+    }
+
+    /** A pool with a way of its own to hand out what is queued in it. */
+    private static final class DrainsItself extends ForkJoinPool {
+        @Override
+        protected int drainTasksTo(Collection<? super ForkJoinTask<?>> tasks) {
+            return tasks.size();
         }
     }
 
     @Test
-    @DisplayName("a drain into a collection of the program's own goes through whatever its iterator does")
-    void aDrainThrowsNothing() {
-        List<Object> filled = new ArrayList<>(List.of("a task"));
-        Collection<Object> filledMeanwhile = Collections.unmodifiableCollection(new AbstractCollection<>() {
-            @Override
-            public Iterator<Object> iterator() {
-                Iterator<Object> walk = filled.iterator();
-                filled.add("another");
-                return walk;
-            }
-
-            @Override
-            public int size() {
-                return filled.size();
-            }
-        });
-        for (Collection<Object> into : List.of(new Unwalked(), Collections.synchronizedCollection(new Unwalked()), filledMeanwhile)) {
-            assertEquals(1, AgentForkJoinHooks.drained(into, 1));
+    @DisplayName("a drain asks the program's collection for nothing but to add, and leaves a pool's own drain alone")
+    void aDrainOnlyAdds() {
+        OnlyAdded into = new OnlyAdded();
+        try (Draining one = new Draining(); DrainsItself own = new DrainsItself()) {
+            Collection<Object> filled = AgentForkJoinHooks.collecting(one, into);
+            assertNotNull(filled);
+            Task task = new Task(() -> { });
+            assertTrue(filled.add(task));
+            assertEquals(List.of(task), into.added);
+            assertSame(into, AgentForkJoinHooks.collecting(own, into));
+            assertSame(into, AgentForkJoinHooks.collecting("no pool", into));
+            assertNull(AgentForkJoinHooks.collecting(one, null));
+            assertNull(AgentForkJoinHooks.collecting(null));
         }
     }
 

@@ -527,10 +527,11 @@ Releases 1.13.2 and older are in [CHANGELOG-ARCHIVE.md](CHANGELOG-ARCHIVE.md).
 - **Correct lock-free code is reported less often.** With `fields=true`, these were reported as races and are not any more: a lock that
   everybody but the first to raise a counter steps back from (`if (busy.incrementAndGet() != 1) busy.decrementAndGet();`), a state machine whose
   first step is `compareAndSet(0, 1)` and that has other states than those two, such as a slot that is empty, being filled, full or being emptied,
-  and a stack or another `AtomicReference` that eight or more threads swap as fast as they can. A slot swapped that often keeps up to 1,024
-  of its latest releases instead of 48. So is what a thread publishes by setting a version that many others count on
+  and a stack or another `AtomicReference` that eight or more threads swap as fast as they can. A slot keeps 48 of its latest releases, as
+  before, and a reader that comes later than that is ordered after the oldest of them. So is a slot that starts closed and is claimed with a
+  `compareAndSet(0, 1)` once a thread has opened it with a `set(0)`. So is what a thread publishes by setting a version that many others count on
   (`config = read(); version.incrementAndGet();` and a reader that looks at `version.get()` first): with 8 and 16 threads that was reported in 40 of 40
-  short runs, and in 1 of 40 now. A number keeps its last four releases as before, and more only once a reader came too late.
+  short runs, and in 1 of 40 now. A number keeps its last four releases as before, and 48 once a reader came too late.
 
 - **`Timer.schedule` no longer throws when the task's `hashCode()` does.** The agent kept scheduled tasks in a map by their own hash. It goes by
   identity now, so two tasks that equal each other are two as well.

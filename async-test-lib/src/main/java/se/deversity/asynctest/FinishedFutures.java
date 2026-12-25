@@ -580,10 +580,10 @@ final class FinishedFutures {
         // A cancel under way is asked for first: once it is not any more, it has said so. A pool told to go on with its
         // periodic tasks once shut down is not asked for that: it cancels them all the same when it is stopped.
         ExecutorService pool = last.pool().get();
-        if (!Completion.isUnderWay(future) && CANCELLED_BY_HAND.get(future) == null && (pool == null || pool.isShutdown())) {
+        if (!Completion.isUnderWay(future) && CANCELLED_BY_HAND.get(future) == null && (pool == null || !EndedPools.isKnownOpen(pool))) {
             HappensBefore.receive(last.ended());
             if (pool != null) {
-                EndedPools.foundStopped(pool);
+                EndedPools.foundCancelled(pool, future);
             }
         }
     }
@@ -632,6 +632,9 @@ final class FinishedFutures {
 
         private final HappensBefore.@Nullable Withdrawable release;
 
+        /** The same for the threads that the call interrupts. */
+        private List<HappensBefore.Withdrawable> interrupts = List.of();
+
         private Completion(@Nullable Object future, @Nullable Object value, boolean replaces) {
             this.future = future;
             this.value = value;
@@ -679,12 +682,30 @@ final class FinishedFutures {
         }
 
         /**
-         * Called before a {@code complete} or a {@code cancel} of {@code future}. Pair with {@link #returned}.
+         * Called before a {@code complete} of {@code future}. Pair with {@link #returned}.
          *
          * @param value what the call would make it done with, {@code null} when that is no value
          */
         static Completion of(Object future, @Nullable Object value) {
             return isKnownDone(future) ? TOO_LATE : new Completion(future, value, false);
+        }
+
+        /**
+         * Called before a {@code cancel} of {@code future}. Pair with {@link #returned}.
+         *
+         * @param interrupting whether the call is to interrupt the thread that runs the task
+         */
+        static Completion cancelling(Future<?> future, boolean interrupting) {
+            Completion call = of(future, null);
+            if (interrupting && call.future != null) {
+                try {
+                    call.interrupts = Interrupts.comingToTheTaskOf(future);
+                } catch (Throwable failed) { // NOPMD AvoidCatchingThrowable - as in the constructor
+                    call.returned(false);
+                    throw failed;
+                }
+            }
+            return call;
         }
 
         /** Called before an {@code obtrude}, which may replace the result of a {@code future} others followed. */
@@ -710,6 +731,7 @@ final class FinishedFutures {
                     outcome.madeDone(before, replaces);
                 } else if (!madeItDone) {
                     HappensBefore.withdraw(release);
+                    interrupts.forEach(HappensBefore::withdraw); // it came too late, and interrupted nobody
                 }
             } finally {
                 ends(this, placeOf(future));

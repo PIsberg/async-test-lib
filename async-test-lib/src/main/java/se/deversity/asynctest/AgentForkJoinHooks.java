@@ -11,7 +11,9 @@ import se.deversity.asynctest.telemetry.Perturbation;
 import se.deversity.asynctest.telemetry.TelemetryRegistry;
 
 import java.lang.ref.WeakReference;
+import java.util.AbstractCollection;
 import java.util.Collection;
+import java.util.Iterator;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.ForkJoinPool;
 import java.util.concurrent.ForkJoinTask;
@@ -135,17 +137,6 @@ public final class AgentForkJoinHooks {
     }
 
     /**
-     * Notes that the calling thread is about to wait for a batch, where that is a fork/join pool's own: a thread of one runs
-     * other tasks meanwhile, as in a {@code join} (#2290). An override may do anything, and that is the caller's work.
-     *
-     * @return what to hand {@link #waitEnded}
-     */
-    static @Nullable Object batchStarting(ExecutorService pool, String method, Class<?>... takes) {
-        return waitStarting(!(pool instanceof ForkJoinPool)
-                || !FinishedFutures.isTheJdks(pool.getClass(), method, takes));
-    }
-
-    /**
      * Ends what {@link #waitStarting} began.
      *
      * @param before what it returned
@@ -215,26 +206,73 @@ public final class AgentForkJoinHooks {
         }
     }
 
+    /** Whether a pool of the class takes its tasks out by the JDK's {@code drainTasksTo}, which only adds to a collection. */
+    private static final ClassValue<Boolean> DRAINS_AS_THE_JDK = new ClassValue<>() {
+        @Override
+        protected Boolean computeValue(Class<?> type) {
+            for (Class<?> c = type; c != null; c = c.getSuperclass()) {
+                try {
+                    return c.getDeclaredMethod("drainTasksTo", Collection.class).getDeclaringClass() == ForkJoinPool.class;
+                } catch (NoSuchMethodException inherited) { // NOPMD EmptyCatchBlock - then a superclass has it
+                } catch (LinkageError unreadable) {
+                    return false;
+                }
+            }
+            return false;
+        }
+    };
+
     /**
-     * Called with what a {@code drainTasksTo} returned, and the collection it filled: the calling thread comes after the ones
-     * that put those tasks into the pool.
+     * Called with the pool and the collection that a {@code drainTasksTo} is about to be called with.
+     *
+     * @param pool  the receiver
+     * @param tasks the collection
+     * @return what to call it with instead: {@code tasks} itself, unless the JDK's own method is to fill it
+     */
+    public static @Nullable Collection<Object> collecting(@Nullable Object pool, @Nullable Collection<Object> tasks) {
+        return pool instanceof ForkJoinPool && DRAINS_AS_THE_JDK.get(pool.getClass()) ? collecting(tasks) : tasks;
+    }
+
+    /**
+     * Called with the collection that {@code ForkJoinPool}'s own {@code drainTasksTo} is about to fill. The thread that calls it
+     * comes after the ones that put those tasks into the pool.
      *
      * @param tasks the collection
-     * @param count how many tasks were added to it
-     * @return {@code count}
+     * @return one that adds to it
      */
-    public static int drained(Collection<? super ForkJoinTask<?>> tasks, int count) {
-        if (count > 0 && tasks.getClass().getClassLoader() == null) { // one of the program's is not asked for its iterator
-            try {
-                for (Object task : tasks) {
-                    if (task instanceof ForkJoinTask<?> drained) {
-                        polled(drained);
-                    }
-                }
-            } catch (RuntimeException walked) { // NOPMD EmptyCatchBlock - another thread fills it, or the program's is behind it
-            }
+    public static @Nullable Collection<Object> collecting(@Nullable Collection<Object> tasks) {
+        return tasks == null ? null : new Collecting(tasks);
+    }
+
+    /**
+     * Adds what is added to it to a collection of the program's, which is asked for nothing else: others may use it meanwhile, and
+     * it need not be one that can be walked.
+     */
+    private static final class Collecting extends AbstractCollection<Object> {
+        private final Collection<Object> tasks;
+
+        Collecting(Collection<Object> tasks) {
+            super();
+            this.tasks = tasks;
         }
-        return count;
+
+        @Override
+        public boolean add(Object task) {
+            if (task instanceof ForkJoinTask<?> drained) {
+                polled(drained);
+            }
+            return tasks.add(task);
+        }
+
+        @Override
+        public Iterator<Object> iterator() {
+            return tasks.iterator();
+        }
+
+        @Override
+        public int size() {
+            return tasks.size();
+        }
     }
 
     /** {@code task} was not taken, or is over and done with: nobody will ask for its hand-over. */

@@ -55,9 +55,14 @@ class ComputeWeaverTest {
             CALLED.add(task == null ? "polled nothing" : "polled");
         }
 
-        public static int drained(Collection<?> tasks, int count) {
-            CALLED.add("drained " + tasks);
-            return count;
+        public static Collection<Object> collecting(Collection<Object> tasks) {
+            CALLED.add("collecting " + tasks);
+            return tasks;
+        }
+
+        public static Collection<Object> collecting(Object pool, Collection<Object> tasks) {
+            CALLED.add("collecting " + tasks + " of " + pool.getClass().getName().replaceAll(".*\\$", ""));
+            return tasks;
         }
     }
 
@@ -86,6 +91,36 @@ class ComputeWeaverTest {
 
         public long all(Collection<ForkJoinTask<?>> tasks) {
             return 7L + drainTasksTo(tasks);
+        }
+
+        public long allByTheJdk(Collection<ForkJoinTask<?>> tasks) {
+            return 7L + super.drainTasksTo(tasks);
+        }
+    }
+
+    /** Has a method of its own by that name, which is no pool's. */
+    public static class Helped extends RecursiveTask<Integer> {
+        public Helped(Integer way) {
+        }
+
+        @Override
+        protected Integer compute() {
+            return drainTasksTo(List.of(1, 2)) + new Tank().drainTasksTo(List.of(1)) + (pollTask(this) == this ? 100 : 0);
+        }
+
+        static int drainTasksTo(Collection<?> tasks) {
+            return tasks.size();
+        }
+
+        static ForkJoinTask<?> pollTask(ForkJoinTask<?> task) {
+            return task;
+        }
+    }
+
+    /** No pool. */
+    public static final class Tank {
+        int drainTasksTo(Collection<?> tasks) {
+            return 10 * tasks.size();
         }
     }
 
@@ -169,7 +204,8 @@ class ComputeWeaverTest {
         ClassLoader loader = new ByteArrayClassLoader.ChildFirst(ComputeWeaverTest.class.getClassLoader(),
                 Map.of(Shapes.class.getName(), woven(Shapes.class), Above.class.getName(), woven(Above.class),
                         Empty.class.getName(), woven(Empty.class), Taking.class.getName(), woven(Taking.class),
-                        HandingOut.class.getName(), woven(HandingOut.class)),
+                        HandingOut.class.getName(), woven(HandingOut.class),
+                        Helped.class.getName(), woven(Helped.class), Tank.class.getName(), woven(Tank.class)),
                 ByteArrayClassLoader.PersistenceHandler.MANIFEST);
         return loader.loadClass(type.getName()).getConstructor(Integer.class).newInstance(way);
     }
@@ -216,13 +252,22 @@ class ComputeWeaverTest {
     }
 
     @Test
-    @DisplayName("a pool that drains its queue into a collection says into which, and gets its count back")
+    @DisplayName("a pool that drains its queue into a collection asks which to fill")
     void aDrainedQueueIsReported() throws Exception {
         CALLED.clear();
         try (ForkJoinPool pool = (ForkJoinPool) made(HandingOut.class, 0)) {
             assertEquals(7L, pool.getClass().getMethod("all", Collection.class).invoke(pool, new ArrayList<>()));
+            assertEquals(7L, pool.getClass().getMethod("allByTheJdk", Collection.class).invoke(pool, new ArrayList<>()));
         }
-        assertEquals(List.of("drained []"), List.copyOf(CALLED));
+        assertEquals(List.of("collecting [] of HandingOut", "collecting []"), List.copyOf(CALLED));
+    }
+
+    @Test
+    @DisplayName("a static method by the name of the pool's is left alone, and one of another class is only asked about")
+    void aNamesakeStillVerifies() throws Exception {
+        CALLED.clear();
+        assertEquals(112, ((ForkJoinTask<?>) made(Helped.class, 0)).invoke());
+        assertEquals(List.of("start", "collecting [1] of Tank", "end"), List.copyOf(CALLED));
     }
 
     @Test

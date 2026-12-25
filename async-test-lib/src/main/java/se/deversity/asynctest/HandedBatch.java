@@ -7,6 +7,7 @@ import java.util.Iterator;
 import java.util.List;
 import java.util.concurrent.Callable;
 import java.util.concurrent.ExecutorService;
+import java.util.concurrent.ForkJoinPool;
 import java.util.concurrent.Future;
 import java.util.concurrent.atomic.AtomicInteger;
 
@@ -72,6 +73,12 @@ final class HandedBatch {
      */
     private final List<@Nullable Member> members = new ArrayList<>();
 
+    /**
+     * What the calling thread worked for, set aside while it waits, {@code null} when it does not or works for nobody. A thread
+     * of a fork/join pool runs other tasks meanwhile, as in a {@code join}, and those that are the run's say so themselves.
+     */
+    private @Nullable Object aside;
+
     private HandedBatch(ExecutorService executor, Collection<? extends @Nullable Callable<Object>> given) {
         this.executor = executor;
         this.given = given;
@@ -102,7 +109,11 @@ final class HandedBatch {
                 return new Iterator<>() {
                     @Override
                     public boolean hasNext() {
-                        return asked.hasNext();
+                        boolean more = asked.hasNext();
+                        if (!more && aside == null) { // all are handed over, for the caller, and it waits for them now
+                            aside = AgentForkJoinHooks.waitStarting(!(executor instanceof ForkJoinPool));
+                        }
+                        return more;
                     }
 
                     @Override
@@ -127,6 +138,14 @@ final class HandedBatch {
                 return given.isEmpty();
             }
         };
+    }
+
+    /** Called when the call has returned or thrown: the calling thread goes on with what it did before. */
+    static void waitEnded(@Nullable HandedBatch batch) {
+        if (batch != null) {
+            AgentForkJoinHooks.waitEnded(batch.aside);
+            batch.aside = null;
+        }
     }
 
     /** {@return how many tasks the executor has read} The collection is not asked: its size may cost, or have changed. */

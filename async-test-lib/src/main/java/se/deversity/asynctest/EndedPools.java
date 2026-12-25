@@ -2,13 +2,17 @@ package se.deversity.asynctest;
 
 import org.jspecify.annotations.Nullable;
 import se.deversity.asynctest.diagnostics.HappensBefore;
+import se.deversity.asynctest.diagnostics.WeakInstances;
 
+import java.lang.ref.WeakReference;
 import java.util.Collections;
 import java.util.Map;
 import java.util.WeakHashMap;
 import java.util.concurrent.Executor;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.RejectedExecutionException;
+import java.util.concurrent.RunnableScheduledFuture;
+import java.util.concurrent.ScheduledThreadPoolExecutor;
 import java.util.concurrent.ThreadPoolExecutor;
 
 /**
@@ -19,11 +23,20 @@ import java.util.concurrent.ThreadPoolExecutor;
  */
 final class EndedPools {
 
-    /** The name under which {@link HappensBefore} keeps what the threads that shut a pool down had done before. */
-    private static final String SHUT_DOWN = "shut down";
+    /** What a pool's end is made of, each step the clock of the threads that took it. */
+    private static final class End {
 
-    /** The same for the threads that stopped it, with a {@code shutdownNow()}: only its end tells of them, not {@code isShutdown()}. */
-    private static final String STOPPED = "stopped";
+        /** What the threads that shut the pool down had done before. */
+        private final Object shutDown = new Object();
+
+        /** The same for the threads that stopped it, with a {@code shutdownNow()}: only its end tells of them, not {@code isShutdown()}. */
+        private final Object stopped = new Object();
+
+        /** Whether a thread has stopped it. */
+        private volatile boolean isStopped;
+    }
+
+    private static final WeakInstances<End> ENDS = new WeakInstances<>();
 
     /**
      * Wrappers a woven {@code Executors.unconfigurable*} call made, to the executor each forwards
@@ -32,73 +45,103 @@ final class EndedPools {
     static final Map<Executor, Executor> UNCONFIGURABLE =
             Collections.synchronizedMap(new WeakHashMap<>());
 
-    /**
-     * Whether a class of rejection handler throws when a pool is full or shut down alike, and does not tell
-     * {@link AgentConcurrencyUtilHooks#refusing}.
-     */
-    private static final ClassValue<Boolean> SAYS_NOT_WHY = new ClassValue<>() {
-        @Override
-        protected Boolean computeValue(Class<?> type) {
-            try {
-                Class<?> refuses = type.getMethod("rejectedExecution", Runnable.class, ThreadPoolExecutor.class).getDeclaringClass();
-                return refuses == ThreadPoolExecutor.AbortPolicy.class || !AgentConcurrencyUtilHooks.handlerSeesNoWrapper(type);
-            } catch (ReflectiveOperationException | RuntimeException | LinkageError unreadable) { // NOPMD - believed, as a class of the JDK is
-                return true;
-            }
-        }
-    };
+    /** The pool that was open still when it last called a rejection handler on this thread that tells so ({@link #refusing}). */
+    private static final ThreadLocal<@Nullable WeakReference<ThreadPoolExecutor>> OPEN_WHEN_IT_REFUSED = new ThreadLocal<>();
 
     private EndedPools() {
     }
 
     /**
-     * Called before a call that shuts {@code pool} down. One that finds it shut down already comes after the thread that did
-     * so, and changes nothing by which another could tell that it was made. Of two at once both count.
-     *
-     * @return whether it was open still
+     * A call that shuts a pool down. What the calling thread did before is published while it runs, since others may find the
+     * pool shut down before it returns.
      */
-    static boolean shuttingDown(ExecutorService pool) {
-        if (isKnownShutDown(pool)) {
-            foundShutDown(pool);
-            return false;
+    static final class Ending {
+
+        private final ExecutorService pool;
+        private final HappensBefore.@Nullable Withdrawable shutDown;
+        private HappensBefore.@Nullable Withdrawable stopped;
+        private boolean stops;
+
+        private Ending(ExecutorService pool, HappensBefore.@Nullable Withdrawable shutDown) {
+            this.pool = pool;
+            this.shutDown = shutDown;
         }
-        HappensBefore.releaseAttempted(endedInto(pool), SHUT_DOWN, 1);
-        return true;
+
+        /**
+         * Called once the call is over: one of the program's own may do nothing, or say that it is not supported, and then
+         * comes before nobody.
+         */
+        void over() {
+            if (isKnownOpen(pool)) {
+                HappensBefore.withdraw(shutDown);
+                HappensBefore.withdraw(stopped);
+                if (stops) {
+                    endOf(pool).isStopped = false;
+                }
+            }
+        }
+    }
+
+    private static End endOf(ExecutorService pool) {
+        Object behind = endedInto(pool);
+        return ENDS.computeIfAbsent(behind == null ? pool : behind, End::new);
     }
 
     /**
-     * Called after a {@code shutdown()} of {@code pool}: one of the program's own may do nothing, or say that it is not
-     * supported, and then comes before nobody.
+     * Called before a call that shuts {@code pool} down. One that finds it shut down already comes after the thread that did
+     * so, and changes nothing by which another could tell that it was made. Of two at once both count.
      */
-    static void leftOpen(ExecutorService pool) {
-        if (endedInto(pool) instanceof ExecutorService asked && ranWrappedTasks(asked)
-                && FinishedFutures.isTheJdks(asked.getClass(), "isShutdown") && !asked.isShutdown()) {
-            HappensBefore.withdrawVolatile(asked, SHUT_DOWN);
+    static Ending shuttingDown(ExecutorService pool) {
+        if (pool != null && !isKnownShutDown(pool)) {
+            return new Ending(pool, HappensBefore.releaseWithdrawable(endOf(pool).shutDown));
         }
+        if (pool != null) {
+            foundShutDown(pool);
+        }
+        return new Ending(pool, null);
     }
 
     /**
      * Called before a {@code shutdownNow()} of {@code pool}. After a {@code shutdown()} that is a step of its own: the pool ends
      * by it, and its periodic tasks are cancelled. So whoever finds that comes after the first thread that stopped it (#2290).
      */
-    static void stopping(ExecutorService pool) {
-        shuttingDown(pool);
-        Object ended = endedInto(pool);
-        if (!HappensBefore.hasReleased(ended, STOPPED) && !isKnownToHaveEnded(pool)) {
-            HappensBefore.releaseVolatile(ended, STOPPED);
+    static Ending stopping(ExecutorService pool) {
+        Ending ending = shuttingDown(pool);
+        if (pool == null) {
+            return ending;
+        }
+        End end = endOf(pool);
+        if (!end.isStopped && !isKnownToHaveEnded(pool)) {
+            ending.stopped = HappensBefore.releaseWithdrawable(end.stopped);
+            ending.stops = true;
+            end.isStopped = true;
         }
         Interrupts.comingToTheTasksOf(pool);
+        return ending;
+    }
+
+    /** {@return the pool behind {@code pool} if it is one that leaves the answer to {@code question} to the JDK, or {@code null}} */
+    private static @Nullable ExecutorService askable(@Nullable ExecutorService pool, String question) {
+        return endedInto(pool) instanceof ExecutorService asked && ranWrappedTasks(asked)
+                && FinishedFutures.isTheJdks(asked.getClass(), question) ? asked : null;
     }
 
     /** {@return whether nothing can stop {@code pool} any more, asked of the JDK's own code alone} */
     private static boolean isKnownToHaveEnded(ExecutorService pool) {
-        return ranWrappedTasks(pool) && FinishedFutures.isTheJdks(pool.getClass(), "isTerminated") && pool.isTerminated();
+        ExecutorService asked = askable(pool, "isTerminated");
+        return asked != null && asked.isTerminated();
     }
 
     /** {@return whether {@code pool} is shut down, asked of the JDK's own code alone} */
     static boolean isKnownShutDown(ExecutorService pool) {
-        return endedInto(pool) instanceof ExecutorService asked && ranWrappedTasks(asked)
-                && FinishedFutures.isTheJdks(asked.getClass(), "isShutdown") && asked.isShutdown();
+        ExecutorService asked = askable(pool, "isShutdown");
+        return asked != null && asked.isShutdown();
+    }
+
+    /** {@return whether {@code pool} takes tasks still, asked of the JDK's own code alone} */
+    static boolean isKnownOpen(@Nullable ExecutorService pool) {
+        ExecutorService asked = askable(pool, "isShutdown");
+        return asked != null && !asked.isShutdown();
     }
 
     /**
@@ -107,40 +150,106 @@ final class EndedPools {
      *
      * <p>A pool that has been shut down by now may have refused the task because it was full. A handler of the program's own
      * can take its time over that, so it says itself what it found ({@link AgentConcurrencyUtilHooks#refusing}). None of the
-     * JDK's throws but the {@code AbortPolicy}, which does so at once: with a {@code CallerRunsPolicy} it was the task (#2290).
+     * JDK's throws but the {@code AbortPolicy}, which does so at once: with a {@code CallerRunsPolicy} it was the task. And an
+     * {@code execute} of the program's own may refuse a task without asking the pool (#2290).
      *
      * @param thrown what the call threw
      */
     static void refusedBy(@Nullable Object executor, Throwable thrown) {
         if (thrown instanceof RejectedExecutionException && executor instanceof ExecutorService pool && isKnownShutDown(pool)
-                && (!(endedInto(pool) instanceof ThreadPoolExecutor threads)
-                        || SAYS_NOT_WHY.get(threads.getRejectedExecutionHandler().getClass()))) {
+                && (!(endedInto(pool) instanceof ThreadPoolExecutor threads) || wasShutDownWhenItRefused(threads, thrown))) {
             foundShutDown(pool);
         }
     }
 
-    /** What {@link AgentConcurrencyUtilHooks#refusing} does. */
+    /** {@return whether {@code pool}, which is shut down by now, was so when it refused the task} */
+    private static boolean wasShutDownWhenItRefused(ThreadPoolExecutor pool, Throwable thrown) {
+        if (!FinishedFutures.isTheJdks(thrown.getClass(), "getStackTrace")) {
+            return false;
+        }
+        String handler = "";
+        for (StackTraceElement frame : thrown.getStackTrace()) {
+            String type = frame.getClassName();
+            if (isTheRefusal(type, frame.getMethodName())) {
+                return handler.equals(ThreadPoolExecutor.AbortPolicy.class.getName())
+                        || (!handler.startsWith(ThreadPoolExecutor.class.getName()) && !wasOpen(pool));
+            }
+            if (type.equals(AgentConcurrencyUtilHooks.class.getName())) {
+                return false; // the call itself: what is before that is not of this pool
+            }
+            handler = type;
+        }
+        return false;
+    }
+
+    /** {@return whether a method is the one by which a {@code ThreadPoolExecutor} calls its rejection handler} */
+    private static boolean isTheRefusal(String type, String method) {
+        return "reject".equals(method) && type.equals(ThreadPoolExecutor.class.getName());
+    }
+
+    private static boolean wasOpen(ThreadPoolExecutor pool) {
+        WeakReference<ThreadPoolExecutor> open = OPEN_WHEN_IT_REFUSED.get();
+        return open != null && open.refersTo(pool);
+    }
+
+    /**
+     * What {@link AgentConcurrencyUtilHooks#refusing} does. Any method that takes a task and a pool last calls it, since a
+     * method reference can make a handler of each: only one that the pool called was told that the pool refused the task.
+     */
     static void refusing(@Nullable ThreadPoolExecutor pool) {
-        if (pool != null && isKnownShutDown(pool)) {
+        if (pool == null) {
+            return;
+        }
+        if (!isKnownShutDown(pool)) {
+            if (!wasOpen(pool)) {
+                OPEN_WHEN_IT_REFUSED.set(new WeakReference<>(pool));
+            }
+            return;
+        }
+        OPEN_WHEN_IT_REFUSED.remove();
+        if (StackWalker.getInstance().walk(frames -> frames
+                .dropWhile(frame -> frame.getClassName().equals(EndedPools.class.getName())
+                        || frame.getClassName().equals(AgentConcurrencyUtilHooks.class.getName()))
+                .skip(1) // the handler, which one that takes many forms may have been called by
+                .dropWhile(frame -> "rejectedExecution".equals(frame.getMethodName()))
+                .findFirst().filter(frame -> isTheRefusal(frame.getClassName(), frame.getMethodName())).isPresent())) {
             foundShutDown(pool);
         }
     }
 
     /** Orders the calling thread, which found {@code pool} shut down, after the threads that did so. */
     static void foundShutDown(ExecutorService pool) {
-        HappensBefore.acquireVolatile(endedInto(pool), SHUT_DOWN);
+        HappensBefore.acquire(endOf(pool).shutDown);
     }
 
-    /** Orders the calling thread, which found that {@code pool} is done with its tasks, after the threads that saw to that. */
-    static void foundStopped(ExecutorService pool) {
+    /**
+     * Orders the calling thread, which found that {@code pool} has cancelled {@code task}, after the threads that made it do so.
+     * A shutdown does unless the pool was told to go on with such tasks, and then it is the stop.
+     */
+    static void foundCancelled(ExecutorService pool, Object task) {
         foundShutDown(pool);
-        HappensBefore.acquireVolatile(endedInto(pool), STOPPED);
+        if (!(endedInto(pool) instanceof ScheduledThreadPoolExecutor scheduler) || !cancelsOnceShutDown(scheduler, task)) {
+            HappensBefore.acquire(endOf(pool).stopped);
+        }
     }
 
-    /** Orders the calling thread, which found that {@code pool} has ended, after its tasks as well. */
+    private static boolean cancelsOnceShutDown(ScheduledThreadPoolExecutor pool, Object task) {
+        if (!(task instanceof RunnableScheduledFuture<?> scheduled) || !FinishedFutures.isTheJdks(task.getClass(), "isPeriodic")) {
+            return false;
+        }
+        if (scheduled.isPeriodic()) {
+            return FinishedFutures.isTheJdks(pool.getClass(), "getContinueExistingPeriodicTasksAfterShutdownPolicy")
+                    && !pool.getContinueExistingPeriodicTasksAfterShutdownPolicy();
+        }
+        return FinishedFutures.isTheJdks(pool.getClass(), "getExecuteExistingDelayedTasksAfterShutdownPolicy")
+                && !pool.getExecuteExistingDelayedTasksAfterShutdownPolicy();
+    }
+
+    /** Orders the calling thread, which found that {@code pool} has ended, after its tasks and the threads that ended it. */
     static void foundEnded(ExecutorService pool) {
         HappensBefore.acquire(endedInto(pool));
-        foundStopped(pool);
+        foundShutDown(pool);
+        HappensBefore.acquire(endOf(pool).stopped);
     }
 
     /**
@@ -152,17 +261,22 @@ final class EndedPools {
      * which only waits for quiet, acquire nothing.
      */
     static void poolTerminated(ExecutorService pool) {
-        if (ranWrappedTasks(pool) && hasEnded(pool)) {
+        if (endedInto(pool) instanceof ExecutorService asked && ranWrappedTasks(asked) && hasEnded(asked)) {
             foundEnded(pool);
         }
     }
 
     /**
      * {@return whether {@code pool}, which a call just waited for, has ended} An {@code isTerminated()} of the program's own is
-     * not asked, and the call believed: it may ask by the very call that asks here, and would never end (#2290).
+     * not asked: it may ask by the very call that asks here, and would never end. The call is believed then, unless the pool
+     * is open or on its way down still, by what it leaves to the JDK (#2290).
      */
     private static boolean hasEnded(ExecutorService pool) {
-        return !FinishedFutures.isTheJdks(pool.getClass(), "isTerminated") || pool.isTerminated();
+        if (FinishedFutures.isTheJdks(pool.getClass(), "isTerminated")) {
+            return pool.isTerminated();
+        }
+        return !isKnownOpen(pool) && !(pool instanceof ThreadPoolExecutor threads
+                && FinishedFutures.isTheJdks(pool.getClass(), "isTerminating") && threads.isTerminating());
     }
 
     /**
