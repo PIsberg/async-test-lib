@@ -74,27 +74,38 @@ class HandedOverTasksWeavingTest {
     }
 
     /** A fixture call that may throw. */
-    private interface Call {
+    interface Call {
         int run() throws Exception;
     }
 
     /** Runs {@code call} on one worker of a fresh bridge, the way the runner feeds a round. */
-    private static List<String> onAWorker(Call call) throws InterruptedException {
+    static List<String> onAWorker(Call call) throws InterruptedException {
+        return onWorkers(call);
+    }
+
+    /** Runs each of {@code calls} on a worker of its own, all in one round of a fresh bridge. */
+    static List<String> onWorkers(Call... calls) throws InterruptedException {
         AtomicityValidator validator = new AtomicityValidator();
         Set<Long> workers = ConcurrentHashMap.newKeySet();
         AtomicReference<Throwable> failed = new AtomicReference<>();
         try (TelemetryBridge bridge = TelemetryBridge.activateWithFilter(validator, workers::contains)) {
-            Thread worker = new Thread(() -> {
-                workers.add(Thread.currentThread().threadId());
-                try {
-                    assertTrue(call.run() > 0, "the fixture reported an unexpected answer");
-                } catch (Throwable t) { // NOPMD - reported to the test thread below
-                    failed.set(t);
-                }
-            }, "run-worker");
-            worker.start();
-            worker.join(TimeUnit.SECONDS.toMillis(20));
-            assertFalse(worker.isAlive(), "the worker did not finish");
+            List<Thread> started = new ArrayList<>();
+            for (Call call : calls) {
+                Thread worker = new Thread(() -> {
+                    try {
+                        assertTrue(call.run() > 0, "the fixture reported an unexpected answer");
+                    } catch (Throwable t) { // NOPMD - reported to the test thread below
+                        failed.set(t);
+                    }
+                }, "run-worker");
+                workers.add(worker.threadId());
+                started.add(worker);
+            }
+            started.forEach(Thread::start);
+            for (Thread worker : started) {
+                worker.join(TimeUnit.SECONDS.toMillis(20));
+                assertFalse(worker.isAlive(), "the worker did not finish");
+            }
             TelemetryRegistry.flush();
         }
         if (failed.get() != null) {
@@ -461,7 +472,7 @@ class HandedOverTasksWeavingTest {
         }
     }
 
-    private static void meet(CyclicBarrier both) {
+    static void meet(CyclicBarrier both) {
         try {
             both.await(10, TimeUnit.SECONDS);
         } catch (Exception e) { // NOPMD AvoidCatchingGenericException - the fixture then fails, which fails the test
@@ -478,7 +489,7 @@ class HandedOverTasksWeavingTest {
     }
 
     /** Waits through the interrupt a cancelled task gets: it must run on. */
-    private static void await(CountDownLatch latch) {
+    static void await(CountDownLatch latch) {
         long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10);
         while (latch.getCount() > 0) {
             assertTrue(System.nanoTime() < deadline, "waited 10 s in vain");

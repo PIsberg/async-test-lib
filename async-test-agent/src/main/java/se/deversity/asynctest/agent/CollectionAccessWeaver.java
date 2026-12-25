@@ -241,12 +241,13 @@ final class CollectionAccessWeaver {
                          @org.jspecify.annotations.Nullable String resultTestedHook,
                          @org.jspecify.annotations.Nullable String loopBackEdgeHook,
                          boolean namesItsPlace,
+                         @org.jspecify.annotations.Nullable Method narrowed,
                          Class<?>... parameters) {
 
         Entry(Class<?> declaredBy, String method, String hook,
               @org.jspecify.annotations.Nullable Class<?> returning, boolean isStatic,
               Class<?>... parameters) {
-            this(declaredBy, method, hook, returning, isStatic, null, null, null, null, false, parameters);
+            this(declaredBy, method, hook, returning, isStatic, null, null, null, null, false, null, parameters);
         }
 
         /** An entry matched by name and arguments alone, whatever the call returns. */
@@ -260,11 +261,11 @@ final class CollectionAccessWeaver {
         }
 
         /**
-         * A static invocation, matched on its owner exactly.
+         * A static invocation, matched on the declaring class and the subclasses that inherit the method.
          *
          * <p>Simpler than the virtual case rather than riskier: there is no receiver on the
-         * stack, so the hook's descriptor is the call site's descriptor unchanged, and a static
-         * does not dispatch on subtype, so the owner must be the declaring class itself.
+         * stack, so the hook's descriptor is the call site's descriptor unchanged. A static does not
+         * dispatch on subtype, so a subclass that declares the method itself is another method.
          */
         static Entry staticCall(Class<?> declaredBy, String method, String hook,
                                 Class<?>... parameters) {
@@ -285,7 +286,7 @@ final class CollectionAccessWeaver {
          */
         Entry whenSynchronized(String hook) {
             return new Entry(declaredBy, method, this.hook, returning, isStatic, hook,
-                    resultDiscardedHook, resultTestedHook, loopBackEdgeHook, namesItsPlace, parameters);
+                    resultDiscardedHook, resultTestedHook, loopBackEdgeHook, namesItsPlace, narrowed, parameters);
         }
 
         /**
@@ -302,7 +303,7 @@ final class CollectionAccessWeaver {
          */
         Entry whenResultDiscarded(String hook) {
             return new Entry(declaredBy, method, this.hook, returning, isStatic, synchronizedHook,
-                    hook, resultTestedHook, loopBackEdgeHook, namesItsPlace, parameters);
+                    hook, resultTestedHook, loopBackEdgeHook, namesItsPlace, narrowed, parameters);
         }
 
         /**
@@ -322,7 +323,7 @@ final class CollectionAccessWeaver {
          */
         Entry whenResultTested(String hook) {
             return new Entry(declaredBy, method, this.hook, returning, isStatic, synchronizedHook,
-                    resultDiscardedHook, hook, loopBackEdgeHook, namesItsPlace, parameters);
+                    resultDiscardedHook, hook, loopBackEdgeHook, namesItsPlace, narrowed, parameters);
         }
 
         /**
@@ -340,7 +341,7 @@ final class CollectionAccessWeaver {
          */
         Entry whenInsideLoop(String hook) {
             return new Entry(declaredBy, method, this.hook, returning, isStatic, synchronizedHook,
-                    resultDiscardedHook, resultTestedHook, hook, namesItsPlace, parameters);
+                    resultDiscardedHook, resultTestedHook, hook, namesItsPlace, narrowed, parameters);
         }
 
         /**
@@ -356,7 +357,26 @@ final class CollectionAccessWeaver {
          */
         Entry namingItsPlace() {
             return new Entry(declaredBy, method, this.hook, returning, isStatic, synchronizedHook,
-                    resultDiscardedHook, resultTestedHook, loopBackEdgeHook, true, parameters);
+                    resultDiscardedHook, resultTestedHook, loopBackEdgeHook, true, narrowed, parameters);
+        }
+
+        /**
+         * The same row for the calls that name {@code override}, which a JDK type declares with narrower types than this
+         * entry's method. The hook stays the same: it takes the wider types, and the weaver casts what it returns.
+         */
+        Entry narrowedTo(Method override) {
+            return new Entry(declaredBy, method, this.hook, returning, isStatic, synchronizedHook,
+                    resultDiscardedHook, resultTestedHook, loopBackEdgeHook, namesItsPlace, override, parameters);
+        }
+
+        /** {@return the type a call has to name, or a subtype of it} */
+        Class<?> owner() {
+            return narrowed == null ? declaredBy : narrowed.getDeclaringClass();
+        }
+
+        /** {@return the parameters the call names} */
+        Class<?>[] callParameters() {
+            return narrowed == null ? parameters : narrowed.getParameterTypes();
         }
     }
 
@@ -427,18 +447,93 @@ final class CollectionAccessWeaver {
 
     /** {@return {@code entry} as {@code owner#method(parameter, ...)}, the form {@link #wovenCallSites} uses} */
     private static String siteOf(Entry entry) {
-        StringBuilder site = new StringBuilder(entry.declaredBy().getName())
+        StringBuilder site = new StringBuilder(entry.owner().getName())
                 .append('#').append(entry.method()).append('(');
-        for (int i = 0; i < entry.parameters().length; i++) {
+        Class<?>[] parameters = entry.callParameters();
+        for (int i = 0; i < parameters.length; i++) {
             if (i > 0) {
                 site.append(", ");
             }
-            site.append(entry.parameters()[i].getName());
+            site.append(parameters[i].getName());
         }
         return site.append(')').toString();
     }
 
-    private static final List<Entry> ENTRIES = List.of(
+    /**
+     * JDK types that declare a method of a table with narrower types, as {@code ForkJoinPool.submit} does, which returns a
+     * {@code ForkJoinTask}. A call on a variable of such a type has a descriptor of its own, which no row for the supertype
+     * matches. Only types whose hooks return what the call returned belong here: the answer is cast.
+     * {@code NarrowedCallsTest} looks for others.
+     */
+    private static final List<Class<?>> NARROWING = List.of(
+            java.util.concurrent.ForkJoinPool.class,
+            java.util.concurrent.DelayQueue.class,
+            java.util.concurrent.ConcurrentHashMap.class,
+            java.util.concurrent.ConcurrentNavigableMap.class,
+            java.nio.MappedByteBuffer.class,
+            java.util.PrimitiveIterator.OfInt.class,
+            java.util.PrimitiveIterator.OfLong.class,
+            java.util.PrimitiveIterator.OfDouble.class);
+
+    /** {@return {@code rows}, and each again for the {@link #NARROWING} types that declare its method with narrower types} */
+    private static List<Entry> withNarrowed(List<Entry> rows) {
+        List<Entry> all = new ArrayList<>(rows);
+        for (Class<?> type : NARROWING) {
+            Method[] declared = type.getDeclaredMethods();
+            for (Entry row : rows) {
+                Method narrower = row.isStatic() || !row.declaredBy().isAssignableFrom(type) ? null : narrowed(declared, row);
+                if (narrower != null) {
+                    all.add(row.narrowedTo(narrower));
+                }
+            }
+        }
+        return List.copyOf(all);
+    }
+
+    /**
+     * {@return which of the methods {@code declared} by one type overrides that of {@code row} with a narrower parameter or
+     * return type, or {@code null}} With a narrower parameter it overrides through a bridge that has the row's own.
+     */
+    private static @org.jspecify.annotations.Nullable Method narrowed(Method[] declared, Entry row) {
+        boolean bridged = false;
+        Method narrower = null;
+        for (Method method : declared) {
+            if (!method.getName().equals(row.method())) {
+                continue;
+            }
+            boolean same = java.util.Arrays.equals(method.getParameterTypes(), row.parameters());
+            if (method.isBridge()) {
+                bridged |= same;
+            } else if (same) {
+                return row.declaredBy() == method.getDeclaringClass() || returnsWhatItDoesIn(row, method) ? null : method;
+            } else if (takesNarrower(method.getParameterTypes(), row.parameters())) {
+                narrower = method;
+            }
+        }
+        return bridged ? narrower : null;
+    }
+
+    private static boolean returnsWhatItDoesIn(Entry row, Method override) {
+        try {
+            return row.declaredBy().getMethod(row.method(), row.parameters()).getReturnType() == override.getReturnType();
+        } catch (NoSuchMethodException e) {
+            return true; // not there on this JDK, which building the table says better
+        }
+    }
+
+    private static boolean takesNarrower(Class<?>[] narrower, Class<?>[] wider) {
+        if (narrower.length != wider.length) {
+            return false;
+        }
+        for (int i = 0; i < wider.length; i++) {
+            if (!wider[i].isAssignableFrom(narrower[i])) {
+                return false;
+            }
+        }
+        return true;
+    }
+
+    private static final List<Entry> ENTRIES = withNarrowed(List.of(
             Entry.call(Map.class, "put", "mapPut", Object.class, Object.class),
             // EnumMap narrows put's key to Enum, so a call compiled against the class carries a
             // descriptor the row above does not match. Its other methods keep Map's.
@@ -653,7 +748,7 @@ final class CollectionAccessWeaver {
             Entry.call(BlockingDeque.class, "pollFirst", "blockingDequePollFirst",
                     long.class, TimeUnit.class),
             Entry.call(BlockingDeque.class, "pollLast", "blockingDequePollLast",
-                    long.class, TimeUnit.class));
+                    long.class, TimeUnit.class)));
 
     /**
      * The lock table. {@code java.util.concurrent.locks.Lock} is an interface whose implementations
@@ -723,7 +818,7 @@ final class CollectionAccessWeaver {
      * counter-example, and it is why {@code Random} is not in this table: substituting there would
      * record instances that were safe all along.
      */
-    private static final List<Entry> SHARED_INSTANCE_ENTRIES = withZlibClose(List.of(
+    private static final List<Entry> SHARED_INSTANCE_ENTRIES = withNarrowed(withZlibClose(List.of(
             Entry.call(SimpleDateFormat.class, "format", "format", Date.class),
             Entry.call(SimpleDateFormat.class, "parse", "parse", String.class),
             Entry.call(SimpleDateFormat.class, "parse", "parse",
@@ -992,7 +1087,7 @@ final class CollectionAccessWeaver {
             Entry.call(SplittableRandom.class, "nextBytes", "nextBytes", byte[].class),
             Entry.call(SplittableRandom.class, "split", "split"),
             Entry.call(SplittableRandom.class, "split", "split",
-                    RandomGenerator.SplittableGenerator.class)));
+                    RandomGenerator.SplittableGenerator.class))));
 
     /**
      * {@code rows} with the {@code Deflater} and {@code Inflater} {@code close()} rows, where those
@@ -1031,7 +1126,7 @@ final class CollectionAccessWeaver {
      * a latch three layers down in the class under test, which is why the detectors for them were
      * effectively unreachable before the substitution existed.
      */
-    private static final List<Entry> CONCURRENCY_ENTRIES = List.of(
+    private static final List<Entry> CONCURRENCY_ENTRIES = withNarrowed(List.of(
             Entry.call(Semaphore.class, "acquire", "acquire"),
             Entry.call(Semaphore.class, "tryAcquire", "tryAcquire"),
             Entry.call(Semaphore.class, "release", "release"),
@@ -1627,7 +1722,7 @@ final class CollectionAccessWeaver {
             // task's own, and a remove clears it. A subclass's own overrides still run.
             Entry.call(ThreadLocal.class, "get", "threadLocalGet"),
             Entry.call(ThreadLocal.class, "set", "threadLocalSet", Object.class).namingItsPlace(),
-            Entry.call(ThreadLocal.class, "remove", "threadLocalRemove"));
+            Entry.call(ThreadLocal.class, "remove", "threadLocalRemove")));
 
     /**
      * The monitor table: {@code Object.wait}, {@code notify} and {@code notifyAll} (#694), and
@@ -2124,7 +2219,8 @@ final class CollectionAccessWeaver {
                           @org.jspecify.annotations.Nullable String testedHookDescriptor,
                           @org.jspecify.annotations.Nullable String loopBackEdgeHookName,
                           @org.jspecify.annotations.Nullable String waitReturnedHookName,
-                          @org.jspecify.annotations.Nullable String placedHookDescriptor) {
+                          @org.jspecify.annotations.Nullable String placedHookDescriptor,
+                          @org.jspecify.annotations.Nullable String castTo) {
 
         /** {@return whether the ordinary hook takes the place of the call as its last argument (#1828)} */
         boolean placesTheCall() {
@@ -2173,10 +2269,12 @@ final class CollectionAccessWeaver {
                 callSiteArguments = new Type[hookArguments.length - 1];
                 System.arraycopy(hookArguments, 1, callSiteArguments, 0, callSiteArguments.length);
             }
+            Method narrowed = entry.narrowed();
             targets.add(new Target(
                     entry.method(),
-                    Type.getMethodDescriptor(hookType.getReturnType(), callSiteArguments),
-                    TypeDescription.ForLoadedType.of(entry.declaredBy()),
+                    narrowed != null ? Type.getMethodDescriptor(narrowed)
+                            : Type.getMethodDescriptor(hookType.getReturnType(), callSiteArguments),
+                    TypeDescription.ForLoadedType.of(entry.owner()),
                     Type.getInternalName(hooks),
                     hook.getName(),
                     hookType.getDescriptor(),
@@ -2189,7 +2287,9 @@ final class CollectionAccessWeaver {
                     testedDescriptorFor(hooks, entry, hook),
                     loopBackEdgeHookFor(hooks, entry),
                     waitReturnedHookFor(hooks, entry),
-                    placedDescriptorFor(hooks, entry, hook)));
+                    placedDescriptorFor(hooks, entry, hook),
+                    narrowed != null && narrowed.getReturnType() != hook.getReturnType()
+                            ? Type.getInternalName(narrowed.getReturnType()) : null));
         }
         return targets;
     }
@@ -3998,6 +4098,9 @@ final class CollectionAccessWeaver {
                         } else {
                             callHook(target, twin);
                         }
+                        if (target.castTo() != null) {
+                            super.visitTypeInsn(Opcodes.CHECKCAST, target.castTo());
+                        }
                         justSubstituted = target.hasDiscardVariant() || target.hasTestedVariant() ? target : null;
                         if (target.hasLoopBackEdgeHook()) {
                             boolean enclosed = trackCall();
@@ -4014,18 +4117,16 @@ final class CollectionAccessWeaver {
                     }
                 }
             }
-            // A static invocation. The owner is compared exactly rather than through
-            // assignability: a static does not dispatch on subtype, so Thread.sleep called
-            // through a subclass name is still Thread.sleep and any other owner is a different
-            // method that happens to share a name. No receiver is on the stack, so the
-            // substitution is stack-shape-neutral for the same reason the virtual one is, with
-            // one fewer thing to get wrong.
+            // A static invocation. The owner is the row's own type or a subclass that inherits the
+            // method: javac names the subclass where sleep(10) stands in a Thread subclass. No
+            // receiver is on the stack, so the substitution is stack-shape-neutral for the same
+            // reason the virtual one is, with one fewer thing to get wrong.
             if (opcode == Opcodes.INVOKESTATIC) {
                 for (Target target : targets) {
                     if (target.isStatic()
                             && name.equals(target.methodName())
                             && descriptor.equals(target.callSiteDescriptor())
-                            && owner.equals(target.receiverType().getInternalName())) {
+                            && inheritsStatic(owner, target)) {
                         // Inside a synchronized method the monitor is held and no instruction
                         // says so: ACC_SYNCHRONIZED is an access flag. The weaver knows,
                         // statically, so it names the monitor instead of asking - this for an
@@ -4277,7 +4378,8 @@ final class CollectionAccessWeaver {
             redirected[1] = new Handle(Opcodes.H_INVOKESTATIC, target.hookOwnerInternalName(),
                     target.hookMethodName(), target.hookDescriptor(), false);
             super.visitInvokeDynamicInsn(name, target.isStatic() ? descriptor
-                            : capturingReceiverAs(descriptor, target.receiverType().getInternalName()),
+                            : capturingReceiverAs(descriptor,
+                                    Type.getArgumentTypes(target.hookDescriptor())[0].getInternalName()),
                     bootstrapMethodHandle, redirected);
         }
 
@@ -4308,8 +4410,8 @@ final class CollectionAccessWeaver {
          * {@return the table entry a method-reference handle names, or {@code null}}
          *
          * <p>The same matching as an invocation instruction: name and full descriptor, and an
-         * owner assignable to the entry's type for a virtual or interface handle, or the exact
-         * owner for a static one.
+         * owner assignable to the entry's type for a virtual or interface handle, or one that has the
+         * method from that type for a static one.
          *
          * @param implementation the lambda factory's implementation handle
          */
@@ -4330,7 +4432,7 @@ final class CollectionAccessWeaver {
                     return target;
                 }
                 if (isStaticHandle && target.isStatic()
-                        && implementation.getOwner().equals(target.receiverType().getInternalName())) {
+                        && inheritsStatic(implementation.getOwner(), target)) {
                     return target;
                 }
             }
@@ -4829,6 +4931,47 @@ final class CollectionAccessWeaver {
             }
             assignable.put(key, answer);
             return answer;
+        }
+
+        /**
+         * {@return whether a static call that names {@code owner} runs the method of the target's type} The JVM takes the
+         * first class up from {@code owner} that declares it. One that cannot be resolved answers no, as for a receiver.
+         */
+        private boolean inheritsStatic(String owner, Target target) {
+            if (owner.equals(target.receiverType().getInternalName())) {
+                return true;
+            }
+            if (!ownerIsAssignable(owner, target)) {
+                return false;
+            }
+            String key = owner + "." + target.methodName() + target.callSiteDescriptor();
+            Boolean cached = assignable.get(key);
+            if (cached != null) {
+                return cached;
+            }
+            boolean answer;
+            try {
+                TypeDescription type = typePool.describe(owner.replace('/', '.')).resolve();
+                while (type != null && !type.equals(target.receiverType()) && !declares(type, target)) {
+                    TypeDescription.Generic above = type.getSuperClass();
+                    type = above == null ? null : above.asErasure();
+                }
+                answer = target.receiverType().equals(type);
+            } catch (RuntimeException resolutionFailed) {
+                answer = false;
+            }
+            assignable.put(key, answer);
+            return answer;
+        }
+
+        private static boolean declares(TypeDescription type, Target target) {
+            for (MethodDescription method : type.getDeclaredMethods()) {
+                if (method.getInternalName().equals(target.methodName())
+                        && method.getDescriptor().equals(target.callSiteDescriptor())) {
+                    return true;
+                }
+            }
+            return false;
         }
     }
 }

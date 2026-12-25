@@ -75,6 +75,10 @@ class CrossTableOverlapTest {
                         + "over, feeds BLOCKING_QUEUE (#454, #630) and marks the late write and the add the "
                         + "Queue hook marks (#2186, #2102); a blocking queue is thread-safe, so the "
                         + "collection race recording of the Queue hook has nothing to find");
+        DECIDED.put("CONCURRENCY_ENTRIES java.util.concurrent.DelayQueue#offer(java.util.concurrent.Delayed) <-> ENTRIES java.util.concurrent.DelayQueue#offer(java.util.concurrent.Delayed)",
+                "as BlockingQueue.offer, for a call typed DelayQueue, which takes a Delayed");
+        DECIDED.put("CONCURRENCY_ENTRIES java.util.concurrent.DelayQueue#poll() <-> ENTRIES java.util.concurrent.DelayQueue#poll()",
+                "as BlockingQueue.poll, for a call typed DelayQueue, which returns a Delayed");
         DECIDED.put("CONCURRENCY_ENTRIES java.util.concurrent.BlockingQueue#poll() <-> ENTRIES java.util.Queue#poll()",
                 "as BlockingQueue.offer: the BlockingQueue hook takes the element over, judges an "
                         + "unchecked poll (#1278), and marks the late write and the head it saw, which "

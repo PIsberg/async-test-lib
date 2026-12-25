@@ -479,6 +479,15 @@ Releases 1.13.2 and older are in [CHANGELOG-ARCHIVE.md](CHANGELOG-ARCHIVE.md).
   Neither does a run that leaves the task to be run again. What a `done()` of the task's class does runs beside whoever found it done, and a
   race with that is reported now. A `done()` that calls `get()` on a task a `new Thread(task)` runs no longer takes 100 ms.
 
+- **Calls on a variable of type `ForkJoinPool` or `DelayQueue` are followed.** The JDK gives their `submit`, `put`, `take` and the like narrower
+  types than `ExecutorService` and `BlockingQueue` do, and the agent missed a call for that. Two tasks that raced on a field went unreported when they
+  were submitted to a `ForkJoinPool pool`, and seen when it was an `ExecutorService pool`; what one thread put in a `DelayQueue` and another took out was
+  reported as a race. The same goes for `keySet()` of a `ConcurrentHashMap` or `ConcurrentNavigableMap`, `flip`, `clear`, `rewind` and
+  `compact` of a `MappedByteBuffer`, and `next()` of a `PrimitiveIterator`.
+
+- **A static method of a JDK class called through a subclass is followed**: `sleep(100)` in a class that extends `Thread`, or `supplyAsync(work)`
+  in one that extends `CompletableFuture`.
+
 - **Waiting for a pool to end under another name than the tasks were given to it by orders the caller after them.** Tasks handed to an
   `Executors.unconfigurableExecutorService(pool)` were unknown to a `pool.awaitTermination`, and the other way round.
 
