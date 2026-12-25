@@ -145,6 +145,7 @@ import se.deversity.asynctest.diagnostics.MdcContextLeakDetector;
 import se.deversity.asynctest.diagnostics.ProcessStreamStarvationDetector;
 import se.deversity.asynctest.diagnostics.ThreadLocalMonitor;
 import se.deversity.asynctest.diagnostics.SemaphoreMisuseDetector;
+import se.deversity.asynctest.diagnostics.ThreadPoolMonitor;
 import se.deversity.asynctest.diagnostics.UnreachableMaxPoolSizeDetector;
 import se.deversity.asynctest.telemetry.TelemetryRegistry;
 import se.deversity.asynctest.telemetry.ControlledSchedule;
@@ -695,35 +696,6 @@ public final class AgentConcurrencyUtilHooks {
     }
 
     /**
-     * {@code CyclicBarrier}'s private {@code generation} field, or {@code null} until it has been
-     * opened for reading, which needs {@code java.util.concurrent} open to this library. The agent
-     * opens it under collection weaving, the mode that weaves the barrier hooks, before the first
-     * woven class runs (#1246). Set before {@link #barrierLockField}, so a non-null lock field
-     * means this one is set too.
-     */
-    private static volatile @Nullable Field barrierGenerationField;
-
-    /** {@code CyclicBarrier}'s private {@code lock} field, or {@code null} until it is readable. */
-    private static volatile @Nullable Field barrierLockField;
-
-    /** {@return the barrier's lock field, opened for reading now if it can be, or {@code null}} */
-    private static @Nullable Field resolveBarrierFields() {
-        try {
-            Field lock = CyclicBarrier.class.getDeclaredField("lock");
-            Field generation = CyclicBarrier.class.getDeclaredField("generation");
-            if (lock.getType() != ReentrantLock.class
-                    || !lock.trySetAccessible() || !generation.trySetAccessible()) {
-                return null;
-            }
-            barrierGenerationField = generation;
-            barrierLockField = lock;
-            return lock;
-        } catch (ReflectiveOperationException | RuntimeException e) { // NOPMD - a closed package is judged by the plain call
-            return null;
-        }
-    }
-
-    /**
      * Weaves {@code CyclicBarrier.await()} (#1246).
      *
      * <p>The memory model orders every action a party takes before {@code await} before every
@@ -750,7 +722,7 @@ public final class AgentConcurrencyUtilHooks {
     public static int await(CyclicBarrier receiver) throws InterruptedException, BrokenBarrierException {
         ControlledSchedule.point();
         blocking("CyclicBarrier.await", false);
-        ReentrantLock lock = barrierLock(receiver);
+        ReentrantLock lock = BarrierFields.lockOf(receiver);
         if (lock == null) {
             return receiver.await();
         }
@@ -758,9 +730,9 @@ public final class AgentConcurrencyUtilHooks {
         int index;
         lock.lock();
         try {
-            generation = barrierGeneration(receiver);
+            generation = BarrierFields.generationOf(receiver);
             HappensBefore.release(generation);
-            if (trips(receiver)) {
+            if (BarrierFields.trips(receiver)) {
                 // Every other party released into this generation under the lock (#1267).
                 HappensBefore.acquire(generation);
             }
@@ -796,7 +768,7 @@ public final class AgentConcurrencyUtilHooks {
             throws InterruptedException, BrokenBarrierException, TimeoutException {
         ControlledSchedule.point();
         blocking("CyclicBarrier.await", false);
-        ReentrantLock lock = barrierLock(receiver);
+        ReentrantLock lock = BarrierFields.lockOf(receiver);
         if (lock == null) {
             return receiver.await(timeout, unit);
         }
@@ -804,9 +776,9 @@ public final class AgentConcurrencyUtilHooks {
         int index;
         lock.lock();
         try {
-            generation = barrierGeneration(receiver);
+            generation = BarrierFields.generationOf(receiver);
             HappensBefore.release(generation);
-            if (trips(receiver)) {
+            if (BarrierFields.trips(receiver)) {
                 // Every other party released into this generation under the lock (#1267).
                 HappensBefore.acquire(generation);
             }
@@ -826,46 +798,6 @@ public final class AgentConcurrencyUtilHooks {
         }
         HappensBefore.acquire(generation);
         return index;
-    }
-
-    /**
-     * {@return whether the calling party, holding the barrier's lock, is the one whose
-     * {@code await} trips it and runs its action} Every other party is waiting, the barrier is not
-     * broken, and nothing will make this {@code await} throw before it trips: an interrupted
-     * thread's would.
-     */
-    private static boolean trips(CyclicBarrier barrier) {
-        return !barrier.isBroken() && !Thread.currentThread().isInterrupted()
-                && barrier.getNumberWaiting() == barrier.getParties() - 1;
-    }
-
-    /** {@return the barrier's lock, or {@code null} when it cannot be read} */
-    private static @Nullable ReentrantLock barrierLock(CyclicBarrier barrier) {
-        Field field = barrierLockField;
-        if (field == null) {
-            field = resolveBarrierFields();
-            if (field == null) {
-                return null;
-            }
-        }
-        try {
-            return (ReentrantLock) field.get(barrier);
-        } catch (ReflectiveOperationException | RuntimeException e) { // NOPMD - unreadable orders nothing
-            return null;
-        }
-    }
-
-    /** {@return the generation the barrier is in, read under its lock, or {@code null}} */
-    private static @Nullable Object barrierGeneration(CyclicBarrier barrier) {
-        Field field = barrierGenerationField;
-        if (field == null) {
-            return null;
-        }
-        try {
-            return field.get(barrier);
-        } catch (ReflectiveOperationException | RuntimeException e) { // NOPMD - unreadable orders nothing
-            return null;
-        }
     }
 
     /**
@@ -5285,7 +5217,7 @@ public final class AgentConcurrencyUtilHooks {
     public static Future<Object> submit(ExecutorService receiver, Callable<Object> task) {
         ControlledSchedule.point();
         EndedPools.handing(receiver);
-        EndedPools.taskSubmitted(receiver);
+        taskSubmitted(receiver);
         HandedTask handed = null;
         MissedSignalDetector.agentScheduleCalling();
         try {
@@ -5299,7 +5231,7 @@ public final class AgentConcurrencyUtilHooks {
             if (handed != null) {
                 handed.abandoned();
             }
-            throw EndedPools.rejected(receiver, e);
+            throw rejected(receiver, e);
         } catch (RuntimeException | Error e) {
             // Any other throw means the task never ran (#1360), or ran inline under a caller-runs
             // policy and threw, which already marked its slot done; marking it again is a no-op.
@@ -5326,7 +5258,7 @@ public final class AgentConcurrencyUtilHooks {
         Object gated = drainScheduled(receiver, task);
         ControlledSchedule.point();
         EndedPools.handing(receiver);
-        EndedPools.taskSubmitted(receiver);
+        taskSubmitted(receiver);
         HandedTask handed = null;
         try {
             if (!wrapsInvisibly(receiver, task)) {
@@ -5340,7 +5272,7 @@ public final class AgentConcurrencyUtilHooks {
                 handed.abandoned();
             }
             scheduleRefused(gated);
-            throw EndedPools.rejected(receiver, e);
+            throw rejected(receiver, e);
         } catch (RuntimeException | Error e) {
             // Any other throw means the task never ran (#1360), or ran inline under a caller-runs
             // policy and threw, which already marked its slot done; marking it again is a no-op.
@@ -5368,7 +5300,7 @@ public final class AgentConcurrencyUtilHooks {
         Object gated = drainScheduled(receiver, task);
         ControlledSchedule.point();
         EndedPools.handing(receiver);
-        EndedPools.taskSubmitted(receiver);
+        taskSubmitted(receiver);
         HandedTask handed = null;
         try {
             if (!wrapsInvisibly(receiver, task)) {
@@ -5382,7 +5314,7 @@ public final class AgentConcurrencyUtilHooks {
                 handed.abandoned();
             }
             scheduleRefused(gated);
-            throw EndedPools.rejected(receiver, e);
+            throw rejected(receiver, e);
         } catch (RuntimeException | Error e) {
             // Any other throw means the task never ran (#1360), or ran inline under a caller-runs
             // policy and threw, which already marked its slot done; marking it again is a no-op.
@@ -5974,7 +5906,7 @@ public final class AgentConcurrencyUtilHooks {
         EndedPools.handing(receiver);
         // The NullPointerException the call itself throws for a missing task.
         Objects.requireNonNull(command);
-        EndedPools.taskSubmitted(receiver);
+        taskSubmitted(receiver);
         HandedTask handed = null;
         try {
             if (!(command instanceof ForkJoinTask) && executesInvisibly(receiver)) {
@@ -6002,7 +5934,7 @@ public final class AgentConcurrencyUtilHooks {
                 handed.abandoned();
             }
             scheduleRefused(gated);
-            throw EndedPools.rejected(receiver, e);
+            throw rejected(receiver, e);
         } catch (RuntimeException | Error e) {
             // Any other throw means the task never ran (#1360), or ran inline under a caller-runs
             // policy and threw, which already marked its slot done; marking it again is a no-op.
@@ -9323,7 +9255,7 @@ public final class AgentConcurrencyUtilHooks {
     public static boolean awaitTermination(ExecutorService receiver, long timeout, TimeUnit unit)
             throws InterruptedException {
         ControlledSchedule.point();
-        EndedPools.awaited(receiver);
+        awaited(receiver);
         boolean terminated = receiver.awaitTermination(timeout, unit);
         if (terminated) {
             EndedPools.poolTerminated(receiver);
@@ -9362,7 +9294,7 @@ public final class AgentConcurrencyUtilHooks {
     public static void closeExecutor(ExecutorService receiver) {
         ControlledSchedule.point();
         AgentLockHooks.userOwnerClosing(receiver); // the close weaver never sees this call (#2250)
-        EndedPools.awaited(receiver);
+        awaited(receiver);
         EndedPools.Ending ending = EndedPools.closing(receiver);
         try {
             receiver.close();
@@ -9445,6 +9377,47 @@ public final class AgentConcurrencyUtilHooks {
     }
 
     private static final ThreadLocal<@Nullable PoolExecute> POOL_EXECUTE = new ThreadLocal<>();
+
+    /**
+     * Records a rejected submission with the run's {@code ThreadPoolMonitor} and hands the same
+     * exception back to be rethrown unchanged (#1055). A rejection that propagates fails the test
+     * anyway; one the calling code catches and drops loses the task silently, and this record is
+     * the only trace of it. The pool is not registered: nothing here knows its bounds, and the
+     * monitor skips its bound rules for a pool it only heard of through a rejection, where declaring
+     * zeros would report "All 0 threads busy" (#501). The exception itself is handed over, so the
+     * report grades the finding as the executor's own answer rather than the test's word (#1061).
+     */
+    private static RejectedExecutionException rejected(Object executor, RejectedExecutionException e) {
+        ThreadPoolMonitor pools = AsyncTestContext.currentThreadPoolMonitor();
+        if (pools != null) {
+            pools.recordRejectedExecution(executor, e);
+        }
+        EndedPools.refusedBy(executor, e);
+        return e;
+    }
+
+    /** Counts a task handed to {@code executor} for the shutdown detector, which ignores an executor the run did not create. */
+    private static void taskSubmitted(Executor executor) {
+        if (executor instanceof ExecutorService service) {
+            ExecutorShutdownDetector detector = AsyncTestContext.currentExecutorShutdownDetector();
+            if (detector != null) {
+                detector.recordTaskSubmitted(service);
+            }
+        }
+    }
+
+    /**
+     * Tells the shutdown detector that the run waited for {@code pool} to end (#1271), so a pool
+     * still running at analysis is reported as a wait that timed out, not as one nobody made. It
+     * changes only that wording: the detector judges by the pool's own state, and ignores a pool
+     * the run did not create.
+     */
+    private static void awaited(ExecutorService pool) {
+        ExecutorShutdownDetector detector = AsyncTestContext.currentExecutorShutdownDetector();
+        if (detector != null) {
+            detector.recordAwaitTerminationCalled(pool);
+        }
+    }
 
     /** {@return whether {@code pool} has an {@code execute} of its own, whose super call may wrap the task} */
     private static boolean wrapsAtItsSuperCall(ThreadPoolExecutor pool) {

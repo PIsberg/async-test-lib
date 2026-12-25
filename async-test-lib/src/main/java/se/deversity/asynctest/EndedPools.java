@@ -1,9 +1,7 @@
 package se.deversity.asynctest;
 
 import org.jspecify.annotations.Nullable;
-import se.deversity.asynctest.diagnostics.ExecutorShutdownDetector;
 import se.deversity.asynctest.diagnostics.HappensBefore;
-import se.deversity.asynctest.diagnostics.ThreadPoolMonitor;
 import se.deversity.asynctest.diagnostics.WeakInstances;
 
 import java.lang.ref.WeakReference;
@@ -325,47 +323,6 @@ final class EndedPools {
                 .dropWhile(frame -> "rejectedExecution".equals(frame.getMethodName()))
                 .findFirst().filter(frame -> isTheRefusal(frame.getClassName(), frame.getMethodName())).isPresent())) {
             foundShutDown(pool);
-        }
-    }
-
-    /**
-     * Records a rejected submission with the run's {@code ThreadPoolMonitor} and hands the same
-     * exception back to be rethrown unchanged (#1055). A rejection that propagates fails the test
-     * anyway; one the calling code catches and drops loses the task silently, and this record is
-     * the only trace of it. The pool is not registered: nothing here knows its bounds, and the
-     * monitor skips its bound rules for a pool it only heard of through a rejection, where declaring
-     * zeros would report "All 0 threads busy" (#501). The exception itself is handed over, so the
-     * report grades the finding as the executor's own answer rather than the test's word (#1061).
-     */
-    static RejectedExecutionException rejected(Object executor, RejectedExecutionException e) {
-        ThreadPoolMonitor pools = AsyncTestContext.currentThreadPoolMonitor();
-        if (pools != null) {
-            pools.recordRejectedExecution(executor, e);
-        }
-        refusedBy(executor, e);
-        return e;
-    }
-
-    /** Counts a task handed to {@code executor} for the shutdown detector, which ignores an executor the run did not create. */
-    static void taskSubmitted(Executor executor) {
-        if (executor instanceof ExecutorService service) {
-            ExecutorShutdownDetector detector = AsyncTestContext.currentExecutorShutdownDetector();
-            if (detector != null) {
-                detector.recordTaskSubmitted(service);
-            }
-        }
-    }
-
-    /**
-     * Tells the shutdown detector that the run waited for {@code pool} to end (#1271), so a pool
-     * still running at analysis is reported as a wait that timed out, not as one nobody made. It
-     * changes only that wording: the detector judges by the pool's own state, and ignores a pool
-     * the run did not create.
-     */
-    static void awaited(ExecutorService pool) {
-        ExecutorShutdownDetector detector = AsyncTestContext.currentExecutorShutdownDetector();
-        if (detector != null) {
-            detector.recordAwaitTerminationCalled(pool);
         }
     }
 
