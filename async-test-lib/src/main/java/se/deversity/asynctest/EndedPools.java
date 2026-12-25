@@ -237,13 +237,15 @@ final class EndedPools {
     }
 
     /**
-     * What earlier calls noted is forgotten: one that took a task and dropped it said nothing of the shutdown.
+     * What earlier calls noted of the pool is forgotten: one that took a task and dropped it said nothing of the shutdown.
      *
      * @param next whether the JDK's code is what looks at the task next
      */
     private static void asking(ExecutorService pool, boolean next) {
         Asked asked = ASKED.get();
-        asked.openWhenItRefused = null;
+        if (isNoted(asked.openWhenItRefused, pool)) { // one that calls a handler, and that asks another pool, has said so of itself
+            asked.openWhenItRefused = null;
+        }
         if (!next || !isBeyondOpen(pool, false)) {
             asked.shutDownBefore = null;
         } else if (!isNoted(asked.shutDownBefore, pool)) {

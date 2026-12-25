@@ -261,7 +261,7 @@ class EndedPoolHooksTest {
     void aPoolShutDownDuringARefusalOrdersNobody() throws InterruptedException {
         for (String by : List.of("a handler made here", "a handler by a method reference", "the task, which ran here", "its own execute",
                 "a second pool its handler asks", "a full pool its handler asks", "a second pool the task asks, which ran here",
-                "a second pool its own execute asks")) {
+                "a second pool its own execute asks", "its handler, which gave another pool a task")) {
             Box box = new Box();
             CountDownLatch end = new CountDownLatch(1);
             CountDownLatch refusing = new CountDownLatch(1);
@@ -270,9 +270,13 @@ class EndedPoolHooksTest {
             if (!by.startsWith("a full pool")) {
                 second.shutdown();
             }
+            ScheduledExecutorService audit = Executors.newScheduledThreadPool(1);
             Runnable outlasts = () -> {
                 refusing.countDown();
                 await(shutDown);
+                if (by.contains("gave")) {
+                    AgentConcurrencyUtilHooks.execute(audit, () -> { });
+                }
                 if (by.contains("asks")) {
                     AgentConcurrencyUtilHooks.execute(second, () -> { });
                 }
@@ -301,6 +305,7 @@ class EndedPoolHooksTest {
             shutDown.countDown();
             refused.end();
             end.countDown();
+            audit.shutdownNow();
             assertEquals(List.of("racy"), box.reported(), by);
         }
     }
