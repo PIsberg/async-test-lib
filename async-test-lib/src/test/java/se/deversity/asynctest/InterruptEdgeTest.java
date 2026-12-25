@@ -416,6 +416,29 @@ class InterruptEdgeTest {
     }
 
     @Test
+    @DisplayName("a close by an interrupted thread that has stopped the pool before interrupts nobody once more")
+    void aCloseOfAStoppedPoolOrdersNobody() throws Exception {
+        ThreadPoolExecutor pool = one();
+        AtomicReference<Thread> closer = new AtomicReference<>();
+        assertTrue(isReportedWhen(pool, () -> AgentConcurrencyUtilHooks.submit(pool, () -> {
+            inTheTask.countDown();
+            Thread closing = closer.get();
+            while (closing == null || closing.getState() != Thread.State.TIMED_WAITING) {
+                Thread.onSpinWait();
+                closing = closer.get();
+            }
+            findInACatch(); // the interrupt of the stop, which it has yet to look for
+        }), future -> {
+            AgentConcurrencyUtilHooks.shutdownNow(pool);
+            update();
+            closer.set(Thread.currentThread());
+            Thread.currentThread().interrupt();
+            AgentConcurrencyUtilHooks.closeExecutor(pool);
+            assertTrue(Thread.interrupted());
+        }));
+    }
+
+    @Test
     @DisplayName("a close that waits for the tasks orders none of them that somebody else interrupts")
     void aCloseThatWaitsOrdersNobody() throws Exception {
         ThreadPoolExecutor pool = one();
