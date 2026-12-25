@@ -2226,6 +2226,11 @@ final class CollectionAccessWeaver {
             return loopBackEdgeHookName != null;
         }
 
+        /** {@return whether the hook, one for a queue's {@code poll()}, has a twin for a result used untested (#1278)} */
+        boolean hasUncheckedTwin() {
+            return "queuePoll".equals(hookMethodName) || "poll".equals(hookMethodName);
+        }
+
         /** {@return whether this target has a variant for use inside a synchronized method} */
         boolean hasSynchronizedVariant() {
             return synchronizedHookName != null;
@@ -4079,7 +4084,6 @@ final class CollectionAccessWeaver {
                 uncheckedPoll = polls < uncheckedPolls.size() && uncheckedPolls.get(polls);
                 polls++;
             }
-            String twin = uncheckedPoll ? "Unchecked" : "";
             // Virtual and interface invocations only. A super.get() call is INVOKESPECIAL on
             // purpose: replacing it with a static that calls receiver.get() would re-dispatch
             // virtually, land back in the overriding subclass, and recurse until the stack ran
@@ -4092,6 +4096,7 @@ final class CollectionAccessWeaver {
                             && name.equals(target.methodName())
                             && descriptor.equals(target.callSiteDescriptor())
                             && ownerIsAssignable(owner, target)) {
+                        String twin = uncheckedPoll && target.hasUncheckedTwin() ? "Unchecked" : "";
                         if (target.hasSynchronizedVariant() && enclosingMonitorLoadable()) {
                             // A queue offer or take: the enclosing method's own monitor goes on
                             // top of the call's arguments, as for the sleep below, and the
