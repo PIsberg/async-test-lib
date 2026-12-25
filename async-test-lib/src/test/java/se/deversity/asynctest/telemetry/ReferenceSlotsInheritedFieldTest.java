@@ -5,6 +5,8 @@ import org.junit.jupiter.api.Test;
 
 import java.lang.invoke.MethodHandles;
 import java.lang.invoke.VarHandle;
+import java.util.List;
+import java.util.function.Supplier;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
@@ -38,6 +40,50 @@ class ReferenceSlotsInheritedFieldTest {
         assertEquals(getClass().getName() + ".shared", field == null ? null : field.name());
         assertSame(getClass(), field == null ? null : field.owner());
         assertSame(field, ReferenceSlots.staticFieldOf(handle, null), "kept once found");
+    }
+
+    /** A loader of the program's, which knows no test. */
+    private static final class Strange extends ClassLoader {
+        private final Supplier<? extends Throwable> answer;
+        private int asked;
+
+        Strange(Supplier<? extends Throwable> answer) {
+            super(null);
+            this.answer = answer;
+        }
+
+        @Override
+        protected Class<?> loadClass(String name, boolean resolve) throws ClassNotFoundException {
+            asked++;
+            Throwable failure = answer.get();
+            if (failure instanceof RuntimeException unchecked) {
+                throw unchecked;
+            } else if (failure instanceof Error error) {
+                throw error;
+            }
+            throw new ClassNotFoundException(name);
+        }
+    }
+
+    @Test
+    @DisplayName("whatever a loader does when asked for the class of a static field, the access goes on, and it is asked once")
+    void aStrangeLoaderIsAskedOnce() throws Exception {
+        VarHandle handle = MethodHandles.lookup().findStaticVarHandle(ReferenceSlotsInheritedFieldTest.class, "shared", int.class);
+        List<Strange> loaders = List.of(new Strange(ClassNotFoundException::new), new Strange(() -> new IllegalStateException("closed")),
+                new Strange(() -> new NoClassDefFoundError("a class it needs")));
+
+        for (int i = 0; i < 5; i++) {
+            for (Strange loader : loaders) {
+                assertNull(ReferenceSlots.staticFieldOf(handle, loader));
+            }
+        }
+        assertEquals(List.of(1, 1, 1), loaders.stream().map(loader -> loader.asked).toList(), "the program did not ask them at all");
+        ReferenceSlots.StaticField field = ReferenceSlots.staticFieldOf(handle, getClass().getClassLoader());
+        assertSame(getClass(), field == null ? null : field.owner());
+        for (Strange loader : loaders) {
+            assertSame(field, ReferenceSlots.staticFieldOf(handle, loader));
+        }
+        assertEquals(List.of(1, 1, 1), loaders.stream().map(loader -> loader.asked).toList());
     }
 
     @Test

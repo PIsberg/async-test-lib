@@ -94,13 +94,21 @@ final class ReferenceSlots {
 
     private static final StaticField NO_STATIC_FIELD = new StaticField(new WeakReference<>(null), "", null);
 
+    /** Stands for the bootstrap loader, which is {@code null}. */
+    private static final Object BOOTSTRAP = new Object();
+
     /**
      * A static field as the weaver names a direct access to it: the class that declares it, and its full name, which is
      * empty for one that is not known.
      *
-     * @param notFoundBy the loader that did not find the class, when another one may
+     * @param notFoundBy the loaders that did not find the class, when another one may
      */
-    record StaticField(WeakReference<Class<?>> declaring, String name, @Nullable WeakReference<ClassLoader> notFoundBy) {
+    record StaticField(WeakReference<Class<?>> declaring, String name, @Nullable WeakInstances<Boolean> notFoundBy) {
+
+        /** {@return whether it is worth asking {@code loader}} Each is asked once: it may be the program's. */
+        private boolean isUnknownTo(@Nullable ClassLoader loader) {
+            return notFoundBy != null && notFoundBy.get(loader == null ? BOOTSTRAP : loader) == null;
+        }
 
         @Nullable Class<?> owner() {
             return declaring.get();
@@ -114,22 +122,24 @@ final class ReferenceSlots {
      */
     static @Nullable StaticField staticFieldOf(VarHandle handle, @Nullable ClassLoader loader) {
         StaticField field = STATIC_FIELDS.get(handle);
-        if (field == null || (field.notFoundBy() != null && !field.notFoundBy().refersTo(loader))) {
-            field = describeStatic(handle, loader); // which may run a loader of the program's
+        if (field == null || field.isUnknownTo(loader)) {
+            field = describeStatic(handle, loader, field == null ? null : field.notFoundBy());
             STATIC_FIELDS.put(handle, field);
         }
         return field.name().isEmpty() ? null : field;
     }
 
-    private static StaticField describeStatic(VarHandle handle, @Nullable ClassLoader loader) {
+    private static StaticField describeStatic(VarHandle handle, @Nullable ClassLoader loader, @Nullable WeakInstances<Boolean> before) {
         String name = handle.coordinateTypes().isEmpty() ? nameOf(handle, ConstantDescs.BSM_VARHANDLE_STATIC_FIELD) : "";
         if (name.isEmpty()) {
             return NO_STATIC_FIELD;
         }
         try {
             return new StaticField(new WeakReference<>(Class.forName(name.substring(0, name.lastIndexOf('.')), false, loader)), name, null);
-        } catch (ClassNotFoundException | LinkageError e) { // NOPMD - an undescribable handle is only an unresolved one
-            return new StaticField(new WeakReference<>(null), "", new WeakReference<>(loader));
+        } catch (ClassNotFoundException | RuntimeException | LinkageError e) { // NOPMD - the loader may be the program's, and throw what it likes
+            WeakInstances<Boolean> notFoundBy = before == null ? new WeakInstances<>() : before;
+            notFoundBy.put(loader == null ? BOOTSTRAP : loader, true);
+            return new StaticField(new WeakReference<>(null), "", notFoundBy);
         }
     }
 

@@ -4,6 +4,7 @@ import java.lang.invoke.MethodHandle;
 import java.lang.invoke.MethodHandles;
 import java.lang.invoke.MethodType;
 import java.lang.invoke.VarHandle;
+import java.lang.invoke.WrongMethodTypeException;
 import java.lang.reflect.Array;
 import java.nio.ByteOrder;
 import java.util.ArrayList;
@@ -64,6 +65,8 @@ class HandleSitesTest {
         volatile Object any;
         volatile String text;
         final int fixed = Integer.parseInt("5");
+        final byte fixedByte = Byte.parseByte("5");
+        final double fixedDouble = Double.parseDouble("5");
 
         static volatile boolean sharedBoolean;
         static volatile byte sharedByte;
@@ -315,8 +318,8 @@ class HandleSitesTest {
     void anExactHandleDoesWhatTheJdksDoes() {
         List<String> differ = new ArrayList<>();
         for (Place place : Place.values()) {
-            for (Class<?> type : PRIMITIVES) {
-                Slot slot = exact(Slot.of(place, type));
+            for (Class<?> type : Stream.concat(PRIMITIVES.stream(), place == Place.FIELD ? Stream.of(Integer.class) : Stream.empty()).toList()) {
+                Slot slot = exact(type == Integer.class ? Slot.field("boxedInt", type) : Slot.of(place, type));
                 for (Site site : Site.all(place, type)) {
                     for (boolean asObjects : new boolean[] {false, true}) {
                         List<Object> arguments = site.arguments(slot.handle(), slot.coordinates(), 5, 6);
@@ -608,12 +611,32 @@ class HandleSitesTest {
             arguments.add(null);
             assertTrue(reported(slot, 0, () -> assertThrows(NullPointerException.class, () -> invoked(store, arguments)), reads), "a null, " + slot.what());
         }
-        Slot slot = Slot.of(Place.STATIC, int.class);
-        MethodHandle swap = new Site("weakCompareAndSetAcquire", Place.STATIC, int.class, boolean.class).woven(false);
-        assertTrue(reported(slot, 5, () -> {
-            calling(new Site("setRelease", Place.STATIC, int.class, void.class), slot, 0, 7).run();
-            slot.hold(5);
-        }, () -> assertEquals(false, invoked(swap, List.of(slot.handle(), 7, 9)))), "it did not find the 7 it expected");
+        for (Class<?> type : List.of(int.class, double.class)) {
+            Slot slot = Slot.of(Place.STATIC, type);
+            MethodHandle swap = new Site("weakCompareAndSetAcquire", Place.STATIC, type, boolean.class).woven(false);
+            assertTrue(reported(slot, number(type, 5), () -> {
+                calling(new Site("setRelease", Place.STATIC, type, void.class), slot, 0, 7).run();
+                slot.hold(number(type, 5));
+            }, () -> assertEquals(false, invoked(swap, List.of(slot.handle(), number(type, 7), number(type, 9))))), "it did not find the 7 it expected");
+        }
+    }
+
+    @Test
+    @DisplayName("a store that its handle refuses publishes nothing")
+    void aRefusedStoreOrdersNobody() throws InterruptedException {
+        for (Slot fixed : List.of(Slot.field("fixedByte", byte.class), Slot.field("fixedDouble", double.class))) {
+            Class<?> type = fixed.handle().varType();
+            Runnable store = calling(new Site("setRelease", Place.FIELD, type, void.class), fixed, 0, 5);
+            Runnable read = calling(new Site("getVolatile", Place.FIELD, type, type), fixed, 0, 0);
+            assertTrue(reported(fixed, null, () -> assertThrows(UnsupportedOperationException.class, store::run), read), "the field is final, " + fixed.what());
+        }
+        for (Class<?> type : List.of(byte.class, double.class)) {
+            Slot slot = exact(Slot.of(Place.STATIC, type));
+            Class<?> given = type == byte.class ? int.class : float.class;
+            Runnable store = calling(new Site("setRelease", Place.STATIC, given, void.class), slot, 0, 5);
+            Runnable read = calling(new Site("getVolatile", Place.STATIC, type, type), slot, 0, 0);
+            assertTrue(reported(slot, number(type, 5), () -> assertThrows(WrongMethodTypeException.class, store::run), read), "exact, " + slot.what());
+        }
     }
 
     @Test

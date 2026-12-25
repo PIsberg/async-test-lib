@@ -45,14 +45,21 @@ class WeakInstancesTest {
     }
 
     @Test
-    @DisplayName("the state of a collected object goes when another is made")
+    @DisplayName("the state of a collected object goes when another is made or given")
     void collected() throws InterruptedException {
         states.computeIfAbsent(new Object(), () -> "gone");
+        states.put(new Object(), "gone");
         for (int i = 0; i < 100 && states.values().contains("gone"); i++) {
             System.gc();
             Thread.sleep(10);
             states.computeIfAbsent(new Object(), () -> "next");
         }
         assertTrue(!states.values().contains("gone"), "dropped");
+        for (int i = 0; i < 100 && states.values().contains("next"); i++) {
+            System.gc();
+            Thread.sleep(10);
+            states.put(new Object(), "given");
+        }
+        assertTrue(!states.values().contains("next"), "dropped");
     }
 }
