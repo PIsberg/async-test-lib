@@ -1,6 +1,5 @@
 package se.deversity.asynctest.telemetry;
 
-import se.deversity.asynctest.diagnostics.HappensBefore;
 import se.deversity.asynctest.diagnostics.HeldLocks;
 import se.deversity.asynctest.diagnostics.LockWords;
 import org.jspecify.annotations.Nullable;
