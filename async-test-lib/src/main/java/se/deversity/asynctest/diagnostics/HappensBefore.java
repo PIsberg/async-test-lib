@@ -149,8 +149,9 @@ import org.jspecify.annotations.Nullable;
  *       what a read returns while later writers have released and not yet stored (#813). A value
  *       two of them stored, a flag set to {@code true} twice, takes the later release, which
  *       orders a read made in that window after the later writer too; a value none of the four
- *       stored, because four later writers were in that window at once, acquires nothing. A
- *       reference is matched by identity, through a weak reference the release record holds, so
+ *       stored, because four later writers were in that window at once, acquires nothing, unless
+ *       it was read through a hook, which notes the latest release before it reads and then
+ *       takes the oldest that is kept. A reference is matched by identity, through a weak reference the release record holds, so
  *       an object sharing another's identity hash is not taken for it (#813). A volatile write
  *       inside a constructor releases once the super constructor has run (#813); one before
  *       it publishes nothing. A field named by its simple name through the manual methods
@@ -169,9 +170,10 @@ import org.jspecify.annotations.Nullable;
  *       its store and its release is still announced, and the read takes that thread's clock
  *       (#1334). Every thread swapping a slot at once is announced, up to 256 (#1330). A release
  *       that more than sixteen completed swaps pushed out of the window before the read looked
- *       is found among the slot's last 32 releases to leave the window (#1331). What is left: a
- *       257th thread swapping one slot at once, and a release more than 48 completed swaps
- *       behind the read's lookup, each of which leaves the read with nothing and can only add a
+ *       is found among the slot's last 32 releases to leave the window (#1331). A read whose
+ *       lookup is later than that takes the oldest release that is left, which holds everything
+ *       the slot published before it, the release that is gone included. What is left: a 257th
+ *       thread swapping one slot at once, which leaves the read with nothing and can only add a
  *       finding. One limit hides a finding instead: an object swapped out and back in after the
  *       read, by another thread that wrote to it in between, matches the read through its later
  *       store, which the read never saw, while that store is within reach (#813 has the same
@@ -717,16 +719,18 @@ public final class HappensBefore {
     }
 
     /**
-     * {@return whether {@code field} of {@code owner} has held a number other than 0 and 1, so that a swap from 0 to 1
-     * is a step of something with more states than a lock's}
+     * {@return whether {@code field} of {@code owner}, which holds 0, was let go of as a lock is, so that a swap from 0 to 1
+     * takes that lock} The 0 is the one it was made with, or was stored over the 1 of such a swap, and the field has not gone
+     * on from either to another number since it was first stored to: a slot that is empty, being filled, full or being emptied
+     * has more states than a lock.
      *
      * @param owner the object the field belongs to; {@code null} is ignored
      * @param field the field's name; {@code null} is ignored
      * @since 1.17.0
      */
     @API(status = Status.INTERNAL)
-    public static boolean heldMoreThanAFlag(@Nullable Object owner, @Nullable String field) {
-        return owner != null && field != null && fieldClock(CLOCKS.get(), owner, field).heldMoreThanAFlag;
+    public static boolean isFreeLock(@Nullable Object owner, @Nullable String field) {
+        return owner == null || field == null || fieldClock(CLOCKS.get(), owner, field).isFreeLock();
     }
 
     /**
@@ -885,6 +889,9 @@ public final class HappensBefore {
             // finds its value's release only where the slot keeps what left the window, by
             // the object it stored (#1331). A swap still announced is the later store.
             published = clock.leftPublishedBy(bits, value);
+        }
+        if (published == null && stalled == null) {
+            published = clock.oldestSince((FieldRelease) before);
         }
         acquireStamp(me, published);
     }
@@ -2260,8 +2267,8 @@ public final class HappensBefore {
          */
         private volatile @Nullable LeftWindow left;
 
-        /** Whether a number other than 0 and 1 was ever released into the field; set once, never cleared. */
-        volatile boolean heldMoreThanAFlag;
+        /** Whether a number other than 0 and 1 was ever stored over one of those; set once, never cleared. */
+        private volatile boolean movedOnFromAFlag;
 
         FieldClock(SyncClock owner, String field, @Nullable FieldClock next) {
             this.owner = owner;
@@ -2277,11 +2284,11 @@ public final class HappensBefore {
          */
         @Nullable FieldRelease release(Stamp mine, long value, boolean known, @Nullable Object stored,
                                   boolean reference, boolean attempted) {
-            if (known && !reference && (value & ~1L) != 0L && !heldMoreThanAFlag) {
-                heldMoreThanAFlag = true;
-            }
             for (;;) {
                 FieldRelease seen = latest;
+                if (known && !reference && (value & ~1L) != 0L && seen != null && seen.isAFlag() && !movedOnFromAFlag) {
+                    movedOnFromAFlag = true;
+                }
                 FieldRelease next = seen == null
                         ? new FieldRelease(mine, value, known, stored, reference, attempted, null)
                         : seen.then(mine, value, known, stored, reference, attempted);
@@ -2313,6 +2320,12 @@ public final class HappensBefore {
             if (before != null || !installed.cut) {
                 LATEST.compareAndSet(this, installed, before);
             }
+        }
+
+        /** {@return whether the 0 the field holds was let go of as a lock is, {@link HappensBefore#isFreeLock}} */
+        boolean isFreeLock() {
+            FieldRelease newest = latest;
+            return !movedOnFromAFlag && (newest == null || newest.isOfAFreeLock());
         }
 
         /** {@return the table of threads swapping into the field, created on first use} */
@@ -2488,21 +2501,30 @@ public final class HappensBefore {
         @Nullable Stamp publishedEarlierBy(long value, @Nullable FieldRelease before) {
             FieldRelease newest = latest;
             FieldRelease oldest = newest == null ? null : newest.oldest(FieldRelease.KEPT);
-            if (oldest == null || !oldest.cut) {
-                return null; // every release there was is among the latest
+            if (oldest == null || (oldest.previous == null && !oldest.cut)) {
+                return null; // every release there was is among the latest, and no thread is about to cut some off
             }
             Stamp published = before == null ? null : before.publishedBy(value, null, false, FieldRelease.KEPT);
             LeftWindow ring = left;
             if (published == null && ring != null) {
                 published = ring.publishedBy(value, null, false);
             }
-            if (published != null) {
-                return published;
-            }
-            if (ring == null) {
+            if (published == null && ring == null) {
                 LEFT.compareAndSet(this, null, new LeftWindow());
             }
-            return before == null || before.keptIn(newest) != null ? null : oldest.stamp;
+            return published != null ? published : oldestSince(before);
+        }
+
+        /**
+         * {@return what the oldest release still kept published, when none is that there was at {@code before}; {@code null}
+         * otherwise} A reader that finds that, and not what it read, came after one of those that are gone, and the oldest takes in
+         * what they had published. That may be more than it read, so it is for a reader that finds nothing better.
+         *
+         * @param before the latest release when the reader had yet to read, {@code null} when there was none or it did not look
+         */
+        @Nullable Stamp oldestSince(@Nullable FieldRelease before) {
+            FieldRelease newest = latest;
+            return before == null || newest == null || before.keptIn(newest) != null ? null : newest.oldest(kept()).stamp;
         }
 
         /**

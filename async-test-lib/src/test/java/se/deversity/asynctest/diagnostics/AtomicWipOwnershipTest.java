@@ -18,6 +18,7 @@ import org.junit.jupiter.api.Test;
 
 import se.deversity.asynctest.telemetry.TelemetryRegistry;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -218,6 +219,56 @@ class AtomicWipOwnershipTest {
             });
 
             assertFalse(ordered(holder, next), lock.name() + ": another schedule has them the other way round");
+        }
+    }
+
+    @Test
+    @DisplayName("a claim by a swap from 0 to 1 comes after the thread that opened the slot, and the next one of a lock after nobody")
+    void aClaimOfWhatWasOpenedIsOrdered() throws Exception {
+        for (boolean closedByAStore : List.of(true, false)) { // or by the constructor, which nobody sees
+            List<Counter> slots = new ArrayList<>(Counter.all());
+            slots.add(Handled.slot());
+            for (Counter state : slots) {
+                String name = state.name() + ", closed by a store: " + closedByAStore;
+                Moment opener = onThread(out -> {
+                    if (closedByAStore) {
+                        state.set().accept(-1);
+                    }
+                    out.set(Moment.now());
+                    state.set().accept(0);
+                });
+                Moment first = onThread(out -> {
+                    assertTrue(state.swap().test(0, 1));
+                    out.set(Moment.now());
+                    state.set().accept(0);
+                });
+                Moment second = onThread(out -> {
+                    assertTrue(state.swap().test(0, 1));
+                    out.set(Moment.now());
+                });
+
+                assertTrue(ordered(opener, first), name + ": it found the slot open");
+                assertEquals("AtomicLong".equals(state.name()), ordered(first, second), // no lock is known by its long
+                        name + ": another schedule has the two that lock it the other way round");
+            }
+        }
+    }
+
+    @Test
+    @DisplayName("a claim by a swap from 0 to 1 comes after the thread that let go of the counter by lowering it")
+    void aClaimOfACounterIsOrdered() throws Exception {
+        for (Counter busy : Counter.all()) {
+            Moment counted = onThread(out -> {
+                busy.raise().run();
+                out.set(Moment.now());
+                busy.lower().run();
+            });
+            Moment claimed = onThread(out -> {
+                assertTrue(busy.swap().test(0, 1));
+                out.set(Moment.now());
+            });
+
+            assertTrue(ordered(counted, claimed), busy.name());
         }
     }
 

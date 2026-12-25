@@ -119,6 +119,28 @@ final class FieldRelease extends WeakReference<Object> {
         }
     }
 
+    /** {@return whether it stored a 0 or a 1} */
+    boolean isAFlag() {
+        return known && !reference && (value & ~1L) == 0L;
+    }
+
+    /** {@return whether the last 0, this being the latest release, was let go of as a lock is, {@link HappensBefore#isFreeLock}} */
+    boolean isOfAFreeLock() {
+        FieldRelease free = this;
+        while (free != null && free.isAFlag() && free.value == 1L) {
+            free = free.previous; // of a swap that is under way
+        }
+        if (free == null || !free.isAFlag()) {
+            return true; // the 0 it was made with, or one that is not known
+        }
+        FieldRelease held = free.previous;
+        if (held == null) {
+            return free.cut; // else somebody stored a 0 first of all: it was made closed
+        }
+        FieldRelease before = held.previous;
+        return !held.known || (held.isAFlag() && held.value == 1L && (before == null || !before.known || before.isAFlag()));
+    }
+
     private boolean storesAsMuchAs(FieldRelease other) {
         return known && other.known && value == other.value && reference == other.reference
                 && (!reference || refersTo(other.get()));

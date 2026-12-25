@@ -27,12 +27,12 @@ final class NumberSwaps {
     }
 
     /**
-     * {@link #takesSpinLock(int, int)} for a number, which is no lock's once it has held another one than 0 and 1. A slot that is
+     * {@link #takesSpinLock(int, int)} for a number that says where it has been ({@link HappensBefore#isFreeLock}). A slot that is
      * empty, being filled, full or being emptied is claimed by a swap from 0 to 1 as well, and whoever wins that comes after the
-     * thread that emptied it in every schedule.
+     * thread that emptied it in every schedule. So does whoever takes what was closed, -1 say, until a thread stored the 0.
      */
     static boolean takesSpinLock(@Nullable Object owner, @Nullable String field, int expected, int update) {
-        return takesSpinLock(expected, update) && !HappensBefore.heldMoreThanAFlag(owner, field);
+        return takesSpinLock(expected, update) && HappensBefore.isFreeLock(owner, field);
     }
 
     /**

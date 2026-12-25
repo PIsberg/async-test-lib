@@ -642,8 +642,8 @@ class SwapPublicationWindowTest {
     }
 
     @Test
-    @DisplayName("a slot keeps what left its window for as many swaps as it was swapped, up to 1,024")
-    void aReleaseHundredsOfSwapsBehindTheLookupIsStillFound() throws InterruptedException {
+    @DisplayName("a reader that comes so late that its value's release is gone takes the oldest that is kept")
+    void aReaderIsOrderedHoweverLateItLooks() throws InterruptedException {
         for (int later : new int[] {47, 48, 49, 52, 300, 1_030}) {
             assertFalse(swapsLateReported(true, later),
                     later + " swaps late: a stack that eight threads push to and pop from as fast as they can gets "
@@ -652,13 +652,55 @@ class SwapPublicationWindowTest {
     }
 
     @Test
-    @DisplayName("the releases a swapped slot keeps past its window are bounded: 1,060 swaps late finds nothing")
-    void aReleaseBeyondTheKeptRingIsGone() throws InterruptedException {
-        assertTrue(swapsLateReported(true, 1_060),
-                "The slot keeps sixteen releases in its window and the last 1,024 to leave "
-                        + "it, so a release 1,060 completed swaps behind the lookup is gone and "
-                        + "the read takes nothing. This pins the bound the class javadoc states: "
-                        + "a reader that late is reported, which can only add a finding.");
+    @DisplayName("a box no release stored is found neither in the window nor behind it, while anything the reader noted is kept")
+    void anObjectStoredBehindTheHooksOrdersNobody() throws InterruptedException {
+        for (int later : new int[] {0, 1, 14}) {
+            assertTrue(swapsLateReported(false, later), later + " swaps late");
+        }
+    }
+
+    @Test
+    @DisplayName("a slot keeps no more than a few dozen of its releases, however often and by however many threads it is swapped")
+    void aBusySlotKeepsLittle() throws InterruptedException {
+        int slots = 500;
+        List<AtomicReference<Object>> busy = new ArrayList<>();
+        for (int i = 0; i < slots; i++) {
+            AtomicReference<Object> slot = new AtomicReference<>(-1L);
+            TelemetryRegistry.compareAndSetAtomicReference(slot, -1L, 0L); // what is made once for all is made before we measure
+            busy.add(slot);
+        }
+        long before = usedHeap();
+        List<Thread> threads = new ArrayList<>();
+        for (int t = 0; t < 8; t++) {
+            Thread thread = new Thread(() -> {
+                for (int round = 0; round < 150; round++) {
+                    for (AtomicReference<Object> slot : busy) {
+                        TelemetryRegistry.updateAndGetAtomicReference(slot, count -> (Long) count + 1);
+                    }
+                }
+            });
+            threads.add(thread);
+            thread.start();
+        }
+        for (Thread thread : threads) {
+            thread.join();
+        }
+        long perSlot = (usedHeap() - before) / slots;
+        assertEquals(1_200L, busy.get(0).get());
+        assertTrue(perSlot < 30_000, "each slot keeps " + perSlot + " bytes; with 1,024 releases kept it was 60,000 here, and 200,000 "
+                + "in a run whose program swaps 2,000 slots and ran out of a heap of 512 MB");
+    }
+
+    private static long usedHeap() throws InterruptedException {
+        Runtime runtime = Runtime.getRuntime();
+        long used = Long.MAX_VALUE;
+        for (int i = 0; i < 5; i++) {
+            System.gc();
+            Thread.sleep(20);
+            HappensBefore.release(new Object()); // drops the clocks of the objects that were collected
+            used = Math.min(used, runtime.totalMemory() - runtime.freeMemory());
+        }
+        return used;
     }
 
     /**
