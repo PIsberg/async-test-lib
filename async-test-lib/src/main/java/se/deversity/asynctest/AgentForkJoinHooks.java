@@ -15,7 +15,6 @@ import java.util.Collection;
 import java.util.concurrent.ForkJoinPool;
 import java.util.concurrent.ForkJoinTask;
 import java.util.concurrent.ForkJoinWorkerThread;
-import java.util.concurrent.Future;
 import java.util.concurrent.RecursiveAction;
 import java.util.concurrent.RecursiveTask;
 import java.util.concurrent.TimeUnit;
@@ -121,12 +120,11 @@ public final class AgentForkJoinHooks {
      * Notes that the calling thread is about to wait inside the JDK: a pool thread runs others' tasks meanwhile, which
      * are not part of the run it works for just now. Those that were handed over in a run say so themselves.
      *
-     * @param awaited what it waits for, if that is one future; one that is done already is not waited for
+     * @param done whether what it waits for is done already, and so not waited for
      * @return what to hand {@link #waitEnded}
      */
-    static @Nullable Object waitStarting(@Nullable Future<?> awaited) {
-        if (!(Thread.currentThread() instanceof ForkJoinWorkerThread) 
-                || (awaited != null && FinishedFutures.isDone(awaited))) {
+    static @Nullable Object waitStarting(boolean done) {
+        if (done || !(Thread.currentThread() instanceof ForkJoinWorkerThread)) {
             return null;
         }
         boolean task = TelemetryRegistry.taskSetAside();
@@ -242,7 +240,7 @@ public final class AgentForkJoinHooks {
      */
     public static @Nullable Object join(ForkJoinTask<Object> receiver) {
         ControlledSchedule.point();
-        Object aside = waitStarting(receiver);
+        Object aside = waitStarting(receiver.isDone());
         try {
             return receiver.join();
         } finally {
@@ -258,7 +256,7 @@ public final class AgentForkJoinHooks {
      */
     public static void quietlyJoin(ForkJoinTask<?> receiver) {
         ControlledSchedule.point();
-        Object aside = waitStarting(receiver);
+        Object aside = waitStarting(receiver.isDone());
         try {
             receiver.quietlyJoin();
         } finally {
@@ -278,7 +276,7 @@ public final class AgentForkJoinHooks {
      */
     public static boolean quietlyJoin(ForkJoinTask<?> receiver, long timeout, TimeUnit unit) throws InterruptedException {
         ControlledSchedule.point();
-        Object aside = waitStarting(receiver);
+        Object aside = waitStarting(receiver.isDone());
         boolean done;
         try {
             done = receiver.quietlyJoin(timeout, unit);
@@ -299,7 +297,7 @@ public final class AgentForkJoinHooks {
      */
     public static boolean quietlyJoinUninterruptibly(ForkJoinTask<?> receiver, long timeout, TimeUnit unit) {
         ControlledSchedule.point();
-        Object aside = waitStarting(receiver);
+        Object aside = waitStarting(receiver.isDone());
         boolean done;
         try {
             done = receiver.quietlyJoinUninterruptibly(timeout, unit);
@@ -353,7 +351,7 @@ public final class AgentForkJoinHooks {
         ControlledSchedule.point();
         handing(one);
         handing(other);
-        Object aside = waitStarting(null);
+        Object aside = waitStarting(false);
         try {
             ForkJoinTask.invokeAll(one, other);
         } finally {
@@ -391,7 +389,7 @@ public final class AgentForkJoinHooks {
         for (ForkJoinTask<?> task : given) {
             handing(task);
         }
-        Object aside = waitStarting(null);
+        Object aside = waitStarting(false);
         try {
             ForkJoinTask.invokeAll(tasks);
         } finally {
@@ -487,7 +485,7 @@ public final class AgentForkJoinHooks {
      */
     public static void helpQuiesce() {
         ControlledSchedule.point();
-        Object aside = waitStarting(null);
+        Object aside = waitStarting(false);
         try {
             ForkJoinTask.helpQuiesce();
         } finally {
@@ -520,7 +518,7 @@ public final class AgentForkJoinHooks {
      */
     public static boolean awaitQuiescence(ForkJoinPool receiver, long timeout, TimeUnit unit) {
         ControlledSchedule.point();
-        Object aside = waitStarting(null);
+        Object aside = waitStarting(false);
         boolean quiescent;
         try {
             quiescent = receiver.awaitQuiescence(timeout, unit);
@@ -541,7 +539,7 @@ public final class AgentForkJoinHooks {
     public static @Nullable Object poolInvoke(ForkJoinPool receiver, ForkJoinTask<Object> task) {
         ControlledSchedule.point();
         handing(task);
-        Object aside = waitStarting(null);
+        Object aside = waitStarting(false);
         try {
             return receiver.invoke(task);
         } finally {

@@ -507,7 +507,13 @@ Releases 1.13.2 and older are in [CHANGELOG-ARCHIVE.md](CHANGELOG-ARCHIVE.md).
   nor is what is left of a run that brings the count to zero half-way. One run that counts a latch down more often than it was made for is reported.
 
 - **A `FutureTask` whose `isDone()` calls `get(0, NANOSECONDS)` no longer overflows the stack under the agent.** The woven `get` asked the task
-  whether it was done, which called `get`. It asks the JDK's own part of the task now, and a future of the program's own class at most once.
+  whether it was done, which called `get`. It asks the JDK's own part of the task now. A future of the program's own class is asked once by a `get`
+  or a `join`, whatever it answers or throws, and so is a `FutureTask` with a `get` of its own.
+
+- **Whoever finds a pool shut down comes after the thread that shut it down.** `results.add(last); pool.shutdown();` on one thread, and a read of
+  `results` on another after `pool.isShutdown()`, `isTerminated()` or `awaitTermination` said yes, was reported as a race. A periodic task that a
+  shut-down pool cancelled orders its reader the same way, and `((Future<?>) task).cancel(false)` on what `shutdownNow()` handed back comes
+  after the task's last run.
 
 - **`Timer.schedule` no longer throws when the task's `hashCode()` does.** The agent kept scheduled tasks in a map by their own hash. It goes by
   identity now, so two tasks that equal each other are two as well.

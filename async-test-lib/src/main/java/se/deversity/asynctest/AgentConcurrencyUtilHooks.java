@@ -1721,16 +1721,16 @@ public final class AgentConcurrencyUtilHooks {
      * @since 1.12.3
      */
     public static @Nullable Object join(CompletableFuture<Object> receiver) {
-        awaitingResult(receiver);
-        if (!FinishedFutures.isDone(receiver)) {
+        boolean done = awaitingResult(receiver);
+        if (!done) {
             awaitedFromAPool(receiver);
             blocking("CompletableFuture.join", true);
         }
-        Object siblingPool = siblingWaitBegins(receiver);
-        Object lockScope = FinishedFutures.isDone(receiver) ? null : LockOrderValidator.waitStarting();
+        Object siblingPool = siblingWaitBegins(receiver, done);
+        Object lockScope = done ? null : LockOrderValidator.waitStarting();
         Object value;
         try {
-            value = joined(receiver);
+            value = joined(receiver, done);
         } catch (CompletionException failed) {
             completionObserved(receiver);
             throw failed;
@@ -1746,8 +1746,8 @@ public final class AgentConcurrencyUtilHooks {
     }
 
     /** The join itself: what a pool thread runs meanwhile is not the run's it works for ({@link AgentForkJoinHooks}). */
-    private static @Nullable Object joined(CompletableFuture<Object> receiver) {
-        Object aside = AgentForkJoinHooks.waitStarting(receiver);
+    private static @Nullable Object joined(CompletableFuture<Object> receiver, boolean done) {
+        Object aside = AgentForkJoinHooks.waitStarting(done);
         try {
             return receiver.join();
         } finally {
@@ -1756,8 +1756,8 @@ public final class AgentConcurrencyUtilHooks {
     }
 
     /** The get itself, as {@link #joined} is the join. */
-    private static @Nullable Object got(Future<Object> receiver) throws InterruptedException, ExecutionException {
-        Object aside = AgentForkJoinHooks.waitStarting(receiver);
+    private static @Nullable Object got(Future<Object> receiver, boolean done) throws InterruptedException, ExecutionException {
+        Object aside = AgentForkJoinHooks.waitStarting(done);
         try {
             return receiver.get();
         } finally {
@@ -1766,9 +1766,9 @@ public final class AgentConcurrencyUtilHooks {
     }
 
     /** The timed get itself, as {@link #joined} is the join. */
-    private static @Nullable Object got(Future<Object> receiver, long timeout, TimeUnit unit)
+    private static @Nullable Object got(Future<Object> receiver, boolean done, long timeout, TimeUnit unit)
             throws InterruptedException, ExecutionException, TimeoutException {
-        Object aside = AgentForkJoinHooks.waitStarting(receiver);
+        Object aside = AgentForkJoinHooks.waitStarting(done);
         try {
             return receiver.get(timeout, unit);
         } finally {
@@ -1789,15 +1789,15 @@ public final class AgentConcurrencyUtilHooks {
      */
     public static @Nullable Object get(Future<Object> receiver)
             throws InterruptedException, ExecutionException {
-        awaitingResult(receiver);
-        if (!FinishedFutures.isDone(receiver)) {
+        boolean done = awaitingResult(receiver);
+        if (!done) {
             blockingOn(receiver);
         }
-        Object siblingPool = siblingWaitBegins(receiver);
-        Object lockScope = FinishedFutures.isDone(receiver) ? null : LockOrderValidator.waitStarting();
+        Object siblingPool = siblingWaitBegins(receiver, done);
+        Object lockScope = done ? null : LockOrderValidator.waitStarting();
         Object value;
         try {
-            value = got(receiver);
+            value = got(receiver, done);
         } catch (ExecutionException failed) {
             completionObserved(receiver);
             failureRead(receiver);
@@ -1834,14 +1834,15 @@ public final class AgentConcurrencyUtilHooks {
     public static @Nullable Object get(Future<Object> receiver, long timeout, TimeUnit unit)
             throws InterruptedException, ExecutionException, TimeoutException {
         ControlledSchedule.point();
-        if (!FinishedFutures.isDone(receiver)) {
+        boolean done = FinishedFutures.isDone(receiver);
+        if (!done) {
             blockingOn(receiver);
         }
-        Object siblingPool = siblingWaitBegins(receiver);
-        Object lockScope = FinishedFutures.isDone(receiver) ? null : LockOrderValidator.waitStarting();
+        Object siblingPool = siblingWaitBegins(receiver, done);
+        Object lockScope = done ? null : LockOrderValidator.waitStarting();
         Object value;
         try {
-            value = got(receiver, timeout, unit);
+            value = got(receiver, done, timeout, unit);
         } catch (ExecutionException failed) {
             completionObserved(receiver);
             failureRead(receiver);
@@ -9200,6 +9201,48 @@ public final class AgentConcurrencyUtilHooks {
     }
 
     /**
+     * Weaves {@code ExecutorService.shutdown()}: whoever finds the pool shut down or ended, or one of its periodic tasks
+     * cancelled by it, comes after what the calling thread did before.
+     *
+     * @param receiver the executor
+     * @since 1.17.0
+     */
+    public static void shutdown(ExecutorService receiver) {
+        ControlledSchedule.point();
+        shuttingDown(receiver);
+        receiver.shutdown();
+    }
+
+    /** The name under which {@link HappensBefore} keeps what the threads that shut a pool down had done before. */
+    private static final String SHUT_DOWN = "shut down";
+
+    private static void shuttingDown(ExecutorService pool) {
+        HappensBefore.releaseVolatile(endedInto(pool), SHUT_DOWN);
+    }
+
+    /** Orders the calling thread, which found {@code pool} shut down, after the threads that did so. */
+    static void foundShutDown(ExecutorService pool) {
+        HappensBefore.acquireVolatile(endedInto(pool), SHUT_DOWN);
+    }
+
+    /**
+     * Weaves {@code ExecutorService.isShutdown()}: a {@code true} answer orders the caller after the thread that shut the
+     * pool down, a {@code false} one orders nothing.
+     *
+     * @param receiver the executor asked
+     * @return whether it takes no more tasks
+     * @since 1.17.0
+     */
+    public static boolean isShutdown(ExecutorService receiver) {
+        ControlledSchedule.point();
+        boolean shutDown = receiver.isShutdown();
+        if (shutDown && ranWrappedTasks(receiver)) {
+            foundShutDown(receiver);
+        }
+        return shutDown;
+    }
+
+    /**
      * Weaves {@code ExecutorService.shutdownNow()}: what comes back is the tasks {@link #execute}
      * was given, not the wrappers it queued (#1155), so code that re-queues or inspects them sees
      * its own. A list with no wrapper in it is returned as the executor made it.
@@ -9210,6 +9253,7 @@ public final class AgentConcurrencyUtilHooks {
      */
     public static List<Runnable> shutdownNow(ExecutorService receiver) {
         ControlledSchedule.point();
+        shuttingDown(receiver);
         return unwrapped(receiver.shutdownNow());
     }
 
@@ -9217,6 +9261,7 @@ public final class AgentConcurrencyUtilHooks {
     private static List<Runnable> unwrapped(List<Runnable> queued) {
         List<Runnable> unwrapped = null;
         for (int i = 0; i < queued.size(); i++) {
+            FinishedFutures.takenOutOfItsQueue(queued.get(i));
             if (queued.get(i) instanceof HandedTask handed && handed.task() instanceof Runnable task) {
                 handed.abandoned();
                 if (unwrapped == null) {
@@ -9267,6 +9312,7 @@ public final class AgentConcurrencyUtilHooks {
         boolean terminated = receiver.isTerminated();
         if (terminated && ranWrappedTasks(receiver)) {
             HappensBefore.acquire(endedInto(receiver));
+            foundShutDown(receiver);
         }
         return terminated;
     }
@@ -9284,6 +9330,7 @@ public final class AgentConcurrencyUtilHooks {
         ControlledSchedule.point();
         AgentLockHooks.userOwnerClosing(receiver); // the close weaver never sees this call (#2250)
         awaited(receiver);
+        shuttingDown(receiver);
         receiver.close();
         poolTerminated(receiver);
     }
@@ -9312,6 +9359,7 @@ public final class AgentConcurrencyUtilHooks {
     private static void poolTerminated(ExecutorService pool) {
         if (ranWrappedTasks(pool) && pool.isTerminated()) {
             HappensBefore.acquire(endedInto(pool));
+            foundShutDown(pool);
         }
     }
 
@@ -9805,12 +9853,12 @@ public final class AgentConcurrencyUtilHooks {
     /**
      * Tells {@code EXECUTOR_DEADLOCK} when a task is about to block on a task of its own pool
      * (#1160), and {@return that pool, for {@link #siblingWaitEnds}, or {@code null}} when this get
-     * is anything else. A {@code ForkJoinPool} is left out: a waiting worker runs other tasks.
+     * is anything else, or {@code done} already. A {@code ForkJoinPool} is left out: a waiting worker runs other tasks.
      */
     @SuppressWarnings("ReferenceEquality") // the same pool, by identity
-    private static @Nullable Object siblingWaitBegins(Future<?> future) {
+    private static @Nullable Object siblingWaitBegins(Future<?> future, boolean done) {
         HandedTask running = RUNNING_HANDED.get();
-        if (running == null || running.runsOn == null || FinishedFutures.isDone(future)
+        if (running == null || running.runsOn == null || done
                 || !(Submissions.peek(future) instanceof HandedTask nested)
                 || nested.executor != running.runsOn) { // NOPMD CompareObjectsWithEquals - identity
             return null;
@@ -10256,8 +10304,10 @@ public final class AgentConcurrencyUtilHooks {
      * already cannot block, so it is a plain point: waiting for the adopted task behind it, which
      * may never run when the future was cancelled while queued or completed by hand, lasted the
      * stall bound and counted an escape that ended the seed's replay (#1514).
+     *
+     * @return whether the future was done, or is now that the task behind it had its turn
      */
-    private static void awaitingResult(Future<?> future) {
+    private static boolean awaitingResult(Future<?> future) {
         if (FinishedFutures.isDone(future)) {
             // A task not started by now never will be: the executor skips the task of a done
             // future. Its slot is done, or the plain point hands the round to it and waits.
@@ -10265,9 +10315,10 @@ public final class AgentConcurrencyUtilHooks {
                 handed.abandoned();
             }
             ControlledSchedule.point();
-        } else {
-            ControlledSchedule.awaitingTask(adoptionBehind(future));
+            return true;
         }
+        ControlledSchedule.awaitingTask(adoptionBehind(future));
+        return FinishedFutures.isKnownToWaitNoMore(future); // one of the user's is not asked again
     }
 
     /** In {@link #TASK_OVERRIDES}: an override of this pool may be handed or hand out the wrapper. */

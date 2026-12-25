@@ -29,17 +29,18 @@ public final class WeakInstances<V> {
     private final ReferenceQueue<Object> collected = new ReferenceQueue<>();
 
     /**
-     * {@return the state of {@code instance}, {@code null} when it has none}
+     * {@return the state of {@code instance}, {@code null} when it has none} Drops the state of objects that were
+     * collected first: a map that is read for long after its last change would keep them.
      *
      * @param instance compared by reference
      */
     public @Nullable V get(Object instance) {
+        dropCollected();
         return states.get(new IdentityKey(instance)); // not the thread's lookup key, which would keep it alive
     }
 
     /**
-     * {@return the state of {@code instance}, made by {@code fresh} when it has none} Drops the state of
-     * objects that were collected first, when it has to make one.
+     * {@return the state of {@code instance}, made by {@code fresh} when it has none}
      *
      * @param instance compared by reference
      * @param fresh    called at most once, and must not use this map
@@ -49,7 +50,6 @@ public final class WeakInstances<V> {
         if (state != null) {
             return state;
         }
-        dropCollected();
         return states.computeIfAbsent(new IdentityKey.Weak(instance, collected), key -> fresh.get());
     }
 

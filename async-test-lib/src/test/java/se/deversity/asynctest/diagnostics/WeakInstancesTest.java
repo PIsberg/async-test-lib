@@ -62,4 +62,18 @@ class WeakInstancesTest {
         }
         assertTrue(!states.values().contains("next"), "dropped");
     }
+
+    @Test
+    @DisplayName("the state of a collected object goes when another is only looked up")
+    void collectedWhileReading() throws InterruptedException {
+        Object kept = new Object();
+        states.put(kept, "kept");
+        states.put(new Object(), "gone");
+        for (int i = 0; i < 100 && states.values().contains("gone"); i++) {
+            System.gc();
+            Thread.sleep(10);
+            assertEquals("kept", states.get(kept));
+        }
+        assertTrue(!states.values().contains("gone"), "dropped");
+    }
 }

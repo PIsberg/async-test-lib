@@ -965,6 +965,7 @@ final class AgentHandOffHooks {
             this.before = HappensBefore.taskSubmitted();
             this.token = Handed.TOKENS.incrementAndGet();
             TelemetryRegistry.taskSubmitted(token);
+            failing.outcome.ranUntil(before, stoppedBy); // the pool may cancel it before the first run
         }
 
         /** {@return {@code future}, by which the calling thread, and any other, finds the run that failed} */

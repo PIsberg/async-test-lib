@@ -53,6 +53,16 @@ class TimerTaskWeavingEndToEndTest {
         GUARDED.bumpBesideATimerTaskUnderALock();
     }
 
+    @AsyncTest(threads = 1, invocations = 20, detectAll = true)
+    void unguardedInTheThirdRun() throws InterruptedException {
+        UNGUARDED.bumpBesideTheThirdRun();
+    }
+
+    @AsyncTest(threads = 1, invocations = 20, detectAll = true)
+    void guardedInTheThirdRun() throws InterruptedException {
+        GUARDED.bumpBesideTheThirdRunUnderALock();
+    }
+
     private static boolean reportedOn(String field) {
         return findings.violations().stream().anyMatch(v -> v.message().contains(field)
                 || String.valueOf(v.attributes().get("report")).contains(field));
@@ -65,6 +75,10 @@ class TimerTaskWeavingEndToEndTest {
                     "the timer task and its scheduler bump count with no lock: " + findings.violations());
             assertFalse(reportedOn("TimerCounterBean.guardedCount"),
                     "both bumps of guardedCount hold one lock: " + findings.violations());
+            assertTrue(reportedOn("TimerCounterBean.countInTheThirdRun"),
+                    "a periodic task is followed beyond its first run: " + findings.violations());
+            assertFalse(reportedOn("TimerCounterBean.guardedInTheThirdRun"),
+                    "both bumps of guardedInTheThirdRun hold one lock: " + findings.violations());
         } finally {
             findings.close();
         }

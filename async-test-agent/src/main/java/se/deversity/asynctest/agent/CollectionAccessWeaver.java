@@ -1345,6 +1345,8 @@ final class CollectionAccessWeaver {
             // On a ThreadPoolExecutor inside a run that wrapper sits in the pool's queue (#1155), so
             // these two give the caller back the task it gave and find it by that task.
             Entry.call(ExecutorService.class, "shutdownNow", "shutdownNow"),
+            Entry.call(ExecutorService.class, "shutdown", "shutdown"),
+            Entry.call(ExecutorService.class, "isShutdown", "isShutdown"),
             // A pool that terminated orders what its wrapped tasks did before the caller (#1266).
             Entry.call(ExecutorService.class, "awaitTermination", "awaitTermination", long.class,
                     TimeUnit.class),
