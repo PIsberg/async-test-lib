@@ -9,10 +9,12 @@ import se.deversity.asynctest.diagnostics.LockOrderValidator;
 import se.deversity.asynctest.diagnostics.RaceConditionDetector;
 
 import java.lang.ref.WeakReference;
+import java.util.AbstractCollection;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Collections;
 import java.util.HashSet;
+import java.util.Iterator;
 import java.util.List;
 import java.util.concurrent.Callable;
 import java.util.concurrent.CompletableFuture;
@@ -588,6 +590,40 @@ class AgentForkJoinHooksTest {
         }
     }
 
+    /** A pool that does a batch itself, on the thread that hands it over. */
+    private static final class Doing extends ForkJoinPool {
+        @Override
+        public <T> List<Future<T>> invokeAll(Collection<? extends Callable<T>> tasks) {
+            return tasks.stream().map(Doing::<T>doing).toList();
+        }
+
+        private static <T> Future<T> doing(Callable<T> task) {
+            try {
+                return CompletableFuture.completedFuture(task.call());
+            } catch (Exception e) {
+                return CompletableFuture.failedFuture(e);
+            }
+        }
+    }
+
+    @Test
+    @DisplayName("a batch that the program's own pool does itself is the run's")
+    void aBatchOfTheProgramsOwnIsTheRuns() throws InterruptedException {
+        AsyncTestContext run = aRun();
+        List<Object> seen = new ArrayList<>();
+        Doing doing = new Doing();
+        try {
+            Task root = new Task(() -> AgentConcurrencyUtilHooks.invokeAll(doing, List.of(() -> seen.add(workingFor()))));
+            inRun(run, () -> {
+                AgentForkJoinHooks.poolExecute(pool, root);
+                root.join();
+            });
+        } finally {
+            doing.shutdownNow();
+        }
+        assertEquals(List.of(List.of(run, "locks")), seen);
+    }
+
     /** A future that makes its value itself in one of the three ways, and leaves the others to the JDK. */
     private static List<CompletableFuture<Object>> overridingOne() {
         return List.of(new CompletableFuture<>() {
@@ -659,6 +695,49 @@ class AgentForkJoinHooksTest {
             assertFalse(racy());
         }
         assertEquals(0, new Draining().drainInto(new ArrayList<>(List.of(new Task(() -> { })))));
+    }
+
+    /** A collection of the program's own, which no hook may walk. */
+    private static final class Unwalked extends AbstractCollection<Object> {
+        private int size;
+
+        @Override
+        public boolean add(Object task) {
+            size++;
+            return true;
+        }
+
+        @Override
+        public Iterator<Object> iterator() {
+            throw new IllegalStateException("walked by a hook");
+        }
+
+        @Override
+        public int size() {
+            return size;
+        }
+    }
+
+    @Test
+    @DisplayName("a drain into a collection of the program's own goes through whatever its iterator does")
+    void aDrainThrowsNothing() {
+        List<Object> filled = new ArrayList<>(List.of("a task"));
+        Collection<Object> filledMeanwhile = Collections.unmodifiableCollection(new AbstractCollection<>() {
+            @Override
+            public Iterator<Object> iterator() {
+                Iterator<Object> walk = filled.iterator();
+                filled.add("another");
+                return walk;
+            }
+
+            @Override
+            public int size() {
+                return filled.size();
+            }
+        });
+        for (Collection<Object> into : List.of(new Unwalked(), Collections.synchronizedCollection(new Unwalked()), filledMeanwhile)) {
+            assertEquals(1, AgentForkJoinHooks.drained(into, 1));
+        }
     }
 
     /** {@return whether a function registered under no lock and run here takes over a lock} */

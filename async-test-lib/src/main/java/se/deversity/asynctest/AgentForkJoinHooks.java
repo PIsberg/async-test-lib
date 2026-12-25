@@ -12,7 +12,6 @@ import se.deversity.asynctest.telemetry.TelemetryRegistry;
 
 import java.lang.ref.WeakReference;
 import java.util.Collection;
-import java.util.ConcurrentModificationException;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.ForkJoinPool;
 import java.util.concurrent.ForkJoinTask;
@@ -232,7 +231,7 @@ public final class AgentForkJoinHooks {
                         polled(drained);
                     }
                 }
-            } catch (ConcurrentModificationException another) { // NOPMD EmptyCatchBlock - another thread fills it as well
+            } catch (RuntimeException walked) { // NOPMD EmptyCatchBlock - another thread fills it, or the program's is behind it
             }
         }
         return count;

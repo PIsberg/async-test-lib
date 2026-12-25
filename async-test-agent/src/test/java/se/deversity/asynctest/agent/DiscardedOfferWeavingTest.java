@@ -878,6 +878,22 @@ class DiscardedOfferWeavingTest {
             return receiver.shutdownNow();
         }
 
+        public static void shutdown(java.util.concurrent.ExecutorService receiver) {
+            receiver.shutdown();
+        }
+
+        public static boolean isShutdown(java.util.concurrent.ExecutorService receiver) {
+            return receiver.isShutdown();
+        }
+
+        public static boolean isTerminating(java.util.concurrent.ThreadPoolExecutor receiver) {
+            return receiver.isTerminating();
+        }
+
+        public static boolean isTerminating(java.util.concurrent.ForkJoinPool receiver) {
+            return receiver.isTerminating();
+        }
+
         public static boolean awaitTermination(java.util.concurrent.ExecutorService receiver,
                                                long timeout, java.util.concurrent.TimeUnit unit)
                 throws InterruptedException {

@@ -517,6 +517,9 @@ Releases 1.13.2 and older are in [CHANGELOG-ARCHIVE.md](CHANGELOG-ARCHIVE.md).
   after the `shutdown()` comes before whoever finds the pool ended. A handler that a shut-down pool calls with a refused task comes after the shutdown too. And `((Future<?>) task).cancel(false)` on what `shutdownNow()` handed back comes
   after the task's last run.
 
+- **An unchecked poll of a thread that is then started or joined is reported.** `if (!queue.isEmpty()) queue.poll().start();` with `collections=true`:
+  the agent took the hook for `start()` for a test of what the poll returned.
+
 - **Whoever finds a thread interrupted comes after the thread that interrupted it.** `reason = "stop"; worker.interrupt();` and a read of
   `reason` in the worker's `catch (InterruptedException e)`, or once `isInterrupted()` or `Thread.interrupted()` said yes, was reported as a race.
   So was one after `future.cancel(true)` or `pool.shutdownNow()` in the task that was interrupted. The Java memory model orders both (JLS 17.4.4).

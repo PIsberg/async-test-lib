@@ -262,6 +262,46 @@ class EndedPoolHooksTest {
         }
     }
 
+    /** A pool that does something of its own before it lets a shutdown go on. */
+    private static final class Waiting extends ThreadPoolExecutor {
+        private final Runnable first;
+
+        Waiting(Runnable first) {
+            super(1, 1, 1, TimeUnit.SECONDS, new SynchronousQueue<>());
+            this.first = first;
+        }
+
+        @Override
+        public void shutdown() {
+            first.run();
+            super.shutdown();
+        }
+    }
+
+    @Test
+    @DisplayName("a handler of a pool that is open still comes after nobody, though somebody is about to shut it down")
+    void aHandlerOfAnOpenPoolOrdersNobody() throws InterruptedException {
+        Box box = new Box();
+        CountDownLatch about = new CountDownLatch(1);
+        CountDownLatch goOn = new CountDownLatch(1);
+        Waiting pool = new Waiting(() -> {
+            about.countDown();
+            await(goOn);
+        });
+        Running shuttingDown = new Running(() -> {
+            box.update("racy");
+            AgentConcurrencyUtilHooks.shutdown(pool);
+        });
+        await(about);
+        inTurn(() -> {
+            AgentConcurrencyUtilHooks.refusing(pool);
+            box.update("racy");
+        });
+        goOn.countDown();
+        shuttingDown.end();
+        assertEquals(List.of("racy"), box.reported());
+    }
+
     @Test
     @DisplayName("a handler that is given a task since its pool is shut down comes after the shutdown, and so does whoever it refuses")
     void aHandlerComesAfterTheShutdown() throws InterruptedException {
