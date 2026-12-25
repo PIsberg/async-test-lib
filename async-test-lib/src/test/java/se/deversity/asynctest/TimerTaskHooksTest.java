@@ -97,6 +97,38 @@ class TimerTaskHooksTest {
     }
 
     @Test
+    void aTaskIsKnownByWhichItIsAndNotAskedForItsHash() throws InterruptedException {
+        AsyncTestContext context = installed();
+        class Unhashable extends TimerTask {
+            final CountDownLatch ran = new CountDownLatch(1);
+            volatile @Nullable AsyncTestContext during;
+
+            @Override
+            public void run() {
+                AgentConcurrencyUtilHooks.timerTaskStarting(this);
+                AgentConcurrencyUtilHooks.countDown(new CountDownLatch(1));
+                during = AsyncTestContext.agentContext();
+                AgentConcurrencyUtilHooks.timerTaskEnded(this);
+                ran.countDown();
+            }
+
+            @Override
+            public int hashCode() {
+                throw new UnsupportedOperationException("not asked by the program");
+            }
+
+            @Override
+            public boolean equals(Object other) {
+                throw new UnsupportedOperationException("not asked by the program");
+            }
+        }
+        Unhashable task = new Unhashable();
+        AgentConcurrencyUtilHooks.timerSchedule(timer, task, 0L);
+        assertTrue(task.ran.await(10, TimeUnit.SECONDS), "the timer ran the task");
+        assertSame(context, task.during);
+    }
+
+    @Test
     void anUnscheduledTaskOnATimerThreadIsNotAttributed() throws InterruptedException {
         installed();
         Noting task = new Noting(1);

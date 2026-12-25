@@ -2,13 +2,10 @@ package se.deversity.asynctest;
 
 import java.lang.ref.WeakReference;
 import java.util.Arrays;
-import java.util.Collections;
 import java.util.IdentityHashMap;
 import java.util.List;
-import java.util.Map;
 import java.util.Objects;
 import java.util.TimerTask;
-import java.util.WeakHashMap;
 import java.util.concurrent.Callable;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionStage;
@@ -34,6 +31,7 @@ import se.deversity.asynctest.diagnostics.CompletableFutureCommonPoolBlockingDet
 import se.deversity.asynctest.diagnostics.HappensBefore;
 import se.deversity.asynctest.diagnostics.LockOrderValidator;
 import se.deversity.asynctest.diagnostics.MissedSignalDetector;
+import se.deversity.asynctest.diagnostics.WeakInstances;
 import se.deversity.asynctest.telemetry.ControlledSchedule;
 import se.deversity.asynctest.telemetry.Perturbation;
 import se.deversity.asynctest.telemetry.TelemetryRegistry;
@@ -753,7 +751,7 @@ final class AgentHandOffHooks {
         public void run() {
             AsyncTestContext lentBefore = begin();
             try {
-                ((Runnable) function).run();
+                FutureTaskRuns.runAny((Runnable) function);
             } finally {
                 end(lentBefore);
             }
@@ -948,7 +946,7 @@ final class AgentHandOffHooks {
         private final Handed failing = new FailingRun();
 
         /** As {@link #latchesOfThisRun}, for the run under way. */
-        private final IdentityHashMap<CountDownLatch, Boolean> counted = new IdentityHashMap<>(2);
+        private final IdentityHashMap<CountDownLatch, Integer> counted = new IdentityHashMap<>(2);
 
         /** What the next run comes after, and the token it goes by. The pool hands them from run to run. */
         private HappensBefore.Stamp before;
@@ -1019,16 +1017,15 @@ final class AgentHandOffHooks {
 
     /**
      * {@return the latches the calling thread's run of a periodic task, of a scheduler or a {@code Timer}, counted down so
-     * far, and whether each had nothing left to count when it first did; {@code null} outside of such a run}
+     * far, and how often; {@code null} outside of such a run}
      */
-    static @Nullable IdentityHashMap<CountDownLatch, Boolean> latchesOfThisRun() {
+    static @Nullable IdentityHashMap<CountDownLatch, Integer> latchesOfThisRun() {
         RepeatedTask repeated = RUNNING_REPEATED.get();
         if (repeated != null) {
             return repeated.counted;
         }
         RunningTimerTask onATimer = RUNNING_TIMER_TASK.get();
-        ScheduledTimerTask scheduled = onATimer == null ? null : SCHEDULED_TIMER_TASKS.get(onATimer.task());
-        return scheduled != null && scheduled.periodic ? onATimer.counted() : null;
+        return onATimer != null && onATimer.scheduled().periodic ? onATimer.counted() : null;
     }
 
     /** The run that ended a {@link RepeatedTask}, if one did. */
@@ -1067,15 +1064,14 @@ final class AgentHandOffHooks {
 
     /**
      * The scheduled tasks, weakly: a task the timer has dropped (run once, cancelled, or its timer
-     * gone) leaves with its last reference. {@code TimerTask} keeps {@code Object}'s identity
-     * equality unless a subclass overrides it.
+     * gone) leaves with its last reference. By identity: a subclass may have a {@code hashCode} of its own.
      */
-    private static final Map<TimerTask, ScheduledTimerTask> SCHEDULED_TIMER_TASKS =
-            Collections.synchronizedMap(new WeakHashMap<>());
+    private static final WeakInstances<ScheduledTimerTask> SCHEDULED_TIMER_TASKS = new WeakInstances<>();
 
     /** The scheduled task the calling timer thread is running, and the run it lent the thread. */
-    private record RunningTimerTask(TimerTask task, @Nullable AsyncTestContext lentBefore, @Nullable Object orderBefore,
-                                    IdentityHashMap<CountDownLatch, Boolean> counted) {
+    private record RunningTimerTask(TimerTask task, ScheduledTimerTask scheduled,
+                                    @Nullable AsyncTestContext lentBefore, @Nullable Object orderBefore,
+                                    IdentityHashMap<CountDownLatch, Integer> counted) {
     }
 
     private static final ThreadLocal<RunningTimerTask> RUNNING_TIMER_TASK = new ThreadLocal<>();
@@ -1092,11 +1088,11 @@ final class AgentHandOffHooks {
      * @param periodic whether the timer runs it again after each run
      */
     static void timerTaskScheduled(@Nullable TimerTask task, boolean periodic) {
-        if (task == null || SCHEDULED_TIMER_TASKS.containsKey(task)) {
+        if (task == null || SCHEDULED_TIMER_TASKS.get(task) != null) {
             return;
         }
         ScheduledTimerTask scheduled = new ScheduledTimerTask(periodic);
-        SCHEDULED_TIMER_TASKS.putIfAbsent(task, scheduled);
+        SCHEDULED_TIMER_TASKS.computeIfAbsent(task, () -> scheduled);
         TelemetryRegistry.taskSubmitted(scheduled.token);
     }
 
@@ -1118,7 +1114,7 @@ final class AgentHandOffHooks {
             return;
         }
         HappensBefore.receive(scheduled.submitted);
-        RUNNING_TIMER_TASK.set(new RunningTimerTask(task, AsyncTestContext.lend(scheduled.submittedIn),
+        RUNNING_TIMER_TASK.set(new RunningTimerTask(task, scheduled, AsyncTestContext.lend(scheduled.submittedIn),
                 LockOrderValidator.taskStarting(scheduled.order, null), new IdentityHashMap<>(2)));
         TelemetryRegistry.taskStarted(scheduled.token);
     }
@@ -1138,8 +1134,8 @@ final class AgentHandOffHooks {
             return;
         }
         RUNNING_TIMER_TASK.remove();
-        ScheduledTimerTask scheduled = SCHEDULED_TIMER_TASKS.get(task);
-        if (scheduled != null && scheduled.periodic) {
+        ScheduledTimerTask scheduled = running.scheduled();
+        if (scheduled.periodic) {
             scheduled.token = Handed.TOKENS.incrementAndGet();
             TelemetryRegistry.taskSubmitted(scheduled.token);
         }

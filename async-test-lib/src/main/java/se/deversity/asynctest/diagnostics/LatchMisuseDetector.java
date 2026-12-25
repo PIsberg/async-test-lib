@@ -157,6 +157,22 @@ public class LatchMisuseDetector extends AbstractInstanceDetector<LatchMisuseDet
     }
 
     /**
+     * Records the {@code times}-th count down of one run of a periodic task, which found the latch at zero. Whoever waits for
+     * the first few runs lets the later ones count down too, and zero may come in the middle of a run: that is no misuse, until
+     * one run counts down more often than the latch was made for (#2290).
+     *
+     * @param latch the latch being recorded, tracked by identity
+     * @param times how often the run has counted it down by now
+     * @since 1.17.0
+     */
+    public void recordSpentCountDown(Object latch, int times) {
+        LatchState state = stateFor(latch);
+        if (state != null && times > state.initialCount.get()) {
+            state.countDownCalls.incrementAndGet();
+        }
+    }
+
+    /**
      * Records that an {@code await()} came back, which it can only do at zero.
      *
      * <p>Call this after the await returns - the agent's woven hooks do, and for the timed

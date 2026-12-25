@@ -503,10 +503,18 @@ public final class AgentConcurrencyUtilHooks {
         if (misuse != null) {
             misuse.observeLatch(receiver);
         }
+        CountDownLatchDetector counts = AsyncTestContext.currentCountDownLatchDetector();
         boolean isTheJdks = receiver.getClass() == CountDownLatch.class;
-        IdentityHashMap<CountDownLatch, Boolean> run = isTheJdks ? AgentHandOffHooks.latchesOfThisRun() : null;
+        IdentityHashMap<CountDownLatch, Integer> run = isTheJdks ? AgentHandOffHooks.latchesOfThisRun() : null;
         if (run != null) {
-            if (isOneRunTooMany(receiver, run)) {
+            int times = run.merge(receiver, 1, Integer::sum);
+            if (!countsInARun(receiver)) {
+                if (counts != null) {
+                    counts.recordSpentCountDown(receiver, times);
+                }
+                if (misuse != null) {
+                    misuse.recordSpentCountDown(receiver, times);
+                }
                 return;
             }
         } else {
@@ -515,7 +523,6 @@ public final class AgentConcurrencyUtilHooks {
             }
             receiver.countDown();
         }
-        CountDownLatchDetector counts = AsyncTestContext.currentCountDownLatchDetector();
         if (counts != null) {
             counts.recordCountDown(receiver);
         }
@@ -527,24 +534,16 @@ public final class AgentConcurrencyUtilHooks {
     /** Held while a run of a periodic task counts a latch down, so of several that share it one is known to be the last. */
     private static final Object COUNTING_IN_A_RUN = new Object();
 
-    /**
-     * Counts {@code latch} down for a run of a periodic task. {@return whether it had nothing left to count, as when the run
-     * first counted it down} Whoever waits for the first few runs lets the others count down too: they are no arrivals
-     * (#2290). A run that goes on past zero itself is one like any other.
-     *
-     * @param run what the run found each latch at
-     */
-    private static boolean isOneRunTooMany(CountDownLatch latch, IdentityHashMap<CountDownLatch, Boolean> run) {
-        boolean spent;
+    /** Counts {@code latch} down for a run of a periodic task, {@return whether there was something left to count} */
+    private static boolean countsInARun(CountDownLatch latch) {
         synchronized (COUNTING_IN_A_RUN) {
-            spent = latch.getCount() == 0;
-            if (!spent) {
+            boolean counts = latch.getCount() > 0;
+            if (counts) {
                 HappensBefore.release(latch);
             }
             latch.countDown();
+            return counts;
         }
-        Boolean atFirst = run.putIfAbsent(latch, spent);
-        return spent && (atFirst == null || atFirst);
     }
 
     /**

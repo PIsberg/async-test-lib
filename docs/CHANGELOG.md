@@ -480,9 +480,9 @@ Releases 1.13.2 and older are in [CHANGELOG-ARCHIVE.md](CHANGELOG-ARCHIVE.md).
   it. That goes for an `AtomicReference`, an `AtomicReferenceArray`, a field updater and a `VarHandle`.
 
 - **`executor.execute(task); task.get()` with a `FutureTask` orders the caller after the task** (#1307). Only one whose `run()` the program
-  called itself, or that a `new Thread(task)` ran, did. Handed to `execute`, `submit`, `schedule` or `runAsync`, or taken out of a queue and
+  called itself, or that a `new Thread(task)` ran, did. Handed to `execute`, `submit`, `schedule`, `runAsync` or `thenRun`, or taken out of a queue and
   run as a `Runnable`, it was reported as a race on what it wrote. A second run, which finds the task done, no longer orders anybody.
-  Neither does a run that leaves the task to be run again. What a `done()` of the task's class does runs beside whoever found it done, and a
+  Neither does a run that leaves the task to be run again. What a woven `done()` of the task's class does runs beside whoever found it done, and a
   race with that is reported now. A `done()` that calls `get()` on a task a `new Thread(task)` runs no longer takes 100 ms.
 
 - **Calls on a variable of type `ForkJoinPool` or `DelayQueue` are followed.** The JDK gives their `submit`, `put`, `take` and the like narrower
@@ -498,7 +498,14 @@ Releases 1.13.2 and older are in [CHANGELOG-ARCHIVE.md](CHANGELOG-ARCHIVE.md).
   `Executors.unconfigurableExecutorService(pool)` were unknown to a `pool.awaitTermination`, and the other way round.
 
 - **A latch that a `Timer` task counts down in every run is no longer reported as counted down too often.** `LATCH_MISUSE` took each
-  run after the count was at zero for an arrival too many. The runs of a `scheduleAtFixedRate` or `scheduleWithFixedDelay` task are not counted either.
+  run after the count was at zero for an arrival too many. The runs of a `scheduleAtFixedRate` or `scheduleWithFixedDelay` task are not counted either,
+  nor is what is left of a run that brings the count to zero half-way. One run that counts a latch down more often than it was made for is reported.
+
+- **A `FutureTask` whose `isDone()` calls `get(0, NANOSECONDS)` no longer overflows the stack under the agent.** The woven `get` asked the task
+  whether it was done, which called `get`. It asks the JDK's own part of the task now, and a future of the program's own class at most once.
+
+- **`Timer.schedule` no longer throws when the task's `hashCode()` does.** The agent kept scheduled tasks in a map by their own hash. It goes by
+  identity now, so two tasks that equal each other are two as well.
 
 - **A `VarHandle` publishes whatever it is a handle of** (#1317). With `fields=true` only a handle of an `int`, a `long` or a reference
   field ordered anybody. `READY.setRelease(this, true)` and a `getAcquire` that finds it, a hand-off through a `byte`, a `double`,

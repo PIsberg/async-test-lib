@@ -66,6 +66,23 @@ public class CountDownLatchDetector {
     }
 
     /**
+     * Record the {@code times}-th countDown() call of one run of a periodic task, which found the latch at zero. It counts
+     * when the run alone counts down more often than the latch was made for: the runs after the last that somebody waits for
+     * count down too, and zero may come in the middle of one (#2290).
+     *
+     * @param latch the latch being recorded, tracked by identity
+     * @param times how often the run has counted it down by now
+     * @since 1.17.0
+     */
+    public void recordSpentCountDown(CountDownLatch latch, int times) {
+        if (latch == null) return;
+        LatchInfo info = latchRegistry.get(latch);
+        if (info != null && times > info.initialCount) {
+            recordCountDown(latch);
+        }
+    }
+
+    /**
      * Record an await() call that timed out.
      *
      * @param latch the latch being recorded, tracked by identity

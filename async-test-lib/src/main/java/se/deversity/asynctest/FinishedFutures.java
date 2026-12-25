@@ -12,7 +12,7 @@ import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionException;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Future;
-import java.util.concurrent.ScheduledThreadPoolExecutor;
+import java.util.concurrent.ScheduledFuture;
 import java.util.concurrent.atomic.AtomicReferenceArray;
 
 import org.jspecify.annotations.Nullable;
@@ -247,14 +247,7 @@ final class FinishedFutures {
                 return false;
             }
             Object known = future();
-            if (known instanceof Future<?> asked && ANSWERED_BY_THE_JDK.get(known.getClass())) {
-                try {
-                    return !asked.isDone();
-                } catch (RuntimeException refused) { // NOPMD AvoidCatchingGenericException - a minimal stage does not say
-                    return false;
-                }
-            }
-            return false;
+            return known != null && isKnownUndone(known);
         }
 
         /** Called when a woven call by a thread that had done {@code before} made the future done, or {@code replaced} its result. */
@@ -564,22 +557,19 @@ final class FinishedFutures {
         if (outcome == null || last == null) {
             return;
         }
-        // A cancel under way is asked for first: once it is not any more, the outcome knows of it. An outcome that others
-        // have pushed out of the table does not, and then what the cancel released says so.
-        if (!Completion.isUnderWay(future) && outcome.madeDoneAfter == null && HappensBefore.released(future) == null
-                && cancelsPeriodicTasks(last.pool().get())) {
+        // A cancel under way is asked for first: once it is not any more, the outcome knows of it, or the one the cancel
+        // left in the table when others had pushed that out. A pool told to go on with its periodic tasks once shut down
+        // is not asked for that: it cancels them all the same when it is stopped.
+        ExecutorService pool = last.pool().get();
+        if (!Completion.isUnderWay(future) && outcome.madeDoneAfter == null && !wasCancelledByHand(future)
+                && (pool == null || pool.isShutdown())) {
             HappensBefore.receive(last.ended());
         }
     }
 
-    /** {@return whether {@code pool}, {@code null} for one nobody keeps, is shut down and then goes on with no periodic task} */
-    private static boolean cancelsPeriodicTasks(@Nullable ExecutorService pool) {
-        if (pool == null) {
-            return true;
-        }
-        return pool.isShutdown() && !(AgentConcurrencyUtilHooks.endedInto(pool) instanceof ScheduledThreadPoolExecutor scheduler
-                && scheduler.getClass() == ScheduledThreadPoolExecutor.class
-                && scheduler.getContinueExistingPeriodicTasksAfterShutdownPolicy());
+    private static boolean wasCancelledByHand(Object future) {
+        Outcome there = outcomeOf(future);
+        return there != null && there.madeDoneAfter != null;
     }
 
     /** Orders the calling thread after what made each of {@code done} so. */
@@ -679,6 +669,9 @@ final class FinishedFutures {
             }
             try {
                 Outcome outcome = known(future);
+                if (madeItDone && outcome == null && future instanceof ScheduledFuture) {
+                    outcome = FinishedFutures.of(future); // whoever scheduled a periodic task may know of its runs, and not of this
+                }
                 if (madeItDone && outcome != null) {
                     outcome.madeDone(before, replaces);
                 } else if (!madeItDone) {
@@ -720,29 +713,65 @@ final class FinishedFutures {
     }
 
     /**
-     * Whether the JDK's own {@code isDone} and {@code isCancelled} answer for a class. The code under test did
+     * What of a future's class says how it stands without running code of the user's. The code under test did
      * not ask what the agent asks here, so an answer of the user's is left alone: it may ask itself through a
      * hook, wait, throw, or read what another task wrote.
      */
-    private static final ClassValue<Boolean> ANSWERED_BY_THE_JDK = new ClassValue<>() {
+    private enum Asked {
+        /** Its {@code isDone} and {@code isCancelled}, which are the JDK's. */
+        ANSWERS,
+        /** Its {@code state}, which is: a subclass of a {@code FutureTask} say that answers for itself. */
+        STATE,
+        NOTHING
+    }
+
+    private static final ClassValue<Asked> ASKED = new ClassValue<>() {
         @Override
-        protected Boolean computeValue(Class<?> type) {
+        protected Asked computeValue(Class<?> type) {
             try {
-                return isOfTheJdk(type, "isDone") && isOfTheJdk(type, "isCancelled");
+                if (isOfTheJdk(type, "isDone") && isOfTheJdk(type, "isCancelled")) {
+                    return Asked.ANSWERS;
+                }
+                // The one of the interface asks the class again.
+                return isOfTheJdk(type, "state") && !type.getMethod("state").isDefault() ? Asked.STATE : Asked.NOTHING;
             } catch (NoSuchMethodException | LinkageError | SecurityException unknown) {
-                return false;
+                return Asked.NOTHING;
             }
         }
     };
 
+    /**
+     * {@return how {@code future} stands, asked of the JDK's own code alone, {@code null} when that does not say} One that
+     * is done without being cancelled is {@code SUCCESS} here, whether it failed or not.
+     */
+    private static Future.@Nullable State stateOf(Object future) {
+        if (!(future instanceof Future<?> asked)) {
+            return null;
+        }
+        try {
+            return switch (ASKED.get(future.getClass())) {
+                case ANSWERS -> !asked.isDone() ? Future.State.RUNNING
+                        : asked.isCancelled() ? Future.State.CANCELLED : Future.State.SUCCESS;
+                case STATE -> {
+                    Future.State state = asked.state();
+                    yield state == Future.State.FAILED ? Future.State.SUCCESS : state;
+                }
+                case NOTHING -> null;
+            };
+        } catch (RuntimeException refused) { // NOPMD AvoidCatchingGenericException - a minimal stage does not say
+            return null;
+        }
+    }
+
     /** {@return whether {@code future} is done, asked of the JDK's own code alone} */
     static boolean isKnownDone(Object future) {
-        return ANSWERED_BY_THE_JDK.get(future.getClass()) && isDone(future);
+        Future.State state = stateOf(future);
+        return state != null && state != Future.State.RUNNING;
     }
 
     /** {@return whether {@code future} is not done, asked of the JDK's own code alone} */
     static boolean isKnownUndone(Object future) {
-        return ANSWERED_BY_THE_JDK.get(future.getClass()) && !isDone(future);
+        return stateOf(future) == Future.State.RUNNING;
     }
 
     private static final Class<?> MINIMAL_STAGE = CompletableFuture.completedStage(null).getClass();
@@ -776,15 +805,29 @@ final class FinishedFutures {
         return result instanceof CompletableFuture && CONVERTED_BY_THE_JDK.get(result.getClass());
     }
 
+    /** Whether the calling thread is asking a future of a class that answers for itself, for {@link #isDone}. */
+    private static final ThreadLocal<Boolean> ASKING = new ThreadLocal<>();
+
     /**
      * {@return whether {@code future} says it is done} One that throws a {@code RuntimeException} instead does
-     * not say so: a minimal stage, {@code completedStage} and what is derived from one, refuses the question.
+     * not say so: a minimal stage, {@code completedStage} and what is derived from one, refuses the question. Nor does
+     * one that is no future of the JDK's and is being asked already: a class may answer with a {@code get} of its own.
      */
     static boolean isDone(Object future) {
+        Future.State state = stateOf(future);
+        if (state != null) {
+            return state != Future.State.RUNNING;
+        }
+        if (!(future instanceof Future<?> asked) || ASKING.get() != null) {
+            return false;
+        }
+        ASKING.set(true);
         try {
-            return future instanceof Future<?> asked && asked.isDone();
+            return asked.isDone();
         } catch (RuntimeException refused) { // NOPMD AvoidCatchingGenericException - the user's code goes on
             return false;
+        } finally {
+            ASKING.remove();
         }
     }
 
@@ -793,11 +836,6 @@ final class FinishedFutures {
      * a class that answers for itself, whose reader is then ordered after the work as if it had finished.
      */
     static boolean isCancelled(Object future) {
-        try {
-            return ANSWERED_BY_THE_JDK.get(future.getClass())
-                    && future instanceof Future<?> asked && asked.isCancelled();
-        } catch (RuntimeException refused) { // NOPMD AvoidCatchingGenericException - the user's code goes on
-            return false;
-        }
+        return stateOf(future) == Future.State.CANCELLED;
     }
 }

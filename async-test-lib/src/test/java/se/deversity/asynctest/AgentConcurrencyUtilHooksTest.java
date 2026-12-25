@@ -5,6 +5,7 @@ import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import se.deversity.asynctest.diagnostics.BlockingOnNonBlockingThreadDetector;
 import se.deversity.asynctest.diagnostics.BlockingQueueDetector;
+import se.deversity.asynctest.diagnostics.CountDownLatchDetector;
 import se.deversity.asynctest.diagnostics.LatchMisuseDetector;
 import se.deversity.asynctest.telemetry.TelemetryRegistry;
 
@@ -264,8 +265,17 @@ class AgentConcurrencyUtilHooksTest {
                 AgentConcurrencyUtilHooks.countDown(twice);
                 AgentConcurrencyUtilHooks.countDown(twice);
             });
+            CountDownLatch uneven = new CountDownLatch(10); // zero comes in the middle of the fourth run
+            CountDownLatchDetector counts = AsyncTestContext.countDownLatchDetector();
+            counts.registerLatch(uneven, "uneven", 10);
+            runPeriodically(1, () -> {
+                for (int i = 0; i < 3; i++) {
+                    AgentConcurrencyUtilHooks.countDown(uneven);
+                }
+            });
             LatchMisuseDetector.LatchMisuseReport report = AsyncTestContext.latchMisuseDetector().analyze();
             assertFalse(report.hasIssues(), report.toString());
+            assertFalse(counts.analyze().hasIssues(), counts.analyze().toString());
         } finally {
             AsyncTestContext.uninstall();
         }
