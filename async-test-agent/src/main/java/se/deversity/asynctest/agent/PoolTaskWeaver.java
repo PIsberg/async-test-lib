@@ -25,6 +25,7 @@ import java.util.concurrent.LinkedBlockingDeque;
 import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.LinkedTransferQueue;
 import java.util.concurrent.RejectedExecutionHandler;
+import java.util.concurrent.ScheduledThreadPoolExecutor;
 import java.util.concurrent.SynchronousQueue;
 import java.util.concurrent.ThreadPoolExecutor;
 
@@ -54,10 +55,10 @@ import java.util.concurrent.ThreadPoolExecutor;
  * method of the same class that nothing can override counts, since only then is the body that runs
  * the one rewritten here; a reference to another class's method is left alone.
  *
- * <p>A subclass with an {@code execute}, {@code remove} or {@code shutdownNow} of its own is handed the
- * caller's task and passes it on with a super call (#1238). Each such {@code INVOKESPECIAL} becomes an
+ * <p>A subclass with an {@code execute}, {@code remove}, {@code shutdown} or {@code shutdownNow} of its own is handed the
+ * caller's task and passes it on with a super call (#1238), or shuts the pool down with one (#2290). Each such {@code INVOKESPECIAL} becomes an
  * {@code LDC} of the super method as a method handle and an {@code INVOKESTATIC} of the hook that
- * performs it ({@code superExecute}, {@code superRemove}, {@code superShutdownNow}): the hook takes what
+ * performs it ({@code superExecute}, {@code superRemove}, {@code superShutdown}, {@code superShutdownNow}): the hook takes what
  * the call took plus the handle and returns what it returned, so nothing around it changes. The class is
  * reported first ({@code poolSuperCallsWoven}). A super call that reaches another class's override is
  * left as it is, since that class makes the call that reaches the pool. A class file older than Java 7
@@ -116,6 +117,11 @@ final class PoolTaskWeaver implements AsmVisitorWrapper {
      */
     record SuperCall(String receiver, String name, String descriptor, String hook) {
 
+        /** {@return whether it shuts the pool down} */
+        boolean ends() {
+            return name.startsWith("shutdown");
+        }
+
         String hookDescriptor() {
             return "(" + receiver + descriptor.substring(1, descriptor.indexOf(')')) + HANDLE
                     + descriptor.substring(descriptor.indexOf(')'));
@@ -127,6 +133,7 @@ final class PoolTaskWeaver implements AsmVisitorWrapper {
             new SuperCall(POOL, "execute", "(Ljava/lang/Runnable;)V", "superExecute"),
             new SuperCall(POOL, "remove", "(Ljava/lang/Runnable;)Z", "superRemove"),
             new SuperCall(POOL, "shutdownNow", "()Ljava/util/List;", "superShutdownNow"),
+            new SuperCall(POOL, "shutdown", "()V", "superShutdown"),
             new SuperCall(QUEUE, "offer", "(Ljava/lang/Object;)Z", "superQueueOffer"),
             new SuperCall(QUEUE, "offer", "(Ljava/lang/Object;JLjava/util/concurrent/TimeUnit;)Z", "superQueueOffer"),
             new SuperCall(QUEUE, "put", "(Ljava/lang/Object;)V", "superQueuePut"));
@@ -222,6 +229,9 @@ final class PoolTaskWeaver implements AsmVisitorWrapper {
             TypeDefinition above = type.getSuperClass();
             while (above != null && !(POOL.equals(call.receiver())
                     ? above.represents(ThreadPoolExecutor.class) : isOneOfTheQueues(above))) {
+                if (call.ends() && above.represents(ScheduledThreadPoolExecutor.class)) {
+                    return true; // which passes it on to the pool's, and queues nothing by it
+                }
                 for (MethodDescription.InDefinedShape method : above.asErasure().getDeclaredMethods()) {
                     if (method.getInternalName().equals(call.name())
                             && method.getDescriptor().equals(call.descriptor())) {

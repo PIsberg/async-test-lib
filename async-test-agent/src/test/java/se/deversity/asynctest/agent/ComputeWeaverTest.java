@@ -24,6 +24,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Queue;
 import java.util.concurrent.ConcurrentLinkedQueue;
+import java.util.concurrent.ForkJoinPool;
 import java.util.concurrent.ForkJoinTask;
 import java.util.concurrent.RecursiveAction;
 import java.util.concurrent.RecursiveTask;
@@ -47,6 +48,34 @@ class ComputeWeaverTest {
 
         public static void computeEnded() {
             CALLED.add("end");
+        }
+
+        public static void polled(ForkJoinTask<?> task) {
+            CALLED.add(task == null ? "polled nothing" : "polled");
+        }
+    }
+
+    /** Takes a task it forked out of its own queue again. */
+    public static class Taking extends RecursiveTask<Integer> {
+        public Taking(Integer way) {
+        }
+
+        @Override
+        protected Integer compute() {
+            new Empty(0).fork();
+            int taken = pollNextLocalTask() == null ? 0 : 1;
+            taken += pollTask() == null ? 10 : 0;
+            return taken + (pollSubmission() == null ? 100 : 0);
+        }
+    }
+
+    /** A pool that hands out what was put into it. */
+    public static class HandingOut extends ForkJoinPool {
+        public HandingOut(Integer way) {
+        }
+
+        public ForkJoinTask<?> next() {
+            return pollSubmission();
         }
     }
 
@@ -129,7 +158,7 @@ class ComputeWeaverTest {
     private static Object made(Class<?> type, Integer way) throws Exception {
         ClassLoader loader = new ByteArrayClassLoader.ChildFirst(ComputeWeaverTest.class.getClassLoader(),
                 Map.of(Shapes.class.getName(), woven(Shapes.class), Above.class.getName(), woven(Above.class),
-                        Empty.class.getName(), woven(Empty.class)),
+                        Empty.class.getName(), woven(Empty.class), Taking.class.getName(), woven(Taking.class)),
                 ByteArrayClassLoader.PersistenceHandler.MANIFEST);
         return loader.loadClass(type.getName()).getConstructor(Integer.class).newInstance(way);
     }
@@ -162,6 +191,20 @@ class ComputeWeaverTest {
     }
 
     @Test
+    @DisplayName("a task that takes another out of a queue, or finds none there, says so")
+    void aTaskTakenOutOfAQueueIsReported() throws Exception {
+        CALLED.clear();
+        ForkJoinPool one = new ForkJoinPool(1);
+        try {
+            assertEquals(111, one.invoke((ForkJoinTask<?>) made(Taking.class, 0)));
+        } finally {
+            one.shutdownNow();
+        }
+        assertEquals(List.of("start", "polled", "polled nothing", "polled nothing", "end"), List.copyOf(CALLED));
+        assertEquals(List.of("polled"), hooksIn(woven(HandingOut.class), "next", "()Ljava/util/concurrent/ForkJoinTask;"));
+    }
+
+    @Test
     @DisplayName("only the compute() that the JDK calls is bracketed, and not its bridge")
     void otherMethodsAreLeftAlone() {
         assertEquals(List.of("computeStarting", "computeEnded", "computeEnded", "computeEnded", "computeEnded", "computeEnded"),
@@ -183,7 +226,7 @@ class ComputeWeaverTest {
                 return new MethodVisitor(Opcodes.ASM9) {
                     @Override
                     public void visitMethodInsn(int opcode, String owner, String hook, String desc, boolean isInterface) {
-                        if (hook.startsWith("computeStarting") || hook.startsWith("computeEnded")) {
+                        if (hook.startsWith("computeStarting") || hook.startsWith("computeEnded") || hook.equals("polled")) {
                             calls.add(hook);
                         }
                     }

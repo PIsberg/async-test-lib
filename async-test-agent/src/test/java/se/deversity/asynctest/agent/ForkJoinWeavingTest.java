@@ -25,6 +25,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import static se.deversity.asynctest.agent.HandedOverTasksWeavingTest.await;
 import static se.deversity.asynctest.agent.HandedOverTasksWeavingTest.meet;
 import static se.deversity.asynctest.agent.HandedOverTasksWeavingTest.onAWorker;
+import static se.deversity.asynctest.agent.HandedOverTasksWeavingTest.onWorkers;
 
 /**
  * A {@code RecursiveTask} or {@code RecursiveAction} of the program's own is part of the run that handed it over, comes
@@ -105,8 +106,27 @@ class ForkJoinWeavingTest {
         assertEquals(Map.of(), reported);
         CountDownLatch begun = new CountDownLatch(1);
         CountDownLatch updated = new CountDownLatch(1);
+        CountDownLatch ended = new CountDownLatch(1);
         assertFalse(onAPool(pool -> new ForkJoinBean().updateBesideACancelledTask(pool, begun::countDown, () -> await(begun),
-                () -> await(updated), updated::countDown)).isEmpty(), "a cancel does not wait for a task that has begun");
+                () -> await(updated), updated::countDown, ended::countDown, () -> await(ended))).isEmpty(),
+                "a cancel does not wait for a task that has begun");
+    }
+
+    @Test
+    @DisplayName("a task taken out of a pool's queue and run by the one that took it comes after whoever put it there")
+    void aTaskTakenOutOfAQueueIsOrdered() throws InterruptedException {
+        ForkJoinPool one = new ForkJoinPool(1);
+        CountDownLatch begun = new CountDownLatch(1);
+        CountDownLatch submitted = new CountDownLatch(1);
+        ForkJoinBean shared = new ForkJoinBean();
+        try {
+            assertEquals(List.of(), onWorkers(() -> {
+                await(begun);
+                return shared.updateAndSubmit(one, submitted::countDown);
+            }, () -> shared.updateInATaskTakenOut(one, begun::countDown, () -> await(submitted))));
+        } finally {
+            one.shutdownNow();
+        }
     }
 
     @Test

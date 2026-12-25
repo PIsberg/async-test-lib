@@ -249,6 +249,15 @@ final class AgentHandOffHooks {
             return this;
         }
 
+        /**
+         * {@return this task, which ends in {@code scheduler} as {@link #endsIn} says} That may cancel it before it runs, once
+         * it is shut down.
+         */
+        HandedTask waitsIn(ExecutorService scheduler) {
+            outcome.ranUntil(submitted, new WeakReference<>(scheduler));
+            return endsIn(scheduler);
+        }
+
         /** {@return this task, remembering the pool it ends in, for termination only (#1266)} */
         HandedTask endsIn(Object executedBy) {
             pool = executedBy;
@@ -950,7 +959,7 @@ final class AgentHandOffHooks {
         private final Handed failing = new FailingRun();
 
         /** As {@link #latchesOfThisRun}, for the run under way. */
-        private final IdentityHashMap<CountDownLatch, Integer> counted = new IdentityHashMap<>(2);
+        private final IdentityHashMap<CountDownLatch, Integer> counted = new IdentityHashMap<>(2); // NOPMD LooseCoupling - Error Prone wants an identity map called one
 
         /** What the next run comes after, and the token it goes by. The pool hands them from run to run. */
         private HappensBefore.Stamp before;
@@ -991,7 +1000,6 @@ final class AgentHandOffHooks {
                 failed = false;
             } finally {
                 HappensBefore.release(AgentConcurrencyUtilHooks.endedInto(pool));
-                AgentForkJoinHooks.endsInItsPool();
                 before = HappensBefore.taskSubmitted();
                 HappensBefore.Stamp ended = HappensBefore.taskEnding(outerLaunch);
                 RUNNING_REPEATED.set(outer);
@@ -1025,13 +1033,14 @@ final class AgentHandOffHooks {
      * {@return the latches the calling thread's run of a periodic task, of a scheduler or a {@code Timer}, counted down so
      * far, and how often; {@code null} outside of such a run}
      */
-    static @Nullable IdentityHashMap<CountDownLatch, Integer> latchesOfThisRun() {
+    static @Nullable IdentityHashMap<CountDownLatch, Integer> latchesOfThisRun() { // NOPMD LooseCoupling - Error Prone wants an identity map called one
         RepeatedTask repeated = RUNNING_REPEATED.get();
         if (repeated != null) {
             return repeated.counted;
         }
         RunningTimerTask onATimer = RUNNING_TIMER_TASK.get();
-        return onATimer != null && onATimer.scheduled().periodic ? onATimer.counted() : null;
+        return onATimer != null && onATimer.scheduled().periodic // NOPMD ReturnEmptyCollectionRatherThanNull - null is no such run
+                ? onATimer.counted() : null;
     }
 
     /** The run that ended a {@link RepeatedTask}, if one did. */
@@ -1077,7 +1086,7 @@ final class AgentHandOffHooks {
     /** The scheduled task the calling timer thread is running, and the run it lent the thread. */
     private record RunningTimerTask(TimerTask task, ScheduledTimerTask scheduled,
                                     @Nullable AsyncTestContext lentBefore, @Nullable Object orderBefore,
-                                    IdentityHashMap<CountDownLatch, Integer> counted) {
+                                    IdentityHashMap<CountDownLatch, Integer> counted) { // NOPMD LooseCoupling - Error Prone wants an identity map called one
     }
 
     private static final ThreadLocal<RunningTimerTask> RUNNING_TIMER_TASK = new ThreadLocal<>();

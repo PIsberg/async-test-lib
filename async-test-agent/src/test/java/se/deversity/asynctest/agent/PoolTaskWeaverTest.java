@@ -172,11 +172,14 @@ class PoolTaskWeaverTest {
                 execute.hookDescriptor());
         assertNotNull(superCall(PassingOnPool.class, pool, "remove", "(Ljava/lang/Runnable;)Z"));
         assertNotNull(superCall(PassingOnPool.class, pool, "shutdownNow", "()Ljava/util/List;"));
+        assertNotNull(superCall(PassingOnPool.class, pool, "shutdown", "()V"));
         assertNull(superCall(PassingOnPool.class, pool, "submit", run), "a method that takes no queued task");
         assertNull(superCall(DeeperPool.class, overriding, "execute", run), "it reaches the override above it");
         assertNull(superCall(PassingOnPool.class, overriding, "execute", run), "a method of its own");
         assertNull(superCall(LeakyTimer.class, "java/util/concurrent/ScheduledThreadPoolExecutor", "execute", run),
                 "a scheduled pool has an execute of its own, which queues no wrapper");
+        assertNotNull(superCall(LeakyTimer.class, "java/util/concurrent/ScheduledThreadPoolExecutor", "shutdown", "()V"),
+                "and a shutdown that passes on to the pool's");
         assertNull(superCall(LambdaRejectionBean.class, "java/lang/Object", "execute", run), "no pool");
     }
 

@@ -17,6 +17,7 @@ import java.util.concurrent.ForkJoinTask;
 import java.util.concurrent.ForkJoinWorkerThread;
 import java.util.concurrent.RecursiveAction;
 import java.util.concurrent.RecursiveTask;
+import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.TimeUnit;
 
 /**
@@ -180,20 +181,25 @@ public final class AgentForkJoinHooks {
         }
     }
 
-    /**
-     * Called before {@code task} is handed over: another thread may run it before the call returns. If it was before,
-     * and never started, the calling thread took it out of a queue, and so comes after the one that put it there.
-     */
+    /** Called before {@code task} is handed over: another thread may run it before the call returns. */
     private static void handing(@Nullable ForkJoinTask<?> task) {
         if (task instanceof RecursiveTask || task instanceof RecursiveAction) {
             HandOver handOver = new HandOver();
-            HandOver before = HANDED_OVER.put(task, handOver);
-            if (before != null) {
-                HappensBefore.receive(before.submitted);
-                handOver = new HandOver();
-                HANDED_OVER.put(task, handOver);
-            }
+            HANDED_OVER.put(task, handOver);
             TelemetryRegistry.taskSubmitted(handOver.token);
+        }
+    }
+
+    /**
+     * Called with what a {@code pollTask}, {@code pollNextLocalTask} or {@code pollSubmission} returned: the calling thread
+     * took it out of a queue, and so comes after the one that put it there.
+     *
+     * @param task the task taken, {@code null} for none
+     */
+    public static void polled(@Nullable ForkJoinTask<?> task) {
+        HandOver handOver = task == null ? null : HANDED_OVER.get(task);
+        if (handOver != null) {
+            HappensBefore.receive(handOver.submitted);
         }
     }
 
@@ -202,6 +208,12 @@ public final class AgentForkJoinHooks {
         if (task != null) {
             HANDED_OVER.remove(task);
         }
+    }
+
+    /** {@code pool} did not take {@code task}, and threw {@code thrown}. */
+    private static void refused(@Nullable ForkJoinTask<?> task, ForkJoinPool pool, Throwable thrown) {
+        refused(task);
+        AgentConcurrencyUtilHooks.refusedBy(pool, thrown);
     }
 
     /** The calling thread has seen {@code task} done, unless it only gave up waiting: it comes after the task. */
@@ -542,6 +554,11 @@ public final class AgentForkJoinHooks {
         Object aside = waitStarting(false);
         try {
             return receiver.invoke(task);
+        } catch (RejectedExecutionException e) {
+            if (!task.isDone()) { // else it is what the task threw
+                AgentConcurrencyUtilHooks.refusedBy(receiver, e);
+            }
+            throw e;
         } finally {
             waitEnded(aside);
             refused(task);
@@ -559,15 +576,11 @@ public final class AgentForkJoinHooks {
     public static ForkJoinTask<Object> poolSubmit(ForkJoinPool receiver, ForkJoinTask<Object> task) {
         ControlledSchedule.point();
         handing(task);
-        boolean taken = false;
         try {
-            ForkJoinTask<Object> submitted = receiver.submit(task);
-            taken = true;
-            return submitted;
-        } finally {
-            if (!taken) {
-                refused(task);
-            }
+            return receiver.submit(task);
+        } catch (RuntimeException | Error e) {
+            refused(task, receiver, e);
+            throw e;
         }
     }
 
@@ -581,15 +594,11 @@ public final class AgentForkJoinHooks {
     public static ForkJoinTask<Object> poolLazySubmit(ForkJoinPool receiver, ForkJoinTask<Object> task) {
         ControlledSchedule.point();
         handing(task);
-        boolean taken = false;
         try {
-            ForkJoinTask<Object> submitted = receiver.lazySubmit(task);
-            taken = true;
-            return submitted;
-        } finally {
-            if (!taken) {
-                refused(task);
-            }
+            return receiver.lazySubmit(task);
+        } catch (RuntimeException | Error e) {
+            refused(task, receiver, e);
+            throw e;
         }
     }
 
@@ -603,15 +612,11 @@ public final class AgentForkJoinHooks {
     public static ForkJoinTask<Object> poolExternalSubmit(ForkJoinPool receiver, ForkJoinTask<Object> task) {
         ControlledSchedule.point();
         handing(task);
-        boolean taken = false;
         try {
-            ForkJoinTask<Object> submitted = receiver.externalSubmit(task);
-            taken = true;
-            return submitted;
-        } finally {
-            if (!taken) {
-                refused(task);
-            }
+            return receiver.externalSubmit(task);
+        } catch (RuntimeException | Error e) {
+            refused(task, receiver, e);
+            throw e;
         }
     }
 
@@ -624,14 +629,11 @@ public final class AgentForkJoinHooks {
     public static void poolExecute(ForkJoinPool receiver, ForkJoinTask<?> task) {
         ControlledSchedule.point();
         handing(task);
-        boolean taken = false;
         try {
             receiver.execute(task);
-            taken = true;
-        } finally {
-            if (!taken) {
-                refused(task);
-            }
+        } catch (RuntimeException | Error e) {
+            refused(task, receiver, e);
+            throw e;
         }
     }
 }

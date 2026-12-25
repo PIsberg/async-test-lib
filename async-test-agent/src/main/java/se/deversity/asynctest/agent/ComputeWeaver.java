@@ -14,6 +14,8 @@ import net.bytebuddy.jar.asm.Opcodes;
 import net.bytebuddy.jar.asm.Type;
 import net.bytebuddy.pool.TypePool;
 
+import java.util.Set;
+import java.util.concurrent.ForkJoinPool;
 import java.util.concurrent.ForkJoinTask;
 import java.util.concurrent.RecursiveAction;
 import java.util.concurrent.RecursiveTask;
@@ -26,6 +28,9 @@ import java.util.concurrent.RecursiveTask;
  * is. The woven {@code fork} leaves its hand-over with the task, and this weaver inserts {@code ALOAD 0; INVOKESTATIC
  * computeStarting(ForkJoinTask)V} at the entry of {@code compute()} and {@code INVOKESTATIC computeEnded()V} before each
  * return.
+ *
+ * <p>A task may take another's out of a queue and run that itself, which orders it after whoever put it there. The calls that
+ * do so are protected, so only a task or a pool makes one: after each, {@code DUP; INVOKESTATIC polled(ForkJoinTask)V}.
  *
  * <p>It is the one weaver that adds an exception handler. A {@code compute()} that throws fails its task and not its
  * thread, which goes on to run others' tasks and must not do so for this run. The handler covers the whole body, comes
@@ -40,6 +45,11 @@ final class ComputeWeaver implements AsmVisitorWrapper {
     static final String STARTING = "computeStarting";
     static final String ENDED = "computeEnded";
     static final String STARTING_DESCRIPTOR = "(Ljava/util/concurrent/ForkJoinTask;)V";
+    static final String POLLED = "polled";
+
+    /** What takes a task out of a pool's queue: the first two are {@code ForkJoinTask}'s, the last is the pool's too. */
+    private static final Set<String> POLLS = Set.of("pollTask", "pollNextLocalTask", "pollSubmission");
+    private static final String POLL_DESCRIPTOR = "()Ljava/util/concurrent/ForkJoinTask;";
 
     private static final Object[] NOTHING = {};
     private static final Object[] ONE_THROWABLE = {"java/lang/Throwable"};
@@ -60,6 +70,7 @@ final class ComputeWeaver implements AsmVisitorWrapper {
         try {
             hooks.getMethod(STARTING, ForkJoinTask.class);
             hooks.getMethod(ENDED);
+            hooks.getMethod(POLLED, ForkJoinTask.class);
             return new ComputeWeaver(Type.getInternalName(hooks));
         } catch (NoSuchMethodException e) {
             throw new IllegalStateException("no compute hooks on " + hooks.getName()
@@ -69,9 +80,17 @@ final class ComputeWeaver implements AsmVisitorWrapper {
 
     /** {@return whether {@code type} is a task whose {@code compute()} the JDK calls; one that cannot be resolved is not} */
     static boolean isRecursive(TypeDescription type) {
+        return isOneOf(type, RecursiveTask.class, RecursiveAction.class);
+    }
+
+    /** {@return whether {@code type} is a task or a pool, the only classes that may call what takes a task out of a queue} */
+    static boolean mayPoll(TypeDescription type) {
+        return isOneOf(type, ForkJoinTask.class, ForkJoinPool.class);
+    }
+
+    private static boolean isOneOf(TypeDescription type, Class<?> one, Class<?> other) {
         try {
-            return !type.isInterface()
-                    && (type.isAssignableTo(RecursiveTask.class) || type.isAssignableTo(RecursiveAction.class));
+            return !type.isInterface() && (type.isAssignableTo(one) || type.isAssignableTo(other));
         } catch (RuntimeException | LinkageError unresolvable) { // NOPMD - an unresolvable type is left alone
             return false;
         }
@@ -96,9 +115,10 @@ final class ComputeWeaver implements AsmVisitorWrapper {
                              MethodList<?> methods,
                              int writerFlags,
                              int readerFlags) {
-        if (!isRecursive(instrumentedType)) {
+        if (!mayPoll(instrumentedType)) {
             return classVisitor;
         }
+        boolean recursive = isRecursive(instrumentedType);
         return new ClassVisitor(Opcodes.ASM9, classVisitor) {
             private boolean hasFrames;
 
@@ -111,14 +131,39 @@ final class ComputeWeaver implements AsmVisitorWrapper {
             @Override
             public MethodVisitor visitMethod(int access, String name, String descriptor,
                                              String signature, String[] exceptions) {
-                MethodVisitor delegate = super.visitMethod(access, name, descriptor, signature, exceptions);
-                if (delegate == null || !"compute".equals(name) || !descriptor.startsWith("()")
-                        || (access & (Opcodes.ACC_STATIC | Opcodes.ACC_ABSTRACT | Opcodes.ACC_NATIVE | Opcodes.ACC_BRIDGE)) != 0) {
-                    return delegate;
-                }
-                return new Bracket(delegate, hookOwner, hasFrames);
+                MethodVisitor polls = new Polls(super.visitMethod(access, name, descriptor, signature, exceptions), hookOwner);
+                return !recursive || !"compute".equals(name) || !descriptor.startsWith("()")
+                        || (access & (Opcodes.ACC_STATIC | Opcodes.ACC_ABSTRACT | Opcodes.ACC_NATIVE | Opcodes.ACC_BRIDGE)) != 0
+                        ? polls : new Bracket(polls, hookOwner, hasFrames);
             }
         };
+    }
+
+    /** Tells the library of each task the method takes out of a queue. */
+    private static final class Polls extends MethodVisitor {
+
+        private final String hookOwner;
+        private boolean polls;
+
+        Polls(MethodVisitor delegate, String hookOwner) {
+            super(Opcodes.ASM9, delegate);
+            this.hookOwner = hookOwner;
+        }
+
+        @Override
+        public void visitMethodInsn(int opcode, String owner, String name, String descriptor, boolean isInterface) {
+            super.visitMethodInsn(opcode, owner, name, descriptor, isInterface);
+            if (POLLS.contains(name) && POLL_DESCRIPTOR.equals(descriptor)) {
+                polls = true;
+                super.visitInsn(Opcodes.DUP);
+                super.visitMethodInsn(Opcodes.INVOKESTATIC, hookOwner, POLLED, STARTING_DESCRIPTOR, false);
+            }
+        }
+
+        @Override
+        public void visitMaxs(int maxStack, int maxLocals) {
+            super.visitMaxs(polls ? maxStack + 1 : maxStack, maxLocals);
+        }
     }
 
     /** Puts the hooks around one {@code compute()}. */

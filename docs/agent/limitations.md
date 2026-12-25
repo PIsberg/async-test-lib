@@ -168,7 +168,8 @@ or `lock::lock` compiles to an `invokedynamic`, and the JVM makes the call from 
   a `CountDownLatch.await`: it may be signalled or counted down after the run, so it is neither a
   lost signal nor a missing countdown (`LatchMisuseDetector` records such a thread's await only
   once it has come back). A fork-join worker that waits inside a task of the run, in a woven `join`, `get`, `invokeAll` or
-  `helpQuiesce`, works for nobody meanwhile, unless what it helps with was handed over in a run (#2290). In a wait in unwoven code, or in a
+  `helpQuiesce`, works for nobody meanwhile, unless what it helps with was handed over in a run (#2290). That goes for a wait inside the JDK: a
+  `get` or `join` the program wrote itself is its own work, and so is what the thread helps with in a `super.get()` there. In a wait in unwoven code, or in a
   terminal operation of a parallel stream, what it helps with counts as the run's, which can only add a
   finding. A thread started in unwoven code is never attributed: telling it apart would need a
   check on every access or an inherited attribution that pool threads would carry into later runs.

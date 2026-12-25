@@ -511,8 +511,9 @@ Releases 1.13.2 and older are in [CHANGELOG-ARCHIVE.md](CHANGELOG-ARCHIVE.md).
   or a `join`, whatever it answers or throws, and so is a `FutureTask` with a `get` of its own.
 
 - **Whoever finds a pool shut down comes after the thread that shut it down.** `results.add(last); pool.shutdown();` on one thread, and a read of
-  `results` on another after `pool.isShutdown()`, `isTerminated()` or `awaitTermination` said yes, was reported as a race. A periodic task that a
-  shut-down pool cancelled orders its reader the same way, and `((Future<?>) task).cancel(false)` on what `shutdownNow()` handed back comes
+  `results` on another after `pool.isShutdown()`, `isTerminating()`, `isTerminated()` or `awaitTermination` said yes, or after the pool refused a
+  task, was reported as a race. A periodic or delayed task that a shut-down pool cancelled orders its reader the same way. What a pool's own
+  `shutdown()` does before its super call counts, and a second `shutdown()`, which changes nothing, orders nobody. And `((Future<?>) task).cancel(false)` on what `shutdownNow()` handed back comes
   after the task's last run.
 
 - **`Timer.schedule` no longer throws when the task's `hashCode()` does.** The agent kept scheduled tasks in a map by their own hash. It goes by

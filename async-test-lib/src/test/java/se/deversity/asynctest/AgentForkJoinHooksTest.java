@@ -5,20 +5,24 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
+import se.deversity.asynctest.diagnostics.LockOrderValidator;
 import se.deversity.asynctest.diagnostics.RaceConditionDetector;
 
 import java.lang.ref.WeakReference;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.List;
+import java.util.concurrent.Callable;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.Executor;
 import java.util.concurrent.ForkJoinPool;
 import java.util.concurrent.ForkJoinTask;
 import java.util.concurrent.Future;
 import java.util.concurrent.RecursiveAction;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.concurrent.locks.ReentrantLock;
 import java.util.function.Consumer;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -342,6 +346,7 @@ class AgentForkJoinHooksTest {
             Task root = new Task(() -> {
                 await(submitted);
                 ForkJoinTask<?> polled = Task.takeSubmitted();
+                AgentForkJoinHooks.polled(polled);
                 taken.set(polled);
                 if (polled != null) {
                     AgentForkJoinHooks.quietlyInvoke(polled);
@@ -361,6 +366,36 @@ class AgentForkJoinHooksTest {
             one.shutdownNow();
         }
         assertFalse(racy());
+    }
+
+    @Test
+    @DisplayName("whoever runs a task that is still in another's queue comes after nobody")
+    void aTaskStillQueuedOrdersNobody() throws InterruptedException {
+        ForkJoinPool one = new ForkJoinPool(1);
+        CountDownLatch end = new CountDownLatch(1);
+        try {
+            one.execute(() -> {
+                try {
+                    await(end);
+                } catch (InterruptedException e) {
+                    throw new AssertionError(e);
+                }
+            });
+            Task given = new Task(() -> { });
+            onAThread(() -> {
+                update();
+                AgentForkJoinHooks.poolExecute(one, given);
+            });
+            onAThread(() -> {
+                AgentForkJoinHooks.polled(null); // an empty queue
+                AgentForkJoinHooks.quietlyInvoke(given);
+                update();
+            });
+        } finally {
+            end.countDown();
+            one.shutdownNow();
+        }
+        assertTrue(racy());
     }
 
     @Test
@@ -466,6 +501,105 @@ class AgentForkJoinHooksTest {
             List<Object> own = List.of(run, "locks");
             assertEquals(number == 6 ? List.of(own, own) : List.of(own), seen, "way " + number);
         }
+    }
+
+    /** A future that makes its value when it is asked for it, in whichever way. */
+    private static final class Lazy extends CompletableFuture<Object> {
+        @Override
+        public Object join() {
+            return workingFor();
+        }
+
+        @Override
+        public Object get() {
+            return workingFor();
+        }
+
+        @Override
+        public Object get(long timeout, TimeUnit unit) {
+            return workingFor();
+        }
+    }
+
+    @Test
+    @DisplayName("what a future of the program's own does in its get or join is the run's, on a pool thread too")
+    void aGetOfTheProgramsOwnIsTheRuns() throws InterruptedException {
+        AsyncTestContext run = aRun();
+        List<Object> seen = new ArrayList<>();
+        Task root = new Task(() -> {
+            seen.add(AgentConcurrencyUtilHooks.join(new Lazy()));
+            seen.add(AgentConcurrencyUtilHooks.get(new Lazy()));
+            seen.add(AgentConcurrencyUtilHooks.get(new Lazy(), 1, TimeUnit.SECONDS));
+        });
+        inRun(run, () -> {
+            AgentForkJoinHooks.poolExecute(pool, root);
+            root.join();
+        });
+        List<Object> own = List.of(run, "locks");
+        assertEquals(List.of(own, own, own), seen);
+    }
+
+    /** {@return whether a function registered under no lock and run here takes over a lock} */
+    private static boolean carriesALock(LockOrderValidator locks) {
+        Object before = LockOrderValidator.stageStarting(locks, null);
+        try {
+            return locks.handingOver() != null;
+        } finally {
+            LockOrderValidator.taskEnded(before);
+        }
+    }
+
+    @Test
+    @DisplayName("what a pool thread runs while its task waits is not guarded by the locks that task was handed over under")
+    void aWaitingTasksLocksAreItsOwn() throws InterruptedException {
+        AsyncTestContext run = aRun();
+        LockOrderValidator locks = run.lockOrderValidator;
+        assertNotNull(locks);
+        List<Boolean> guarded = new ArrayList<>();
+        ForkJoinPool one = new ForkJoinPool(1);
+        ReentrantLock lock = new ReentrantLock();
+        try {
+            Callable<Object> root = () -> {
+                ForkJoinTask<?> other = ForkJoinTask.adapt(() -> guarded.add(carriesALock(locks)));
+                guarded.add(carriesALock(locks));
+                other.fork();
+                AgentForkJoinHooks.join(erased(other));
+                guarded.add(carriesALock(locks));
+                return "v";
+            };
+            inRun(run, () -> {
+                lock.lock();
+                locks.recordLockAcquisition(lock);
+                AgentConcurrencyUtilHooks.get(AgentConcurrencyUtilHooks.submit(one, root));
+                locks.recordLockRelease(lock);
+                lock.unlock();
+            });
+        } finally {
+            one.shutdownNow();
+        }
+        assertEquals(List.of(true, false, true), guarded);
+    }
+
+    @Test
+    @DisplayName("a task counts as the pool's that runs it, whatever it was given to")
+    void aTaskEndsInThePoolThatRunsIt() throws InterruptedException {
+        Executor passesOn = pool::execute; // as a library's executor does, whose own calls nobody follows
+        CompletableFuture<Object> done = CompletableFuture.completedFuture("v");
+        onAThread(() -> {
+            waitUnseenFor(AgentConcurrencyUtilHooks.runAsync(() -> update("run"), passesOn));
+            waitUnseenFor(AgentConcurrencyUtilHooks.supplyAsync(() -> {
+                update("supply");
+                return "v";
+            }, passesOn));
+            waitUnseenFor(AgentConcurrencyUtilHooks.thenRunAsync(done, () -> update("then"), passesOn));
+        });
+        onAThread(() -> {
+            assertTrue(AgentForkJoinHooks.awaitQuiescence(pool, 10, TimeUnit.SECONDS));
+            update("run");
+            update("supply");
+            update("then");
+        });
+        assertFalse(racy());
     }
 
     @Test

@@ -57,6 +57,11 @@ public class ForkJoinBean {
             this.body = body;
         }
 
+        /** {@return a task somebody put into the pool from outside} Only a task may ask for one. */
+        static ForkJoinTask<?> taken() {
+            return pollSubmission();
+        }
+
         @Override
         protected Integer compute() {
             try {
@@ -224,18 +229,45 @@ public class ForkJoinBean {
 
     /** Updates although the task it has cancelled is still at it. */
     public int updateBesideACancelledTask(ForkJoinPool pool, Runnable begun, Runnable waitUntilBegun, Runnable waitUntilUpdated,
-                                          Runnable updated) {
+                                          Runnable updated, Runnable ended, Runnable waitUntilEnded) {
         return pool.invoke(new Root(() -> {
-            ForkJoinTask<Integer> task = new Update(box, () -> {
+            ForkJoinTask<Integer> task = new Root(() -> {
                 begun.run();
                 waitUntilUpdated.run();
-            }, false).fork();
+                box.value++;
+                ended.run();
+                return 1;
+            }).fork();
             waitUntilBegun.run();
             task.cancel(false);
             task.quietlyJoin();
             box.value++;
             updated.run();
+            waitUntilEnded.run(); // the run hears the task's update as well, and nothing is ordered by this
             return 1;
+        }));
+    }
+
+    /** Updates, and puts a task into {@code pool} that does so too. */
+    public int updateAndSubmit(ForkJoinPool pool, Runnable submitted) {
+        box.value++;
+        given = new Update(box, () -> { }, false);
+        pool.execute(given);
+        submitted.run();
+        return 1;
+    }
+
+    private volatile Update given;
+
+    /** Takes the task of {@link #updateAndSubmit} out of the pool's queue, on the pool's one thread, and runs it. */
+    public int updateInATaskTakenOut(ForkJoinPool pool, Runnable begun, Runnable waitUntilSubmitted) {
+        return pool.invoke(new Root(() -> {
+            begun.run();
+            waitUntilSubmitted.run();
+            ForkJoinTask<?> taken = Root.taken();
+            taken.invoke();
+            box.value++;
+            return taken == given ? 1 : 0;
         }));
     }
 

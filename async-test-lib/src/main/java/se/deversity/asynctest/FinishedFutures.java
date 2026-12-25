@@ -13,8 +13,8 @@ import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionException;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Future;
-import java.util.concurrent.RunnableScheduledFuture;
 import java.util.concurrent.ScheduledFuture;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReferenceArray;
 
 import org.jspecify.annotations.Nullable;
@@ -75,7 +75,8 @@ final class FinishedFutures {
             without = new Completion[others];
             for (int i = 0, kept = 0; kept < others; i++) {
                 if (before[i] != call) { // NOPMD CompareObjectsWithEquals - identity
-                    without[kept++] = before[i];
+                    without[kept] = before[i];
+                    kept++;
                 }
             }
         } while (!UNDER_WAY.compareAndSet(place, before, without));
@@ -131,7 +132,10 @@ final class FinishedFutures {
          */
         private volatile @Nullable Outcome replacedBy;
 
-        /** The last run of a periodic task, which leaves its future as it was, {@code null} for any other future. */
+        /**
+         * The last run of a periodic task, which leaves its future as it was, or the schedule of one that has not run, once
+         * or over and over; {@code null} for any other future.
+         */
         private volatile @Nullable LastRun lastRun;
 
         /** Whether one of {@link #follows} is enough, as for an {@code anyOf}. */
@@ -285,7 +289,7 @@ final class FinishedFutures {
         }
     }
 
-    /** What a run of a periodic task did, and the pool it was one of. */
+    /** What a run of a periodic task did, or whoever scheduled a task, and the pool it is one of. */
     private record LastRun(HappensBefore.Stamp ended, WeakReference<ExecutorService> pool) { }
 
     /** One of the works that may make a future done, and those handed over before it. */
@@ -418,7 +422,7 @@ final class FinishedFutures {
         if (!visit.toAsk.hasNext()) { // most futures have a task or a function behind them
             return visit.end();
         }
-        IdentityHashMap<Outcome, Answer> asked = new IdentityHashMap<>();
+        IdentityHashMap<Outcome, Answer> asked = new IdentityHashMap<>(); // NOPMD LooseCoupling - Error Prone wants an identity map called one
         Deque<Visit> path = new ArrayDeque<>();
         for (;;) {
             if (visit.toAsk.hasNext()) {
@@ -550,9 +554,10 @@ final class FinishedFutures {
      * Orders the calling thread, which found {@code future} cancelled, after what the thread that cancelled it did
      * before: a woven cancel released that (#2288). The work behind the future may be running still.
      *
-     * <p>Only a periodic task's future is cancelled by its pool, once that is shut down: by the thread of the last run
-     * at its end, or by the one that shut it down, which found no run under way. So its reader comes after that run, and
-     * after the shutdown (#2290). A cancel in unwoven code is not seen, and taken for the pool's once that is shut down as well.
+     * <p>Only a scheduled task's future is cancelled by its pool, once that is shut down: a periodic one's by the thread of
+     * the last run at its end, or by the one that shut it down, which found no run under way, and a delayed one's by that
+     * thread if the pool's policy says so. So its reader comes after that run, and after the shutdown (#2290). A cancel in
+     * unwoven code is not seen, and taken for the pool's once that is shut down as well.
      *
      * @param mine the work the calling thread remembers behind it, {@code null} when it remembers none
      */
@@ -575,17 +580,10 @@ final class FinishedFutures {
     }
 
     /**
-     * The futures of periodic tasks that a woven cancel made done, so that it is not taken for the pool's. Not in the
-     * {@link #TABLE}, which forgets, and there are few of them.
+     * The futures of scheduled tasks that a woven cancel made done, so that it is not taken for the pool's. Not in the
+     * {@link #TABLE}, which forgets.
      */
     private static final WeakInstances<Boolean> CANCELLED_BY_HAND = new WeakInstances<>();
-
-    private static boolean mayBePeriodic(Object future) {
-        if (future instanceof RunnableScheduledFuture<?> task && task.getClass().getClassLoader() == null) {
-            return task.isPeriodic();
-        }
-        return future instanceof ScheduledFuture; // of another scheduler, or of the user's, which is not asked
-    }
 
     /**
      * Orders the calling thread, which took {@code task} out of the queue of a pool, after its last run: a pool queues a
@@ -696,7 +694,7 @@ final class FinishedFutures {
             }
             try {
                 Outcome outcome = known(future);
-                if (madeItDone && mayBePeriodic(future)) {
+                if (madeItDone && future instanceof ScheduledFuture) {
                     CANCELLED_BY_HAND.put(future, true);
                 }
                 if (madeItDone && outcome != null) {
@@ -817,22 +815,53 @@ final class FinishedFutures {
         return future.getClass() == MINIMAL_STAGE && ((CompletableFuture<?>) future).toCompletableFuture().isDone();
     }
 
-    private static boolean isOfTheJdk(Class<?> type, String method) throws NoSuchMethodException {
-        Class<?> declaring = type.getMethod(method).getDeclaringClass();
+    private static boolean isOfTheJdk(Class<?> type, String method, Class<?>... takes) throws NoSuchMethodException {
+        Class<?> declaring = type.getMethod(method, takes).getDeclaringClass();
         return declaring.getClassLoader() == null && !Proxy.isProxyClass(declaring); // a proxy may have the JDK's loader
+    }
+
+    /** {@return whether {@code type} has this method and leaves it to the JDK} */
+    static boolean isTheJdks(Class<?> type, String method, Class<?>... takes) {
+        try {
+            return isOfTheJdk(type, method, takes);
+        } catch (NoSuchMethodException | LinkageError | SecurityException unknown) {
+            return false;
+        }
     }
 
     /** Whether a class of stage leaves {@code toCompletableFuture} to the JDK. */
     private static final ClassValue<Boolean> CONVERTED_BY_THE_JDK = new ClassValue<>() {
         @Override
         protected Boolean computeValue(Class<?> type) {
-            try {
-                return isOfTheJdk(type, "toCompletableFuture");
-            } catch (NoSuchMethodException | LinkageError | SecurityException unknown) {
-                return false;
-            }
+            return isTheJdks(type, "toCompletableFuture");
         }
     };
+
+    /** Which waits for its end a class of future leaves to the JDK. */
+    private record JdksWaits(boolean join, boolean get, boolean timedGet) { }
+
+    private static final ClassValue<JdksWaits> WAITS = new ClassValue<>() {
+        @Override
+        protected JdksWaits computeValue(Class<?> type) {
+            return new JdksWaits(isTheJdks(type, "join"), isTheJdks(type, "get"),
+                    isTheJdks(type, "get", long.class, TimeUnit.class));
+        }
+    };
+
+    /** {@return whether {@code future.join()} is the JDK's own, which runs none of the program's code itself but others' tasks} */
+    static boolean joinsInTheJdk(Object future) {
+        return WAITS.get(future.getClass()).join();
+    }
+
+    /** As {@link #joinsInTheJdk}, for {@code get()}. */
+    static boolean getsInTheJdk(Object future) {
+        return WAITS.get(future.getClass()).get();
+    }
+
+    /** As {@link #joinsInTheJdk}, for {@code get(long, TimeUnit)}. */
+    static boolean getsInTimeInTheJdk(Object future) {
+        return WAITS.get(future.getClass()).timedGet();
+    }
 
     /**
      * {@return whether a stage whose function returned {@code result} waits for that very object} The JDK asks it

@@ -1085,8 +1085,10 @@ generation is read under the barrier's own lock, which needs `collections=true`)
 barrier action ordered after every party's arrival and before every return (#1267), the end of each task a woven `submit` or `execute` wrapped
 and an `ExecutorService.awaitTermination` or `isTerminated` (#2278) that returned `true` or a `close` that returned, once the
 executor reports itself terminated (#1266; the common pool never does, so its `close` orders
-nothing), a `shutdown`, `shutdownNow` or `close` of an executor and any of these three, an `isShutdown` that returned `true`
-or an `isCancelled` that found a periodic task cancelled by the executor, a `Phaser` `arrive`, `arriveAndDeregister` or `arriveAndAwaitAdvance` and every return
+nothing), the first `shutdown`, `shutdownNow` or `close` of an executor and any of these three, an `isShutdown` or `isTerminating` that returned `true`, a
+later one of the same calls, a task the executor refused because it was shut down, or an `isCancelled` that found a periodic or delayed task
+cancelled by it (#2290; two threads that both shut it down first, at the same moment, count both, and a `ForkJoinPool` subclass's own `shutdown` orders nobody by what it did
+before its super call), a `Phaser` `arrive`, `arriveAndDeregister` or `arriveAndAwaitAdvance` and every return
 from waiting for that phase to advance, through `arriveAndAwaitAdvance`, `awaitAdvance` or either
 `awaitAdvanceInterruptibly`, or from a `getPhase` or `isTerminated` that found it advanced (#1265; keyed by the root phaser, whose phase a tiered phaser's
 children share; a phaser forced to terminate mid-phase orders nothing, while one that terminates
@@ -1103,7 +1105,8 @@ a `get` or `join` of its future on any thread (#2278), as is one handed to `sche
 future they return (after every task of the service that has ended when they return it before the submit that made it is back); the
 tasks of an `invokeAll`, which its caller comes after, and of an `invokeAny`, whose caller comes after the
 one it returned the value of, not after one still running (#2290). A `RecursiveTask` or `RecursiveAction` of a woven class starts
-ordered after the thread that forked or invoked it or gave it to a `ForkJoinPool`, and is ordered before whoever finds it done: a `join`,
+ordered after the thread that forked or invoked it or gave it to a `ForkJoinPool`, as does whoever takes it out of a queue with `pollTask`, `pollNextLocalTask` or
+`pollSubmission` (a `tryUnfork` orders nobody), and is ordered before whoever finds it done: a `join`,
 `get`, `invoke`, `invokeAll` or `quietlyJoin` that returned, an `isDone`, `isCompletedNormally` or `isCompletedAbnormally` that said yes, and, for every
 task of a pool that one of its threads ran, a `helpQuiesce` or an `awaitQuiescence` or `isQuiescent` that said yes. A pool counts its own
 threads only: a task that a thread from outside ran, as it helped the common pool or in an `invokeAll`, may still be under way, so two test

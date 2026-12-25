@@ -244,6 +244,7 @@ class PoolTaskOverrideHooksTest {
         private static final MethodHandle EXECUTE = superMethod("execute", void.class, Runnable.class);
         private static final MethodHandle REMOVE = superMethod("remove", boolean.class, Runnable.class);
         private static final MethodHandle SHUTDOWN_NOW = superMethod("shutdownNow", List.class);
+        private static final MethodHandle SHUTDOWN = superMethod("shutdown", void.class);
 
         final List<Object> seen = new CopyOnWriteArrayList<>();
 
@@ -277,6 +278,16 @@ class PoolTaskOverrideHooksTest {
             seen.add(task);
             try {
                 return AgentConcurrencyUtilHooks.superRemove(this, task, REMOVE);
+            } catch (Throwable e) {
+                throw new AssertionError(e);
+            }
+        }
+
+        @Override
+        public void shutdown() {
+            seen.add("shutdown");
+            try {
+                AgentConcurrencyUtilHooks.superShutdown(this, SHUTDOWN);
             } catch (Throwable e) {
                 throw new AssertionError(e);
             }
@@ -379,6 +390,15 @@ class PoolTaskOverrideHooksTest {
         } finally {
             release.countDown();
         }
+    }
+
+    @Test
+    @DisplayName("a pool whose shutdown was woven is shut down by it")
+    void aWovenShutdownEndsThePool() {
+        PassingOnPool pool = kept(new PassingOnPool());
+        AgentConcurrencyUtilHooks.shutdown(pool);
+        assertTrue(AgentConcurrencyUtilHooks.isShutdown(pool));
+        assertEquals(List.of("shutdown"), pool.seen);
     }
 
     @Test

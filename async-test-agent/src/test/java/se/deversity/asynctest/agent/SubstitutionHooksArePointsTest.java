@@ -76,7 +76,7 @@ class SubstitutionHooksArePointsTest {
             "poolTask", "poolTaskOverrideWoven", "rejectionHandlerMade",
             // The super call inside a pool's own execute, remove or shutdownNow: the call that led to
             // the override was the point (#1238). And the agent's report of such a pool.
-            "superExecute", "superRemove", "superShutdownNow", "poolSuperCallsWoven",
+            "superExecute", "superRemove", "superShutdown", "superShutdownNow", "poolSuperCallsWoven",
             // The super call inside a pool's queue, reached from that same override or from the pool
             // itself, and the call before a cast that gives the queue a point already read (#2229).
             "superQueueOffer", "superQueuePut", "queueBehindView",
@@ -85,6 +85,8 @@ class SubstitutionHooksArePointsTest {
             "timerTaskStarting", "timerTaskEnded", "futureTaskDone",
             // Around a compute(), which the pool or a thread that joins calls (#2290).
             "computeStarting", "computeEnded",
+            // After a poll of a fork/join queue, with what it returned (#2290).
+            "polled",
             // Called with what a take from a queue returned, after the point the take is (#2290).
             "tookFrom");
 

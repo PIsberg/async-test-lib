@@ -10,15 +10,22 @@ import se.deversity.asynctest.diagnostics.RaceConditionDetector;
 import java.lang.ref.WeakReference;
 import java.lang.reflect.Proxy;
 import java.util.List;
+import java.util.concurrent.AbstractExecutorService;
 import java.util.concurrent.Callable;
 import java.util.concurrent.CancellationException;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.ForkJoinPool;
 import java.util.concurrent.Future;
 import java.util.concurrent.FutureTask;
+import java.util.concurrent.LinkedBlockingQueue;
+import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.ScheduledThreadPoolExecutor;
+import java.util.concurrent.SynchronousQueue;
+import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -28,6 +35,7 @@ import java.util.function.Consumer;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
@@ -49,12 +57,20 @@ class FutureTaskRunsTest {
     }
 
     private void update(Box shared, String field) {
+        update(detector, shared, field);
+    }
+
+    private static void update(RaceConditionDetector detector, Box shared, String field) {
         detector.recordFieldRead(shared, field);
         shared.value++;
         detector.recordFieldWrite(shared, field);
     }
 
     private List<String> reported() {
+        return reported(detector);
+    }
+
+    private static List<String> reported(RaceConditionDetector detector) {
         String report = detector.analyzeRaceConditions().toString();
         return List.of("before", "in the task", "after").stream().filter(field -> report.contains("." + field + ": ")).toList();
     }
@@ -87,6 +103,15 @@ class FutureTaskRunsTest {
 
     private static void await(CountDownLatch latch) throws InterruptedException {
         assertTrue(latch.await(30, TimeUnit.SECONDS));
+    }
+
+    /** {@link #await} where nothing may be thrown. */
+    private static void awaitOrFail(CountDownLatch latch) {
+        try {
+            await(latch);
+        } catch (InterruptedException e) {
+            throw new AssertionError(e);
+        }
     }
 
     @SuppressWarnings("unchecked")
@@ -305,7 +330,8 @@ class FutureTaskRunsTest {
                 try {
                     AsyncTestContext context = AsyncTestContext.agentContext();
                     assertTrue(context != null);
-                    return AgentConcurrencyUtilHooks.get(erased(part), 0, TimeUnit.NANOSECONDS) != null;
+                    return AgentConcurrencyUtilHooks.get(erased(part), 0, TimeUnit.NANOSECONDS) != null
+                            && AgentConcurrencyUtilHooks.get(erased(part), 0, TimeUnit.NANOSECONDS) != null;
                 } catch (InterruptedException | ExecutionException | TimeoutException e) {
                     throw new AssertionError(e);
                 }
@@ -334,6 +360,31 @@ class FutureTaskRunsTest {
         assertTrue(gettingInACallback(ran).contains(blocked), "its own get waits for more than the run");
         ran.settled = true;
         assertFalse(gettingInACallback(ran).contains(blocked));
+    }
+
+    @Test
+    @DisplayName("a task waits for another of its pool only while that is not done")
+    void aTaskWaitsForASiblingThatIsNotDone() throws Exception {
+        for (boolean done : List.of(true, false)) {
+            AsyncTestContext.install(new AsyncTestContext(AsyncTestConfig.builder().detectAll(true).build()));
+            ExecutorService one = Executors.newFixedThreadPool(1);
+            try {
+                Callable<Object> asking = () -> {
+                    Future<Object> sibling = AgentConcurrencyUtilHooks.submit(one, () -> "v");
+                    if (done) {
+                        sibling.cancel(false); // on a pool of one it is done in no other way
+                        assertThrows(CancellationException.class, () -> AgentConcurrencyUtilHooks.get(sibling));
+                    }
+                    Class<? extends Exception> ends = done ? CancellationException.class : TimeoutException.class;
+                    return assertThrows(ends, () -> AgentConcurrencyUtilHooks.get(sibling, 1, TimeUnit.MILLISECONDS));
+                };
+                AgentConcurrencyUtilHooks.submit(one, asking).get();
+                assertEquals(!done, AsyncTestContext.currentExecutorDeadlockDetector().analyze().hasIssues(), "done: " + done);
+            } finally {
+                one.shutdownNow();
+                AsyncTestContext.uninstall();
+            }
+        }
     }
 
     @Test
@@ -774,17 +825,210 @@ class FutureTaskRunsTest {
                 assertEquals(List.of(), reported(), "way " + ends.indexOf(end) + ", asked " + how);
             }
         }
-        pool = new ScheduledThreadPoolExecutor(1);
-        new Running(() -> {
+        CountDownLatch begun = new CountDownLatch(1);
+        CountDownLatch asked = new CountDownLatch(1);
+        ExecutorService slow = new ThreadPoolExecutor(1, 1, 1, TimeUnit.SECONDS, new LinkedBlockingQueue<>()) {
+            @Override
+            public void shutdown() {
+                begun.countDown();
+                awaitOrFail(asked);
+                super.shutdown();
+            }
+        };
+        Running shuttingDown = new Running(() -> {
             update("after");
-            assertFalse(AgentConcurrencyUtilHooks.isShutdown(pool));
-        }).end();
+            AgentConcurrencyUtilHooks.shutdown(slow);
+        });
+        await(begun);
         new Running(() -> {
-            assertFalse(AgentConcurrencyUtilHooks.isShutdown(pool));
+            assertFalse(AgentConcurrencyUtilHooks.isShutdown(slow));
             update("after");
         }).end();
-        pool.shutdownNow();
+        asked.countDown();
+        shuttingDown.end();
+        assertEquals(List.of("after"), reported(), "whoever finds it open comes after nobody");
+    }
+
+    @Test
+    @DisplayName("whoever shuts down a pool that is shut down already comes before nobody, and after the one that did")
+    void aSecondShutdownOrdersNobody() throws InterruptedException {
+        List<Consumer<ExecutorService>> ends = List.of(AgentConcurrencyUtilHooks::shutdown, AgentConcurrencyUtilHooks::shutdownNow,
+                AgentConcurrencyUtilHooks::closeExecutor);
+        for (Consumer<ExecutorService> end : ends) {
+            for (ExecutorService ended : List.of(new ScheduledThreadPoolExecutor(1), new ForkJoinPool(1), Executors.newSingleThreadExecutor())) {
+                RaceConditionDetector own = new RaceConditionDetector();
+                Box shared = new Box();
+                new Running(() -> {
+                    update(own, shared, "before");
+                    AgentConcurrencyUtilHooks.shutdown(ended);
+                }).end();
+                new Running(() -> {
+                    update(own, shared, "after");
+                    end.accept(ended);
+                    update(own, shared, "before");
+                }).end();
+                new Running(() -> {
+                    assertTrue(AgentConcurrencyUtilHooks.isShutdown(ended));
+                    update(own, shared, "after");
+                }).end();
+                assertEquals(List.of("after"), reported(own), "way " + ends.indexOf(end) + ", " + ended);
+            }
+        }
+    }
+
+    @Test
+    @DisplayName("whoever finds a pool shut down while the call that does so is under way comes after its caller")
+    void aShutdownUnderWayOrders() throws InterruptedException {
+        CountDownLatch shutDown = new CountDownLatch(1);
+        CountDownLatch seen = new CountDownLatch(1);
+        ExecutorService slow = new ThreadPoolExecutor(1, 1, 1, TimeUnit.SECONDS, new LinkedBlockingQueue<>()) {
+            @Override
+            public void shutdown() {
+                super.shutdown();
+                shutDown.countDown();
+                awaitOrFail(seen);
+            }
+        };
+        ExecutorService wrapped = AgentConcurrencyUtilHooks.unconfigurableExecutorService(slow);
+        Running shuttingDown = new Running(() -> {
+            update("before");
+            AgentConcurrencyUtilHooks.shutdown(wrapped);
+        });
+        await(shutDown);
+        new Running(() -> {
+            assertTrue(AgentConcurrencyUtilHooks.isShutdown(slow));
+            update("before");
+        }).end();
+        seen.countDown();
+        shuttingDown.end();
+        assertEquals(List.of(), reported());
+    }
+
+    @Test
+    @DisplayName("whoever is refused by a pool that was shut down, or finds it ending, comes after the thread that shut it down")
+    void aRefusalOrders() throws InterruptedException {
+        List<Step> finds = List.of(
+                () -> assertThrows(RejectedExecutionException.class, () -> AgentConcurrencyUtilHooks.execute(pool, () -> { })),
+                () -> assertThrows(RejectedExecutionException.class, () -> AgentConcurrencyUtilHooks.submit(pool, () -> "v")),
+                () -> assertThrows(RejectedExecutionException.class,
+                        () -> AgentConcurrencyUtilHooks.schedule(pool, (Runnable) () -> { }, 1, TimeUnit.DAYS)),
+                () -> assertThrows(RejectedExecutionException.class,
+                        () -> AgentConcurrencyUtilHooks.schedule(pool, () -> "v", 1, TimeUnit.DAYS)),
+                () -> assertThrows(RejectedExecutionException.class,
+                        () -> AgentConcurrencyUtilHooks.scheduleAtFixedRate(pool, () -> { }, 1, 1, TimeUnit.DAYS)),
+                () -> assertTrue(AgentConcurrencyUtilHooks.isTerminating(pool)));
+        for (Step find : finds) {
+            CountDownLatch end = new CountDownLatch(1);
+            Box shared = new Box();
+            new Running(() -> {
+                pool = new ScheduledThreadPoolExecutor(1);
+                pool.execute(() -> awaitOrFail(end)); // so it goes on ending
+                update(shared, "before");
+                AgentConcurrencyUtilHooks.shutdown(pool);
+            }).end();
+            new Running(() -> {
+                find.run();
+                update(shared, "before");
+            }).end();
+            end.countDown();
+            assertEquals(List.of(), reported(), "way " + finds.indexOf(find));
+        }
+    }
+
+    @Test
+    @DisplayName("whoever is refused by a pool that is full comes after nobody")
+    void aRefusalOfAFullPoolOrdersNobody() throws InterruptedException {
+        CountDownLatch end = new CountDownLatch(1);
+        CountDownLatch refused = new CountDownLatch(1);
+        ExecutorService full = new ThreadPoolExecutor(1, 1, 1, TimeUnit.SECONDS, new SynchronousQueue<>()) {
+            @Override
+            public void shutdown() {
+                awaitOrFail(refused);
+                super.shutdown();
+            }
+        };
+        full.execute(() -> awaitOrFail(end));
+        CountDownLatch updated = new CountDownLatch(1);
+        Running shuttingDown = new Running(() -> {
+            update("after");
+            updated.countDown();
+            AgentConcurrencyUtilHooks.shutdown(full);
+        });
+        await(updated);
+        new Running(() -> {
+            assertThrows(RejectedExecutionException.class, () -> AgentConcurrencyUtilHooks.execute(full, () -> { }));
+            assertFalse(AgentConcurrencyUtilHooks.isTerminating((ThreadPoolExecutor) full));
+            update("after");
+        }).end();
+        refused.countDown();
+        shuttingDown.end();
+        end.countDown();
         assertEquals(List.of("after"), reported());
+    }
+
+    @Test
+    @DisplayName("whoever finds a delayed task cancelled comes after the shutdown that did it, and not after one that did not")
+    void aDelayedTaskCancelledByAShutdownOrders() throws InterruptedException {
+        for (boolean byHand : List.of(false, true)) {
+            for (boolean value : List.of(false, true)) {
+                RaceConditionDetector own = new RaceConditionDetector();
+                Box shared = new Box();
+                AtomicReference<@Nullable Future<?>> scheduled = new AtomicReference<>();
+                new Running(() -> {
+                    pool = new ScheduledThreadPoolExecutor(1);
+                    pool.setExecuteExistingDelayedTasksAfterShutdownPolicy(false);
+                    scheduled.set(value ? AgentConcurrencyUtilHooks.schedule(pool, () -> "v", 1, TimeUnit.DAYS)
+                            : AgentConcurrencyUtilHooks.schedule(pool, (Runnable) () -> { }, 1, TimeUnit.DAYS));
+                }).end();
+                if (byHand) {
+                    new Running(() -> assertTrue(AgentConcurrencyUtilHooks.cancel(scheduled.get(), false))).end();
+                }
+                new Running(() -> {
+                    update(own, shared, "before");
+                    AgentConcurrencyUtilHooks.shutdown(pool);
+                }).end();
+                new Running(() -> {
+                    assertTrue(AgentConcurrencyUtilHooks.isCancelled(scheduled.get()));
+                    update(own, shared, "before");
+                }).end();
+                assertEquals(byHand ? List.of("before") : List.of(), reported(own), "by hand: " + byHand + ", a value: " + value);
+            }
+        }
+    }
+
+    @Test
+    @DisplayName("an executor that hands back no list at its end is left to do so")
+    void aStubHandsBackNoList() {
+        class Stub extends AbstractExecutorService {
+            @Override
+            public void shutdown() {
+            }
+
+            @Override
+            public List<Runnable> shutdownNow() {
+                return erased(null);
+            }
+
+            @Override
+            public boolean isShutdown() {
+                return true;
+            }
+
+            @Override
+            public boolean isTerminated() {
+                return true;
+            }
+
+            @Override
+            public boolean awaitTermination(long timeout, TimeUnit unit) {
+                return true;
+            }
+
+            @Override
+            public void execute(Runnable command) {
+            }
+        }
+        assertNull(AgentConcurrencyUtilHooks.shutdownNow(new Stub()));
     }
 
     @Test
