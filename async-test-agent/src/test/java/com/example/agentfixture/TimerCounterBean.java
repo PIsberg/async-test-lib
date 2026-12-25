@@ -16,6 +16,8 @@ public class TimerCounterBean {
     private final Object lock = new Object();
     private int count;
     private int guardedCount;
+    private int countInTheThirdRun;
+    private int guardedInTheThirdRun;
 
     public void bumpBesideATimerTask() throws InterruptedException {
         CountDownLatch done = new CountDownLatch(1);
@@ -47,9 +49,52 @@ public class TimerCounterBean {
         done.await();
     }
 
+    /** As {@link #bumpBesideATimerTask}, in the third run of a periodic task. */
+    public void bumpBesideTheThirdRun() throws InterruptedException {
+        CountDownLatch done = new CountDownLatch(1);
+        TimerTask periodic = new TimerTask() {
+            private int run;
+
+            @Override
+            public void run() {
+                if (++run == 3) {
+                    countInTheThirdRun++;
+                    done.countDown();
+                }
+            }
+        };
+        timer.schedule(periodic, 0L, 1L);
+        countInTheThirdRun++;
+        done.await();
+        periodic.cancel();
+    }
+
+    public void bumpBesideTheThirdRunUnderALock() throws InterruptedException {
+        CountDownLatch done = new CountDownLatch(1);
+        TimerTask periodic = new TimerTask() {
+            private int run;
+
+            @Override
+            public void run() {
+                if (++run == 3) {
+                    synchronized (lock) {
+                        guardedInTheThirdRun++;
+                    }
+                    done.countDown();
+                }
+            }
+        };
+        timer.schedule(periodic, 0L, 1L);
+        synchronized (lock) {
+            guardedInTheThirdRun++;
+        }
+        done.await();
+        periodic.cancel();
+    }
+
     public int total() {
         synchronized (lock) {
-            return count + guardedCount;
+            return count + guardedCount + countInTheThirdRun + guardedInTheThirdRun;
         }
     }
 }

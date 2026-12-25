@@ -29,17 +29,18 @@ public final class WeakInstances<V> {
     private final ReferenceQueue<Object> collected = new ReferenceQueue<>();
 
     /**
-     * {@return the state of {@code instance}, {@code null} when it has none}
+     * {@return the state of {@code instance}, {@code null} when it has none} Drops the state of objects that were
+     * collected first: a map that is read for long after its last change would keep them.
      *
      * @param instance compared by reference
      */
     public @Nullable V get(Object instance) {
+        dropCollected();
         return states.get(new IdentityKey(instance)); // not the thread's lookup key, which would keep it alive
     }
 
     /**
-     * {@return the state of {@code instance}, made by {@code fresh} when it has none} Drops the state of
-     * objects that were collected first, when it has to make one.
+     * {@return the state of {@code instance}, made by {@code fresh} when it has none}
      *
      * @param instance compared by reference
      * @param fresh    called at most once, and must not use this map
@@ -49,10 +50,36 @@ public final class WeakInstances<V> {
         if (state != null) {
             return state;
         }
+        return states.computeIfAbsent(new IdentityKey.Weak(instance, collected), key -> fresh.get());
+    }
+
+    /**
+     * Gives {@code instance} a state in place of the one it has, if any. Drops the state of objects that were
+     * collected first.
+     *
+     * @param instance compared by reference
+     * @param state    its new state
+     * @return the one it had, {@code null} for none
+     */
+    public @Nullable V put(Object instance, V state) {
+        dropCollected();
+        return states.put(new IdentityKey.Weak(instance, collected), state);
+    }
+
+    /**
+     * Forgets the state of {@code instance}.
+     *
+     * @param instance compared by reference
+     * @return what it was, {@code null} when it had none
+     */
+    public @Nullable V remove(Object instance) {
+        return states.remove(new IdentityKey(instance));
+    }
+
+    private void dropCollected() {
         for (Reference<?> gone = collected.poll(); gone != null; gone = collected.poll()) {
             states.remove(gone);
         }
-        return states.computeIfAbsent(new IdentityKey.Weak(instance, collected), key -> fresh.get());
     }
 
     /** {@return the states there are now, a live view} */

@@ -11,6 +11,7 @@ import se.deversity.asynctest.diagnostics.AtomicityValidator;
 import se.deversity.asynctest.telemetry.TelemetryBridge;
 import se.deversity.asynctest.telemetry.TelemetryRegistry;
 
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
@@ -111,6 +112,29 @@ class ReferenceSlotPublicationWeavingTest {
     }
 
     @Test
+    @DisplayName("a VarHandle getAndSet or exchange publishes what it stored when nobody looks at its answer")
+    void aStoreWhoseAnswerIsIgnoredIsARelease() throws InterruptedException {
+        List<ReferenceSlotPublicationBean.Ignored> raced = new ArrayList<>();
+        for (ReferenceSlotPublicationBean.Ignored how : ReferenceSlotPublicationBean.Ignored.values()) {
+            ReferenceSlotPublicationBean bean = new ReferenceSlotPublicationBean();
+            int[] result = new int[1];
+            List<String> findings = findings(() -> bean.publishIgnoringTheAnswer(how), () -> result[0] = bean.bumpAfter(how));
+            assertEquals(2, result[0], "the reader saw the token and updated the data, or nothing was measured");
+            if (findings.stream().anyMatch(f -> f.contains(".data"))) {
+                raced.add(how);
+            }
+        }
+        assertEquals(List.of(), raced, "the reader's volatile read returned the token");
+    }
+
+    @Test
+    @DisplayName("a VarHandle getAndSet of an Integer field publishes its number to a read of it")
+    void aBoxedIntIsPublished() throws InterruptedException {
+        ReferenceSlotPublicationBean bean = new ReferenceSlotPublicationBean();
+        assertOrdered(bean, bean::publishThroughABoxedInt, bean::bumpAfterABoxedInt, "getAndSet of an Integer field");
+    }
+
+    @Test
     @DisplayName("an acquire swap acquires what it read, won or lost (#1336)")
     void anAcquireSwapIsAnAcquire() throws InterruptedException {
         ReferenceSlotPublicationBean won = new ReferenceSlotPublicationBean();
@@ -133,6 +157,20 @@ class ReferenceSlotPublicationWeavingTest {
         ReferenceSlotPublicationBean lost = new ReferenceSlotPublicationBean();
         assertRaces(lost::publishThroughArray, lost::bumpAfterLostReleaseExchange,
                 "and neither does the witness of a lost one");
+    }
+
+    @Test
+    @DisplayName("an updater refuses what its field cannot hold, and nothing else, whatever that holds")
+    void anUpdaterRefusesWhatItsFieldCannotHold() {
+        ReferenceSlotPublicationBean bean = new ReferenceSlotPublicationBean();
+
+        assertEquals("refused 1", bean.swapsThatLose(7, "a text"));
+        assertEquals("refused 1", bean.swapsThatLose(null, "a text"));
+        assertEquals("refused 1", bean.swapsThatLose(1, "a text"));
+        assertEquals("false 1", bean.swapsThatLose("a text", 2), "it only never finds it");
+        assertEquals("false 1", bean.swapsThatLose(7, 2));
+        assertEquals("false 1", bean.swapsThatLose(7, null));
+        assertEquals("true 2", bean.swapsThatLose(1, 2));
     }
 
     private static void assertRaces(Runnable writer, IntSupplier reader, String why)

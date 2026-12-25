@@ -31,11 +31,19 @@ import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicIntegerArray;
+import java.util.concurrent.atomic.AtomicIntegerFieldUpdater;
 import java.util.concurrent.atomic.AtomicLong;
+import java.util.concurrent.atomic.AtomicLongArray;
+import java.util.concurrent.atomic.AtomicLongFieldUpdater;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Function;
 import java.util.function.Consumer;
+import java.util.function.IntConsumer;
+import java.util.function.IntSupplier;
+import java.util.function.IntUnaryOperator;
 import java.util.function.Supplier;
+import java.util.stream.IntStream;
 
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -44,9 +52,11 @@ import se.deversity.asynctest.diagnostics.HappensBefore;
 import se.deversity.asynctest.diagnostics.RaceConditionDetector;
 import se.deversity.asynctest.telemetry.TelemetryRegistry;
 
+import static org.junit.jupiter.api.Assertions.assertAll;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertSame;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -1078,14 +1088,202 @@ class AgentHappensBeforeFeedTest {
         return detector.analyzeRaceConditions().hasIssues();
     }
 
+    /** Has others count on once it has been read, before its reader can ask what the store it read published. */
+    private static final class OvertakenInt extends AtomicInteger {
+        private static final long serialVersionUID = 1L;
+
+        private void countOn() {
+            onItsOwnThread(() -> IntStream.range(100, 140).forEach(next -> TelemetryRegistry.setAtomicInteger(this, next)));
+        }
+
+        @Override
+        public int intValue() {
+            int value = super.intValue();
+            countOn();
+            return value;
+        }
+
+        @Override
+        public long longValue() {
+            long value = super.longValue();
+            countOn();
+            return value;
+        }
+    }
+
+    /** As {@link OvertakenInt}. */
+    private static final class OvertakenLong extends AtomicLong {
+        private static final long serialVersionUID = 1L;
+
+        private void countOn() {
+            onItsOwnThread(() -> IntStream.range(100, 140).forEach(next -> TelemetryRegistry.setAtomicLong(this, next)));
+        }
+
+        @Override
+        public int intValue() {
+            int value = super.intValue();
+            countOn();
+            return value;
+        }
+
+        @Override
+        public long longValue() {
+            long value = super.longValue();
+            countOn();
+            return value;
+        }
+    }
+
+    /** As {@link OvertakenInt}, for a field. */
+    private static final class OvertakenIntUpdater extends AtomicIntegerFieldUpdater<CountedFields> {
+
+        @Override
+        public boolean compareAndSet(CountedFields fields, int expect, int update) {
+            return CountedFields.NUMBER.compareAndSet(fields, expect, update);
+        }
+
+        @Override
+        public boolean weakCompareAndSet(CountedFields fields, int expect, int update) {
+            return CountedFields.NUMBER.weakCompareAndSet(fields, expect, update);
+        }
+
+        @Override
+        public void set(CountedFields fields, int value) {
+            CountedFields.NUMBER.set(fields, value);
+        }
+
+        @Override
+        public void lazySet(CountedFields fields, int value) {
+            CountedFields.NUMBER.lazySet(fields, value);
+        }
+
+        @Override
+        public int get(CountedFields fields) {
+            int value = CountedFields.NUMBER.get(fields);
+            onItsOwnThread(() -> IntStream.range(100, 140)
+                    .forEach(next -> TelemetryRegistry.setIntUpdater(CountedFields.NUMBER, fields, next)));
+            return value;
+        }
+    }
+
+    /** As {@link OvertakenIntUpdater}. */
+    private static final class OvertakenLongUpdater extends AtomicLongFieldUpdater<CountedFields> {
+
+        @Override
+        public boolean compareAndSet(CountedFields fields, long expect, long update) {
+            return CountedFields.WIDE.compareAndSet(fields, expect, update);
+        }
+
+        @Override
+        public boolean weakCompareAndSet(CountedFields fields, long expect, long update) {
+            return CountedFields.WIDE.weakCompareAndSet(fields, expect, update);
+        }
+
+        @Override
+        public void set(CountedFields fields, long value) {
+            CountedFields.WIDE.set(fields, value);
+        }
+
+        @Override
+        public void lazySet(CountedFields fields, long value) {
+            CountedFields.WIDE.lazySet(fields, value);
+        }
+
+        @Override
+        public long get(CountedFields fields) {
+            long value = CountedFields.WIDE.get(fields);
+            onItsOwnThread(() -> IntStream.range(100, 140)
+                    .forEach(next -> TelemetryRegistry.setLongUpdater(CountedFields.WIDE, fields, next)));
+            return value;
+        }
+    }
+
+    @Test
+    @DisplayName("a read of a counter that others count on before it is looked up comes after the store it read (#1317)")
+    void anOvertakenReadIsOrdered() throws InterruptedException {
+        AtomicInteger asInt = new OvertakenInt();
+        AtomicInteger asLong = new OvertakenInt();
+        AtomicLong wideAsInt = new OvertakenLong();
+        AtomicLong wideAsLong = new OvertakenLong();
+        CountedFields fields = new CountedFields();
+        AtomicIntegerFieldUpdater<CountedFields> number = new OvertakenIntUpdater();
+        AtomicLongFieldUpdater<CountedFields> wide = new OvertakenLongUpdater();
+        TelemetryRegistry.atomicUpdaterBound(number, CountedFields.class.getName() + ".number");
+        TelemetryRegistry.atomicUpdaterBound(wide, CountedFields.class.getName() + ".wide");
+        assertAll(
+                () -> assertFalse(flagPublicationReported(() -> TelemetryRegistry.setAtomicInteger(asInt, 7),
+                        () -> assertEquals(7, TelemetryRegistry.intValueAtomicInteger(asInt))), "AtomicInteger.intValue"),
+                () -> assertFalse(flagPublicationReported(() -> TelemetryRegistry.setAtomicInteger(asLong, 7),
+                        () -> assertEquals(7, TelemetryRegistry.longValueAtomicInteger(asLong))), "AtomicInteger.longValue"),
+                () -> assertFalse(flagPublicationReported(() -> TelemetryRegistry.setAtomicLong(wideAsInt, 7),
+                        () -> assertEquals(7, TelemetryRegistry.intValueAtomicLong(wideAsInt))), "AtomicLong.intValue"),
+                () -> assertFalse(flagPublicationReported(() -> TelemetryRegistry.setAtomicLong(wideAsLong, 7),
+                        () -> assertEquals(7, TelemetryRegistry.longValueAtomicLong(wideAsLong))), "AtomicLong.longValue"),
+                () -> assertFalse(flagPublicationReported(() -> TelemetryRegistry.setIntUpdater(CountedFields.NUMBER, fields, 7),
+                        () -> assertEquals(7, TelemetryRegistry.getIntUpdater(number, fields))), "AtomicIntegerFieldUpdater.get"),
+                () -> assertFalse(flagPublicationReported(() -> TelemetryRegistry.setLongUpdater(CountedFields.WIDE, fields, 7),
+                        () -> assertEquals(7, TelemetryRegistry.getLongUpdater(wide, fields))), "AtomicLongFieldUpdater.get"));
+    }
+
     @Test
     @DisplayName("a lost attempt of an atomic update withdraws the release it made (#1316)")
     void aLostAttemptWithdrawsItsRelease() throws InterruptedException {
-        assertTrue(lostAttemptReported(true),
-                "the updater's first attempt lost the swap to another thread's store of the same "
-                        + "value, so a get that saw that value must not be ordered after the updater");
-        assertFalse(lostAttemptReported(false),
-                "the updater's attempt stored the value the get saw, so its release orders the read");
+        for (Counted counted : Counted.all()) {
+            assertTrue(lostAttemptReported(counted, true), counted.name()
+                    + ": the updater's first attempt lost the swap to another thread's store of the same "
+                    + "value, so a get that saw that value must not be ordered after the updater");
+        }
+        for (Counted counted : Counted.all()) {
+            assertFalse(lostAttemptReported(counted, false), counted.name()
+                    + ": the updater's attempt stored the value the get saw, so its release orders the read");
+        }
+    }
+
+    /** The fields {@link Counted} counts in through an updater. */
+    static final class CountedFields {
+        static final AtomicIntegerFieldUpdater<CountedFields> NUMBER =
+                AtomicIntegerFieldUpdater.newUpdater(CountedFields.class, "number");
+        static final AtomicLongFieldUpdater<CountedFields> WIDE =
+                AtomicLongFieldUpdater.newUpdater(CountedFields.class, "wide");
+
+        static {
+            TelemetryRegistry.atomicUpdaterBound(NUMBER, CountedFields.class.getName() + ".number");
+            TelemetryRegistry.atomicUpdaterBound(WIDE, CountedFields.class.getName() + ".wide");
+        }
+
+        volatile int number;
+        volatile long wide;
+    }
+
+    /** A count that holds 0, by what holds it, through the woven calls. */
+    private record Counted(String name, Consumer<IntUnaryOperator> update, IntConsumer set, IntSupplier get) {
+
+        static List<Counted> all() {
+            AtomicInteger number = new AtomicInteger();
+            AtomicLong wide = new AtomicLong();
+            CountedFields fields = new CountedFields();
+            AtomicIntegerArray numbers = new AtomicIntegerArray(1);
+            AtomicLongArray wides = new AtomicLongArray(1);
+            return List.of(
+                    new Counted("AtomicInteger", f -> TelemetryRegistry.getAndUpdateAtomicInteger(number, f),
+                            value -> TelemetryRegistry.setAtomicInteger(number, value), () -> TelemetryRegistry.getAtomicInteger(number)),
+                    new Counted("AtomicLong", f -> TelemetryRegistry.getAndUpdateAtomicLong(wide, x -> f.applyAsInt((int) x)),
+                            value -> TelemetryRegistry.setAtomicLong(wide, value), () -> (int) TelemetryRegistry.getAtomicLong(wide)),
+                    new Counted("AtomicIntegerFieldUpdater", f -> TelemetryRegistry.getAndUpdateIntUpdater(CountedFields.NUMBER, fields, f),
+                            value -> TelemetryRegistry.setIntUpdater(CountedFields.NUMBER, fields, value),
+                            () -> TelemetryRegistry.getIntUpdater(CountedFields.NUMBER, fields)),
+                    new Counted("AtomicLongFieldUpdater",
+                            f -> TelemetryRegistry.getAndUpdateLongUpdater(CountedFields.WIDE, fields, x -> f.applyAsInt((int) x)),
+                            value -> TelemetryRegistry.setLongUpdater(CountedFields.WIDE, fields, value),
+                            () -> (int) TelemetryRegistry.getLongUpdater(CountedFields.WIDE, fields)),
+                    new Counted("AtomicIntegerArray", f -> TelemetryRegistry.getAndUpdateAtomicIntegerArray(numbers, 0, f),
+                            value -> TelemetryRegistry.setAtomicIntegerArray(numbers, 0, value),
+                            () -> TelemetryRegistry.getAtomicIntegerArray(numbers, 0)),
+                    new Counted("AtomicLongArray",
+                            f -> TelemetryRegistry.getAndUpdateAtomicLongArray(wides, 0, x -> f.applyAsInt((int) x)),
+                            value -> TelemetryRegistry.setAtomicLongArray(wides, 0, value),
+                            () -> (int) TelemetryRegistry.getAtomicLongArray(wides, 0)));
+        }
     }
 
     /**
@@ -1096,13 +1294,12 @@ class AgentHappensBeforeFeedTest {
      * reads the box. Without {@code lost} the attempt stores 1 itself and the reader runs after
      * it. Nothing else orders the reader after the box's write (#1316).
      */
-    private static boolean lostAttemptReported(boolean lost) throws InterruptedException {
+    private static boolean lostAttemptReported(Counted count, boolean lost) throws InterruptedException {
         RaceConditionDetector detector = new RaceConditionDetector();
         Box box = new Box();
-        AtomicInteger count = new AtomicInteger();
         AtomicReference<String> setUpWrong = new AtomicReference<>();
         Runnable read = () -> onItsOwnThread(() -> {
-            if (TelemetryRegistry.getAtomicInteger(count) != 1) {
+            if (count.get().getAsInt() != 1) {
                 setUpWrong.set("the reader did not see 1");
             }
             detector.recordFieldRead(box, "value");
@@ -1111,10 +1308,10 @@ class AgentHappensBeforeFeedTest {
         Thread updater = new Thread(() -> {
             box.value = 1;
             detector.recordFieldWrite(box, "value");
-            TelemetryRegistry.getAndUpdateAtomicInteger(count, c -> {
+            count.update().accept(c -> {
                 int call = calls.incrementAndGet();
                 if (lost && call == 1) {
-                    onItsOwnThread(() -> TelemetryRegistry.setAtomicInteger(count, 1));
+                    onItsOwnThread(() -> count.set().accept(1));
                 } else if (lost && call == 2) {
                     read.run();
                 }
@@ -2810,7 +3007,13 @@ class AgentHappensBeforeFeedTest {
         Thread runner = new Thread(() -> AgentConcurrencyUtilHooks.futureTaskRun(task));
         runner.start();
         runner.join();
-        assertEquals("v", AgentConcurrencyUtilHooks.get(new Caching(task, detector)));
+        Caching caching = new Caching(task, detector);
+        assertFalse(FinishedFutures.isCancelled(caching));
+        assertThrows(java.util.concurrent.TimeoutException.class,
+                () -> AgentConcurrencyUtilHooks.get(caching, 1, java.util.concurrent.TimeUnit.MILLISECONDS),
+                "nobody has asked yet, and a hook that did would complete it");
+        assertTrue(AgentConcurrencyUtilHooks.isDone(erased(caching)));
+        assertEquals("v", AgentConcurrencyUtilHooks.get(caching));
         assertFalse(detector.analyzeRaceConditions().hasIssues(), "the get came before the read");
     }
 

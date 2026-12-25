@@ -2,6 +2,7 @@ package se.deversity.asynctest.diagnostics;
 
 import org.junit.jupiter.api.Test;
 
+import java.lang.ref.WeakReference;
 import java.util.HashMap;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
@@ -9,10 +10,12 @@ import java.util.concurrent.ConcurrentSkipListMap;
 import java.util.function.BiFunction;
 import java.util.function.Function;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNotSame;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
  * Which maps get a per-key token: those whose atomic per-key updates are the JDK's own (#1245,
@@ -112,5 +115,68 @@ class AtomicMapUpdateTokensTest {
         assertNull(AtomicMapUpdateTokens.tokenFor(new HashMap<>(), "k"));
         assertNull(AtomicMapUpdateTokens.tokenFor(null, "k"));
         assertNull(AtomicMapUpdateTokens.tokenFor(new ConcurrentHashMap<>(), null));
+    }
+
+    @Test
+    void aLookFindsTheTokenOfAStoreAndMakesNone() {
+        Map<Object, Object> map = new ConcurrentHashMap<>();
+        assertNull(AtomicMapUpdateTokens.knownTokenFor(map, "k"), "a map nothing was stored in through a hook");
+        Object token = AtomicMapUpdateTokens.tokenFor(map, "k");
+        assertNotNull(token);
+        assertSame(token, AtomicMapUpdateTokens.knownTokenFor(map, new String("k".toCharArray())));
+        assertNull(AtomicMapUpdateTokens.knownTokenFor(map, "another"));
+        assertNull(AtomicMapUpdateTokens.knownTokenFor(new HashMap<>(), "k"));
+        assertNull(AtomicMapUpdateTokens.knownTokenFor(map, null));
+        assertNull(AtomicMapUpdateTokens.knownTokenFor(null, "k"));
+    }
+
+    /** Equal to every other, as the map must decide and nobody else. */
+    private static final class Key {
+        private static int compared;
+
+        @Override
+        public int hashCode() {
+            return 7;
+        }
+
+        @Override
+        public boolean equals(Object other) {
+            compared++;
+            return other instanceof Key;
+        }
+    }
+
+    @Test
+    void aKeyIsNeitherComparedNorKept() throws InterruptedException {
+        Map<Object, Object> map = new ConcurrentHashMap<>();
+        WeakReference<Object> key = new WeakReference<>(new Key());
+        Object token = AtomicMapUpdateTokens.tokenFor(map, key.get());
+        assertNotNull(token);
+        assertSame(token, AtomicMapUpdateTokens.tokenFor(map, new Key()), "the map locks by the hash code");
+        assertSame(token, AtomicMapUpdateTokens.knownTokenFor(map, new Key()));
+        assertEquals(0, Key.compared);
+        for (int i = 0; i < 100 && !key.refersTo(null); i++) {
+            System.gc();
+            Thread.sleep(20);
+        }
+        assertTrue(key.refersTo(null), "the program removed it, so it may go while the map lives on");
+        assertNotNull(map);
+    }
+
+    @Test
+    void aKeyThatThrowsIsLeftToTheMapsOwnCall() {
+        Map<Object, Object> map = new ConcurrentHashMap<>();
+        AtomicMapUpdateTokens.tokenFor(map, "k");
+        assertNull(AtomicMapUpdateTokens.knownTokenFor(map, new Object() {
+            @Override
+            public int hashCode() {
+                throw new IllegalStateException("the key's own");
+            }
+
+            @Override
+            public boolean equals(Object other) {
+                return this == other;
+            }
+        }));
     }
 }

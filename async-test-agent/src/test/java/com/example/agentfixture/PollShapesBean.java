@@ -4,6 +4,10 @@ import java.util.List;
 import java.util.Objects;
 import java.util.Queue;
 import java.util.concurrent.BlockingQueue;
+import java.util.concurrent.CompletionService;
+import java.util.concurrent.DelayQueue;
+import java.util.concurrent.Delayed;
+import java.util.concurrent.Future;
 import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
@@ -42,6 +46,20 @@ public final class PollShapesBean {
 
     public static void uncheckedBlocking(BlockingQueue<Runnable> queue) {
         queue.poll().run();
+    }
+
+    /** The poll of something else than a queue. */
+    public static Object uncheckedCompletion(CompletionService<Object> service) throws Exception {
+        return service.poll().get();
+    }
+
+    public static Object uncheckedCompletionThroughALocal(CompletionService<Object> service) throws Exception {
+        Future<Object> done = service.poll();
+        return done.get();
+    }
+
+    public static void uncheckedDelay(DelayQueue<Delayed> queue) {
+        queue.poll().getDelay(TimeUnit.SECONDS);
     }
 
     public static void checkedIfNull(Queue<Runnable> queue) {

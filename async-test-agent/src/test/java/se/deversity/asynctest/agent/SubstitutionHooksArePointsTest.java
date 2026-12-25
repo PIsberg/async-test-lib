@@ -7,7 +7,9 @@ import net.bytebuddy.jar.asm.Opcodes;
 import org.junit.jupiter.api.Test;
 import se.deversity.asynctest.AgentCollectionHooks;
 import se.deversity.asynctest.AgentConcurrencyUtilHooks;
+import se.deversity.asynctest.AgentForkJoinHooks;
 import se.deversity.asynctest.AgentSharedInstanceHooks;
+import se.deversity.asynctest.AgentThreadHooks;
 import se.deversity.asynctest.telemetry.TelemetryRegistry;
 
 import java.io.IOException;
@@ -73,21 +75,29 @@ class SubstitutionHooksArePointsTest {
             // rejectedExecution, which the pool calls, not the code under test (#1173); and the
             // agent's report, made while it weaves.
             "poolTask", "poolTaskOverrideWoven", "rejectionHandlerMade",
+            // At the start of a rejection handler, which the pool calls from the execute that was the point (#2290).
+            "refusing",
             // The super call inside a pool's own execute, remove or shutdownNow: the call that led to
             // the override was the point (#1238). And the agent's report of such a pool.
-            "superExecute", "superRemove", "superShutdownNow", "poolSuperCallsWoven",
+            "superExecute", "superRemove", "superShutdown", "superShutdownNow", "poolSuperCallsWoven",
             // The super call inside a pool's queue, reached from that same override or from the pool
             // itself, and the call before a cast that gives the queue a point already read (#2229).
             "superQueueOffer", "superQueuePut", "queueBehindView",
             // Inserted at the entry and before each return of a TimerTask's run(), which the timer
             // thread calls, not the code under test (#1351).
-            "timerTaskStarting", "timerTaskEnded");
+            "timerTaskStarting", "timerTaskEnded", "futureTaskDone",
+            // Around a compute(), which the pool or a thread that joins calls (#2290).
+            "computeStarting", "computeEnded",
+            // After a poll of a fork/join queue, with what it returned (#2290).
+            "polled", "collecting",
+            // Called with what a take from a queue returned, after the point the take is (#2290).
+            "tookFrom");
 
     @Test
     void everyCollectionWeaverHookReachesAPoint() {
         List<String> missing = new ArrayList<>();
         for (Class<?> hooks : List.of(AgentCollectionHooks.class, AgentConcurrencyUtilHooks.class,
-                AgentSharedInstanceHooks.class)) {
+                AgentSharedInstanceHooks.class, AgentForkJoinHooks.class)) {
             ClassCalls calls = ClassCalls.of(hooks);
             for (String method : calls.publicStatic) {
                 String name = method.substring(0, method.indexOf('('));
@@ -102,13 +112,16 @@ class SubstitutionHooksArePointsTest {
     }
 
     @Test
-    void everyRegistryHookTheFieldWeaverNamesReachesAPoint() {
+    void everyRegistryHookTheFieldWeaverNamesReachesAPoint() throws ClassNotFoundException {
         // The weaver builds a hook's name from the JDK method's and a suffix naming the receiver
         // ("compareAndSet" + "AtomicInteger"), so the suffixes are what its constant pool holds.
         Set<String> suffixes = new HashSet<>();
         Set<String> constants = new HashSet<>();
-        for (Class<?> member : FieldAccessWeaver.class.getNestMembers()) { // the visitors are nested
-            constants.addAll(stringConstants(member));
+        // The visitors are nested. What a handle's number goes to is named where its call is linked (#1317).
+        for (Class<?> names : List.of(FieldAccessWeaver.class, Class.forName("se.deversity.asynctest.telemetry.HandleSites"))) {
+            for (Class<?> member : names.getNestMembers()) {
+                constants.addAll(stringConstants(member));
+            }
         }
         for (String constant : constants) {
             if (constant.length() >= 3 && Character.isUpperCase(constant.charAt(0))
@@ -138,6 +151,19 @@ class SubstitutionHooksArePointsTest {
                 + " never reach ControlledSchedule.point(); a substituted atomic or field call there"
                 + " cannot be split by a seed. Add the point, or name the hook in"
                 + " INSERTED_OBSERVATIONS with the reason it observes rather than replaces: " + missing);
+    }
+
+    /**
+     * Of the hooks of a thread, those in place of a call that another thread finds, or that finds what another did: a loop that
+     * polls the flag has to let the other thread run.
+     */
+    @Test
+    void theInterruptHooksReachAPoint() {
+        ClassCalls calls = ClassCalls.of(AgentThreadHooks.class);
+        for (String hook : List.of("threadInterrupt", "threadIsInterrupted")) {
+            String method = calls.publicStatic.stream().filter(m -> m.startsWith(hook + "(")).findFirst().orElseThrow();
+            assertTrue(calls.reachesPoint(method, new HashSet<>()), hook + " must reach ControlledSchedule.point()");
+        }
     }
 
     /**

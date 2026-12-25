@@ -114,6 +114,10 @@ class DiscardedOfferWeavingTest {
             l.countDown();
         }
 
+        public static long getCount(CountDownLatch l) {
+            return l.getCount();
+        }
+
         public static void await(CountDownLatch l) throws InterruptedException {
             l.await();
         }
@@ -144,6 +148,14 @@ class DiscardedOfferWeavingTest {
 
         public static int arriveAndDeregister(java.util.concurrent.Phaser p) {
             return p.arriveAndDeregister();
+        }
+
+        public static int getPhase(java.util.concurrent.Phaser p) {
+            return p.getPhase();
+        }
+
+        public static boolean isTerminated(java.util.concurrent.Phaser p) {
+            return p.isTerminated();
         }
 
         public static int awaitAdvance(java.util.concurrent.Phaser p, int phase) {
@@ -740,6 +752,43 @@ class DiscardedOfferWeavingTest {
             return java.util.concurrent.CompletableFuture.supplyAsync(s, e);
         }
 
+        public static java.util.concurrent.CompletableFuture<Object> completeAsync(
+                java.util.concurrent.CompletableFuture<Object> x, java.util.function.Supplier<Object> s) {
+            return x.completeAsync(s);
+        }
+
+        public static java.util.concurrent.CompletableFuture<Object> completeAsync(
+                java.util.concurrent.CompletableFuture<Object> x, java.util.function.Supplier<Object> s,
+                java.util.concurrent.Executor e) {
+            return x.completeAsync(s, e);
+        }
+
+        public static java.util.concurrent.Future<Object> completionSubmit(
+                java.util.concurrent.CompletionService<Object> x, java.util.concurrent.Callable<Object> c) {
+            return x.submit(c);
+        }
+
+        public static java.util.concurrent.Future<Object> completionSubmit(
+                java.util.concurrent.CompletionService<Object> x, Runnable r, Object result) {
+            return x.submit(r, result);
+        }
+
+        public static java.util.concurrent.Future<Object> completionTake(
+                java.util.concurrent.CompletionService<Object> x) throws InterruptedException {
+            return x.take();
+        }
+
+        public static java.util.concurrent.Future<Object> completionPoll(
+                java.util.concurrent.CompletionService<Object> x) {
+            return x.poll();
+        }
+
+        public static java.util.concurrent.Future<Object> completionPoll(
+                java.util.concurrent.CompletionService<Object> x, long timeout,
+                java.util.concurrent.TimeUnit unit) throws InterruptedException {
+            return x.poll(timeout, unit);
+        }
+
         public static java.util.concurrent.CompletableFuture<Void> allOf(
                 java.util.concurrent.CompletableFuture<?>[] children) {
             return java.util.concurrent.CompletableFuture.allOf(children);
@@ -755,8 +804,46 @@ class DiscardedOfferWeavingTest {
             return receiver.copy();
         }
 
+        public static java.util.concurrent.CompletionStage<Object> minimalCompletionStage(
+                java.util.concurrent.CompletableFuture<Object> receiver) {
+            return receiver.minimalCompletionStage();
+        }
+
+        public static java.util.concurrent.CompletableFuture<Object> toCompletableFuture(
+                java.util.concurrent.CompletionStage<Object> receiver) {
+            return receiver.toCompletableFuture();
+        }
+
         public static boolean isDone(java.util.concurrent.Future<?> receiver) {
             return receiver.isDone();
+        }
+
+        public static boolean isCancelled(java.util.concurrent.Future<?> receiver) {
+            return receiver.isCancelled();
+        }
+
+        public static java.util.concurrent.Future.State state(java.util.concurrent.Future<?> receiver) {
+            return receiver.state();
+        }
+
+        public static Object resultNow(java.util.concurrent.Future<Object> receiver) {
+            return receiver.resultNow();
+        }
+
+        public static Throwable exceptionNow(java.util.concurrent.Future<?> receiver) {
+            return receiver.exceptionNow();
+        }
+
+        public static Object getNow(java.util.concurrent.CompletableFuture<Object> receiver, Object valueIfAbsent) {
+            return receiver.getNow(valueIfAbsent);
+        }
+
+        public static boolean isCompletedExceptionally(java.util.concurrent.CompletableFuture<?> receiver) {
+            return receiver.isCompletedExceptionally();
+        }
+
+        public static boolean cancel(java.util.concurrent.Future<?> receiver, boolean mayInterruptIfRunning) {
+            return receiver.cancel(mayInterruptIfRunning);
         }
 
         public static java.util.List<java.util.concurrent.Future<Object>> invokeAll(
@@ -789,6 +876,22 @@ class DiscardedOfferWeavingTest {
 
         public static java.util.List<Runnable> shutdownNow(java.util.concurrent.ExecutorService receiver) {
             return receiver.shutdownNow();
+        }
+
+        public static void shutdown(java.util.concurrent.ExecutorService receiver) {
+            receiver.shutdown();
+        }
+
+        public static boolean isShutdown(java.util.concurrent.ExecutorService receiver) {
+            return receiver.isShutdown();
+        }
+
+        public static boolean isTerminating(java.util.concurrent.ThreadPoolExecutor receiver) {
+            return receiver.isTerminating();
+        }
+
+        public static boolean isTerminating(java.util.concurrent.ForkJoinPool receiver) {
+            return receiver.isTerminating();
         }
 
         public static boolean awaitTermination(java.util.concurrent.ExecutorService receiver,

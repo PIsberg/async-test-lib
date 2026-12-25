@@ -955,10 +955,10 @@ class CorpusAgentPairLaneTest {
     }
 
     /**
-     * Maps a fresh segment, has a reader thread read it, waits for that thread with
+     * Maps a fresh segment, has a reader thread read it and say so in an opaque flag, waits with
      * {@code waitForReader}, and unmaps the segment through the cleaner.
      */
-    private static void mapReadAndUnmap(java.util.function.Consumer<Thread> waitForReader) {
+    private static void mapReadAndUnmap(java.util.function.BiConsumer<Thread, AtomicBoolean> waitForReader) {
         java.nio.MappedByteBuffer segment;
         try {
             java.nio.file.Path file = java.nio.file.Files.createTempFile("corpus-segment", ".bin");
@@ -970,45 +970,49 @@ class CorpusAgentPairLaneTest {
         } catch (IOException e) {
             throw new UncheckedIOException(e);
         }
+        AtomicBoolean read = new AtomicBoolean();
         Thread reader = new Thread(() -> {
             if (segment.getInt(0) != 0) {
                 throw new IllegalStateException("a fresh segment reads zeros");
             }
+            read.setOpaque(true);
         }, "corpus-segment-reader");
         reader.start();
-        waitForReader.accept(reader);
+        waitForReader.accept(reader, read);
         UNSAFE.invokeCleaner(segment);
     }
 
     /**
-     * The closer waits until the reader's state reads TERMINATED and then unmaps: the read has
-     * finished, so nothing faults here, but Thread.getState is no synchronization action, so no
+     * The closer waits until the reader has set an opaque flag and then unmaps: the read has
+     * finished, so nothing faults here, but an opaque access is no synchronization action, so no
      * happens-before edge orders the unmap after the read. A closer that waits a pause, or polls a
      * status nothing publishes, is the same unordered unmap with the fault left to the schedule.
+     * Thread.getState would not do: whoever finds a thread TERMINATED comes after its last action
+     * (JLS 17.4.4), as after an isAlive that answers false.
      */
     @AsyncTest(threads = THREADS, invocations = INVOCATIONS, timeoutMs = 20_000, detectAll = true)
     void agent_mappedBuffer_unmapsOnceTheReaderLooksDone() {
-        counted(() -> mapReadAndUnmap(reader -> {
-            while (reader.getState() != Thread.State.TERMINATED) {
+        counted(() -> mapReadAndUnmap((reader, read) -> {
+            while (!read.getOpaque()) {
                 Thread.onSpinWait();
             }
         }));
     }
 
     /**
-     * The same segment and the same state wait, after joining the reader: the join orders the unmap
+     * The same segment and the same wait, after joining the reader: the join orders the unmap
      * after the read, and the wait then passes at once.
      */
     @AsyncTest(threads = THREADS, invocations = INVOCATIONS, timeoutMs = 20_000, detectAll = true)
     void agent_mappedBuffer_unmapsAfterJoiningTheReader() {
-        counted(() -> mapReadAndUnmap(reader -> {
+        counted(() -> mapReadAndUnmap((reader, read) -> {
             try {
                 reader.join();
             } catch (InterruptedException e) {
                 Thread.currentThread().interrupt();
                 throw new IllegalStateException(e);
             }
-            while (reader.getState() != Thread.State.TERMINATED) {
+            while (!read.getOpaque()) {
                 Thread.onSpinWait();
             }
         }));

@@ -87,9 +87,11 @@ class PerturbationAdoptionTest {
         // pause runs its drawn 20 us to 1 ms, and splits the window only when it outlasts the other
         // thread's start. On Windows parkNanos rounds every pause up to the 1 ms timer tick: 99 to
         // 100 of 100, also with 16 busy loops beside it. Linux keeps the short ones short: 39 of 100
-        // once on CI's JDK 21 leg, against 2 plain, which is still the split this test is for.
+        // once on CI's JDK 21 leg, against 2 plain, which is still the split this test is for. A busy
+        // Windows runner lost one in 37 plain rounds once, against 100, so what the pauses add is asked
+        // for, not a multiple of the plain rounds, which past 33 of them no run could reach.
         System.out.println("perturbation.adoption perturbed=" + perturbed + " plain=" + plain);
-        assertTrue(perturbed >= ROUNDS / 4 && perturbed > 3 * plain, "perturbed runs lost an update in "
+        assertTrue(perturbed - plain >= ROUNDS / 4, "perturbed runs lost an update in "
                 + perturbed + " of " + ROUNDS + " rounds, plain runs in " + plain);
     }
 

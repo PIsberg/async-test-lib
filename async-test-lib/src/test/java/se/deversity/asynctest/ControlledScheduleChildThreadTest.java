@@ -84,6 +84,27 @@ class ControlledScheduleChildThreadTest {
         return !rounds.isEmpty() && rounds.get(rounds.size() - 1).contains("escapes=0");
     }
 
+    /** A worker that polls its child, in one of two ways, lets the child run: the turn is handed on inside the schedule. */
+    @Test
+    void aWorkerPollingItsChildHandsOnTheTurn() throws Throwable {
+        for (boolean byState : new boolean[] {true, false}) {
+            int exact = 0;
+            for (long seed = 1; seed <= 10; seed++) {
+                AsyncTestRunner.run(AsyncTestConfig.builder().threads(1).invocations(1).replaySeed(seed)
+                        .controlledSchedule(true).timeoutMs(60_000).licenseMockMode(true).build(), () -> {
+                    Thread child = new Thread(AsyncTestContext::schedulePoint, "child");
+                    AgentThreadHooks.threadStart(child);
+                    while (byState ? AgentThreadHooks.threadGetState(child) != Thread.State.TERMINATED
+                            : AgentThreadHooks.threadIsAlive(child)) {
+                        Thread.onSpinWait();
+                    }
+                });
+                exact += lastRoundExact() ? 1 : 0;
+            }
+            assertTrue(exact >= 8, "only " + exact + " of 10 rounds ran with no escape: " + rounds());
+        }
+    }
+
     /**
      * Exact replay is promised only for a round no worker escaped (#1022), so seeds are chosen and
      * replays compared only from escape-free rounds, as the agent's

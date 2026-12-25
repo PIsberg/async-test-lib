@@ -6,12 +6,23 @@ import java.util.List;
 import java.util.Map;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.concurrent.atomic.AtomicStampedReference;
 
 import org.junit.jupiter.api.Test;
 
 import static org.junit.jupiter.api.Assertions.*;
 
 class ABAProblemDetectorTest {
+
+    /** A woven {@code AtomicReference.compareAndSet}, as its hook runs it. */
+    private static <T> boolean swap(ABAProblemDetector.AgentSlot slot, AtomicReference<T> atomic, Object expected,
+                                    Object update) {
+        return slot.compareAndSet(atomic, null, 0, expected, update, (holder, selector, index, seen, next) -> {
+            @SuppressWarnings("unchecked")
+            AtomicReference<Object> reference = (AtomicReference<Object>) holder;
+            return reference.compareAndSet(seen, next);
+        });
+    }
 
     /** Runs {@code body} on another thread and waits for it: the "other thread" of an ABA. */
     private static void onAnotherThread(Runnable body) throws InterruptedException {
@@ -612,7 +623,7 @@ class ABAProblemDetectorTest {
         read.countDown();
         away.join();
         back.join();
-        assertTrue(slot.compareAndSet(head, seen, c));
+        assertTrue(swap(slot, head, seen, c));
         assertFalse(ranBefore.analyzeABA().hasIssues(),
             "the toggle ran before the read and was recorded before it: " + ranBefore.analyzeABA());
 
@@ -623,12 +634,54 @@ class ABAProblemDetectorTest {
         onAnotherThread(() -> slot2.set(head2, b));       // ... then the whole toggle
         onAnotherThread(() -> {
             a.next = b;                                   // A comes back over a different node (#1325)
-            slot2.compareAndSet(head2, b, a);
+            swap(slot2, head2, b, a);
         });
-        assertTrue(slot2.compareAndSet(head2, seen2, c));
+        assertTrue(swap(slot2, head2, seen2, c));
         assertTrue(ranAfter.analyzeABA().hasIssues(), "the real ABA: " + ranAfter.analyzeABA());
         assertTrue(ranAfter.analyzeABA().toString().contains("expected A, set to C"),
             ranAfter.analyzeABA().toString());
+    }
+
+    @Test
+    @SuppressWarnings("deprecation") // the methods 1.16.0 had, which still do what they did
+    void theOlderFormsJudgeAsTheNewerDo() throws InterruptedException {
+        Node a = new Node("A");
+        Node b = new Node("B");
+        ABAProblemDetector detector = new ABAProblemDetector();
+        AtomicReference<Object> head = erased(new AtomicReference<>(a));
+        ABAProblemDetector.AgentSlot slot = detector.agentSlot(head);
+        Object seen = slot.get(head);
+        onAnotherThread(() -> slot.set(head, b));
+        onAnotherThread(() -> {
+            a.next = b;
+            assertTrue(slot.compareAndSet(head, b, a));
+        });
+        assertFalse(slot.compareAndSet(head, b, "C"), "the head is A");
+        assertTrue(slot.compareAndSet(head, seen, "C"));
+        assertFalse(detector.analyzeABA().hasIssues(), "the attempt that failed used up the read: " + detector.analyzeABA());
+
+        AtomicReference<Object> head2 = erased(new AtomicReference<>(a));
+        ABAProblemDetector.AgentSlot slot2 = detector.agentSlot(head2);
+        slot2.get(head2);
+        onAnotherThread(() -> slot2.set(head2, b));
+        onAnotherThread(() -> {
+            a.next = null;
+            slot2.set(head2, a);
+        });
+        assertTrue(slot2.compareAndSet(head2, a, "C"));
+        assertTrue(detector.analyzeABA().hasIssues(), "the real one: " + detector.analyzeABA());
+
+        ABAProblemDetector stamps = new ABAProblemDetector();
+        AtomicStampedReference<Object> stamped = new AtomicStampedReference<>(a, 5);
+        ABAProblemDetector.AgentSlot slot3 = stamps.agentSlot(stamped);
+        assertSame(a, slot3.getStampedReference(stamped));
+        onAnotherThread(() -> slot3.setStamped(stamped, b, 5));
+        onAnotherThread(() -> {
+            a.next = b;
+            slot3.setStamped(stamped, a, 5);
+        });
+        assertTrue(slot3.compareAndSetStamped(stamped, a, b, 5, 5, false));
+        assertTrue(stamps.analyzeABA().hasIssues(), "its read counts: " + stamps.analyzeABA());
     }
 
     @Test
@@ -643,7 +696,7 @@ class ABAProblemDetectorTest {
             Object seen = slot.get(state);
             onAnotherThread(() -> slot.set(state, "busy"));
             onAnotherThread(() -> slot.set(state, idle));
-            assertTrue(slot.compareAndSet(state, seen, "busy"));
+            assertTrue(swap(slot, state, seen, "busy"));
             assertFalse(detector.analyzeABA().hasIssues(),
                 idle.getClass().getSimpleName() + " carries no state: " + detector.analyzeABA());
         }
@@ -668,10 +721,10 @@ class ABAProblemDetectorTest {
         onAnotherThread(() -> {
             Node c = new Node("C");
             c.next = a;
-            slot.compareAndSet(head, a, c);                         // ... a push lands on top ...
-            slot.compareAndSet(head, c, c.next);                    // ... and is popped again
+            swap(slot, head, a, c);                         // ... a push lands on top ...
+            swap(slot, head, c, c.next);                    // ... and is popped again
         });
-        assertTrue(slot.compareAndSet(head, seen, next));
+        assertTrue(swap(slot, head, seen, next));
         assertFalse(detector.analyzeABA().hasIssues(),
             "A.next is what the pop read, so swapping the head for it is right: " + detector.analyzeABA());
     }
@@ -691,12 +744,12 @@ class ABAProblemDetectorTest {
         Object seen = slot.get(head);
         Node next = ((Node) seen).next;                             // B, about to leave the stack
         onAnotherThread(() -> {
-            slot.compareAndSet(head, a, b);                         // pop A
-            slot.compareAndSet(head, b, c);                         // pop B
+            swap(slot, head, a, b);                         // pop A
+            swap(slot, head, b, c);                         // pop B
             a.next = c;
-            slot.compareAndSet(head, c, a);                         // push A back, over C
+            swap(slot, head, c, a);                         // push A back, over C
         });
-        assertTrue(slot.compareAndSet(head, seen, next), "the swap puts the popped B back on the stack");
+        assertTrue(swap(slot, head, seen, next), "the swap puts the popped B back on the stack");
         assertTrue(detector.analyzeABA().toString().contains("expected A, set to B"),
             detector.analyzeABA().toString());
     }
@@ -722,9 +775,9 @@ class ABAProblemDetectorTest {
         /** Another thread takes the head away, points {@code b} at {@code bNext} and brings A back. */
         void bringBackOver(Node bNext) throws InterruptedException {
             onAnotherThread(() -> {
-                slot.compareAndSet(head, a, b);
+                swap(slot, head, a, b);
                 b.next = bNext;
-                slot.compareAndSet(head, b, a);
+                swap(slot, head, b, a);
             });
         }
     }
@@ -740,7 +793,7 @@ class ABAProblemDetectorTest {
         Object seen = stack.slot.get(stack.head);
         Node afterNext = ((Node) seen).next.next;
         stack.bringBackOver(stack.d);
-        assertTrue(stack.slot.compareAndSet(stack.head, seen, afterNext), "the swap brings the popped C back");
+        assertTrue(swap(stack.slot, stack.head, seen, afterNext), "the swap brings the popped C back");
         assertTrue(stack.detector.analyzeABA().toString().contains("expected A, set to C"),
             stack.detector.analyzeABA().toString());
     }
@@ -751,7 +804,7 @@ class ABAProblemDetectorTest {
         Object seen = stack.slot.get(stack.head);
         Node afterNext = ((Node) seen).next.next;
         stack.bringBackOver(stack.c);
-        assertTrue(stack.slot.compareAndSet(stack.head, seen, afterNext));
+        assertTrue(swap(stack.slot, stack.head, seen, afterNext));
         assertFalse(stack.detector.analyzeABA().hasIssues(),
             "A leads to B leads to C, as the swap read: " + stack.detector.analyzeABA());
     }
@@ -763,7 +816,7 @@ class ABAProblemDetectorTest {
         Object seen = stack.slot.get(stack.head);
         Node next = ((Node) seen).next;
         stack.bringBackOver(stack.d);
-        assertTrue(stack.slot.compareAndSet(stack.head, seen, next));
+        assertTrue(swap(stack.slot, stack.head, seen, next));
         assertFalse(stack.detector.analyzeABA().hasIssues(),
             "A.next is still B, so popping A is right: " + stack.detector.analyzeABA());
     }
@@ -777,7 +830,7 @@ class ABAProblemDetectorTest {
         stack.a.down = other;
         Object seen = stack.slot.get(stack.head);
         stack.bringBackOver(stack.d);
-        assertTrue(stack.slot.compareAndSet(stack.head, seen, stack.c));
+        assertTrue(swap(stack.slot, stack.head, seen, stack.c));
         assertFalse(stack.detector.analyzeABA().hasIssues(),
             "A.down.next is still C: " + stack.detector.analyzeABA());
     }
@@ -791,13 +844,13 @@ class ABAProblemDetectorTest {
         DeepStack relinked = new DeepStack();
         Object seen = relinked.slot.get(relinked.head);
         onAnotherThread(() -> {
-            relinked.slot.compareAndSet(relinked.head, relinked.a, relinked.b);
+            swap(relinked.slot, relinked.head, relinked.a, relinked.b);
             relinked.a.next = relinked.d;
-            relinked.slot.compareAndSet(relinked.head, relinked.b, relinked.a);
+            swap(relinked.slot, relinked.head, relinked.b, relinked.a);
         });
         Node fresh = new Node("fresh");
         fresh.next = (Node) seen;
-        assertTrue(relinked.slot.compareAndSet(relinked.head, seen, fresh));
+        assertTrue(swap(relinked.slot, relinked.head, seen, fresh));
         assertFalse(relinked.detector.analyzeABA().hasIssues(),
             "a push over A is right whatever A leads to: " + relinked.detector.analyzeABA());
 
@@ -805,7 +858,7 @@ class ABAProblemDetectorTest {
         Object head = reused.slot.get(reused.head);
         reused.bringBackOver(reused.d);
         reused.c.next = (Node) head;                                // C, popped by the other thread, pushed again
-        assertTrue(reused.slot.compareAndSet(reused.head, head, reused.c));
+        assertTrue(swap(reused.slot, reused.head, head, reused.c));
         assertFalse(reused.detector.analyzeABA().hasIssues(),
             "C is pushed over A, not taken from behind it: " + reused.detector.analyzeABA());
     }
@@ -818,11 +871,11 @@ class ABAProblemDetectorTest {
         Object seen = stack.slot.get(stack.head);
         Node next = ((Node) seen).next;
         onAnotherThread(() -> {
-            stack.slot.compareAndSet(stack.head, stack.a, stack.c);
+            swap(stack.slot, stack.head, stack.a, stack.c);
             stack.a.next = stack.c;
-            stack.slot.compareAndSet(stack.head, stack.c, stack.a);
+            swap(stack.slot, stack.head, stack.c, stack.a);
         });
-        assertTrue(stack.slot.compareAndSet(stack.head, seen, next), "the swap brings the popped B back");
+        assertTrue(swap(stack.slot, stack.head, seen, next), "the swap brings the popped B back");
         assertTrue(stack.detector.analyzeABA().toString().contains("expected A, set to B"),
             stack.detector.analyzeABA().toString());
     }
@@ -845,11 +898,11 @@ class ABAProblemDetectorTest {
         stack.a.holder = cluster;
         Object seen = stack.slot.get(stack.head);
         onAnotherThread(() -> {
-            stack.slot.compareAndSet(stack.head, stack.a, stack.b);
+            swap(stack.slot, stack.head, stack.a, stack.b);
             cluster.last = null;
-            stack.slot.compareAndSet(stack.head, stack.b, stack.a);
+            swap(stack.slot, stack.head, stack.b, stack.a);
         });
-        assertTrue(stack.slot.compareAndSet(stack.head, seen, mine));
+        assertTrue(swap(stack.slot, stack.head, seen, mine));
         assertFalse(stack.detector.analyzeABA().hasIssues(), stack.detector.analyzeABA().toString());
     }
 
@@ -875,11 +928,11 @@ class ABAProblemDetectorTest {
         ABAProblemDetector.AgentSlot slot = detector.agentSlot(head);
         Object seen = slot.get(head);
         onAnotherThread(() -> {
-            slot.compareAndSet(head, first, second);
+            swap(slot, head, first, second);
             second.next = null;
-            slot.compareAndSet(head, second, first);
+            swap(slot, head, second, first);
         });
-        assertTrue(slot.compareAndSet(head, seen, first.skip));
+        assertTrue(swap(slot, head, seen, first.skip));
         assertFalse(detector.analyzeABA().hasIssues(), "first.skip is as read: " + detector.analyzeABA());
     }
 
@@ -892,11 +945,11 @@ class ABAProblemDetectorTest {
         fresh.next = (Node) seen;
         fresh.down = ((Node) seen).next;                            // B, two below the new head
         onAnotherThread(() -> {
-            stack.slot.compareAndSet(stack.head, stack.a, stack.b);
+            swap(stack.slot, stack.head, stack.a, stack.b);
             stack.a.next = stack.d;
-            stack.slot.compareAndSet(stack.head, stack.b, stack.a);
+            swap(stack.slot, stack.head, stack.b, stack.a);
         });
-        assertTrue(stack.slot.compareAndSet(stack.head, seen, fresh));
+        assertTrue(swap(stack.slot, stack.head, seen, fresh));
         assertTrue(stack.detector.analyzeABA().hasIssues(), "fresh.down is a node that left the stack");
     }
 
@@ -909,7 +962,7 @@ class ABAProblemDetectorTest {
         Node fresh = new Node("fresh");
         fresh.next = (Node) seen;
         stack.c.next = fresh;
-        assertTrue(stack.slot.compareAndSet(stack.head, seen, stack.c));
+        assertTrue(swap(stack.slot, stack.head, seen, stack.c));
         assertFalse(stack.detector.analyzeABA().hasIssues(), stack.detector.analyzeABA().toString());
     }
 
@@ -921,7 +974,7 @@ class ABAProblemDetectorTest {
         Object seen = stack.slot.get(stack.head);
         Node afterNext = ((Node) seen).next.next;
         stack.bringBackOver(stack.d);
-        assertTrue(stack.slot.compareAndSet(stack.head, seen, afterNext));
+        assertTrue(swap(stack.slot, stack.head, seen, afterNext));
         assertTrue(stack.detector.analyzeABA().toString().contains("expected A, set to C"),
             stack.detector.analyzeABA().toString());
     }
@@ -935,11 +988,11 @@ class ABAProblemDetectorTest {
         fresh.next = (Node) seen;
         fresh.size = ((Node) seen).size + 1;
         onAnotherThread(() -> {
-            stack.slot.compareAndSet(stack.head, stack.a, stack.b);
+            swap(stack.slot, stack.head, stack.a, stack.b);
             stack.a.size = 7;
-            stack.slot.compareAndSet(stack.head, stack.b, stack.a);
+            swap(stack.slot, stack.head, stack.b, stack.a);
         });
-        assertTrue(stack.slot.compareAndSet(stack.head, seen, fresh));
+        assertTrue(swap(stack.slot, stack.head, seen, fresh));
         assertTrue(stack.detector.analyzeABA().hasIssues(), "the new size was computed from the old one");
     }
 
@@ -952,10 +1005,10 @@ class ABAProblemDetectorTest {
         stack.slot.set(stack.head, lone);
         Object seen = stack.slot.get(stack.head);
         onAnotherThread(() -> {
-            stack.slot.compareAndSet(stack.head, lone, stack.a);
-            stack.slot.compareAndSet(stack.head, stack.a, lone);
+            swap(stack.slot, stack.head, lone, stack.a);
+            swap(stack.slot, stack.head, stack.a, lone);
         });
-        assertTrue(stack.slot.compareAndSet(stack.head, seen, stack.c));
+        assertTrue(swap(stack.slot, stack.head, seen, stack.c));
         assertFalse(stack.detector.analyzeABA().hasIssues(), stack.detector.analyzeABA().toString());
     }
 
@@ -969,7 +1022,7 @@ class ABAProblemDetectorTest {
             Object seen = slot.get(ref);
             onAnotherThread(() -> slot.set(ref, "elsewhere"));
             onAnotherThread(() -> slot.set(ref, value));
-            assertTrue(slot.compareAndSet(ref, seen, "next"));
+            assertTrue(swap(slot, ref, seen, "next"));
             assertTrue(detector.analyzeABA().hasIssues(),
                 value.getClass().getSimpleName() + " may have changed while it was away");
         }
@@ -998,7 +1051,7 @@ class ABAProblemDetectorTest {
         Object seen = slot.get(state);
         onAnotherThread(() -> slot.set(state, "elsewhere"));
         onAnotherThread(() -> slot.set(state, value));
-        assertTrue(slot.compareAndSet(state, seen, "next"));
+        assertTrue(swap(slot, state, seen, "next"));
         return detector.analyzeABA().hasIssues();
     }
 
@@ -1041,7 +1094,7 @@ class ABAProblemDetectorTest {
             a.next = new Node("X");                       // what makes the A-B-A one that hurts (#1325)
             slot.set(head, a);
         });
-        assertTrue(slot.compareAndSet(head, seen, new Node("C")));
+        assertTrue(swap(slot, head, seen, new Node("C")));
         List<GradedFindings.Grade> observed = DetectorTrust.clampToCap("ABAProblemDetector",
                 ((GradedFindings) (Object) agent.analyzeABA()).grades());
         assertEquals(1, observed.size(), "one finding: " + observed);
@@ -1075,7 +1128,7 @@ class ABAProblemDetectorTest {
         Object seen = slot.get(head);
         slot.set(head, b);                                // this thread's own toggle
         slot.set(head, a);
-        assertTrue(slot.compareAndSet(head, seen, b));
+        assertTrue(swap(slot, head, seen, b));
         assertFalse(own.analyzeABA().hasIssues(), "a thread is not surprised by its own toggle");
 
         ABAProblemDetector nextRound = new ABAProblemDetector();
@@ -1087,7 +1140,7 @@ class ABAProblemDetectorTest {
             slot2.set(head2, a);
         });
         nextRound.markInvocationStart();                  // the read belongs to the last round
-        assertTrue(slot2.compareAndSet(head2, stale, b));
+        assertTrue(swap(slot2, head2, stale, b));
         assertFalse(nextRound.analyzeABA().hasIssues(), "a round start drops the premise (#810)");
 
         ABAProblemDetector failed = new ABAProblemDetector();
@@ -1096,11 +1149,32 @@ class ABAProblemDetectorTest {
         Object premise = slot3.get(head3);
         onAnotherThread(() -> {
             slot3.set(head3, b);
+            a.next = b;                                   // so a swap judged by that read would be an A-B-A
             slot3.set(head3, a);
         });
-        assertFalse(slot3.compareAndSet(head3, b, a), "a failed attempt swaps nothing ...");
-        assertTrue(slot3.compareAndSet(head3, premise, b));
+        assertFalse(swap(slot3, head3, b, a), "a failed attempt swaps nothing ...");
+        slot3.refused();
+        assertTrue(swap(slot3, head3, premise, b));
         assertFalse(failed.analyzeABA().hasIssues(), "... and still uses up its premise");
+    }
+
+    @Test
+    void underTheAgentASwapTriedAgainIsJudgedByTheReadBeforeTheFirstAttempt() throws InterruptedException {
+        Node a = new Node("A");
+        Node b = new Node("B");
+        Node c = new Node("C");
+        ABAProblemDetector detector = new ABAProblemDetector();
+        AtomicReference<Object> head = erased(new AtomicReference<>(a));
+        ABAProblemDetector.AgentSlot slot = detector.agentSlot(head);
+        Object seen = slot.get(head);
+        onAnotherThread(() -> slot.set(head, b));
+        assertFalse(swap(slot, head, seen, c), "the value had moved away");
+        onAnotherThread(() -> {
+            a.next = b;                                   // A comes back over a different node
+            slot.set(head, a);
+        });
+        assertTrue(swap(slot, head, seen, c), "and was back when the hook tried again");
+        assertTrue(detector.analyzeABA().hasIssues(), "one compare-and-set to the program, and an A-B-A");
     }
 
     @Test
@@ -1117,7 +1191,7 @@ class ABAProblemDetectorTest {
         slot.setRelease(atomic, a);
         assertSame(a, atomic.get());
         assertSame(a, slot.getAndSet(atomic, b));
-        assertFalse(slot.compareAndSet(atomic, a, b));
+        assertFalse(swap(slot, atomic, a, b));
         assertSame(b, atomic.get());
         detector.disable();
         assertNull(detector.agentSlot(atomic), "a disabled detector takes no records");
@@ -1146,7 +1220,7 @@ class ABAProblemDetectorTest {
         Object seen = slot.get(status);
         onAnotherThread(() -> slot.set(status, DrainStatus.IDLE));
         onAnotherThread(() -> slot.set(status, DrainStatus.PROCESSING));
-        assertTrue(slot.compareAndSet(status, seen, DrainStatus.IDLE));
+        assertTrue(swap(slot, status, seen, DrainStatus.IDLE));
         assertFalse(detector.analyzeABA().hasIssues(),
             "PROCESSING came back as the same constant: " + detector.analyzeABA());
     }
@@ -1187,7 +1261,7 @@ class ABAProblemDetectorTest {
                 own.store(slot, head, b);
                 own.store(slot, head, a);
             }
-            assertTrue(slot.compareAndSet(head, seen, b));
+            assertTrue(swap(slot, head, seen, b));
             assertEquals(own == null, detector.analyzeABA().hasIssues(),
                 each.getKey() + ": " + detector.analyzeABA());
         }

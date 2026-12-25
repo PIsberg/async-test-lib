@@ -850,7 +850,7 @@ public class ABAProblemDetector implements RoundScoped {
          */
         public boolean compareAndSet(Object holder, @Nullable Object selector, int index,
                                      @Nullable Object expected, @Nullable Object update, SlotSwap swap) {
-            // Outside the lock, as in compareAndSet(AtomicReference, ...): it may load classes.
+            // Outside the lock, since it may load classes.
             boolean stateful = canCarryState(expected);
             boolean push = stateful && SwappedValues.leadsTo(update, expected);
             synchronized (lock) {
@@ -896,12 +896,13 @@ public class ABAProblemDetector implements RoundScoped {
         }
 
         /**
-         * Performs {@code AtomicStampedReference.getReference()}, recorded as {@link #getStamped}
-         * records: the reference with the stamp it held at that moment.
+         * Performs {@code AtomicStampedReference.getReference()}, recorded as {@link #getStamped} records.
          *
          * @param atomic the atomic this slot describes
          * @return the reference
+         * @deprecated since 1.17.0 — use {@link #getStamped}, which hands out the stamp as well.
          */
+        @Deprecated(since = "1.17.0")
         public @Nullable Object getStampedReference(AtomicStampedReference<Object> atomic) {
             int[] stamp = new int[1];
             synchronized (lock) {
@@ -954,6 +955,20 @@ public class ABAProblemDetector implements RoundScoped {
         }
 
         /**
+         * Records a {@code set} of the pair the atomic held at that moment, which stored nothing: it is the calling
+         * thread's own store all the same, after which its next compare-and-set follows this and not its last read.
+         *
+         * @param value the reference set
+         * @param stamp the stamp set
+         * @since 1.17.0
+         */
+        public void setAgain(@Nullable Object value, int stamp) {
+            synchronized (lock) {
+                changed(value, stamp, value, stamp);
+            }
+        }
+
+        /**
          * Performs {@code AtomicStampedReference.attemptStamp}, recorded, when it took, as a change
          * of the stamp alone.
          *
@@ -971,6 +986,22 @@ public class ABAProblemDetector implements RoundScoped {
                     changed(current, oldStamp[0], current, newStamp);
                 }
                 return set;
+            }
+        }
+
+        /**
+         * The calling thread's compare-and-set of this slot failed, so whatever it swaps in next is judged by what it
+         * reads next. Until then a lost attempt keeps the read it was made on: a hook that tries again on its caller's
+         * behalf is still making that one compare-and-set.
+         *
+         * @since 1.17.0
+         */
+        public void refused() {
+            synchronized (lock) {
+                Premise mine = premiseOf(Thread.currentThread().threadId());
+                if (mine != null) {
+                    mine.live = false;
+                }
             }
         }
 
@@ -1001,7 +1032,9 @@ public class ABAProblemDetector implements RoundScoped {
                             ? new Object[] {expected, update, expectedStamp, newStamp}
                             : new Object[] {expected, update});
                 }
-                mine.live = false;
+                if (swapped) {
+                    mine.live = false;
+                }
             }
             if (swapped) {
                 changed(expected, expectedStamp, update, newStamp);
@@ -1327,27 +1360,24 @@ public class ABAProblemDetector implements RoundScoped {
         }
 
         /**
-         * Performs {@code AtomicReference.compareAndSet}, judged against the calling thread's
-         * premise and recorded, when it swapped, as a change from {@code expected}. Either way the
-         * premise is used up: a retry reads again.
+         * Performs {@code AtomicReference.compareAndSet}, judged against the calling thread's premise, which is used up
+         * whether it swapped or not.
          *
          * @param atomic   the atomic this slot describes
          * @param expected the reference the atomic must hold
          * @param update   the reference to store
          * @return whether it swapped
+         * @deprecated since 1.17.0 — use {@link #compareAndSet(Object, Object, int, Object, Object, SlotSwap)}, and
+         *             {@link #refused} once the caller gives up.
          */
-        @SuppressWarnings("ReferenceEquality") // the atomic compares identity, so this does too
-        public boolean compareAndSet(AtomicReference<Object> atomic, @Nullable Object expected,
-                                     @Nullable Object update) {
-            // Outside the lock: the first answer for a class reads its fields, which may load
-            // classes, and nothing that can load a class runs under this lock.
-            boolean stateful = canCarryState(expected);
-            boolean push = stateful && SwappedValues.leadsTo(update, expected);
-            synchronized (lock) {
-                boolean swapped = atomic.compareAndSet(expected, update);
-                judgeCompareAndSet(expected, update, swapped, stateful, push);
-                return swapped;
+        @Deprecated(since = "1.17.0")
+        public boolean compareAndSet(AtomicReference<Object> atomic, @Nullable Object expected, @Nullable Object update) {
+            boolean swapped = compareAndSet(atomic, null, 0, expected, update,
+                    (holder, selector, index, seen, next) -> atomic.compareAndSet(seen, next));
+            if (!swapped) {
+                refused();
             }
+            return swapped;
         }
 
         /** Records the calling thread's read and returns its premise. Call holding {@link #lock}. */

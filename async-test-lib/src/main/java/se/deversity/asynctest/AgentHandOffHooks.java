@@ -1,15 +1,20 @@
 package se.deversity.asynctest;
 
+import java.lang.ref.WeakReference;
 import java.util.Arrays;
-import java.util.Collections;
-import java.util.Map;
+import java.util.IdentityHashMap;
+import java.util.List;
+import java.util.Objects;
 import java.util.TimerTask;
-import java.util.WeakHashMap;
 import java.util.concurrent.Callable;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionStage;
+import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ForkJoinPool;
 import java.util.concurrent.ForkJoinWorkerThread;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.FutureTask;
+import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.function.BiConsumer;
 import java.util.function.BiFunction;
@@ -26,6 +31,7 @@ import se.deversity.asynctest.diagnostics.CompletableFutureCommonPoolBlockingDet
 import se.deversity.asynctest.diagnostics.HappensBefore;
 import se.deversity.asynctest.diagnostics.LockOrderValidator;
 import se.deversity.asynctest.diagnostics.MissedSignalDetector;
+import se.deversity.asynctest.diagnostics.WeakInstances;
 import se.deversity.asynctest.telemetry.ControlledSchedule;
 import se.deversity.asynctest.telemetry.Perturbation;
 import se.deversity.asynctest.telemetry.TelemetryRegistry;
@@ -50,21 +56,22 @@ final class AgentHandOffHooks {
     private AgentHandOffHooks() {
     }
 
+    /** {@return the pool that may cancel a task given to {@code scheduler}: the one behind a wrapper, which the program may drop} */
+    private static WeakReference<ExecutorService> stops(ExecutorService scheduler) {
+        return new WeakReference<>(EndedPools.endedInto(scheduler) instanceof ExecutorService behind ? behind : scheduler);
+    }
+
     /**
-     * The futures an {@code allOf} waits for, and the work this thread knew to be behind each. It
-     * completes only once they all have, so observing it observes every one of them. An
+     * The futures an {@code allOf}, an {@code anyOf} or a copy waits for. An {@code allOf} completes only once
+     * they all have, so observing it observes every one of them. An
      * {@code anyOf} completes once one of them has, so observing it observes the ones that are
      * done when the observer looks: reading that a child is done is the read a join of it would
-     * make, whichever child completed the {@code anyOf}. Taken when
+     * make, whichever child completed the {@code anyOf}. Neither holds when a cancel, a timeout or a
+     * {@code complete} made it done ({@link FinishedFutures}). What is known of each child is looked up when
      * {@code allOf} is called, because a thread remembers only its last {@link Submissions#MAX_KEPT}
-     * submissions: a child submitted further back than that, like one this thread did not submit, is
-     * observed only through what a woven {@code complete} released to it.
+     * submissions.
      */
     static final class HandedAll extends Handed {
-
-        private final CompletableFuture<?>[] children;
-        private final @Nullable Handed[] work;
-        private final boolean onlyTheDone;
 
         HandedAll(CompletableFuture<?>[] children) {
             this(children, false);
@@ -76,68 +83,42 @@ final class AgentHandOffHooks {
          *                    for an {@code anyOf}
          */
         HandedAll(CompletableFuture<?>[] children, boolean onlyTheDone) {
-            this.onlyTheDone = onlyTheDone;
-            this.children = children.clone();
-            this.work = new Handed[children.length];
-            for (int i = 0; i < children.length; i++) {
-                work[i] = Submissions.peek(children[i]);
-            }
-        }
-
-        void observed() {
-            for (int i = 0; i < children.length; i++) {
-                if (!onlyTheDone || FinishedFutures.isDone(children[i])) {
-                    AgentConcurrencyUtilHooks.observed(children[i], work[i]);
-                }
-            }
+            super(new Outcome(onlyTheDone));
+            follow((Object[]) children.clone());
         }
     }
 
     /**
-     * Work handed to another thread, or to a later moment, with the stamp of the thread that ran
-     * it taken when it finished; {@code null} until then. The stamp is what a get or join on the
-     * thread that handed it over receives (#741).
+     * Work handed to another thread, or to a later moment, and the {@link Outcome} its future has: the stamp of
+     * the thread that ran it, taken when it finished, is what a get or join of the future receives (#741).
      */
     abstract static class Handed {
 
         /** Where task tokens come from; unique in the JVM, which is what the bridge matches on. */
         static final AtomicLong TOKENS = new AtomicLong();
 
-        private volatile HappensBefore.@Nullable Stamp finished;
-
-        /** Where a thread that did not hand this work over finds {@link #finished}, once its future is known. */
-        private volatile @Nullable Outcome outcome;
-
-        /** {@return the stamp the work finished with, {@code null} while it has not} */
-        final HappensBefore.@Nullable Stamp finished() {
-            return finished;
-        }
+        final Outcome outcome;
 
         /**
-         * Publishes the stamp the work finished with, before its future completes. When the future is done
-         * already, a {@code cancel}, a timeout or a {@code complete} did that, and whoever sees it done knows
-         * nothing of what this work did, unless the work itself did it: a woven {@code complete} released then, a
-         * {@code cancel} did not.
+         * The futures {@link #outcome} follows. It names them weakly, and what a woven {@code complete} released
+         * to one is collected with it, so they are held here for as long as the work is.
          */
-        final void finishedWith(HappensBefore.Stamp stamp) {
-            Outcome known = outcome;
-            if (known != null && known.isDone()) {
-                return;
-            }
-            finished = stamp;
-            known = outcome;
-            if (known != null) {
-                known.finished = stamp;
-            }
+        @SuppressWarnings({"UnusedVariable", "PMD.UnusedPrivateField", "PMD.SingularField"})
+        private @Nullable Object[] followed = {};
+
+        /** Work that is one task, whose end makes its future done. */
+        Handed() {
+            this(new Outcome(false));
         }
 
-        /** Ties this work to the future its executor returned; the work may have finished already. */
-        final void isBehind(Outcome made) {
-            outcome = made;
-            HappensBefore.Stamp done = finished; // written before outcome is read there, so one of the two sees the other
-            if (done != null) {
-                made.finished = done;
-            }
+        Handed(Outcome outcome) {
+            this.outcome = outcome;
+        }
+
+        /** Says which futures make the one in front of this work done, as the calling thread knows them. */
+        final void follow(@Nullable Object... futures) {
+            followed = futures;
+            outcome.follow(FinishedFutures.of(futures));
         }
     }
 
@@ -157,7 +138,16 @@ final class AgentHandOffHooks {
      */
     static final class HandedTask extends Handed implements Runnable, Callable<Object>, Supplier<Object> {
 
-        final Object task;
+        /** The caller's task, {@code null} once it was let go of ({@link #letGo}). */
+        private volatile @Nullable Object task;
+
+        /** The task let go of, for whoever asks later what this was. */
+        private volatile @Nullable WeakReference<Object> ran;
+
+        /** Whether the task has run, and whether it will not run again: a future of the JDK's then drops it too. */
+        private volatile boolean hasRun;
+        private volatile boolean runsOnce;
+
         private final HappensBefore.Stamp submitted;
         private final long token;
         private final @Nullable AsyncTestContext submittedIn;
@@ -171,6 +161,22 @@ final class AgentHandOffHooks {
 
         /** The executor a woven submit gave this task to, or {@code null}. */
         @Nullable Object executor;
+
+        /**
+         * The executor whose thread runs this task, set when it starts, or {@code null}. Not {@link #executor} for a
+         * task that the calling thread runs before the call that handed it over returns, under a caller-runs policy.
+         */
+        @Nullable Object runsOn;
+
+        /** As {@link #runsOn}, also for a task that came through an {@code execute}, which is not judged itself. */
+        private @Nullable Object threadOf;
+
+        /** The thread that handed this task over, and whether the call it did so with has returned; for {@link #runsOn}. */
+        private final long handedOverBy = Thread.currentThread().threadId();
+        private boolean handedOver;
+
+        /** Whether the executor may run this again, for all that is known: then {@link #once} does not hold. */
+        private boolean mayRunAgain;
 
         /**
          * The deadline a woven {@code orTimeout}, {@code completeOnTimeout} or timed {@code get} put
@@ -211,6 +217,19 @@ final class AgentHandOffHooks {
         @Nullable Object drainGate;
 
         HandedTask(Object task) {
+            this(task, true);
+        }
+
+        /**
+         * {@return a task that is its submitter's in everything but the controlled round and the interrupts a run
+         * injects} For a hand-off whose submitter waits inside the JDK, or whose task waits for a delay: the round would
+         * wait for a task that cannot start until the round goes on (#2290).
+         */
+        static HandedTask outsideTheRound(Object task) {
+            return new HandedTask(task, false);
+        }
+
+        private HandedTask(Object task, boolean inTheRound) {
             this.task = task;
             this.submitted = HappensBefore.taskSubmitted();
             this.token = TOKENS.incrementAndGet();
@@ -219,9 +238,9 @@ final class AgentHandOffHooks {
             this.submittedUnder = order == null ? null : order.handingOver();
             // Only a worker's own submission can be one the interrupt injection follows (#2077): a
             // thread the run merely took on (#2253) must not switch its rounds to tasks.
-            this.submittedBy = submittedIn == null || !AsyncTestContext.isWorkerOf(submittedIn)
+            this.submittedBy = !inTheRound || submittedIn == null || !AsyncTestContext.isWorkerOf(submittedIn)
                     ? null : Thread.currentThread();
-            this.adoption = ControlledSchedule.submitting();
+            this.adoption = inTheRound ? ControlledSchedule.submitting() : null;
             this.perturbed = Perturbation.submitting();
             TelemetryRegistry.taskSubmitted(token);
             AgentContextHooks.handOff(this);
@@ -231,13 +250,126 @@ final class AgentHandOffHooks {
         HandedTask onExecutor(Object submittedTo) {
             executor = submittedTo;
             pool = submittedTo;
+            mayRunAgain = AgentConcurrencyUtilHooks.isOpaque(submittedTo);
             return this;
+        }
+
+        /**
+         * {@return this task, which ends in {@code scheduler} as {@link #endsIn} says} That may cancel it before it runs, once
+         * it is shut down.
+         */
+        HandedTask waitsIn(ExecutorService scheduler) {
+            outcome.ranUntil(submitted, stops(scheduler));
+            return endsIn(scheduler);
+        }
+
+        /** {@return the executor or pool that runs this task, {@code null} when it is not known} */
+        @Nullable Object pool() {
+            return pool;
         }
 
         /** {@return this task, remembering the pool it ends in, for termination only (#1266)} */
         HandedTask endsIn(Object executedBy) {
             pool = executedBy;
             return this;
+        }
+
+        /**
+         * The queue a completion service puts this task's future into, or {@code null} (#2290). Weakly: the thread that
+         * handed this over remembers it for a while, and the queue has every answer nobody took.
+         */
+        private @Nullable WeakReference<Object> completionQueue;
+
+        /**
+         * {@return this task, releasing into {@code queue} too when it ends} The future may be taken there before the
+         * submit that made it has returned and could be known.
+         */
+        HandedTask collectedIn(Object queue) {
+            completionQueue = new WeakReference<>(queue);
+            return this;
+        }
+
+        /** {@return whether a completion service puts this task's future into {@code queue}} */
+        boolean isCollectedIn(Object queue) {
+            return completionQueue != null && completionQueue.refersTo(queue);
+        }
+
+        /** {@return this task, which the executor it goes to runs at most once: it lets go of the caller's when it ends} */
+        HandedTask once() {
+            runsOnce = !mayRunAgain;
+            return this;
+        }
+
+        /** {@return the caller's task, {@code null} when it ran and is gone} */
+        @Nullable Object task() {
+            Object given = task;
+            WeakReference<Object> gone = given == null ? ran : null;
+            return gone == null ? given : gone.get();
+        }
+
+        /**
+         * Called on the thread that handed this task over once it has {@code future} for it. What this thread
+         * remembers of the future would keep the task, and all that it captured, long after it ran.
+         */
+        void isBehind(Object future) {
+            wasHandedOver();
+            // A ForkJoinTask may run again.
+            if (future instanceof CompletableFuture || (future instanceof FutureTask && !mayRunAgain)) {
+                runsOnce = true;
+                if (hasRun) {
+                    letGo();
+                }
+            }
+        }
+
+        /** Called on the thread that handed this task over, once the call it did so with has returned. */
+        void wasHandedOver() {
+            handedOver = true;
+        }
+
+        /** Whoever finds this task's future in the completion service, or in its queue, comes after the task. */
+        private void leaveForItsTaker() {
+            if (completionQueue != null) {
+                HappensBefore.releaseVolatile(completionQueue.get(), COMPLETED);
+            }
+        }
+
+        /** What the tasks of a completion service release into its queue under: nothing else the queue is used for. */
+        static final String COMPLETED = "completed";
+
+        private Object given() {
+            return Objects.requireNonNull(task, "a task that runs once ran again");
+        }
+
+        private void letGo() {
+            Object given = task;
+            if (given != null) {
+                ran = new WeakReference<>(given);
+                task = null; // NOPMD NullAssignment - the point
+            }
+        }
+
+        /** {@return what the calling thread was running until now, when it starts to run this} Pair with {@link #ended}. */
+        private @Nullable HandedTask started() {
+            HandedTask outer = AgentConcurrencyUtilHooks.RUNNING_HANDED.get();
+            boolean insideItsHandOver = Thread.currentThread().threadId() == handedOverBy && !handedOver;
+            if (insideItsHandOver) {
+                threadOf = outer == null ? null : outer.threadOf;
+                runsOn = threadOf;
+            } else {
+                threadOf = executor != null ? executor : pool;
+                runsOn = executor;
+            }
+            AgentConcurrencyUtilHooks.RUNNING_HANDED.set(this);
+            return outer;
+        }
+
+        private void ended(@Nullable HandedTask outer) {
+            AgentConcurrencyUtilHooks.RUNNING_HANDED.set(outer);
+            hasRun = true;
+            if (runsOnce) {
+                letGo();
+            }
         }
 
         /** {@return this task, remembering the drain gate its schedule opened, if any (#2148)} */
@@ -292,7 +424,7 @@ final class AgentHandOffHooks {
             CompletableFutureCommonPoolBlockingDetector pool =
                     AsyncTestContext.currentCfCommonPoolBlockingDetector();
             if (pool != null) {
-                pool.recordCommonPoolSubmission(this, Thread.currentThread(), AgentConcurrencyUtilHooks.callbackLabel(task));
+                pool.recordCommonPoolSubmission(this, Thread.currentThread(), AgentConcurrencyUtilHooks.callbackLabel(given()));
                 commonPool = true;
             }
             return this;
@@ -354,33 +486,32 @@ final class AgentHandOffHooks {
             long taskBefore = AgentConcurrencyUtilHooks.enterTask();
             HandedTask outer = AgentConcurrencyUtilHooks.COMMON_POOL_TASK.get();
             boolean entered = enterPool();
-            HandedTask outerRunning = AgentConcurrencyUtilHooks.RUNNING_HANDED.get();
-            AgentConcurrencyUtilHooks.RUNNING_HANDED.set(this);
+            HandedTask outerRunning = started();
             Object window = null;
             boolean nestedPass = false;
             Object sameGate = null;
             if (drainGate != null) {
-                Object reArmed = AgentConcurrencyUtilHooks.reArmedGate();
-                nestedPass = outerRunning != null || reArmed != null;
-                Object outerGate = outerRunning != null ? outerRunning.drainGate : reArmed;
-                sameGate = drainGate.equals(outerGate) ? drainGate : null; // a gate's token equals by identity
+                nestedPass = outerRunning != null;
+                sameGate = outerRunning != null && drainGate.equals(outerRunning.drainGate) ? drainGate : null; // a gate's token equals by identity
                 window = MissedSignalDetector.agentPassStarting(nestedPass);
             }
             try {
-                ((Runnable) task).run();
+                FutureTaskRuns.runAny((Runnable) given());
             } catch (Throwable thrown) { // NOPMD AvoidCatchingThrowable - marked and rethrown as is
                 // If it kills this pool thread, the death is the submitting run's (#1253).
                 BodyThreadFailures.handedTaskThrew(submittedIn, thrown);
                 throw thrown;
             } finally {
-                AgentConcurrencyUtilHooks.RUNNING_HANDED.set(outerRunning);
+                ended(outerRunning);
                 if (drainGate != null) {
                     // a drain pass's take window ends with it, unless an outer pass of this gate goes on (#2148)
                     MissedSignalDetector.agentPassEnded(window, nestedPass, sameGate);
                 }
                 leavePool(entered, outer);
-                HappensBefore.release(pool);
-                finishedWith(HappensBefore.taskEnding(outerLaunch));
+                HappensBefore.release(EndedPools.endedInto(pool));
+                AgentForkJoinHooks.endsInItsPool();
+                leaveForItsTaker();
+                outcome.finishedWith(HappensBefore.taskEnding(outerLaunch));
                 TelemetryRegistry.taskEnded();
                 AgentConcurrencyUtilHooks.leaveTask(taskBefore);
                 AgentConcurrencyUtilHooks.mdcAtTaskEnd();
@@ -403,12 +534,11 @@ final class AgentHandOffHooks {
             long taskBefore = AgentConcurrencyUtilHooks.enterTask();
             HandedTask outer = AgentConcurrencyUtilHooks.COMMON_POOL_TASK.get();
             boolean entered = enterPool();
-            HandedTask outerRunning = AgentConcurrencyUtilHooks.RUNNING_HANDED.get();
-            AgentConcurrencyUtilHooks.RUNNING_HANDED.set(this);
+            HandedTask outerRunning = started();
             Consumer<@Nullable Throwable> interrupts = AsyncTestContext.taskStarting(submittedIn, submittedBy);
             Throwable failed = null;
             try {
-                return ((Callable<?>) task).call();
+                return ((Callable<?>) given()).call();
             } catch (Throwable thrown) { // NOPMD AvoidCatchingThrowable - noted for the interrupt judgement and rethrown
                 failed = thrown;
                 throw thrown;
@@ -416,10 +546,12 @@ final class AgentHandOffHooks {
                 if (interrupts != null) {
                     judged(interrupts, failed); // first, while the flag is as the task left it (#2077)
                 }
-                AgentConcurrencyUtilHooks.RUNNING_HANDED.set(outerRunning);
+                ended(outerRunning);
                 leavePool(entered, outer);
-                HappensBefore.release(pool);
-                finishedWith(HappensBefore.taskEnding(outerLaunch));
+                HappensBefore.release(EndedPools.endedInto(pool));
+                AgentForkJoinHooks.endsInItsPool();
+                leaveForItsTaker();
+                outcome.finishedWith(HappensBefore.taskEnding(outerLaunch));
                 TelemetryRegistry.taskEnded();
                 AgentConcurrencyUtilHooks.leaveTask(taskBefore);
                 AgentConcurrencyUtilHooks.mdcAtTaskEnd();
@@ -442,12 +574,11 @@ final class AgentHandOffHooks {
             long taskBefore = AgentConcurrencyUtilHooks.enterTask();
             HandedTask outer = AgentConcurrencyUtilHooks.COMMON_POOL_TASK.get();
             boolean entered = enterPool();
-            HandedTask outerRunning = AgentConcurrencyUtilHooks.RUNNING_HANDED.get();
-            AgentConcurrencyUtilHooks.RUNNING_HANDED.set(this);
+            HandedTask outerRunning = started();
             Consumer<@Nullable Throwable> interrupts = AsyncTestContext.taskStarting(submittedIn, submittedBy);
             Throwable failed = null;
             try {
-                return ((Supplier<?>) task).get();
+                return ((Supplier<?>) given()).get();
             } catch (Throwable thrown) { // NOPMD AvoidCatchingThrowable - noted for the interrupt judgement and rethrown
                 failed = thrown;
                 throw thrown;
@@ -455,10 +586,12 @@ final class AgentHandOffHooks {
                 if (interrupts != null) {
                     judged(interrupts, failed); // first, while the flag is as the task left it (#2077)
                 }
-                AgentConcurrencyUtilHooks.RUNNING_HANDED.set(outerRunning);
+                ended(outerRunning);
                 leavePool(entered, outer);
-                HappensBefore.release(pool);
-                finishedWith(HappensBefore.taskEnding(outerLaunch));
+                HappensBefore.release(EndedPools.endedInto(pool));
+                AgentForkJoinHooks.endsInItsPool();
+                leaveForItsTaker();
+                outcome.finishedWith(HappensBefore.taskEnding(outerLaunch));
                 TelemetryRegistry.taskEnded();
                 AgentConcurrencyUtilHooks.leaveTask(taskBefore);
                 AgentConcurrencyUtilHooks.mdcAtTaskEnd();
@@ -472,7 +605,8 @@ final class AgentHandOffHooks {
         /** The task's own, so a future that prints its task prints the caller's. */
         @Override
         public String toString() {
-            return task.toString();
+            Object given = task();
+            return given == null ? "a task that ran" : given.toString();
         }
     }
 
@@ -494,10 +628,6 @@ final class AgentHandOffHooks {
     abstract static class HandedStage extends Handed {
 
         private final HappensBefore.Stamp registered;
-        private final @Nullable Object source;
-        private final @Nullable Object other;
-        private final @Nullable Handed sourceWork;
-        private final @Nullable Handed otherWork;
         private final long token;
         private final @Nullable AsyncTestContext registeredIn;
 
@@ -509,32 +639,13 @@ final class AgentHandOffHooks {
         private @Nullable Object orderBefore;
 
         /**
-         * The {@code CompletableFuture} the function returned, for {@code thenCompose} and
-         * {@code exceptionallyCompose}: the stage completes when that one does (#741).
+         * The {@code CompletableFuture} a composing function returned, for {@code thenCompose} and
+         * {@code exceptionallyCompose}: the stage completes when that one does (#741). An inner
+         * {@code supplyAsync} task or stage completes its future in JDK code, with no woven {@code complete} to
+         * release anything, so what is known of it is looked up by the thread that ran the function, which
+         * remembers what it submitted. Used by that thread alone.
          */
-        volatile @Nullable Object composed;
-
-        /**
-         * The work behind {@link #composed}, when the function's thread submitted or registered
-         * it: an inner {@code supplyAsync} task or stage completes its future in JDK code, with
-         * no woven {@code complete} to release anything, so what it did reaches a later observer
-         * only through this. {@link Submissions} is per thread, so it is looked up on the thread
-         * that ran the function, and written before {@link #composed}.
-         */
-        volatile @Nullable Handed composedWork;
-
-        /**
-         * Orders the calling thread after the stage {@code work}'s function returned, when it is
-         * a composing stage: the stage completed when that inner one did.
-         */
-        static void followComposed(@Nullable Handed work) {
-            if (work instanceof HandedStage stage) {
-                Object inner = stage.composed;
-                if (inner != null) {
-                    AgentConcurrencyUtilHooks.observed(inner, stage.composedWork);
-                }
-            }
-        }
+        @Nullable Object composed;
 
         /**
          * Takes the registering thread's clock, on that thread.
@@ -544,10 +655,7 @@ final class AgentHandOffHooks {
          */
         HandedStage(@Nullable Object source, @Nullable Object other) {
             this.registered = HappensBefore.handOff();
-            this.source = source;
-            this.other = other;
-            this.sourceWork = source == null ? null : Submissions.peek(source);
-            this.otherWork = other == null ? null : Submissions.peek(other);
+            follow(source, other);
             this.token = TOKENS.incrementAndGet();
             this.registeredIn = AsyncTestContext.agentContext();
             this.order = registeredIn == null ? null : registeredIn.lockOrderValidator;
@@ -563,28 +671,8 @@ final class AgentHandOffHooks {
          */
         final @Nullable AsyncTestContext begin() {
             HappensBefore.receive(registered);
-            if (source != null) {
-                HappensBefore.acquire(source);
-            }
-            if (other != null) {
-                HappensBefore.acquire(other);
-            }
-            if (sourceWork instanceof HandedAll all) {
-                all.observed();
-            } else if (sourceWork != null) {
-                HappensBefore.receive(sourceWork.finished());
-            } else if (source != null) {
-                HappensBefore.receive(FinishedFutures.stampOf(source));
-            }
-            followComposed(sourceWork);
-            if (otherWork instanceof HandedAll all) {
-                all.observed();
-            } else if (otherWork != null) {
-                HappensBefore.receive(otherWork.finished());
-            } else if (other != null) {
-                HappensBefore.receive(FinishedFutures.stampOf(other));
-            }
-            followComposed(otherWork);
+            FinishedFutures.observedAll(outcome.follows());
+            follow(); // from here on the function makes the stage done, and a long chain keeps no stage before it
             AsyncTestContext lentBefore = AsyncTestContext.lend(registeredIn);
             orderBefore = LockOrderValidator.stageStarting(order, registeredUnder);
             TelemetryRegistry.taskStarted(token);
@@ -612,7 +700,14 @@ final class AgentHandOffHooks {
             if (callbacks != null) {
                 callbacks.recordExitCallback(Thread.currentThread());
             }
-            finishedWith(HappensBefore.handOff());
+            AgentForkJoinHooks.endsInItsPool();
+            if (outcome.finishedWith(HappensBefore.handOff()) && composed != null) {
+                if (FinishedFutures.isWaitedForItself(composed)) {
+                    follow(composed);
+                } else {
+                    outcome.follow(List.of(FinishedFutures.ofIfDone(composed)));
+                }
+            }
             TelemetryRegistry.taskEnded();
             LockOrderValidator.taskEnded(orderBefore);
             AsyncTestContext.restoreLent(lentBefore);
@@ -624,6 +719,9 @@ final class AgentHandOffHooks {
             implements Function<Object, Object>, Consumer<Object>, BiConsumer<Object, Object>, Runnable {
 
         private final Object function;
+
+        /** Whether the stage waits for the future the function returns; a {@code thenApply} may return one too. */
+        private boolean composing;
 
         StageFunction(Object function, @Nullable Object source, @Nullable Object other) {
             super(source, other);
@@ -641,8 +739,7 @@ final class AgentHandOffHooks {
             AsyncTestContext lentBefore = begin();
             try {
                 Object result = ((Function<@Nullable Object, @Nullable Object>) function).apply(value);
-                if (result instanceof CompletableFuture) {
-                    composedWork = Submissions.peek(result);
+                if (composing && result instanceof CompletableFuture) {
                     composed = result;
                 }
                 return result;
@@ -677,7 +774,7 @@ final class AgentHandOffHooks {
         public void run() {
             AsyncTestContext lentBefore = begin();
             try {
-                ((Runnable) function).run();
+                FutureTaskRuns.runAny((Runnable) function);
             } finally {
                 end(lentBefore);
             }
@@ -686,6 +783,7 @@ final class AgentHandOffHooks {
         /** {@return this function as {@code thenCompose} takes it} */
         @SuppressWarnings("unchecked") // apply returns what the caller's function returned
         Function<Object, CompletionStage<Object>> composing() {
+            composing = true;
             return (Function<Object, CompletionStage<Object>>) (Function<?, ?>) this;
         }
 
@@ -698,6 +796,7 @@ final class AgentHandOffHooks {
         /** {@return this function as {@code exceptionallyCompose} takes it} */
         @SuppressWarnings("unchecked") // as composing and recovering together
         Function<Throwable, CompletionStage<Object>> recoveringBy() {
+            composing = true;
             return (Function<Throwable, CompletionStage<Object>>) (Function<?, ?>) this;
         }
 
@@ -756,9 +855,7 @@ final class AgentHandOffHooks {
      * <p>A future the JDK returns cannot carry the task's clock, and a map keyed by every future
      * would cost an entry per submission. What a get needs is almost always a future its own
      * thread submitted, so each thread keeps its last ones, up to {@link #MAX_KEPT}, and a get forgets the one it
-     * found. Any other get, on another thread or of a future no longer kept, asks
-     * {@link FinishedFutures}, which knows only the end of the work: what an {@code allOf} waited
-     * for, and the stage a composing function returned, are found on the submitting thread alone.
+     * found. Any other get, on another thread or of a future no longer kept, asks {@link FinishedFutures}.
      */
     static final class Submissions {
 
@@ -778,8 +875,32 @@ final class AgentHandOffHooks {
         private @Nullable Handed[] tasks = new Handed[INITIAL_KEPT];
         private int next;
 
-        /** {@return {@code future}, remembered on this thread with the task behind it} */
+        /** {@return {@code future}, remembered on this thread with the task behind it, which the thread has handed over} */
         static <F> F remember(F future, Handed task) {
+            keep(future, task);
+            if (task instanceof HandedTask handed) {
+                handed.isBehind(future);
+            }
+            FinishedFutures.remember(future, task.outcome);
+            return future;
+        }
+
+        /**
+         * As {@link #remember}, for a future another thread is to take, out of a completion service: this one does not
+         * hold it, nor the answer in it (#2290).
+         */
+        static <F> F rememberWeakly(F future, HandedTask task) {
+            keep(new WeakReference<Object>(future), task);
+            task.isBehind(future);
+            FinishedFutures.remember(future, task.outcome);
+            return future;
+        }
+
+        /**
+         * Remembers {@code future}, or what a weak reference in its place refers to, on this thread with the task that
+         * may be behind it, handed over or about to be.
+         */
+        static void keep(Object future, Handed task) {
             Submissions mine = MINE.get();
             if (mine.next == mine.futures.length && mine.futures.length < MAX_KEPT) {
                 mine.futures = Arrays.copyOf(mine.futures, mine.futures.length * 2);
@@ -791,20 +912,20 @@ final class AgentHandOffHooks {
             mine.futures[mine.next] = future;
             mine.tasks[mine.next] = task;
             mine.next++;
-            if (!(task instanceof HandedAll)) {
-                Outcome outcome = new Outcome(future);
-                task.isBehind(outcome);
-                FinishedFutures.remember(future, outcome);
-            }
-            return future;
+        }
+
+        /** {@return whether {@code kept} is {@code future} itself, not an equal one, or a weak reference to it} */
+        @SuppressWarnings({"ReferenceEquality", "unchecked"}) // only what rememberWeakly made is ever referred to
+        private static boolean isFor(@Nullable Object kept, Object future) {
+            return kept == future // NOPMD CompareObjectsWithEquals - identity
+                    || (kept instanceof WeakReference<?> weakly && ((WeakReference<Object>) weakly).refersTo(future));
         }
 
         /** {@return the task behind {@code future}, forgotten, or {@code null} if not remembered} */
-        @SuppressWarnings("ReferenceEquality") // the same future, not an equal one
         static @Nullable Handed forget(Object future) {
             Submissions mine = MINE.get();
             for (int i = 0; i < mine.futures.length; i++) {
-                if (mine.futures[i] == future) { // NOPMD CompareObjectsWithEquals - identity
+                if (isFor(mine.futures[i], future)) {
                     Handed task = mine.tasks[i];
                     mine.futures[i] = null;
                     mine.tasks[i] = null;
@@ -818,16 +939,137 @@ final class AgentHandOffHooks {
          * {@return the work behind {@code future}, still remembered, or {@code null}}: a stage
          * registered on it needs what the work published without taking it from a later join.
          */
-        @SuppressWarnings("ReferenceEquality") // the same future, not an equal one
         static @Nullable Handed peek(Object future) {
             Submissions mine = MINE.get();
             for (int i = 0; i < mine.futures.length; i++) {
-                if (mine.futures[i] == future) { // NOPMD CompareObjectsWithEquals - identity
+                if (isFor(mine.futures[i], future)) {
                     return mine.tasks[i];
                 }
             }
             return null;
         }
+    }
+
+    /**
+     * A task a scheduler runs over and over (#2290). Each run works for the run that scheduled it, and comes after the
+     * schedule and the run before it, whichever threads of the pool they get.
+     *
+     * <p>Its future is never done by a run that succeeds: a run that throws makes it done, the {@link #failing work}
+     * whoever sees that comes after, or a cancel. The program's own cancel waits for no run. The pool's, once it is shut
+     * down, comes after the last one.
+     */
+    static final class RepeatedTask implements Runnable {
+
+        private final Runnable task;
+        private final ScheduledExecutorService pool;
+        /** The {@link #pool} for whoever keeps the future, which keeps no pool. */
+        private final WeakReference<ExecutorService> stoppedBy;
+        private final @Nullable AsyncTestContext submittedIn;
+        private final @Nullable LockOrderValidator order;
+        private final Handed failing = new FailingRun();
+
+        /** As {@link #latchesOfThisRun}, for the run under way. */
+        private final IdentityHashMap<CountDownLatch, Integer> counted = new IdentityHashMap<>(2); // NOPMD LooseCoupling - Error Prone wants an identity map called one
+
+        /** What the next run comes after, and the token it goes by. The pool hands them from run to run. */
+        private HappensBefore.Stamp before;
+        private long token;
+
+        RepeatedTask(Runnable task, ScheduledExecutorService pool) {
+            this.task = task;
+            this.pool = pool;
+            this.stoppedBy = stops(pool);
+            this.submittedIn = AsyncTestContext.agentContext();
+            this.order = submittedIn == null ? null : submittedIn.lockOrderValidator;
+            this.before = HappensBefore.taskSubmitted();
+            this.token = Handed.TOKENS.incrementAndGet();
+            TelemetryRegistry.taskSubmitted(token);
+            failing.outcome.ranUntil(before, stoppedBy); // the pool may cancel it before the first run
+        }
+
+        /** {@return the scheduler} */
+        ScheduledExecutorService pool() {
+            return pool;
+        }
+
+        /** {@return what is known of this task by its future} */
+        FinishedFutures.Outcome outcome() {
+            return failing.outcome;
+        }
+
+        /** {@return {@code future}, by which the calling thread, and any other, finds the run that failed} */
+        <F> F isBehind(F future) {
+            Submissions.keep(new WeakReference<Object>(future), failing); // which does not hold the task
+            FinishedFutures.remember(future, failing.outcome);
+            return future;
+        }
+
+        @Override
+        public void run() {
+            HappensBefore.Stamp outerLaunch = HappensBefore.taskStarting(before);
+            AsyncTestContext lentBefore = AsyncTestContext.lend(submittedIn);
+            Object orderBefore = LockOrderValidator.taskStarting(order, null); // nobody waits for it
+            TelemetryRegistry.taskStarted(token);
+            AgentConcurrencyUtilHooks.mdcAtTaskStart();
+            long taskBefore = AgentConcurrencyUtilHooks.enterTask();
+            RepeatedTask outer = RUNNING_REPEATED.get();
+            RUNNING_REPEATED.set(this);
+            boolean failed = true;
+            try {
+                FutureTaskRuns.runAny(task);
+                failed = false;
+            } finally {
+                HappensBefore.release(EndedPools.endedInto(pool));
+                before = HappensBefore.taskSubmitted();
+                HappensBefore.Stamp ended = HappensBefore.taskEnding(outerLaunch);
+                RUNNING_REPEATED.set(outer);
+                counted.clear();
+                if (failed) {
+                    failing.outcome.finishedWith(ended);
+                } else {
+                    failing.outcome.ranUntil(ended, stoppedBy);
+                    // While the thread still works for the run: the bridge takes a token from no other.
+                    token = Handed.TOKENS.incrementAndGet();
+                    TelemetryRegistry.taskSubmitted(token);
+                }
+                TelemetryRegistry.taskEnded();
+                AgentConcurrencyUtilHooks.leaveTask(taskBefore);
+                AgentConcurrencyUtilHooks.mdcAtTaskEnd();
+                LockOrderValidator.taskEnded(orderBefore);
+                AsyncTestContext.restoreLent(lentBefore);
+            }
+        }
+
+        @Override
+        public String toString() {
+            return task.toString();
+        }
+    }
+
+    /** The periodic task whose run the calling thread is in. */
+    private static final ThreadLocal<@Nullable RepeatedTask> RUNNING_REPEATED = new ThreadLocal<>();
+
+    /** {@return the periodic task of a scheduler whose run the calling thread is in, {@code null} outside of one} */
+    static @Nullable RepeatedTask runningRepeated() {
+        return RUNNING_REPEATED.get();
+    }
+
+    /**
+     * {@return the latches the calling thread's run of a periodic task, of a scheduler or a {@code Timer}, counted down so
+     * far, and how often; {@code null} outside of such a run}
+     */
+    static @Nullable IdentityHashMap<CountDownLatch, Integer> latchesOfThisRun() { // NOPMD LooseCoupling - Error Prone wants an identity map called one
+        RepeatedTask repeated = RUNNING_REPEATED.get();
+        if (repeated != null) {
+            return repeated.counted;
+        }
+        RunningTimerTask onATimer = RUNNING_TIMER_TASK.get();
+        return onATimer != null && onATimer.scheduled().periodic // NOPMD ReturnEmptyCollectionRatherThanNull - null is no such run
+                ? onATimer.counted() : null;
+    }
+
+    /** The run that ended a {@link RepeatedTask}, if one did. */
+    private static final class FailingRun extends Handed {
     }
 
     // ---- java.util.Timer tasks (#1351) ------------------------------------------------------
@@ -862,14 +1104,14 @@ final class AgentHandOffHooks {
 
     /**
      * The scheduled tasks, weakly: a task the timer has dropped (run once, cancelled, or its timer
-     * gone) leaves with its last reference. {@code TimerTask} keeps {@code Object}'s identity
-     * equality unless a subclass overrides it.
+     * gone) leaves with its last reference. By identity: a subclass may have a {@code hashCode} of its own.
      */
-    private static final Map<TimerTask, ScheduledTimerTask> SCHEDULED_TIMER_TASKS =
-            Collections.synchronizedMap(new WeakHashMap<>());
+    private static final WeakInstances<ScheduledTimerTask> SCHEDULED_TIMER_TASKS = new WeakInstances<>();
 
     /** The scheduled task the calling timer thread is running, and the run it lent the thread. */
-    private record RunningTimerTask(TimerTask task, @Nullable AsyncTestContext lentBefore, @Nullable Object orderBefore) {
+    private record RunningTimerTask(TimerTask task, ScheduledTimerTask scheduled,
+                                    @Nullable AsyncTestContext lentBefore, @Nullable Object orderBefore,
+                                    IdentityHashMap<CountDownLatch, Integer> counted) { // NOPMD LooseCoupling - Error Prone wants an identity map called one
     }
 
     private static final ThreadLocal<RunningTimerTask> RUNNING_TIMER_TASK = new ThreadLocal<>();
@@ -886,11 +1128,11 @@ final class AgentHandOffHooks {
      * @param periodic whether the timer runs it again after each run
      */
     static void timerTaskScheduled(@Nullable TimerTask task, boolean periodic) {
-        if (task == null || SCHEDULED_TIMER_TASKS.containsKey(task)) {
+        if (task == null || SCHEDULED_TIMER_TASKS.get(task) != null) {
             return;
         }
         ScheduledTimerTask scheduled = new ScheduledTimerTask(periodic);
-        SCHEDULED_TIMER_TASKS.putIfAbsent(task, scheduled);
+        SCHEDULED_TIMER_TASKS.computeIfAbsent(task, () -> scheduled);
         TelemetryRegistry.taskSubmitted(scheduled.token);
     }
 
@@ -912,8 +1154,8 @@ final class AgentHandOffHooks {
             return;
         }
         HappensBefore.receive(scheduled.submitted);
-        RUNNING_TIMER_TASK.set(new RunningTimerTask(task, AsyncTestContext.lend(scheduled.submittedIn),
-                LockOrderValidator.taskStarting(scheduled.order, null)));
+        RUNNING_TIMER_TASK.set(new RunningTimerTask(task, scheduled, AsyncTestContext.lend(scheduled.submittedIn),
+                LockOrderValidator.taskStarting(scheduled.order, null), new IdentityHashMap<>(2)));
         TelemetryRegistry.taskStarted(scheduled.token);
     }
 
@@ -932,8 +1174,8 @@ final class AgentHandOffHooks {
             return;
         }
         RUNNING_TIMER_TASK.remove();
-        ScheduledTimerTask scheduled = SCHEDULED_TIMER_TASKS.get(task);
-        if (scheduled != null && scheduled.periodic) {
+        ScheduledTimerTask scheduled = running.scheduled();
+        if (scheduled.periodic) {
             scheduled.token = Handed.TOKENS.incrementAndGet();
             TelemetryRegistry.taskSubmitted(scheduled.token);
         }

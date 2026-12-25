@@ -97,9 +97,10 @@ spin path is never taken.
   allocates an eight-entry table that lists the threads swapping it, and each time more threads
   swap it at once than its tables hold another, kept after, up to 32 tables (#1330); a table is
   about 72 bytes by layout arithmetic, not measured. The first release to leave a swapped slot's
-  window of sixteen allocates a ring of 32 references to the releases that last left it (#1331),
-  about 150 bytes by the same arithmetic, which then keeps those releases and their clocks
-  alive; a swap allocates nothing for it.
+  window of sixteen allocates a ring of references to the releases that last left it (#1331),
+  about 300 bytes with room for 32 by the same arithmetic. The ring keeps those releases and their clocks
+  alive: a slot that eight threads kept swapping measured about 13 KB in all. A number gets such a ring only once a
+  reader came too late for the write it read.
 - A field or container used for a guarded hand-off also keeps each object's put-back once it
   leaves those four (#1753): one small record per object and container, held weakly, at most
   4,096 objects per field or container. A pool of a few objects pays for a few records.

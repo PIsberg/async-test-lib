@@ -13,6 +13,7 @@ import java.util.Comparator;
 import java.util.List;
 import java.util.concurrent.ArrayBlockingQueue;
 import java.util.concurrent.BlockingQueue;
+import java.util.concurrent.Callable;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.Future;
@@ -243,6 +244,7 @@ class PoolTaskOverrideHooksTest {
         private static final MethodHandle EXECUTE = superMethod("execute", void.class, Runnable.class);
         private static final MethodHandle REMOVE = superMethod("remove", boolean.class, Runnable.class);
         private static final MethodHandle SHUTDOWN_NOW = superMethod("shutdownNow", List.class);
+        private static final MethodHandle SHUTDOWN = superMethod("shutdown", void.class);
 
         final List<Object> seen = new CopyOnWriteArrayList<>();
 
@@ -282,6 +284,16 @@ class PoolTaskOverrideHooksTest {
         }
 
         @Override
+        public void shutdown() {
+            seen.add("shutdown");
+            try {
+                AgentConcurrencyUtilHooks.superShutdown(this, SHUTDOWN);
+            } catch (Throwable e) {
+                throw new AssertionError(e);
+            }
+        }
+
+        @Override
         public List<Runnable> shutdownNow() {
             try {
                 List<Runnable> left = AgentConcurrencyUtilHooks.superShutdownNow(this, SHUTDOWN_NOW);
@@ -298,6 +310,51 @@ class PoolTaskOverrideHooksTest {
         @Override
         public void execute(Runnable task) {
             super.execute(task);
+        }
+    }
+
+    @Test
+    @DisplayName("a task that a task of the pool executed runs on that pool, however it came into the queue")
+    void aTaskQueuedOnTheWayRunsOnThePool() throws InterruptedException {
+        AgentConcurrencyUtilHooks.poolSuperCallsWoven(PassingOnPool.class.getName());
+        AgentConcurrencyUtilHooks.poolSuperCallsWoven(null);
+        RejectedExecutionHandler queues = (task, pool) -> {
+            pool.getQueue().clear();
+            assertTrue(AgentConcurrencyUtilHooks.poolQueue(pool).offer(AgentConcurrencyUtilHooks.poolTask(task)));
+        };
+        AgentConcurrencyUtilHooks.rejectionHandlerMade(queues);
+        ThreadPoolExecutor refusing = kept(new ThreadPoolExecutor(1, 1, 0, TimeUnit.SECONDS, new ArrayBlockingQueue<>(1), queues));
+        ThreadPoolExecutor full = kept(new ThreadPoolExecutor(1, 1, 0, TimeUnit.SECONDS, new ArrayBlockingQueue<>(1),
+                new ThreadPoolExecutor.CallerRunsPolicy()));
+        CountDownLatch release = new CountDownLatch(1);
+        occupy(full, release);
+        full.execute(() -> { });
+        try {
+            for (ThreadPoolExecutor pool : List.of(kept(new PassingOnPool()), refusing)) {
+                AsyncTestContext context = new AsyncTestContext(AsyncTestConfig.builder().detectAll(true).build());
+                AsyncTestContext.install(context);
+                CountDownLatch ended = new CountDownLatch(1);
+                Runnable second = () -> {
+                    try { // the thread runs this itself, inside the submit
+                        AgentConcurrencyUtilHooks.submit(full, (Callable<Object>) () ->
+                                AgentConcurrencyUtilHooks.invokeAll(pool, List.of(() -> "done"), 100, TimeUnit.MILLISECONDS));
+                    } finally {
+                        ended.countDown();
+                    }
+                };
+                AgentConcurrencyUtilHooks.execute(pool, () -> { // the thread that hands over the second runs it later
+                    if (pool == refusing) {
+                        pool.getQueue().add(() -> { });
+                    }
+                    AgentConcurrencyUtilHooks.execute(pool, second);
+                });
+                assertTrue(ended.await(30, TimeUnit.SECONDS));
+                assertTrue(context.executorDeadlockDetector.analyze().hasIssues(),
+                        "what it waits for can only run on the waiting thread, on " + pool);
+                AsyncTestContext.uninstall();
+            }
+        } finally {
+            release.countDown();
         }
     }
 
@@ -333,6 +390,15 @@ class PoolTaskOverrideHooksTest {
         } finally {
             release.countDown();
         }
+    }
+
+    @Test
+    @DisplayName("a pool whose shutdown was woven is shut down by it")
+    void aWovenShutdownEndsThePool() {
+        PassingOnPool pool = kept(new PassingOnPool());
+        AgentConcurrencyUtilHooks.shutdown(pool);
+        assertTrue(AgentConcurrencyUtilHooks.isShutdown(pool));
+        assertEquals(List.of("shutdown"), pool.seen);
     }
 
     @Test

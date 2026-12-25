@@ -96,6 +96,91 @@ class TimerTaskHooksTest {
         task.cancel();
     }
 
+    /** {@return whether {@code LATCH_MISUSE} and {@code COUNTDOWN_LATCH} report} a latch of two that each run counts down {@code times} */
+    private List<Boolean> reportedOnALatchOfTwo(int times, boolean periodic) throws InterruptedException {
+        return reportedOnALatchOfTwo(times, periodic, 1);
+    }
+
+    /** As above, of {@code tasks} tasks. */
+    private List<Boolean> reportedOnALatchOfTwo(int times, boolean periodic, int tasks) throws InterruptedException {
+        AsyncTestContext context = new AsyncTestContext(AsyncTestConfig.builder().detectAll(true).build());
+        context.markInvocationStart();
+        AsyncTestContext.install(context);
+        CountDownLatch latch = new CountDownLatch(2);
+        AsyncTestContext.currentCountDownLatchDetector().registerLatch(latch, "latch", 2);
+        CountDownLatch runs = new CountDownLatch(periodic ? 3 : tasks);
+        class Counting extends TimerTask {
+            @Override
+            public void run() {
+                AgentConcurrencyUtilHooks.timerTaskStarting(this);
+                for (int i = 0; i < times; i++) {
+                    AgentConcurrencyUtilHooks.countDown(latch);
+                }
+                AgentConcurrencyUtilHooks.timerTaskEnded(this);
+                runs.countDown();
+            }
+        }
+        List<TimerTask> scheduled = new ArrayList<>();
+        for (int i = 0; i < tasks; i++) {
+            TimerTask task = new Counting();
+            scheduled.add(task);
+            if (periodic) {
+                AgentConcurrencyUtilHooks.timerSchedule(timer, task, 0L, 1L);
+            } else {
+                AgentConcurrencyUtilHooks.timerSchedule(timer, task, 0L);
+            }
+        }
+        assertTrue(runs.await(10, TimeUnit.SECONDS), "the timer ran the task");
+        scheduled.forEach(TimerTask::cancel);
+        assertEquals(0, latch.getCount());
+        List<Boolean> reported = List.of(AsyncTestContext.currentLatchMisuseDetector().analyze().hasIssues(),
+                AsyncTestContext.currentCountDownLatchDetector().analyze().hasIssues());
+        AsyncTestContext.uninstall();
+        return reported;
+    }
+
+    @Test
+    void aLatchCountedDownInEveryRunIsNoMisuseUnlessOneRunCountsTooOften() throws InterruptedException {
+        assertEquals(List.of(false, false), reportedOnALatchOfTwo(1, true), "each run once");
+        assertEquals(List.of(false, false), reportedOnALatchOfTwo(2, true), "each run twice");
+        assertEquals(List.of(true, true), reportedOnALatchOfTwo(3, true), "each run three times");
+        assertEquals(List.of(false, false), reportedOnALatchOfTwo(2, false), "one run twice");
+        assertEquals(List.of(true, true), reportedOnALatchOfTwo(3, false), "one run three times");
+        assertEquals(List.of(true, true), reportedOnALatchOfTwo(2, false, 2), "two tasks that run once, twice each");
+    }
+
+    @Test
+    void aTaskIsKnownByWhichItIsAndNotAskedForItsHash() throws InterruptedException {
+        AsyncTestContext context = installed();
+        class Unhashable extends TimerTask {
+            final CountDownLatch ran = new CountDownLatch(1);
+            volatile @Nullable AsyncTestContext during;
+
+            @Override
+            public void run() {
+                AgentConcurrencyUtilHooks.timerTaskStarting(this);
+                AgentConcurrencyUtilHooks.countDown(new CountDownLatch(1));
+                during = AsyncTestContext.agentContext();
+                AgentConcurrencyUtilHooks.timerTaskEnded(this);
+                ran.countDown();
+            }
+
+            @Override
+            public int hashCode() {
+                throw new UnsupportedOperationException("not asked by the program");
+            }
+
+            @Override
+            public boolean equals(Object other) {
+                throw new UnsupportedOperationException("not asked by the program");
+            }
+        }
+        Unhashable task = new Unhashable();
+        AgentConcurrencyUtilHooks.timerSchedule(timer, task, 0L);
+        assertTrue(task.ran.await(10, TimeUnit.SECONDS), "the timer ran the task");
+        assertSame(context, task.during);
+    }
+
     @Test
     void anUnscheduledTaskOnATimerThreadIsNotAttributed() throws InterruptedException {
         installed();

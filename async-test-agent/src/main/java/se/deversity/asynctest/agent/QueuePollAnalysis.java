@@ -21,6 +21,7 @@ import java.util.HashMap;
 import java.util.IdentityHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 /**
  * Decides, for each {@code poll()} call in a class's own bytes, whether the call site dereferences
@@ -47,11 +48,16 @@ final class QueuePollAnalysis {
     /** Polls past this many in one method are never judged unchecked: one bit each in a long. */
     private static final int MAX_POLLS = 63;
 
+    /** The hooks for the methods of a {@code Thread}, which take it first (#2290). */
+    private static final Set<String> CALLS_ON_A_THREAD = Set.of("threadStart", "threadJoin", "threadIsAlive", "threadGetState",
+            "threadInterrupt", "threadIsInterrupted", "threadSetDaemon");
+
     private QueuePollAnalysis() {}
 
     /**
-     * {@return whether the call is a no-argument {@code poll()} returning {@code Object}, on any
-     * receiver}; the one predicate the analysis and the weaver count polls with
+     * {@return whether the call is a no-argument {@code poll()} returning an object, on any
+     * receiver}; the one predicate the analysis and the weaver count polls with. A
+     * {@code DelayQueue}'s returns a {@code Delayed}
      *
      * @param opcode     the call's opcode
      * @param name       the method name
@@ -59,7 +65,7 @@ final class QueuePollAnalysis {
      */
     static boolean isPoll(int opcode, String name, String descriptor) {
         return (opcode == Opcodes.INVOKEVIRTUAL || opcode == Opcodes.INVOKEINTERFACE)
-                && "poll".equals(name) && "()Ljava/lang/Object;".equals(descriptor);
+                && "poll".equals(name) && descriptor.startsWith("()L");
     }
 
     /**
@@ -122,6 +128,15 @@ final class QueuePollAnalysis {
      */
     private static boolean copiesTheReceiver(MethodInsnNode call) {
         return call.getOpcode() == Opcodes.INVOKESTATIC && "interruptSetOnThread".equals(call.name)
+                && call.owner.endsWith("/AgentThreadHooks");
+    }
+
+    /**
+     * {@return whether {@code call} is a hook that the thread table of {@link CollectionAccessWeaver} put in place of a call
+     * on a thread} Its first argument is the receiver of that call then, which it dereferences as the call did.
+     */
+    private static boolean replacesACallOnAThread(MethodInsnNode call) {
+        return call.getOpcode() == Opcodes.INVOKESTATIC && CALLS_ON_A_THREAD.contains(call.name)
                 && call.owner.endsWith("/AgentThreadHooks");
     }
 
@@ -243,7 +258,8 @@ final class QueuePollAnalysis {
                 return result == null ? null : new Polled(result, 0L);
             }
             boolean hasReceiver = opcode == Opcodes.INVOKEVIRTUAL || opcode == Opcodes.INVOKEINTERFACE
-                    || opcode == Opcodes.INVOKESPECIAL;
+                    || opcode == Opcodes.INVOKESPECIAL
+                    || (insn instanceof MethodInsnNode hook && replacesACallOnAThread(hook));
             for (int i = 0; i < values.size(); i++) {
                 if (hasReceiver && i == 0) {
                     dereferenced |= values.get(i).polls();

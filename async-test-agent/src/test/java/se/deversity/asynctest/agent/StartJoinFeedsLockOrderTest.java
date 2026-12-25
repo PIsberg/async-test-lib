@@ -131,6 +131,11 @@ class StartJoinFeedsLockOrderTest {
     }
 
     @Test
+    void aChildSeenToHaveEndedIsKeptApart() throws InterruptedException {
+        assertSilent(StartJoinOrderBean::pollsUntilTheChildEnded);
+    }
+
+    @Test
     void aLatchKeepsThemApart() throws InterruptedException {
         assertSilent(StartJoinOrderBean::aLatchBetween);
     }
@@ -227,6 +232,13 @@ class StartJoinFeedsLockOrderTest {
                 StartJoinOrderBean::aStageUnderTheCallersLockReverse);
         assertSilent(StartJoinOrderBean::aStageInsideATaskUnderTheCallersLockForward,
                 StartJoinOrderBean::aStageInsideATaskUnderTheCallersLockReverse);
+    }
+
+    /** What a thread runs while it waits is no part of the task that waits, so nothing guards it (#2289). */
+    @Test
+    void aStageRunWhileATaskWaitsIsNotGuardedByItsLock() throws InterruptedException {
+        assertReported(StartJoinOrderBean::aStageATaskRunsWhileItWaits,
+                StartJoinOrderBean::aStageUnderTheCallersLockReverse);
     }
 
     @Test

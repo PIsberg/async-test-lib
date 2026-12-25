@@ -87,13 +87,25 @@ public final class SiteCapture {
     private static final String AGENT_HOOKS_SUFFIX = "Hooks";
 
     /**
-     * Library classes skipped by exact name, with their nested classes (#1727): where a woven field
-     * or atomic call enters the library, and the helper detectors capture a place through. A test of
-     * one is a user frame, and so is a user's class with a similar name.
+     * The library classes under another name that a woven call enters, or that make the user's own call for it, with
+     * their nested classes. A test of one is a user frame, and so is a user's class with a similar name.
      */
-    private static final String[] FRAMEWORK_CLASSES = {
+    private static final String[] HOOK_CLASSES = {
             "se.deversity.asynctest.telemetry.TelemetryRegistry",
+            "se.deversity.asynctest.telemetry.HandleSites", "se.deversity.asynctest.telemetry.NumberSwaps",
+            "se.deversity.asynctest.telemetry.ReferenceSwaps",
+            "se.deversity.asynctest.telemetry.PublishingUpdates",
             "se.deversity.asynctest.MapWalkHooks",
+            "se.deversity.asynctest.LentPipeline",
+            "se.deversity.asynctest.ReceivingIterators",
+            "se.deversity.asynctest.EndedPools",
+            "se.deversity.asynctest.FutureTaskRuns",
+            "se.deversity.asynctest.Interrupts",
+            "se.deversity.asynctest.UnwrappingTaskQueue",
+    };
+
+    /** Helpers that detectors capture a place through, skipped as the {@link #HOOK_CLASSES} are (#1727). */
+    private static final String[] FRAMEWORK_CLASSES = {
             "se.deversity.asynctest.diagnostics.AccessSites",
             "se.deversity.asynctest.diagnostics.LostStopFlags",
             "se.deversity.asynctest.diagnostics.StaleWriteBack",
@@ -162,12 +174,7 @@ public final class SiteCapture {
         for (String prefix : FRAMEWORK_PREFIXES) {
             if (cls.startsWith(prefix)) return true;
         }
-        if (isAgentHook(cls)) return true;
-        for (String name : FRAMEWORK_CLASSES) {
-            if (cls.startsWith(name) && (cls.length() == name.length() || cls.charAt(name.length()) == '$')) {
-                return true;
-            }
-        }
+        if (isWovenHook(cls) || isOneOf(FRAMEWORK_CLASSES, cls)) return true;
         // Detectors live in the diagnostics package and have a known set of
         // class-name suffixes. We must not surface a detector's own frame as
         // the "user site" of an access it recorded. A class nested in one, such
@@ -179,6 +186,24 @@ public final class SiteCapture {
         for (String suffix : FRAMEWORK_SUFFIXES) {
             if (endsWithSuffix(cls, cls.length(), suffix, lastDot)
                     || endsWithSuffix(cls, outerEnd, suffix, lastDot)) return true;
+        }
+        return false;
+    }
+
+    /**
+     * {@return whether {@code cls} is what a woven call runs instead of the user's, or nested in it} A call that blocks
+     * there is the user's own, made for them.
+     */
+    static boolean isWovenHook(String cls) {
+        return isAgentHook(cls) || isOneOf(HOOK_CLASSES, cls);
+    }
+
+    /** {@return whether {@code cls} is one of {@code names} or nested in one}; allocates nothing */
+    private static boolean isOneOf(String[] names, String cls) {
+        for (String name : names) {
+            if (cls.startsWith(name) && (cls.length() == name.length() || cls.charAt(name.length()) == '$')) {
+                return true;
+            }
         }
         return false;
     }

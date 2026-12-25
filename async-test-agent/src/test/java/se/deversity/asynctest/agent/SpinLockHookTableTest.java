@@ -1,14 +1,17 @@
 package se.deversity.asynctest.agent;
 
+import net.bytebuddy.jar.asm.Opcodes;
 import net.bytebuddy.jar.asm.Type;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import se.deversity.asynctest.telemetry.TelemetryRegistry;
 
+import java.lang.invoke.CallSite;
+import java.lang.invoke.MethodHandles;
+import java.lang.invoke.MethodType;
 import java.lang.invoke.VarHandle;
 import java.lang.reflect.Method;
 import java.lang.reflect.Modifier;
-import java.util.ArrayList;
 import java.util.List;
 import java.util.Set;
 import java.util.TreeSet;
@@ -21,6 +24,7 @@ import java.util.concurrent.atomic.AtomicLongFieldUpdater;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.concurrent.atomic.AtomicReferenceArray;
 import java.util.concurrent.atomic.AtomicReferenceFieldUpdater;
+import java.util.concurrent.atomic.AtomicMarkableReference;
 import java.util.concurrent.atomic.AtomicStampedReference;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -127,45 +131,55 @@ class SpinLockHookTableTest {
                 "longValue is not substituted through a subclass, which may override it");
     }
 
+    /** What a handle reaches, for the types its calls are made with. */
+    @SuppressWarnings("unused") // reached through handles alone
+    private static final class Slots {
+        volatile int number;
+        volatile long total;
+        volatile boolean ready;
+        static volatile float shared;
+        volatile String text;
+    }
+
     @Test
-    @DisplayName("every substituted int VarHandle call names a registry hook, for int and void call sites")
-    void everyVarHandleSubstitutionResolvesToARegistryHook() {
-        Set<String> substituted = new TreeSet<>();
-        List<String> shapes = List.of("(Ljava/lang/Object;)I", "(Ljava/lang/Object;I)I", "(Ljava/lang/Object;I)V",
-                "(Ljava/lang/Object;II)I", "(Ljava/lang/Object;II)V", "(Ljava/lang/Object;II)Z",
-                // The long field shapes (#1275, #1317).
-                "(Ljava/lang/Object;)J", "(Ljava/lang/Object;J)J", "(Ljava/lang/Object;J)V",
-                "(Ljava/lang/Object;JJ)J", "(Ljava/lang/Object;JJ)V", "(Ljava/lang/Object;JJ)Z");
-        List<String> names = new ArrayList<>();
-        for (Method method : VarHandle.class.getMethods()) {
-            if (method.isVarArgs() && Modifier.isNative(method.getModifiers())) {
-                names.add(method.getName());
+    @DisplayName("every VarHandle call with a number or a flag is linked, and an int or a long field has a hook for it (#1317)")
+    void everyVarHandleCallWithANumberIsLinked() throws ReflectiveOperationException {
+        MethodHandles.Lookup lookup = MethodHandles.lookup();
+        VarHandle number = lookup.findVarHandle(Slots.class, "number", int.class);
+        VarHandle total = lookup.findVarHandle(Slots.class, "total", long.class);
+        VarHandle text = lookup.findVarHandle(Slots.class, "text", String.class);
+        List<VarHandle> others = List.of(lookup.findVarHandle(Slots.class, "ready", boolean.class),
+                lookup.findStaticVarHandle(Slots.class, "shared", float.class), MethodHandles.arrayElementVarHandle(byte[].class));
+        int linked = 0;
+        for (VarHandle.AccessMode mode : VarHandle.AccessMode.values()) {
+            if (mode == VarHandle.AccessMode.GET || mode == VarHandle.AccessMode.GET_OPAQUE) { // which order nothing
+                assertFalse(isLinked(mode, number.accessModeType(mode)), mode.methodName());
+                continue;
             }
-        }
-        String owner = Type.getInternalName(VarHandle.class);
-        for (String name : names) {
-            for (String shape : shapes) {
-                FieldAccessWeaver.Substitution substitution =
-                        FieldAccessWeaver.spinLockSubstitution(owner, name, shape);
-                if (substitution != null) {
-                    assertHookExists(substitution);
-                    substituted.add(name);
+            for (VarHandle handle : List.of(number, total)) {
+                MethodType type = handle.accessModeType(mode);
+                assertTrue(isLinked(mode, type), mode.methodName() + type);
+                assertTrue(isLinked(mode, type.wrap().changeParameterType(0, Slots.class)), mode.methodName() + type + ", boxed");
+                MethodType erased = type.changeParameterType(0, Object.class).insertParameterTypes(0, VarHandle.class);
+                String hook = mode.methodName() + (handle == number ? "Int" : "Long");
+                assertHookExists(new FieldAccessWeaver.Substitution(hook, erased.toMethodDescriptorString()));
+                if (AtomicStoreTaintAnalysis.isJudged(Type.getInternalName(VarHandle.class), mode.methodName(), type.toMethodDescriptorString())) {
+                    assertHookExists(new FieldAccessWeaver.Substitution(hook + "Unrelated", erased.toMethodDescriptorString()));
                 }
+                linked++;
             }
+            for (VarHandle handle : others) {
+                assertTrue(isLinked(mode, handle.accessModeType(mode)), mode.methodName() + " on " + handle);
+            }
+            assertFalse(isLinked(mode, text.accessModeType(mode)), mode.methodName() + " of an object has a hook of its own");
         }
-        for (String form : List.of("getAndSetAcquire", "getAndSetRelease", "getAndAddAcquire",
-                "getAndAddRelease", "compareAndExchangeAcquire", "compareAndExchangeRelease",
-                "weakCompareAndSetAcquire", "weakCompareAndSetRelease", "getAndBitwiseOr",
-                "getAndBitwiseOrAcquire", "getAndBitwiseOrRelease", "getAndBitwiseAnd",
-                "getAndBitwiseAndAcquire", "getAndBitwiseAndRelease", "getAndBitwiseXor",
-                "getAndBitwiseXorAcquire", "getAndBitwiseXorRelease")) {
-            assertTrue(substituted.contains(form), "VarHandle." + form
-                    + " is a release the weaver observes since #667; substituted: " + substituted);
-        }
-        for (String form : List.of("getVolatile", "getAcquire")) {
-            assertTrue(substituted.contains(form), "VarHandle." + form + " is an acquiring read and the check of "
-                    + "a check-then-act (#1275, #1317); substituted: " + substituted);
-        }
+        assertTrue(linked > 50, "only " + linked + " calls");
+        Method bootstrap = TelemetryRegistry.class.getMethod("handleCall", MethodHandles.Lookup.class, String.class, MethodType.class);
+        assertEquals(CallSite.class, bootstrap.getReturnType());
+    }
+
+    private static boolean isLinked(VarHandle.AccessMode mode, MethodType type) {
+        return HandleCalls.isLinked(Opcodes.INVOKEVIRTUAL, Type.getInternalName(VarHandle.class), mode.methodName(), type.toMethodDescriptorString());
     }
 
     @Test
@@ -173,7 +187,7 @@ class SpinLockHookTableTest {
     void everyReferenceSlotSubstitutionResolvesToARegistryHook() {
         Set<String> substituted = new TreeSet<>();
         for (Class<?> owner : List.of(AtomicReference.class, AtomicReferenceFieldUpdater.class,
-                AtomicReferenceArray.class, AtomicStampedReference.class)) {
+                AtomicReferenceArray.class, AtomicStampedReference.class, AtomicMarkableReference.class)) {
             for (Method method : owner.getMethods()) {
                 if (Modifier.isStatic(method.getModifiers())) {
                     continue;
@@ -227,6 +241,15 @@ class SpinLockHookTableTest {
                 new String[] {"weakCompareAndSet", "(" + chunk + chunk + ")Z"},
                 new String[] {"compareAndExchange", "([Ljava/lang/Object;I" + chunk + chunk + ")" + chunk},
                 new String[] {"weakCompareAndSet", "([Ljava/lang/Object;I" + chunk + chunk + ")Z"},
+                // A call whose answer is ignored declares no result, and stores all the same.
+                new String[] {"getAndSet", "(" + receiver + chunk + ")V"},
+                new String[] {"getAndSet", "(" + chunk + ")V"},
+                new String[] {"getAndSet", "([Ljava/lang/Object;I" + chunk + ")V"},
+                new String[] {"compareAndExchange", "(" + receiver + chunk + chunk + ")V"},
+                new String[] {"compareAndExchange", "(" + chunk + chunk + ")V"},
+                new String[] {"compareAndExchange", "([Ljava/lang/Object;I" + chunk + chunk + ")V"},
+                new String[] {"compareAndExchangeAcquire", "(" + receiver + chunk + chunk + ")V"},
+                new String[] {"compareAndExchangeRelease", "(" + receiver + chunk + chunk + ")V"},
                 // And their acquire and release flavours (#1336).
                 new String[] {"compareAndExchangeAcquire", "(" + receiver + chunk + chunk + ")" + chunk},
                 new String[] {"weakCompareAndSetAcquire", "(" + receiver + chunk + chunk + ")Z"},
@@ -268,6 +291,11 @@ class SpinLockHookTableTest {
                 "AtomicStampedReference.get", "AtomicStampedReference.getReference",
                 "AtomicStampedReference.set", "AtomicStampedReference.compareAndSet",
                 "AtomicStampedReference.weakCompareAndSet", "AtomicStampedReference.attemptStamp",
+                "AtomicStampedReference.getStamp",
+                "AtomicMarkableReference.get", "AtomicMarkableReference.getReference",
+                "AtomicMarkableReference.isMarked", "AtomicMarkableReference.set",
+                "AtomicMarkableReference.compareAndSet", "AtomicMarkableReference.weakCompareAndSet",
+                "AtomicMarkableReference.attemptMark",
                 "AtomicReferenceFieldUpdater.lazySet", "AtomicReferenceFieldUpdater.compareAndSet",
                 "AtomicReferenceFieldUpdater.getAndSet", "AtomicReferenceArray.set",
                 "AtomicReferenceArray.lazySet", "AtomicReferenceArray.setRelease",

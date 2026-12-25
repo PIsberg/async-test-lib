@@ -5,7 +5,9 @@ import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import se.deversity.asynctest.diagnostics.BlockingOnNonBlockingThreadDetector;
 import se.deversity.asynctest.diagnostics.BlockingQueueDetector;
+import se.deversity.asynctest.diagnostics.CountDownLatchDetector;
 import se.deversity.asynctest.diagnostics.LatchMisuseDetector;
+import se.deversity.asynctest.telemetry.TelemetryRegistry;
 
 import java.lang.reflect.Method;
 import java.lang.reflect.Modifier;
@@ -14,10 +16,14 @@ import java.util.Arrays;
 import java.util.Collection;
 import java.util.Comparator;
 import java.util.List;
+import java.util.Timer;
+import java.util.TimerTask;
 import java.util.concurrent.ArrayBlockingQueue;
 import java.util.concurrent.BlockingQueue;
 import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.Executors;
 import java.util.concurrent.LinkedBlockingQueue;
+import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.SynchronousQueue;
 import java.util.concurrent.TimeUnit;
 
@@ -141,6 +147,135 @@ class AgentConcurrencyUtilHooksTest {
 
             LatchMisuseDetector.LatchMisuseReport report = AsyncTestContext.latchMisuseDetector().analyze();
             assertFalse(report.hasIssues(), report.toString());
+        } finally {
+            AsyncTestContext.uninstall();
+        }
+    }
+
+    /** Counts {@code latch} down in each run of a task a pool, or a {@code Timer}, runs over and over, for a while. */
+    private static void countDownInEveryRun(CountDownLatch latch, boolean onATimer) throws InterruptedException {
+        CountDownLatch enough = new CountDownLatch(8);
+        Timer timer = new Timer(true);
+        ScheduledExecutorService pool = Executors.newScheduledThreadPool(2);
+        try {
+            if (onATimer) {
+                AgentConcurrencyUtilHooks.timerSchedule(timer, new TimerTask() {
+                    @Override
+                    public void run() {
+                        AgentConcurrencyUtilHooks.timerTaskStarting(this);
+                        AgentConcurrencyUtilHooks.countDown(latch);
+                        enough.countDown();
+                        AgentConcurrencyUtilHooks.timerTaskEnded(this);
+                    }
+                }, 0, 1);
+            } else {
+                AgentConcurrencyUtilHooks.scheduleAtFixedRate(pool, () -> {
+                    AgentConcurrencyUtilHooks.countDown(latch);
+                    enough.countDown();
+                }, 0, 1, TimeUnit.MILLISECONDS);
+            }
+            assertTrue(enough.await(10, TimeUnit.SECONDS), "it ran eight times");
+        } finally {
+            timer.cancel();
+            pool.shutdownNow();
+            pool.awaitTermination(10, TimeUnit.SECONDS);
+        }
+    }
+
+    @Test
+    @DisplayName("a latch that waits for the first few runs of a periodic task is not counted down too often (#2290)")
+    void aLatchForTheFirstRunsStaysSilent() throws InterruptedException {
+        for (boolean onATimer : new boolean[] {false, true}) {
+            installContext();
+            try {
+                countDownInEveryRun(new CountDownLatch(3), onATimer);
+                LatchMisuseDetector.LatchMisuseReport report = AsyncTestContext.latchMisuseDetector().analyze();
+                assertFalse(report.hasIssues(), report.toString());
+                CountDownLatch overCounted = new CountDownLatch(2);
+                for (int i = 0; i < 3; i++) {
+                    AgentConcurrencyUtilHooks.countDown(overCounted);
+                }
+                assertTrue(AsyncTestContext.latchMisuseDetector().analyze().hasIssues(), "this is no run of one");
+            } finally {
+                AsyncTestContext.uninstall();
+            }
+        }
+    }
+
+    /** Runs {@code body} at least {@code 8 * tasks} times in as many periodic tasks. */
+    private static void runPeriodically(int tasks, Runnable body) throws InterruptedException {
+        CountDownLatch enough = new CountDownLatch(8 * tasks);
+        ScheduledExecutorService pool = Executors.newScheduledThreadPool(tasks);
+        TelemetryRegistry.start(); // as the agent does: somebody has to take out what the tasks put in
+        try {
+            for (int i = 0; i < tasks; i++) {
+                AgentConcurrencyUtilHooks.scheduleAtFixedRate(pool, () -> {
+                    body.run();
+                    enough.countDown();
+                }, 0, 100, TimeUnit.MICROSECONDS);
+            }
+            assertTrue(enough.await(10, TimeUnit.SECONDS), "it ran");
+        } finally {
+            pool.shutdownNow();
+            pool.awaitTermination(10, TimeUnit.SECONDS);
+            TelemetryRegistry.stop();
+        }
+    }
+
+    @Test
+    @DisplayName("a periodic run that counts a latch down too often itself is reported (#2290)")
+    void aLatchOfTheRunsOwnIsJudged() throws InterruptedException {
+        installContext();
+        try {
+            runPeriodically(1, () -> {
+                CountDownLatch own = new CountDownLatch(2);
+                for (int i = 0; i < 4; i++) {
+                    AgentConcurrencyUtilHooks.countDown(own);
+                }
+            });
+            assertTrue(AsyncTestContext.latchMisuseDetector().analyze().hasIssues(), "twice as often as it says");
+        } finally {
+            AsyncTestContext.uninstall();
+        }
+        installContext();
+        try {
+            CountDownLatch shared = new CountDownLatch(3);
+            runPeriodically(1, () -> {
+                for (int i = 0; i < 4; i++) {
+                    AgentConcurrencyUtilHooks.countDown(shared);
+                }
+            });
+            assertTrue(AsyncTestContext.latchMisuseDetector().analyze().hasIssues(), "the first run went too far");
+        } finally {
+            AsyncTestContext.uninstall();
+        }
+    }
+
+    @Test
+    @DisplayName("periodic tasks that share a latch for their first runs are no misuse, two in each run neither (#2290)")
+    void periodicTasksThatShareALatchStaySilent() throws InterruptedException {
+        installContext();
+        try {
+            for (int round = 0; round < 100; round++) {
+                CountDownLatch shared = new CountDownLatch(5);
+                runPeriodically(4, () -> AgentConcurrencyUtilHooks.countDown(shared));
+            }
+            CountDownLatch twice = new CountDownLatch(4);
+            runPeriodically(1, () -> {
+                AgentConcurrencyUtilHooks.countDown(twice);
+                AgentConcurrencyUtilHooks.countDown(twice);
+            });
+            CountDownLatch uneven = new CountDownLatch(10); // zero comes in the middle of the fourth run
+            CountDownLatchDetector counts = AsyncTestContext.countDownLatchDetector();
+            counts.registerLatch(uneven, "uneven", 10);
+            runPeriodically(1, () -> {
+                for (int i = 0; i < 3; i++) {
+                    AgentConcurrencyUtilHooks.countDown(uneven);
+                }
+            });
+            LatchMisuseDetector.LatchMisuseReport report = AsyncTestContext.latchMisuseDetector().analyze();
+            assertFalse(report.hasIssues(), report.toString());
+            assertFalse(counts.analyze().hasIssues(), counts.analyze().toString());
         } finally {
             AsyncTestContext.uninstall();
         }

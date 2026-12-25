@@ -147,12 +147,17 @@ class PoolTaskWeaverTest {
     void anOlderLibraryGetsNoCallItLacks() {
         assertTrue(woven(LoggingPool.class, AgentConcurrencyUtilHooks.class).contains("rejectionHandlerMade"));
         assertTrue(woven(LambdaRejectionBean.class, AgentConcurrencyUtilHooks.class).contains("rejectionHandlerMade"));
+        assertTrue(woven(LambdaRejectionBean.class, AgentConcurrencyUtilHooks.class).contains(PoolTaskWeaver.REFUSING_HOOK),
+                "a handler says whether its pool is shut down (#2290)");
+        assertFalse(woven(PassingOnPool.class, AgentConcurrencyUtilHooks.class).contains(PoolTaskWeaver.REFUSING_HOOK),
+                "which a pool's own methods do not");
 
         String pool = woven(LoggingPool.class, OlderHooks.class);
         assertTrue(pool.contains("poolTask"), "the override it does know hands over the caller's task");
         assertEquals(LoggingPool.class.getName(), OlderHooks.woven, "and the library is told so");
         assertFalse(pool.contains("rejectionHandlerMade"), "the call would fail inside user code");
         assertFalse(woven(LambdaRejectionBean.class, OlderHooks.class).contains("rejectionHandlerMade"));
+        assertFalse(woven(LambdaRejectionBean.class, OlderHooks.class).contains(PoolTaskWeaver.REFUSING_HOOK));
     }
 
     /** What {@code superCall} says of a super call in the bean's {@code type}. */
@@ -172,11 +177,14 @@ class PoolTaskWeaverTest {
                 execute.hookDescriptor());
         assertNotNull(superCall(PassingOnPool.class, pool, "remove", "(Ljava/lang/Runnable;)Z"));
         assertNotNull(superCall(PassingOnPool.class, pool, "shutdownNow", "()Ljava/util/List;"));
+        assertNotNull(superCall(PassingOnPool.class, pool, "shutdown", "()V"));
         assertNull(superCall(PassingOnPool.class, pool, "submit", run), "a method that takes no queued task");
         assertNull(superCall(DeeperPool.class, overriding, "execute", run), "it reaches the override above it");
         assertNull(superCall(PassingOnPool.class, overriding, "execute", run), "a method of its own");
         assertNull(superCall(LeakyTimer.class, "java/util/concurrent/ScheduledThreadPoolExecutor", "execute", run),
                 "a scheduled pool has an execute of its own, which queues no wrapper");
+        assertNotNull(superCall(LeakyTimer.class, "java/util/concurrent/ScheduledThreadPoolExecutor", "shutdown", "()V"),
+                "and a shutdown that passes on to the pool's");
         assertNull(superCall(LambdaRejectionBean.class, "java/lang/Object", "execute", run), "no pool");
     }
 

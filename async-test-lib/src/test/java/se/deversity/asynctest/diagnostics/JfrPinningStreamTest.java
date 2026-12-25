@@ -274,6 +274,22 @@ class JfrPinningStreamTest {
                 VirtualThreadPinningDetector.PinningCause.CLASS_INIT, pin.durationMillis(), pin.frames());
     }
 
+    @Test
+    void aPinInACallTheAgentMakesForTheCodeIsTheCodes() {
+        // The walk of a parallel stream's spliterator blocks in the wrapper that lends the run to the stream's threads,
+        // which is not named after a hook.
+        StackTraceElement user = frame("com.example.Report", "rows", 31);
+        for (String hook : List.of("AgentSleepHooks", "LentPipeline$LentSpliterator", "ReceivingIterators$GuardedIterator", "MapWalkHooks")) {
+            StackTraceElement[] frames = {
+                frame("java.util.concurrent.ForkJoinTask", "awaitDone", 451),
+                frame("se.deversity.asynctest." + hook, "tryAdvance", 110), user};
+            assertFalse(JfrPinningStream.Live.instrumentation(frames), hook);
+            assertEquals(user.toString(), JfrPinningStream.Live.site(frames), hook);
+        }
+        assertTrue(JfrPinningStream.Live.instrumentation(new StackTraceElement[] {
+            frame("java.lang.Object", "wait", 366), frame(HappensBefore.class.getName(), "acquire", 12), user}), "its own bookkeeping");
+    }
+
     private static VirtualThreadPinningDetector monitoring() {
         VirtualThreadPinningDetector detector = new VirtualThreadPinningDetector();
         detector.startMonitoring();

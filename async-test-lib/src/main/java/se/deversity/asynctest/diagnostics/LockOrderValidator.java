@@ -151,9 +151,15 @@ public class LockOrderValidator implements RoundScoped {
         startedUnder.values().removeIf(Started::hasEnded);
     }
 
-    /** The task a pool thread runs for a run, and what its submitter held. */
-    private record TaskScope(LockOrderValidator validator, @Nullable CarriedLocks carried) {
+    /**
+     * The task a pool thread runs for a run, what its submitter held, and whether the thread waits for a future
+     * just now. A thread that runs no task has no validator here.
+     */
+    private record TaskScope(@Nullable LockOrderValidator validator, @Nullable CarriedLocks carried, boolean waiting) {
     }
+
+    /** The scope of a thread that waits and runs no task. */
+    private static final TaskScope ONLY_WAITING = new TaskScope(null, null, true);
 
     /** The task the calling thread runs, set and cleared around it by {@link #taskStarting}. */
     private static final ThreadLocal<TaskScope> TASK = new ThreadLocal<>();
@@ -244,7 +250,7 @@ public class LockOrderValidator implements RoundScoped {
     public static @Nullable Object taskStarting(@Nullable LockOrderValidator validator, @Nullable CarriedLocks carried) {
         TaskScope outer = TASK.get();
         if (validator != null) {
-            TASK.set(new TaskScope(validator, carried));
+            TASK.set(new TaskScope(validator, carried, false));
         } else if (outer != null) {
             TASK.remove();
         }
@@ -253,7 +259,8 @@ public class LockOrderValidator implements RoundScoped {
 
     /**
      * {@link #taskStarting} for a function a {@code CompletableFuture} stage runs, which may run inside
-     * work the thread does already: what that came with keeps guarding it (#2279).
+     * work the thread does already: what that came with keeps guarding it (#2279). Not so when the thread only
+     * waits there: another thread could have run the function just as well (#2289).
      *
      * @param validator       the validator of the run that registered it, {@code null} for none
      * @param registeredUnder what {@link #handingOver} returned where it was registered
@@ -265,7 +272,8 @@ public class LockOrderValidator implements RoundScoped {
                                                  @Nullable CarriedLocks registeredUnder) {
         TaskScope outer = TASK.get();
         if (validator != null) {
-            TASK.set(new TaskScope(validator, CarriedLocks.both(validator.broughtAlong(), registeredUnder)));
+            CarriedLocks brought = outer != null && outer.waiting ? null : validator.broughtAlong();
+            TASK.set(new TaskScope(validator, CarriedLocks.both(brought, registeredUnder), false));
         }
         return outer;
     }
@@ -282,6 +290,43 @@ public class LockOrderValidator implements RoundScoped {
             TASK.set(scope);
         } else {
             TASK.remove();
+        }
+    }
+
+    /**
+     * Notes that the calling thread is about to wait for a future. The JDK has such a thread run functions that
+     * follow the future once it is done, and a {@code ForkJoin} worker other queued work meanwhile.
+     *
+     * @return what to hand {@link #waitEnded}
+     * @since 1.17.0
+     */
+    @API(status = Status.INTERNAL, since = "1.17.0")
+    public static @Nullable Object waitStarting() {
+        TaskScope outer = TASK.get();
+        if (outer == null) {
+            TASK.set(ONLY_WAITING);
+            return ONLY_WAITING;
+        }
+        if (outer.waiting || outer.carried == null) {
+            return null;
+        }
+        TASK.set(new TaskScope(outer.validator, outer.carried, true));
+        return outer;
+    }
+
+    /**
+     * Ends what {@link #waitStarting} began.
+     *
+     * @param before what it returned
+     * @since 1.17.0
+     */
+    @API(status = Status.INTERNAL, since = "1.17.0")
+    @SuppressWarnings({"ReferenceEquality", "PMD.CompareObjectsWithEquals"}) // the one scope there is of that kind
+    public static void waitEnded(@Nullable Object before) {
+        if (before == ONLY_WAITING) {
+            TASK.remove();
+        } else if (before instanceof TaskScope scope) {
+            TASK.set(scope);
         }
     }
 

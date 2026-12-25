@@ -22,8 +22,10 @@ import java.util.function.Function;
  * mutates it after a {@code get}. The woven call holds the token this class hands out for the
  * length of the call, so two threads updating one key share a lock in their locksets.
  *
- * <p>The token is per (map, key), not per map: updates of two keys run concurrently, and one value
- * reachable under two keys is a real race that must keep reporting. Only a
+ * <p>The token is per (map, hash code of the key), not per map: updates of two keys run concurrently, and one
+ * value reachable under two keys is a real race that must keep reporting. Two keys that share a hash code share
+ * the lock inside the map as well, since it locks the bin the hash code selects. So no key is compared here, which
+ * would run the program's own {@code equals} more often than the map does, and none is kept. Only a
  * {@code ConcurrentHashMap} gets one, or a subclass that declares none of the four methods at any
  * level below it, so {@code ConcurrentHashMap}'s own atomic implementation is the one that runs
  * (#1259). A subclass that overrides any of them may run the function outside the map's lock, and
@@ -32,26 +34,27 @@ import java.util.function.Function;
  *
  * <p>The token is also the key's slot in the happens-before model (#1540): every store to the key
  * through a woven {@code put}, {@code putIfAbsent}, {@code merge} or {@code compute}-family call
- * releases it, and a remapping function acquires it before it reads the value it is handed. So a
- * store asks for a token too, and a map that is only ever {@code put} to keeps one per key.
+ * releases it, and so does an {@code add} to a {@code ConcurrentHashMap.newKeySet()}. A remapping
+ * function acquires it before it reads the value it is handed, and so does whoever finds the key
+ * there with {@code containsKey} or {@code contains}. So a store asks for a token too, and a map
+ * that is only ever {@code put} to keeps one per key.
  *
- * <p>Maps are held weakly, by identity; keys are held strongly, by the map's own equality, while
- * their map lives. At most {@link #MAX_KEYS_PER_MAP} keys get a token per map; past that a call
+ * <p>Maps are held weakly, by identity. At most {@link #MAX_KEYS_PER_MAP} hash codes get a token per map; past that a call
  * gets none, which again can only add a finding, and a store orders nothing for that key.
  *
  * @since 1.14.3
  */
 public final class AtomicMapUpdateTokens {
 
-    /** The most keys of one map that get a token. */
+    /** The most hash codes of one map's keys that get a token. */
     static final int MAX_KEYS_PER_MAP = 4096;
 
     /**
-     * Each map's tokens, keyed by an {@link IdentityKey.Weak} of the map and looked up with the
+     * Each map's tokens by the key's hash code, keyed by an {@link IdentityKey.Weak} of the map and looked up with the
      * calling thread's {@link IdentityKey#lookup} key, which equals it, so a lookup of a map
      * already seen allocates nothing.
      */
-    private static final Map<Object, Map<Object, Object>> TOKENS = new ConcurrentHashMap<>();
+    private static final Map<Object, Map<Integer, Object>> TOKENS = new ConcurrentHashMap<>();
 
     /** The four atomic per-key updates, by name and erased parameter types. */
     private static final Class<?>[][] UPDATE_PARAMETERS = {
@@ -106,9 +109,9 @@ public final class AtomicMapUpdateTokens {
      * {@return the token to hold while an atomic per-key update of {@code key} in {@code map}
      * runs, or {@code null} when the update is not atomic or the key cannot be looked up}
      *
-     * <p>Never throws. Looking the token up calls the key's {@code hashCode} and {@code equals},
-     * which the map is about to call anyway; if they throw, this returns {@code null} and the
-     * map's own call throws the same exception where the caller expects it.
+     * <p>Never throws. Looking the token up calls the key's {@code hashCode}, which the map is about to
+     * call anyway; if it throws, this returns {@code null} and the map's own call throws the same
+     * exception where the caller expects it.
      *
      * @param map the map being updated
      * @param key the key being updated
@@ -119,22 +122,46 @@ public final class AtomicMapUpdateTokens {
                         && !INHERITS_ATOMIC_UPDATES.get(map.getClass()))) {
             return null;
         }
-        Map<Object, Object> tokens = TOKENS.get(IdentityKey.lookup(map));
+        Map<Integer, Object> tokens = TOKENS.get(IdentityKey.lookup(map));
         if (tokens == null) {
             expungeCollected();
             tokens = TOKENS.computeIfAbsent(new IdentityKey.Weak(map, COLLECTED),
                     k -> new ConcurrentHashMap<>());
         }
         try {
-            Object token = tokens.get(key);
+            Integer hash = key.hashCode();
+            Object token = tokens.get(hash);
             if (token == null) {
                 if (tokens.size() >= MAX_KEYS_PER_MAP) {
                     return null;
                 }
-                token = tokens.computeIfAbsent(key, k -> new Token());
+                token = tokens.computeIfAbsent(hash, k -> new Token());
             }
             return token;
         } catch (RuntimeException e) { // NOPMD - the map call rethrows it
+            return null;
+        }
+    }
+
+    /**
+     * {@return the token a store to {@code key} in {@code map} was given, or {@code null} when none was} One to
+     * another key with the same hash code gave the same.
+     * A look makes none: a map keeps only so many, and they are for the updates.
+     *
+     * <p>Never throws, as {@link #tokenFor}.
+     *
+     * @param map the map looked in
+     * @param key the key found there
+     * @since 1.17.0
+     */
+    public static @Nullable Object knownTokenFor(@Nullable Map<?, ?> map, @Nullable Object key) {
+        if (key == null || !(map instanceof ConcurrentHashMap)) {
+            return null;
+        }
+        Map<Integer, Object> tokens = TOKENS.get(IdentityKey.lookup(map));
+        try {
+            return tokens == null ? null : tokens.get(key.hashCode());
+        } catch (RuntimeException e) { // NOPMD - the map call threw it, or would
             return null;
         }
     }

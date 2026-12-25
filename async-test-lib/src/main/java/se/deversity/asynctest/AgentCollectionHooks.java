@@ -20,6 +20,7 @@ import java.util.Queue;
 import java.util.Set;
 import java.util.concurrent.BlockingDeque;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.TimeUnit;
 import java.util.function.BiFunction;
 import java.util.function.Function;
@@ -481,10 +482,10 @@ public final class AgentCollectionHooks {
             return elements;
         }
         if (HappensBefore.publishesElements(receiver)) {
-            return new ReceivingIterator(elements);
+            return new ReceivingIterators.ReceivingIterator(elements);
         }
         // Under a lock, a walk of a plain container takes each element as a get would (#1752).
-        return HappensBefore.holdsAnyLock() ? new GuardedIterator(receiver, elements) : elements;
+        return HappensBefore.holdsAnyLock() ? new ReceivingIterators.GuardedIterator(receiver, elements) : elements;
     }
 
     /**
@@ -568,7 +569,7 @@ public final class AgentCollectionHooks {
      * its key and value, which are what the walk reads next, so both are received with it: the
      * values of an iterated {@code entrySet()} (#1294).
      */
-    private static void receive(@Nullable Object element) {
+    static void receive(@Nullable Object element) {
         HappensBefore.acquire(element);
         if (element instanceof Map.Entry<?, ?> entry) {
             receiveEntry(entry);
@@ -1059,7 +1060,7 @@ public final class AgentCollectionHooks {
         iterated(receiver, false);
         Iterator<Object> elements = receiver.descendingIterator();
         return elements != null && HappensBefore.publishesElements(receiver)
-                ? new ReceivingIterator(elements) : elements;
+                ? new ReceivingIterators.ReceivingIterator(elements) : elements;
     }
 
     /**
@@ -1107,7 +1108,7 @@ public final class AgentCollectionHooks {
     private static java.util.ListIterator<Object> receivingListIterator(List<Object> receiver,
             java.util.ListIterator<Object> elements) {
         return elements != null && HappensBefore.publishesElements(receiver)
-                ? new ReceivingListIterator(elements) : elements;
+                ? new ReceivingIterators.ReceivingListIterator(elements) : elements;
     }
 
     /**
@@ -1933,10 +1934,44 @@ public final class AgentCollectionHooks {
      *
      */
     private static void publishingKey(Object receiver, @Nullable Object key) {
-        if (key != null && !(key instanceof Enum) && key.getClass().getClassLoader() != null
-                && HappensBefore.publishesElements(receiver)) {
+        if (key != null && isTheProgramsOwn(key) && HappensBefore.publishesElements(receiver)) {
             HappensBefore.release(key);
         }
+    }
+
+    /** {@return whether {@code element} is no constant that code with nothing to do with it shares} */
+    private static boolean isTheProgramsOwn(Object element) {
+        return !(element instanceof Enum) && element.getClass().getClassLoader() != null;
+    }
+
+    /**
+     * Orders the calling thread, which found {@code key} in {@code receiver}, after the thread that put it
+     * there: through the (map, key) slot where the store had one, which an equal key finds too, and else
+     * through the key itself, on the terms {@link #publishingKey} releases it.
+     */
+    private static void keyFound(Map<?, ?> receiver, @Nullable Object key) {
+        Object slot = AtomicMapUpdateTokens.knownTokenFor(receiver, key);
+        if (slot != null) {
+            HappensBefore.acquire(slot);
+        } else if (key != null && isTheProgramsOwn(key) && HappensBefore.publishesElements(receiver)) {
+            HappensBefore.acquire(key);
+        }
+    }
+
+    /** As {@link #keyFound}, for an element of a collection: one of a concurrent key set is a key of its map. */
+    private static void elementFound(Collection<?> receiver, @Nullable Object element) {
+        if (receiver instanceof ConcurrentHashMap.KeySetView<?, ?> keys) { // NOPMD LooseCoupling - it alone names its map
+            keyFound(keys.getMap(), element);
+        } else if (element != null && isTheProgramsOwn(element)) {
+            received(receiver, element);
+        }
+    }
+
+    /** {@link #publishingSlot} for an element on its way into a concurrent key set, {@code null} for any other. */
+    private static HappensBefore.@Nullable Withdrawable publishingSlot(Collection<?> receiver,
+                                                                       @Nullable Object element) {
+        return receiver instanceof ConcurrentHashMap.KeySetView<?, ?> keys // NOPMD LooseCoupling - it alone names its map
+                ? publishingSlot(keys.getMap(), element) : null;
     }
 
     /**
@@ -2370,7 +2405,7 @@ public final class AgentCollectionHooks {
      * A plain container orders nothing, but an object taken out of it under a lock it was put in
      * under is ordered after that put (#1752).
      */
-    private static @Nullable Object received(Object receiver, @Nullable Object value) {
+    static @Nullable Object received(Object receiver, @Nullable Object value) {
         if (value == null) {
             return null;
         }
@@ -2452,147 +2487,6 @@ public final class AgentCollectionHooks {
             HappensBefore.release(stored);
             return stored;
         };
-    }
-
-    /**
-     * An iterator over a container that orders its elements, acquiring each as it hands it out
-     * (#1294): a for-each is a read of every element it visits.
-     */
-    private static final class ReceivingIterator implements Iterator<Object> {
-        private final Iterator<Object> delegate;
-
-        ReceivingIterator(Iterator<Object> delegate) {
-            this.delegate = delegate;
-        }
-
-        @Override
-        public boolean hasNext() {
-            return delegate.hasNext();
-        }
-
-        @Override
-        public @Nullable Object next() {
-            Object element = delegate.next();
-            receive(element);
-            return element;
-        }
-
-        @Override
-        public void remove() {
-            delegate.remove();
-        }
-
-        @Override
-        public void forEachRemaining(java.util.function.Consumer<? super Object> action) {
-            Objects.requireNonNull(action);
-            delegate.forEachRemaining(element -> {
-                receive(element);
-                action.accept(element);
-            });
-        }
-    }
-
-    /**
-     * The iterator of a plain container walked under a lock (#1752): each element it hands out is
-     * taken as a {@code get} would take it, under the locks held when {@code next} is called. It
-     * delegates every call, so it behaves as the original does, but it is not the original's class.
-     */
-    private static final class GuardedIterator implements Iterator<Object> {
-        private final Object container;
-        private final Iterator<Object> delegate;
-
-        GuardedIterator(Object container, Iterator<Object> delegate) {
-            this.container = container;
-            this.delegate = delegate;
-        }
-
-        @Override
-        public boolean hasNext() {
-            return delegate.hasNext();
-        }
-
-        @Override
-        public @Nullable Object next() {
-            return received(container, delegate.next());
-        }
-
-        @Override
-        public void remove() {
-            delegate.remove();
-        }
-
-        @Override
-        public void forEachRemaining(java.util.function.Consumer<? super Object> action) {
-            Objects.requireNonNull(action);
-            delegate.forEachRemaining(element -> action.accept(received(container, element)));
-        }
-    }
-
-    /** {@link ReceivingIterator} for a walk that can go back: {@code previous} is a read too (#1294). */
-    private static final class ReceivingListIterator implements java.util.ListIterator<Object> {
-        private final java.util.ListIterator<Object> delegate;
-
-        ReceivingListIterator(java.util.ListIterator<Object> delegate) {
-            this.delegate = delegate;
-        }
-
-        @Override
-        public boolean hasNext() {
-            return delegate.hasNext();
-        }
-
-        @Override
-        public @Nullable Object next() {
-            Object element = delegate.next();
-            receive(element);
-            return element;
-        }
-
-        @Override
-        public boolean hasPrevious() {
-            return delegate.hasPrevious();
-        }
-
-        @Override
-        public @Nullable Object previous() {
-            Object element = delegate.previous();
-            receive(element);
-            return element;
-        }
-
-        @Override
-        public int nextIndex() {
-            return delegate.nextIndex();
-        }
-
-        @Override
-        public int previousIndex() {
-            return delegate.previousIndex();
-        }
-
-        @Override
-        public void remove() {
-            delegate.remove();
-        }
-
-        @Override
-        public void set(Object element) {
-            delegate.set(element);
-        }
-
-        @Override
-        public void add(Object element) {
-            delegate.add(element);
-        }
-
-        @Override
-        public void forEachRemaining(java.util.function.Consumer<? super Object> action) {
-            Objects.requireNonNull(action);
-            delegate.forEachRemaining(element -> {
-                receive(element);
-                action.accept(element);
-            });
-        }
     }
 
     /**
@@ -2681,6 +2575,9 @@ public final class AgentCollectionHooks {
         record(receiver, "containsKey", false);
         boolean present = receiver.containsKey(key);
         checkHalf(receiver, key, !present, false);
+        if (present) {
+            keyFound(receiver, key);
+        }
         return present;
     }
 
@@ -2914,6 +2811,7 @@ public final class AgentCollectionHooks {
             }
             return added;
         }
+        HappensBefore.@Nullable Withdrawable slot = publishingSlot(receiver, element);
         boolean published = publishing(receiver, element);
         storingGuarded(receiver, element);
         // Numbered before it stores (#1955): numbered after, a removal judged in between finds the
@@ -2923,9 +2821,15 @@ public final class AgentCollectionHooks {
         try {
             added = receiver.add(element);
         } finally {
-            if (published && !added) { // a set that already held an equal one: nothing went in
-                HappensBefore.retract(element);
+            if (!added) { // a set that already held an equal one: nothing went in
+                HappensBefore.withdraw(slot);
+                if (published) {
+                    HappensBefore.retract(element);
+                }
             }
+        }
+        if (!added) { // and this thread found that one there
+            elementFound(receiver, element);
         }
         return added;
     }
@@ -3099,10 +3003,13 @@ public final class AgentCollectionHooks {
         }
         Object[] released = null;
         HappensBefore.@Nullable Withdrawable[] releases = null;
+        HappensBefore.@Nullable Withdrawable[] slots = null;
         try {
             released = elements.toArray();
             releases = new HappensBefore.Withdrawable[released.length];
+            slots = new HappensBefore.Withdrawable[released.length];
             for (int i = 0; i < released.length; i++) {
+                slots[i] = publishingSlot(receiver, released[i]);
                 releases[i] = HappensBefore.releaseWithdrawable(released[i]);
             }
         } catch (RuntimeException ignored) { // NOPMD - recording never fails the caller
@@ -3116,8 +3023,9 @@ public final class AgentCollectionHooks {
             completed = true;
             return changed;
         } finally {
-            if (!changed && released != null && releases != null) {
+            if (!changed && released != null && releases != null && slots != null) {
                 withdrawFromBatch(receiver, released, releases, completed);
+                withdrawFromBatch(receiver, released, slots, completed);
             }
         }
     }
@@ -3302,6 +3210,9 @@ public final class AgentCollectionHooks {
         MapWalkHooks.used(receiver, false);
         boolean found = receiver.contains(element);
         checkedSynchronizedList(receiver, element, found);
+        if (found) {
+            elementFound(receiver, element);
+        }
         return found;
     }
 

@@ -224,6 +224,22 @@ class LatchMisuseDetectorTest {
     }
 
     @Test
+    void aSpentLatchCountsOnlyInARunThatAloneGoesTooFar() {
+        Object latch = new Object();
+        detector.registerLatch(latch, "first runs", 3);
+        for (int i = 0; i < 3; i++) {
+            detector.recordCountDown(latch);
+        }
+        detector.recordSpentCountDown(latch, 2); // a run whose first one brought the latch to zero
+        detector.recordSpentCountDown(latch, 3);
+        assertFalse(detector.analyze().hasIssues(), detector.analyze().toString());
+
+        detector.recordSpentCountDown(latch, 4);
+        assertEquals(1, detector.analyze().extraCountDowns.size(), "four in one run, for a latch of three");
+        detector.recordSpentCountDown(null, 4);
+    }
+
+    @Test
     void aHandledTimedAwaitIsWithdrawnAndOnlyThatOne() {
         Object latch = new Object();
         detector.registerLatch(latch, "stop", 1);

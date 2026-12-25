@@ -7,14 +7,13 @@ import se.deversity.asynctest.report.Violation;
 import se.deversity.vibetags.annotations.AITestDriven;
 import se.deversity.vibetags.annotations.AIThreadSafe;
 
-import java.util.AbstractList;
+import java.util.AbstractCollection;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Collections;
 import java.util.IdentityHashMap;
 import java.util.Iterator;
 import java.util.List;
-import java.util.ListIterator;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.Callable;
@@ -229,7 +228,7 @@ public final class DiscardedTaskFutureDetector {
     public static final class InvokeAllCall<T> {
         private final ThreadPoolExecutor pool;
         private final String policy;
-        private final List<Callable<T>> counted = new ArrayList<>();
+        private final Collection<? extends @Nullable Callable<T>> given;
         private final AtomicInteger started = new AtomicInteger();
         private final AtomicInteger finished = new AtomicInteger();
         private volatile int handedOver;
@@ -237,56 +236,59 @@ public final class DiscardedTaskFutureDetector {
         private final long begunBefore;
         private final Set<Runnable> queuedBefore = Collections.newSetFromMap(new IdentityHashMap<>());
 
-        private InvokeAllCall(ThreadPoolExecutor pool, String policy, List<Callable<T>> tasks) {
+        private InvokeAllCall(ThreadPoolExecutor pool, String policy, Collection<? extends @Nullable Callable<T>> tasks) {
             this.pool = pool;
             this.policy = policy;
+            this.given = tasks;
             this.queuedBefore.addAll(pool.getQueue());
             // Twice, for the lower: a task ending between a worker's two bookkeeping steps counts double.
             this.begunBefore = Math.min(begun(pool), begun(pool));
-            for (Callable<T> task : tasks) {
-                counted.add(() -> {
-                    started.incrementAndGet();
-                    try {
-                        return task.call();
-                    } finally {
-                        finished.incrementAndGet();
-                    }
-                });
-            }
+        }
+
+        /** Static: a task that runs on holds neither the call nor, through it, the other tasks. */
+        private static <T> Callable<T> counted(Callable<T> task, AtomicInteger started, AtomicInteger finished) {
+            return () -> {
+                started.incrementAndGet();
+                try {
+                    return task.call();
+                } finally {
+                    finished.incrementAndGet();
+                }
+            };
         }
 
         /**
          * {@return the tasks to call {@code invokeAll} with} The pool executes one before it asks the
-         * iterator whether there is another, which is when it counts as handed over.
+         * iterator whether there is another, which is when it counts as handed over. Each is read when the pool
+         * asks for it, as from the collection given: that may make its tasks as they are read, or throw.
          */
-        public List<Callable<T>> tasks() {
-            return new AbstractList<>() {
+        public Collection<Callable<T>> tasks() {
+            return new AbstractCollection<>() {
                 @Override
-                public Callable<T> get(int index) {
-                    return counted.get(index);
+                public Iterator<Callable<T>> iterator() {
+                    Iterator<? extends @Nullable Callable<T>> asked = given.iterator();
+                    return new Iterator<>() {
+                        private int read;
+
+                        @Override
+                        public boolean hasNext() {
+                            handedOver = read;
+                            return asked.hasNext();
+                        }
+
+                        @Override
+                        @SuppressWarnings("NullAway") // a null task is the pool's to refuse, with its own exception
+                        public Callable<T> next() {
+                            Callable<T> task = asked.next();
+                            read++;
+                            return task == null ? null : counted(task, started, finished);
+                        }
+                    };
                 }
 
                 @Override
                 public int size() {
-                    return counted.size();
-                }
-
-                @Override
-                public Iterator<Callable<T>> iterator() {
-                    return new Iterator<>() {
-                        private final ListIterator<Callable<T>> rest = counted.listIterator();
-
-                        @Override
-                        public boolean hasNext() {
-                            handedOver = rest.nextIndex();
-                            return rest.hasNext();
-                        }
-
-                        @Override
-                        public Callable<T> next() {
-                            return rest.next();
-                        }
-                    };
+                    return given.size();
                 }
             };
         }
@@ -312,12 +314,8 @@ public final class DiscardedTaskFutureDetector {
         if (policy == null || !ThreadPools.worksAsTheJdkDocuments(pool) || ThreadPools.isUnbounded(pool.getQueue())) {
             return null;
         }
-        List<Callable<T>> given = new ArrayList<>(tasks);
-        if (given.contains(null)) { // the pool's to refuse, with its own exception
-            return null;
-        }
         synchronized (lock) { // around the count too: the first call in the list has the earliest one
-            InvokeAllCall<T> call = new InvokeAllCall<>(pool, policy, given);
+            InvokeAllCall<T> call = new InvokeAllCall<>(pool, policy, tasks);
             inInvokeAll.add(call);
             return call;
         }

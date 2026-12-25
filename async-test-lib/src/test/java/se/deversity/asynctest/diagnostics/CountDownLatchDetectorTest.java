@@ -269,6 +269,24 @@ public class CountDownLatchDetectorTest {
     }
 
     @Test
+    void aSpentLatchCountsOnlyInARunThatAloneGoesTooFar() {
+        CountDownLatchDetector detector = new CountDownLatchDetector();
+        CountDownLatch latch = new CountDownLatch(3);
+        detector.recordSpentCountDown(latch, 4); // not registered
+        detector.registerLatch(latch, "first runs", 3);
+        for (int i = 0; i < 3; i++) {
+            detector.recordCountDown(latch);
+        }
+        detector.recordSpentCountDown(latch, 2); // a run whose first one brought the latch to zero
+        detector.recordSpentCountDown(latch, 3);
+        assertFalse(detector.analyze().hasIssues(), detector.analyze().toString());
+
+        detector.recordSpentCountDown(latch, 4);
+        assertTrue(detector.analyze().hasIssues(), "four in one run, for a latch of three");
+        detector.recordSpentCountDown(null, 4);
+    }
+
+    @Test
     void aHandledTimeoutIsWithdrawnAndOnlyThatOne() {
         CountDownLatchDetector detector = new CountDownLatchDetector();
         CountDownLatch stop = new CountDownLatch(1);

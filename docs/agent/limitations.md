@@ -90,7 +90,7 @@ Part of the [Agent Instrumentation Guide](../AGENT.md).
 - **A serializable method reference is not woven.** A method reference such as `builder::append`
 or `lock::lock` compiles to an `invokedynamic`, and the JVM makes the call from a hidden class
   no agent can weave. The weaver points the lambda factory at the hook instead, so those calls are
-  observed like any other (#550), but it leaves a *serializable* lambda (`(Consumer<String> &`
+  observed like any other (#550), a reference to an atomic such as `flag::get` included, but it leaves a *serializable* lambda (`(Consumer<String> &`
   `Serializable) builder::append`) alone: its generated `$deserializeLambda$` checks the
   implementation method it was compiled against, and a rewritten one would fail to deserialize.
   `MethodReferenceWeavingSparesConfinedUseTest` round-trips one to prove it still works.
@@ -110,6 +110,8 @@ or `lock::lock` compiles to an `invokedynamic`, and the JVM makes the call from 
   or a `java.util.Timer` thread while it runs a `TimerTask` a woven `schedule` or
   `scheduleAtFixedRate` recorded, when the task's class is woven (its `run()` is bracketed; #1351),
   or a wrapper an `Executors` factory built around one, such as `newSingleThreadExecutor`'s (#1269),
+  or a task a worker handed to one of these with `invokeAll`, `invokeAny` or a one-shot `schedule`, through an
+  `ExecutorCompletionService`, or to `CompletableFuture.completeAsync` (#2290),
   or helping a parallel stream the run started: the `map`, `filter`, `peek` and `mapToObj` lambdas of a
   `Stream`, `IntStream`, `LongStream` or `DoubleStream`, its `flatMap`, `mapMulti`, `takeWhile`,
   `dropWhile` and `sorted` comparator, and the lambdas of its woven terminal operations (`forEach`,
@@ -131,7 +133,9 @@ or `lock::lock` compiles to an `invokedynamic`, and the JVM makes the call from 
   parallelism threshold, and the generator of an `Arrays.parallelSetAll`, each ordered after the
   call and the caller after them. The map's `search` and `reduce` families, and
   `Arrays.parallelPrefix` and `parallelSort`, are not woven, and run unattributed.
-  Accesses on other application threads during the round, a thread started in unwoven code or a task
+  Accesses on other application threads during the round, a thread started in unwoven code, a
+  `ForkJoinTask` that is neither a `RecursiveTask` nor a `RecursiveAction` (a `CountedCompleter`, one made with
+  `ForkJoinTask.adapt`, one that overrides `exec`) or whose `compute` is in unwoven code, a `SubmissionPublisher`'s subscriber (#2293), or a task
   given to `execute` on a `ThreadPoolExecutor` subclass that overrides `execute`, `remove`,
   `shutdownNow`, `beforeExecute` or `afterExecute` outside `includes=`, or on a pool with a
   `PriorityBlockingQueue`, a `DelayQueue` or a queue built from scratch (#2227), included, are treated as
@@ -163,9 +167,10 @@ or `lock::lock` compiles to an `invokedynamic`, and the JVM makes the call from 
   unjudged is a helper thread still blocked when the run is analysed, in a `wait`, an `await` or
   a `CountDownLatch.await`: it may be signalled or counted down after the run, so it is neither a
   lost signal nor a missing countdown (`LatchMisuseDetector` records such a thread's await only
-  once it has come back). Attribution goes by thread, not by task: a fork-join
-  worker that, while waiting inside a task of the run, helps with work the run did not hand it (a
-  parallel stream's subtasks, say) has that work counted as the run's, which can only add a
+  once it has come back). A fork-join worker that waits inside a task of the run, in a woven `join`, `get`, `invokeAll` or
+  `helpQuiesce`, works for nobody meanwhile, unless what it helps with was handed over in a run (#2290). That goes for a wait inside the JDK: a
+  `get` or `join` the program wrote itself is its own work, and so is what the thread helps with in a `super.get()` there. In a wait in unwoven code, or in a
+  terminal operation of a parallel stream, what it helps with counts as the run's, which can only add a
   finding. A thread started in unwoven code is never attributed: telling it apart would need a
   check on every access or an inherited attribution that pool threads would carry into later runs.
   The same holds for a task that unwoven code hands to a pool: the JDK's `HttpClient` hands a

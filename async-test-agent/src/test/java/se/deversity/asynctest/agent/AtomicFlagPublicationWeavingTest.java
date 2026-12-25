@@ -11,6 +11,7 @@ import se.deversity.asynctest.diagnostics.AtomicityValidator;
 import se.deversity.asynctest.telemetry.TelemetryBridge;
 import se.deversity.asynctest.telemetry.TelemetryRegistry;
 
+import java.lang.invoke.WrongMethodTypeException;
 import java.util.List;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
@@ -21,6 +22,7 @@ import java.util.function.ToIntFunction;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
@@ -627,6 +629,36 @@ class AtomicFlagPublicationWeavingTest {
     void aLongHandleFormUsedAsAStatementLoadsAndRunsWoven() {
         // A one-slot POP of the hook's two-slot long failed verification as the class loaded.
         assertEquals("5,7,15,12,15,1,4", new com.example.agentfixture.LongHandleStatementBean().longStatements());
+    }
+
+    @Test
+    @DisplayName("a VarHandle form given an int runs woven on a long field, as it does without the agent")
+    void aLongHandleFormGivenAnIntRunsWoven() {
+        // The hook for an int argument asked the handle for an int back, which a long field refuses with an exception.
+        assertEquals("5,7,15,12,15,1,4", new com.example.agentfixture.LongHandleStatementBean().longStatementsGivenInts());
+    }
+
+    @Test
+    @DisplayName("a VarHandle form whose old value is null throws only where the program asks for the number")
+    void aHandleOfABoxedIntThrowsWhereTheProgramReadsNothing() {
+        var bean = new com.example.agentfixture.LongHandleStatementBean();
+        assertEquals("5,null", bean.statementsOnABoxedInt());
+        assertThrows(NullPointerException.class, bean::readTheMissingInt);
+        assertThrows(NullPointerException.class, bean::readTheMissingIntOfAnExchange);
+    }
+
+    @Test
+    @DisplayName("the old value of a long field read as an int is refused, as it is without the agent")
+    void aLongReadAsAnIntIsRefused() {
+        var bean = new com.example.agentfixture.LongHandleStatementBean();
+        assertThrows(WrongMethodTypeException.class, bean::readALongAsAnInt);
+    }
+
+    @Test
+    @DisplayName("a swap from 0 to 1 of a field that is no int is made as often as the program makes it")
+    void aSwapOfAFieldThatIsNoIntTakesNoLock() {
+        var bean = new com.example.agentfixture.LongHandleStatementBean();
+        assertEquals("true,false,true,false", bean.swapsOfFieldsThatAreNoInt());
     }
 
     @Test

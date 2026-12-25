@@ -25,6 +25,7 @@ import java.util.concurrent.LinkedBlockingDeque;
 import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.LinkedTransferQueue;
 import java.util.concurrent.RejectedExecutionHandler;
+import java.util.concurrent.ScheduledThreadPoolExecutor;
 import java.util.concurrent.SynchronousQueue;
 import java.util.concurrent.ThreadPoolExecutor;
 
@@ -39,7 +40,8 @@ import java.util.concurrent.ThreadPoolExecutor;
  * entry of each of these three methods, in a woven class, this weaver inserts
  * {@code ALOAD task; INVOKESTATIC poolTask(Runnable)Runnable; ASTORE task}: the hook returns the
  * task the wrapper holds, or its argument unchanged, and the method then runs as written. The
- * parameter keeps its type, so frames stay valid and only maxStack grows.
+ * parameter keeps its type, so frames stay valid and only maxStack grows. A handler then also says which pool it is, by
+ * {@code ALOAD pool; INVOKESTATIC refusing(ThreadPoolExecutor)}: if that is shut down, the handler was called for it (#2290).
  *
  * <p>The weaver also reports each class it rewrites to the library ({@code poolTaskOverrideWoven}),
  * which only then counts these overrides as seeing no wrapper. A class outside {@code includes=},
@@ -54,10 +56,10 @@ import java.util.concurrent.ThreadPoolExecutor;
  * method of the same class that nothing can override counts, since only then is the body that runs
  * the one rewritten here; a reference to another class's method is left alone.
  *
- * <p>A subclass with an {@code execute}, {@code remove} or {@code shutdownNow} of its own is handed the
- * caller's task and passes it on with a super call (#1238). Each such {@code INVOKESPECIAL} becomes an
+ * <p>A subclass with an {@code execute}, {@code remove}, {@code shutdown} or {@code shutdownNow} of its own is handed the
+ * caller's task and passes it on with a super call (#1238), or shuts the pool down with one (#2290). Each such {@code INVOKESPECIAL} becomes an
  * {@code LDC} of the super method as a method handle and an {@code INVOKESTATIC} of the hook that
- * performs it ({@code superExecute}, {@code superRemove}, {@code superShutdownNow}): the hook takes what
+ * performs it ({@code superExecute}, {@code superRemove}, {@code superShutdown}, {@code superShutdownNow}): the hook takes what
  * the call took plus the handle and returns what it returned, so nothing around it changes. The class is
  * reported first ({@code poolSuperCallsWoven}). A super call that reaches another class's override is
  * left as it is, since that class makes the call that reaches the pool. A class file older than Java 7
@@ -103,6 +105,10 @@ final class PoolTaskWeaver implements AsmVisitorWrapper {
     static final String VIEW_HOOK = "queueBehindView";
     private static final String VIEW_HOOK_DESCRIPTOR = "(Ljava/lang/Object;)Ljava/lang/Object;";
 
+    /** The hook a rejection handler starts with, given the pool; in a library that has {@link #SUPER_REPORT}. */
+    static final String REFUSING_HOOK = "refusing";
+    private static final String REFUSING_HOOK_DESCRIPTOR = "(Ljava/util/concurrent/ThreadPoolExecutor;)V";
+
     /** The types the library's view of a queue is itself: a cast to one keeps the view. */
     private static final Set<String> VIEW_TYPES = Set.of("java/util/concurrent/BlockingQueue", "java/util/Queue",
             "java/util/AbstractQueue", "java/util/AbstractCollection", "java/util/Collection",
@@ -116,6 +122,11 @@ final class PoolTaskWeaver implements AsmVisitorWrapper {
      */
     record SuperCall(String receiver, String name, String descriptor, String hook) {
 
+        /** {@return whether it shuts the pool down} */
+        boolean ends() {
+            return name.startsWith("shutdown");
+        }
+
         String hookDescriptor() {
             return "(" + receiver + descriptor.substring(1, descriptor.indexOf(')')) + HANDLE
                     + descriptor.substring(descriptor.indexOf(')'));
@@ -127,6 +138,7 @@ final class PoolTaskWeaver implements AsmVisitorWrapper {
             new SuperCall(POOL, "execute", "(Ljava/lang/Runnable;)V", "superExecute"),
             new SuperCall(POOL, "remove", "(Ljava/lang/Runnable;)Z", "superRemove"),
             new SuperCall(POOL, "shutdownNow", "()Ljava/util/List;", "superShutdownNow"),
+            new SuperCall(POOL, "shutdown", "()V", "superShutdown"),
             new SuperCall(QUEUE, "offer", "(Ljava/lang/Object;)Z", "superQueueOffer"),
             new SuperCall(QUEUE, "offer", "(Ljava/lang/Object;JLjava/util/concurrent/TimeUnit;)Z", "superQueueOffer"),
             new SuperCall(QUEUE, "put", "(Ljava/lang/Object;)V", "superQueuePut"));
@@ -222,6 +234,9 @@ final class PoolTaskWeaver implements AsmVisitorWrapper {
             TypeDefinition above = type.getSuperClass();
             while (above != null && !(POOL.equals(call.receiver())
                     ? above.represents(ThreadPoolExecutor.class) : isOneOfTheQueues(above))) {
+                if (call.ends() && above.represents(ScheduledThreadPoolExecutor.class)) {
+                    return true; // which passes it on to the pool's, and queues nothing by it
+                }
                 for (MethodDescription.InDefinedShape method : above.asErasure().getDeclaredMethods()) {
                     if (method.getInternalName().equals(call.name())
                             && method.getDescriptor().equals(call.descriptor())) {
@@ -423,6 +438,10 @@ final class PoolTaskWeaver implements AsmVisitorWrapper {
                         super.visitVarInsn(Opcodes.ALOAD, site.slot());
                         super.visitMethodInsn(Opcodes.INVOKESTATIC, hookOwner, HOOK, HOOK_DESCRIPTOR, false);
                         super.visitVarInsn(Opcodes.ASTORE, site.slot());
+                        if (superReport != null && site.descriptor().endsWith(HANDLED)) {
+                            super.visitVarInsn(Opcodes.ALOAD, site.slot() + 1);
+                            super.visitMethodInsn(Opcodes.INVOKESTATIC, hookOwner, REFUSING_HOOK, REFUSING_HOOK_DESCRIPTOR, false);
+                        }
                         if (override != null && !reported) {
                             reported = true;
                             report(report, className);

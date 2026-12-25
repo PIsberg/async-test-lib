@@ -62,6 +62,7 @@ import java.util.List;
 import java.util.Set;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Future;
+import java.util.concurrent.FutureTask;
 import java.util.concurrent.ThreadFactory;
 import java.util.concurrent.TimeUnit;
 
@@ -872,11 +873,15 @@ public final class AgentIoHooks {
     public static void callbackRun(Runnable target) {
         AlienCallUnderLockDetector detector = openCallback(target, "Runnable.run");
         if (detector == null) {
-            target.run();
+            if (target instanceof FutureTask<?> task) {
+                FutureTaskRuns.run(task);
+            } else {
+                target.run(); // from here: a task that runs another, and so on, has less of the stack to go
+            }
             return;
         }
         try {
-            target.run();
+            FutureTaskRuns.runAny(target);
         } finally {
             detector.exitWovenCallback();
         }

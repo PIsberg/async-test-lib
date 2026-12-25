@@ -11,6 +11,7 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.BiConsumer;
 import java.util.function.Consumer;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -30,6 +31,11 @@ class DoneFutureWaitTest {
 
     /** Runs {@code body} as the only worker of a controlled round whose executor's thread is busy. */
     private static ControlledSchedule.Summary runWithABusyPool(Consumer<ExecutorService> body) throws Exception {
+        return runWithABusyPool(3L, (pool, schedule) -> body.accept(pool));
+    }
+
+    private static ControlledSchedule.Summary runWithABusyPool(long seed,
+            BiConsumer<ExecutorService, ControlledSchedule> body) throws Exception {
         ExecutorService pool = Executors.newSingleThreadExecutor();
         CountDownLatch busy = new CountDownLatch(1);
         CountDownLatch release = new CountDownLatch(1);
@@ -42,12 +48,12 @@ class DoneFutureWaitTest {
             }
         });
         assertTrue(busy.await(WAIT_SECONDS, TimeUnit.SECONDS));
-        ControlledSchedule schedule = ControlledSchedule.open(1, 3L);
+        ControlledSchedule schedule = ControlledSchedule.open(1, seed);
         AtomicReference<Throwable> failed = new AtomicReference<>();
         Thread worker = new Thread(() -> {
             schedule.enter(0);
             try {
-                body.accept(pool);
+                body.accept(pool, schedule);
             } catch (Throwable t) { // NOPMD - reported to the test thread
                 failed.set(t);
             } finally {
@@ -82,6 +88,23 @@ class DoneFutureWaitTest {
         });
         assertEquals(0, summary.escapes(),
                 "the future was done, so the get could not block; waiting for its task counted an escape: " + summary);
+    }
+
+    @Test
+    void aWovenCancelTakesTheTaskOutOfTheRound() throws Exception {
+        int[] atTheCancel = new int[1];
+        // With this seed the round is offered to the cancelled task's slot later on, for as long as it has one.
+        ControlledSchedule.Summary summary = runWithABusyPool(7L, (pool, schedule) -> {
+            Future<Object> queued = AgentConcurrencyUtilHooks.submit(pool, () -> 1);
+            assertTrue(AgentConcurrencyUtilHooks.cancel(queued, false), "it was still queued");
+            atTheCancel[0] = schedule.summary().escapes();
+            for (int i = 0; i < 20; i++) { // nobody asks the future again
+                ControlledSchedule.point();
+            }
+        });
+        assertEquals(0, atTheCancel[0], "premise: nothing escaped before the cancel returned");
+        assertEquals(0, summary.escapes(),
+                "its task never runs, and a point that handed the round to it counted an escape: " + summary);
     }
 
     @Test

@@ -190,7 +190,7 @@ public final class JfrPinningStream implements AutoCloseable {
     }
 
     /** Holds every {@code jdk.jfr} reference, so loading the outer class never needs the module. */
-    private static final class Live {
+    static final class Live {
         private static final String EVENT = "jdk.VirtualThreadPinned";
         /** Pins held per run; a body that pins on every park would otherwise grow without bound. */
         private static final int MAX_PINS = 10_000;
@@ -336,15 +336,6 @@ public final class JfrPinningStream implements AutoCloseable {
         /** The agent's package, whose code runs only inside its transformer and install. */
         private static final String AGENT_PACKAGE = "se.deversity.asynctest.agent.";
 
-        /**
-         * The prefixes of the library classes a woven call site calls instead of the JDK method:
-         * the {@code Agent*Hooks} and the telemetry registry. A blocking call the agent wove passes
-         * through one of them, so as a site it would name the hook every such call shares.
-         */
-        private static final String[] WOVEN_HOOKS = {
-            "se.deversity.asynctest.Agent", "se.deversity.asynctest.telemetry.TelemetryRegistry"
-        };
-
         /** Per class name, whether it is this library's own code; see {@link #isLibraryCode}. */
         private static final Map<String, Boolean> LIBRARY_CODE = new ConcurrentHashMap<>();
 
@@ -357,13 +348,13 @@ public final class JfrPinningStream implements AutoCloseable {
          * bookkeeping and {@code LocksetRegistry.register} contended on a monitor while a class was
          * being defined, a native frame below them (#984).
          */
-        private static boolean instrumentation(StackTraceElement[] frames) {
+        static boolean instrumentation(StackTraceElement[] frames) {
             for (StackTraceElement frame : frames) {
                 String type = frame.getClassName();
                 if (isJdk(type)) {
                     continue;
                 }
-                return type.startsWith(AGENT_PACKAGE) || (!isWovenHook(type) && isLibraryCode(type));
+                return type.startsWith(AGENT_PACKAGE) || (!SiteCapture.isWovenHook(type) && isLibraryCode(type));
             }
             return false;
         }
@@ -403,23 +394,14 @@ public final class JfrPinningStream implements AutoCloseable {
          * its site, so two different call sites pinning in two different rounds read as one site
          * pinning in two (#984).
          */
-        private static String site(StackTraceElement[] frames) {
+        static String site(StackTraceElement[] frames) {
             for (StackTraceElement frame : frames) {
                 String type = frame.getClassName();
-                if (!isJdk(type) && !isWovenHook(type)) {
+                if (!isJdk(type) && !SiteCapture.isWovenHook(type)) {
                     return frame.toString();
                 }
             }
             return frames.length == 0 ? "" : frames[0].toString();
-        }
-
-        private static boolean isWovenHook(String type) {
-            for (String prefix : WOVEN_HOOKS) {
-                if (type.startsWith(prefix)) {
-                    return true;
-                }
-            }
-            return false;
         }
 
         /** JDK 24+ records why; JDK 21-23 record no reason, so the stack is all there is. */

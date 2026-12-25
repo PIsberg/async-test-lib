@@ -2,10 +2,14 @@ package se.deversity.asynctest.telemetry;
 
 import org.jspecify.annotations.Nullable;
 
+import se.deversity.asynctest.diagnostics.WeakInstances;
+
 import java.lang.constant.ClassDesc;
 import java.lang.constant.ConstantDesc;
 import java.lang.constant.ConstantDescs;
+import java.lang.constant.DirectMethodHandleDesc;
 import java.lang.invoke.VarHandle;
+import java.lang.ref.WeakReference;
 import java.lang.reflect.Constructor;
 import java.lang.reflect.Field;
 import java.lang.reflect.Modifier;
@@ -37,6 +41,12 @@ final class ReferenceSlots {
     /** Which field each updater or handle reaches; the empty string for one that cannot say. */
     private static final Map<Object, String> FIELDS = new ConcurrentHashMap<>();
 
+    /** What type the field of each updater in {@link #FIELDS} has, where that names one. */
+    private static final Map<Object, Class<?>> TYPES = new ConcurrentHashMap<>();
+
+    /** Whether each handle reaches its slot directly ({@link #isDirect}), for as long as the program keeps it. */
+    private static final WeakInstances<Boolean> DIRECT = new WeakInstances<>();
+
     /** Element names handed out without allocating, for the indexes most arrays stay within. */
     private static final String[] ELEMENTS = new String[256];
 
@@ -64,6 +74,11 @@ final class ReferenceSlots {
         return field.isEmpty() ? null : field;
     }
 
+    /** {@return the type of the field {@code updater} reaches, or {@code null} when {@link #fieldOf} names none} */
+    static @Nullable Class<?> typeOf(AtomicReferenceFieldUpdater<?, ?> updater) {
+        return fieldOf(updater) == null ? null : TYPES.get(updater);
+    }
+
     /** {@return the instance field {@code handle} reaches, as {@code declaringClass.field}, or {@code null}} */
     static @Nullable String fieldOf(VarHandle handle) {
         String field = FIELDS.get(handle);
@@ -74,6 +89,80 @@ final class ReferenceSlots {
         return field.isEmpty() ? null : field;
     }
 
+    /** Which static field each handle reaches; {@link #NO_STATIC_FIELD} for one that cannot say. */
+    private static final WeakInstances<StaticField> STATIC_FIELDS = new WeakInstances<>();
+
+    private static final StaticField NO_STATIC_FIELD = new StaticField(new WeakReference<>(null), "", null);
+
+    /** Stands for the bootstrap loader, which is {@code null}. */
+    private static final Object BOOTSTRAP = new Object();
+
+    /**
+     * A static field as the weaver names a direct access to it: the class that declares it, and its full name, which is
+     * empty for one that is not known.
+     *
+     * @param notFoundBy the loaders that did not find the class, when another one may
+     */
+    record StaticField(WeakReference<Class<?>> declaring, String name, @Nullable WeakInstances<Boolean> notFoundBy) {
+
+        /** {@return whether it is worth asking {@code loader}} Each is asked once: it may be the program's. */
+        private boolean isUnknownTo(@Nullable ClassLoader loader) {
+            return notFoundBy != null && notFoundBy.get(loader == null ? BOOTSTRAP : loader) == null;
+        }
+
+        @Nullable Class<?> owner() {
+            return declaring.get();
+        }
+    }
+
+    /**
+     * {@return the static field {@code handle} reaches, or {@code null}}
+     *
+     * @param loader finds the declaring class, of which the handle gives the name alone
+     */
+    static @Nullable StaticField staticFieldOf(VarHandle handle, @Nullable ClassLoader loader) {
+        StaticField field = STATIC_FIELDS.get(handle);
+        if (field == null || field.isUnknownTo(loader)) {
+            field = describeStatic(handle, loader, field == null ? null : field.notFoundBy());
+            STATIC_FIELDS.put(handle, field);
+        }
+        return field.name().isEmpty() ? null : field;
+    }
+
+    private static StaticField describeStatic(VarHandle handle, @Nullable ClassLoader loader, @Nullable WeakInstances<Boolean> before) {
+        String name = handle.coordinateTypes().isEmpty() ? nameOf(handle, ConstantDescs.BSM_VARHANDLE_STATIC_FIELD) : "";
+        if (name.isEmpty()) {
+            return NO_STATIC_FIELD;
+        }
+        try {
+            return new StaticField(new WeakReference<>(Class.forName(name.substring(0, name.lastIndexOf('.')), false, loader)), name, null);
+        } catch (Throwable e) { // NOPMD - the loader may be the program's, and throw what it likes: the program did not ask it
+            WeakInstances<Boolean> notFoundBy = before == null ? new WeakInstances<>() : before;
+            notFoundBy.put(loader == null ? BOOTSTRAP : loader, true);
+            return new StaticField(new WeakReference<>(null), "", notFoundBy);
+        }
+    }
+
+    /**
+     * {@return whether {@code handle} reaches a field or an array element directly, so that a read through it returns
+     * the very object a swap through it compares}
+     *
+     * <p>Only such a handle can describe itself. One that converts what it reads, or that has a coordinate bound,
+     * says nothing, and neither do some direct ones: what they swap is then ordered as far as the swap itself tells.
+     */
+    static boolean isDirect(VarHandle handle) {
+        Boolean direct = DIRECT.get(handle);
+        return direct != null ? direct : DIRECT.computeIfAbsent(handle, () -> describesItself(handle));
+    }
+
+    private static boolean describesItself(VarHandle handle) {
+        try {
+            return handle.describeConstable().isPresent();
+        } catch (RuntimeException | InternalError | LinkageError e) { // NOPMD - as in describe(VarHandle)
+            return false;
+        }
+    }
+
     /**
      * {@return {@code declaringClass.field} for a direct instance-field handle of any type, else ""}
      *
@@ -81,13 +170,14 @@ final class ReferenceSlots {
      * handle, a static field, an array element or a hidden class describes itself as nothing.
      */
     static String describe(VarHandle handle) {
+        return handle.coordinateTypes().size() == 1 ? nameOf(handle, ConstantDescs.BSM_VARHANDLE_FIELD) : "";
+    }
+
+    /** {@return {@code declaringClass.field} for a handle its descriptor would make with {@code kind}, else ""} */
+    private static String nameOf(VarHandle handle, DirectMethodHandleDesc kind) {
         try {
-            if (handle.coordinateTypes().size() != 1) {
-                return "";
-            }
             Optional<VarHandle.VarHandleDesc> described = handle.describeConstable();
-            if (described.isEmpty()
-                    || !ConstantDescs.BSM_VARHANDLE_FIELD.equals(described.get().bootstrapMethod())) {
+            if (described.isEmpty() || !kind.equals(described.get().bootstrapMethod())) {
                 return "";
             }
             VarHandle.VarHandleDesc desc = described.get();
@@ -98,9 +188,11 @@ final class ReferenceSlots {
             String descriptor = type.descriptorString();
             return descriptor.substring(1, descriptor.length() - 1).replace('/', '.')
                     + '.' + desc.constantName();
-        } catch (RuntimeException | InternalError e) { // NOPMD - an undescribable handle is only an unresolved one
+        } catch (RuntimeException | InternalError | LinkageError e) { // NOPMD - an undescribable handle is only an unresolved one
             // describeConstable() throws InternalError, an Error, for a handle on an inherited
             // field on JDK 21 and 25 (Disruptor's Sequence); uncaught it killed the woven thread (#1979).
+            // It lists the fields of the class to find its own, which is a NoClassDefFoundError when any
+            // of them has a type that is not on the class path.
             return "";
         }
     }
@@ -129,7 +221,7 @@ final class ReferenceSlots {
             }
             long offset = offsetField.getLong(updater);
             Class<?> target = (Class<?>) targetField.get(updater);
-            String found = null;
+            Field found = null;
             for (Field candidate : target.getDeclaredFields()) {
                 int modifiers = candidate.getModifiers();
                 if (candidate.getType().isPrimitive() || !Modifier.isVolatile(modifiers)
@@ -141,10 +233,14 @@ final class ReferenceSlots {
                     if (found != null) {
                         return "";
                     }
-                    found = candidate.getName();
+                    found = candidate;
                 }
             }
-            return found == null ? "" : target.getName() + '.' + found;
+            if (found == null) {
+                return "";
+            }
+            TYPES.put(updater, found.getType());
+            return target.getName() + '.' + found.getName();
         } catch (ReflectiveOperationException | RuntimeException | LinkageError e) { // NOPMD - unresolved is the safe answer
             return "";
         }

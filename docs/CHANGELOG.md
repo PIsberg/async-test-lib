@@ -10,6 +10,29 @@ Releases 1.13.2 and older are in [CHANGELOG-ARCHIVE.md](CHANGELOG-ARCHIVE.md).
 
 ### Added
 
+- **A race between tasks handed over through `invokeAll`, `invokeAny`, `schedule`, `scheduleAtFixedRate`,
+  `scheduleWithFixedDelay`, `completeAsync` or an `ExecutorCompletionService` is reported** (#2290). The agent counted a pool thread's accesses as the run's for a `submit`,
+  an `execute`, a `supplyAsync` or `runAsync` and a stage function only, so two such tasks could race on a field unseen. The caller comes
+  after the tasks it waited for: all of an `invokeAll`, the one whose future it took from a completion service or from the queue it gave that, and of an `invokeAny` the one whose value it returned and, on a
+  `ThreadPoolExecutor`, those that had failed before that, so a task that still runs when `invokeAny` returns can race with the caller. Each run of a periodic task comes after the one
+  before it, and a cancel orders nobody after a run, unless the pool made it because it was shut down. The subscribers of a `SubmissionPublisher` are still
+  not followed.
+
+- **A race between `RecursiveTask`s or `RecursiveAction`s is reported** (#2290). With `collections=true` the agent follows a task of a woven
+  class from its `fork`, `invoke`, `invokeAll` or `ForkJoinPool.submit`, `invoke` or `execute` to whoever joins it, so two tasks that update the
+  same field, or a task and the one that forked it before the `join`, are seen. Whoever finds a pool quiescent comes after what its threads ran,
+  but not after a task that a thread from outside helped with, which the pool does not wait for. A `CountedCompleter` and a task made with `ForkJoinTask.adapt` are still
+  not followed.
+
+- **More ways to ask whether another thread is through order the one that asks.** With the agent, code that polled
+  `CountDownLatch.getCount()`, `Phaser.getPhase()` or `isTerminated()`, `containsKey` or `contains` on a concurrent
+  collection, `AtomicStampedReference.getStamp()` or `Thread.getState()` until it said yes, and then used what the other
+  thread wrote, was reported as a race. So was any hand-off through an `AtomicMarkableReference`, and one through
+  a stage that `toCompletableFuture()` or `minimalCompletionStage()` made. A poll that says no still orders nothing, and a
+  `String` found in one collection says nothing of who added it to another. `containsKey` and `contains` find an equal
+  key in a `ConcurrentHashMap` and its key sets only; elsewhere the object asked for has to be the one that was put in, and
+  a `String` or a boxed number still orders nothing there.
+
 - **A lock-order inversion between threads the body starts is reported** (#2276). With the agent and
   `collections=true`, `LOCK_ORDER` recorded only what a worker nested itself, so two threads of the
   code under test, or two pool tasks, could take two locks in opposite orders unseen. They are recorded
@@ -18,12 +41,18 @@ Releases 1.13.2 and older are in [CHANGELOG-ARCHIVE.md](CHANGELOG-ARCHIVE.md).
 
 - **`LOCK_ORDER` hears `CompletableFuture` stage functions and the lambdas of a parallel stream** (#2279).
   Two of them that can run at once and nest two locks the opposite way round are reported as two tasks are; a stage that follows the
-  other, or runs while its registrar waits under a common lock, is not.
+  other, or runs while its registrar waits under a common lock, is not. A function a thread runs only because it waits in a
+  `get` or `join` is not taken to be guarded by the lock that thread's own task was submitted under (#2289).
 
 - **A `notify` or a `Condition.signal` keeps two nestings apart in `LOCK_ORDER`** (#2278). Code where one
   thread nests, changes a flag under a lock and signals, and another waits for that flag before it
   nests the other way round, was reported as a possible deadlock. It counts for a thread that found the flag
   changed already too. Only this detector credits it, and only where a thread the body started takes part.
+
+- **A method reference to an atomic counts as the call it makes.** With the agent, a flag polled through a
+  `BooleanSupplier` made of `flag::get`, or set through `slot::set`, ordered nobody, so what it published was
+  reported as a race. A serializable one is still left alone, and counting up to a number through
+  `done::incrementAndGet` still orders nobody.
 
 - **A `Future` got by a thread that did not submit it orders that thread after the task** (#2278).
   `get`, `join`, a true `isDone` and a stage registered on it were seen on the submitting thread alone, so
@@ -433,6 +462,143 @@ Releases 1.13.2 and older are in [CHANGELOG-ARCHIVE.md](CHANGELOG-ARCHIVE.md).
   release script, the gates that exempt history and the 1.13.0 migration note know both files.
 
 ### Fixed
+
+- **Claiming a state with a `compareAndSet` orders the claimer after the thread that stored it.** With `fields=true`,
+  `if (state.compareAndSet(READY, TAKEN)) use(data)` was reported as a race on `data` unless the code also read
+  `state` with a `get`. It holds now for every atomic, updater, `VarHandle` and array element the agent follows, for a
+  stamped and a markable reference, and for a swap that lost, also to one made at the same instant, except through a
+  `VarHandle` whose slot the agent cannot read (`docs/agent/attaching.md` lists them). A
+  `compareAndSet` from 0 or `false` to 1 or `true` of an `AtomicInteger`, an `AtomicBoolean` or an `int` field still orders
+  nobody after the thread that held the lock before: the lockset judges locks. So one that lets go with `compareAndSet(1, 0)`,
+  `getAndSet(0)` or `decrementAndGet()` no longer hides a race of code outside the lock, as those did.
+
+- **What `SLOT.getAndSet(this, value);` stores orders whoever reads it.** Through a `VarHandle` of a reference field, a
+  static one or an array element, a `getAndSet` or `compareAndExchange` whose answer the code ignored was not seen
+  by the agent, so what it published was reported as a race. The same call with its answer used was seen.
+
+- **An object replaced with a `getAndSet` whose answer is dropped is no longer taken to be handed over.** After
+  `live.getAndSet(fresh);` the agent took the replacing thread to own the old object, since that is what `old = live.getAndSet(fresh)`
+  means. A thread that knew the old object from before and went on writing to it was then not reported, although another one still used
+  it. That goes for an `AtomicReference`, an `AtomicReferenceArray`, a field updater and a `VarHandle`.
+
+- **`executor.execute(task); task.get()` with a `FutureTask` orders the caller after the task** (#1307). Only one whose `run()` the program
+  called itself, or that a `new Thread(task)` ran, did. Handed to `execute`, `submit`, `schedule`, `runAsync` or `thenRun`, or taken out of a queue and
+  run as a `Runnable`, it was reported as a race on what it wrote. A second run, which finds the task done, no longer orders anybody.
+  Neither does a run that leaves the task to be run again. What a woven `done()` of the task's class does runs beside whoever found it done, and a
+  race with that is reported now. A `done()` that calls `get()` on a task a `new Thread(task)` runs no longer takes 100 ms.
+
+- **Calls on a variable of type `ForkJoinPool` or `DelayQueue` are followed.** The JDK gives their `submit`, `put`, `take` and the like narrower
+  types than `ExecutorService` and `BlockingQueue` do, and the agent missed a call for that. Two tasks that raced on a field went unreported when they
+  were submitted to a `ForkJoinPool pool`, and seen when it was an `ExecutorService pool`; what one thread put in a `DelayQueue` and another took out was
+  reported as a race. The same goes for `keySet()` of a `ConcurrentHashMap` or `ConcurrentNavigableMap`, `flip`, `clear`, `rewind` and
+  `compact` of a `MappedByteBuffer`, and `next()` of a `PrimitiveIterator`.
+
+- **What a thread stored in a volatile field is no longer forgotten when another thread's update of it fails.** Where the store said nothing new, as a
+  second `flag = 1` does, it had no place of its own, and went with the failed attempt it came after. A thread that then read the value was reported
+  as racing with the one that stored it.
+
+- **A static method of a JDK class called through a subclass is followed**: `sleep(100)` in a class that extends `Thread`, or `supplyAsync(work)`
+  in one that extends `CompletableFuture`.
+
+- **Waiting for a pool to end under another name than the tasks were given to it by orders the caller after them.** Tasks handed to an
+  `Executors.unconfigurableExecutorService(pool)` were unknown to a `pool.awaitTermination`, and the other way round.
+
+- **A latch that a `Timer` task counts down in every run is no longer reported as counted down too often.** `LATCH_MISUSE` took each
+  run after the count was at zero for an arrival too many. The runs of a `scheduleAtFixedRate` or `scheduleWithFixedDelay` task are not counted either,
+  nor is what is left of a run that brings the count to zero half-way. One run that counts a latch down more often than it was made for is reported.
+
+- **A `FutureTask` whose `isDone()` calls `get(0, NANOSECONDS)` no longer overflows the stack under the agent.** The woven `get` asked the task
+  whether it was done, which called `get`. It asks the JDK's own part of the task now. A future of the program's own class is asked once by a `get`
+  or a `join`, whatever it answers or throws, and so is a `FutureTask` with a `get` of its own.
+
+- **Whoever finds a pool shut down comes after the thread that shut it down.** `results.add(last); pool.shutdown();` on one thread, and a read of
+  `results` on another after `pool.isShutdown()`, `isTerminating()`, `isTerminated()` or `awaitTermination` said yes, or after the pool refused a
+  task, was reported as a race. A periodic or delayed task that a shut-down pool cancelled orders its reader the same way. What a pool's own
+  `shutdown()` does before its super call counts, and a second `shutdown()`, which changes nothing, orders nobody. A `shutdownNow()` by a thread that lost patience
+  after the `shutdown()` comes before whoever finds the pool ended. A handler that a shut-down pool calls with a refused task comes after the shutdown too. And `((Future<?>) task).cancel(false)` on what `shutdownNow()` handed back comes
+  after the task's last run.
+
+- **An unchecked poll of a thread that is then started or joined is reported.** `if (!queue.isEmpty()) queue.poll().start();` with `collections=true`:
+  the agent took the hook for `start()` for a test of what the poll returned.
+
+- **Whoever finds a thread interrupted comes after the thread that interrupted it.** `reason = "stop"; worker.interrupt();` and a read of
+  `reason` in the worker's `catch (InterruptedException e)`, or once `isInterrupted()` or `Thread.interrupted()` said yes, was reported as a race.
+  So was one after `future.cancel(true)`, `pool.shutdownNow()` or a `pool.close()` by an interrupted thread in the task that was interrupted. The Java memory model orders both (JLS 17.4.4).
+
+- **Correct lock-free code is reported less often.** With `fields=true`, these were reported as races and are not any more: a lock that
+  everybody but the first to raise a counter steps back from (`if (busy.incrementAndGet() != 1) busy.decrementAndGet();`), a state machine whose
+  first step is `compareAndSet(0, 1)` and that has other states than those two, such as a slot that is empty, being filled, full or being emptied,
+  and a stack or another `AtomicReference` that eight or more threads swap as fast as they can. A slot keeps 48 of its latest releases, as
+  before, and a reader that comes later than that is ordered after the oldest of them. So is a slot or a gate that others claim with a
+  `compareAndSet(0, 1)` once a thread has opened it, whatever it was closed with and however many claim it one after the other. So is a
+  reader-writer lock that counts its readers up and down in one number: a reader that left as another came and went was
+  lost to the writer. So is what a thread publishes by setting a version that many others count on
+  (`config = read(); version.incrementAndGet();` and a reader that looks at `version.get()` first): with 8 and 16 threads that was reported in 40 of 40
+  short runs, and in 1 of 40 now. A number keeps its last four releases as before, and 48 once a reader came too late.
+
+- **`Timer.schedule` no longer throws when the task's `hashCode()` does.** The agent kept scheduled tasks in a map by their own hash. It goes by
+  identity now, so two tasks that equal each other are two as well.
+
+- **A `VarHandle` publishes whatever it is a handle of** (#1317). With `fields=true` only a handle of an `int`, a `long` or a reference
+  field ordered anybody. `READY.setRelease(this, true)` and a `getAcquire` that finds it, a hand-off through a `byte`, a `double`,
+  a `static` number or an element of an `int[]`, or through a field that holds its number boxed, was reported as a race on what
+  it published. It meets a direct read or write of the same volatile field as well, but for a static one that holds its number boxed.
+
+- **A number swapped through a `VarHandle` orders its reader whatever the code takes the answer as.** `Object old = COUNT.getAndAdd(this, 1)`,
+  `Integer old = …`, a `long` from a call given an `int`, and `() -> COUNT.getAndAdd(this, 1)` as a `Runnable` were not seen by the
+  agent, so what they published was reported as a race.
+
+- **A `getAndSet` through a `VarHandle`, a field updater or an `AtomicReferenceArray` orders its caller after the store of what it found.**
+  Only one of an `AtomicReference` did, so a hand-off taken with `SLOT.getAndSet(this, null)` was reported when what it guarded was
+  not the object itself.
+
+- **`COUNT.getAndAdd(this, 1);` on a `long` field no longer throws under the agent.** Written as a statement, a
+  `VarHandle` call may pass an `int` where the field is a `long`, `float` or `double`. With `fields=true` such a
+  `getAndAdd`, `getAndSet`, `getAndBitwiseOr`, `getAndBitwiseAnd`, `getAndBitwiseXor` or `compareAndExchange` ended in a
+  `WrongMethodTypeException`. On an `Integer` or `Long` field that held `null`, `BOXED.getAndSet(this, 1);` ended in a
+  `NullPointerException`. Neither asks for the old value, so neither fails now.
+
+- **A second `WEIGHT.compareAndSet(this, 0, 1)` on a `float` field no longer throws under the agent.** A swap from 0 to 1
+  through a `VarHandle` was taken for a spin lock whatever the field's type, and asking later whether it was still held
+  read the field as an `int`. On a `float`, `double` or `Object` field that threw, and on an `Integer` one that was
+  `null` by then too. Only an `int` field is a spin lock now.
+
+- **A lock taken with `getAndSet` is no longer reported now and then.** Under `while (locked.getAndSet(1) != 0)`, with three
+  threads that try while a fourth holds it, what the lock guards was reported in up to 31 of 40 short runs when the lock was
+  released with a `compareAndSet`, and in up to 7 when it was released with a store. Each try stores the 1 once more, and the last four
+  stores are what a read is matched with, so the 0 that let the next one in was forgotten before that one had looked it up.
+
+- **Two threads that take turns through the same few states are no longer reported now and then.** A won swap is
+  published just after it is made, and a reader that came in between took an older store of the same state for the
+  one it saw, or, on an `AtomicInteger`, a `long`, an updater or a handle, found nothing. The reader now waits for the
+  swap under way, at most a millisecond, as one of a reference slot already did for an object nobody had stored before
+  (#1328).
+
+- **`supplyAsync(work).exceptionally(handler).join()` is ordered after `work`.** With the agent, a stage whose
+  function is never called, an `exceptionally` after a success or a `thenApply` after a failure, ordered nobody
+  after the stage before it, so a plain field the task wrote and the code after the `join` read was reported as
+  a race. Any chain that ended in such a stage was affected, on the thread that built it and on others.
+
+- **A future polled with `getNow`, `state`, `resultNow`, `exceptionNow`, `isCancelled` or
+  `isCompletedExceptionally` orders its reader after the task.** Only `get`, `join` and `isDone` did, so
+  `while (f.state() == RUNNING) sleep(1)` followed by a read of what the task wrote was reported as a race.
+  A poll that found the future not done yet still orders nothing.
+
+- **A long chain of futures can be joined with the agent attached.** A loop of asynchronous steps,
+  `step().thenCompose(x -> loop(i + 1))`, 10,000 long, or an `allOf` of an `allOf` 3,000 deep, threw a
+  `StackOverflowError` from the woven `join`, although the same code returns without the agent.
+
+- **A task that cancels its own future is ordered before whoever finds it cancelled** (#2288). `Future.cancel` is
+  woven now and publishes what its thread did, as `complete` does. A `get` or `join` that throws the
+  `CancellationException` hears it too.
+
+- **An `allOf`, an `anyOf`, a `copy` or a composed stage that a `cancel`, an `orTimeout` or a `complete` made done no
+  longer orders its reader after the work behind it** (#2288). That work may be running still, so a race with it
+  was hidden. A `completeOnTimeout` is told apart when the future is read while that work still runs.
+
+- **A future made of others orders a thread that did not make it.** What an `allOf` waited for, and the future a
+  composing function returned, were known to the thread that made the future alone. It holds when the program has
+  dropped the future waited for as well: a `complete` of one that was garbage since was forgotten with it.
 
 - **Correct code is no longer reported when the lock is one the JDK takes around it** (#1982, #2269).
   Nothing in `java.base` is woven, so with `fields=true` or `collections=true` these counted as

@@ -10,12 +10,14 @@ import org.objectweb.asm.ClassReader;
 import org.objectweb.asm.ClassVisitor;
 import org.objectweb.asm.MethodVisitor;
 import org.objectweb.asm.Opcodes;
+import org.objectweb.asm.Type;
 import se.deversity.asynctest.AgentCollectionHooks;
 import se.deversity.asynctest.AgentConcurrencyUtilHooks;
 
 import java.io.IOException;
 import java.lang.reflect.Method;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.List;
 import java.util.Queue;
 import java.util.concurrent.BlockingQueue;
@@ -77,6 +79,39 @@ class UncheckedPollWeavingTest {
         assertEquals(List.of("queuePollUnchecked"), pollHooksIn(woven, "uncheckedCall"));
         assertEquals(List.of("queuePollUnchecked"), pollHooksIn(woven, "uncheckedThroughALocal"));
         assertEquals(List.of("pollUnchecked"), pollHooksIn(woven, "uncheckedBlocking"));
+    }
+
+    /** The hook of a completion service's {@code poll()} has no twin: a call of one would not link. */
+    @Test
+    void anUncheckedPollOfACompletionServiceKeepsItsHook() throws IOException {
+        byte[] woven = woven();
+        assertEquals(List.of("completionPoll"), pollHooksIn(woven, "uncheckedCompletion"));
+        assertEquals(List.of("completionPoll"), pollHooksIn(woven, "uncheckedCompletionThroughALocal"));
+        assertEquals(List.of("pollUnchecked"), pollHooksIn(woven, "uncheckedDelay"));
+    }
+
+    @Test
+    void everyHookAPollIsHandedToExists() throws IOException {
+        List<String> missing = new ArrayList<>();
+        new ClassReader(woven()).accept(new ClassVisitor(Opcodes.ASM9) {
+            @Override
+            public MethodVisitor visitMethod(int access, String method, String descriptor, String signature,
+                                             String[] exceptions) {
+                return new MethodVisitor(Opcodes.ASM9) {
+                    @Override
+                    public void visitMethodInsn(int opcode, String owner, String hook, String desc,
+                                                boolean isInterface) {
+                        for (Class<?> hooks : List.of(AgentCollectionHooks.class, AgentConcurrencyUtilHooks.class)) {
+                            if (owner.equals(hooks.getName().replace('.', '/')) && Arrays.stream(hooks.getMethods())
+                                    .noneMatch(m -> m.getName().equals(hook) && Type.getMethodDescriptor(m).equals(desc))) {
+                                missing.add(method + ": " + hook + desc);
+                            }
+                        }
+                    }
+                };
+            }
+        }, 0);
+        assertEquals(List.of(), missing);
     }
 
     @Test
