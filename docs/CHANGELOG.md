@@ -520,6 +520,12 @@ Releases 1.13.2 and older are in [CHANGELOG-ARCHIVE.md](CHANGELOG-ARCHIVE.md).
   `reason` in the worker's `catch (InterruptedException e)`, or once `isInterrupted()` or `Thread.interrupted()` said yes, was reported as a race.
   So was one after `future.cancel(true)` or `pool.shutdownNow()` in the task that was interrupted. The Java memory model orders both (JLS 17.4.4).
 
+- **Correct lock-free code is reported less often.** With `fields=true`, these were reported as races and are not any more: a lock that
+  everybody but the first to raise a counter steps back from (`if (busy.incrementAndGet() != 1) busy.decrementAndGet();`), a state machine whose
+  first step is `compareAndSet(0, 1)` and that has other states than those two, such as a slot that is empty, being filled, full or being emptied,
+  and a stack or another `AtomicReference` that eight or more threads swap as fast as they can. A slot swapped that often keeps up to 1,024
+  of its latest releases instead of 48.
+
 - **`Timer.schedule` no longer throws when the task's `hashCode()` does.** The agent kept scheduled tasks in a map by their own hash. It goes by
   identity now, so two tasks that equal each other are two as well.
 

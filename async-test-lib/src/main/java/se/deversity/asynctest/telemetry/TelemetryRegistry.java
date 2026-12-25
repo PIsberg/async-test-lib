@@ -1121,7 +1121,7 @@ public final class TelemetryRegistry {
             SpinLocks.aboutToAcquire(receiver, handle);
         }
         boolean won = NumberSwaps.swapValue(NumberIn.HANDLED_FIELD, receiver, SpinLocks.fieldOf(handle), expected, update,
-                !takesLock, NumberSwaps.intSlot(handle, receiver),
+                !NumberSwaps.takesSpinLock(receiver, SpinLocks.fieldOf(handle), expected, update), NumberSwaps.intSlot(handle, receiver),
                 () -> handle.withInvokeBehavior().compareAndSet(receiver, expected, update));
         if (won && receiver != null && (takesLock || (expected == 1 && update == 0))) {
             String field = SpinLocks.fieldOf(handle);
@@ -1238,7 +1238,7 @@ public final class TelemetryRegistry {
         }
         AtomicIntegerFieldUpdater<Object> target = erased(updater);
         boolean won = NumberSwaps.swapValue(NumberIn.UPDATED_FIELD, receiver, SpinLocks.fieldOf(updater), expected, update,
-                !NumberSwaps.takesSpinLock(expected, update), () -> target.get(receiver),
+                !NumberSwaps.takesSpinLock(receiver, SpinLocks.fieldOf(updater), expected, update), () -> target.get(receiver),
                 () -> target.compareAndSet(receiver, expected, update));
         if (won) {
             PublishingUpdates.takeSlotFromZero(receiver, SpinLocks.fieldOf(updater), expected, update);
@@ -3133,7 +3133,8 @@ public final class TelemetryRegistry {
         if (expected == 0 && update == 1) {
             SpinLocks.aboutToAcquire(count);
         }
-        boolean won = NumberSwaps.swapValue(NumberIn.COUNTER, count, SLOT_VALUE, expected, update, !NumberSwaps.takesSpinLock(expected, update), count::get,
+        boolean won = NumberSwaps.swapValue(NumberIn.COUNTER, count, SLOT_VALUE, expected, update,
+                !NumberSwaps.takesSpinLock(count, SLOT_VALUE, expected, update), count::get,
                 () -> count.compareAndSet(expected, update));
         if (won) {
             HappensBefore.counted(count, SLOT_VALUE, expected, update);

@@ -27,6 +27,15 @@ final class NumberSwaps {
     }
 
     /**
+     * {@link #takesSpinLock(int, int)} for a number, which is no lock's once it has held another one than 0 and 1. A slot that is
+     * empty, being filled, full or being emptied is claimed by a swap from 0 to 1 as well, and whoever wins that comes after the
+     * thread that emptied it in every schedule.
+     */
+    static boolean takesSpinLock(@Nullable Object owner, @Nullable String field, int expected, int update) {
+        return takesSpinLock(expected, update) && !HappensBefore.heldMoreThanAFlag(owner, field);
+    }
+
+    /**
      * Performs {@code swap}, a compare-and-set of a number or a flag, as {@link ReferenceSwaps#swapReference} does a reference's.
      *
      * @param kind  what holds the number
@@ -80,7 +89,7 @@ final class NumberSwaps {
         /** Called before a swap that the slot, as far as is known, lets win. */
         void moving(@Nullable Object owner, @Nullable String field, long expected, long update) {
             if (this == UPDATED_FIELD) {
-                PublishingUpdates.giveUpSlotAtZero(owner, field, expected, update);
+                PublishingUpdates.giveUpSlot(owner, field, expected, update);
             }
             if (this == UPDATED_FIELD || this == COUNTER) {
                 HappensBefore.raising(owner, field, expected, update);

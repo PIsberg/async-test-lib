@@ -282,6 +282,62 @@ class HappensBeforeTest {
     }
 
     @Test
+    @DisplayName("a store stays in reach however many attempts behind it were lost")
+    void aStoreBehindManyLostAttemptsKeepsItsRelease() throws InterruptedException {
+        for (int losers = 0; losers <= 2 * FieldRelease.KEPT; losers++) {
+            Object count = new Object();
+            Recorded before = onNewThread(() -> { }, true, () -> HappensBefore.releaseVolatile(count, "value", 1L));
+            Recorded won = onNewThread(() -> { }, true, () -> HappensBefore.releaseAttempted(count, "value", 2L));
+            loseAtOnce(count, losers);
+            Recorded reader = onNewThread(() -> HappensBefore.acquireVolatile(count, "value", 2L), false, () -> { });
+            Recorded next = onNewThread(() -> { }, true, () -> HappensBefore.releaseAttempted(count, "value", 3L));
+            Recorded last = onNewThread(() -> HappensBefore.acquireVolatile(count, "value", 3L), false, () -> { });
+
+            assertTrue(ordered(before, reader) && ordered(won, reader), losers + " lost: whoever reads the 2 comes after its store");
+            assertTrue(ordered(before, last) && ordered(won, last) && ordered(next, last), losers + " lost: and so does who reads the 3");
+        }
+    }
+
+    /** That many threads at once try to store a 2 that is there already, and withdraw in the opposite order. */
+    private static void loseAtOnce(Object count, int losers) throws InterruptedException {
+        if (losers > 0) {
+            onNewThread(() -> { }, true, () -> {
+                HappensBefore.releaseAttempted(count, "value", 2L);
+                loseAtOnce(count, losers - 1);
+                HappensBefore.withdrawVolatile(count, "value");
+            });
+        }
+    }
+
+    @Test
+    @DisplayName("a lost attempt to store what an earlier store had stored leaves that one's release")
+    void aLostAttemptLeavesAnEarlierStoreOfItsValue() throws InterruptedException {
+        Object slot = new Object();
+        Recorded first = onNewThread(() -> { }, true, () -> HappensBefore.releaseVolatile(slot, "value", 2L));
+        onNewThread(() -> { }, true, () -> HappensBefore.releaseVolatile(slot, "value", 1L));
+        onNewThread(() -> { }, true, () -> {
+            HappensBefore.releaseAttempted(slot, "value", 2L);
+            HappensBefore.withdrawVolatile(slot, "value");
+        });
+        Recorded late = onNewThread(() -> HappensBefore.acquireVolatile(slot, "value", 2L), false, () -> { });
+
+        assertTrue(ordered(first, late), "it had read the first 2 and looks for its release only now");
+    }
+
+    @Test
+    @DisplayName("a store that is no attempt cannot be withdrawn")
+    void aStoreCannotBeWithdrawn() throws InterruptedException {
+        Object slot = new Object();
+        Recorded stored = onNewThread(() -> { }, true, () -> {
+            HappensBefore.releaseVolatile(slot, "value", 3L);
+            HappensBefore.withdrawVolatile(slot, "value");
+        });
+        Recorded reader = onNewThread(() -> HappensBefore.acquireVolatile(slot, "value", 3L), false, () -> { });
+
+        assertTrue(ordered(stored, reader));
+    }
+
+    @Test
     @DisplayName("behind lost attempts, a value stored over and over still leaves the release before it in reach")
     void lostAttemptsBehindARepeatedStoreGiveUpTheirPlaces() throws InterruptedException {
         Object lock = new Object();

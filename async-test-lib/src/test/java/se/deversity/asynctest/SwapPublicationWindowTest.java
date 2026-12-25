@@ -642,11 +642,21 @@ class SwapPublicationWindowTest {
     }
 
     @Test
-    @DisplayName("the releases a swapped slot keeps past its window are bounded: 52 swaps late finds nothing")
+    @DisplayName("a slot keeps what left its window for as many swaps as it was swapped, up to 1,024")
+    void aReleaseHundredsOfSwapsBehindTheLookupIsStillFound() throws InterruptedException {
+        for (int later : new int[] {47, 48, 49, 52, 300, 1_030}) {
+            assertFalse(swapsLateReported(true, later),
+                    later + " swaps late: a stack that eight threads push to and pop from as fast as they can gets "
+                            + "that far while a reader has lost its processor.");
+        }
+    }
+
+    @Test
+    @DisplayName("the releases a swapped slot keeps past its window are bounded: 1,060 swaps late finds nothing")
     void aReleaseBeyondTheKeptRingIsGone() throws InterruptedException {
-        assertTrue(swapsLateReported(true, 52),
-                "The slot keeps sixteen releases in its window and the last thirty-two to leave "
-                        + "it, so a release fifty-two completed swaps behind the lookup is gone and "
+        assertTrue(swapsLateReported(true, 1_060),
+                "The slot keeps sixteen releases in its window and the last 1,024 to leave "
+                        + "it, so a release 1,060 completed swaps behind the lookup is gone and "
                         + "the read takes nothing. This pins the bound the class javadoc states: "
                         + "a reader that late is reported, which can only add a finding.");
     }

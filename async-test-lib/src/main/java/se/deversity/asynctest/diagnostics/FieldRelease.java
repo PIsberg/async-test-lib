@@ -63,6 +63,9 @@ final class FieldRelease extends WeakReference<Object> {
      */
     @Nullable FieldRelease previous;
 
+    /** Whether {@link #trim} cleared {@link #previous}, so there were releases before this one. */
+    boolean cut;
+
     FieldRelease(Stamp stamp, long value, boolean known, @Nullable Object stored, boolean reference, boolean attempted,
             @Nullable FieldRelease previous) {
         super(reference ? stored : null);
@@ -154,7 +157,10 @@ final class FieldRelease extends WeakReference<Object> {
             return null;
         }
         FieldRelease dropped = last.previous;
-        last.previous = null;
+        if (dropped != null) {
+            last.cut = true;
+            last.previous = null;
+        }
         return dropped;
     }
 

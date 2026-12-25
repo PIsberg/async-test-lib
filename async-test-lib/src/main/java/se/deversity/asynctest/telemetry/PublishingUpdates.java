@@ -40,7 +40,7 @@ final class PublishingUpdates {
         for (;;) {
             int seen = count.get();
             int next = seen + delta;
-            giveUpOwnershipAtZero(count, next, delta < 0);
+            giveUpOwnership(count, delta < 0);
             HappensBefore.releaseAttempted(count, TelemetryRegistry.SLOT_VALUE, next);
             HappensBefore.raising(count, TelemetryRegistry.SLOT_VALUE, seen, next);
             if (count.compareAndSet(seen, next)) {
@@ -57,7 +57,7 @@ final class PublishingUpdates {
         for (;;) {
             long seen = count.get();
             long next = seen + delta;
-            giveUpOwnershipAtZero(count, next, delta < 0L);
+            giveUpOwnership(count, delta < 0L);
             HappensBefore.releaseAttempted(count, TelemetryRegistry.SLOT_VALUE, next);
             HappensBefore.raising(count, TelemetryRegistry.SLOT_VALUE, seen, next);
             if (count.compareAndSet(seen, next)) {
@@ -141,7 +141,7 @@ final class PublishingUpdates {
         for (;;) {
             int seen = target.get(receiver);
             int next = seen + delta;
-            giveUpSlotAtZero(receiver, field, seen, next);
+            giveUpSlot(receiver, field, seen, next);
             HappensBefore.releaseAttempted(receiver, field, next);
             HappensBefore.raising(receiver, field, seen, next);
             if (target.compareAndSet(receiver, seen, next)) {
@@ -179,7 +179,7 @@ final class PublishingUpdates {
         for (;;) {
             int seen = target.get(receiver);
             int next = function.applyAsInt(seen);
-            giveUpSlotAtZero(receiver, field, seen, next);
+            giveUpSlot(receiver, field, seen, next);
             HappensBefore.releaseAttempted(receiver, field, next);
             HappensBefore.raising(receiver, field, seen, next);
             if (target.compareAndSet(receiver, seen, next)) {
@@ -207,7 +207,7 @@ final class PublishingUpdates {
         for (;;) {
             long seen = target.get(receiver);
             long next = seen + delta;
-            giveUpSlotAtZero(receiver, field, seen, next);
+            giveUpSlot(receiver, field, seen, next);
             HappensBefore.releaseAttempted(receiver, field, next);
             HappensBefore.raising(receiver, field, seen, next);
             if (target.compareAndSet(receiver, seen, next)) {
@@ -244,7 +244,7 @@ final class PublishingUpdates {
         for (;;) {
             long seen = target.get(receiver);
             long next = function.applyAsLong(seen);
-            giveUpSlotAtZero(receiver, field, seen, next);
+            giveUpSlot(receiver, field, seen, next);
             HappensBefore.releaseAttempted(receiver, field, next);
             HappensBefore.raising(receiver, field, seen, next);
             if (target.compareAndSet(receiver, seen, next)) {
@@ -411,24 +411,22 @@ final class PublishingUpdates {
         }
     }
 
-    /**
-     * The release that pairs with {@link #takeSlotFromZero}, made before the swap that clears the
-     * count, as {@link #giveUpOwnershipAtZero} is.
-     */
-    static void giveUpSlotAtZero(@Nullable Object receiver, @Nullable String field, long seen,
+    /** The release that pairs with {@link #takeSlotFromZero}, made before a swap that lowers the count, as {@link #giveUpOwnership} is. */
+    static void giveUpSlot(@Nullable Object receiver, @Nullable String field, long seen,
                                  long next) {
-        if (receiver != null && field != null && (seen & COUNT_BITS) != 0L && (next & COUNT_BITS) == 0L) {
+        if (receiver != null && field != null && (next & COUNT_BITS) < (seen & COUNT_BITS)) {
             HappensBefore.release(HappensBefore.fieldKey(receiver, field));
         }
     }
 
     /**
-     * The release that pairs with {@link #takeOwnershipFromZero}, made before the swap that reaches zero so
-     * the next owner cannot read the zero first. A swap that loses leaves the release behind: it carries only
-     * what this thread has already done, which the later zero is ordered after anyway.
+     * The release that pairs with {@link #takeOwnershipFromZero}, made before the swap that lowers the count so
+     * the next owner cannot read a zero first. Not only by the swap that reaches zero: where all but the first to raise the count
+     * step back, the owner lets go while they are still counted, and the last of them brings it to zero. A swap that loses leaves
+     * the release behind: it carries only what this thread has already done, which the later zero is ordered after anyway.
      */
-    static void giveUpOwnershipAtZero(Object atomic, long next, boolean lowered) {
-        if (next == 0L && lowered) {
+    static void giveUpOwnership(Object atomic, boolean lowered) {
+        if (lowered) {
             HappensBefore.release(atomic);
         }
     }

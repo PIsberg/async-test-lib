@@ -31,10 +31,17 @@ import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicIntegerArray;
+import java.util.concurrent.atomic.AtomicIntegerFieldUpdater;
 import java.util.concurrent.atomic.AtomicLong;
+import java.util.concurrent.atomic.AtomicLongArray;
+import java.util.concurrent.atomic.AtomicLongFieldUpdater;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Function;
 import java.util.function.Consumer;
+import java.util.function.IntConsumer;
+import java.util.function.IntSupplier;
+import java.util.function.IntUnaryOperator;
 import java.util.function.Supplier;
 
 import org.junit.jupiter.api.DisplayName;
@@ -1082,11 +1089,62 @@ class AgentHappensBeforeFeedTest {
     @Test
     @DisplayName("a lost attempt of an atomic update withdraws the release it made (#1316)")
     void aLostAttemptWithdrawsItsRelease() throws InterruptedException {
-        assertTrue(lostAttemptReported(true),
-                "the updater's first attempt lost the swap to another thread's store of the same "
-                        + "value, so a get that saw that value must not be ordered after the updater");
-        assertFalse(lostAttemptReported(false),
-                "the updater's attempt stored the value the get saw, so its release orders the read");
+        for (Counted counted : Counted.all()) {
+            assertTrue(lostAttemptReported(counted, true), counted.name()
+                    + ": the updater's first attempt lost the swap to another thread's store of the same "
+                    + "value, so a get that saw that value must not be ordered after the updater");
+        }
+        for (Counted counted : Counted.all()) {
+            assertFalse(lostAttemptReported(counted, false), counted.name()
+                    + ": the updater's attempt stored the value the get saw, so its release orders the read");
+        }
+    }
+
+    /** The fields {@link Counted} counts in through an updater. */
+    static final class CountedFields {
+        static final AtomicIntegerFieldUpdater<CountedFields> NUMBER =
+                AtomicIntegerFieldUpdater.newUpdater(CountedFields.class, "number");
+        static final AtomicLongFieldUpdater<CountedFields> WIDE =
+                AtomicLongFieldUpdater.newUpdater(CountedFields.class, "wide");
+
+        static {
+            TelemetryRegistry.atomicUpdaterBound(NUMBER, CountedFields.class.getName() + ".number");
+            TelemetryRegistry.atomicUpdaterBound(WIDE, CountedFields.class.getName() + ".wide");
+        }
+
+        volatile int number;
+        volatile long wide;
+    }
+
+    /** A count that holds 0, by what holds it, through the woven calls. */
+    private record Counted(String name, Consumer<IntUnaryOperator> update, IntConsumer set, IntSupplier get) {
+
+        static List<Counted> all() {
+            AtomicInteger number = new AtomicInteger();
+            AtomicLong wide = new AtomicLong();
+            CountedFields fields = new CountedFields();
+            AtomicIntegerArray numbers = new AtomicIntegerArray(1);
+            AtomicLongArray wides = new AtomicLongArray(1);
+            return List.of(
+                    new Counted("AtomicInteger", f -> TelemetryRegistry.getAndUpdateAtomicInteger(number, f),
+                            value -> TelemetryRegistry.setAtomicInteger(number, value), () -> TelemetryRegistry.getAtomicInteger(number)),
+                    new Counted("AtomicLong", f -> TelemetryRegistry.getAndUpdateAtomicLong(wide, x -> f.applyAsInt((int) x)),
+                            value -> TelemetryRegistry.setAtomicLong(wide, value), () -> (int) TelemetryRegistry.getAtomicLong(wide)),
+                    new Counted("AtomicIntegerFieldUpdater", f -> TelemetryRegistry.getAndUpdateIntUpdater(CountedFields.NUMBER, fields, f),
+                            value -> TelemetryRegistry.setIntUpdater(CountedFields.NUMBER, fields, value),
+                            () -> TelemetryRegistry.getIntUpdater(CountedFields.NUMBER, fields)),
+                    new Counted("AtomicLongFieldUpdater",
+                            f -> TelemetryRegistry.getAndUpdateLongUpdater(CountedFields.WIDE, fields, x -> f.applyAsInt((int) x)),
+                            value -> TelemetryRegistry.setLongUpdater(CountedFields.WIDE, fields, value),
+                            () -> (int) TelemetryRegistry.getLongUpdater(CountedFields.WIDE, fields)),
+                    new Counted("AtomicIntegerArray", f -> TelemetryRegistry.getAndUpdateAtomicIntegerArray(numbers, 0, f),
+                            value -> TelemetryRegistry.setAtomicIntegerArray(numbers, 0, value),
+                            () -> TelemetryRegistry.getAtomicIntegerArray(numbers, 0)),
+                    new Counted("AtomicLongArray",
+                            f -> TelemetryRegistry.getAndUpdateAtomicLongArray(wides, 0, x -> f.applyAsInt((int) x)),
+                            value -> TelemetryRegistry.setAtomicLongArray(wides, 0, value),
+                            () -> (int) TelemetryRegistry.getAtomicLongArray(wides, 0)));
+        }
     }
 
     /**
@@ -1097,13 +1155,12 @@ class AgentHappensBeforeFeedTest {
      * reads the box. Without {@code lost} the attempt stores 1 itself and the reader runs after
      * it. Nothing else orders the reader after the box's write (#1316).
      */
-    private static boolean lostAttemptReported(boolean lost) throws InterruptedException {
+    private static boolean lostAttemptReported(Counted count, boolean lost) throws InterruptedException {
         RaceConditionDetector detector = new RaceConditionDetector();
         Box box = new Box();
-        AtomicInteger count = new AtomicInteger();
         AtomicReference<String> setUpWrong = new AtomicReference<>();
         Runnable read = () -> onItsOwnThread(() -> {
-            if (TelemetryRegistry.getAtomicInteger(count) != 1) {
+            if (count.get().getAsInt() != 1) {
                 setUpWrong.set("the reader did not see 1");
             }
             detector.recordFieldRead(box, "value");
@@ -1112,10 +1169,10 @@ class AgentHappensBeforeFeedTest {
         Thread updater = new Thread(() -> {
             box.value = 1;
             detector.recordFieldWrite(box, "value");
-            TelemetryRegistry.getAndUpdateAtomicInteger(count, c -> {
+            count.update().accept(c -> {
                 int call = calls.incrementAndGet();
                 if (lost && call == 1) {
-                    onItsOwnThread(() -> TelemetryRegistry.setAtomicInteger(count, 1));
+                    onItsOwnThread(() -> count.set().accept(1));
                 } else if (lost && call == 2) {
                     read.run();
                 }

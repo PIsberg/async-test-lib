@@ -691,6 +691,19 @@ public final class HappensBefore {
     }
 
     /**
+     * {@return whether {@code field} of {@code owner} has held a number other than 0 and 1, so that a swap from 0 to 1
+     * is a step of something with more states than a lock's}
+     *
+     * @param owner the object the field belongs to; {@code null} is ignored
+     * @param field the field's name; {@code null} is ignored
+     * @since 1.17.0
+     */
+    @API(status = Status.INTERNAL)
+    public static boolean heldMoreThanAFlag(@Nullable Object owner, @Nullable String field) {
+        return owner != null && field != null && fieldClock(CLOCKS.get(), owner, field).heldMoreThanAFlag;
+    }
+
+    /**
      * {@return what {@code owner}'s reference slot {@code field} has released so far, for a hook
      * to take before its read and hand {@link #acquireVolatileReference(Object, String, Object,
      * Object)} after it; {@code null} for nothing}
@@ -2221,6 +2234,9 @@ public final class HappensBefore {
          */
         private volatile @Nullable LeftWindow left;
 
+        /** Whether a number other than 0 and 1 was ever released into the field; set once, never cleared. */
+        volatile boolean heldMoreThanAFlag;
+
         FieldClock(SyncClock owner, String field, @Nullable FieldClock next) {
             this.owner = owner;
             this.field = field;
@@ -2235,6 +2251,9 @@ public final class HappensBefore {
          */
         @Nullable FieldRelease release(Stamp mine, long value, boolean known, @Nullable Object stored,
                                   boolean reference, boolean attempted) {
+            if (known && !reference && (value & ~1L) != 0L && !heldMoreThanAFlag) {
+                heldMoreThanAFlag = true;
+            }
             for (;;) {
                 FieldRelease seen = latest;
                 FieldRelease next = seen == null
@@ -2259,10 +2278,15 @@ public final class HappensBefore {
         /**
          * Puts the field back to the release before {@code installed} while {@code installed} is
          * still its latest, for {@link HappensBefore#withdrawVolatile} (#1316). A release made
-         * since has folded {@code installed} into its own clock, and nothing is withdrawn then.
+         * since has folded {@code installed} into its own clock, and nothing is withdrawn then. Nor is
+         * the last one kept, when more attempts were lost at once than the field keeps releases: it carries what was
+         * released before it, and what is in the field came with one of those.
          */
         void withdraw(FieldRelease installed) {
-            LATEST.compareAndSet(this, installed, installed.previous);
+            FieldRelease before = installed.previous;
+            if (before != null || !installed.cut) {
+                LATEST.compareAndSet(this, installed, before);
+            }
         }
 
         /** {@return the table of threads swapping into the field, created on first use} */
