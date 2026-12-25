@@ -14,7 +14,6 @@ import java.lang.ref.WeakReference;
 import java.util.AbstractCollection;
 import java.util.Collection;
 import java.util.Iterator;
-import java.util.concurrent.ExecutorService;
 import java.util.concurrent.ForkJoinPool;
 import java.util.concurrent.ForkJoinTask;
 import java.util.concurrent.ForkJoinWorkerThread;
@@ -241,7 +240,7 @@ public final class AgentForkJoinHooks {
      * @return one that adds to it
      */
     public static @Nullable Collection<Object> collecting(@Nullable Collection<Object> tasks) {
-        return tasks == null ? null : new Collecting(tasks);
+        return tasks == null ? null : new Collecting(tasks); // NOPMD ReturnEmptyCollectionRatherThanNull - the JDK is to throw for it
     }
 
     /**

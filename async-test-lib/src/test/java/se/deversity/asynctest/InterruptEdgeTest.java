@@ -20,11 +20,13 @@ import java.util.concurrent.RecursiveAction;
 import java.util.concurrent.ScheduledThreadPoolExecutor;
 import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
@@ -452,6 +454,52 @@ class InterruptEdgeTest {
         ThreadPoolExecutor pool = one();
         assertFalse(isReportedWhen(pool, () -> AgentConcurrencyUtilHooks.submit(pool, (Runnable) this::findInACatch),
                 future -> AgentConcurrencyUtilHooks.shutdownNow(pool)));
+    }
+
+    /** A pool whose first {@code shutdownNow} stops nothing. */
+    private static final class Unstoppable extends ThreadPoolExecutor {
+        private final boolean says;
+        private final AtomicBoolean called = new AtomicBoolean();
+
+        Unstoppable(boolean says) {
+            super(1, 1, 1, TimeUnit.SECONDS, new LinkedBlockingQueue<>());
+            this.says = says;
+        }
+
+        @Override
+        public List<Runnable> shutdownNow() {
+            if (called.getAndSet(true)) {
+                return super.shutdownNow(); // the test's own, once it is over
+            }
+            if (says) {
+                throw new UnsupportedOperationException();
+            }
+            return List.of();
+        }
+    }
+
+    @Test
+    @DisplayName("a shutdownNow of the program's own that does nothing orders nobody who is interrupted by another")
+    void aShutdownNowThatDoesNothingOrdersNobody() throws Exception {
+        AgentConcurrencyUtilHooks.poolSuperCallsWoven(Unstoppable.class.getName());
+        for (boolean says : List.of(false, true)) {
+            Unstoppable pool = new Unstoppable(says);
+            assertTrue(isReportedWhenAnotherInterrupts(pool, () -> {
+                AsyncTestContext.install(new AsyncTestContext(AsyncTestConfig.builder().detectAll(true).build()));
+                try {
+                    AgentConcurrencyUtilHooks.execute(pool, this::isRunAndInterrupted); // wrapped, so that it knows its pool
+                } finally {
+                    AsyncTestContext.uninstall();
+                }
+                return new CompletableFuture<>();
+            }, future -> {
+                if (says) {
+                    assertThrows(UnsupportedOperationException.class, () -> AgentConcurrencyUtilHooks.shutdownNow(pool));
+                } else {
+                    AgentConcurrencyUtilHooks.shutdownNow(pool);
+                }
+            }), "it says so: " + says);
+        }
     }
 
     @Test

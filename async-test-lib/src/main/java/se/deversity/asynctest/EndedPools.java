@@ -60,6 +60,7 @@ final class EndedPools {
         private final ExecutorService pool;
         private final HappensBefore.@Nullable Withdrawable shutDown;
         private HappensBefore.@Nullable Withdrawable stopped;
+        private HappensBefore.@Nullable Withdrawable interrupts;
         private boolean stops;
 
         private Ending(ExecutorService pool, HappensBefore.@Nullable Withdrawable shutDown) {
@@ -75,6 +76,7 @@ final class EndedPools {
             if (isKnownOpen(pool)) {
                 HappensBefore.withdraw(shutDown);
                 HappensBefore.withdraw(stopped);
+                HappensBefore.withdraw(interrupts);
                 if (stops) {
                     endOf(pool).isStopped = false;
                 }
@@ -116,7 +118,7 @@ final class EndedPools {
             ending.stops = true;
             end.isStopped = true;
         }
-        Interrupts.comingToTheTasksOf(pool);
+        ending.interrupts = Interrupts.comingToTheTasksOf(pool);
         return ending;
     }
 

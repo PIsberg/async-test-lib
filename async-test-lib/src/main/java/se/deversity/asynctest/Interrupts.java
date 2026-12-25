@@ -77,9 +77,13 @@ final class Interrupts {
         return interrupted == null ? null : HappensBefore.fieldKey(interrupted, INTERRUPTED);
     }
 
-    /** Called before {@code pool} interrupts the threads that run its tasks. */
-    static void comingToTheTasksOf(ExecutorService pool) {
-        HappensBefore.release(by(EndedPools.endedInto(pool)));
+    /**
+     * Called before {@code pool} interrupts the threads that run its tasks.
+     *
+     * @return what to {@link HappensBefore#withdraw} when it turns out that it has not
+     */
+    static HappensBefore.@Nullable Withdrawable comingToTheTasksOf(ExecutorService pool) {
+        return HappensBefore.releaseWithdrawable(by(EndedPools.endedInto(pool)));
     }
 
     /** The calling thread found that {@code thread} was interrupted. */
