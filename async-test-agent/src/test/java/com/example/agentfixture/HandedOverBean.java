@@ -9,6 +9,7 @@ import java.util.concurrent.Callable;
 import java.util.concurrent.CancellationException;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionService;
+import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.Executor;
 import java.util.concurrent.ExecutorCompletionService;
@@ -96,12 +97,16 @@ public class HandedOverBean {
 
     /**
      * Two pieces of work handed over in the given way update with nothing between them. {@code meet} returns once
-     * both are there, so each has a thread of its own.
+     * both are there, so each has a thread of its own. The caller returns once both have updated: an {@code invokeAny} returns
+     * with the first.
      */
     public int updateInTwoPieces(ScheduledExecutorService pool, Way how, Runnable meet) throws Exception {
+        CountDownLatch updated = new CountDownLatch(2);
         Callable<Integer> work = () -> {
             meet.run();
-            return ++box.value;
+            int now = ++box.value;
+            updated.countDown();
+            return now;
         };
         switch (how) {
             case INVOKE_ALL -> pool.invokeAll(List.of(work, work));
@@ -129,7 +134,7 @@ public class HandedOverBean {
                 two.get();
             }
         }
-        return 1;
+        return updated.await(10, TimeUnit.SECONDS) ? 1 : -1;
     }
 
     /** How a task is handed over that the scheduler runs over and over. */
