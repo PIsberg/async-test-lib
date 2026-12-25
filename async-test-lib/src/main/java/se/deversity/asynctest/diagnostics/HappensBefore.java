@@ -11,7 +11,6 @@ import java.util.Map;
 import java.util.WeakHashMap;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ConcurrentMap;
-import java.util.concurrent.atomic.AtomicReferenceArray;
 import java.util.concurrent.atomic.AtomicReferenceFieldUpdater;
 
 import org.apiguardian.api.API;
@@ -278,39 +277,6 @@ public final class HappensBefore {
     private static final Map<Thread, ThreadClock> THREADS =
             Collections.synchronizedMap(new WeakHashMap<>());
 
-    /**
-     * The threads that have a clock, by id, so that a clock past the cap drops an ended thread's
-     * entry before a running one's ({@link Stamp#join}, #1172).
-     */
-    private static final Map<Long, ThreadRef> RUNNING = new ConcurrentHashMap<>();
-
-    /** Where {@link #RUNNING}'s references arrive once their thread is collected. */
-    private static final ReferenceQueue<Thread> ENDED = new ReferenceQueue<>();
-
-    /**
-     * Workers of rounds that have finished, and threads the bodies started that had ended before a
-     * later round opened (#1861), by id, whose entries no stamp built since needs (#1857). A lookup
-     * allocates nothing: a set of boxed ids cost a {@code Long} per lookup, which pushed recording
-     * past its allocation budget on JDK 21 and 25. A retirement allocates only when the set
-     * doubles: a sorted copy of every id per round cost 8 bytes per id the run had retired, 16
-     * when the new ids arrive out of order, as the runner's do, which passed invariant 15's budget
-     * near round 2,500 of a virtual-thread run with a helper per body (#2136).
-     * A detector pairs only accesses of the same round, and stamps never change once built, so a
-     * finished round's own comparisons keep every entry. Virtual workers are a new thread per body,
-     * and without this a clock passed through one shared field gained an entry per body ever run.
-     */
-    private static volatile RetiredIds retired = RetiredIds.holding(0);
-
-    /**
-     * How many ids {@link #retired} holds, published after each change, so the check that
-     * {@code covers} and {@code join} make on every call is one load. A stale value is harmless: 0
-     * skips a lookup, which keeps an entry, and a count above the set's only costs a probe.
-     */
-    private static volatile int retiredCount;
-
-    /** Guards changes to {@link #retired}; readers take the set as it is, without it. */
-    private static final Object RETIRING = new Object();
-
     /** Clocks forked to threads that have not taken them up yet. */
     private static final Map<Thread, Stamp> FORKS =
             Collections.synchronizedMap(new WeakHashMap<>());
@@ -423,6 +389,54 @@ public final class HappensBefore {
     }
 
     /**
+     * {@link #releaseAttempted(Object, String, long)} for a step from {@code seen}. A swap that stored that number releases it
+     * after its store, so this waits for it as a reader does: the step's own release has to come after.
+     *
+     * @param owner the object the field belongs to; {@code null} is ignored
+     * @param field the field's name, qualified or simple
+     * @param seen  the number the field held
+     * @param value the number about to be stored
+     * @since 1.17.0
+     */
+    @API(status = Status.INTERNAL)
+    public static void releaseAttempted(@Nullable Object owner, String field, long seen, long value) {
+        if (owner != null) {
+            ThreadClock me = CLOCKS.get();
+            fieldClock(me, owner, field).awaitSwapOf(PRIMITIVE, seen, me);
+            releaseAttempted(owner, field, value);
+        }
+    }
+
+    /**
+     * Makes the calling thread's last {@link #releaseAttempted} of {@code field} once more when others have released since, so
+     * that it comes after theirs. Whether it lets go of a lock the thread held is as it was the first time.
+     *
+     * @param owner the object the field belongs to; {@code null} is ignored
+     * @param field the field's name, as that named it
+     * @param value the number about to be stored
+     * @return whether it did, so that others may have released since again
+     * @since 1.17.0
+     */
+    @API(status = Status.INTERNAL)
+    public static boolean releaseAgain(@Nullable Object owner, String field, long value) {
+        ThreadClock me = CLOCKS.get();
+        FieldRelease mine = me.lastVolatileRelease;
+        if (owner == null || mine == null) {
+            return false;
+        }
+        FieldClock clock = fieldClock(me, owner, field);
+        FieldRelease installed = clock.isLatest(mine) ? null : clock.release(me.current, value, true, null, false, true);
+        if (installed == null) {
+            return false;
+        }
+        me.lastVolatileRelease = installed;
+        if (!me.letGo) {
+            clock.stored(me.thread, value, installed.stamp);
+        }
+        return true;
+    }
+
+    /**
      * The release half of a volatile write of a reference, which the agent's hook does: as
      * {@link #releaseVolatile(Object, String, long)} with the object's identity hash, and the
      * object itself compared by identity, so a read of another object that shares the hash does
@@ -487,6 +501,9 @@ public final class HappensBefore {
             clock.guarded = true;
         }
         FieldRelease installed = clock.release(me.current, value, known, stored, reference, attempted);
+        if (!reference) {
+            me.letGo = clock.stored(me.thread, value, installed == null ? me.current : installed.stamp); // an unknown one may be the 0
+        }
         me.lastVolatileClock = attempted ? clock : null;
         me.lastVolatileRelease = attempted ? installed : null;
         // An object's release can no longer be retracted once a volatile field has released.
@@ -719,18 +736,82 @@ public final class HappensBefore {
     }
 
     /**
-     * {@return whether {@code field} of {@code owner}, which holds 0, was let go of as a lock is, so that a swap from 0 to 1
-     * takes that lock} The 0 is the one it was made with, or was stored over the 1 of such a swap, and the field has not gone
-     * on from either to another number since it was first stored to: a slot that is empty, being filled, full or being emptied
-     * has more states than a lock.
+     * {@return whether the calling thread took {@code field} of {@code owner} as a lock ({@link #lockTaken}) and nobody has
+     * stored another number since} The 1 it holds is then the thread's own, and reading it orders the thread after nobody.
      *
      * @param owner the object the field belongs to; {@code null} is ignored
      * @param field the field's name; {@code null} is ignored
      * @since 1.17.0
      */
     @API(status = Status.INTERNAL)
-    public static boolean isFreeLock(@Nullable Object owner, @Nullable String field) {
-        return owner == null || field == null || fieldClock(CLOCKS.get(), owner, field).isFreeLock();
+    public static boolean holdsLock(@Nullable Object owner, @Nullable String field) {
+        if (owner == null || field == null) {
+            return false;
+        }
+        ThreadClock me = CLOCKS.get();
+        return fieldClock(me, owner, field).isHeldBy(me.thread);
+    }
+
+    /**
+     * The calling thread found the 0 in {@code field} that it is about to swap a 1 for, as one takes a lock: it comes after the
+     * thread that opened the field, if one did, and after none of those that held the lock since ({@link LockWord}).
+     *
+     * @param owner the object the field belongs to; {@code null} is ignored
+     * @param field the field's name
+     * @since 1.17.0
+     */
+    @API(status = Status.INTERNAL)
+    public static void acquireOpening(@Nullable Object owner, String field) {
+        if (owner == null) {
+            return;
+        }
+        ThreadClock me = CLOCKS.get();
+        FieldClock clock = fieldClock(me, owner, field);
+        if (!clock.isHeld()) { // else its last holder has swapped the 0 in just now
+            acquireStamp(me, clock.awaitSwapOf(PRIMITIVE, 0L, me));
+        }
+        acquireStamp(me, clock.opened());
+    }
+
+    /**
+     * {@link #acquireOpening}, once the calling thread has swapped its 1 in. Releases that.
+     *
+     * @param owner the object the field belongs to; {@code null} is ignored
+     * @param field the field's name
+     * @since 1.17.0
+     */
+    @API(status = Status.INTERNAL)
+    public static void lockTaken(@Nullable Object owner, String field) {
+        if (owner == null) {
+            return;
+        }
+        acquireOpening(owner, field);
+        ThreadClock me = CLOCKS.get();
+        FieldClock clock = fieldClock(me, owner, field);
+        clock.takenBy(me.thread);
+        releaseVolatile(owner, field, 1L);
+        if (clock.wasCountedOn()) {
+            clock.freedBy(me.thread);
+        }
+    }
+
+    /**
+     * The release of a swap from 1 to 0 by which the calling thread let go of a lock that {@link #holdsLock} says it had.
+     *
+     * @param owner the object the field belongs to; {@code null} is ignored
+     * @param field the field's name
+     * @since 1.17.0
+     */
+    @API(status = Status.INTERNAL)
+    public static void lockFreed(@Nullable Object owner, String field) {
+        if (owner != null) {
+            ThreadClock me = CLOCKS.get();
+            FieldClock clock = fieldClock(me, owner, field);
+            clock.release(me.current, 0L, true, null, false, false);
+            clock.freedBy(me.thread); // unless the next one has it by now
+            me.forgetRelease();
+            me.published = true;
+        }
     }
 
     /**
@@ -1646,17 +1727,7 @@ public final class HappensBefore {
      */
     @API(status = Status.INTERNAL)
     public static void retire(long... threads) {
-        synchronized (RETIRING) {
-            RetiredIds ids = retired;
-            if (!ids.fits(threads.length)) {
-                ids = ids.rebuilt(RetiredIds.NOTHING, threads.length);
-            }
-            for (long thread : threads) {
-                ids.add(thread);
-            }
-            retired = ids;
-            retiredCount = ids.size();
-        }
+        RetiredThreads.add(threads);
     }
 
     /**
@@ -1666,18 +1737,7 @@ public final class HappensBefore {
      */
     @API(status = Status.INTERNAL)
     public static void unretire(long... threads) {
-        synchronized (RETIRING) {
-            long[] gone = threads.clone();
-            Arrays.sort(gone);
-            RetiredIds kept = retired.rebuilt(gone, 0);
-            retired = kept;
-            retiredCount = kept.size();
-        }
-    }
-
-    /** {@return whether {@code thread}'s entry may be left out of a new stamp, never {@code keep}'s} */
-    private static boolean retired(long thread, long keep) {
-        return thread != keep && retiredCount > 0 && retired.contains(thread);
+        RetiredThreads.remove(threads);
     }
 
     /**
@@ -2219,7 +2279,7 @@ public final class HappensBefore {
      * The clock of one volatile field of one object: what its writes published, with the value
      * each write stored, so a read takes what the write it saw published (#742).
      */
-    private static final class FieldClock extends CounterKind {
+    private static final class FieldClock extends LockWord {
 
         private static final AtomicReferenceFieldUpdater<FieldClock, FieldRelease> LATEST =
                 AtomicReferenceFieldUpdater.newUpdater(FieldClock.class, FieldRelease.class, "latest");
@@ -2267,9 +2327,6 @@ public final class HappensBefore {
          */
         private volatile @Nullable LeftWindow left;
 
-        /** Whether a number other than 0 and 1 was ever stored over one of those; set once, never cleared. */
-        private volatile boolean movedOnFromAFlag;
-
         FieldClock(SyncClock owner, String field, @Nullable FieldClock next) {
             this.owner = owner;
             this.field = field;
@@ -2286,9 +2343,6 @@ public final class HappensBefore {
                                   boolean reference, boolean attempted) {
             for (;;) {
                 FieldRelease seen = latest;
-                if (known && !reference && (value & ~1L) != 0L && seen != null && seen.isAFlag() && !movedOnFromAFlag) {
-                    movedOnFromAFlag = true;
-                }
                 FieldRelease next = seen == null
                         ? new FieldRelease(mine, value, known, stored, reference, attempted, null)
                         : seen.then(mine, value, known, stored, reference, attempted);
@@ -2322,10 +2376,17 @@ public final class HappensBefore {
             }
         }
 
-        /** {@return whether the 0 the field holds was let go of as a lock is, {@link HappensBefore#isFreeLock}} */
-        boolean isFreeLock() {
-            FieldRelease newest = latest;
-            return !movedOnFromAFlag && (newest == null || newest.isOfAFreeLock());
+        /** {@return whether {@code release} is the field's last} */
+        @SuppressWarnings("ReferenceEquality") // the very release
+        boolean isLatest(FieldRelease release) {
+            return latest == release; // NOPMD CompareObjectsWithEquals - identity is the point
+        }
+
+        /** {@return whether another number was released between the 0 that a lock's taker swapped and its 1, the latest release} */
+        boolean wasCountedOn() {
+            FieldRelease taken = latest;
+            FieldRelease before = taken == null ? null : taken.previous;
+            return before != null && before.known && !before.isAFlag();
         }
 
         /** {@return the table of threads swapping into the field, created on first use} */
@@ -2416,17 +2477,9 @@ public final class HappensBefore {
         }
 
         /** {@return whether a thread other than {@code me} announces a swap of {@code value} into the field} */
-        @SuppressWarnings("ReferenceEquality") // the very clock
         boolean isBeingSwappedIn(Object value, long bits, ThreadClock me) {
-            for (Swappers link = swappers; link != null; link = link.overflow) {
-                for (int i = 0; i < Swappers.SIZE; i++) {
-                    ThreadClock swapper = link.get(i);
-                    if (swapper != null && swapper != me && swapper.isSwapping(swapper.swaps, value, bits)) { // NOPMD CompareObjectsWithEquals - identity is the point
-                        return true;
-                    }
-                }
-            }
-            return false;
+            Swappers table = swappers;
+            return table != null && table.anyOf(value, bits, me);
         }
 
         /**
@@ -2577,67 +2630,6 @@ public final class HappensBefore {
     }
 
     /**
-     * The threads trying to swap a value into one reference slot right now, each listed from
-     * {@link HappensBefore#swapping} to {@link HappensBefore#swapEnded} (#1328). A fixed table, so
-     * announcing allocates nothing; a thread that finds it full goes on to the next table, made
-     * the first time more threads than one table holds swap the slot at once and kept after
-     * (#1330). Past {@value #LINKS} tables a thread is not listed, and its reader keeps the answer
-     * it had before.
-     */
-    private static final class Swappers extends AtomicReferenceArray<ThreadClock> {
-
-        private static final long serialVersionUID = 1L;
-
-        /** Entries per table, a power of two: more threads swapping one slot at once is rare. */
-        static final int SIZE = 8;
-
-        /** The most tables one slot chains, {@value #SIZE} threads each. */
-        static final int LINKS = 32;
-
-        private static final AtomicReferenceFieldUpdater<Swappers, Swappers> OVERFLOW =
-                AtomicReferenceFieldUpdater.newUpdater(Swappers.class, Swappers.class, "overflow");
-
-        /** The table after this one; {@code null} until a thread finds this one full. */
-        private transient volatile @Nullable Swappers overflow;
-
-        /** This table's place in its slot's chain, the first being 1. */
-        private final int link;
-
-        /** Whether the slot holds a number or a flag rather than a reference. */
-        final boolean ofPrimitives;
-
-        /** Spins before a waiting reader starts yielding. */
-        static final int SPINS = 64;
-
-        /** The longest a reader waits for swaps to end, one millisecond. */
-        static final long WAIT_NANOS = 1_000_000L;
-
-        Swappers(boolean ofPrimitives) {
-            this(1, ofPrimitives);
-        }
-
-        private Swappers(int link, boolean ofPrimitives) {
-            super(SIZE);
-            this.link = link;
-            this.ofPrimitives = ofPrimitives;
-        }
-
-        /**
-         * {@return the table after this one, made when there is none yet; {@code null} past
-         * {@value #LINKS}} A thread calls it only after finding this table full.
-         */
-        @Nullable Swappers next() {
-            Swappers after = overflow;
-            if (after != null || link >= LINKS) {
-                return after;
-            }
-            Swappers created = new Swappers(link + 1, ofPrimitives);
-            // Lost the race to make it: one chain per slot, the winner's.
-            return OVERFLOW.compareAndSet(this, null, created) ? created : overflow;
-        }
-    }
-
-    /**
      * Creates the calling thread's clock, taking up a clock forked to it if there is one, or
      * returns the clock the thread already had.
      *
@@ -2662,36 +2654,12 @@ public final class HappensBefore {
         ThreadClock clock = new ThreadClock(id, stamp);
         clock.launch = forked;
         THREADS.put(me, clock);
-        for (Reference<?> gone = ENDED.poll(); gone != null; gone = ENDED.poll()) {
-            RUNNING.remove(((ThreadRef) gone).id, gone);
-        }
-        RUNNING.put(id, new ThreadRef(me));
+        RunningThreads.add(me);
         return clock;
     }
 
-    /**
-     * {@return whether the thread with id {@code thread} has a clock and is still running}; a
-     * thread that never had one is not in any clock but a test's synthetic one.
-     */
-    private static boolean running(long thread) {
-        ThreadRef ref = RUNNING.get(thread);
-        Thread running = ref == null ? null : ref.get();
-        return running != null && running.isAlive();
-    }
-
-    /** A thread with a clock, by id, held weakly so that an ended thread can be collected. */
-    private static final class ThreadRef extends WeakReference<Thread> {
-
-        final long id;
-
-        ThreadRef(Thread thread) {
-            super(thread, ENDED);
-            this.id = thread.threadId();
-        }
-    }
-
     /** One thread's clock. Only its own thread writes it; {@link #join} reads it from another. */
-    private static final class ThreadClock implements OfThread {
+    static final class ThreadClock implements OfThread {
 
         final long thread;
 
@@ -2735,7 +2703,7 @@ public final class HappensBefore {
          * {@link #retract} can still withdraw it, with the value it replaced and the value it
          * installed. Read and written by the owning thread only.
          */
-        @Nullable Clock lastRelease;
+        private @Nullable Clock lastRelease;
 
         @Nullable Stamp beforeLastRelease;
 
@@ -2746,9 +2714,12 @@ public final class HappensBefore {
          * and the release it installed there, for {@link HappensBefore#withdrawVolatile} (#1316).
          * Read and written by the owning thread only.
          */
-        @Nullable FieldClock lastVolatileClock;
+        private @Nullable FieldClock lastVolatileClock;
 
         @Nullable FieldRelease lastVolatileRelease;
+
+        /** Whether that let go of a lock the thread held. */
+        boolean letGo;
 
         /** This thread's last step of a counter, for {@link HappensBefore#countReached} (#2266). */
         final CounterKind.LastStep lastCount = new CounterKind.LastStep();
@@ -2757,7 +2728,7 @@ public final class HappensBefore {
          * The volatile field clocks this thread used last, a lookup cache for
          * {@link HappensBefore#fieldClock}. Read and written by the owning thread only.
          */
-        FieldClock @Nullable [] fieldClocks;
+        private FieldClock @Nullable [] fieldClocks;
 
         /** Where the next clock goes in {@link #fieldClocks}. */
         int nextFieldClock;
@@ -2900,7 +2871,7 @@ public final class HappensBefore {
         boolean covers(Stamp other) {
             long[] mine = threads;
             long[] theirs = other.threads;
-            boolean anyRetired = retiredCount > 0;
+            boolean anyRetired = RetiredThreads.any();
             if (theirs.length > mine.length && !anyRetired) {
                 // Some thread of other's is missing here, and every count kept is at least 1.
                 return false;
@@ -2915,7 +2886,7 @@ public final class HappensBefore {
                     // A retired worker's entry is one a new stamp leaves out (#1857), so there is
                     // nothing to learn from it: without this, every read of a field an earlier
                     // round released built a fresh copy of the reader's clock.
-                    if (anyRetired && retired(thread, NO_OWNER)) {
+                    if (anyRetired && RetiredThreads.has(thread, NO_OWNER)) {
                         continue;
                     }
                     return false;
@@ -2944,7 +2915,7 @@ public final class HappensBefore {
             }
             long[] mergedThreads = new long[threads.length + other.threads.length];
             int[] mergedCounts = new int[mergedThreads.length];
-            boolean anyRetired = retiredCount > 0;
+            boolean anyRetired = RetiredThreads.any();
             int size = 0;
             int left = 0;
             int right = 0;
@@ -2966,7 +2937,7 @@ public final class HappensBefore {
                     left++;
                     right++;
                 }
-                if (anyRetired && retired(next, keep)) {
+                if (anyRetired && RetiredThreads.has(next, keep)) {
                     continue; // a worker of a finished round, which no new stamp needs (#1857)
                 }
                 mergedThreads[size] = next;
@@ -3007,7 +2978,7 @@ public final class HappensBefore {
                                 boolean endedOnly) {
             int left = excess;
             for (int i = 0; i < size && left > 0; i++) {
-                if (counts[i] != DROPPED && threads[i] != keep && (!endedOnly || !running(threads[i]))) {
+                if (counts[i] != DROPPED && threads[i] != keep && (!endedOnly || !RunningThreads.has(threads[i]))) {
                     counts[i] = DROPPED;
                     left--;
                 }

@@ -3,7 +3,10 @@ package se.deversity.asynctest.diagnostics;
 import java.lang.invoke.MethodHandles;
 import java.lang.invoke.VarHandle;
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicIntegerFieldUpdater;
 import java.util.concurrent.atomic.AtomicLong;
@@ -97,8 +100,37 @@ class AtomicWipOwnershipTest {
                 "the holder has not given the loop up, so nothing it does is before this thread's");
     }
 
-    /** One kind of counter, through the hooks for it: raise by one, lower by one, and swap one value for another. */
-    private record Counter(String name, Runnable raise, Runnable lower, BiPredicate<Integer, Integer> swap, IntConsumer set) {
+    /** One kind of counter, through the hooks for it: raise by one, lower by one, swap one value for another, set and get-and-set. */
+    private record Counter(String name, Runnable raise, Runnable lower, BiPredicate<Integer, Integer> swap, IntConsumer set,
+                           IntConsumer exchange) {
+
+        /** {@return the ways a thread that swapped a 1 into this slot stores the 0 again} */
+        Map<String, Runnable> lettingGo() {
+            Map<String, Runnable> ways = new LinkedHashMap<>();
+            ways.put("set(0)", () -> set.accept(0));
+            ways.put("a decrement", lower);
+            ways.put("a swap from 1 to 0", () -> assertTrue(swap.test(1, 0)));
+            ways.put("getAndSet(0)", () -> exchange.accept(0));
+            return ways;
+        }
+
+        /** {@return a slot of each kind whose swap from 0 to 1 is known to take a lock; no lock is known by its long} */
+        static List<Counter> locks() {
+            List<Counter> locks = new ArrayList<>(all());
+            locks.removeIf(slot -> "AtomicLong".equals(slot.name()));
+            locks.add(Handled.slot());
+            return locks;
+        }
+
+        /** {@return an {@code AtomicBoolean}, 1 for {@code true}, which holds {@code at} and says nothing of it} */
+        static Counter flag(boolean at) {
+            AtomicBoolean flag = new AtomicBoolean(at);
+            Runnable off = () -> TelemetryRegistry.setAtomicBoolean(flag, false);
+            return new Counter("AtomicBoolean", () -> TelemetryRegistry.setAtomicBoolean(flag, true), off,
+                    (from, to) -> TelemetryRegistry.compareAndSetAtomicBoolean(flag, from == 1, to == 1),
+                    value -> TelemetryRegistry.setAtomicBoolean(flag, value == 1),
+                    value -> TelemetryRegistry.getAndSetAtomicBoolean(flag, value == 1));
+        }
 
         static List<Counter> all() {
             AtomicInteger number = new AtomicInteger();
@@ -108,15 +140,18 @@ class AtomicWipOwnershipTest {
                     new Counter("AtomicInteger", () -> TelemetryRegistry.incrementAndGetAtomicInteger(number),
                             () -> TelemetryRegistry.decrementAndGetAtomicInteger(number),
                             (from, to) -> TelemetryRegistry.compareAndSetAtomicInteger(number, from, to),
-                            value -> TelemetryRegistry.setAtomicInteger(number, value)),
+                            value -> TelemetryRegistry.setAtomicInteger(number, value),
+                            value -> TelemetryRegistry.getAndSetAtomicInteger(number, value)),
                     new Counter("AtomicLong", () -> TelemetryRegistry.incrementAndGetAtomicLong(wide),
                             () -> TelemetryRegistry.decrementAndGetAtomicLong(wide),
                             (from, to) -> TelemetryRegistry.compareAndSetAtomicLong(wide, from, to),
-                            value -> TelemetryRegistry.setAtomicLong(wide, value)),
+                            value -> TelemetryRegistry.setAtomicLong(wide, value),
+                            value -> TelemetryRegistry.getAndSetAtomicLong(wide, value)),
                     new Counter("AtomicIntegerFieldUpdater", () -> TelemetryRegistry.incrementAndGetIntUpdater(UpdaterWip.WIP, counted),
                             () -> TelemetryRegistry.decrementAndGetIntUpdater(UpdaterWip.WIP, counted),
                             (from, to) -> TelemetryRegistry.compareAndSetIntUpdater(UpdaterWip.WIP, counted, from, to),
-                            value -> TelemetryRegistry.setIntUpdater(UpdaterWip.WIP, counted, value)));
+                            value -> TelemetryRegistry.setIntUpdater(UpdaterWip.WIP, counted, value),
+                            value -> TelemetryRegistry.getAndSetIntUpdater(UpdaterWip.WIP, counted, value)));
         }
     }
 
@@ -137,9 +172,11 @@ class AtomicWipOwnershipTest {
 
         static Counter slot() {
             Handled held = new Handled();
-            return new Counter("VarHandle", () -> { }, () -> { },
+            return new Counter("VarHandle", () -> TelemetryRegistry.getAndAddInt(STATE, held, 1),
+                    () -> TelemetryRegistry.getAndAddInt(STATE, held, -1),
                     (from, to) -> TelemetryRegistry.compareAndSetInt(STATE, held, from, to),
-                    value -> TelemetryRegistry.setVolatileInt(STATE, held, value));
+                    value -> TelemetryRegistry.setVolatileInt(STATE, held, value),
+                    value -> TelemetryRegistry.getAndSetInt(STATE, held, value));
         }
     }
 
@@ -201,56 +238,140 @@ class AtomicWipOwnershipTest {
         }
     }
 
+    /** {@return the slots of {@link Counter#locks} and an {@code AtomicBoolean}, all of them free} */
+    private static List<Counter> freeLocks() {
+        List<Counter> locks = Counter.locks();
+        locks.add(Counter.flag(false));
+        return locks;
+    }
+
     @Test
-    @DisplayName("a swap from 0 to 1 of a flag that held nothing else takes a lock, which the lockset judges")
+    @DisplayName("a swap from 0 to 1 takes a lock, which the lockset judges, however the last holder let go of it")
     void aLockIsNoHandOff() throws Exception {
-        List<Counter> locks = new ArrayList<>(Counter.all());
-        locks.removeIf(slot -> "AtomicLong".equals(slot.name())); // no lock is known by its long
-        locks.add(Handled.slot());
-        for (Counter lock : locks) {
-            Moment holder = onThread(out -> {
-                assertTrue(lock.swap().test(0, 1));
+        for (Counter lock : freeLocks()) {
+            for (Map.Entry<String, Runnable> way : lock.lettingGo().entrySet()) {
+                Moment holder = onThread(out -> {
+                    out.set(Moment.now()); // what it did before it took the lock
+                    assertTrue(lock.swap().test(0, 1));
+                    way.getValue().run();
+                });
+                Moment next = onThread(out -> {
+                    assertTrue(lock.swap().test(0, 1));
+                    way.getValue().run();
+                    out.set(Moment.now()); // what it does after it let go
+                });
+
+                assertFalse(ordered(holder, next), lock.name() + " let go of by " + way.getKey()
+                        + ": another schedule has them the other way round");
+            }
+        }
+    }
+
+    @Test
+    @DisplayName("whoever takes a lock comes after the thread that opened it, and after none of those that held it since")
+    void aClaimOfWhatWasOpenedIsOrdered() throws Exception {
+        Map<String, Consumer<Counter>> closings = new LinkedHashMap<>();
+        closings.put("made closed", state -> { }); // by the constructor, which nobody sees
+        closings.put("closed by a store of -1", state -> state.set().accept(-1));
+        closings.put("closed by a store of 1", state -> state.set().accept(1));
+        closings.put("closed by a swap of 0 for -1", state -> assertTrue(state.swap().test(0, -1)));
+        closings.put("closed by a swap of 0 for 2", state -> assertTrue(state.swap().test(0, 2)));
+        for (Map.Entry<String, Consumer<Counter>> closing : closings.entrySet()) {
+            for (Counter state : Counter.locks()) {
+                String name = state.name() + " " + closing.getKey();
+                Moment opener = onThread(out -> {
+                    closing.getValue().accept(state);
+                    out.set(Moment.now());
+                    state.set().accept(0);
+                });
+                assertEveryTakerComesAfter(opener, state, name);
+            }
+        }
+    }
+
+    @Test
+    @DisplayName("so does whoever takes what a swap opened, or a flag somebody else let go of")
+    void whateverOpensIt() throws Exception {
+        for (Counter state : Counter.locks()) {
+            state.set().accept(-1);
+            Moment opener = onThread(out -> {
                 out.set(Moment.now());
+                assertTrue(state.swap().test(-1, 0));
+            });
+            assertEveryTakerComesAfter(opener, state, state.name() + " opened by a swap");
+        }
+        for (Counter lock : freeLocks()) {
+            onThread(out -> assertTrue(lock.swap().test(0, 1)));
+            Moment other = onThread(out -> {
+                out.set(Moment.now());
+                lock.set().accept(0); // handed to it by the one that took it
+            });
+            assertEveryTakerComesAfter(other, lock, lock.name() + " let go of by another thread");
+        }
+        Counter gate = Counter.flag(true);
+        Moment opener = onThread(out -> {
+            out.set(Moment.now());
+            gate.set().accept(0);
+        });
+        assertEveryTakerComesAfter(opener, gate, "a gate made closed");
+    }
+
+    private static void assertEveryTakerComesAfter(Moment opener, Counter state, String name) throws InterruptedException {
+        List<Moment> takers = new ArrayList<>();
+        for (int i = 0; i < 6; i++) { // more than the field keeps releases
+            takers.add(onThread(out -> {
+                assertTrue(state.swap().test(0, 1));
+                out.set(Moment.now());
+                state.set().accept(0);
+            }));
+        }
+        for (int i = 0; i < takers.size(); i++) {
+            assertTrue(ordered(opener, takers.get(i)), name + ": taker " + i + " found it open");
+            assertFalse(i > 0 && ordered(takers.get(i - 1), takers.get(i)),
+                    name + ": another schedule has the two that lock it the other way round");
+        }
+    }
+
+    @Test
+    @DisplayName("a lock is one while others try to take it, and a drain loop's counter while others only count on it is none")
+    void whatOthersDoWhileItIsHeld() throws Exception {
+        for (Counter lock : freeLocks()) {
+            Moment holder = onThread(out -> {
+                out.set(Moment.now());
+                assertTrue(lock.swap().test(0, 1));
+                elsewhere(() -> assertFalse(lock.swap().test(0, 1)));
+                elsewhere(() -> lock.exchange().accept(1)); // finds the 1 and stores another one
                 lock.set().accept(0);
             });
             Moment next = onThread(out -> {
                 assertTrue(lock.swap().test(0, 1));
                 out.set(Moment.now());
             });
-
-            assertFalse(ordered(holder, next), lock.name() + ": another schedule has them the other way round");
+            assertFalse(ordered(holder, next), lock.name());
+        }
+        for (Counter busy : Counter.locks()) {
+            Moment owner = onThread(out -> {
+                assertTrue(busy.swap().test(0, 1));
+                elsewhere(busy.raise()); // no access of the owner is under a lock from here on
+                out.set(Moment.now());
+                busy.lower().run();
+                busy.lower().run();
+            });
+            Moment next = onThread(out -> {
+                assertTrue(busy.swap().test(0, 1));
+                out.set(Moment.now());
+            });
+            assertTrue(ordered(owner, next), busy.name());
         }
     }
 
-    @Test
-    @DisplayName("a claim by a swap from 0 to 1 comes after the thread that opened the slot, and the next one of a lock after nobody")
-    void aClaimOfWhatWasOpenedIsOrdered() throws Exception {
-        for (boolean closedByAStore : List.of(true, false)) { // or by the constructor, which nobody sees
-            List<Counter> slots = new ArrayList<>(Counter.all());
-            slots.add(Handled.slot());
-            for (Counter state : slots) {
-                String name = state.name() + ", closed by a store: " + closedByAStore;
-                Moment opener = onThread(out -> {
-                    if (closedByAStore) {
-                        state.set().accept(-1);
-                    }
-                    out.set(Moment.now());
-                    state.set().accept(0);
-                });
-                Moment first = onThread(out -> {
-                    assertTrue(state.swap().test(0, 1));
-                    out.set(Moment.now());
-                    state.set().accept(0);
-                });
-                Moment second = onThread(out -> {
-                    assertTrue(state.swap().test(0, 1));
-                    out.set(Moment.now());
-                });
-
-                assertTrue(ordered(opener, first), name + ": it found the slot open");
-                assertEquals("AtomicLong".equals(state.name()), ordered(first, second), // no lock is known by its long
-                        name + ": another schedule has the two that lock it the other way round");
-            }
+    private static void elsewhere(Runnable what) {
+        Thread thread = new Thread(what);
+        thread.start();
+        try {
+            thread.join();
+        } catch (InterruptedException e) {
+            throw new IllegalStateException(e);
         }
     }
 

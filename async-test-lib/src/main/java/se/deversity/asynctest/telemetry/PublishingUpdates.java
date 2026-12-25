@@ -41,8 +41,9 @@ final class PublishingUpdates {
             int seen = count.get();
             int next = seen + delta;
             giveUpOwnership(count, delta < 0);
-            HappensBefore.releaseAttempted(count, TelemetryRegistry.SLOT_VALUE, next);
+            HappensBefore.releaseAttempted(count, TelemetryRegistry.SLOT_VALUE, seen, next);
             HappensBefore.raising(count, TelemetryRegistry.SLOT_VALUE, seen, next);
+            keepLast(count, TelemetryRegistry.SLOT_VALUE, next);
             if (count.compareAndSet(seen, next)) {
                 takeOwnershipFromZero(count, seen, delta > 0);
                 HappensBefore.counted(count, TelemetryRegistry.SLOT_VALUE, seen, next);
@@ -58,8 +59,9 @@ final class PublishingUpdates {
             long seen = count.get();
             long next = seen + delta;
             giveUpOwnership(count, delta < 0L);
-            HappensBefore.releaseAttempted(count, TelemetryRegistry.SLOT_VALUE, next);
+            HappensBefore.releaseAttempted(count, TelemetryRegistry.SLOT_VALUE, seen, next);
             HappensBefore.raising(count, TelemetryRegistry.SLOT_VALUE, seen, next);
+            keepLast(count, TelemetryRegistry.SLOT_VALUE, next);
             if (count.compareAndSet(seen, next)) {
                 takeOwnershipFromZero(count, seen, delta > 0L);
                 HappensBefore.counted(count, TelemetryRegistry.SLOT_VALUE, seen, next);
@@ -89,8 +91,9 @@ final class PublishingUpdates {
         for (;;) {
             int seen = count.get();
             int next = function.applyAsInt(seen);
-            HappensBefore.releaseAttempted(count, TelemetryRegistry.SLOT_VALUE, next);
+            HappensBefore.releaseAttempted(count, TelemetryRegistry.SLOT_VALUE, seen, next);
             HappensBefore.raising(count, TelemetryRegistry.SLOT_VALUE, seen, next);
+            keepLast(count, TelemetryRegistry.SLOT_VALUE, next);
             if (count.compareAndSet(seen, next)) {
                 HappensBefore.counted(count, TelemetryRegistry.SLOT_VALUE, seen, next);
                 TelemetryRegistry.drainSwapped(count, seen, next);
@@ -111,8 +114,9 @@ final class PublishingUpdates {
         for (;;) {
             long seen = count.get();
             long next = function.applyAsLong(seen);
-            HappensBefore.releaseAttempted(count, TelemetryRegistry.SLOT_VALUE, next);
+            HappensBefore.releaseAttempted(count, TelemetryRegistry.SLOT_VALUE, seen, next);
             HappensBefore.raising(count, TelemetryRegistry.SLOT_VALUE, seen, next);
+            keepLast(count, TelemetryRegistry.SLOT_VALUE, next);
             if (count.compareAndSet(seen, next)) {
                 HappensBefore.counted(count, TelemetryRegistry.SLOT_VALUE, seen, next);
                 TelemetryRegistry.drainSwapped(count, seen, next);
@@ -142,8 +146,9 @@ final class PublishingUpdates {
             int seen = target.get(receiver);
             int next = seen + delta;
             giveUpSlot(receiver, field, seen, next);
-            HappensBefore.releaseAttempted(receiver, field, next);
+            HappensBefore.releaseAttempted(receiver, field, seen, next);
             HappensBefore.raising(receiver, field, seen, next);
+            keepLast(receiver, field, next);
             if (target.compareAndSet(receiver, seen, next)) {
                 takeSlotFromZero(receiver, field, seen, next);
                 HappensBefore.counted(receiver, field, seen, next);
@@ -180,8 +185,9 @@ final class PublishingUpdates {
             int seen = target.get(receiver);
             int next = function.applyAsInt(seen);
             giveUpSlot(receiver, field, seen, next);
-            HappensBefore.releaseAttempted(receiver, field, next);
+            HappensBefore.releaseAttempted(receiver, field, seen, next);
             HappensBefore.raising(receiver, field, seen, next);
+            keepLast(receiver, field, next);
             if (target.compareAndSet(receiver, seen, next)) {
                 takeSlotFromZero(receiver, field, seen, next);
                 HappensBefore.counted(receiver, field, seen, next);
@@ -208,8 +214,9 @@ final class PublishingUpdates {
             long seen = target.get(receiver);
             long next = seen + delta;
             giveUpSlot(receiver, field, seen, next);
-            HappensBefore.releaseAttempted(receiver, field, next);
+            HappensBefore.releaseAttempted(receiver, field, seen, next);
             HappensBefore.raising(receiver, field, seen, next);
+            keepLast(receiver, field, next);
             if (target.compareAndSet(receiver, seen, next)) {
                 takeSlotFromZero(receiver, field, seen, next);
                 HappensBefore.counted(receiver, field, seen, next);
@@ -245,8 +252,9 @@ final class PublishingUpdates {
             long seen = target.get(receiver);
             long next = function.applyAsLong(seen);
             giveUpSlot(receiver, field, seen, next);
-            HappensBefore.releaseAttempted(receiver, field, next);
+            HappensBefore.releaseAttempted(receiver, field, seen, next);
             HappensBefore.raising(receiver, field, seen, next);
+            keepLast(receiver, field, next);
             if (target.compareAndSet(receiver, seen, next)) {
                 takeSlotFromZero(receiver, field, seen, next);
                 HappensBefore.counted(receiver, field, seen, next);
@@ -255,6 +263,31 @@ final class PublishingUpdates {
             }
             HappensBefore.withdrawVolatile(receiver, field);
         }
+    }
+
+    /**
+     * The last thing before the swap of a loop here: sees to it that nothing was released to the field since the attempt was.
+     * The swap wins whenever the field holds the number it was read as, also when others have moved it on and back in between: a
+     * reader that joins and leaves a reader-writer lock while another one is about to step from 1 to 0. That one's 0 comes
+     * after their stores, so its release has to come after theirs. One that loses its processor between this and its swap is
+     * still overtaken: 1 round in 13,000 or fewer of eight threads that did nothing else, where it was 1 in 35.
+     */
+    static void keepLast(@Nullable Object owner, String field, long next) {
+        Runnable hook = testHookBeforeSwap;
+        if (hook != null) {
+            hook.run();
+        }
+        int tries = 0;
+        while (tries < 16 && HappensBefore.releaseAgain(owner, field, next)) {
+            tries++;
+        }
+    }
+
+    /** Test-only seam: runs on a thread that has read a number and released the next one, and before it looks at what others released. */
+    private static volatile @Nullable Runnable testHookBeforeSwap;
+
+    static void setTestHookBeforeSwap(@Nullable Runnable hook) {
+        testHookBeforeSwap = hook;
     }
 
     /** Which update a {@link #handleUpdatePublishing} loop applies. */
@@ -282,8 +315,9 @@ final class PublishingUpdates {
                 case HANDLE_XOR -> seen ^ operand;
                 default -> seen + operand;
             };
-            HappensBefore.releaseAttempted(receiver, field, next);
+            HappensBefore.releaseAttempted(receiver, field, seen, next);
             HappensBefore.raising(receiver, field, seen, next);
+            keepLast(receiver, field, next);
             if (exact.compareAndSet(receiver, seen, next)) {
                 return seen;
             }
@@ -307,8 +341,9 @@ final class PublishingUpdates {
                 case HANDLE_XOR -> seen ^ operand;
                 default -> seen + operand;
             };
-            HappensBefore.releaseAttempted(receiver, field, next);
+            HappensBefore.releaseAttempted(receiver, field, seen, next);
             HappensBefore.raising(receiver, field, seen, next);
+            keepLast(receiver, field, next);
             if (exact.compareAndSet(receiver, seen, next)) {
                 return seen;
             }
@@ -321,7 +356,8 @@ final class PublishingUpdates {
         for (;;) {
             int seen = slots.get(index);
             int next = seen + delta;
-            HappensBefore.releaseAttempted(slots, ReferenceSlots.element(index), next);
+            HappensBefore.releaseAttempted(slots, ReferenceSlots.element(index), seen, next);
+            keepLast(slots, ReferenceSlots.element(index), next);
             if (slots.compareAndSet(index, seen, next)) {
                 return previous ? seen : next;
             }
@@ -334,7 +370,8 @@ final class PublishingUpdates {
         for (;;) {
             int seen = slots.get(index);
             int next = function.applyAsInt(seen);
-            HappensBefore.releaseAttempted(slots, ReferenceSlots.element(index), next);
+            HappensBefore.releaseAttempted(slots, ReferenceSlots.element(index), seen, next);
+            keepLast(slots, ReferenceSlots.element(index), next);
             if (slots.compareAndSet(index, seen, next)) {
                 return previous ? seen : next;
             }
@@ -347,7 +384,8 @@ final class PublishingUpdates {
         for (;;) {
             long seen = slots.get(index);
             long next = seen + delta;
-            HappensBefore.releaseAttempted(slots, ReferenceSlots.element(index), next);
+            HappensBefore.releaseAttempted(slots, ReferenceSlots.element(index), seen, next);
+            keepLast(slots, ReferenceSlots.element(index), next);
             if (slots.compareAndSet(index, seen, next)) {
                 return previous ? seen : next;
             }
@@ -360,7 +398,8 @@ final class PublishingUpdates {
         for (;;) {
             long seen = slots.get(index);
             long next = function.applyAsLong(seen);
-            HappensBefore.releaseAttempted(slots, ReferenceSlots.element(index), next);
+            HappensBefore.releaseAttempted(slots, ReferenceSlots.element(index), seen, next);
+            keepLast(slots, ReferenceSlots.element(index), next);
             if (slots.compareAndSet(index, seen, next)) {
                 return previous ? seen : next;
             }

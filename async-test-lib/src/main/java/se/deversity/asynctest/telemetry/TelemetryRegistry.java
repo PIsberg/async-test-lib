@@ -1120,9 +1120,8 @@ public final class TelemetryRegistry {
         if (takesLock) {
             SpinLocks.aboutToAcquire(receiver, handle);
         }
-        boolean won = NumberSwaps.swapValue(NumberIn.HANDLED_FIELD, receiver, SpinLocks.fieldOf(handle), expected, update,
-                !NumberSwaps.takesSpinLock(receiver, SpinLocks.fieldOf(handle), expected, update), NumberSwaps.intSlot(handle, receiver),
-                () -> handle.withInvokeBehavior().compareAndSet(receiver, expected, update));
+        boolean won = NumberSwaps.swapOrLock(NumberIn.HANDLED_FIELD, receiver, SpinLocks.fieldOf(handle), expected, update,
+                NumberSwaps.intSlot(handle, receiver), () -> handle.withInvokeBehavior().compareAndSet(receiver, expected, update));
         if (won && receiver != null && (takesLock || (expected == 1 && update == 0))) {
             String field = SpinLocks.fieldOf(handle);
             if (field == null) {
@@ -1237,11 +1236,12 @@ public final class TelemetryRegistry {
             SpinLocks.aboutToAcquire(receiver, updater);
         }
         AtomicIntegerFieldUpdater<Object> target = erased(updater);
-        boolean won = NumberSwaps.swapValue(NumberIn.UPDATED_FIELD, receiver, SpinLocks.fieldOf(updater), expected, update,
-                !NumberSwaps.takesSpinLock(receiver, SpinLocks.fieldOf(updater), expected, update), () -> target.get(receiver),
-                () -> target.compareAndSet(receiver, expected, update));
+        boolean won = NumberSwaps.swapOrLock(NumberIn.UPDATED_FIELD, receiver, SpinLocks.fieldOf(updater), expected, update,
+                () -> target.get(receiver), () -> target.compareAndSet(receiver, expected, update));
         if (won) {
-            PublishingUpdates.takeSlotFromZero(receiver, SpinLocks.fieldOf(updater), expected, update);
+            if (!NumberSwaps.takesSpinLock(expected, update)) {
+                PublishingUpdates.takeSlotFromZero(receiver, SpinLocks.fieldOf(updater), expected, update);
+            }
             PublishingUpdates.slotCounted(receiver, SpinLocks.fieldOf(updater), expected, update);
             drainFieldSwapped(receiver, target, expected, update);
         }
@@ -1602,7 +1602,7 @@ public final class TelemetryRegistry {
         }
     }
 
-    /** {@link #updaterLoaded} for a long field (#1317). */
+    /** The acquire half of an updater read of a {@code long} field, as {@link #updaterStoring} is the release half (#1317). */
     private static void longUpdaterLoaded(@Nullable Object receiver, @Nullable String field, long value) {
         if (receiver != null && field != null) {
             HappensBefore.acquireVolatile(receiver, field, value);
@@ -2877,13 +2877,6 @@ public final class TelemetryRegistry {
         }
     }
 
-    /** The acquire half of an updater read of {@code value}, as {@link #updaterStoring} (#1317). */
-    private static void updaterLoaded(@Nullable Object receiver, @Nullable String field, int value) {
-        if (receiver != null && field != null) {
-            HappensBefore.acquireVolatile(receiver, field, value);
-        }
-    }
-
     @SuppressWarnings("unchecked")
     private static AtomicIntegerFieldUpdater<Object> erased(AtomicIntegerFieldUpdater<?> updater) {
         return (AtomicIntegerFieldUpdater<Object>) updater;
@@ -2923,9 +2916,8 @@ public final class TelemetryRegistry {
         if (!expected && update) {
             SpinLocks.aboutToAcquire(flag);
         }
-        boolean won = NumberSwaps.swapValue(NumberIn.ATOMIC, flag, SLOT_VALUE, expected ? 1 : 0, update ? 1 : 0,
-                !NumberSwaps.takesSpinLock(expected ? 1 : 0, update ? 1 : 0), () -> flag.get() ? 1 : 0,
-                () -> flag.compareAndSet(expected, update));
+        boolean won = NumberSwaps.swapOrLock(NumberIn.ATOMIC, flag, SLOT_VALUE, expected ? 1 : 0, update ? 1 : 0,
+                () -> flag.get() ? 1 : 0, () -> flag.compareAndSet(expected, update));
         if (won && expected != update) {
             if (update) {
                 SpinLocks.acquire(flag);
@@ -2952,9 +2944,10 @@ public final class TelemetryRegistry {
         } else {
             SpinLocks.aboutToAcquire(flag);
         }
+        boolean own = HappensBefore.holdsLock(flag, SLOT_VALUE);
         primitiveSlotStoring(flag, value ? 1 : 0);
         boolean previous = flag.getAndSet(value);
-        HappensBefore.acquireVolatile(flag, SLOT_VALUE, previous ? 1 : 0);
+        NumberSwaps.exchanged(flag, SLOT_VALUE, previous ? 1 : 0, own);
         if (value && !previous) {
             SpinLocks.acquire(flag);
         }
@@ -3146,11 +3139,9 @@ public final class TelemetryRegistry {
         if (expected == 0 && update == 1) {
             SpinLocks.aboutToAcquire(count);
         }
-        boolean won = NumberSwaps.swapValue(NumberIn.COUNTER, count, SLOT_VALUE, expected, update,
-                !NumberSwaps.takesSpinLock(count, SLOT_VALUE, expected, update), count::get,
-                () -> count.compareAndSet(expected, update));
+        boolean won = NumberSwaps.swapOrLock(NumberIn.COUNTER, count, SLOT_VALUE, expected, update,
+                count::get, () -> count.compareAndSet(expected, update));
         if (won) {
-            PublishingUpdates.takeOwnershipFromZero(count, expected, update > expected);
             HappensBefore.counted(count, SLOT_VALUE, expected, update);
             drainSwapped(count, expected, update);
         }
@@ -4420,9 +4411,11 @@ public final class TelemetryRegistry {
     public static int getAndSetInt(VarHandle handle, Object receiver, int value) {
         AgentConcurrencyUtilHooks.updaterSwapped(receiver, SpinLocks.fieldOf(handle));
         ControlledSchedule.point();
+        String field = SpinLocks.fieldOf(handle);
+        boolean own = HappensBefore.holdsLock(receiver, field);
         handleStoring(handle, receiver, value);
         int previous = (int) handle.withInvokeBehavior().getAndSet(receiver, value);
-        handleLoaded(handle, receiver, previous);
+        NumberSwaps.exchanged(receiver, field, previous, own);
         if (value != 1) {
             releaseIfSpinLockField(handle, receiver);
         }
@@ -4535,9 +4528,10 @@ public final class TelemetryRegistry {
         AgentConcurrencyUtilHooks.updaterSwapped(receiver, SpinLocks.fieldOf(updater));
         ControlledSchedule.point();
         String field = SpinLocks.fieldOf(updater);
+        boolean own = HappensBefore.holdsLock(receiver, field);
         updaterStoring(receiver, field, value);
         int previous = erased(updater).getAndSet(receiver, value);
-        updaterLoaded(receiver, field, previous);
+        NumberSwaps.exchanged(receiver, field, previous, own);
         drainFieldSwapped(receiver, updater, previous, value);
         if (value != 1) {
             releaseIfSpinLockField(updater, receiver);
@@ -4719,9 +4713,10 @@ public final class TelemetryRegistry {
     public static int getAndSetAtomicInteger(AtomicInteger count, int value) {
         AgentConcurrencyUtilHooks.atomicSwapped(count);
         ControlledSchedule.point();
+        boolean own = HappensBefore.holdsLock(count, SLOT_VALUE);
         primitiveSlotStoring(count, value);
         int previous = count.getAndSet(value);
-        HappensBefore.acquireVolatile(count, SLOT_VALUE, previous);
+        NumberSwaps.exchanged(count, SLOT_VALUE, previous, own);
         drainSwapped(count, previous, value);
         if (value != 1) {
             SpinLocks.release(count);

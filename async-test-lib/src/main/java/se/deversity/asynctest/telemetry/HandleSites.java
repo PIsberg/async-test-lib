@@ -289,7 +289,8 @@ final class HandleSites {
                 }
                 continue;
             }
-            HappensBefore.releaseAttempted(owner, field, next);
+            HappensBefore.releaseAttempted(owner, field, seen, next);
+            PublishingUpdates.keepLast(owner, field, next);
             if (won(swap, handle, receiver, index, seen, next)) {
                 return seen;
             }

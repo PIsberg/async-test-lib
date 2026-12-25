@@ -469,7 +469,8 @@ Releases 1.13.2 and older are in [CHANGELOG-ARCHIVE.md](CHANGELOG-ARCHIVE.md).
   stamped and a markable reference, and for a swap that lost, also to one made at the same instant, except through a
   `VarHandle` whose slot the agent cannot read (`docs/agent/attaching.md` lists them). A
   `compareAndSet` from 0 or `false` to 1 or `true` of an `AtomicInteger`, an `AtomicBoolean` or an `int` field still orders
-  nobody: that is how a spinlock is taken, and the lockset judges locks.
+  nobody after the thread that held the lock before: the lockset judges locks. So one that lets go with `compareAndSet(1, 0)`,
+  `getAndSet(0)` or `decrementAndGet()` no longer hides a race of code outside the lock, as those did.
 
 - **What `SLOT.getAndSet(this, value);` stores orders whoever reads it.** Through a `VarHandle` of a reference field, a
   static one or an array element, a `getAndSet` or `compareAndExchange` whose answer the code ignored was not seen
@@ -528,8 +529,10 @@ Releases 1.13.2 and older are in [CHANGELOG-ARCHIVE.md](CHANGELOG-ARCHIVE.md).
   everybody but the first to raise a counter steps back from (`if (busy.incrementAndGet() != 1) busy.decrementAndGet();`), a state machine whose
   first step is `compareAndSet(0, 1)` and that has other states than those two, such as a slot that is empty, being filled, full or being emptied,
   and a stack or another `AtomicReference` that eight or more threads swap as fast as they can. A slot keeps 48 of its latest releases, as
-  before, and a reader that comes later than that is ordered after the oldest of them. So is a slot that starts closed and is claimed with a
-  `compareAndSet(0, 1)` once a thread has opened it with a `set(0)`. So is what a thread publishes by setting a version that many others count on
+  before, and a reader that comes later than that is ordered after the oldest of them. So is a slot or a gate that others claim with a
+  `compareAndSet(0, 1)` once a thread has opened it, whatever it was closed with and however many claim it one after the other. So is a
+  reader-writer lock that counts its readers up and down in one number: a reader that left as another came and went was
+  lost to the writer. So is what a thread publishes by setting a version that many others count on
   (`config = read(); version.incrementAndGet();` and a reader that looks at `version.get()` first): with 8 and 16 threads that was reported in 40 of 40
   short runs, and in 1 of 40 now. A number keeps its last four releases as before, and 48 once a reader came too late.
 

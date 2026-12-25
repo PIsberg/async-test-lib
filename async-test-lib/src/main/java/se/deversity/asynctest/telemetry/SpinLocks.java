@@ -1,5 +1,6 @@
 package se.deversity.asynctest.telemetry;
 
+import se.deversity.asynctest.diagnostics.HappensBefore;
 import se.deversity.asynctest.diagnostics.HeldLocks;
 import org.jspecify.annotations.Nullable;
 
@@ -565,7 +566,7 @@ final class SpinLocks {
         Key key = new Key(System.identityHashCode(subject), field);
         Lock lock = LOCKS.get(key);
         if (lock == null) {
-            Lock fresh = new Lock(subject, handle, updater, use);
+            Lock fresh = new Lock(subject, field, handle, updater, use);
             Lock raced = LOCKS.putIfAbsent(key, fresh);
             lock = raced == null ? fresh : raced;
             if (raced == null) {
@@ -573,7 +574,7 @@ final class SpinLocks {
             }
         } else if (lock.isGone()) {
             // The receiver this entry was for has been collected and its hash reused.
-            Lock fresh = new Lock(subject, handle, updater, use);
+            Lock fresh = new Lock(subject, field, handle, updater, use);
             lock = LOCKS.replace(key, lock, fresh) ? fresh : LOCKS.get(key);
         }
         if (lock == null || !lock.isFor(subject)) {
@@ -611,6 +612,7 @@ final class SpinLocks {
     static final class Lock implements HeldLocks.Revocable {
 
         private final WeakReference<Object> subject;
+        private final String field;
         private final @Nullable VarHandle handle;
         private final @Nullable AtomicIntegerFieldUpdater<Object> updater;
 
@@ -626,9 +628,10 @@ final class SpinLocks {
          */
         private final AtomicReference<@Nullable Stamp> holder = new AtomicReference<>();
 
-        Lock(Object subject, @Nullable VarHandle handle,
+        Lock(Object subject, String field, @Nullable VarHandle handle,
              @Nullable AtomicIntegerFieldUpdater<Object> updater, @Nullable FlagUse use) {
             this.subject = new WeakReference<>(subject);
+            this.field = ATOMIC.equals(field) ? TelemetryRegistry.SLOT_VALUE : field;
             this.handle = handle == null ? null : handle.withInvokeBehavior();
             this.updater = updater;
             this.use = use;
@@ -702,33 +705,48 @@ final class SpinLocks {
          * {@return whether the calling thread is still the holder and the flag still reads locked,
          * and its field is not a one-shot flag ({@link FlagUse})}
          *
-         * <p>Allocation-free: one atomic read, a weak-reference read and one read of the
+         * <p>Once another thread has counted on from the holder's 1 it does not: a futex lock's 2 says that somebody waits,
+         * a drain loop's that there is more to do. The lock leaves the holder's set then, and what the holder does from there on
+         * is under no lock that the accesses of earlier holders share. So it comes after them as whoever reads their 0 does.
+         *
+         * <p>Allocation-free but for that: one atomic read, a weak-reference read and one read of the
          * flag through the same handle, updater or atomic the acquire used.
          */
         @Override
         public boolean stillHeld() {
             Stamp current = holder.get();
             FlagUse flag = use;
-            return current != null && current.threadId == Thread.currentThread().threadId()
-                    && (flag == null || !flag.isOneShot())
-                    && isLocked();
+            if (current == null || current.threadId != Thread.currentThread().threadId()
+                    || (flag != null && flag.isOneShot())) {
+                return false;
+            }
+            int now = now();
+            if (now != 0 && now != 1) {
+                HappensBefore.acquireVolatile(subject.get(), field, 1L); // its own 1, released with all that came before it
+            }
+            return now == 1;
         }
 
         boolean isLocked() {
+            return now() == 1;
+        }
+
+        /** {@return the number the flag holds, 0 for one that is gone} */
+        private int now() {
             Object target = subject.get();
             if (target == null) {
-                return false;
+                return 0;
             }
             if (handle != null) {
-                return (int) handle.getVolatile(target) == 1;
+                return (int) handle.getVolatile(target);
             }
             if (updater != null) {
-                return updater.get(target) == 1;
+                return updater.get(target);
             }
             if (target instanceof AtomicBoolean flag) {
-                return flag.get();
+                return flag.get() ? 1 : 0;
             }
-            return target instanceof AtomicInteger count && count.get() == 1;
+            return target instanceof AtomicInteger count ? count.get() : 0;
         }
     }
 }

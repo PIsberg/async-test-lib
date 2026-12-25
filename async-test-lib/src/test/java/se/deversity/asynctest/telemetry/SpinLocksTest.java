@@ -6,10 +6,13 @@ import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.DynamicTest;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.TestFactory;
+import se.deversity.asynctest.diagnostics.HappensBefore;
 import se.deversity.asynctest.diagnostics.HeldLocks;
 
 import java.lang.invoke.MethodHandles;
 import java.lang.invoke.VarHandle;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.concurrent.CountDownLatch;
 import java.util.function.BiConsumer;
 import java.util.function.BooleanSupplier;
@@ -22,6 +25,7 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicIntegerFieldUpdater;
+import java.util.concurrent.atomic.AtomicReference;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -127,6 +131,55 @@ class SpinLocksTest {
             TelemetryRegistry.setAtomicBoolean(flag, false);
         }
         TelemetryRegistry.setAtomicBoolean(newest, false);
+    }
+
+    @Test
+    @DisplayName("a holder whose lock others count on, a futex that says somebody waits, comes after those that held it before (#2290)")
+    void aHolderWhoseLockIsCountedOnComesAfterTheEarlierHolders() {
+        AtomicInteger atomic = new AtomicInteger();
+        assertOrderedOnceCountedOn("an AtomicInteger", () -> TelemetryRegistry.compareAndSetAtomicInteger(atomic, 0, 1),
+                () -> TelemetryRegistry.setAtomicInteger(atomic, 0), () -> TelemetryRegistry.compareAndSetAtomicInteger(atomic, 1, 2));
+        HolderBean bean = new HolderBean();
+        assertOrderedOnceCountedOn("a VarHandle", () -> TelemetryRegistry.compareAndSetInt(INT_HANDLE, bean, 0, 1),
+                () -> TelemetryRegistry.setReleaseInt(INT_HANDLE, bean, 0), () -> TelemetryRegistry.compareAndSetInt(INT_HANDLE, bean, 1, 2));
+    }
+
+    private static void assertOrderedOnceCountedOn(String lock, BooleanSupplier take, Runnable letGo, BooleanSupplier countOn) {
+        AtomicReference<HappensBefore.Stamp> earlier = new AtomicReference<>();
+        onThread(() -> {
+            assertTrue(take.getAsBoolean(), lock);
+            earlier.set(HappensBefore.current());
+            letGo.run();
+        });
+        List<Boolean> ordered = new ArrayList<>();
+        List<Boolean> held = new ArrayList<>();
+        Runnable look = () -> {
+            held.add(HeldLocks.anyHeld()); // as the recording of an access does before it takes the stamp
+            HappensBefore.Stamp now = HappensBefore.current();
+            ordered.add(HappensBefore.merged(now, earlier.get()) == now);
+        };
+        onThread(() -> {
+            assertTrue(take.getAsBoolean(), lock);
+            look.run();
+            onThread(() -> assertTrue(countOn.getAsBoolean(), lock));
+            look.run();
+        });
+
+        assertEquals(List.of(true, false), held, lock + ": the lockset knows a lock by its 1");
+        assertEquals(List.of(false, true), ordered, lock + ": the lockset judges until then, and the order from then on");
+    }
+
+    private static void onThread(Runnable work) {
+        AtomicReference<Throwable> thrown = new AtomicReference<>();
+        Thread thread = new Thread(work);
+        thread.setUncaughtExceptionHandler((dead, why) -> thrown.set(why));
+        thread.start();
+        try {
+            thread.join();
+        } catch (InterruptedException e) {
+            throw new IllegalStateException(e);
+        }
+        assertNull(thrown.get());
     }
 
     @Test

@@ -27,20 +27,39 @@ final class NumberSwaps {
     }
 
     /**
-     * {@link #takesSpinLock(int, int)} for a number that says where it has been ({@link HappensBefore#isFreeLock}). A slot that is
-     * empty, being filled, full or being emptied is claimed by a swap from 0 to 1 as well, and whoever wins that comes after the
-     * thread that emptied it in every schedule. So does whoever takes what was closed, -1 say, until a thread stored the 0.
+     * {@link #swapValue} for a compare-and-set that reads as a {@code get} does, unless it takes a lock
+     * ({@link #takesSpinLock}): then whoever wins it comes after the thread that opened the slot, if one did, and after none
+     * of those that held the lock since ({@link HappensBefore#lockTaken}).
      */
-    static boolean takesSpinLock(@Nullable Object owner, @Nullable String field, int expected, int update) {
-        return takesSpinLock(expected, update) && HappensBefore.isFreeLock(owner, field);
+    static boolean swapOrLock(NumberIn kind, @Nullable Object owner, @Nullable String field, int expected, int update,
+                              @Nullable LongSupplier slot, BooleanSupplier swap) {
+        if (field == null || !takesSpinLock(expected, update)) {
+            return swapValue(kind, owner, field, expected, update, true, slot, swap);
+        }
+        Object released = HappensBefore.releasedSoFar(owner, field);
+        if (slot != null && slot.getAsLong() != 0L) {
+            return false;
+        }
+        HappensBefore.acquireOpening(owner, field); // before the swap too, for one who sees the 1 while this thread is stalled
+        kind.moving(owner, field, 0L, 1L);
+        HappensBefore.swappingValue(owner, field, 1L, released);
+        try {
+            boolean won = swap.getAsBoolean();
+            if (won) {
+                HappensBefore.lockTaken(owner, field);
+            }
+            return won;
+        } finally {
+            HappensBefore.swapEnded();
+        }
     }
 
     /**
      * Performs {@code swap}, a compare-and-set of a number or a flag, as {@link ReferenceSwaps#swapReference} does a reference's.
      *
      * @param kind  what holds the number
-     * @param reads whether the swap reads as a {@code get} does: not one that only releases, nor one that takes a lock
-     *              ({@link #takesSpinLock}); the read before one of those tells only whether it can win
+     * @param reads whether the swap reads as a {@code get} does, and not one that only releases; the read before one of those
+     *              tells only whether it can win
      * @param slot  reads what the swap will compare, or {@code null} for a handle whose read says something else than
      *              its swap compares
      * @param swap  the compare-and-set the call site named
@@ -54,9 +73,10 @@ final class NumberSwaps {
         }
         for (;;) {
             Object released = HappensBefore.releasedSoFar(owner, field);
+            boolean own = expected == 1L && HappensBefore.holdsLock(owner, field); // the 1, by which it took the lock
             if (slot != null) {
                 long seen = slot.getAsLong();
-                if (reads) {
+                if (reads && !(own && seen == 1L)) {
                     HappensBefore.acquireVolatile(owner, field, seen, released);
                 }
                 if (seen != expected) {
@@ -64,7 +84,7 @@ final class NumberSwaps {
                 }
             }
             kind.moving(owner, field, expected, update);
-            boolean won = swapValueOnce(owner, field, expected, update, reads, released, swap);
+            boolean won = swapValueOnce(owner, field, expected, update, reads && !own, own && update == 0L, released, swap);
             if (won || slot == null || !reads) {
                 return won;
             }
@@ -97,9 +117,9 @@ final class NumberSwaps {
         }
     }
 
-    /** One attempt of {@link #swapValue}, as {@link ReferenceSwaps#swapOnce} is of a reference's. */
-    static boolean swapValueOnce(@Nullable Object owner, String field, long expected, long update,
-                                 boolean reads, @Nullable Object released, BooleanSupplier swap) {
+    /** One attempt of {@link #swapValue}, as {@link ReferenceSwaps#swapOnce} is of a reference's; one that {@code frees} lets go of a lock. */
+    private static boolean swapValueOnce(@Nullable Object owner, String field, long expected, long update, boolean reads,
+                                         boolean frees, @Nullable Object released, BooleanSupplier swap) {
         boolean won;
         boolean late = false;
         HappensBefore.swappingValue(owner, field, update, released);
@@ -107,7 +127,11 @@ final class NumberSwaps {
             won = swap.getAsBoolean();
             if (won) {
                 late = reads && !HappensBefore.acquireVolatileIfReleased(owner, field, expected);
-                HappensBefore.releaseVolatile(owner, field, update);
+                if (frees) {
+                    HappensBefore.lockFreed(owner, field);
+                } else {
+                    HappensBefore.releaseVolatile(owner, field, update);
+                }
             }
         } finally {
             // A swap that throws stored nothing, and its announcement must not outlive it (#1356).
@@ -117,6 +141,17 @@ final class NumberSwaps {
             HappensBefore.acquireVolatile(owner, field, expected, released);
         }
         return won;
+    }
+
+    /**
+     * What follows a get-and-set that found {@code previous}, which it read as a {@code get} does.
+     *
+     * @param own what {@link HappensBefore#holdsLock} answered before it: whether the 1 it found was the thread's own
+     */
+    static void exchanged(@Nullable Object owner, @Nullable String field, long previous, boolean own) {
+        if (field != null && !(own && previous == 1L)) {
+            HappensBefore.acquireVolatile(owner, field, previous);
+        }
     }
 
     /**
