@@ -223,6 +223,26 @@ class HandedOverTasksWeavingTest {
     }
 
     @Test
+    @DisplayName("what the done() of a FutureTask does comes after nobody who found it done, what its work did before (#1307)")
+    void aReaderDoesNotWaitForDone() throws InterruptedException {
+        for (boolean onAThread : new boolean[] {true, false}) {
+            CountDownLatch over = new CountDownLatch(1);
+            assertFalse(onAWorker(() -> {
+                int value = new HandedOverBean().updateOnceItsDoneMethodRuns(onAThread, true, over::countDown, () -> { });
+                await(over);
+                return value;
+            }).isEmpty(), "done() runs beside the reader" + (onAThread ? ", on a thread" : ""));
+            CountDownLatch updated = new CountDownLatch(1);
+            assertEquals(List.of(), onAWorker(() -> new HandedOverBean().updateOnceItsDoneMethodRuns(onAThread, false,
+                    () -> await(updated), updated::countDown)), "the work came before" + (onAThread ? ", on a thread" : ""));
+            long start = System.nanoTime();
+            assertEquals(List.of(), onAWorker(() -> new HandedOverBean().askInDone(onAThread, 20)));
+            long took = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - start);
+            assertTrue(took < 1_500, took + " ms for 20 tasks that ask themselves" + (onAThread ? ", on a thread" : ""));
+        }
+    }
+
+    @Test
     @DisplayName("a pool's end orders its tasks whichever name of the pool they were given to (#1266)")
     void thePoolsEndUnderAnotherName() throws InterruptedException {
         for (boolean polls : new boolean[] {true, false}) {

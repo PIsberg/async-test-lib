@@ -12,6 +12,7 @@ import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionException;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Future;
+import java.util.concurrent.ScheduledThreadPoolExecutor;
 import java.util.concurrent.atomic.AtomicReferenceArray;
 
 import org.jspecify.annotations.Nullable;
@@ -552,7 +553,7 @@ final class FinishedFutures {
      *
      * <p>Only a periodic task's future is cancelled by its pool, once that is shut down: by the thread of the last run
      * at its end, or by the one that shut it down, which found no run under way. So its reader comes after that run
-     * (#2290).
+     * (#2290). A cancel in unwoven code is not seen, and taken for the pool's once that is shut down as well.
      *
      * @param mine the work the calling thread remembers behind it, {@code null} when it remembers none
      */
@@ -563,13 +564,22 @@ final class FinishedFutures {
         if (outcome == null || last == null) {
             return;
         }
-        // A cancel under way is asked for first: once it is not any more, the outcome knows of it.
-        if (!Completion.isUnderWay(future) && outcome.madeDoneAfter == null) {
-            ExecutorService pool = last.pool().get();
-            if (pool == null || pool.isShutdown()) {
-                HappensBefore.receive(last.ended());
-            }
+        // A cancel under way is asked for first: once it is not any more, the outcome knows of it. An outcome that others
+        // have pushed out of the table does not, and then what the cancel released says so.
+        if (!Completion.isUnderWay(future) && outcome.madeDoneAfter == null && HappensBefore.released(future) == null
+                && cancelsPeriodicTasks(last.pool().get())) {
+            HappensBefore.receive(last.ended());
         }
+    }
+
+    /** {@return whether {@code pool}, {@code null} for one nobody keeps, is shut down and then goes on with no periodic task} */
+    private static boolean cancelsPeriodicTasks(@Nullable ExecutorService pool) {
+        if (pool == null) {
+            return true;
+        }
+        return pool.isShutdown() && !(AgentConcurrencyUtilHooks.endedInto(pool) instanceof ScheduledThreadPoolExecutor scheduler
+                && scheduler.getClass() == ScheduledThreadPoolExecutor.class
+                && scheduler.getContinueExistingPeriodicTasksAfterShutdownPolicy());
     }
 
     /** Orders the calling thread after what made each of {@code done} so. */
@@ -728,6 +738,11 @@ final class FinishedFutures {
     /** {@return whether {@code future} is done, asked of the JDK's own code alone} */
     static boolean isKnownDone(Object future) {
         return ANSWERED_BY_THE_JDK.get(future.getClass()) && isDone(future);
+    }
+
+    /** {@return whether {@code future} is not done, asked of the JDK's own code alone} */
+    static boolean isKnownUndone(Object future) {
+        return ANSWERED_BY_THE_JDK.get(future.getClass()) && !isDone(future);
     }
 
     private static final Class<?> MINIMAL_STAGE = CompletableFuture.completedStage(null).getClass();

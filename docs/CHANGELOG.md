@@ -476,6 +476,8 @@ Releases 1.13.2 and older are in [CHANGELOG-ARCHIVE.md](CHANGELOG-ARCHIVE.md).
 - **`executor.execute(task); task.get()` with a `FutureTask` orders the caller after the task** (#1307). Only one whose `run()` the program
   called itself, or that a `new Thread(task)` ran, did. Handed to `execute`, `submit`, `schedule` or `runAsync`, or taken out of a queue and
   run as a `Runnable`, it was reported as a race on what it wrote. A second run, which finds the task done, no longer orders anybody.
+  Neither does a run that leaves the task to be run again. What a `done()` of the task's class does runs beside whoever found it done, and a
+  race with that is reported now. A `done()` that calls `get()` on a task a `new Thread(task)` runs no longer takes 100 ms.
 
 - **Waiting for a pool to end under another name than the tasks were given to it by orders the caller after them.** Tasks handed to an
   `Executors.unconfigurableExecutorService(pool)` were unknown to a `pool.awaitTermination`, and the other way round.

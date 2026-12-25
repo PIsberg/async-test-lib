@@ -1109,7 +1109,7 @@ the same object, `null` or a constant, both count. The tasks that failed before 
 not on a `ForkJoinPool` or a virtual-thread executor. So does each side of an
 `Exchanger.exchange`, ordered before its partner's return. A `FutureTask` of the program's own is ordered before a woven `get` of it on any
 thread, whether a woven class calls its `run()` itself, the Memoizer idiom, or hands it to `execute`, `submit`, `schedule` or
-`runAsync` (#1307). A
+`runAsync` (#1307). What a `done()` of its class does is not: the JDK lets the `get` return before that runs. A
 `Future.isDone()` that answered `true` orders its caller as a returned `get` would, and one that
 answered `false` orders nothing. `isCancelled()`, `isCompletedExceptionally()`, `state()`, `resultNow()`,
 `exceptionNow()` and `getNow` order their caller too when they found the future done. A future that a `cancel`, an `orTimeout` or a `complete` made done while its task

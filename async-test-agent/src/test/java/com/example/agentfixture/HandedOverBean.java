@@ -287,6 +287,54 @@ public class HandedOverBean {
         return ++box.value;
     }
 
+    /** Updates once a task of its own is done, which updates in its work or in its {@code done()}. Another thread starts it. */
+    public int updateOnceItsDoneMethodRuns(boolean onAThread, boolean inDone, Runnable atDone, Runnable updated)
+            throws InterruptedException, ExecutionException {
+        FutureTask<Integer> own = new FutureTask<>(() -> inDone ? 1 : ++box.value) {
+            @Override
+            protected void done() {
+                if (inDone) {
+                    ++box.value;
+                }
+                atDone.run();
+                super.done();
+            }
+        };
+        if (onAThread) {
+            new Thread(own).start();
+        } else {
+            new Thread(() -> {
+                Runnable work = own;
+                work.run();
+            }).start();
+        }
+        own.get();
+        ++box.value;
+        updated.run();
+        return box.value;
+    }
+
+    /** Runs tasks whose {@code done()} asks for their value. */
+    public int askInDone(boolean onAThread, int tasks) throws InterruptedException {
+        int[] sum = new int[1];
+        for (int i = 0; i < tasks; i++) {
+            FutureTask<Integer> own = new FutureTask<>(() -> 1) {
+                @Override
+                protected void done() {
+                    try {
+                        sum[0] += get();
+                    } catch (InterruptedException | ExecutionException e) {
+                        throw new IllegalStateException(e);
+                    }
+                }
+            };
+            Thread thread = onAThread ? new Thread(own) : new Thread(() -> own.run());
+            thread.start();
+            thread.join();
+        }
+        return sum[0] == tasks ? 1 : -1;
+    }
+
     /** Updates once its own task is done, beside a thread that updates and then runs that task again, for nothing. */
     public int updateBesideASecondRun(Runnable ran, Runnable waitUntilRun) throws InterruptedException, ExecutionException {
         FutureTask<Integer> own = new FutureTask<>(() -> 1);

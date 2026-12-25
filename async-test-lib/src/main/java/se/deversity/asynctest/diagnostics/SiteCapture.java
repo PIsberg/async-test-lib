@@ -98,6 +98,8 @@ public final class SiteCapture {
             "se.deversity.asynctest.MapWalkHooks",
             "se.deversity.asynctest.LentPipeline",
             "se.deversity.asynctest.ReceivingIterators",
+            "se.deversity.asynctest.FutureTaskRuns",
+            "se.deversity.asynctest.UnwrappingTaskQueue",
     };
 
     /** Helpers that detectors capture a place through, skipped as the {@link #HOOK_CLASSES} are (#1727). */

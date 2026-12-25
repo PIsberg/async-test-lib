@@ -3,6 +3,7 @@ package se.deversity.asynctest;
 import java.lang.ref.WeakReference;
 import java.util.Arrays;
 import java.util.Collections;
+import java.util.IdentityHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -11,6 +12,7 @@ import java.util.WeakHashMap;
 import java.util.concurrent.Callable;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionStage;
+import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ForkJoinPool;
 import java.util.concurrent.ForkJoinWorkerThread;
 import java.util.concurrent.ExecutorService;
@@ -477,7 +479,7 @@ final class AgentHandOffHooks {
                 window = MissedSignalDetector.agentPassStarting(nestedPass);
             }
             try {
-                AgentConcurrencyUtilHooks.runForItsReaders((Runnable) given());
+                FutureTaskRuns.runAny((Runnable) given());
             } catch (Throwable thrown) { // NOPMD AvoidCatchingThrowable - marked and rethrown as is
                 // If it kills this pool thread, the death is the submitting run's (#1253).
                 BodyThreadFailures.handedTaskThrew(submittedIn, thrown);
@@ -945,6 +947,9 @@ final class AgentHandOffHooks {
         private final @Nullable LockOrderValidator order;
         private final Handed failing = new FailingRun();
 
+        /** As {@link #latchesOfThisRun}, for the run under way. */
+        private final IdentityHashMap<CountDownLatch, Boolean> counted = new IdentityHashMap<>(2);
+
         /** What the next run comes after, and the token it goes by. The pool hands them from run to run. */
         private HappensBefore.Stamp before;
         private long token;
@@ -979,13 +984,14 @@ final class AgentHandOffHooks {
             RUNNING_REPEATED.set(this);
             boolean failed = true;
             try {
-                AgentConcurrencyUtilHooks.runForItsReaders(task);
+                FutureTaskRuns.runAny(task);
                 failed = false;
             } finally {
                 HappensBefore.release(AgentConcurrencyUtilHooks.endedInto(pool));
                 before = HappensBefore.taskSubmitted();
                 HappensBefore.Stamp ended = HappensBefore.taskEnding(outerLaunch);
                 RUNNING_REPEATED.set(outer);
+                counted.clear();
                 if (failed) {
                     failing.outcome.finishedWith(ended);
                 } else {
@@ -1011,11 +1017,18 @@ final class AgentHandOffHooks {
     /** The periodic task whose run the calling thread is in. */
     private static final ThreadLocal<@Nullable RepeatedTask> RUNNING_REPEATED = new ThreadLocal<>();
 
-    /** {@return whether the calling thread is in a run of a periodic task, of a scheduler or a {@code Timer}} */
-    static boolean runsPeriodically() {
+    /**
+     * {@return the latches the calling thread's run of a periodic task, of a scheduler or a {@code Timer}, counted down so
+     * far, and whether each had nothing left to count when it first did; {@code null} outside of such a run}
+     */
+    static @Nullable IdentityHashMap<CountDownLatch, Boolean> latchesOfThisRun() {
+        RepeatedTask repeated = RUNNING_REPEATED.get();
+        if (repeated != null) {
+            return repeated.counted;
+        }
         RunningTimerTask onATimer = RUNNING_TIMER_TASK.get();
         ScheduledTimerTask scheduled = onATimer == null ? null : SCHEDULED_TIMER_TASKS.get(onATimer.task());
-        return RUNNING_REPEATED.get() != null || (scheduled != null && scheduled.periodic);
+        return scheduled != null && scheduled.periodic ? onATimer.counted() : null;
     }
 
     /** The run that ended a {@link RepeatedTask}, if one did. */
@@ -1061,7 +1074,8 @@ final class AgentHandOffHooks {
             Collections.synchronizedMap(new WeakHashMap<>());
 
     /** The scheduled task the calling timer thread is running, and the run it lent the thread. */
-    private record RunningTimerTask(TimerTask task, @Nullable AsyncTestContext lentBefore, @Nullable Object orderBefore) {
+    private record RunningTimerTask(TimerTask task, @Nullable AsyncTestContext lentBefore, @Nullable Object orderBefore,
+                                    IdentityHashMap<CountDownLatch, Boolean> counted) {
     }
 
     private static final ThreadLocal<RunningTimerTask> RUNNING_TIMER_TASK = new ThreadLocal<>();
@@ -1105,7 +1119,7 @@ final class AgentHandOffHooks {
         }
         HappensBefore.receive(scheduled.submitted);
         RUNNING_TIMER_TASK.set(new RunningTimerTask(task, AsyncTestContext.lend(scheduled.submittedIn),
-                LockOrderValidator.taskStarting(scheduled.order, null)));
+                LockOrderValidator.taskStarting(scheduled.order, null), new IdentityHashMap<>(2)));
         TelemetryRegistry.taskStarted(scheduled.token);
     }
 

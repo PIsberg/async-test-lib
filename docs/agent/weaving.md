@@ -131,6 +131,10 @@ PoolTaskWeaver inserts, at the entry of a beforeExecute(Thread, Runnable) or aft
 
 TimerTaskWeaver inserts an ALOAD 0 and a call at the entry of the run() of a java.util.TimerTask subclass, and the same before each of its RETURNs, so the timer thread running a task a woven Timer.schedule recorded is attributed to that run (#1351).
 
+## FutureTaskDoneWeaver
+
+FutureTaskDoneWeaver inserts an ALOAD 0 and a call of futureTaskDone at the entry of the done() of a java.util.concurrent.FutureTask subclass (#1307). The JDK calls done() after a waiting get may have returned, so what the thread did up to there comes before the get's caller, and what done() does is the program's to order.
+
 ## ArrayAccessWeaver
 
 ArrayAccessWeaver, with arrays=true, inserts before each array element load a DUP2, an element-kind constant and a call, and before each store a DUP_X2, POP, DUP2_X1 (or DUP2_X2, POP2, DUP2_X2 for a long or double value), the constant and a call, leaving array, index and value as they were (#1250).

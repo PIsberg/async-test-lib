@@ -22,6 +22,7 @@ import se.deversity.asynctest.diagnostics.InterruptMonitor;
 import se.deversity.asynctest.diagnostics.InterruptSwallowingDetector;
 import se.deversity.asynctest.diagnostics.ThreadLeakDetector;
 import se.deversity.asynctest.diagnostics.HappensBefore;
+import se.deversity.asynctest.diagnostics.WeakInstances;
 import se.deversity.asynctest.telemetry.ControlledSchedule;
 import se.deversity.asynctest.telemetry.Perturbation;
 import se.deversity.asynctest.telemetry.TelemetryRegistry;
@@ -114,8 +115,7 @@ public final class AgentThreadHooks {
      * Each {@code FutureTask} a woven class constructed a thread around, and that thread (#1350).
      * Weak both ways: the thread holds its task, so a strong value would keep the key alive.
      */
-    private static final Map<Object, WeakReference<Thread>> TASK_RUNNERS =
-            Collections.synchronizedMap(new WeakHashMap<>());
+    private static final WeakInstances<WeakReference<Thread>> TASK_RUNNERS = new WeakInstances<>();
 
     /** Whether {@link #TASK_RUNNERS} was ever written, so a get looks nothing up until it was. */
     private static volatile boolean taskRunnersSeen;

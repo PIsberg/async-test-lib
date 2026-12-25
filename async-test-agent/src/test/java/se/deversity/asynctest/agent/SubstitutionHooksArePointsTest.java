@@ -81,7 +81,7 @@ class SubstitutionHooksArePointsTest {
             "superQueueOffer", "superQueuePut", "queueBehindView",
             // Inserted at the entry and before each return of a TimerTask's run(), which the timer
             // thread calls, not the code under test (#1351).
-            "timerTaskStarting", "timerTaskEnded",
+            "timerTaskStarting", "timerTaskEnded", "futureTaskDone",
             // Called with what a take from a queue returned, after the point the take is (#2290).
             "tookFrom");
 

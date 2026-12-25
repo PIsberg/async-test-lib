@@ -6,6 +6,7 @@ import org.junit.jupiter.api.Test;
 import se.deversity.asynctest.diagnostics.BlockingOnNonBlockingThreadDetector;
 import se.deversity.asynctest.diagnostics.BlockingQueueDetector;
 import se.deversity.asynctest.diagnostics.LatchMisuseDetector;
+import se.deversity.asynctest.telemetry.TelemetryRegistry;
 
 import java.lang.reflect.Method;
 import java.lang.reflect.Modifier;
@@ -197,6 +198,76 @@ class AgentConcurrencyUtilHooksTest {
             } finally {
                 AsyncTestContext.uninstall();
             }
+        }
+    }
+
+    /** Runs {@code body} at least {@code 8 * tasks} times in as many periodic tasks. */
+    private static void runPeriodically(int tasks, Runnable body) throws InterruptedException {
+        CountDownLatch enough = new CountDownLatch(8 * tasks);
+        ScheduledExecutorService pool = Executors.newScheduledThreadPool(tasks);
+        TelemetryRegistry.start(); // as the agent does: somebody has to take out what the tasks put in
+        try {
+            for (int i = 0; i < tasks; i++) {
+                AgentConcurrencyUtilHooks.scheduleAtFixedRate(pool, () -> {
+                    body.run();
+                    enough.countDown();
+                }, 0, 100, TimeUnit.MICROSECONDS);
+            }
+            assertTrue(enough.await(10, TimeUnit.SECONDS), "it ran");
+        } finally {
+            pool.shutdownNow();
+            pool.awaitTermination(10, TimeUnit.SECONDS);
+            TelemetryRegistry.stop();
+        }
+    }
+
+    @Test
+    @DisplayName("a periodic run that counts a latch down too often itself is reported (#2290)")
+    void aLatchOfTheRunsOwnIsJudged() throws InterruptedException {
+        installContext();
+        try {
+            runPeriodically(1, () -> {
+                CountDownLatch own = new CountDownLatch(2);
+                for (int i = 0; i < 4; i++) {
+                    AgentConcurrencyUtilHooks.countDown(own);
+                }
+            });
+            assertTrue(AsyncTestContext.latchMisuseDetector().analyze().hasIssues(), "twice as often as it says");
+        } finally {
+            AsyncTestContext.uninstall();
+        }
+        installContext();
+        try {
+            CountDownLatch shared = new CountDownLatch(3);
+            runPeriodically(1, () -> {
+                for (int i = 0; i < 4; i++) {
+                    AgentConcurrencyUtilHooks.countDown(shared);
+                }
+            });
+            assertTrue(AsyncTestContext.latchMisuseDetector().analyze().hasIssues(), "the first run went too far");
+        } finally {
+            AsyncTestContext.uninstall();
+        }
+    }
+
+    @Test
+    @DisplayName("periodic tasks that share a latch for their first runs are no misuse, two in each run neither (#2290)")
+    void periodicTasksThatShareALatchStaySilent() throws InterruptedException {
+        installContext();
+        try {
+            for (int round = 0; round < 100; round++) {
+                CountDownLatch shared = new CountDownLatch(5);
+                runPeriodically(4, () -> AgentConcurrencyUtilHooks.countDown(shared));
+            }
+            CountDownLatch twice = new CountDownLatch(4);
+            runPeriodically(1, () -> {
+                AgentConcurrencyUtilHooks.countDown(twice);
+                AgentConcurrencyUtilHooks.countDown(twice);
+            });
+            LatchMisuseDetector.LatchMisuseReport report = AsyncTestContext.latchMisuseDetector().analyze();
+            assertFalse(report.hasIssues(), report.toString());
+        } finally {
+            AsyncTestContext.uninstall();
         }
     }
 

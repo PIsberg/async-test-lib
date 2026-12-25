@@ -102,9 +102,9 @@ import org.jspecify.annotations.Nullable;
  *       left when it ended; and each side of an {@code Exchanger}, which releases the object it
  *       hands over and acquires the one it gets back, and withdraws its release when the
  *       exchange failed.
- *   <li>Since #1307: a {@code FutureTask} whose {@code run()} the code under test calls itself,
- *       with no executor to wrap it, releases to the task when the run ends, and a {@code get}
- *       that observed the completion acquires it, on any thread.
+ *   <li>Since #1307: a {@code FutureTask} of the program's own, whoever runs it (#2290), is released
+ *       to when its {@code done()} starts, or at the end of the run when no {@code done()} is woven,
+ *       and a {@code get} that observed the completion acquires it, on any thread.
  *   <li>Since #1315, with {@code fields=true}: a store into an {@code AtomicBoolean},
  *       {@code AtomicInteger} or {@code AtomicLong} through {@code set}, {@code getAndSet},
  *       {@code compareAndSet} or an increment, decrement or add, and a {@code get} that

@@ -71,6 +71,7 @@ import java.util.function.LongConsumer;
 import java.util.function.IntConsumer;
 import java.util.Set;
 import java.util.Map;
+import java.util.IdentityHashMap;
 import java.util.Objects;
 import java.util.WeakHashMap;
 import java.util.concurrent.BlockingQueue;
@@ -146,7 +147,6 @@ import se.deversity.asynctest.diagnostics.ProcessStreamStarvationDetector;
 import se.deversity.asynctest.diagnostics.ThreadLocalMonitor;
 import se.deversity.asynctest.diagnostics.SemaphoreMisuseDetector;
 import se.deversity.asynctest.diagnostics.UnreachableMaxPoolSizeDetector;
-import se.deversity.asynctest.diagnostics.WeakInstances;
 import se.deversity.asynctest.telemetry.TelemetryRegistry;
 import se.deversity.asynctest.telemetry.ControlledSchedule;
 import se.deversity.vibetags.annotations.AIContract;
@@ -328,22 +328,6 @@ public final class AgentConcurrencyUtilHooks {
     }
 
     /**
-     * The tasks a {@link #runForItsReaders} is inside right now. A get on another thread can
-     * return between the task completing and the run returning, and waits out that window in
-     * {@link #awaitDirectRun} so that it acquires what the run released (#1307).
-     */
-    private static final Set<Object> RUNNING_DIRECTLY = ConcurrentHashMap.newKeySet();
-
-    /**
-     * Whether any {@code FutureTask} was ever run through {@link #runForItsReaders}. Every executor
-     * future is a {@code FutureTask} too, and until this is set a get on one looks nothing up.
-     */
-    private static volatile boolean futureTaskRunDirectly;
-
-    /** How long a get waits for a direct run it observed complete to return and release. */
-    private static final long DIRECT_RUN_RETURN_NANOS = TimeUnit.MILLISECONDS.toNanos(100);
-
-    /**
      * Weaves {@code FutureTask.run()} called by the code under test, the Memoizer idiom, where
      * no executor wraps the task: when the run ends, what the callable did is released to the
      * task, and a woven get that observed the completion acquires it (#1307).
@@ -359,85 +343,14 @@ public final class AgentConcurrencyUtilHooks {
     }
 
     /**
-     * Runs {@code task} for the code under test. A {@code FutureTask} of its own that this makes done releases what the
-     * run did, whoever runs it: the caller, a thread of the program's that takes tasks out of a queue, or an executor it
-     * was handed to, which knows nothing of the future its caller asks (#1307, #2290). A run that finds it done does
-     * nothing, and says nothing.
-     */
-    static void runForItsReaders(Runnable task) {
-        if (!(task instanceof FutureTask<?> own) || FinishedFutures.isKnownDone(own)) {
-            task.run();
-            return;
-        }
-        futureTaskRunDirectly = true;
-        RUNNING_DIRECTLY.add(own);
-        try {
-            own.run();
-        } finally {
-            if (!FinishedFutures.isCancelled(own)) { // its reader hears the cancel, not a run that went on (#2288)
-                HappensBefore.release(own);
-            }
-            RUNNING_DIRECTLY.remove(own);
-        }
-    }
-
-    /**
-     * Waits, briefly, for a direct run of {@code task} that has completed it to release: the
-     * runner is between the task's completion and the end of {@link #runForItsReaders}, with no
-     * scheduling point in between. Bounded, so a task that gets itself costs a pause, not a hang.
-     */
-    private static void awaitDirectRun(Object task) {
-        spinWhile(STILL_RUNNING_DIRECTLY, task, task);
-    }
-
-    /**
-     * The tasks a thread waited for in vain, since the one that ran them had more to do after they were done. The
-     * next one who asks, a loop that polls say, does not wait again.
-     */
-    private static final WeakInstances<Boolean> WAITED_FOR = new WeakInstances<>();
-
-    /** Whether a direct run of a task is still inside {@link #runForItsReaders}; a constant, so no call allocates. */
-    private static final Predicate<Object> STILL_RUNNING_DIRECTLY = RUNNING_DIRECTLY::contains;
-
-    /** Whether a thread has not ended yet; a constant, so no call allocates. */
-    private static final Predicate<Thread> STILL_ALIVE = Thread::isAlive;
-
-    /**
-     * Spins while {@code going} holds for {@code subject}, for at most
-     * {@link #DIRECT_RUN_RETURN_NANOS}: the wait between {@code task} completing and the run that
-     * completed it handing over (#1307, #1350). Bounded, so a task that gets itself costs a pause,
-     * not a hang, and a task somebody waited for in vain costs no more.
-     */
-    private static <T> void spinWhile(Predicate<T> going, T subject, Object task) {
-        if (!going.test(subject) || WAITED_FOR.get(task) != null) {
-            return;
-        }
-        long deadline = System.nanoTime() + DIRECT_RUN_RETURN_NANOS;
-        while (going.test(subject)) {
-            if (System.nanoTime() - deadline >= 0) {
-                WAITED_FOR.computeIfAbsent(task, () -> true);
-                return;
-            }
-            Thread.onSpinWait();
-        }
-    }
-
-    /**
-     * Joins the thread a woven class constructed around {@code task}, once it has ended (#1350).
+     * What the agent calls at the start of each {@code done()} of a {@code FutureTask} subclass it weaves: what the thread
+     * did so far comes before whoever finds the task done, what the {@code done()} does need not (#1307).
      *
-     * <p>A get that observed the task complete returns while that thread may still be leaving
-     * {@code FutureTask.run} and {@code Thread.run}, where nothing of the task's runs any more, so
-     * waiting for its end is waiting for nothing the task did. Bounded like
-     * {@link #awaitDirectRun}: a thread still alive after it is not joined, since
-     * {@link HappensBefore#join} orders nothing for a live thread.
+     * @param task the task that is done
+     * @since 1.17.0
      */
-    private static void joinThreadThatRan(Object task) {
-        Thread runner = AgentThreadHooks.runnerOf(task);
-        if (runner == null) {
-            return;
-        }
-        spinWhile(STILL_ALIVE, runner, task);
-        HappensBefore.join(runner);
+    public static void futureTaskDone(FutureTask<?> task) {
+        FutureTaskRuns.done(task);
     }
 
     /**
@@ -590,13 +503,17 @@ public final class AgentConcurrencyUtilHooks {
         if (misuse != null) {
             misuse.observeLatch(receiver);
         }
-        boolean spent = receiver.getClass() == CountDownLatch.class && receiver.getCount() == 0; // then it does nothing
-        if (!spent) {
-            HappensBefore.release(receiver);
-        }
-        receiver.countDown();
-        if (spent && AgentHandOffHooks.runsPeriodically()) {
-            return; // whoever waits for the first few runs lets the others count down too: they are no arrivals (#2290)
+        boolean isTheJdks = receiver.getClass() == CountDownLatch.class;
+        IdentityHashMap<CountDownLatch, Boolean> run = isTheJdks ? AgentHandOffHooks.latchesOfThisRun() : null;
+        if (run != null) {
+            if (isOneRunTooMany(receiver, run)) {
+                return;
+            }
+        } else {
+            if (!isTheJdks || receiver.getCount() > 0) { // else it does nothing
+                HappensBefore.release(receiver);
+            }
+            receiver.countDown();
         }
         CountDownLatchDetector counts = AsyncTestContext.currentCountDownLatchDetector();
         if (counts != null) {
@@ -605,6 +522,29 @@ public final class AgentConcurrencyUtilHooks {
         if (misuse != null) {
             misuse.recordCountDown(receiver);
         }
+    }
+
+    /** Held while a run of a periodic task counts a latch down, so of several that share it one is known to be the last. */
+    private static final Object COUNTING_IN_A_RUN = new Object();
+
+    /**
+     * Counts {@code latch} down for a run of a periodic task. {@return whether it had nothing left to count, as when the run
+     * first counted it down} Whoever waits for the first few runs lets the others count down too: they are no arrivals
+     * (#2290). A run that goes on past zero itself is one like any other.
+     *
+     * @param run what the run found each latch at
+     */
+    private static boolean isOneRunTooMany(CountDownLatch latch, IdentityHashMap<CountDownLatch, Boolean> run) {
+        boolean spent;
+        synchronized (COUNTING_IN_A_RUN) {
+            spent = latch.getCount() == 0;
+            if (!spent) {
+                HappensBefore.release(latch);
+            }
+            latch.countDown();
+        }
+        Boolean atFirst = run.putIfAbsent(latch, spent);
+        return spent && (atFirst == null || atFirst);
     }
 
     /**
@@ -10581,14 +10521,8 @@ public final class AgentConcurrencyUtilHooks {
             FinishedFutures.cancelObserved(future, handed); // done, but not by its work, which may be running still (#2278 review)
             return;
         }
-        if (future instanceof FutureTask) {
-            if (futureTaskRunDirectly) {
-                // A task its caller ran itself released at the end of that run (#1307).
-                awaitDirectRun(future);
-                HappensBefore.acquire(future);
-            }
-            // A task a woven new Thread(task) ran is ordered by that thread's end (#1350).
-            joinThreadThatRan(future);
+        if (future instanceof FutureTask<?> task) {
+            FutureTaskRuns.observed(task);
         }
         FinishedFutures.observed(future, handed);
     }
