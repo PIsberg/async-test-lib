@@ -12,6 +12,7 @@ import java.util.concurrent.Callable;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
 import java.util.concurrent.ForkJoinPool;
 import java.util.concurrent.Future;
 import java.util.concurrent.FutureTask;
@@ -369,6 +370,68 @@ class InterruptEdgeTest {
                 return own;
             }, future -> assertFalse(AgentConcurrencyUtilHooks.cancel(future, true))), own == done ? "done" : "says no");
         }
+    }
+
+    @Test
+    @DisplayName("a cancel that the task answers with a no orders the thread it interrupts, and whoever finds the task cancelled")
+    void aCancelThatIsDeniedOrders() throws Exception {
+        for (boolean interrupted : List.of(true, false)) {
+            FutureTask<Object> denies = new FutureTask<>(this::findInACatch, "v") {
+                @Override
+                public boolean cancel(boolean mayInterruptIfRunning) {
+                    super.cancel(mayInterruptIfRunning);
+                    return false;
+                }
+            };
+            ThreadPoolExecutor pool = one();
+            assertFalse(isReportedWhen(pool, () -> {
+                if (interrupted) {
+                    AgentConcurrencyUtilHooks.submit(pool, denies);
+                } else {
+                    AgentConcurrencyUtilHooks.submit(pool, () -> {
+                        inTheTask.countDown();
+                        while (!AgentConcurrencyUtilHooks.isCancelled(denies)) {
+                            Thread.onSpinWait();
+                        }
+                        update();
+                        found.countDown();
+                    });
+                }
+                return denies;
+            }, future -> assertFalse(AgentConcurrencyUtilHooks.cancel(future, true))), "interrupted: " + interrupted);
+        }
+    }
+
+    @Test
+    @DisplayName("a close by a thread that is interrupted stops the pool, and orders the tasks it interrupts")
+    void aCloseByAnInterruptedThreadOrders() throws Exception {
+        List<ExecutorService> pools = List.of(one(), new ForkJoinPool(1), Executors.newVirtualThreadPerTaskExecutor());
+        for (ExecutorService pool : pools) {
+            assertFalse(isReportedWhen(pool, () -> AgentConcurrencyUtilHooks.submit(pool, (Runnable) this::findInACatch), future -> {
+                Thread.currentThread().interrupt();
+                AgentConcurrencyUtilHooks.closeExecutor(pool);
+                assertTrue(Thread.interrupted());
+            }), pool.getClass().getSimpleName());
+        }
+    }
+
+    @Test
+    @DisplayName("a close that waits for the tasks orders none of them that somebody else interrupts")
+    void aCloseThatWaitsOrdersNobody() throws Exception {
+        ThreadPoolExecutor pool = one();
+        assertTrue(isReportedWhen(pool, () -> AgentConcurrencyUtilHooks.submit(pool, (Runnable) this::isRunAndInterrupted), future -> {
+            Thread interrupted = runs.get();
+            assertTrue(interrupted != null);
+            Thread third = thread(() -> {
+                while (!pool.isShutdown()) {
+                    Thread.onSpinWait();
+                }
+                AgentThreadHooks.threadInterrupt(interrupted);
+            });
+            third.start();
+            AgentConcurrencyUtilHooks.closeExecutor(pool);
+            third.join();
+        }));
     }
 
     @Test

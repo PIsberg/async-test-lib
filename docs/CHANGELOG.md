@@ -523,7 +523,7 @@ Releases 1.13.2 and older are in [CHANGELOG-ARCHIVE.md](CHANGELOG-ARCHIVE.md).
 
 - **Whoever finds a thread interrupted comes after the thread that interrupted it.** `reason = "stop"; worker.interrupt();` and a read of
   `reason` in the worker's `catch (InterruptedException e)`, or once `isInterrupted()` or `Thread.interrupted()` said yes, was reported as a race.
-  So was one after `future.cancel(true)` or `pool.shutdownNow()` in the task that was interrupted. The Java memory model orders both (JLS 17.4.4).
+  So was one after `future.cancel(true)`, `pool.shutdownNow()` or a `pool.close()` by an interrupted thread in the task that was interrupted. The Java memory model orders both (JLS 17.4.4).
 
 - **Correct lock-free code is reported less often.** With `fields=true`, these were reported as races and are not any more: a lock that
   everybody but the first to raise a counter steps back from (`if (busy.incrementAndGet() != 1) busy.decrementAndGet();`), a state machine whose

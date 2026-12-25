@@ -58,8 +58,12 @@ class EndedPoolHooksTest {
         }
 
         List<String> reported() {
+            return reported("ordered", "racy");
+        }
+
+        List<String> reported(String... fields) {
             String report = detector.analyzeRaceConditions().toString();
-            return List.of("ordered", "racy").stream().filter(field -> report.contains("." + field + ": ")).toList();
+            return List.of(fields).stream().filter(field -> report.contains("." + field + ": ")).toList();
         }
     }
 
@@ -255,14 +259,23 @@ class EndedPoolHooksTest {
     @Test
     @DisplayName("whoever is refused by a full pool comes after nobody, though the pool is shut down before the refusal is out")
     void aPoolShutDownDuringARefusalOrdersNobody() throws InterruptedException {
-        for (String by : List.of("a handler made here", "a handler by a method reference", "the task, which ran here", "its own execute")) {
+        for (String by : List.of("a handler made here", "a handler by a method reference", "the task, which ran here", "its own execute",
+                "a second pool its handler asks", "a full pool its handler asks", "a second pool the task asks, which ran here",
+                "a second pool its own execute asks")) {
             Box box = new Box();
             CountDownLatch end = new CountDownLatch(1);
             CountDownLatch refusing = new CountDownLatch(1);
             CountDownLatch shutDown = new CountDownLatch(1);
+            ThreadPoolExecutor second = full(new ThreadPoolExecutor.AbortPolicy(), end);
+            if (!by.startsWith("a full pool")) {
+                second.shutdown();
+            }
             Runnable outlasts = () -> {
                 refusing.countDown();
                 await(shutDown);
+                if (by.contains("asks")) {
+                    AgentConcurrencyUtilHooks.execute(second, () -> { });
+                }
                 throw new RejectedExecutionException("not for the shutdown");
             };
             RejectedExecutionHandler woven = (task, pool) -> {
@@ -272,8 +285,8 @@ class EndedPoolHooksTest {
             if (by.equals("a handler made here")) {
                 AgentConcurrencyUtilHooks.rejectionHandlerMade(woven);
             }
-            boolean ranHere = by.equals("the task, which ran here");
-            ThreadPoolExecutor full = by.equals("its own execute") ? new Busy(outlasts)
+            boolean ranHere = by.endsWith("which ran here");
+            ThreadPoolExecutor full = by.contains("its own execute") ? new Busy(outlasts)
                     : full(ranHere ? new ThreadPoolExecutor.CallerRunsPolicy() : woven, end);
             Running refused = new Running(() -> {
                 assertThrows(RejectedExecutionException.class,
@@ -429,6 +442,118 @@ class EndedPoolHooksTest {
                 assertTrue(AgentConcurrencyUtilHooks.awaitTermination(pool, 30, TimeUnit.SECONDS));
             });
             assertEquals(List.of(), own.questions, "wrapped: " + wrapped);
+        }
+    }
+
+    @Test
+    @DisplayName("what was said of a pool while it was open is forgotten when it is asked to take the next task")
+    void aRefusalIsNotTakenForAnEarlierOne() throws InterruptedException {
+        RejectedExecutionHandler byNobody = (task, pool) -> {
+            throw new RejectedExecutionException("by a handler nobody wove");
+        };
+        Map<String, Consumer<ThreadPoolExecutor>> earlier = Map.of(
+                "by a method that takes a task and a pool", AgentConcurrencyUtilHooks::refusing,
+                "by a handler it no longer has", pool -> {
+                    pool.setRejectedExecutionHandler((task, full) -> AgentConcurrencyUtilHooks.refusing(full));
+                    AgentConcurrencyUtilHooks.execute(pool, () -> { });
+                    pool.setRejectedExecutionHandler(byNobody);
+                });
+        for (Map.Entry<String, Consumer<ThreadPoolExecutor>> said : earlier.entrySet()) {
+            Box box = new Box();
+            CountDownLatch end = new CountDownLatch(1);
+            CountDownLatch open = new CountDownLatch(1);
+            CountDownLatch shutDown = new CountDownLatch(1);
+            ThreadPoolExecutor pool = full(byNobody, end);
+            Running refused = new Running(() -> {
+                said.getValue().accept(pool);
+                open.countDown();
+                await(shutDown);
+                assertThrows(RejectedExecutionException.class, () -> AgentConcurrencyUtilHooks.execute(pool, () -> { }));
+                box.update("ordered");
+            });
+            await(open);
+            inTurn(() -> {
+                box.update("ordered");
+                AgentConcurrencyUtilHooks.shutdown(pool);
+            });
+            shutDown.countDown();
+            refused.end();
+            end.countDown();
+            assertEquals(List.of(), box.reported(), said.getKey());
+        }
+    }
+
+    /** A refusal that does not say where it was made. */
+    private static final class Traceless extends RejectedExecutionException {
+        private static final long serialVersionUID = 1L;
+
+        private final boolean asks;
+
+        Traceless(boolean asks) {
+            super("no trace");
+            this.asks = asks;
+        }
+
+        @Override
+        public Throwable fillInStackTrace() {
+            return this;
+        }
+
+        @Override
+        public StackTraceElement[] getStackTrace() {
+            return asks ? new StackTraceElement[] {new StackTraceElement("nowhere", "at all", null, 0)} : super.getStackTrace();
+        }
+    }
+
+    @Test
+    @DisplayName("a refusal without a trace orders as any other, and so does one that was thrown before")
+    void aRefusalWithoutATraceOrders() throws InterruptedException {
+        List<RejectedExecutionException> refusals = List.of(new Traceless(false), new Traceless(true),
+                new RejectedExecutionException("made once"));
+        Map<String, Consumer<ThreadPoolExecutor>> calls = Map.of(
+                "execute", pool -> AgentConcurrencyUtilHooks.execute(pool, () -> { }),
+                "submit", pool -> AgentConcurrencyUtilHooks.submit(pool, () -> { }),
+                "submit with a result", pool -> AgentConcurrencyUtilHooks.submit(pool, () -> { }, "v"),
+                "submit of a function", pool -> AgentConcurrencyUtilHooks.submit(pool, () -> "v"),
+                "runAsync", pool -> AgentConcurrencyUtilHooks.runAsync(() -> { }, pool),
+                "invokeAll", pool -> asked(() -> AgentConcurrencyUtilHooks.invokeAll(pool, List.of(() -> "v"))));
+        List<String> missed = new ArrayList<>();
+        for (Map.Entry<String, Consumer<ThreadPoolExecutor>> call : calls.entrySet()) {
+            for (RejectedExecutionException refusal : refusals) {
+                ThreadPoolExecutor pool = new ThreadPoolExecutor(1, 1, 1, TimeUnit.SECONDS, new LinkedBlockingQueue<>(), (task, down) -> {
+                    throw refusal;
+                });
+                refused(call.getKey() + ", " + refusals.indexOf(refusal), pool, call.getValue(), missed);
+            }
+        }
+        assertEquals(List.of(), missed);
+    }
+
+    /** A pool with an answer of its own to whether it is shut down. */
+    private static final class SaysItself extends ThreadPoolExecutor {
+        SaysItself() {
+            super(1, 1, 1, TimeUnit.SECONDS, new LinkedBlockingQueue<>());
+        }
+
+        @Override
+        public boolean isShutdown() {
+            return super.isShutdown();
+        }
+    }
+
+    @Test
+    @DisplayName("a refusal of a pool with an isShutdown of its own orders, while its tasks still run and once it has ended")
+    void aRefusalByAPoolThatSaysItselfOrders() throws InterruptedException {
+        for (boolean busy : List.of(true, false)) {
+            CountDownLatch end = new CountDownLatch(1);
+            SaysItself pool = new SaysItself();
+            if (busy) {
+                keepBusy(pool, end);
+            }
+            List<String> missed = new ArrayList<>();
+            refused("busy: " + busy, pool, down -> AgentConcurrencyUtilHooks.execute(down, () -> { }), missed);
+            end.countDown();
+            assertEquals(List.of(), missed);
         }
     }
 
@@ -722,7 +847,112 @@ class EndedPoolHooksTest {
             });
             assertEquals(List.of("racy"), closes.reported());
             assertEquals(List.of("racy"), works.reported());
-            pool.shutdown();
+            Box ends = new Box();
+            inTurn(() -> {
+                ends.update("racy");
+                AgentConcurrencyUtilHooks.closeExecutor(pool);
+            }, () -> {
+                ends.update("ordered");
+                AgentConcurrencyUtilHooks.shutdown(pool);
+            }, () -> {
+                assertTrue(AgentConcurrencyUtilHooks.isShutdown(pool));
+                ends.update("ordered");
+                ends.update("racy");
+            });
+            assertEquals(List.of("racy"), ends.reported());
+        }
+    }
+
+    /** A pool that says that it has ended whenever it is asked. */
+    private static final class SaysItHasEnded extends ThreadPoolExecutor {
+        SaysItHasEnded() {
+            super(2, 2, 1, TimeUnit.SECONDS, new LinkedBlockingQueue<>());
+        }
+
+        @Override
+        public boolean isTerminated() {
+            return true;
+        }
+
+        @Override
+        public boolean awaitTermination(long timeout, TimeUnit unit) {
+            return true;
+        }
+    }
+
+    @Test
+    @DisplayName("a pool that says it has ended while it is open, or on its way down, orders nobody after its tasks")
+    void aPoolThatSaysSoTooEarlyOrdersNobody() throws InterruptedException {
+        for (boolean open : List.of(true, false)) {
+            SaysItHasEnded pool = new SaysItHasEnded();
+            CountDownLatch end = new CountDownLatch(1);
+            keepBusy(pool, end);
+            Box box = new Box();
+            CountDownLatch done = new CountDownLatch(1);
+            inTurn(() -> AgentConcurrencyUtilHooks.submit(pool, () -> {
+                box.update("racy");
+                done.countDown();
+            }), () -> {
+                await(done);
+                if (!open) {
+                    AgentConcurrencyUtilHooks.shutdown(pool);
+                }
+            }, () -> {
+                assertTrue(AgentConcurrencyUtilHooks.awaitTermination(pool, 1, TimeUnit.SECONDS));
+                box.update("racy");
+            });
+            end.countDown();
+            AgentConcurrencyUtilHooks.shutdown(pool);
+            assertEquals(List.of("racy"), box.reported(), "open: " + open);
+        }
+    }
+
+    @Test
+    @DisplayName("a stop counts after one that did nothing and a shutdown")
+    void aStopAfterOneThatDidNothingOrders() throws InterruptedException {
+        Reluctant pool = new Reluctant(false);
+        CountDownLatch end = new CountDownLatch(1);
+        keepBusy(pool, end);
+        Box box = new Box();
+        inTurn(() -> {
+            box.update("racy");
+            AgentConcurrencyUtilHooks.shutdownNow(pool);
+        }, () -> AgentConcurrencyUtilHooks.shutdown(pool), () -> {
+            box.update("ordered");
+            AgentConcurrencyUtilHooks.shutdownNow(pool);
+            end.countDown();
+        }, () -> {
+            assertTrue(AgentConcurrencyUtilHooks.awaitTermination(pool, 30, TimeUnit.SECONDS));
+            box.update("ordered");
+            box.update("racy");
+        });
+        assertEquals(List.of("racy"), box.reported());
+    }
+
+    @Test
+    @DisplayName("whoever finds a delayed task cancelled comes after the shutdown that did it, or after the stop once the pool was to run it still")
+    void aDelayedTaskThatIsCancelledOrders() throws InterruptedException {
+        for (boolean runsIt : List.of(true, false)) {
+            ScheduledThreadPoolExecutor pool = new ScheduledThreadPoolExecutor(1);
+            pool.setExecuteExistingDelayedTasksAfterShutdownPolicy(runsIt);
+            CountDownLatch end = new CountDownLatch(1);
+            keepBusy(pool, end);
+            Box box = new Box();
+            AtomicReference<@Nullable Future<?>> scheduled = new AtomicReference<>();
+            inTurn(() -> scheduled.set(AgentConcurrencyUtilHooks.schedule(pool, () -> { }, 1, TimeUnit.DAYS)), () -> {
+                box.update("shutdown");
+                AgentConcurrencyUtilHooks.shutdown(pool);
+            }, () -> {
+                box.update("stop");
+                AgentConcurrencyUtilHooks.shutdownNow(pool);
+                ((Runnable) scheduled.get()).run(); // as a worker does that had it in hand: a pool that is stopped cancels it
+            }, () -> {
+                assertTrue(AgentConcurrencyUtilHooks.isCancelled(scheduled.get()));
+                box.update("shutdown");
+                box.update("stop");
+            });
+            end.countDown();
+            assertEquals(runsIt ? List.of() : List.of("stop"), box.reported("shutdown", "stop"), "runs it: " + runsIt);
         }
     }
 

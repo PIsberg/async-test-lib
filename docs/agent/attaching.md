@@ -1086,7 +1086,7 @@ barrier action ordered after every party's arrival and before every return (#126
 and an `ExecutorService.awaitTermination` or `isTerminated` (#2278) that returned `true` or a `close` that returned, once the
 executor reports itself terminated (#1266; the common pool never does, so its `close` orders
 nothing), the first `shutdown`, `shutdownNow` or `close` of an executor and any of these three, an `isShutdown` or `isTerminating` that returned `true`, a
-later one of the same calls, a task the executor refused because it was shut down, the `rejectedExecution` it was refused by, or an `isCancelled` that found a periodic or delayed task
+later one of the same calls, a task the executor refused by throwing because it was shut down (one that it discards says nothing), the `rejectedExecution` it was refused by, or an `isCancelled` that found a periodic or delayed task
 cancelled by it (#2290; two threads that both shut it down first, at the same moment, count both, and a `ForkJoinPool` subclass's own `shutdown` orders nobody by what it did
 before its super call), the first `shutdownNow` of one that another thread had shut down before and whatever says that it has ended or found such a task cancelled
 (but no `isShutdown`, which was so already), a `Phaser` `arrive`, `arriveAndDeregister` or `arriveAndAwaitAdvance` and every return
@@ -1096,7 +1096,7 @@ children share; a phaser forced to terminate mid-phase orders nothing, while one
 as a phase completes, its last party deregistering or `onAdvance` returning `true`, still orders
 that phase, #1499), and `Thread.start` and a `Thread.join` that returned with the thread finished (every
 `join` overload is substituted for this), an `isAlive` that answered `false` or a `getState` that answered
-`TERMINATED`, and what interrupts a thread (`Thread.interrupt`, a `cancel(true)` that is in time for the task it runs, from JDK 22 on also of a `ForkJoinPool`'s, or a `shutdownNow` of its pool) and whoever finds
+`TERMINATED`, and what interrupts a thread (`Thread.interrupt`, a `cancel(true)` that is in time for the task it runs, from JDK 22 on also of a `ForkJoinPool`'s, a `shutdownNow` of its pool, or a `close` of it by a thread that was interrupted before it called that) and whoever finds
 it interrupted, the thread itself in a woven catch or finally that gets the `InterruptedException`, or any thread by an `interrupted` or `isInterrupted` that said
 yes. A task that `invokeAny` or a timed `invokeAll` cancels, a stage function that its pool's `shutdownNow` interrupts and a `ThreadGroup.interrupt` are not followed. `size()`, `isEmpty()`, `availablePermits()`, `isLocked()` and a pool's `getCompletedTaskCount()` order
 nothing: they name no element that was handed over, and most are documented as estimates or for monitoring. Since #741 also: a `CompletableFuture` completed with

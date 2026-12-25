@@ -632,6 +632,9 @@ final class FinishedFutures {
 
         private final HappensBefore.@Nullable Withdrawable release;
 
+        /** Whether the call is a {@code cancel}. */
+        private boolean cancels;
+
         /** The same for the threads that the call interrupts. */
         private List<HappensBefore.Withdrawable> interrupts = List.of();
 
@@ -697,7 +700,11 @@ final class FinishedFutures {
          */
         static Completion cancelling(Future<?> future, boolean interrupting) {
             Completion call = of(future, null);
-            if (interrupting && call.future != null) {
+            if (call.future == null) {
+                return call;
+            }
+            call.cancels = true;
+            if (interrupting) {
                 try {
                     call.interrupts = Interrupts.comingToTheTaskOf(future);
                 } catch (Throwable failed) { // NOPMD AvoidCatchingThrowable - as in the constructor
@@ -718,11 +725,14 @@ final class FinishedFutures {
         }
 
         /** Called once the call returned or threw. */
-        void returned(boolean madeItDone) {
+        void returned(boolean saysItDid) {
             if (future == null) {
                 return;
             }
             try {
+                // A cancel of the task's own class may do it and say no. What says that it did is the JDK's part of the task.
+                boolean madeItDone = saysItDid || (cancels && stateOf(future) == Future.State.CANCELLED
+                        && !isTheJdks(future.getClass(), "cancel", boolean.class));
                 Outcome outcome = known(future);
                 if (madeItDone && future instanceof ScheduledFuture) {
                     CANCELLED_BY_HAND.put(future, true);

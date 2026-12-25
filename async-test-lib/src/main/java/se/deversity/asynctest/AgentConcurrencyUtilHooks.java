@@ -4303,6 +4303,7 @@ public final class AgentConcurrencyUtilHooks {
     public static CompletableFuture<Object> supplyAsync(Supplier<Object> supplier,
                                                         Executor executor) {
         ControlledSchedule.point();
+        EndedPools.handing(executor);
         // The NullPointerException the call itself throws for a missing function.
         HandedTask handed = new HandedTask(Objects.requireNonNull(supplier)).onExecutor(executor);
         if (executor == ForkJoinPool.commonPool()) { // NOPMD CompareObjectsWithEquals - the one pool, by identity
@@ -4366,6 +4367,7 @@ public final class AgentConcurrencyUtilHooks {
     public static CompletableFuture<Object> completeAsync(CompletableFuture<Object> receiver,
                                                           Supplier<Object> supplier, Executor executor) {
         ControlledSchedule.point();
+        EndedPools.handing(executor);
         HandedTask handed = completing(receiver, supplier);
         if (handed != null) {
             handed.onExecutor(executor);
@@ -4726,6 +4728,7 @@ public final class AgentConcurrencyUtilHooks {
     @SuppressWarnings("ReferenceEquality") // the common pool, by identity
     public static CompletableFuture<Void> runAsync(Runnable task, Executor executor) {
         ControlledSchedule.point();
+        EndedPools.handing(executor);
         // The NullPointerException the call itself throws for a missing function.
         HandedTask handed = new HandedTask(Objects.requireNonNull(task)).onExecutor(executor);
         if (executor == ForkJoinPool.commonPool()) { // NOPMD CompareObjectsWithEquals - the one pool, by identity
@@ -5282,7 +5285,8 @@ public final class AgentConcurrencyUtilHooks {
      */
     public static Future<Object> submit(ExecutorService receiver, Callable<Object> task) {
         ControlledSchedule.point();
-        taskSubmitted(receiver);
+        EndedPools.handing(receiver);
+        EndedPools.taskSubmitted(receiver);
         HandedTask handed = null;
         MissedSignalDetector.agentScheduleCalling();
         try {
@@ -5296,7 +5300,7 @@ public final class AgentConcurrencyUtilHooks {
             if (handed != null) {
                 handed.abandoned();
             }
-            throw rejected(receiver, e);
+            throw EndedPools.rejected(receiver, e);
         } catch (RuntimeException | Error e) {
             // Any other throw means the task never ran (#1360), or ran inline under a caller-runs
             // policy and threw, which already marked its slot done; marking it again is a no-op.
@@ -5322,7 +5326,8 @@ public final class AgentConcurrencyUtilHooks {
     public static Future<?> submit(ExecutorService receiver, Runnable task) {
         Object gated = drainScheduled(receiver, task);
         ControlledSchedule.point();
-        taskSubmitted(receiver);
+        EndedPools.handing(receiver);
+        EndedPools.taskSubmitted(receiver);
         HandedTask handed = null;
         try {
             if (!wrapsInvisibly(receiver, task)) {
@@ -5336,7 +5341,7 @@ public final class AgentConcurrencyUtilHooks {
                 handed.abandoned();
             }
             scheduleRefused(gated);
-            throw rejected(receiver, e);
+            throw EndedPools.rejected(receiver, e);
         } catch (RuntimeException | Error e) {
             // Any other throw means the task never ran (#1360), or ran inline under a caller-runs
             // policy and threw, which already marked its slot done; marking it again is a no-op.
@@ -5363,7 +5368,8 @@ public final class AgentConcurrencyUtilHooks {
                                         @Nullable Object result) {
         Object gated = drainScheduled(receiver, task);
         ControlledSchedule.point();
-        taskSubmitted(receiver);
+        EndedPools.handing(receiver);
+        EndedPools.taskSubmitted(receiver);
         HandedTask handed = null;
         try {
             if (!wrapsInvisibly(receiver, task)) {
@@ -5377,7 +5383,7 @@ public final class AgentConcurrencyUtilHooks {
                 handed.abandoned();
             }
             scheduleRefused(gated);
-            throw rejected(receiver, e);
+            throw EndedPools.rejected(receiver, e);
         } catch (RuntimeException | Error e) {
             // Any other throw means the task never ran (#1360), or ran inline under a caller-runs
             // policy and threw, which already marked its slot done; marking it again is a no-op.
@@ -5449,6 +5455,7 @@ public final class AgentConcurrencyUtilHooks {
         // that add for its own, and a drain re-arming itself is not judged before its delay ends.
         Object gated = delay <= 0 ? drainScheduled(receiver, task) : null;
         ControlledSchedule.point();
+        EndedPools.handing(receiver);
         Object pass = null;
         Object carried;
         if (delay > 0) {
@@ -5500,6 +5507,7 @@ public final class AgentConcurrencyUtilHooks {
     public static ScheduledFuture<Object> schedule(ScheduledExecutorService receiver,
             Callable<Object> task, long delay, TimeUnit unit) {
         ControlledSchedule.point();
+        EndedPools.handing(receiver);
         MissedSignalDetector.agentScheduleCalling();
         HandedTask handed = scheduled(receiver, task);
         try {
@@ -5571,6 +5579,7 @@ public final class AgentConcurrencyUtilHooks {
     public static ScheduledFuture<?> scheduleAtFixedRate(ScheduledExecutorService receiver,
             Runnable task, long initialDelay, long period, TimeUnit unit, @Nullable String callSite) {
         ControlledSchedule.point();
+        EndedPools.handing(receiver);
         MissedSignalDetector.agentScheduleCalling();
         ScheduledFuture<?> future;
         try {
@@ -5619,6 +5628,7 @@ public final class AgentConcurrencyUtilHooks {
     public static ScheduledFuture<?> scheduleWithFixedDelay(ScheduledExecutorService receiver,
             Runnable task, long initialDelay, long delay, TimeUnit unit, @Nullable String callSite) {
         ControlledSchedule.point();
+        EndedPools.handing(receiver);
         MissedSignalDetector.agentScheduleCalling();
         ScheduledFuture<?> future;
         try {
@@ -5649,16 +5659,6 @@ public final class AgentConcurrencyUtilHooks {
         FutureIgnoredDetector detector = AsyncTestContext.currentFutureIgnoredDetector();
         if (detector != null) {
             detector.recordPeriodicRead(future);
-        }
-    }
-
-    /** Counts a task handed to {@code executor} for the shutdown detector, which ignores an executor the run did not create. */
-    private static void taskSubmitted(Executor executor) {
-        if (executor instanceof ExecutorService service) {
-            ExecutorShutdownDetector detector = AsyncTestContext.currentExecutorShutdownDetector();
-            if (detector != null) {
-                detector.recordTaskSubmitted(service);
-            }
         }
     }
 
@@ -5972,9 +5972,10 @@ public final class AgentConcurrencyUtilHooks {
         // schedule answers (#1950). A refusal withdraws the gate it opened, below.
         Object gated = drainScheduled(receiver, command);
         ControlledSchedule.point();
+        EndedPools.handing(receiver);
         // The NullPointerException the call itself throws for a missing task.
         Objects.requireNonNull(command);
-        taskSubmitted(receiver);
+        EndedPools.taskSubmitted(receiver);
         HandedTask handed = null;
         try {
             if (!(command instanceof ForkJoinTask) && executesInvisibly(receiver)) {
@@ -6002,7 +6003,7 @@ public final class AgentConcurrencyUtilHooks {
                 handed.abandoned();
             }
             scheduleRefused(gated);
-            throw rejected(receiver, e);
+            throw EndedPools.rejected(receiver, e);
         } catch (RuntimeException | Error e) {
             // Any other throw means the task never ran (#1360), or ran inline under a caller-runs
             // policy and threw, which already marked its slot done; marking it again is a no-op.
@@ -9323,7 +9324,7 @@ public final class AgentConcurrencyUtilHooks {
     public static boolean awaitTermination(ExecutorService receiver, long timeout, TimeUnit unit)
             throws InterruptedException {
         ControlledSchedule.point();
-        awaited(receiver);
+        EndedPools.awaited(receiver);
         boolean terminated = receiver.awaitTermination(timeout, unit);
         if (terminated) {
             EndedPools.poolTerminated(receiver);
@@ -9362,27 +9363,14 @@ public final class AgentConcurrencyUtilHooks {
     public static void closeExecutor(ExecutorService receiver) {
         ControlledSchedule.point();
         AgentLockHooks.userOwnerClosing(receiver); // the close weaver never sees this call (#2250)
-        awaited(receiver);
-        EndedPools.Ending ending = EndedPools.shuttingDown(receiver);
+        EndedPools.awaited(receiver);
+        EndedPools.Ending ending = EndedPools.closing(receiver);
         try {
             receiver.close();
         } finally {
             ending.over();
         }
         EndedPools.poolTerminated(receiver);
-    }
-
-    /**
-     * Tells the shutdown detector that the run waited for {@code pool} to end (#1271), so a pool
-     * still running at analysis is reported as a wait that timed out, not as one nobody made. It
-     * changes only that wording: the detector judges by the pool's own state, and ignores a pool
-     * the run did not create.
-     */
-    private static void awaited(ExecutorService pool) {
-        ExecutorShutdownDetector detector = AsyncTestContext.currentExecutorShutdownDetector();
-        if (detector != null) {
-            detector.recordAwaitTerminationCalled(pool);
-        }
     }
 
     /**
@@ -9512,6 +9500,7 @@ public final class AgentConcurrencyUtilHooks {
     @SuppressWarnings("ReferenceEquality") // the pool, by identity
     public static void superExecute(ThreadPoolExecutor pool, Runnable command, MethodHandle original)
             throws Throwable {
+        EndedPools.handingOn(pool);
         PoolExecute led = POOL_EXECUTE.get();
         if (led == null || led.pool != pool // NOPMD CompareObjectsWithEquals - this very pool
                 || command == null || command instanceof ForkJoinTask
@@ -9805,24 +9794,6 @@ public final class AgentConcurrencyUtilHooks {
         EndedPools.refusing(pool);
     }
 
-    /**
-     * Records a rejected submission with the run's {@code ThreadPoolMonitor} and hands the same
-     * exception back to be rethrown unchanged (#1055). A rejection that propagates fails the test
-     * anyway; one the calling code catches and drops loses the task silently, and this record is
-     * the only trace of it. The pool is not registered: nothing here knows its bounds, and the
-     * monitor skips its bound rules for a pool it only heard of through a rejection, where declaring
-     * zeros would report "All 0 threads busy" (#501). The exception itself is handed over, so the
-     * report grades the finding as the executor's own answer rather than the test's word (#1061).
-     */
-    private static RejectedExecutionException rejected(Object executor, RejectedExecutionException e) {
-        ThreadPoolMonitor pools = AsyncTestContext.currentThreadPoolMonitor();
-        if (pools != null) {
-            pools.recordRejectedExecution(executor, e);
-        }
-        EndedPools.refusedBy(executor, e);
-        return e;
-    }
-
     /** The task the calling thread is running, for a get to compare its pool with the future's. */
     static final ThreadLocal<@Nullable HandedTask> RUNNING_HANDED = new ThreadLocal<>();
 
@@ -9975,6 +9946,7 @@ public final class AgentConcurrencyUtilHooks {
                                                  Collection<? extends Callable<Object>> tasks)
             throws InterruptedException {
         ControlledSchedule.point();
+        EndedPools.handing(receiver);
         DiscardedTaskFutureDetector discarded = AsyncTestContext.currentDiscardedTaskFutureDetector();
         HandedBatch batch = HandedBatch.of(receiver, tasks);
         int count = batch == null ? taskCount(tasks) : 0; // read before the call, which the tasks may change
@@ -10034,6 +10006,7 @@ public final class AgentConcurrencyUtilHooks {
                                              Collection<? extends Callable<Object>> tasks)
             throws InterruptedException, ExecutionException {
         ControlledSchedule.point();
+        EndedPools.handing(receiver);
         HandedBatch batch = HandedBatch.of(receiver, tasks);
         Object pool = batchWaitBegins(receiver, () -> taskCount(tasks));
         MissedSignalDetector.agentScheduleCalling(); // a Callable is no drain (#2105)
@@ -10092,6 +10065,7 @@ public final class AgentConcurrencyUtilHooks {
                                              long timeout, TimeUnit unit)
             throws InterruptedException, ExecutionException, TimeoutException {
         ControlledSchedule.point();
+        EndedPools.handing(receiver);
         HandedBatch batch = HandedBatch.of(receiver, tasks);
         Object pool = batchWaitBegins(receiver, () -> taskCount(tasks));
         MissedSignalDetector.agentScheduleCalling(); // a Callable is no drain (#2105)
@@ -10148,6 +10122,7 @@ public final class AgentConcurrencyUtilHooks {
                                                  long timeout, TimeUnit unit)
             throws InterruptedException {
         ControlledSchedule.point();
+        EndedPools.handing(receiver);
         HandedBatch batch = HandedBatch.of(receiver, tasks);
         int count = batch == null ? taskCount(tasks) : 0; // read before the call, which the tasks may change
         Object pool = batchWaitBegins(receiver, batch == null ? () -> count : tasks::size);
@@ -10202,6 +10177,7 @@ public final class AgentConcurrencyUtilHooks {
      */
     public static Future<Object> completionSubmit(CompletionService<Object> receiver, Callable<Object> task) {
         ControlledSchedule.point();
+        EndedPools.handing(executorOf(receiver));
         HandedTask handed = collected(receiver, task);
         MissedSignalDetector.agentScheduleCalling(); // a Callable is no drain (#2105)
         try {
@@ -10227,6 +10203,7 @@ public final class AgentConcurrencyUtilHooks {
     public static Future<Object> completionSubmit(CompletionService<Object> receiver, Runnable task,
                                                   @Nullable Object result) {
         ControlledSchedule.point();
+        EndedPools.handing(executorOf(receiver));
         HandedTask handed = collected(receiver, task);
         MissedSignalDetector.agentScheduleCalling();
         try {
