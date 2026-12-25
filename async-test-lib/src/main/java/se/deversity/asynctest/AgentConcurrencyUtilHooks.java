@@ -4664,7 +4664,8 @@ public final class AgentConcurrencyUtilHooks {
      * Weaves {@code Future.cancel(boolean)}: whoever finds the future cancelled is ordered after what this
      * thread did before the call, as after a {@link #complete}, and after nothing its task did (#2288). One that
      * found it done already publishes nothing, although the JDK answers {@code true} again for a cancelled one. Two
-     * that race to cancel a {@code CompletableFuture} are both told {@code true}, and both publish.
+     * that race to cancel a {@code CompletableFuture} are both told {@code true}, and both publish. A task it interrupts
+     * comes after this thread as well, once it finds that out.
      *
      * @param receiver              the future
      * @param mayInterruptIfRunning whether to interrupt the thread running its task
@@ -4673,6 +4674,9 @@ public final class AgentConcurrencyUtilHooks {
      */
     public static boolean cancel(Future<?> receiver, boolean mayInterruptIfRunning) {
         ControlledSchedule.point();
+        if (mayInterruptIfRunning) {
+            Interrupts.comingToTheTaskOf(receiver);
+        }
         Completion completion = Completion.of(receiver, null);
         boolean cancelled = false;
         try {
@@ -9318,6 +9322,7 @@ public final class AgentConcurrencyUtilHooks {
     public static @Nullable List<Runnable> shutdownNow(ExecutorService receiver) {
         ControlledSchedule.point();
         shuttingDown(receiver);
+        Interrupts.comingToTheTasksOf(receiver);
         return unwrapped(receiver.shutdownNow());
     }
 
@@ -9749,6 +9754,7 @@ public final class AgentConcurrencyUtilHooks {
     public static @Nullable List<Runnable> superShutdownNow(ThreadPoolExecutor pool, MethodHandle original)
             throws Throwable {
         shuttingDown(pool);
+        Interrupts.comingToTheTasksOf(pool);
         return unwrapped((List<Runnable>) original.invoke(pool));
     }
 

@@ -452,6 +452,15 @@ final class FinishedFutures {
         return latest(future, Submissions.peek(future));
     }
 
+    /**
+     * {@return what goes by the work handed over for {@code future}, {@code null} when nothing is known of that} The thread
+     * that runs a {@link AgentHandOffHooks.HandedTask} finds the same in it.
+     */
+    static @Nullable Object workBehind(Object future) {
+        Handed mine = Submissions.peek(future);
+        return mine != null ? mine.outcome : outcomeOf(future);
+    }
+
     private static @Nullable Outcome latest(Object future, @Nullable Handed mine) {
         Outcome first = mine != null ? mine.outcome : outcomeOf(future);
         Outcome latest = first;

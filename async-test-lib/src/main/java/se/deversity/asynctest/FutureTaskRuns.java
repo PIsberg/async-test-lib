@@ -8,6 +8,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.FutureTask;
 import java.util.concurrent.TimeUnit;
+import java.util.stream.Stream;
 
 /**
  * Orders whoever finds a {@code FutureTask} of the program's own done after the run that made it so (#1307, #2290).
@@ -92,6 +93,17 @@ final class FutureTaskRuns {
         if (!FinishedFutures.isKnownUndone(task)) { // which the program would have to call itself
             of(task).tell(task);
         }
+    }
+
+    /** {@return the threads that may be running {@code future}, where that is a task the program runs, or has run, itself} */
+    static List<Thread> runnersOf(Object future) {
+        if (!(future instanceof FutureTask)) {
+            return List.of();
+        }
+        Thread started = AgentThreadHooks.runnerOf(future);
+        FutureTaskRuns runs = any ? RUNS.get(future) : null;
+        List<Thread> inside = runs == null ? List.of() : runs.inside;
+        return started == null ? inside : Stream.concat(inside.stream(), Stream.of(started)).toList();
     }
 
     private synchronized void tell(Object task) {

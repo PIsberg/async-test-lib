@@ -516,6 +516,10 @@ Releases 1.13.2 and older are in [CHANGELOG-ARCHIVE.md](CHANGELOG-ARCHIVE.md).
   `shutdown()` does before its super call counts, and a second `shutdown()`, which changes nothing, orders nobody. And `((Future<?>) task).cancel(false)` on what `shutdownNow()` handed back comes
   after the task's last run.
 
+- **Whoever finds a thread interrupted comes after the thread that interrupted it.** `reason = "stop"; worker.interrupt();` and a read of
+  `reason` in the worker's `catch (InterruptedException e)`, or once `isInterrupted()` or `Thread.interrupted()` said yes, was reported as a race.
+  So was one after `future.cancel(true)` or `pool.shutdownNow()` in the task that was interrupted. The Java memory model orders both (JLS 17.4.4).
+
 - **`Timer.schedule` no longer throws when the task's `hashCode()` does.** The agent kept scheduled tasks in a map by their own hash. It goes by
   identity now, so two tasks that equal each other are two as well.
 

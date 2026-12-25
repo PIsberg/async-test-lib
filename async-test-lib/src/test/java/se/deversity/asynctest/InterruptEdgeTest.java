@@ -1,0 +1,438 @@
+package se.deversity.asynctest;
+
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.DisplayName;
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.Timeout;
+import org.jspecify.annotations.Nullable;
+import se.deversity.asynctest.diagnostics.RaceConditionDetector;
+
+import java.util.List;
+import java.util.concurrent.Callable;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.ForkJoinPool;
+import java.util.concurrent.Future;
+import java.util.concurrent.FutureTask;
+import java.util.concurrent.LinkedBlockingQueue;
+import java.util.concurrent.RecursiveAction;
+import java.util.concurrent.ScheduledThreadPoolExecutor;
+import java.util.concurrent.ThreadPoolExecutor;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicReference;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+/**
+ * Whoever finds a thread interrupted comes after what the thread that interrupted it did before (JLS 17.4.4), whichever way
+ * it was interrupted and whichever way that is found.
+ */
+@Timeout(60)
+class InterruptEdgeTest {
+
+    private static final class Box {
+        int value;
+    }
+
+    private Box box = new Box();
+    private RaceConditionDetector detector = new RaceConditionDetector();
+    private final AtomicReference<@Nullable Throwable> failed = new AtomicReference<>();
+    private final CountDownLatch inTheTask = new CountDownLatch(1);
+    private final CountDownLatch found = new CountDownLatch(1);
+
+    @AfterEach
+    void nothingFailed() {
+        assertNull(failed.get(), () -> "a step failed: " + failed.get());
+    }
+
+    private void update() {
+        detector.recordFieldRead(box, "shared");
+        box.value++;
+        detector.recordFieldWrite(box, "shared");
+    }
+
+    /** {@return whether the updates so far race} What comes after is judged by itself. */
+    private boolean isReported() {
+        boolean reported = detector.analyzeRaceConditions().toString().contains(".shared: ");
+        box = new Box();
+        detector = new RaceConditionDetector();
+        return reported;
+    }
+
+    /** A step that may throw. */
+    private interface Step {
+        void run() throws Exception;
+    }
+
+    private void running(Step step) {
+        try {
+            step.run();
+        } catch (Throwable thrown) { // NOPMD AvoidCatchingThrowable - asserted after the test
+            failed.set(thrown);
+        }
+    }
+
+    private Thread thread(Step step) {
+        return new Thread(() -> running(step));
+    }
+
+    /** Waits to be interrupted, and finds that in a catch, as woven code does. */
+    private void findInACatch() {
+        inTheTask.countDown();
+        try {
+            new CountDownLatch(1).await();
+        } catch (InterruptedException e) {
+            AgentThreadHooks.interruptCaught(e, null);
+            update();
+        }
+        found.countDown();
+    }
+
+    private void findByClearingTheFlag() {
+        inTheTask.countDown();
+        boolean interrupted;
+        do {
+            interrupted = Thread.interrupted();
+            AgentThreadHooks.interruptFlagCleared(interrupted);
+        } while (!interrupted);
+        update();
+        found.countDown();
+    }
+
+    private void findByReadingTheFlag() {
+        inTheTask.countDown();
+        while (!AgentThreadHooks.threadIsInterrupted(Thread.currentThread())) {
+            Thread.onSpinWait();
+        }
+        Thread.interrupted(); // for whoever uses the thread next, and heard by nobody
+        update();
+        found.countDown();
+    }
+
+    private static void await(CountDownLatch latch) throws InterruptedException {
+        assertTrue(latch.await(30, TimeUnit.SECONDS));
+    }
+
+    @Test
+    @DisplayName("a thread that finds itself interrupted comes after the one that interrupted it")
+    void anInterruptOrders() throws InterruptedException {
+        List<Step> ways = List.of(this::findInACatch, this::findByClearingTheFlag, this::findByReadingTheFlag);
+        for (Step finds : ways) {
+            Thread interrupted = thread(finds);
+            interrupted.start();
+            await(inTheTask);
+            Thread other = thread(() -> {
+                update();
+                AgentThreadHooks.threadInterrupt(interrupted);
+            });
+            other.start();
+            other.join();
+            interrupted.join();
+            assertFalse(isReported(), "way " + ways.indexOf(finds));
+        }
+    }
+
+    @Test
+    @DisplayName("a method reference to interrupt orders as the call does")
+    void aMethodReferenceOrders() throws InterruptedException {
+        for (boolean bound : List.of(true, false)) {
+            Thread interrupted = thread(this::findInACatch);
+            interrupted.start();
+            Thread other = thread(() -> {
+                update();
+                if (bound) {
+                    AgentThreadHooks.interruptThroughAMethodReference(interrupted, "here");
+                } else {
+                    AgentThreadHooks.interruptThroughAnUnboundReference("here", interrupted);
+                }
+            });
+            other.start();
+            other.join();
+            interrupted.join();
+            assertFalse(isReported(), "bound: " + bound);
+        }
+    }
+
+    @Test
+    @DisplayName("whoever finds another thread interrupted comes after the one that did so, itself included")
+    void anotherThreadsFlagOrders() throws InterruptedException {
+        for (boolean itself : List.of(true, false)) {
+            CountDownLatch end = new CountDownLatch(1);
+            Thread interrupted = thread(() -> {
+                if (itself) {
+                    update();
+                    AgentThreadHooks.threadInterrupt(Thread.currentThread());
+                }
+                boolean ended = false;
+                while (!ended) { // whatever its flag says
+                    ended = end.getCount() == 0;
+                    Thread.onSpinWait();
+                }
+            });
+            interrupted.start();
+            Thread other = thread(() -> {
+                if (!itself) {
+                    update();
+                    AgentThreadHooks.threadInterrupt(interrupted);
+                }
+            });
+            other.start();
+            Thread reader = thread(() -> {
+                while (!AgentThreadHooks.threadIsInterrupted(interrupted)) {
+                    Thread.onSpinWait();
+                }
+                update();
+            });
+            reader.start();
+            reader.join();
+            end.countDown();
+            interrupted.join();
+            assertFalse(isReported(), "itself: " + itself);
+        }
+    }
+
+    @Test
+    @DisplayName("a flag that is not set, another thread's interrupt and what is done after one order nobody")
+    void whatDoesNotInterruptOrdersNobody() throws InterruptedException {
+        Thread interrupted = thread(this::findInACatch);
+        interrupted.start();
+        await(inTheTask);
+        CountDownLatch end = new CountDownLatch(1);
+        Thread another = new Thread(() -> running(() -> await(end)));
+        another.start();
+        Thread first = thread(() -> {
+            update();
+            assertFalse(AgentThreadHooks.threadIsInterrupted(another));
+        });
+        first.start();
+        first.join();
+        Thread second = thread(() -> {
+            AgentThreadHooks.interruptFlagCleared(Thread.interrupted());
+            assertFalse(AgentThreadHooks.threadIsInterrupted(another));
+            AgentThreadHooks.threadInterrupt(interrupted); // which the first had nothing to do with
+        });
+        second.start();
+        second.join();
+        interrupted.join();
+        end.countDown();
+        another.join();
+        assertTrue(isReported(), "the thread that was interrupted comes after the second alone");
+    }
+
+    @Test
+    @DisplayName("an update after the interrupt is ordered before nobody")
+    void anUpdateAfterTheInterruptIsNot() throws InterruptedException {
+        Thread interrupted = thread(this::findInACatch);
+        interrupted.start();
+        await(inTheTask);
+        AgentThreadHooks.threadInterrupt(interrupted);
+        await(found);
+        update();
+        interrupted.join();
+        assertTrue(isReported());
+    }
+
+    /** Has a task of {@code pool} wait to be interrupted, by the thread that then updates and does {@code interrupts}. */
+    private boolean isReportedWhen(ExecutorService pool, Callable<Future<?>> submit, Interrupting interrupts) throws Exception {
+        try {
+            Future<?> future = submit.call();
+            await(inTheTask);
+            Thread other = thread(() -> {
+                update();
+                interrupts.interrupt(future);
+            });
+            other.start();
+            other.join();
+            await(found);
+            return isReported();
+        } finally {
+            pool.shutdownNow();
+        }
+    }
+
+    /** What interrupts the thread of a task. */
+    private interface Interrupting {
+        void interrupt(Future<?> future) throws Exception;
+    }
+
+    private static ThreadPoolExecutor one() {
+        return new ThreadPoolExecutor(1, 1, 1, TimeUnit.SECONDS, new LinkedBlockingQueue<>());
+    }
+
+    @Test
+    @DisplayName("a task that a cancel interrupts comes after the thread that cancelled it")
+    void aCancelOrders() throws Exception {
+        ThreadPoolExecutor pool = one();
+        assertFalse(isReportedWhen(pool, () -> AgentConcurrencyUtilHooks.submit(pool, (Runnable) this::findInACatch),
+                future -> AgentConcurrencyUtilHooks.cancel(future, true)));
+    }
+
+    @Test
+    @DisplayName("a run of a periodic task that a cancel interrupts comes after the thread that cancelled it")
+    void aCancelOfAPeriodicTaskOrders() throws Exception {
+        ScheduledThreadPoolExecutor pool = new ScheduledThreadPoolExecutor(1);
+        assertFalse(isReportedWhen(pool,
+                () -> AgentConcurrencyUtilHooks.scheduleAtFixedRate(pool, this::findInACatch, 0, 1, TimeUnit.DAYS),
+                future -> AgentConcurrencyUtilHooks.cancel(future, true)));
+    }
+
+    @Test
+    @DisplayName("a FutureTask of the program's own that a cancel interrupts comes after the thread that cancelled it")
+    void aCancelOfAnOwnTaskOrders() throws Exception {
+        ThreadPoolExecutor pool = one();
+        FutureTask<Object> own = new FutureTask<>(this::findInACatch, "v");
+        assertFalse(isReportedWhen(pool, () -> {
+            AgentConcurrencyUtilHooks.submit(pool, own);
+            return own;
+        }, future -> AgentConcurrencyUtilHooks.cancel(future, true)));
+    }
+
+    @Test
+    @DisplayName("a FutureTask with a thread of its own that a cancel interrupts comes after the thread that cancelled it")
+    void aCancelOfATaskWithItsOwnThreadOrders() throws Exception {
+        ThreadPoolExecutor unused = one();
+        FutureTask<Object> own = new FutureTask<>(this::findInACatch, "v");
+        assertFalse(isReportedWhen(unused, () -> {
+            AgentThreadHooks.threadTarget(own);
+            Thread thread = new Thread(own);
+            AgentThreadHooks.threadConstructed(thread);
+            thread.start();
+            return own;
+        }, future -> AgentConcurrencyUtilHooks.cancel(future, true)));
+    }
+
+    @Test
+    @DisplayName("a cancel that interrupts nobody orders nobody who is interrupted by another")
+    void aCancelWithoutAnInterruptOrdersNobody() throws Exception {
+        ThreadPoolExecutor pool = one();
+        AtomicReference<@Nullable Thread> runs = new AtomicReference<>();
+        assertTrue(isReportedWhen(pool, () -> AgentConcurrencyUtilHooks.submit(pool, (Runnable) () -> {
+            runs.set(Thread.currentThread());
+            findInACatch();
+        }), future -> {
+            AgentConcurrencyUtilHooks.cancel(future, false);
+            Thread interrupted = runs.get();
+            assertTrue(interrupted != null);
+            Thread third = thread(() -> AgentThreadHooks.threadInterrupt(interrupted));
+            third.start();
+            third.join();
+        }));
+    }
+
+    @Test
+    @DisplayName("a cancel of a CompletableFuture interrupts nobody")
+    void aCancelOfACompletableFutureOrdersNobody() throws Exception {
+        ThreadPoolExecutor pool = one();
+        AtomicReference<@Nullable Thread> runs = new AtomicReference<>();
+        assertTrue(isReportedWhen(pool, () -> AgentConcurrencyUtilHooks.runAsync(() -> {
+            runs.set(Thread.currentThread());
+            findInACatch();
+        }, pool), future -> {
+            assertTrue(future instanceof CompletableFuture<?>);
+            AgentConcurrencyUtilHooks.cancel(future, true);
+            Thread interrupted = runs.get();
+            assertTrue(interrupted != null);
+            Thread third = thread(() -> AgentThreadHooks.threadInterrupt(interrupted));
+            third.start();
+            third.join();
+        }));
+    }
+
+    @Test
+    @DisplayName("a task that shutdownNow interrupts comes after the thread that called it, also when the pool was shut down before")
+    void aShutdownNowOrders() throws Exception {
+        ThreadPoolExecutor pool = one();
+        assertFalse(isReportedWhen(pool, () -> AgentConcurrencyUtilHooks.submit(pool, (Runnable) this::findInACatch),
+                future -> AgentConcurrencyUtilHooks.shutdownNow(pool)));
+    }
+
+    @Test
+    @DisplayName("a second shutdown that interrupts orders the task it interrupts, though it orders nobody else")
+    void aShutdownNowAfterAShutdownOrders() throws Exception {
+        ThreadPoolExecutor pool = one();
+        assertFalse(isReportedWhen(pool, () -> {
+            Future<?> future = AgentConcurrencyUtilHooks.submit(pool, (Runnable) this::findInACatch);
+            Thread third = thread(() -> AgentConcurrencyUtilHooks.shutdown(pool));
+            third.start();
+            third.join();
+            return future;
+        }, future -> AgentConcurrencyUtilHooks.shutdownNow(pool)));
+    }
+
+    @Test
+    @DisplayName("a run of a periodic task that shutdownNow interrupts comes after the thread that called it")
+    void aShutdownNowOrdersAPeriodicTask() throws Exception {
+        ScheduledThreadPoolExecutor pool = new ScheduledThreadPoolExecutor(1);
+        assertFalse(isReportedWhen(pool,
+                () -> AgentConcurrencyUtilHooks.scheduleWithFixedDelay(pool, this::findInACatch, 0, 1, TimeUnit.DAYS),
+                future -> AgentConcurrencyUtilHooks.shutdownNow(pool)));
+    }
+
+    @Test
+    @DisplayName("a fork/join task that shutdownNow interrupts comes after the thread that called it")
+    void aShutdownNowOrdersAForkJoinTask() throws Exception {
+        ForkJoinPool pool = new ForkJoinPool(1);
+        RecursiveAction task = new RecursiveAction() {
+            @Override
+            protected void compute() {
+                AgentForkJoinHooks.computeStarting(this);
+                try {
+                    findInACatch();
+                } finally {
+                    AgentForkJoinHooks.computeEnded();
+                }
+            }
+        };
+        assertFalse(isReportedWhen(pool, () -> {
+            AgentForkJoinHooks.poolExecute(pool, task);
+            return task;
+        }, future -> AgentConcurrencyUtilHooks.shutdownNow(pool)));
+    }
+
+    @Test
+    @DisplayName("a shutdown that interrupts no task orders none that is interrupted by another")
+    void aShutdownOrdersNobodyWhoIsInterrupted() throws Exception {
+        ThreadPoolExecutor pool = one();
+        AtomicReference<@Nullable Thread> runs = new AtomicReference<>();
+        assertTrue(isReportedWhen(pool, () -> AgentConcurrencyUtilHooks.submit(pool, (Runnable) () -> {
+            runs.set(Thread.currentThread());
+            findInACatch();
+        }), future -> {
+            AgentConcurrencyUtilHooks.shutdown(pool);
+            Thread interrupted = runs.get();
+            assertTrue(interrupted != null);
+            Thread third = thread(() -> AgentThreadHooks.threadInterrupt(interrupted));
+            third.start();
+            third.join();
+        }));
+    }
+
+    @Test
+    @DisplayName("the hooks do what the calls do")
+    void theCallsAreMade() throws InterruptedException {
+        AgentThreadHooks.threadInterrupt(Thread.currentThread());
+        assertTrue(AgentThreadHooks.threadIsInterrupted(Thread.currentThread()));
+        assertTrue(Thread.interrupted());
+        assertFalse(AgentThreadHooks.threadIsInterrupted(Thread.currentThread()));
+        AtomicReference<String> called = new AtomicReference<>("");
+        Thread own = new Thread() {
+            @Override
+            public void interrupt() {
+                called.updateAndGet(so -> so + "interrupt");
+            }
+
+            @Override
+            public boolean isInterrupted() {
+                called.updateAndGet(so -> so + " asked");
+                return true;
+            }
+        };
+        AgentThreadHooks.threadInterrupt(own);
+        assertTrue(AgentThreadHooks.threadIsInterrupted(own));
+        assertEquals("interrupt asked", called.get());
+    }
+}

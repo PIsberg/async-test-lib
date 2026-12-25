@@ -1095,7 +1095,9 @@ children share; a phaser forced to terminate mid-phase orders nothing, while one
 as a phase completes, its last party deregistering or `onAdvance` returning `true`, still orders
 that phase, #1499), and `Thread.start` and a `Thread.join` that returned with the thread finished (every
 `join` overload is substituted for this), an `isAlive` that answered `false` or a `getState` that answered
-`TERMINATED`. `size()`, `isEmpty()`, `availablePermits()`, `isLocked()` and a pool's `getCompletedTaskCount()` order
+`TERMINATED`, and what interrupts a thread (`Thread.interrupt`, a `cancel(true)` of the task it runs or a `shutdownNow` of its pool) and whoever finds
+it interrupted, the thread itself in a woven catch or finally that gets the `InterruptedException`, or any thread by an `interrupted` or `isInterrupted` that said
+yes. A task that `invokeAny` or a timed `invokeAll` cancels, a stage function that its pool's `shutdownNow` interrupts and a `ThreadGroup.interrupt` are not followed. `size()`, `isEmpty()`, `availablePermits()`, `isLocked()` and a pool's `getCompletedTaskCount()` order
 nothing: they name no element that was handed over, and most are documented as estimates or for monitoring. Since #741 also: a `CompletableFuture` completed with
 `complete`, `completeExceptionally` or an `obtrude` call and a `join` or `get` that observed it, where a
 `complete` the future refused publishes nothing; a task handed to `ExecutorService.submit` or

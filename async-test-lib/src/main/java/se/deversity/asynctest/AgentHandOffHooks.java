@@ -258,6 +258,11 @@ final class AgentHandOffHooks {
             return endsIn(scheduler);
         }
 
+        /** {@return the executor or pool that runs this task, {@code null} when it is not known} */
+        @Nullable Object pool() {
+            return pool;
+        }
+
         /** {@return this task, remembering the pool it ends in, for termination only (#1266)} */
         HandedTask endsIn(Object executedBy) {
             pool = executedBy;
@@ -977,6 +982,16 @@ final class AgentHandOffHooks {
             failing.outcome.ranUntil(before, stoppedBy); // the pool may cancel it before the first run
         }
 
+        /** {@return the scheduler} */
+        ScheduledExecutorService pool() {
+            return pool;
+        }
+
+        /** {@return what is known of this task by its future} */
+        FinishedFutures.Outcome outcome() {
+            return failing.outcome;
+        }
+
         /** {@return {@code future}, by which the calling thread, and any other, finds the run that failed} */
         <F> F isBehind(F future) {
             Submissions.keep(new WeakReference<Object>(future), failing); // which does not hold the task
@@ -1028,6 +1043,11 @@ final class AgentHandOffHooks {
 
     /** The periodic task whose run the calling thread is in. */
     private static final ThreadLocal<@Nullable RepeatedTask> RUNNING_REPEATED = new ThreadLocal<>();
+
+    /** {@return the periodic task of a scheduler whose run the calling thread is in, {@code null} outside of one} */
+    static @Nullable RepeatedTask runningRepeated() {
+        return RUNNING_REPEATED.get();
+    }
 
     /**
      * {@return the latches the calling thread's run of a periodic task, of a scheduler or a {@code Timer}, counted down so

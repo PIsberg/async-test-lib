@@ -99,6 +99,7 @@ public final class SiteCapture {
             "se.deversity.asynctest.LentPipeline",
             "se.deversity.asynctest.ReceivingIterators",
             "se.deversity.asynctest.FutureTaskRuns",
+            "se.deversity.asynctest.Interrupts",
             "se.deversity.asynctest.UnwrappingTaskQueue",
     };
 
