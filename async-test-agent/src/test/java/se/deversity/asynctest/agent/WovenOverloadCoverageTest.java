@@ -165,11 +165,11 @@ class WovenOverloadCoverageTest {
                         + "selection in progress blind, which is what the selector feed records (#2189)");
         decided("java.util.concurrent.DelayQueue#remove(java.lang.Object)",
                 "inherited from Collection, where it is woven, as for a Queue");
+        decided("java.util.concurrent.ForkJoinPool#execute(java.lang.Runnable)",
+                "redeclared from Executor, where it is woven: a call typed to the pool is assignable to that entry");
         decided("java.util.concurrent.ConcurrentHashMap#keySet(java.lang.Object)",
                 "a view that also adds; a concurrent map's views may be shared, and the write through this one "
                         + "is one put of the map");
-        gap("java.util.concurrent.ForkJoinPool#submit(java.util.concurrent.ForkJoinTask)",
-                "a ForkJoinTask cannot be wrapped as another task is; its fork and join are not followed yet either (#2290)");
         decided("java.util.Queue#remove(java.lang.Object)",
                 "inherited from Collection, where it is woven: a call site typed to Queue is "
                         + "assignable to the Collection.remove(Object) entry, and collectionRemove "

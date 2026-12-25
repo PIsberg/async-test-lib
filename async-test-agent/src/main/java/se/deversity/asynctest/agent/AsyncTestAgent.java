@@ -101,7 +101,7 @@ import org.jspecify.annotations.Nullable;
  */
 @AICore(
     sensitivity = "Critical",
-    note = "The INSTALLED gate must stay at-most-once per JVM: every entry point (premain, agentmain, selfAttach) races on one compareAndSet, and a second transformer would double-weave and double-count every access. Nothing may throw out of premain, since an exception there aborts JVM startup: install() catches Throwable and releases the gate. premain decorates rather than rebases (#1467), both modes compile only the declared-method graph (#1985), and agentmain keeps RETRANSFORMATION + disableClassFormatChanges(), which is safe only while no weaver adds a member. Every weaver is stack-neutral and branch-free, so frames stay valid and only maxStack grows: COMPUTE_MAXS, never COMPUTE_FRAMES, which would load classes from inside the agent. Both modes use InitializationStrategy.NoOp, because Byte Buddy's self-injection made virtual threads pin on the Nexus lock (#984). A class whose loader cannot see the library is left unwoven (#1833), and module openings go only to the module of the library copy a loader resolves and fail silently (#659, #668, #855). The exact sequence each weaver inserts, the mode it runs in, and the module openings are in docs/agent/weaving.md; change that page with the weaver."
+    note = "The INSTALLED gate must stay at-most-once per JVM: every entry point (premain, agentmain, selfAttach) races on one compareAndSet, and a second transformer would double-weave and double-count every access. Nothing may throw out of premain, since an exception there aborts JVM startup: install() catches Throwable and releases the gate. premain decorates rather than rebases (#1467), both modes compile only the declared-method graph (#1985), and agentmain keeps RETRANSFORMATION + disableClassFormatChanges(), which is safe only while no weaver adds a member. Every weaver is stack-neutral and branch-free, so frames stay valid and only maxStack grows: COMPUTE_MAXS, never COMPUTE_FRAMES, which would load classes from inside the agent. ComputeWeaver alone adds an exception handler, and writes that handler's frame itself. Both modes use InitializationStrategy.NoOp, because Byte Buddy's self-injection made virtual threads pin on the Nexus lock (#984). A class whose loader cannot see the library is left unwoven (#1833), and module openings go only to the module of the library copy a loader resolves and fail silently (#659, #668, #855). The exact sequence each weaver inserts, the mode it runs in, and the module openings are in docs/agent/weaving.md; change that page with the weaver."
 )
 public final class AsyncTestAgent {
 
@@ -750,8 +750,11 @@ public final class AsyncTestAgent {
             // correct code. Its detectors fire only on an instance more than one thread touched,
             // and the three types in that table have no thread-safe subclass a call site could be
             // holding, so there is nothing for a user to switch off.
-            List<AsmVisitorWrapper> all =
-                    new java.util.ArrayList<>(CollectionAccessWeaver.substitutions(hooks));
+            List<AsmVisitorWrapper> all = new java.util.ArrayList<>();
+            // First, so that all the others put into a compute() is inside its bracket (#2290).
+            all.add(ComputeWeaver.of(
+                    Class.forName(CollectionAccessWeaver.forkJoinHooksClassName(), false, loader)));
+            all.addAll(CollectionAccessWeaver.substitutions(hooks));
             all.addAll(CollectionAccessWeaver.lockSubstitutions(lockHooks));
             // File, socket, HTTP, DNS and JDBC calls, for a lock held across blocking I/O (#2185).
             // Ahead of the coordination table on purpose: a later wrapper sees an instruction
@@ -765,6 +768,8 @@ public final class AsyncTestAgent {
             all.addAll(CollectionAccessWeaver.sharedInstanceSubstitutions(sharedHooks));
             all.addAll(CollectionAccessWeaver.concurrencySubstitutions(
                     Class.forName(CollectionAccessWeaver.concurrencyHooksClassName(), false, loader)));
+            all.addAll(CollectionAccessWeaver.forkJoinSubstitutions(
+                    Class.forName(CollectionAccessWeaver.forkJoinHooksClassName(), false, loader)));
             all.addAll(CollectionAccessWeaver.monitorSubstitutions(
                     Class.forName(CollectionAccessWeaver.monitorHooksClassName(), false, loader)));
             all.addAll(CollectionAccessWeaver.staticSubstitutions(

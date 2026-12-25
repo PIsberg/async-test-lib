@@ -10523,6 +10523,8 @@ public final class AgentConcurrencyUtilHooks {
         }
         if (future instanceof FutureTask<?> task) {
             FutureTaskRuns.observed(task);
+        } else if (future instanceof ForkJoinTask<?>) {
+            HappensBefore.acquire(future); // from its compute(), or whoever completed it (#2290)
         }
         FinishedFutures.observed(future, handed);
     }

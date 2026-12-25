@@ -134,7 +134,8 @@ or `lock::lock` compiles to an `invokedynamic`, and the JVM makes the call from 
   call and the caller after them. The map's `search` and `reduce` families, and
   `Arrays.parallelPrefix` and `parallelSort`, are not woven, and run unattributed.
   Accesses on other application threads during the round, a thread started in unwoven code, a
-  `ForkJoinTask`, a `SubmissionPublisher`'s subscriber (#2290), or a task
+  `ForkJoinTask` that is neither a `RecursiveTask` nor a `RecursiveAction` (a `CountedCompleter`, one made with
+  `ForkJoinTask.adapt`, one that overrides `exec`) or whose `compute` is in unwoven code, a `SubmissionPublisher`'s subscriber (#2290), or a task
   given to `execute` on a `ThreadPoolExecutor` subclass that overrides `execute`, `remove`,
   `shutdownNow`, `beforeExecute` or `afterExecute` outside `includes=`, or on a pool with a
   `PriorityBlockingQueue`, a `DelayQueue` or a queue built from scratch (#2227), included, are treated as

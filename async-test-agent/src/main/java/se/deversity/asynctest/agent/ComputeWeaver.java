@@ -1,0 +1,177 @@
+package se.deversity.asynctest.agent;
+
+import net.bytebuddy.asm.AsmVisitorWrapper;
+import net.bytebuddy.description.field.FieldDescription;
+import net.bytebuddy.description.field.FieldList;
+import net.bytebuddy.description.method.MethodList;
+import net.bytebuddy.description.type.TypeDescription;
+import net.bytebuddy.implementation.Implementation;
+import net.bytebuddy.jar.asm.ClassVisitor;
+import net.bytebuddy.jar.asm.ClassWriter;
+import net.bytebuddy.jar.asm.Label;
+import net.bytebuddy.jar.asm.MethodVisitor;
+import net.bytebuddy.jar.asm.Opcodes;
+import net.bytebuddy.jar.asm.Type;
+import net.bytebuddy.pool.TypePool;
+
+import java.util.concurrent.ForkJoinTask;
+import java.util.concurrent.RecursiveAction;
+import java.util.concurrent.RecursiveTask;
+
+/**
+ * Brackets the {@code compute()} of each {@code RecursiveTask} and {@code RecursiveAction} a woven class declares, so the
+ * thread that runs it works for the run that forked it (#2290).
+ *
+ * <p>A pool, and a thread that joins, run the very object the program forked, so it cannot be wrapped as an executor's task
+ * is. The woven {@code fork} leaves its hand-over with the task, and this weaver inserts {@code ALOAD 0; INVOKESTATIC
+ * computeStarting(ForkJoinTask)V} at the entry of {@code compute()} and {@code INVOKESTATIC computeEnded()V} before each
+ * return.
+ *
+ * <p>It is the one weaver that adds an exception handler. A {@code compute()} that throws fails its task and not its
+ * thread, which goes on to run others' tasks and must not do so for this run. The handler covers the whole body, comes
+ * last in the table, so the method's own are asked first, and calls {@code computeEnded} before it throws on what it
+ * caught. Its frame is written here, with no local and the one {@code Throwable} on the stack, which is right whatever
+ * the body has in its locals, so nothing has to be computed or loaded for it.
+ *
+ * <p>It goes first in the list of weavers: what the others put into the method is then inside its bracket.
+ */
+final class ComputeWeaver implements AsmVisitorWrapper {
+
+    static final String STARTING = "computeStarting";
+    static final String ENDED = "computeEnded";
+    static final String STARTING_DESCRIPTOR = "(Ljava/util/concurrent/ForkJoinTask;)V";
+
+    private static final Object[] NOTHING = {};
+    private static final Object[] ONE_THROWABLE = {"java/lang/Throwable"};
+
+    private final String hookOwner;
+
+    private ComputeWeaver(String hookOwner) {
+        this.hookOwner = hookOwner;
+    }
+
+    /**
+     * {@return the weaver, calling the hooks on {@code hooks}}
+     *
+     * @param hooks the class holding the hooks, resolved in the weaving class loader; one missing either is a version
+     *              skew between agent and library, refused here rather than woven into a call that fails in user code
+     */
+    static ComputeWeaver of(Class<?> hooks) {
+        try {
+            hooks.getMethod(STARTING, ForkJoinTask.class);
+            hooks.getMethod(ENDED);
+            return new ComputeWeaver(Type.getInternalName(hooks));
+        } catch (NoSuchMethodException e) {
+            throw new IllegalStateException("no compute hooks on " + hooks.getName()
+                    + "; agent and library versions disagree", e);
+        }
+    }
+
+    /** {@return whether {@code type} is a task whose {@code compute()} the JDK calls; one that cannot be resolved is not} */
+    static boolean isRecursive(TypeDescription type) {
+        try {
+            return !type.isInterface()
+                    && (type.isAssignableTo(RecursiveTask.class) || type.isAssignableTo(RecursiveAction.class));
+        } catch (RuntimeException | LinkageError unresolvable) { // NOPMD - an unresolvable type is left alone
+            return false;
+        }
+    }
+
+    @Override
+    public int mergeWriter(int flags) {
+        return flags | ClassWriter.COMPUTE_MAXS;
+    }
+
+    @Override
+    public int mergeReader(int flags) {
+        return flags;
+    }
+
+    @Override
+    public ClassVisitor wrap(TypeDescription instrumentedType,
+                             ClassVisitor classVisitor,
+                             Implementation.Context implementationContext,
+                             TypePool typePool,
+                             FieldList<FieldDescription.InDefinedShape> fields,
+                             MethodList<?> methods,
+                             int writerFlags,
+                             int readerFlags) {
+        if (!isRecursive(instrumentedType)) {
+            return classVisitor;
+        }
+        return new ClassVisitor(Opcodes.ASM9, classVisitor) {
+            private boolean hasFrames;
+
+            @Override
+            public void visit(int version, int access, String name, String signature, String superName, String[] interfaces) {
+                hasFrames = (version & 0xFFFF) >= Opcodes.V1_6;
+                super.visit(version, access, name, signature, superName, interfaces);
+            }
+
+            @Override
+            public MethodVisitor visitMethod(int access, String name, String descriptor,
+                                             String signature, String[] exceptions) {
+                MethodVisitor delegate = super.visitMethod(access, name, descriptor, signature, exceptions);
+                if (delegate == null || !"compute".equals(name) || !descriptor.startsWith("()")
+                        || (access & (Opcodes.ACC_STATIC | Opcodes.ACC_ABSTRACT | Opcodes.ACC_NATIVE | Opcodes.ACC_BRIDGE)) != 0) {
+                    return delegate;
+                }
+                return new Bracket(delegate, hookOwner, hasFrames);
+            }
+        };
+    }
+
+    /** Puts the hooks around one {@code compute()}. */
+    private static final class Bracket extends MethodVisitor {
+
+        private final String hookOwner;
+        private final boolean hasFrames;
+        private final Label start = new Label();
+        private boolean expanded;
+
+        Bracket(MethodVisitor delegate, String hookOwner, boolean hasFrames) {
+            super(Opcodes.ASM9, delegate);
+            this.hookOwner = hookOwner;
+            this.hasFrames = hasFrames;
+        }
+
+        @Override
+        public void visitCode() {
+            super.visitCode();
+            super.visitVarInsn(Opcodes.ALOAD, 0);
+            super.visitMethodInsn(Opcodes.INVOKESTATIC, hookOwner, STARTING, STARTING_DESCRIPTOR, false);
+            super.visitLabel(start);
+        }
+
+        @Override
+        public void visitFrame(int type, int numLocal, Object[] local, int numStack, Object[] stack) {
+            expanded |= type == Opcodes.F_NEW;
+            super.visitFrame(type, numLocal, local, numStack, stack);
+        }
+
+        @Override
+        public void visitInsn(int opcode) {
+            if (opcode >= Opcodes.IRETURN && opcode <= Opcodes.RETURN) {
+                ended();
+            }
+            super.visitInsn(opcode);
+        }
+
+        @Override
+        public void visitMaxs(int maxStack, int maxLocals) {
+            Label caught = new Label();
+            super.visitTryCatchBlock(start, caught, caught, null);
+            super.visitLabel(caught);
+            if (hasFrames) {
+                super.visitFrame(expanded ? Opcodes.F_NEW : Opcodes.F_FULL, 0, NOTHING, 1, ONE_THROWABLE);
+            }
+            ended();
+            super.visitInsn(Opcodes.ATHROW);
+            super.visitMaxs(maxStack, maxLocals);
+        }
+
+        private void ended() {
+            super.visitMethodInsn(Opcodes.INVOKESTATIC, hookOwner, ENDED, "()V", false);
+        }
+    }
+}

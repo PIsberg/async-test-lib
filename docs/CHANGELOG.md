@@ -15,7 +15,12 @@ Releases 1.13.2 and older are in [CHANGELOG-ARCHIVE.md](CHANGELOG-ARCHIVE.md).
   an `execute`, a `supplyAsync` or `runAsync` and a stage function only, so two such tasks could race on a field unseen. The caller comes
   after the tasks it waited for: all of an `invokeAll`, the one whose future it took from a completion service or from the queue it gave that, and of an `invokeAny` the one whose value it returned and, on a
   `ThreadPoolExecutor`, those that had failed before that, so a task that still runs when `invokeAny` returns can race with the caller. Each run of a periodic task comes after the one
-  before it, and a cancel orders nobody after a run, unless the pool made it because it was shut down. `ForkJoinTask`s and the subscribers of a `SubmissionPublisher` are still
+  before it, and a cancel orders nobody after a run, unless the pool made it because it was shut down. The subscribers of a `SubmissionPublisher` are still
+  not followed.
+
+- **A race between `RecursiveTask`s or `RecursiveAction`s is reported** (#2290). With `collections=true` the agent follows a task of a woven
+  class from its `fork`, `invoke`, `invokeAll` or `ForkJoinPool.submit`, `invoke` or `execute` to whoever joins it, so two tasks that update the
+  same field, or a task and the one that forked it before the `join`, are seen. A `CountedCompleter` and a task made with `ForkJoinTask.adapt` are still
   not followed.
 
 - **More ways to ask whether another thread is through order the one that asks.** With the agent, code that polled

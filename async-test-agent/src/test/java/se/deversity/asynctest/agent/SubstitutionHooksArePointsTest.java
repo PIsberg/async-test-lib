@@ -7,6 +7,7 @@ import net.bytebuddy.jar.asm.Opcodes;
 import org.junit.jupiter.api.Test;
 import se.deversity.asynctest.AgentCollectionHooks;
 import se.deversity.asynctest.AgentConcurrencyUtilHooks;
+import se.deversity.asynctest.AgentForkJoinHooks;
 import se.deversity.asynctest.AgentSharedInstanceHooks;
 import se.deversity.asynctest.telemetry.TelemetryRegistry;
 
@@ -82,6 +83,8 @@ class SubstitutionHooksArePointsTest {
             // Inserted at the entry and before each return of a TimerTask's run(), which the timer
             // thread calls, not the code under test (#1351).
             "timerTaskStarting", "timerTaskEnded", "futureTaskDone",
+            // Around a compute(), which the pool or a thread that joins calls (#2290).
+            "computeStarting", "computeEnded",
             // Called with what a take from a queue returned, after the point the take is (#2290).
             "tookFrom");
 
@@ -89,7 +92,7 @@ class SubstitutionHooksArePointsTest {
     void everyCollectionWeaverHookReachesAPoint() {
         List<String> missing = new ArrayList<>();
         for (Class<?> hooks : List.of(AgentCollectionHooks.class, AgentConcurrencyUtilHooks.class,
-                AgentSharedInstanceHooks.class)) {
+                AgentSharedInstanceHooks.class, AgentForkJoinHooks.class)) {
             ClassCalls calls = ClassCalls.of(hooks);
             for (String method : calls.publicStatic) {
                 String name = method.substring(0, method.indexOf('('));

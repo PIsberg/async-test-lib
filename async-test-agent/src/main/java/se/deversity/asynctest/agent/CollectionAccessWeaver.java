@@ -216,6 +216,9 @@ final class CollectionAccessWeaver {
     /** The library-side class holding the zip operation and close hooks (#2180). */
     private static final String CLOSE_HOOKS = LIBRARY_ROOT + "AgentCloseHooks";
 
+    /** The library-side class holding the fork and join hooks (#2290). */
+    private static final String FORK_JOIN_HOOKS = LIBRARY_ROOT + "AgentForkJoinHooks";
+
     /** The library-side class holding the thread start and daemon hooks. */
     private static final String THREAD_HOOKS = LIBRARY_ROOT + "AgentThreadHooks";
 
@@ -442,6 +445,7 @@ final class CollectionAccessWeaver {
         tables.put("THREAD_ENTRIES", THREAD_ENTRIES);
         tables.put("IO_ENTRIES", IO_ENTRIES);
         tables.put("CLOSE_ENTRIES", CLOSE_ENTRIES);
+        tables.put("FORK_JOIN_ENTRIES", FORK_JOIN_ENTRIES);
         return tables;
     }
 
@@ -1822,6 +1826,47 @@ final class CollectionAccessWeaver {
             Entry.call(Runtime.class, "gc", "runtimeGc"));
 
     /**
+     * The fork/join table (#2290): what hands a {@code ForkJoinTask} over, and what finds one done.
+     *
+     * <p>The task cannot be wrapped as an executor's is, so the hand-over is left with it and {@link ComputeWeaver} brackets
+     * the {@code compute()} that takes it. {@code get}, {@code isDone} and {@code cancel} are the {@code Future} rows of the
+     * coordination table. javac names the program's own class as the owner of most of these calls, the static
+     * {@code invokeAll} included.
+     */
+    private static final List<Entry> FORK_JOIN_ENTRIES = List.of(
+            Entry.call(java.util.concurrent.ForkJoinTask.class, "fork", "fork"),
+            Entry.call(java.util.concurrent.ForkJoinTask.class, "join", "join"),
+            Entry.call(java.util.concurrent.ForkJoinTask.class, "quietlyJoin", "quietlyJoin"),
+            Entry.call(java.util.concurrent.ForkJoinTask.class, "quietlyJoin", "quietlyJoin", long.class, TimeUnit.class),
+            Entry.call(java.util.concurrent.ForkJoinTask.class, "quietlyJoinUninterruptibly", "quietlyJoinUninterruptibly",
+                    long.class, TimeUnit.class),
+            Entry.call(java.util.concurrent.ForkJoinTask.class, "invoke", "invoke"),
+            Entry.call(java.util.concurrent.ForkJoinTask.class, "quietlyInvoke", "quietlyInvoke"),
+            Entry.staticCall(java.util.concurrent.ForkJoinTask.class, "invokeAll", "invokeAll",
+                    java.util.concurrent.ForkJoinTask.class, java.util.concurrent.ForkJoinTask.class),
+            Entry.staticCall(java.util.concurrent.ForkJoinTask.class, "invokeAll", "invokeAll",
+                    java.util.concurrent.ForkJoinTask[].class),
+            Entry.staticCall(java.util.concurrent.ForkJoinTask.class, "invokeAll", "invokeAll", Collection.class),
+            Entry.call(java.util.concurrent.ForkJoinTask.class, "isCompletedNormally", "isCompletedNormally"),
+            Entry.call(java.util.concurrent.ForkJoinTask.class, "isCompletedAbnormally", "isCompletedAbnormally"),
+            Entry.call(java.util.concurrent.ForkJoinTask.class, "getException", "getException"),
+            Entry.call(java.util.concurrent.ForkJoinTask.class, "complete", "complete", Object.class),
+            Entry.call(java.util.concurrent.ForkJoinTask.class, "completeExceptionally", "completeExceptionally",
+                    Throwable.class),
+            Entry.call(java.util.concurrent.ForkJoinTask.class, "quietlyComplete", "quietlyComplete"),
+            Entry.staticCall(java.util.concurrent.ForkJoinTask.class, "helpQuiesce", "helpQuiesce"),
+            Entry.call(java.util.concurrent.ForkJoinPool.class, "awaitQuiescence", "awaitQuiescence",
+                    long.class, TimeUnit.class),
+            Entry.call(java.util.concurrent.ForkJoinPool.class, "invoke", "poolInvoke", java.util.concurrent.ForkJoinTask.class),
+            Entry.call(java.util.concurrent.ForkJoinPool.class, "submit", "poolSubmit", java.util.concurrent.ForkJoinTask.class),
+            Entry.call(java.util.concurrent.ForkJoinPool.class, "lazySubmit", "poolLazySubmit",
+                    java.util.concurrent.ForkJoinTask.class),
+            Entry.call(java.util.concurrent.ForkJoinPool.class, "externalSubmit", "poolExternalSubmit",
+                    java.util.concurrent.ForkJoinTask.class),
+            Entry.call(java.util.concurrent.ForkJoinPool.class, "execute", "poolExecute",
+                    java.util.concurrent.ForkJoinTask.class));
+
+    /**
      * The close-race table (#2180): a {@code ZipFile}'s, a {@code RandomAccessFile}'s and a {@code Scanner}'s (#2206)
      * operations and {@code close()}, each made inside a bracket {@code ConcurrentCloseRaceDetector} judges.
      *
@@ -2672,6 +2717,20 @@ final class CollectionAccessWeaver {
      */
     static List<AsmVisitorWrapper> closeSubstitutions(Class<?> closeHooks) {
         return List.of(new SubstitutionWrapper(targets(CLOSE_ENTRIES, closeHooks)));
+    }
+
+    /** {@return the hook class name the forks and joins land in} */
+    static String forkJoinHooksClassName() {
+        return FORK_JOIN_HOOKS;
+    }
+
+    /**
+     * {@return the fork/join substitutions, as one visitor over the whole table}
+     *
+     * @param forkJoinHooks the class holding the hooks, resolved in the weaving class loader
+     */
+    static List<AsmVisitorWrapper> forkJoinSubstitutions(Class<?> forkJoinHooks) {
+        return List.of(new SubstitutionWrapper(targets(FORK_JOIN_ENTRIES, forkJoinHooks)));
     }
 
     /** {@return the hook class name the substituted zip operations and closes land in} */
