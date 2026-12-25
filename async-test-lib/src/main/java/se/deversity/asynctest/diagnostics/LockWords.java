@@ -89,21 +89,22 @@ public final class LockWords {
      * The calling thread found that a lock it took ({@link #taken}) is no longer its own, though it let go of none. When the
      * number is no lock, it comes after the store of the 0 it swapped from now on.
      *
-     * @param owner       the object the field belongs to; {@code null} is ignored
-     * @param field       the field's name
-     * @param isCountedOn whether the field holds another number than that lock would
+     * @param owner    the object the field belongs to; {@code null} is ignored
+     * @param field    the field's name
+     * @param isNoLock whether the field holds another number than that lock would, or is not taken for a lock any more
      * @since 1.17.0
      */
     @API(status = Status.INTERNAL)
-    public static void lost(@Nullable Object owner, String field, boolean isCountedOn) {
+    public static void lost(@Nullable Object owner, String field, boolean isNoLock) {
         if (owner != null) {
             ThreadClock me = HappensBefore.me();
             FieldClock clock = HappensBefore.fieldClock(me, owner, field);
-            if (isCountedOn) {
+            Stamp before = me.holds.drop(clock);
+            if (isNoLock) {
                 clock.freedBy(me.thread);
             }
             if (!clock.isHeld()) {
-                HappensBefore.acquireStamp(me, me.holds.drop(clock));
+                HappensBefore.acquireStamp(me, before);
             }
         }
     }
@@ -125,7 +126,7 @@ public final class LockWords {
 
     /**
      * The calling thread found {@code value} in {@code field} and not the 0 that it would have swapped a 1 for. It comes after
-     * the store of that, unless it is the 1 of a thread that holds the lock: which of them takes it first is up to the schedule.
+     * the store of that, unless it is the 1 by which a thread took the lock: which of them takes it first is up to the schedule.
      *
      * @param owner  the object the field belongs to; {@code null} is ignored
      * @param field  the field's name
@@ -138,8 +139,8 @@ public final class LockWords {
         if (owner != null) {
             ThreadClock me = HappensBefore.me();
             FieldClock clock = HappensBefore.fieldClock(me, owner, field);
-            // One that has just swapped the 1 in is listed until it is the holder.
-            if (value != 1L || (!clock.isHeld() && !clock.isBeingSwappedIn(HappensBefore.PRIMITIVE, 1L, me) && !clock.isHeld())) {
+            // One that has just swapped the 1 in is listed until it has taken the lock.
+            if (value != 1L || (!clock.isOneOfATaker() && !clock.isBeingSwappedIn(HappensBefore.PRIMITIVE, 1L, me) && !clock.isOneOfATaker())) {
                 HappensBefore.acquireVolatile(owner, field, value, before);
             }
         }

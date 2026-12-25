@@ -12,8 +12,13 @@ import se.deversity.asynctest.diagnostics.HeldLocks;
 import java.lang.invoke.MethodHandles;
 import java.lang.invoke.VarHandle;
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
 import java.util.function.BiConsumer;
 import java.util.function.BooleanSupplier;
 import java.util.function.Consumer;
@@ -247,6 +252,154 @@ class SpinLocksTest {
         HappensBefore.Stamp now = HappensBefore.current();
 
         assertEquals(now, HappensBefore.merged(now, giver.get()), "the 1 it took was not its own");
+    }
+
+    @Test
+    @DisplayName("a holder whose 1 another thread takes and puts back while it is about to swap it comes after that one")
+    void aTokenTakenAndPutBackMeanwhile() {
+        List<Consumer<AtomicInteger>> givings = List.of(token -> TelemetryRegistry.setAtomicInteger(token, 1),
+                token -> assertTrue(TelemetryRegistry.compareAndSetAtomicInteger(token, 0, 1)));
+        for (Consumer<AtomicInteger> giving : givings) {
+            AtomicInteger token = new AtomicInteger();
+            AtomicReference<HappensBefore.Stamp> other = new AtomicReference<>();
+            assertTrue(TelemetryRegistry.compareAndSetAtomicInteger(token, 0, 1));
+            assertTrue(NumberSwaps.swapValue(NumberSwaps.NumberIn.COUNTER, token, TelemetryRegistry.SLOT_VALUE, 1, 0, true, token::get, () -> {
+                onThread(() -> {
+                    assertTrue(TelemetryRegistry.compareAndSetAtomicInteger(token, 1, 0));
+                    other.set(HappensBefore.current());
+                    giving.accept(token);
+                });
+                return token.compareAndSet(1, 0);
+            }));
+            assertTrue(isAfter(other.get()), "giving " + givings.indexOf(giving) + ": the 1 it took was put there by the other");
+        }
+    }
+
+    @Test
+    @DisplayName("a try for a lock whose holder is about to store the 0 comes after nobody, as one that finds it held")
+    void aTryWhileTheHolderLetsGo() {
+        AtomicInteger number = new AtomicInteger();
+        AtomicBoolean flag = new AtomicBoolean();
+        Map<Object, Runnable> takings = new LinkedHashMap<>();
+        takings.put(number, () -> assertTrue(TelemetryRegistry.compareAndSetAtomicInteger(number, 0, 1)));
+        takings.put(flag, () -> assertTrue(TelemetryRegistry.compareAndSetAtomicBoolean(flag, false, true)));
+        for (Map.Entry<Object, Runnable> taking : takings.entrySet()) {
+            Object lock = taking.getKey();
+            AtomicReference<HappensBefore.Stamp> holder = new AtomicReference<>();
+            onThread(() -> {
+                holder.set(HappensBefore.current());
+                taking.getValue().run();
+                HappensBefore.releaseVolatile(lock, TelemetryRegistry.SLOT_VALUE, 0L); // and the 1 is there still
+            });
+            onThread(() -> {
+                assertFalse(lock == flag ? TelemetryRegistry.compareAndSetAtomicBoolean(flag, false, true)
+                        : TelemetryRegistry.compareAndSetAtomicInteger(number, 0, 1));
+                assertFalse(isAfter(holder.get()), lock.getClass() + ": another schedule has it take the lock first");
+            });
+        }
+
+        AtomicReference<HappensBefore.Stamp> closer = new AtomicReference<>();
+        onThread(() -> {
+            closer.set(HappensBefore.current());
+            TelemetryRegistry.setAtomicInteger(number, 1);
+        });
+        onThread(() -> {
+            assertFalse(TelemetryRegistry.compareAndSetAtomicInteger(number, 0, 1));
+            assertTrue(isAfter(closer.get()), "that 1 is nobody's lock");
+        });
+    }
+
+    @Test
+    @DisplayName("a holder that stalls between the swap that lets go of a lock and its release takes nothing from the next one")
+    void aHolderThatStallsAsItLetsGo() throws Exception {
+        ExecutorService next = Executors.newSingleThreadExecutor();
+        try {
+            AtomicInteger lock = new AtomicInteger();
+            AtomicReference<HappensBefore.Stamp> second = new AtomicReference<>();
+            assertTrue(TelemetryRegistry.compareAndSetAtomicInteger(lock, 0, 1));
+            HappensBefore.Stamp first = HappensBefore.current();
+            assertTrue(NumberSwaps.swapValue(NumberSwaps.NumberIn.COUNTER, lock, TelemetryRegistry.SLOT_VALUE, 1, 0, true, lock::get, () -> {
+                boolean won = lock.compareAndSet(1, 0);
+                finish(next.submit(() -> {
+                    second.set(HappensBefore.current());
+                    assertTrue(TelemetryRegistry.compareAndSetAtomicInteger(lock, 0, 1)); // waits for a while, not for ever
+                    assertFalse(isAfter(first), "the next holder after the first");
+                }));
+                return won;
+            }));
+            assertFalse(isAfter(second.get()), "the first holder after the next");
+            finish(next.submit(() -> assertTrue(TelemetryRegistry.compareAndSetAtomicInteger(lock, 1, 0))));
+            onThread(() -> {
+                assertTrue(TelemetryRegistry.compareAndSetAtomicInteger(lock, 0, 1));
+                assertFalse(isAfter(first), "a third one after the first");
+                assertFalse(isAfter(second.get()), "a third one after the next");
+            });
+        } finally {
+            next.shutdownNow();
+        }
+    }
+
+    @Test
+    @DisplayName("a swap whose thread stalls before its release comes after nobody who has stored what it expected since")
+    void aSwapThatIsUndoneWhileItsThreadStalls() {
+        AtomicInteger number = new AtomicInteger(3);
+        AtomicReference<HappensBefore.Stamp> undoing = new AtomicReference<>();
+        assertTrue(NumberSwaps.swapValue(NumberSwaps.NumberIn.COUNTER, number, TelemetryRegistry.SLOT_VALUE, 3, 4, true, number::get, () -> {
+            boolean won = number.compareAndSet(3, 4);
+            onThread(() -> {
+                undoing.set(HappensBefore.current());
+                assertTrue(TelemetryRegistry.compareAndSetAtomicInteger(number, 4, 3));
+            });
+            return won;
+        }));
+        assertFalse(isAfter(undoing.get()), "a number");
+
+        AtomicReference<Object> slot = new AtomicReference<>("off");
+        assertTrue(ReferenceSwaps.swapReference(ReferenceSwaps.ReferenceIn.ATOMIC, slot, null, 0, TelemetryRegistry.SLOT_VALUE, null,
+                "off", "on", true, (holder, selector, index) -> slot.get(), (holder, selector, index, expected, update) -> {
+                    boolean won = slot.compareAndSet(expected, update);
+                    onThread(() -> {
+                        undoing.set(HappensBefore.current());
+                        assertTrue(TelemetryRegistry.compareAndSetAtomicReference(slot, "on", "off"));
+                    });
+                    return won;
+                }));
+        assertFalse(isAfter(undoing.get()), "a reference");
+    }
+
+    @Test
+    @DisplayName("a holder whose lock was counted on in attempts that lost comes after whoever published the 0")
+    void aZeroThatManyAttemptsPushedOut() {
+        AtomicInteger busy = new AtomicInteger();
+        AtomicReference<HappensBefore.Stamp> earlier = new AtomicReference<>();
+        onThread(() -> {
+            earlier.set(HappensBefore.current());
+            TelemetryRegistry.setAtomicInteger(busy, 5);
+            assertTrue(TelemetryRegistry.compareAndSetAtomicInteger(busy, 5, 0));
+            assertTrue(TelemetryRegistry.compareAndSetAtomicInteger(busy, 0, 1));
+            TelemetryRegistry.setAtomicInteger(busy, 0);
+        });
+        onThread(() -> {
+            for (int i = 0; i < 8; i++) { // more than a number keeps
+                HappensBefore.releaseVolatile(busy, TelemetryRegistry.SLOT_VALUE, 7L);
+            }
+        });
+        assertTrue(TelemetryRegistry.compareAndSetAtomicInteger(busy, 0, 1));
+        assertTrue(isAfter(earlier.get()));
+    }
+
+    /** {@return whether the calling thread comes after what the thread of {@code other} had done by that} */
+    private static boolean isAfter(HappensBefore.Stamp other) {
+        HappensBefore.Stamp now = HappensBefore.current();
+        return now.equals(HappensBefore.merged(now, other));
+    }
+
+    private static void finish(Future<?> work) {
+        try {
+            work.get(10, TimeUnit.SECONDS);
+        } catch (Exception e) {
+            throw new IllegalStateException(e);
+        }
     }
 
     private static void onThread(Runnable work) {

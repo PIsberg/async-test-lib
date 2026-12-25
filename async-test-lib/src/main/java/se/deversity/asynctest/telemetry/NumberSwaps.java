@@ -135,8 +135,8 @@ final class NumberSwaps {
         try {
             won = swap.getAsBoolean();
             if (won) {
-                // Another thread may have taken the 1 and put its own there since this one looked.
-                boolean own = isOwn && LockWords.isHeld(owner, field);
+                // Another thread may have taken the 1 and put its own there since this one looked, or taken the lock by now.
+                boolean own = isOwn && (LockWords.isHeld(owner, field) || HappensBefore.isSwapOverrun());
                 late = reads && !own && !HappensBefore.acquireVolatileIfReleased(owner, field, expected);
                 if (own && update == 0L) {
                     LockWords.freed(owner, field);

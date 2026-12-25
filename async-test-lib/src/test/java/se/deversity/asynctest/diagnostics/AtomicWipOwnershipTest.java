@@ -376,6 +376,46 @@ class AtomicWipOwnershipTest {
     }
 
     @Test
+    @DisplayName("so does one that takes any number of flags meanwhile, each set free once before, whether they are let go of or not")
+    void anOwnerThatTakesOtherFlagsIsOrdered() throws Exception {
+        for (int flags : new int[] {1, 8, 100}) {
+            for (boolean countedFirst : new boolean[] {false, true}) {
+                for (boolean cleared : new boolean[] {false, true}) {
+                    Counter busy = Counter.locks().get(0);
+                    List<Counter> scheduled = new ArrayList<>();
+                    for (int i = 0; i < flags; i++) {
+                        scheduled.add(Counter.flag(true));
+                    }
+                    Moment last = onThread(out -> {
+                        scheduled.forEach(flag -> flag.set().accept(0));
+                        assertTrue(busy.swap().test(0, 1));
+                        out.set(looks());
+                        busy.lower().run();
+                    });
+                    Moment owner = onThread(out -> {
+                        assertTrue(busy.swap().test(0, 1));
+                        if (countedFirst) {
+                            elsewhere(busy.raise());
+                        }
+                        for (Counter flag : scheduled) {
+                            assertTrue(flag.swap().test(0, 1));
+                            if (cleared) {
+                                elsewhere(() -> flag.set().accept(0));
+                            }
+                        }
+                        if (!countedFirst) {
+                            elsewhere(busy.raise());
+                        }
+                        out.set(looks());
+                    });
+                    assertTrue(ordered(last, owner), flags + " flags" + (cleared ? " that others clear" : "")
+                            + ", counted on " + (countedFirst ? "before" : "after"));
+                }
+            }
+        }
+    }
+
+    @Test
     @DisplayName("so does an owner that stores another number itself")
     void anOwnerThatCountsOnItselfIsOrdered() throws Exception {
         for (Counter state : Counter.locks()) {

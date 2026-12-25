@@ -707,7 +707,8 @@ final class SpinLocks {
          *
          * <p>Once another thread has counted on from the holder's 1 it does not: a futex lock's 2 says that somebody waits,
          * a drain loop's that there is more to do. The lock leaves the holder's set then, and what the holder does from there on
-         * is under no lock that the accesses of earlier holders share. So it comes after them as whoever reads their 0 does.
+         * is under no lock that the accesses of earlier holders share. So it comes after them as whoever reads their 0 does. The
+         * same goes for a flag that is taken for no lock any more ({@link FlagUse}, {@link AtomicHolds}).
          *
          * <p>Allocation-free but for that: one atomic read, a weak-reference read and one read of the
          * flag through the same handle, updater or atomic the acquire used.
@@ -717,10 +718,10 @@ final class SpinLocks {
             Stamp current = holder.get();
             FlagUse flag = use;
             int now = now();
-            boolean isHeld = now == 1 && current != null && current.threadId == Thread.currentThread().threadId()
-                    && (flag == null || !flag.isOneShot());
+            boolean isAnothers = current != null && current.threadId != Thread.currentThread().threadId();
+            boolean isHeld = now == 1 && current != null && !isAnothers && (flag == null || !flag.isOneShot());
             if (!isHeld) {
-                LockWords.lost(subject.get(), field, now != 0 && now != 1);
+                LockWords.lost(subject.get(), field, now != 0 && (now != 1 || !isAnothers));
             }
             return isHeld;
         }

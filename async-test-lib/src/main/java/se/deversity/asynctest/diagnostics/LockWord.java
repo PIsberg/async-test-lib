@@ -36,6 +36,12 @@ abstract class LockWord extends CounterKind {
     /** The id of the thread that swapped a 1 for the 0, while no thread has stored another number since; 0 for nobody. */
     private volatile long holder;
 
+    /**
+     * Whether the last 1 is that of a thread that took the lock. It is there for a moment yet when nobody holds the lock any more:
+     * a store of the 0 is released before it is made.
+     */
+    private volatile boolean isOneOfATaker;
+
     /** Everything published up to the last store of a 0 that let go of no lock; {@code null} before the first. */
     private volatile @Nullable Stamp opened;
 
@@ -54,8 +60,16 @@ abstract class LockWord extends CounterKind {
         return holder != 0L;
     }
 
+    /** {@return whether a 1 that a thread finds in the field says that another one holds the lock, or is letting go of it} */
+    final boolean isOneOfATaker() {
+        return isHeld() || isOneOfATaker;
+    }
+
     /** {@code thread} has swapped a 1 for the 0, and is about to release that 1. */
     final void takenBy(long thread) {
+        if (!isOneOfATaker) {
+            isOneOfATaker = true;
+        }
         holder = thread;
     }
 
@@ -72,7 +86,10 @@ abstract class LockWord extends CounterKind {
      */
     final boolean stored(long thread, long value, Stamp published) {
         if (value == 1L) {
-            return false; // of a holder, or of one who waits for the lock and stores the 1 again
+            if (isOneOfATaker && !isHeld()) {
+                isOneOfATaker = false;
+            }
+            return false; // of a holder, or of one who waits for the lock and stores the 1 again, when somebody holds it
         }
         if (value == 0L && isHeldBy(thread)) {
             freedBy(thread);

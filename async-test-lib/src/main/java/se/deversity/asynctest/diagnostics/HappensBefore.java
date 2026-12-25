@@ -862,11 +862,24 @@ public final class HappensBefore {
         }
         ThreadClock me = CLOCKS.get();
         FieldClock clock = fieldClock(me, owner, field);
-        if (clock.isBeingSwappedIn(announced, announcedBits, me)) {
-            return false;
+        boolean isComing = clock.isBeingSwappedIn(announced, announcedBits, me);
+        Stamp published = isComing ? null : clock.publishedBy(bits, value, reference);
+        if (me.isOverrun()) {
+            return true; // that may have been stored since, by one that saw what this swap stored
         }
-        acquireStamp(me, clock.publishedBy(bits, value, reference));
-        return true;
+        acquireStamp(me, published);
+        return !isComing;
+    }
+
+    /**
+     * {@return whether another thread has seen what the calling thread's swap stored, and gone on without its release} The
+     * calling thread has stalled then, and what is released by now may have come after its swap.
+     *
+     * @since 1.17.0
+     */
+    @API(status = Status.INTERNAL)
+    public static boolean isSwapOverrun() {
+        return CLOCKS.get().isOverrun();
     }
 
     /** What a swap announces in the place of a {@code null} reference. */
@@ -2391,6 +2404,9 @@ public final class HappensBefore {
                         } else if (System.nanoTime() - deadline > 0L) {
                             Stamp announced = swapper.current;
                             boolean other = releasedAfter(swapper.swappingAfter, value, bits);
+                            if (!other) {
+                                swapper.overrun = attempt; // before this thread does anything that it might take for the past
+                            }
                             return swapper.isSwapping(attempt, value, bits) && link.get(i) == swapper // NOPMD CompareObjectsWithEquals - identity is the point
                                     && !other && !(isLock && isHeldBy(swapper.thread)) ? announced : null;
                         }
@@ -2711,6 +2727,9 @@ public final class HappensBefore {
         /** How many swaps this thread has announced, which tells one attempt from the next. Written first. */
         volatile int swaps;
 
+        /** The last of them that another thread has given up waiting for. Written by those. */
+        volatile int overrun;
+
         /** The table that lists this thread while it swaps. Read and written by the owning thread only. */
         @Nullable Swappers swappingInto;
 
@@ -2725,6 +2744,11 @@ public final class HappensBefore {
         @SuppressWarnings("ReferenceEquality") // the very object swapped
         boolean isSwapping(int attempt, Object value, long bits) {
             return swapping == value && swappingBits == bits && swaps == attempt; // NOPMD CompareObjectsWithEquals - identity is the point
+        }
+
+        /** {@return whether another thread has given up waiting for the swap that this one has announced} Asked by this one only. */
+        boolean isOverrun() {
+            return swappingInto != null && overrun == swaps;
         }
 
         void forgetRelease() {

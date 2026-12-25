@@ -4,6 +4,8 @@ import se.deversity.asynctest.diagnostics.HappensBefore.Stamp;
 
 import org.jspecify.annotations.Nullable;
 
+import java.util.Arrays;
+
 /**
  * The numbers a thread has taken for locks, each with what the 0 had published that it swapped its 1 for.
  *
@@ -15,8 +17,14 @@ import org.jspecify.annotations.Nullable;
  */
 final class Holds {
 
-    /** How many are kept. A flag that is set once and never cleared stays one, so the oldest makes room. */
-    private static final int MOST = 8;
+    /** How many there is room for at first. */
+    private static final int FEW = 8;
+
+    /**
+     * How many are kept, twice what a thread's lockset does: what leaves that is dropped here too ({@link LockWords#lost}). The
+     * oldest is the one that matters most, such as the counter of a drain loop whose owner sets a flag for each of many others.
+     */
+    private static final int MOST = 2 * HeldLocks.MAX_DEPTH;
 
     private @Nullable LockWord @Nullable [] words;
     private @Nullable Stamp @Nullable [] published;
@@ -34,14 +42,16 @@ final class Holds {
         LockWord[] held = words;
         Stamp[] stamps = published;
         if (held == null || stamps == null) {
-            held = new LockWord[MOST];
-            stamps = new Stamp[MOST];
-            words = held;
-            published = stamps;
-        }
-        if (size == MOST) {
+            held = new LockWord[FEW];
+            stamps = new Stamp[FEW];
+        } else if (size == MOST) {
             removeAt(0, held, stamps);
+        } else if (size == held.length) {
+            held = Arrays.copyOf(held, size * 2);
+            stamps = Arrays.copyOf(stamps, size * 2);
         }
+        words = held;
+        published = stamps;
         held[size] = word;
         stamps[size] = before;
         size++;
