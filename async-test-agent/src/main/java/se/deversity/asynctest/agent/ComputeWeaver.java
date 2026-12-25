@@ -59,9 +59,8 @@ final class ComputeWeaver implements AsmVisitorWrapper {
     private static final String DRAIN = "drainTasksTo";
     private static final String DRAIN_DESCRIPTOR = "(Ljava/util/Collection;)I";
     private static final String COLLECTING = "collecting";
-    private static final String COLLECTING_DESCRIPTOR = "(Ljava/util/Collection;)Ljava/util/Collection;";
+    private static final String COLLECTING_BY_DESCRIPTOR = "(Ljava/util/Collection;Ljava/lang/Class;)Ljava/util/Collection;";
     private static final String COLLECTING_OF_POOL_DESCRIPTOR = "(Ljava/lang/Object;Ljava/util/Collection;)Ljava/util/Collection;";
-    private static final String POOL = Type.getInternalName(ForkJoinPool.class);
 
     private static final Object[] NOTHING = {};
     private static final Object[] ONE_THROWABLE = {"java/lang/Throwable"};
@@ -83,7 +82,7 @@ final class ComputeWeaver implements AsmVisitorWrapper {
             hooks.getMethod(STARTING, ForkJoinTask.class);
             hooks.getMethod(ENDED);
             hooks.getMethod(POLLED, ForkJoinTask.class);
-            hooks.getMethod(COLLECTING, Collection.class);
+            hooks.getMethod(COLLECTING, Collection.class, Class.class);
             hooks.getMethod(COLLECTING, Object.class, Collection.class);
             return new ComputeWeaver(Type.getInternalName(hooks));
         } catch (NoSuchMethodException e) {
@@ -135,17 +134,20 @@ final class ComputeWeaver implements AsmVisitorWrapper {
         boolean recursive = isRecursive(instrumentedType);
         return new ClassVisitor(Opcodes.ASM9, classVisitor) {
             private boolean hasFrames;
+            private boolean loadsClasses;
 
             @Override
             public void visit(int version, int access, String name, String signature, String superName, String[] interfaces) {
                 hasFrames = (version & 0xFFFF) >= Opcodes.V1_6;
+                loadsClasses = (version & 0xFFFF) >= Opcodes.V1_5;
                 super.visit(version, access, name, signature, superName, interfaces);
             }
 
             @Override
             public MethodVisitor visitMethod(int access, String name, String descriptor,
                                              String signature, String[] exceptions) {
-                MethodVisitor polls = new Polls(super.visitMethod(access, name, descriptor, signature, exceptions), hookOwner);
+                MethodVisitor polls = new Polls(super.visitMethod(access, name, descriptor, signature, exceptions), hookOwner,
+                        loadsClasses);
                 return !recursive || !"compute".equals(name) || !descriptor.startsWith("()")
                         || (access & (Opcodes.ACC_STATIC | Opcodes.ACC_ABSTRACT | Opcodes.ACC_NATIVE | Opcodes.ACC_BRIDGE)) != 0
                         ? polls : new Bracket(polls, hookOwner, hasFrames);
@@ -157,11 +159,14 @@ final class ComputeWeaver implements AsmVisitorWrapper {
     private static final class Polls extends MethodVisitor {
 
         private final String hookOwner;
+        private final boolean loadsClasses;
         private int deeper;
 
-        Polls(MethodVisitor delegate, String hookOwner) {
+        /** @param loadsClasses whether the class file is of a version that has constants for classes */
+        Polls(MethodVisitor delegate, String hookOwner, boolean loadsClasses) {
             super(Opcodes.ASM9, delegate);
             this.hookOwner = hookOwner;
+            this.loadsClasses = loadsClasses;
         }
 
         @Override
@@ -173,8 +178,10 @@ final class ComputeWeaver implements AsmVisitorWrapper {
                     super.visitMethodInsn(Opcodes.INVOKESTATIC, hookOwner, COLLECTING, COLLECTING_OF_POOL_DESCRIPTOR, false);
                     super.visitInsn(Opcodes.SWAP);
                     super.visitInsn(Opcodes.POP);
-                } else if (opcode == Opcodes.INVOKESPECIAL && POOL.equals(owner)) {
-                    super.visitMethodInsn(Opcodes.INVOKESTATIC, hookOwner, COLLECTING, COLLECTING_DESCRIPTOR, false);
+                } else if (opcode == Opcodes.INVOKESPECIAL && loadsClasses) {
+                    deeper = Math.max(deeper, 1);
+                    super.visitLdcInsn(Type.getObjectType(owner));
+                    super.visitMethodInsn(Opcodes.INVOKESTATIC, hookOwner, COLLECTING, COLLECTING_BY_DESCRIPTOR, false);
                 }
             }
             super.visitMethodInsn(opcode, owner, name, descriptor, isInterface);

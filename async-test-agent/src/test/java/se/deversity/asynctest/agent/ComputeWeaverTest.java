@@ -55,8 +55,8 @@ class ComputeWeaverTest {
             CALLED.add(task == null ? "polled nothing" : "polled");
         }
 
-        public static Collection<Object> collecting(Collection<Object> tasks) {
-            CALLED.add("collecting " + tasks);
+        public static Collection<Object> collecting(Collection<Object> tasks, Class<?> by) {
+            CALLED.add("collecting " + tasks + " by " + by.getName().replaceAll(".*[.$]", ""));
             return tasks;
         }
 
@@ -95,6 +95,18 @@ class ComputeWeaverTest {
 
         public long allByTheJdk(Collection<ForkJoinTask<?>> tasks) {
             return 7L + super.drainTasksTo(tasks);
+        }
+    }
+
+    /** One further down, whose superclass inherits the method. */
+    public static class HandingOn extends HandingOut {
+        public HandingOn(Integer way) {
+            super(way);
+        }
+
+        @Override
+        protected int drainTasksTo(Collection<? super ForkJoinTask<?>> tasks) {
+            return super.drainTasksTo(tasks);
         }
     }
 
@@ -204,7 +216,7 @@ class ComputeWeaverTest {
         ClassLoader loader = new ByteArrayClassLoader.ChildFirst(ComputeWeaverTest.class.getClassLoader(),
                 Map.of(Shapes.class.getName(), woven(Shapes.class), Above.class.getName(), woven(Above.class),
                         Empty.class.getName(), woven(Empty.class), Taking.class.getName(), woven(Taking.class),
-                        HandingOut.class.getName(), woven(HandingOut.class),
+                        HandingOut.class.getName(), woven(HandingOut.class), HandingOn.class.getName(), woven(HandingOn.class),
                         Helped.class.getName(), woven(Helped.class), Tank.class.getName(), woven(Tank.class)),
                 ByteArrayClassLoader.PersistenceHandler.MANIFEST);
         return loader.loadClass(type.getName()).getConstructor(Integer.class).newInstance(way);
@@ -259,7 +271,12 @@ class ComputeWeaverTest {
             assertEquals(7L, pool.getClass().getMethod("all", Collection.class).invoke(pool, new ArrayList<>()));
             assertEquals(7L, pool.getClass().getMethod("allByTheJdk", Collection.class).invoke(pool, new ArrayList<>()));
         }
-        assertEquals(List.of("collecting [] of HandingOut", "collecting []"), List.copyOf(CALLED));
+        assertEquals(List.of("collecting [] of HandingOut", "collecting [] by ForkJoinPool"), List.copyOf(CALLED));
+        CALLED.clear();
+        try (ForkJoinPool pool = (ForkJoinPool) made(HandingOn.class, 0)) {
+            assertEquals(7L, pool.getClass().getMethod("all", Collection.class).invoke(pool, new ArrayList<>()));
+        }
+        assertEquals(List.of("collecting [] of HandingOn", "collecting [] by HandingOut"), List.copyOf(CALLED));
     }
 
     @Test

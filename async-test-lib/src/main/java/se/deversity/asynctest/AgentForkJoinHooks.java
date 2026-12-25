@@ -229,18 +229,20 @@ public final class AgentForkJoinHooks {
      * @return what to call it with instead: {@code tasks} itself, unless the JDK's own method is to fill it
      */
     public static @Nullable Collection<Object> collecting(@Nullable Object pool, @Nullable Collection<Object> tasks) {
-        return pool instanceof ForkJoinPool && DRAINS_AS_THE_JDK.get(pool.getClass()) ? collecting(tasks) : tasks;
+        return pool instanceof ForkJoinPool ? collecting(tasks, pool.getClass()) : tasks;
     }
 
     /**
-     * Called with the collection that {@code ForkJoinPool}'s own {@code drainTasksTo} is about to fill. The thread that calls it
-     * comes after the ones that put those tasks into the pool.
+     * Called with the collection that a {@code super.drainTasksTo} is about to be called with. The thread that calls it comes
+     * after the ones that put the tasks into the pool, which the JDK's own method hands out. One of the program's, in a class
+     * between, may do anything with the collection, and calls the JDK's in turn if it does.
      *
      * @param tasks the collection
-     * @return one that adds to it
+     * @param by    the class whose method it is, or inherits
+     * @return what to call it with instead, as {@link #collecting(Object, Collection)}
      */
-    public static @Nullable Collection<Object> collecting(@Nullable Collection<Object> tasks) {
-        return tasks == null ? null : new Collecting(tasks); // NOPMD ReturnEmptyCollectionRatherThanNull - the JDK is to throw for it
+    public static @Nullable Collection<Object> collecting(@Nullable Collection<Object> tasks, Class<?> by) {
+        return tasks == null || !DRAINS_AS_THE_JDK.get(by) ? tasks : new Collecting(tasks);
     }
 
     /**

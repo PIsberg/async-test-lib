@@ -748,11 +748,15 @@ class AgentForkJoinHooksTest {
     }
 
     /** A pool with a way of its own to hand out what is queued in it. */
-    private static final class DrainsItself extends ForkJoinPool {
+    private static class DrainsItself extends ForkJoinPool {
         @Override
         protected int drainTasksTo(Collection<? super ForkJoinTask<?>> tasks) {
             return tasks.size();
         }
+    }
+
+    /** One that inherits such a way. */
+    private static final class DrainsAsItsSuperclass extends DrainsItself {
     }
 
     @Test
@@ -768,7 +772,14 @@ class AgentForkJoinHooksTest {
             assertSame(into, AgentForkJoinHooks.collecting(own, into));
             assertSame(into, AgentForkJoinHooks.collecting("no pool", into));
             assertNull(AgentForkJoinHooks.collecting(one, null));
-            assertNull(AgentForkJoinHooks.collecting(null));
+            assertSame(into, AgentForkJoinHooks.collecting(into, DrainsAsItsSuperclass.class));
+            assertNull(AgentForkJoinHooks.collecting(null, ForkJoinPool.class));
+            for (Class<?> by : List.of(ForkJoinPool.class, Draining.class)) {
+                Collection<Object> filledBySuper = AgentForkJoinHooks.collecting(into, by);
+                assertNotNull(filledBySuper);
+                assertTrue(filledBySuper.add(task));
+            }
+            assertEquals(List.of(task, task, task), into.added);
         }
     }
 
