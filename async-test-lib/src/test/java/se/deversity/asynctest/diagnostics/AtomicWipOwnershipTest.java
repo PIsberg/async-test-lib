@@ -332,6 +332,147 @@ class AtomicWipOwnershipTest {
         }
     }
 
+    /** What the calling thread has done by now, asked as the recording of an access does: first the lockset, then the clock. */
+    private static Moment looks() {
+        HeldLocks.anyHeld();
+        return Moment.now();
+    }
+
+    @Test
+    @DisplayName("an owner whose counter others count on comes after the last one, however many they are and whatever it does next")
+    void anOwnerThatIsCountedOnIsOrdered() throws Exception {
+        for (int others = 1; others <= 8; others++) {
+            int raised = others;
+            for (boolean tryFirst : new boolean[] {false, true}) {
+                for (Counter busy : Counter.locks()) {
+                    String name = busy.name() + ", counted on " + others + " times" + (tryFirst ? ", each after a swap that lost" : "");
+                    Moment last = onThread(out -> {
+                        assertTrue(busy.swap().test(0, 1));
+                        out.set(looks());
+                        busy.lower().run();
+                    });
+                    AtomicReference<Moment> lowered = new AtomicReference<>();
+                    Moment owner = onThread(out -> {
+                        assertTrue(busy.swap().test(0, 1));
+                        for (int i = 0; i < raised; i++) {
+                            elsewhere(() -> {
+                                if (tryFirst) {
+                                    assertFalse(busy.swap().test(0, 1));
+                                }
+                                busy.raise().run();
+                            });
+                        }
+                        out.set(looks());
+                        busy.lower().run();
+                        lowered.set(looks());
+                        busy.set().accept(0);
+                    });
+
+                    assertTrue(ordered(last, owner), name + ": no access of the owner is under a lock from there on");
+                    assertTrue(ordered(last, lowered.get()), name + ": nor once it has counted down");
+                }
+            }
+        }
+    }
+
+    @Test
+    @DisplayName("so does an owner that stores another number itself")
+    void anOwnerThatCountsOnItselfIsOrdered() throws Exception {
+        for (Counter state : Counter.locks()) {
+            Map<String, Runnable> steps = new LinkedHashMap<>();
+            steps.put("set(2)", () -> state.set().accept(2));
+            steps.put("getAndSet(2)", () -> state.exchange().accept(2));
+            steps.put("a swap from 1 to 2", () -> assertTrue(state.swap().test(1, 2)));
+            steps.put("a raise", state.raise());
+            for (Map.Entry<String, Runnable> step : steps.entrySet()) {
+                Moment last = onThread(out -> {
+                    assertTrue(state.swap().test(0, 1));
+                    out.set(looks());
+                    state.set().accept(0);
+                });
+                Moment owner = onThread(out -> {
+                    assertTrue(state.swap().test(0, 1));
+                    step.getValue().run();
+                    out.set(looks());
+                    state.set().accept(0);
+                });
+                assertTrue(ordered(last, owner), state.name() + ": " + step.getKey());
+            }
+        }
+    }
+
+    @Test
+    @DisplayName("a token that is there while the slot holds a 1: whoever swaps the 1 for a 0 comes after the one that put it there")
+    void aTokenIsHandedOn() throws Exception {
+        for (Counter token : freeLocks()) {
+            Map<String, Runnable> giving = new LinkedHashMap<>();
+            giving.put("a swap from 0 to 1", () -> assertTrue(token.swap().test(0, 1)));
+            giving.put("set(1)", () -> token.set().accept(1));
+            giving.put("getAndSet(1)", () -> token.exchange().accept(1));
+            giving.put("a raise", token.raise());
+            for (Map.Entry<String, Runnable> give : giving.entrySet()) {
+                token.set().accept(0);
+                AtomicReference<Moment> other = new AtomicReference<>();
+                Moment first = onThread(out -> {
+                    assertTrue(token.swap().test(0, 1)); // puts it there
+                    elsewhere(() -> {
+                        assertTrue(token.swap().test(1, 0));
+                        other.set(Moment.now());
+                        give.getValue().run();
+                    });
+                    assertTrue(token.swap().test(1, 0));
+                    out.set(Moment.now());
+                });
+                assertTrue(ordered(other.get(), first), token.name() + " given back by " + give.getKey());
+            }
+        }
+    }
+
+    @Test
+    @DisplayName("a swap from 0 to 1 that finds another number comes after its store, and one that finds a held lock after nobody")
+    void aClaimThatIsLost() throws Exception {
+        for (Counter state : Counter.locks()) {
+            for (int found : new int[] {2, -1, 1}) {
+                Moment stored = onThread(out -> {
+                    out.set(Moment.now());
+                    state.set().accept(found);
+                });
+                Moment loser = onThread(out -> {
+                    assertFalse(state.swap().test(0, 1));
+                    out.set(Moment.now());
+                });
+                assertTrue(ordered(stored, loser), state.name() + " holds a " + found);
+            }
+        }
+        for (Counter lock : freeLocks()) {
+            Moment holder = onThread(out -> {
+                out.set(Moment.now());
+                assertTrue(lock.swap().test(0, 1));
+            });
+            Moment loser = onThread(out -> {
+                assertFalse(lock.swap().test(0, 1));
+                out.set(Moment.now());
+            });
+            assertFalse(ordered(holder, loser), lock.name() + ": another schedule has it take the lock first");
+        }
+    }
+
+    @Test
+    @DisplayName("a flag taken by getAndSet(true) is a lock to whoever takes it by a swap next")
+    void aFlagIsTakenEitherWay() throws Exception {
+        AtomicBoolean flag = new AtomicBoolean();
+        Moment holder = onThread(out -> {
+            out.set(Moment.now());
+            assertFalse(TelemetryRegistry.getAndSetAtomicBoolean(flag, true));
+            TelemetryRegistry.setAtomicBoolean(flag, false);
+        });
+        Moment next = onThread(out -> {
+            assertTrue(TelemetryRegistry.compareAndSetAtomicBoolean(flag, false, true));
+            out.set(Moment.now());
+        });
+        assertFalse(ordered(holder, next), "another schedule has them the other way round");
+    }
+
     @Test
     @DisplayName("a lock is one while others try to take it, and a drain loop's counter while others only count on it is none")
     void whatOthersDoWhileItIsHeld() throws Exception {

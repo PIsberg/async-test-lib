@@ -272,6 +272,11 @@ public final class HappensBefore {
     /** Each thread's clock, created at its first synchronization event or stamp. */
     private static final ThreadLocal<ThreadClock> CLOCKS = ThreadLocal.withInitial(HappensBefore::start);
 
+    /** {@return the calling thread's clock} */
+    static ThreadClock me() {
+        return CLOCKS.get();
+    }
+
     /** Every thread's clock, so {@link #join} can read a finished thread's final one. */
     private static final Map<Thread, ThreadClock> THREADS =
             Collections.synchronizedMap(new WeakHashMap<>());
@@ -502,6 +507,7 @@ public final class HappensBefore {
         FieldRelease installed = clock.release(me.current, value, known, stored, reference, attempted);
         if (!reference) {
             me.letGo = clock.stored(me.thread, value, installed == null ? me.current : installed.stamp); // an unknown one may be the 0
+            acquireStamp(me, me.holds.stored(clock, value, me.letGo));
         }
         me.lastVolatileClock = attempted ? clock : null;
         me.lastVolatileRelease = attempted ? installed : null;
@@ -735,85 +741,6 @@ public final class HappensBefore {
     }
 
     /**
-     * {@return whether the calling thread took {@code field} of {@code owner} as a lock ({@link #lockTaken}) and nobody has
-     * stored another number since} The 1 it holds is then the thread's own, and reading it orders the thread after nobody.
-     *
-     * @param owner the object the field belongs to; {@code null} is ignored
-     * @param field the field's name; {@code null} is ignored
-     * @since 1.17.0
-     */
-    @API(status = Status.INTERNAL)
-    public static boolean holdsLock(@Nullable Object owner, @Nullable String field) {
-        if (owner == null || field == null) {
-            return false;
-        }
-        ThreadClock me = CLOCKS.get();
-        return fieldClock(me, owner, field).isHeldBy(me.thread);
-    }
-
-    /**
-     * The calling thread found the 0 in {@code field} that it is about to swap a 1 for, as one takes a lock: it comes after the
-     * thread that opened the field, if one did, and after none of those that held the lock since ({@link LockWord}).
-     *
-     * @param owner the object the field belongs to; {@code null} is ignored
-     * @param field the field's name
-     * @since 1.17.0
-     */
-    @API(status = Status.INTERNAL)
-    public static void acquireOpening(@Nullable Object owner, String field) {
-        if (owner == null) {
-            return;
-        }
-        ThreadClock me = CLOCKS.get();
-        FieldClock clock = fieldClock(me, owner, field);
-        if (!clock.isHeld()) { // else its last holder has swapped the 0 in just now
-            acquireStamp(me, clock.awaitSwapOf(PRIMITIVE, 0L, me));
-        }
-        acquireStamp(me, clock.opened());
-    }
-
-    /**
-     * {@link #acquireOpening}, once the calling thread has swapped its 1 in. Releases that.
-     *
-     * @param owner the object the field belongs to; {@code null} is ignored
-     * @param field the field's name
-     * @since 1.17.0
-     */
-    @API(status = Status.INTERNAL)
-    public static void lockTaken(@Nullable Object owner, String field) {
-        if (owner == null) {
-            return;
-        }
-        acquireOpening(owner, field);
-        ThreadClock me = CLOCKS.get();
-        FieldClock clock = fieldClock(me, owner, field);
-        clock.takenBy(me.thread);
-        releaseVolatile(owner, field, 1L);
-        if (clock.wasCountedOn()) {
-            clock.freedBy(me.thread);
-        }
-    }
-
-    /**
-     * The release of a swap from 1 to 0 by which the calling thread let go of a lock that {@link #holdsLock} says it had.
-     *
-     * @param owner the object the field belongs to; {@code null} is ignored
-     * @param field the field's name
-     * @since 1.17.0
-     */
-    @API(status = Status.INTERNAL)
-    public static void lockFreed(@Nullable Object owner, String field) {
-        if (owner != null) {
-            ThreadClock me = CLOCKS.get();
-            FieldClock clock = fieldClock(me, owner, field);
-            clock.release(me.current, 0L, true, null, false, false);
-            clock.freedBy(me.thread); // unless the next one has it by now
-            me.forgetRelease();
-            me.published = true;
-        }
-    }
-
-    /**
      * {@return what {@code owner}'s reference slot {@code field} has released so far, for a hook
      * to take before its read and hand {@link #acquireVolatileReference(Object, String, Object,
      * Object)} after it; {@code null} without a slot}
@@ -946,7 +873,7 @@ public final class HappensBefore {
     private static final Object NO_REFERENCE = new Object();
 
     /** What a swap of a primitive announces, with its bits. */
-    private static final Object PRIMITIVE = new Object();
+    static final Object PRIMITIVE = new Object();
 
     /** Orders the calling thread after the store of {@code value} with {@code stamp}, 0 for a slot that has none. */
     private static void acquireStored(Object owner, String field, @Nullable Object value, int stamp,
@@ -1342,7 +1269,7 @@ public final class HappensBefore {
      * {@link #MAX_ENTRIES} cap a merge may drop an entry the skipped one would have put back and
      * dropped again; a retired worker's entry is left out either way.
      */
-    private static void acquireStamp(ThreadClock me, @Nullable Stamp theirs) {
+    static void acquireStamp(ThreadClock me, @Nullable Stamp theirs) {
         if (theirs == null) {
             return;
         }
@@ -1364,7 +1291,7 @@ public final class HappensBefore {
      * and a volatile read is the hot path a spin-wait runs in a loop. The cache holds nothing the
      * model needs: a miss costs the lookup, never an edge.
      */
-    private static FieldClock fieldClock(ThreadClock me, Object owner, String field) {
+    static FieldClock fieldClock(ThreadClock me, Object owner, String field) {
         FieldClock[] cache = me.fieldClocks;
         if (cache == null) {
             cache = new FieldClock[FIELD_CLOCK_CACHE];
@@ -1468,6 +1395,9 @@ public final class HappensBefore {
         me.lastVolatileRelease = null;
         if (clock != null && installed != null && clock == fieldClock(me, owner, field)) { // NOPMD CompareObjectsWithEquals - the same clock, not an equal one
             clock.withdraw(installed);
+            if (me.letGo) {
+                acquireStamp(me, me.holds.withdrawn());
+            }
         }
     }
 
@@ -2073,7 +2003,7 @@ public final class HappensBefore {
     }
 
     /** A vector clock that releases merge into and acquires read, replaced on every change. */
-    private abstract static class Clock {
+    abstract static class Clock {
 
         private static final AtomicReferenceFieldUpdater<Clock, Stamp> STAMP =
                 AtomicReferenceFieldUpdater.newUpdater(Clock.class, Stamp.class, "stamp");
@@ -2095,7 +2025,7 @@ public final class HappensBefore {
      * separate clocks of its volatile fields, which {@link #releaseVolatile} and the volatile
      * acquires use (#742).
      */
-    private static final class SyncClock extends Clock {
+    static final class SyncClock extends Clock {
 
         private static final AtomicReferenceFieldUpdater<SyncClock, FieldClock> FIELDS =
                 AtomicReferenceFieldUpdater.newUpdater(SyncClock.class, FieldClock.class, "fields");
@@ -2279,7 +2209,7 @@ public final class HappensBefore {
      * The clock of one volatile field of one object: what its writes published, with the value
      * each write stored, so a read takes what the write it saw published (#742).
      */
-    private static final class FieldClock extends LockWord {
+    static final class FieldClock extends LockWord {
 
         private static final AtomicReferenceFieldUpdater<FieldClock, FieldRelease> LATEST =
                 AtomicReferenceFieldUpdater.newUpdater(FieldClock.class, FieldRelease.class, "latest");
@@ -2389,6 +2319,13 @@ public final class HappensBefore {
             return before != null && before.known && !before.isAFlag();
         }
 
+        /** {@return what the 0 published that a lock's taker has just swapped, {@code null} for nothing} */
+        @Nullable Stamp publishedByZero() {
+            FieldRelease last = latest;
+            Stamp zero = last == null ? null : last.publishedBy(0L, null, false, FieldRelease.KEPT);
+            return zero != null || last == null ? zero : last.stamp;
+        }
+
         /** {@return the table of threads swapping into the field, created on first use} */
         Swappers swappers(boolean ofPrimitives) {
             Swappers table = swappers;
@@ -2418,10 +2355,18 @@ public final class HappensBefore {
          * whoever reads the value it would store. A hook reads what its own swap will find before it announces, so
          * two threads never wait for each other.
          */
+        @Nullable Stamp awaitSwapOf(Object value, long bits, ThreadClock me) {
+            return awaitSwapOf(value, bits, me, false);
+        }
+
+        /**
+         * The same, for one that takes a lock when {@code isLock}: a holder that is letting go of it by its swap is waited for
+         * too, so that what it published is there, but the taker does not come after that one ({@link LockWord}).
+         */
         // ReferenceEquality: the object read, and the thread that announced it. ThreadPriorityCheck:
         // the yield is a bounded spin's back-off, and nothing relies on the scheduler honouring it.
         @SuppressWarnings({"ReferenceEquality", "ThreadPriorityCheck"})
-        @Nullable Stamp awaitSwapOf(Object value, long bits, ThreadClock me) {
+        @Nullable Stamp awaitSwapOf(Object value, long bits, ThreadClock me, boolean isLock) {
             Swappers table = swappers;
             if (table == null) {
                 return null;
@@ -2447,7 +2392,7 @@ public final class HappensBefore {
                             Stamp announced = swapper.current;
                             boolean other = releasedAfter(swapper.swappingAfter, value, bits);
                             return swapper.isSwapping(attempt, value, bits) && link.get(i) == swapper // NOPMD CompareObjectsWithEquals - identity is the point
-                                    && !other ? announced : null;
+                                    && !other && !(isLock && isHeldBy(swapper.thread)) ? announced : null;
                         }
                         Thread.yield();
                     }
@@ -2722,6 +2667,9 @@ public final class HappensBefore {
 
         /** Whether that let go of a lock the thread held. */
         boolean letGo;
+
+        /** The locks this thread holds. Read and written by it only. */
+        final Holds holds = new Holds();
 
         /** This thread's last step of a counter, for {@link HappensBefore#countReached} (#2266). */
         final CounterKind.LastStep lastCount = new CounterKind.LastStep();

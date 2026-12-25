@@ -15,6 +15,7 @@ import se.deversity.asynctest.diagnostics.FlagLocks;
 import se.deversity.asynctest.diagnostics.SynchronizerLocks;
 import se.deversity.asynctest.diagnostics.HappensBefore;
 import se.deversity.asynctest.diagnostics.HeldLocks;
+import se.deversity.asynctest.diagnostics.LockWords;
 import se.deversity.asynctest.diagnostics.MissedSignalDetector;
 import se.deversity.asynctest.diagnostics.SelfGuard;
 import se.deversity.asynctest.telemetry.NumberSwaps.NumberIn;
@@ -2944,11 +2945,12 @@ public final class TelemetryRegistry {
         } else {
             SpinLocks.aboutToAcquire(flag);
         }
-        boolean own = HappensBefore.holdsLock(flag, SLOT_VALUE);
+        boolean own = LockWords.isHeld(flag, SLOT_VALUE);
         primitiveSlotStoring(flag, value ? 1 : 0);
         boolean previous = flag.getAndSet(value);
         NumberSwaps.exchanged(flag, SLOT_VALUE, previous ? 1 : 0, own);
         if (value && !previous) {
+            LockWords.exchanged(flag, SLOT_VALUE);
             SpinLocks.acquire(flag);
         }
         return previous;
@@ -4412,7 +4414,7 @@ public final class TelemetryRegistry {
         AgentConcurrencyUtilHooks.updaterSwapped(receiver, SpinLocks.fieldOf(handle));
         ControlledSchedule.point();
         String field = SpinLocks.fieldOf(handle);
-        boolean own = HappensBefore.holdsLock(receiver, field);
+        boolean own = LockWords.isHeld(receiver, field);
         handleStoring(handle, receiver, value);
         int previous = (int) handle.withInvokeBehavior().getAndSet(receiver, value);
         NumberSwaps.exchanged(receiver, field, previous, own);
@@ -4528,7 +4530,7 @@ public final class TelemetryRegistry {
         AgentConcurrencyUtilHooks.updaterSwapped(receiver, SpinLocks.fieldOf(updater));
         ControlledSchedule.point();
         String field = SpinLocks.fieldOf(updater);
-        boolean own = HappensBefore.holdsLock(receiver, field);
+        boolean own = LockWords.isHeld(receiver, field);
         updaterStoring(receiver, field, value);
         int previous = erased(updater).getAndSet(receiver, value);
         NumberSwaps.exchanged(receiver, field, previous, own);
@@ -4713,7 +4715,7 @@ public final class TelemetryRegistry {
     public static int getAndSetAtomicInteger(AtomicInteger count, int value) {
         AgentConcurrencyUtilHooks.atomicSwapped(count);
         ControlledSchedule.point();
-        boolean own = HappensBefore.holdsLock(count, SLOT_VALUE);
+        boolean own = LockWords.isHeld(count, SLOT_VALUE);
         primitiveSlotStoring(count, value);
         int previous = count.getAndSet(value);
         NumberSwaps.exchanged(count, SLOT_VALUE, previous, own);

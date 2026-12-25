@@ -2,6 +2,7 @@ package se.deversity.asynctest.telemetry;
 
 import org.jspecify.annotations.Nullable;
 import se.deversity.asynctest.diagnostics.HappensBefore;
+import se.deversity.asynctest.diagnostics.LockWords;
 
 import java.lang.invoke.VarHandle;
 import java.util.function.BooleanSupplier;
@@ -29,7 +30,7 @@ final class NumberSwaps {
     /**
      * {@link #swapValue} for a compare-and-set that reads as a {@code get} does, unless it takes a lock
      * ({@link #takesSpinLock}): then whoever wins it comes after the thread that opened the slot, if one did, and after none
-     * of those that held the lock since ({@link HappensBefore#lockTaken}).
+     * of those that held the lock since ({@link LockWords#taken}).
      */
     static boolean swapOrLock(NumberIn kind, @Nullable Object owner, @Nullable String field, int expected, int update,
                               @Nullable LongSupplier slot, BooleanSupplier swap) {
@@ -37,16 +38,21 @@ final class NumberSwaps {
             return swapValue(kind, owner, field, expected, update, true, slot, swap);
         }
         Object released = HappensBefore.releasedSoFar(owner, field);
-        if (slot != null && slot.getAsLong() != 0L) {
+        long seen = slot == null ? 0L : slot.getAsLong();
+        if (seen != 0L) {
+            LockWords.missed(owner, field, seen, released);
             return false;
         }
-        HappensBefore.acquireOpening(owner, field); // before the swap too, for one who sees the 1 while this thread is stalled
+        LockWords.acquireOpening(owner, field); // before the swap too, for one who sees the 1 while this thread is stalled
         kind.moving(owner, field, 0L, 1L);
         HappensBefore.swappingValue(owner, field, 1L, released);
         try {
             boolean won = swap.getAsBoolean();
             if (won) {
-                HappensBefore.lockTaken(owner, field);
+                LockWords.taken(owner, field);
+                if (slot != null && slot.getAsLong() != 1L) {
+                    LockWords.lost(owner, field, true); // another thread moved it on, and noted that, before this one had noted its 1
+                }
             }
             return won;
         } finally {
@@ -73,7 +79,7 @@ final class NumberSwaps {
         }
         for (;;) {
             Object released = HappensBefore.releasedSoFar(owner, field);
-            boolean own = expected == 1L && HappensBefore.holdsLock(owner, field); // the 1, by which it took the lock
+            boolean own = expected == 1L && LockWords.isHeld(owner, field); // the 1, by which it took the lock
             if (slot != null) {
                 long seen = slot.getAsLong();
                 if (reads && !(own && seen == 1L)) {
@@ -84,7 +90,7 @@ final class NumberSwaps {
                 }
             }
             kind.moving(owner, field, expected, update);
-            boolean won = swapValueOnce(owner, field, expected, update, reads && !own, own && update == 0L, released, swap);
+            boolean won = swapValueOnce(owner, field, expected, update, reads, own, released, swap);
             if (won || slot == null || !reads) {
                 return won;
             }
@@ -117,18 +123,23 @@ final class NumberSwaps {
         }
     }
 
-    /** One attempt of {@link #swapValue}, as {@link ReferenceSwaps#swapOnce} is of a reference's; one that {@code frees} lets go of a lock. */
+    /**
+     * One attempt of {@link #swapValue}, as {@link ReferenceSwaps#swapOnce} is of a reference's. The 1 it expects is the
+     * thread's own when {@code isOwn}, by which it took a lock.
+     */
     private static boolean swapValueOnce(@Nullable Object owner, String field, long expected, long update, boolean reads,
-                                         boolean frees, @Nullable Object released, BooleanSupplier swap) {
+                                         boolean isOwn, @Nullable Object released, BooleanSupplier swap) {
         boolean won;
         boolean late = false;
         HappensBefore.swappingValue(owner, field, update, released);
         try {
             won = swap.getAsBoolean();
             if (won) {
-                late = reads && !HappensBefore.acquireVolatileIfReleased(owner, field, expected);
-                if (frees) {
-                    HappensBefore.lockFreed(owner, field);
+                // Another thread may have taken the 1 and put its own there since this one looked.
+                boolean own = isOwn && LockWords.isHeld(owner, field);
+                late = reads && !own && !HappensBefore.acquireVolatileIfReleased(owner, field, expected);
+                if (own && update == 0L) {
+                    LockWords.freed(owner, field);
                 } else {
                     HappensBefore.releaseVolatile(owner, field, update);
                 }
@@ -146,7 +157,7 @@ final class NumberSwaps {
     /**
      * What follows a get-and-set that found {@code previous}, which it read as a {@code get} does.
      *
-     * @param own what {@link HappensBefore#holdsLock} answered before it: whether the 1 it found was the thread's own
+     * @param own what {@link LockWords#isHeld} answered before it: whether the 1 it found was the thread's own
      */
     static void exchanged(@Nullable Object owner, @Nullable String field, long previous, boolean own) {
         if (field != null && !(own && previous == 1L)) {

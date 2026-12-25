@@ -1,0 +1,167 @@
+package se.deversity.asynctest.diagnostics;
+
+import org.apiguardian.api.API;
+import org.apiguardian.api.API.Status;
+import org.jspecify.annotations.Nullable;
+
+import se.deversity.asynctest.diagnostics.HappensBefore.FieldClock;
+import se.deversity.asynctest.diagnostics.HappensBefore.Stamp;
+import se.deversity.asynctest.diagnostics.HappensBefore.ThreadClock;
+
+/**
+ * How a number that threads take for a lock, by a swap of its 0 for a 1, orders them in {@link HappensBefore}: a taker after the
+ * one that opened it and after no earlier holder, until the number turns out to be no lock ({@link LockWord}, {@link Holds}).
+ * Called by the hooks in {@code telemetry}, on the thread that swaps, stores or looks.
+ *
+ * @since 1.17.0
+ */
+@API(status = Status.INTERNAL)
+public final class LockWords {
+
+    private LockWords() {
+    }
+
+    /**
+     * {@return whether the calling thread took {@code field} of {@code owner} as a lock ({@link #taken}) and nobody has
+     * stored another number since} The 1 it holds is then the thread's own, and reading it orders the thread after nobody.
+     *
+     * @param owner the object the field belongs to; {@code null} is ignored
+     * @param field the field's name; {@code null} is ignored
+     * @since 1.17.0
+     */
+    @API(status = Status.INTERNAL)
+    public static boolean isHeld(@Nullable Object owner, @Nullable String field) {
+        if (owner == null || field == null) {
+            return false;
+        }
+        ThreadClock me = HappensBefore.me();
+        return HappensBefore.fieldClock(me, owner, field).isHeldBy(me.thread);
+    }
+
+    /**
+     * The calling thread found the 0 in {@code field} that it is about to swap a 1 for, as one takes a lock: it comes after the
+     * thread that opened the field, if one did, and after none of those that held the lock since ({@link LockWord}).
+     *
+     * @param owner the object the field belongs to; {@code null} is ignored
+     * @param field the field's name
+     * @since 1.17.0
+     */
+    @API(status = Status.INTERNAL)
+    public static void acquireOpening(@Nullable Object owner, String field) {
+        if (owner == null) {
+            return;
+        }
+        ThreadClock me = HappensBefore.me();
+        FieldClock clock = HappensBefore.fieldClock(me, owner, field);
+        HappensBefore.acquireStamp(me, clock.awaitSwapOf(HappensBefore.PRIMITIVE, 0L, me, true));
+        HappensBefore.acquireStamp(me, clock.opened());
+    }
+
+    /**
+     * {@link #acquireOpening}, once the calling thread has swapped its 1 in. Releases that.
+     *
+     * @param owner the object the field belongs to; {@code null} is ignored
+     * @param field the field's name
+     * @since 1.17.0
+     */
+    @API(status = Status.INTERNAL)
+    public static void taken(@Nullable Object owner, String field) {
+        if (owner == null) {
+            return;
+        }
+        acquireOpening(owner, field);
+        ThreadClock me = HappensBefore.me();
+        FieldClock clock = HappensBefore.fieldClock(me, owner, field);
+        Stamp before = clock.publishedByZero();
+        clock.takenBy(me.thread);
+        clock.release(me.current, 1L, true, null, false, false);
+        me.forgetRelease();
+        me.published = true;
+        if (clock.wasCountedOn()) {
+            clock.freedBy(me.thread);
+            HappensBefore.acquireStamp(me, before);
+        } else {
+            me.holds.add(clock, before);
+        }
+    }
+
+    /**
+     * The calling thread found that a lock it took ({@link #taken}) is no longer its own, though it let go of none. When the
+     * number is no lock, it comes after the store of the 0 it swapped from now on.
+     *
+     * @param owner       the object the field belongs to; {@code null} is ignored
+     * @param field       the field's name
+     * @param isCountedOn whether the field holds another number than that lock would
+     * @since 1.17.0
+     */
+    @API(status = Status.INTERNAL)
+    public static void lost(@Nullable Object owner, String field, boolean isCountedOn) {
+        if (owner != null) {
+            ThreadClock me = HappensBefore.me();
+            FieldClock clock = HappensBefore.fieldClock(me, owner, field);
+            if (isCountedOn) {
+                clock.freedBy(me.thread);
+            }
+            if (!clock.isHeld()) {
+                HappensBefore.acquireStamp(me, me.holds.drop(clock));
+            }
+        }
+    }
+
+    /**
+     * The calling thread took {@code field} as a lock by a get-and-set that found the 0, and has acquired what that published.
+     *
+     * @param owner the object the field belongs to; {@code null} is ignored
+     * @param field the field's name
+     * @since 1.17.0
+     */
+    @API(status = Status.INTERNAL)
+    public static void exchanged(@Nullable Object owner, String field) {
+        if (owner != null) {
+            ThreadClock me = HappensBefore.me();
+            HappensBefore.fieldClock(me, owner, field).takenBy(me.thread);
+        }
+    }
+
+    /**
+     * The calling thread found {@code value} in {@code field} and not the 0 that it would have swapped a 1 for. It comes after
+     * the store of that, unless it is the 1 of a thread that holds the lock: which of them takes it first is up to the schedule.
+     *
+     * @param owner  the object the field belongs to; {@code null} is ignored
+     * @param field  the field's name
+     * @param value  the number it found
+     * @param before what {@link HappensBefore#releasedSoFar} returned before that
+     * @since 1.17.0
+     */
+    @API(status = Status.INTERNAL)
+    public static void missed(@Nullable Object owner, String field, long value, @Nullable Object before) {
+        if (owner != null) {
+            ThreadClock me = HappensBefore.me();
+            FieldClock clock = HappensBefore.fieldClock(me, owner, field);
+            // One that has just swapped the 1 in is listed until it is the holder.
+            if (value != 1L || (!clock.isHeld() && !clock.isBeingSwappedIn(HappensBefore.PRIMITIVE, 1L, me) && !clock.isHeld())) {
+                HappensBefore.acquireVolatile(owner, field, value, before);
+            }
+        }
+    }
+
+    /**
+     * The release of a swap from 1 to 0 by which the calling thread let go of a lock that {@link #isHeld} says it had.
+     *
+     * @param owner the object the field belongs to; {@code null} is ignored
+     * @param field the field's name
+     * @since 1.17.0
+     */
+    @API(status = Status.INTERNAL)
+    public static void freed(@Nullable Object owner, String field) {
+        if (owner != null) {
+            ThreadClock me = HappensBefore.me();
+            FieldClock clock = HappensBefore.fieldClock(me, owner, field);
+            clock.release(me.current, 0L, true, null, false, false);
+            clock.freedBy(me.thread); // unless the next one has it by now
+            me.holds.drop(clock);
+            me.forgetRelease();
+            me.published = true;
+        }
+    }
+}

@@ -169,6 +169,86 @@ class SpinLocksTest {
         assertEquals(List.of(false, true), ordered, lock + ": the lockset judges until then, and the order from then on");
     }
 
+    @Test
+    @DisplayName("a holder that is counted on while it is about to let go comes after those that held it before (#2290)")
+    void aHolderThatIsCountedOnAsItLetsGo() {
+        AtomicInteger wip = new AtomicInteger();
+        AtomicReference<HappensBefore.Stamp> earlier = new AtomicReference<>();
+        onThread(() -> {
+            assertTrue(TelemetryRegistry.compareAndSetAtomicInteger(wip, 0, 1));
+            earlier.set(HappensBefore.current());
+            assertEquals(0, TelemetryRegistry.decrementAndGetAtomicInteger(wip));
+        });
+        onThread(() -> {
+            assertTrue(TelemetryRegistry.compareAndSetAtomicInteger(wip, 0, 1));
+            PublishingUpdates.setTestHookBeforeSwap(() -> {
+                PublishingUpdates.setTestHookBeforeSwap(null);
+                for (int i = 0; i < 6; i++) {
+                    onThread(() -> TelemetryRegistry.getAndIncrementAtomicInteger(wip));
+                }
+            });
+            try {
+                assertEquals(6, TelemetryRegistry.decrementAndGetAtomicInteger(wip), "it was about to store the 0");
+            } finally {
+                PublishingUpdates.setTestHookBeforeSwap(null);
+            }
+            HeldLocks.anyHeld();
+            HappensBefore.Stamp now = HappensBefore.current();
+            assertEquals(now, HappensBefore.merged(now, earlier.get()));
+        });
+    }
+
+    @Test
+    @DisplayName("whoever takes a lock that another thread has just swapped back to 0 comes after that one, though it has yet to say so")
+    void aLockHandedOverByASwapThatIsUnderWay() throws Exception {
+        AtomicInteger lock = new AtomicInteger();
+        CountDownLatch swapped = new CountDownLatch(1);
+        CountDownLatch taken = new CountDownLatch(1);
+        AtomicReference<HappensBefore.Stamp> handedOver = new AtomicReference<>();
+        assertTrue(TelemetryRegistry.compareAndSetAtomicInteger(lock, 0, 1));
+        Thread other = new Thread(() -> {
+            handedOver.set(HappensBefore.current());
+            NumberSwaps.swapValue(NumberSwaps.NumberIn.COUNTER, lock, TelemetryRegistry.SLOT_VALUE, 1, 0, true, lock::get, () -> {
+                boolean won = lock.compareAndSet(1, 0);
+                swapped.countDown();
+                try {
+                    assertTrue(taken.await(10, TimeUnit.SECONDS));
+                } catch (InterruptedException e) {
+                    throw new IllegalStateException(e);
+                }
+                return won;
+            });
+        });
+        other.start();
+        assertTrue(swapped.await(10, TimeUnit.SECONDS));
+        assertTrue(TelemetryRegistry.compareAndSetAtomicInteger(lock, 0, 1));
+        HappensBefore.Stamp now = HappensBefore.current();
+        taken.countDown();
+        other.join();
+
+        assertEquals(now, HappensBefore.merged(now, handedOver.get()), "it did not take the lock and yet let go of it");
+    }
+
+    @Test
+    @DisplayName("a thread whose 1 another one swaps for a 0 before it has noted that it put it there comes after whoever puts the next one there")
+    void aTokenTakenAsSoonAsItIsThere() {
+        AtomicInteger token = new AtomicInteger();
+        assertTrue(NumberSwaps.swapOrLock(NumberSwaps.NumberIn.COUNTER, token, TelemetryRegistry.SLOT_VALUE, 0, 1, token::get, () -> {
+            boolean won = token.compareAndSet(0, 1);
+            onThread(() -> assertTrue(TelemetryRegistry.compareAndSetAtomicInteger(token, 1, 0)));
+            return won;
+        }));
+        AtomicReference<HappensBefore.Stamp> giver = new AtomicReference<>();
+        onThread(() -> {
+            giver.set(HappensBefore.current());
+            TelemetryRegistry.setAtomicInteger(token, 1);
+        });
+        assertTrue(TelemetryRegistry.compareAndSetAtomicInteger(token, 1, 0));
+        HappensBefore.Stamp now = HappensBefore.current();
+
+        assertEquals(now, HappensBefore.merged(now, giver.get()), "the 1 it took was not its own");
+    }
+
     private static void onThread(Runnable work) {
         AtomicReference<Throwable> thrown = new AtomicReference<>();
         Thread thread = new Thread(work);

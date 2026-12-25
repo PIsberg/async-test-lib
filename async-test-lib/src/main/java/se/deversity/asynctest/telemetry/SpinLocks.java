@@ -2,6 +2,7 @@ package se.deversity.asynctest.telemetry;
 
 import se.deversity.asynctest.diagnostics.HappensBefore;
 import se.deversity.asynctest.diagnostics.HeldLocks;
+import se.deversity.asynctest.diagnostics.LockWords;
 import org.jspecify.annotations.Nullable;
 
 import java.lang.invoke.VarHandle;
@@ -656,7 +657,7 @@ final class SpinLocks {
          */
         void aboutToAcquire() {
             Stamp seen = holder.get();
-            if (seen != null && !isLocked()) {
+            if (seen != null && now() == 0) { // at a 2 its holder holds it still, and somebody waits
                 Runnable hook = testHookBeforeRevoke;
                 if (hook != null) {
                     hook.run();
@@ -716,19 +717,13 @@ final class SpinLocks {
         public boolean stillHeld() {
             Stamp current = holder.get();
             FlagUse flag = use;
-            if (current == null || current.threadId != Thread.currentThread().threadId()
-                    || (flag != null && flag.isOneShot())) {
-                return false;
-            }
             int now = now();
-            if (now != 0 && now != 1) {
-                HappensBefore.acquireVolatile(subject.get(), field, 1L); // its own 1, released with all that came before it
+            boolean isHeld = now == 1 && current != null && current.threadId == Thread.currentThread().threadId()
+                    && (flag == null || !flag.isOneShot());
+            if (!isHeld) {
+                LockWords.lost(subject.get(), field, now != 0 && now != 1);
             }
-            return now == 1;
-        }
-
-        boolean isLocked() {
-            return now() == 1;
+            return isHeld;
         }
 
         /** {@return the number the flag holds, 0 for one that is gone} */

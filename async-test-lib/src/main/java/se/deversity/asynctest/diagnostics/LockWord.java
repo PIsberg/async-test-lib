@@ -21,6 +21,9 @@ import java.util.concurrent.atomic.AtomicReferenceFieldUpdater;
  * {@link #freedBy} are called on the storing thread, and each changes {@link #holder} only from what its own thread
  * put there or, for a number that ends every hold, to nobody. What is left of the races between them opens the field
  * once more, which orders by the schedule at hand as a volatile read does.
+ *
+ * <p>That a number is no lock shows only when somebody stores one that is neither 0 nor 1, or when another thread than the
+ * holder stores the 0. What the holder comes after then is in its {@link Holds}.
  */
 abstract class LockWord extends CounterKind {
 
@@ -71,15 +74,15 @@ abstract class LockWord extends CounterKind {
         if (value == 1L) {
             return false; // of a holder, or of one who waits for the lock and stores the 1 again
         }
-        if (value != 0L) {
-            if (holder != 0L) {
-                holder = 0L;
-            }
-            return false;
-        }
-        if (isHeldBy(thread)) {
+        if (value == 0L && isHeldBy(thread)) {
             freedBy(thread);
             return true;
+        }
+        if (holder != 0L) {
+            holder = 0L; // counted on, or let go of by another thread
+        }
+        if (value != 0L) {
+            return false;
         }
         for (;;) {
             Stamp before = opened;
