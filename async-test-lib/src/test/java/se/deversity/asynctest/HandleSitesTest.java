@@ -13,6 +13,9 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Set;
 import java.util.TreeSet;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.BiConsumer;
 import java.util.stream.Collectors;
@@ -221,7 +224,11 @@ class HandleSitesTest {
     @AfterEach
     void stopTheDrain() {
         TelemetryRegistry.stop();
+        threads.forEach(ExecutorService::shutdown);
     }
+
+    /** The two that {@link #reported} works on: thousands of calls are tried, and a thread for each took a minute. */
+    private final List<ExecutorService> threads = List.of(Executors.newSingleThreadExecutor(), Executors.newSingleThreadExecutor());
 
     @Test
     @DisplayName("every call does what the JDK's does, whatever it is given and whatever it reaches")
@@ -710,7 +717,7 @@ class HandleSitesTest {
     }
 
     /** {@return whether the first thread's plain write before {@code store} races the second's use after {@code take}} */
-    private static boolean reported(Slot slot, @Nullable Object held, Runnable store, Runnable take) throws InterruptedException {
+    private boolean reported(Slot slot, @Nullable Object held, Runnable store, Runnable take) throws InterruptedException {
         slot.hold(held);
         RaceConditionDetector detector = new RaceConditionDetector();
         Box box = new Box();
@@ -724,14 +731,14 @@ class HandleSitesTest {
             shared.value++;
             says.recordFieldWrite(shared, "value");
         });
-        AtomicReference<Throwable> failed = new AtomicReference<>();
-        for (BiConsumer<Box, RaceConditionDetector> step : steps) {
-            Thread thread = new Thread(() -> step.accept(box, detector));
-            thread.setUncaughtExceptionHandler((which, failure) -> failed.compareAndSet(null, failure));
-            thread.start();
-            thread.join();
+        for (int i = 0; i < steps.size(); i++) {
+            BiConsumer<Box, RaceConditionDetector> step = steps.get(i);
+            try {
+                threads.get(i).submit(() -> step.accept(box, detector)).get();
+            } catch (ExecutionException e) {
+                throw new AssertionError(e.getCause());
+            }
         }
-        assertNull(failed.get());
         return detector.analyzeRaceConditions().hasIssues();
     }
 }
