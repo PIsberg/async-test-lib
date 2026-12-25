@@ -967,6 +967,22 @@ class FutureTaskRunsTest {
     }
 
     @Test
+    @DisplayName("a call that a shut-down pool fails for another reason orders nobody")
+    void aFailureThatIsNoRefusalOrdersNobody() throws InterruptedException {
+        new Running(() -> {
+            pool = new ScheduledThreadPoolExecutor(1);
+            update("after");
+            AgentConcurrencyUtilHooks.shutdown(pool);
+        }).end();
+        new Running(() -> {
+            assertThrows(NullPointerException.class,
+                    () -> AgentConcurrencyUtilHooks.schedule(pool, (Runnable) null, 1, TimeUnit.DAYS));
+            update("after");
+        }).end();
+        assertEquals(List.of("after"), reported(), "the pool did not say that it was shut down");
+    }
+
+    @Test
     @DisplayName("whoever finds a delayed task cancelled comes after the shutdown that did it, and not after one that did not")
     void aDelayedTaskCancelledByAShutdownOrders() throws InterruptedException {
         for (boolean byHand : List.of(false, true)) {

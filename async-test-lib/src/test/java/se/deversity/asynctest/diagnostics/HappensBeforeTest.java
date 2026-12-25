@@ -324,6 +324,68 @@ class HappensBeforeTest {
         assertTrue(ordered(first, late), "it had read the first 2 and looks for its release only now");
     }
 
+    /** Threads that each count one on, from {@code first} to {@code last}. {@return what each did before that} */
+    private static Map<Long, Recorded> countOn(Object count, long first, long last) throws InterruptedException {
+        Map<Long, Recorded> counted = new HashMap<>();
+        for (long value = first; value <= last; value++) {
+            long next = value;
+            counted.put(next, onNewThread(() -> { }, true, () -> HappensBefore.releaseVolatile(count, "value", next)));
+        }
+        return counted;
+    }
+
+    /** A thread notes what was released, reads the number {@code read} once it is there, and looks when {@code last} is. */
+    private static Recorded lateReader(Object count, long read, long last, Map<Long, Recorded> counted) throws InterruptedException {
+        AtomicReference<Object> before = new AtomicReference<>();
+        return onNewThread(() -> {
+            before.set(HappensBefore.releasedSoFar(count, "value"));
+            counted.putAll(countOn(count, read, last));
+            HappensBefore.acquireVolatile(count, "value", read, before.get());
+        }, false, () -> { });
+    }
+
+    @Test
+    @DisplayName("a reader of a number that others count on comes after the store it read, however many come before it looks")
+    void aLateReaderOfACounterIsOrdered() throws InterruptedException {
+        Object count = new Object();
+        Map<Long, Recorded> counted = countOn(count, 1, 6);
+        Recorded first = lateReader(count, 7, 40, counted);
+        for (long value = 1; value <= 7; value++) {
+            assertTrue(ordered(counted.get(value), first), "it read the 7, and " + value + " was stored before that");
+        }
+        // The first one that came too late made the counter keep more, so the next one takes no more than what it read.
+        counted.putAll(countOn(count, 41, 44));
+        Recorded second = lateReader(count, 45, 400, counted);
+        Recorded unaware = onNewThread(() -> HappensBefore.acquireVolatile(count, "value", 60L), false, () -> { });
+        for (long value = 1; value <= 400; value++) {
+            assertEquals(value <= 45, ordered(counted.get(value), second), "it read the 45 after the " + value);
+            assertEquals(value <= 60, ordered(counted.get(value), unaware), "it read the 60 after the " + value);
+        }
+    }
+
+    @Test
+    @DisplayName("a number that no release stored orders its reader after nobody")
+    void aNumberFromAnUnseenStoreOrdersNobody() throws InterruptedException {
+        Object count = new Object();
+        Map<Long, Recorded> counted = countOn(count, 1, 40);
+        Recorded unseen = onNewThread(() -> {
+            Object before = HappensBefore.releasedSoFar(count, "value");
+            HappensBefore.acquireVolatile(count, "value", 500L, before);
+        }, false, () -> { });
+        Object fresh = new Object();
+        AtomicReference<Map<Long, Recorded>> later = new AtomicReference<>();
+        Recorded initial = onNewThread(() -> {
+            Object before = HappensBefore.releasedSoFar(fresh, "value");
+            later.set(countOn(fresh, 1, 40));
+            HappensBefore.acquireVolatile(fresh, "value", 0L, before);
+        }, false, () -> { });
+
+        for (long value = 1; value <= 40; value++) {
+            assertFalse(ordered(counted.get(value), unseen), "nobody released the 500");
+            assertFalse(ordered(later.get().get(value), initial), "the 0 was there from the start");
+        }
+    }
+
     @Test
     @DisplayName("a store that is no attempt cannot be withdrawn")
     void aStoreCannotBeWithdrawn() throws InterruptedException {

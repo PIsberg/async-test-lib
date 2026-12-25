@@ -1320,8 +1320,9 @@ public final class TelemetryRegistry {
         String field = SpinLocks.longFieldOf(updater);
         AgentConcurrencyUtilHooks.updaterRead(receiver, field);
         ControlledSchedule.point();
+        Object before = HappensBefore.releasedSoFar(receiver, field);
         long value = erasedLong(updater).get(receiver);
-        longUpdaterLoaded(receiver, field, value);
+        HappensBefore.acquireVolatile(receiver, field, value, before);
         return value;
     }
 
@@ -1690,8 +1691,9 @@ public final class TelemetryRegistry {
      */
     public static int getAtomicIntegerArray(AtomicIntegerArray slots, int index) {
         ControlledSchedule.point();
+        Object before = HappensBefore.releasedSoFar(slots, ReferenceSlots.element(index));
         int value = slots.get(index);
-        arrayLoaded(slots, index, value);
+        HappensBefore.acquireVolatile(slots, ReferenceSlots.element(index), value, before);
         return value;
     }
 
@@ -1705,8 +1707,9 @@ public final class TelemetryRegistry {
      */
     public static int getAcquireAtomicIntegerArray(AtomicIntegerArray slots, int index) {
         ControlledSchedule.point();
+        Object before = HappensBefore.releasedSoFar(slots, ReferenceSlots.element(index));
         int value = slots.getAcquire(index);
-        arrayLoaded(slots, index, value);
+        HappensBefore.acquireVolatile(slots, ReferenceSlots.element(index), value, before);
         return value;
     }
 
@@ -2014,8 +2017,9 @@ public final class TelemetryRegistry {
      */
     public static long getAtomicLongArray(AtomicLongArray slots, int index) {
         ControlledSchedule.point();
+        Object before = HappensBefore.releasedSoFar(slots, ReferenceSlots.element(index));
         long value = slots.get(index);
-        arrayLoaded(slots, index, value);
+        HappensBefore.acquireVolatile(slots, ReferenceSlots.element(index), value, before);
         return value;
     }
 
@@ -2029,8 +2033,9 @@ public final class TelemetryRegistry {
      */
     public static long getAcquireAtomicLongArray(AtomicLongArray slots, int index) {
         ControlledSchedule.point();
+        Object before = HappensBefore.releasedSoFar(slots, ReferenceSlots.element(index));
         long value = slots.getAcquire(index);
-        arrayLoaded(slots, index, value);
+        HappensBefore.acquireVolatile(slots, ReferenceSlots.element(index), value, before);
         return value;
     }
 
@@ -3159,8 +3164,9 @@ public final class TelemetryRegistry {
     public static int getAtomicInteger(AtomicInteger count) {
         ControlledSchedule.point();
         AgentConcurrencyUtilHooks.atomicRead(count);
+        Object before = HappensBefore.releasedSoFar(count, SLOT_VALUE);
         int value = count.get();
-        HappensBefore.acquireVolatile(count, SLOT_VALUE, value);
+        HappensBefore.acquireVolatile(count, SLOT_VALUE, value, before);
         return value;
     }
 
@@ -3175,8 +3181,9 @@ public final class TelemetryRegistry {
     public static int getAcquireAtomicInteger(AtomicInteger count) {
         ControlledSchedule.point();
         AgentConcurrencyUtilHooks.atomicRead(count);
+        Object before = HappensBefore.releasedSoFar(count, SLOT_VALUE);
         int value = count.getAcquire();
-        HappensBefore.acquireVolatile(count, SLOT_VALUE, value);
+        HappensBefore.acquireVolatile(count, SLOT_VALUE, value, before);
         return value;
     }
 
@@ -3331,8 +3338,9 @@ public final class TelemetryRegistry {
     public static long getAtomicLong(AtomicLong count) {
         ControlledSchedule.point();
         AgentConcurrencyUtilHooks.atomicRead(count);
+        Object before = HappensBefore.releasedSoFar(count, SLOT_VALUE);
         long value = count.get();
-        HappensBefore.acquireVolatile(count, SLOT_VALUE, value);
+        HappensBefore.acquireVolatile(count, SLOT_VALUE, value, before);
         return value;
     }
 
@@ -3347,8 +3355,9 @@ public final class TelemetryRegistry {
     public static long getAcquireAtomicLong(AtomicLong count) {
         ControlledSchedule.point();
         AgentConcurrencyUtilHooks.atomicRead(count);
+        Object before = HappensBefore.releasedSoFar(count, SLOT_VALUE);
         long value = count.getAcquire();
-        HappensBefore.acquireVolatile(count, SLOT_VALUE, value);
+        HappensBefore.acquireVolatile(count, SLOT_VALUE, value, before);
         return value;
     }
 
@@ -4555,8 +4564,10 @@ public final class TelemetryRegistry {
     public static int getIntUpdater(AtomicIntegerFieldUpdater<?> updater, Object receiver) {
         ControlledSchedule.point();
         AgentConcurrencyUtilHooks.updaterRead(receiver, SpinLocks.fieldOf(updater));
+        String field = SpinLocks.fieldOf(updater);
+        Object before = HappensBefore.releasedSoFar(receiver, field);
         int value = erased(updater).get(receiver);
-        updaterLoaded(receiver, SpinLocks.fieldOf(updater), value);
+        HappensBefore.acquireVolatile(receiver, field, value, before);
         return value;
     }
 

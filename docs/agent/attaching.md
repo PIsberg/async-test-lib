@@ -1207,7 +1207,7 @@ the same clock a direct access to that field uses, or the element's index. A pla
 orders nothing, and an updater's field is named only while `java.util.concurrent.atomic` is open to the
 library, which `fields=true` arranges. The value is compared as a primitive's bits or a
 reference's identity, held weakly by the release so the model keeps nothing alive, and among the
-field's last four writes only (up to 1,040 for a reference slot that is swapped), since a write is released just before it is stored and a read can
+field's last four writes only (up to 1,040 for a reference slot that is swapped, or a number whose reader once came too late for the write it read), since a write is released just before it is stored and a read can
 still return an earlier value while later writers are in that window (#813). An `ArrayDeque` or a `HashMap` promises nothing and gives no edge. A lock
 hand-off is deliberately not an edge: the lockset judges locking, and ordering it by the one
 schedule a run took would hide what another schedule exposes.

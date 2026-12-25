@@ -142,6 +142,19 @@ final class FieldRelease extends WeakReference<Object> {
         return null;
     }
 
+    /** {@return the {@code kept}th release, counting this one as the first, or the last there is} */
+    FieldRelease oldest(int kept) {
+        FieldRelease last = this;
+        for (int i = 1; i < kept; i++) {
+            FieldRelease next = last.previous;
+            if (next == null) {
+                break;
+            }
+            last = next;
+        }
+        return last;
+    }
+
     /**
      * Clears the link past the {@code kept}th release, counting this one as the first.
      *

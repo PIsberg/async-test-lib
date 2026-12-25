@@ -13,7 +13,8 @@ import java.util.concurrent.atomic.AtomicReferenceArray;
  * {@value #SIZE} swaps further. Allocated once per slot, the first time a release leaves its
  * window, with room for {@value #PART} releases; each time those are full it gets room for as many more, until it has
  * {@value #SIZE}, so a slot pays for the swaps it has seen. It keeps those releases, and their clocks, alive
- * beside the window's sixteen.
+ * beside the window's sixteen. A field that holds a number has one only once a reader came too late for the release of what it
+ * read.
  *
  * <p>Measured on lock-free stacks that threads push to and pop from as fast as they can, a correct run was
  * reported in 12 of 45 runs with 8 threads and in 31 of 45 with 16 when the ring held 32; with 256 it was 1 and 23, and with 1,024 none.
@@ -48,10 +49,10 @@ final class LeftWindow extends AtomicReferenceArray<@Nullable AtomicReferenceArr
 
     /**
      * {@return what the newest kept release that stored the object {@code read}, as
-     * {@code value}, published; {@code null} for none} Only a release that said what it stored
-     * counts: one that did not would match every read.
+     * {@code value}, or that number when not {@code byReference}, published; {@code null} for none} Only a release that
+     * said what it stored counts: one that did not would match every read.
      */
-    @Nullable Stamp publishedBy(long value, Object read) {
+    @Nullable Stamp publishedBy(long value, @Nullable Object read, boolean byReference) {
         int newest = written.get();
         for (int i = 1; i <= SIZE; i++) {
             int at = (newest - i) & (SIZE - 1);
@@ -61,8 +62,8 @@ final class LeftWindow extends AtomicReferenceArray<@Nullable AtomicReferenceArr
                 continue;
             }
             FieldRelease release = part.get(at % PART);
-            if (release != null && release.known && release.reference
-                    && release.matches(value, read, true)) {
+            if (release != null && release.known && release.reference == byReference
+                    && release.matches(value, read, byReference)) {
                 return release.stamp;
             }
         }

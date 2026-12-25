@@ -540,7 +540,33 @@ public final class HappensBefore {
         FieldClock clock = fieldClock(me, owner, field);
         // As acquireStored: a swap of the value may be about to release it, and one that stalled is taken as it is.
         acquireStamp(me, clock.awaitSwapOf(PRIMITIVE, value, me));
-        acquireStamp(me, clock.publishedBy(value, null, false));
+        Stamp published = clock.publishedBy(value, null, false);
+        acquireStamp(me, published != null ? published : clock.publishedEarlierBy(value, null));
+    }
+
+    /**
+     * {@link #acquireVolatile(Object, String, long)} for a hook that took {@link #releasedSoFar} before its read. A thread
+     * that lost its processor in between may find so many later releases that the one of the number it read is gone. What was
+     * released before the read tells that from a number no release stored, and the reader then comes after the oldest one still
+     * kept, which takes in the one it read. From then on the field keeps up to {@value LeftWindow#SIZE} more, so
+     * the next one that late finds its own.
+     *
+     * @param owner  the object the field belongs to; {@code null} is ignored
+     * @param field  the field's name; {@code null} is ignored
+     * @param value  the value read, as its bits
+     * @param before what {@link #releasedSoFar} returned before the read; {@code null} for nothing
+     * @since 1.17.0
+     */
+    @API(status = Status.INTERNAL)
+    public static void acquireVolatile(@Nullable Object owner, @Nullable String field, long value, @Nullable Object before) {
+        if (owner == null || field == null) {
+            return;
+        }
+        ThreadClock me = CLOCKS.get();
+        FieldClock clock = fieldClock(me, owner, field);
+        acquireStamp(me, clock.awaitSwapOf(PRIMITIVE, value, me));
+        Stamp published = clock.publishedBy(value, null, false);
+        acquireStamp(me, published != null ? published : clock.publishedEarlierBy(value, (FieldRelease) before));
     }
 
     /**
@@ -2230,7 +2256,7 @@ public final class HappensBefore {
 
         /**
          * For a swapped reference slot, the releases that last left the window; {@code null} until
-         * the first leaves (#1331).
+         * the first leaves (#1331). For a number, {@code null} until a reader misses one.
          */
         private volatile @Nullable LeftWindow left;
 
@@ -2267,7 +2293,7 @@ public final class HappensBefore {
                     FieldRelease dropped = next.trim(kept());
                     // A guarded field's take, and a swapped slot's late read (#1331), look for an
                     // object's release after it left the window.
-                    if (dropped != null && (guarded || swappers != null)) {
+                    if (dropped != null && (guarded || swappers != null || left != null)) {
                         ageFrom(dropped, kept());
                     }
                     return next;
@@ -2415,6 +2441,10 @@ public final class HappensBefore {
          * busy slot more swaps than the window holds can complete before its lookup.
          */
         private void age(FieldRelease dropped) {
+            LeftWindow numbers = left;
+            if (!dropped.reference && dropped.known && numbers != null) {
+                numbers.add(dropped); // which a reader that came too late asked for
+            }
             Object stored = dropped.reference ? dropped.get() : null;
             if (stored == null) {
                 return;
@@ -2447,7 +2477,32 @@ public final class HappensBefore {
          */
         @Nullable Stamp leftPublishedBy(long value, Object read) {
             LeftWindow ring = left;
-            return ring == null ? null : ring.publishedBy(value, read);
+            return ring == null ? null : ring.publishedBy(value, read, true);
+        }
+
+        /**
+         * {@return what the store of the number {@code value} published, which is none of the latest releases}
+         *
+         * @param before the latest release when the reader had yet to read, {@code null} when there was none or it did not look
+         */
+        @Nullable Stamp publishedEarlierBy(long value, @Nullable FieldRelease before) {
+            FieldRelease newest = latest;
+            FieldRelease oldest = newest == null ? null : newest.oldest(FieldRelease.KEPT);
+            if (oldest == null || !oldest.cut) {
+                return null; // every release there was is among the latest
+            }
+            Stamp published = before == null ? null : before.publishedBy(value, null, false, FieldRelease.KEPT);
+            LeftWindow ring = left;
+            if (published == null && ring != null) {
+                published = ring.publishedBy(value, null, false);
+            }
+            if (published != null) {
+                return published;
+            }
+            if (ring == null) {
+                LEFT.compareAndSet(this, null, new LeftWindow());
+            }
+            return before == null || before.keptIn(newest) != null ? null : oldest.stamp;
         }
 
         /**

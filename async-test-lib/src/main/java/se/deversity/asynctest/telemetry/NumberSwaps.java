@@ -57,7 +57,7 @@ final class NumberSwaps {
             if (slot != null) {
                 long seen = slot.getAsLong();
                 if (reads) {
-                    HappensBefore.acquireVolatile(owner, field, seen);
+                    HappensBefore.acquireVolatile(owner, field, seen, released);
                 }
                 if (seen != expected) {
                     return false; // as the swap would: it could have thrown only what the read throws
@@ -114,7 +114,7 @@ final class NumberSwaps {
             HappensBefore.swapEnded();
         }
         if (late) {
-            HappensBefore.acquireVolatile(owner, field, expected);
+            HappensBefore.acquireVolatile(owner, field, expected, released);
         }
         return won;
     }

@@ -100,7 +100,8 @@ spin path is never taken.
   window of sixteen allocates a ring of references to the releases that last left it (#1331),
   about 300 bytes with room for 32 by the same arithmetic. The ring gets room for 32 more each time it is full,
   up to 1,024, and keeps those releases and their clocks alive: 70 to 100 KB for a slot swapped more than a thousand times,
-  if a release costs there what it costs in the window.
+  if a release costs there what it costs in the window. A number gets such a ring only once a reader came too late for
+  the write it read.
 - A field or container used for a guarded hand-off also keeps each object's put-back once it
   leaves those four (#1753): one small record per object and container, held weakly, at most
   4,096 objects per field or container. A pool of a few objects pays for a few records.
