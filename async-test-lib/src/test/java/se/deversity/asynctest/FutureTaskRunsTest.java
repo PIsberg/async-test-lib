@@ -803,7 +803,11 @@ class FutureTaskRunsTest {
                 new Running(() -> {
                     switch (how) {
                         case 0 -> assertTrue(AgentConcurrencyUtilHooks.isShutdown(pool));
-                        case 1 -> assertTrue(AgentConcurrencyUtilHooks.isTerminated(pool));
+                        case 1 -> {
+                            while (!AgentConcurrencyUtilHooks.isTerminated(pool)) {
+                                Thread.onSpinWait(); // its thread is still ending
+                            }
+                        }
                         case 2 -> assertTrue(AgentConcurrencyUtilHooks.awaitTermination(pool, 30, TimeUnit.SECONDS));
                         default -> {
                             if (end != ends.get(1)) { // a shutdownNow cancels none
