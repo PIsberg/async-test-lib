@@ -6,6 +6,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.concurrent.atomic.AtomicStampedReference;
 
 import org.junit.jupiter.api.Test;
 
@@ -639,6 +640,48 @@ class ABAProblemDetectorTest {
         assertTrue(ranAfter.analyzeABA().hasIssues(), "the real ABA: " + ranAfter.analyzeABA());
         assertTrue(ranAfter.analyzeABA().toString().contains("expected A, set to C"),
             ranAfter.analyzeABA().toString());
+    }
+
+    @Test
+    @SuppressWarnings("deprecation") // the methods 1.16.0 had, which still do what they did
+    void theOlderFormsJudgeAsTheNewerDo() throws InterruptedException {
+        Node a = new Node("A");
+        Node b = new Node("B");
+        ABAProblemDetector detector = new ABAProblemDetector();
+        AtomicReference<Object> head = erased(new AtomicReference<>(a));
+        ABAProblemDetector.AgentSlot slot = detector.agentSlot(head);
+        Object seen = slot.get(head);
+        onAnotherThread(() -> slot.set(head, b));
+        onAnotherThread(() -> {
+            a.next = b;
+            assertTrue(slot.compareAndSet(head, b, a));
+        });
+        assertFalse(slot.compareAndSet(head, b, "C"), "the head is A");
+        assertTrue(slot.compareAndSet(head, seen, "C"));
+        assertFalse(detector.analyzeABA().hasIssues(), "the attempt that failed used up the read: " + detector.analyzeABA());
+
+        AtomicReference<Object> head2 = erased(new AtomicReference<>(a));
+        ABAProblemDetector.AgentSlot slot2 = detector.agentSlot(head2);
+        slot2.get(head2);
+        onAnotherThread(() -> slot2.set(head2, b));
+        onAnotherThread(() -> {
+            a.next = null;
+            slot2.set(head2, a);
+        });
+        assertTrue(slot2.compareAndSet(head2, a, "C"));
+        assertTrue(detector.analyzeABA().hasIssues(), "the real one: " + detector.analyzeABA());
+
+        ABAProblemDetector stamps = new ABAProblemDetector();
+        AtomicStampedReference<Object> stamped = new AtomicStampedReference<>(a, 5);
+        ABAProblemDetector.AgentSlot slot3 = stamps.agentSlot(stamped);
+        assertSame(a, slot3.getStampedReference(stamped));
+        onAnotherThread(() -> slot3.setStamped(stamped, b, 5));
+        onAnotherThread(() -> {
+            a.next = b;
+            slot3.setStamped(stamped, a, 5);
+        });
+        assertTrue(slot3.compareAndSetStamped(stamped, a, b, 5, 5, false));
+        assertTrue(stamps.analyzeABA().hasIssues(), "its read counts: " + stamps.analyzeABA());
     }
 
     @Test

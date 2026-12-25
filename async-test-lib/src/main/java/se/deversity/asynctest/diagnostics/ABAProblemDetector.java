@@ -896,6 +896,23 @@ public class ABAProblemDetector implements RoundScoped {
         }
 
         /**
+         * Performs {@code AtomicStampedReference.getReference()}, recorded as {@link #getStamped} records.
+         *
+         * @param atomic the atomic this slot describes
+         * @return the reference
+         * @deprecated since 1.17.0 — use {@link #getStamped}, which hands out the stamp as well.
+         */
+        @Deprecated(since = "1.17.0")
+        public @Nullable Object getStampedReference(AtomicStampedReference<Object> atomic) {
+            int[] stamp = new int[1];
+            synchronized (lock) {
+                Object value = atomic.get(stamp);
+                read(value, stamp[0]);
+                return value;
+            }
+        }
+
+        /**
          * Performs {@code AtomicStampedReference.set}, recorded as a change of the pair.
          *
          * @param atomic the atomic this slot describes
@@ -1340,6 +1357,27 @@ public class ABAProblemDetector implements RoundScoped {
                 changed(old, value);
                 return old;
             }
+        }
+
+        /**
+         * Performs {@code AtomicReference.compareAndSet}, judged against the calling thread's premise, which is used up
+         * whether it swapped or not.
+         *
+         * @param atomic   the atomic this slot describes
+         * @param expected the reference the atomic must hold
+         * @param update   the reference to store
+         * @return whether it swapped
+         * @deprecated since 1.17.0 — use {@link #compareAndSet(Object, Object, int, Object, Object, SlotSwap)}, and
+         *             {@link #refused} once the caller gives up.
+         */
+        @Deprecated(since = "1.17.0")
+        public boolean compareAndSet(AtomicReference<Object> atomic, @Nullable Object expected, @Nullable Object update) {
+            boolean swapped = compareAndSet(atomic, null, 0, expected, update,
+                    (holder, selector, index, seen, next) -> atomic.compareAndSet(seen, next));
+            if (!swapped) {
+                refused();
+            }
+            return swapped;
         }
 
         /** Records the calling thread's read and returns its premise. Call holding {@link #lock}. */

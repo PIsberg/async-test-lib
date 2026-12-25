@@ -14,12 +14,10 @@ import java.util.concurrent.Callable;
 import java.util.concurrent.CancellationException;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CountDownLatch;
-import java.util.concurrent.Delayed;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Future;
 import java.util.concurrent.FutureTask;
-import java.util.concurrent.RunnableScheduledFuture;
 import java.util.concurrent.ScheduledThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
@@ -672,74 +670,28 @@ class FutureTaskRunsTest {
     @Test
     @DisplayName("nor is one that is still going on, though the future is cancelled already")
     void aCancelUnderWayIsNotTakenForThePools() throws InterruptedException {
-        CountDownLatch cancelled = new CountDownLatch(1);
-        CountDownLatch read = new CountDownLatch(1);
-        class Slow<V> extends FutureTask<V> implements RunnableScheduledFuture<V> {
-            private final RunnableScheduledFuture<V> part;
-
-            Slow(RunnableScheduledFuture<V> part) {
-                super(() -> null);
-                this.part = part;
-            }
-
-            @Override
-            public boolean cancel(boolean mayInterruptIfRunning) {
-                boolean answer = part.cancel(mayInterruptIfRunning) && super.cancel(mayInterruptIfRunning);
-                if (!answer) {
-                    return false; // the pool's own, when it is shut down
-                }
-                cancelled.countDown();
-                try {
-                    FutureTaskRunsTest.await(read);
-                } catch (InterruptedException e) {
-                    throw new AssertionError(e);
-                }
-                return answer;
-            }
-
-            @Override
-            public void run() {
-                part.run();
-            }
-
-            @Override
-            public boolean isPeriodic() {
-                return part.isPeriodic();
-            }
-
-            @Override
-            public long getDelay(TimeUnit unit) {
-                return part.getDelay(unit);
-            }
-
-            @Override
-            public int compareTo(Delayed other) {
-                return Long.compare(getDelay(TimeUnit.NANOSECONDS), other.getDelay(TimeUnit.NANOSECONDS));
-            }
-        }
-        pool = new ScheduledThreadPoolExecutor(1) {
-            @Override
-            protected <V> RunnableScheduledFuture<V> decorateTask(Runnable runnable, RunnableScheduledFuture<V> task) {
-                return new Slow<>(task);
-            }
-        };
-        AtomicReference<@Nullable Future<?>> scheduled = new AtomicReference<>();
-        CountDownLatch ran = new CountDownLatch(1);
-        new Running(() -> scheduled.set(AgentConcurrencyUtilHooks.scheduleAtFixedRate(pool, () -> {
-            update("in the task");
-            ran.countDown();
-        }, 0, 1, TimeUnit.DAYS))).end();
-        await(ran);
-        Running cancelling = new Running(() -> AgentConcurrencyUtilHooks.cancel(scheduled.get(), false));
-        await(cancelled);
         new Running(() -> {
+            Future<?> future = repeated();
+            // What the hook does around the call, which has not come back yet.
+            FinishedFutures.Completion cancelling = FinishedFutures.Completion.of(future, null);
+            assertTrue(future.cancel(false));
             pool.shutdown();
-            assertTrue(AgentConcurrencyUtilHooks.isCancelled(scheduled.get()));
-            update("in the task");
+            readOnceCancelled(future);
+            cancelling.returned(true);
         }).end();
-        read.countDown();
-        cancelling.end();
-        pool.shutdownNow();
+        assertEquals(List.of("in the task"), reported());
+    }
+
+    @Test
+    @DisplayName("nor is one in code that is not woven, while the pool goes on")
+    void aCancelInAnOpenPoolIsNotThePools() throws InterruptedException {
+        new Running(() -> {
+            Future<?> future = repeated();
+            assertTrue(future.cancel(false));
+            assertTrue(AgentConcurrencyUtilHooks.isCancelled(future));
+            update("in the task");
+            pool.shutdown();
+        }).end();
         assertEquals(List.of("in the task"), reported());
     }
 
