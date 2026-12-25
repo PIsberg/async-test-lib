@@ -7,8 +7,6 @@ import se.deversity.asynctest.diagnostics.HappensBefore;
 
 import java.lang.invoke.VarHandle;
 import java.util.concurrent.atomic.AtomicMarkableReference;
-import java.util.concurrent.atomic.AtomicReference;
-import java.util.concurrent.atomic.AtomicReferenceArray;
 import java.util.concurrent.atomic.AtomicReferenceFieldUpdater;
 import java.util.concurrent.atomic.AtomicStampedReference;
 import java.util.function.Supplier;
@@ -66,7 +64,7 @@ final class ReferenceSwaps {
             switch (this) {
                 case ATOMIC -> TelemetryRegistry.ownershipOffered(update, holder);
                 case FIELD -> TelemetryRegistry.slotOffered(update, holder, System.identityHashCode(selector));
-                case ELEMENT, HANDLED -> TelemetryRegistry.slotOffered(update, holder, index);
+                default -> TelemetryRegistry.slotOffered(update, holder, index);
             }
         }
 

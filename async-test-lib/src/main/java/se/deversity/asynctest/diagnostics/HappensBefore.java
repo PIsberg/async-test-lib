@@ -11,7 +11,6 @@ import java.util.Map;
 import java.util.WeakHashMap;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ConcurrentMap;
-import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReferenceArray;
 import java.util.concurrent.atomic.AtomicReferenceFieldUpdater;
 
@@ -1156,7 +1155,6 @@ public final class HappensBefore {
         }
     }
 
-    @SuppressWarnings("NonAtomicVolatileUpdate") // only this thread writes its clock
     private static void announce(Object owner, String field, Object value, long bits, boolean primitive,
                                  @Nullable Object before) {
         ThreadClock me = CLOCKS.get();
@@ -1164,7 +1162,8 @@ public final class HappensBefore {
         FieldClock clock = fieldClock(me, owner, field);
         Swappers swappers = clock.swappers(primitive);
         // The value first: a reader that finds this thread in the table must find what it swaps.
-        me.swaps++;
+        int attempt = me.swaps + 1; // this thread's own count
+        me.swaps = attempt;
         me.swappingBits = bits;
         me.swappingAfter = before instanceof FieldRelease earlier ? earlier : null;
         me.swapping = value;

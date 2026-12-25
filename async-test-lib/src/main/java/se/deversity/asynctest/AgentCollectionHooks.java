@@ -1960,7 +1960,7 @@ public final class AgentCollectionHooks {
 
     /** As {@link #keyFound}, for an element of a collection: one of a concurrent key set is a key of its map. */
     private static void elementFound(Collection<?> receiver, @Nullable Object element) {
-        if (receiver instanceof ConcurrentHashMap.KeySetView<?, ?> keys) {
+        if (receiver instanceof ConcurrentHashMap.KeySetView<?, ?> keys) { // NOPMD LooseCoupling - it alone names its map
             keyFound(keys.getMap(), element);
         } else if (element != null && isTheProgramsOwn(element)) {
             received(receiver, element);
@@ -1970,7 +1970,7 @@ public final class AgentCollectionHooks {
     /** {@link #publishingSlot} for an element on its way into a concurrent key set, {@code null} for any other. */
     private static HappensBefore.@Nullable Withdrawable publishingSlot(Collection<?> receiver,
                                                                        @Nullable Object element) {
-        return receiver instanceof ConcurrentHashMap.KeySetView<?, ?> keys
+        return receiver instanceof ConcurrentHashMap.KeySetView<?, ?> keys // NOPMD LooseCoupling - it alone names its map
                 ? publishingSlot(keys.getMap(), element) : null;
     }
 

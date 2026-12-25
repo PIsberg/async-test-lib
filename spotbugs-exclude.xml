@@ -276,4 +276,52 @@
         <Method name="unsafeInvokeCleaner"/>
     </Match>
 
+    <!-- What the hooks of futures and fork/join tasks look like to an analyser that sees no hand-off (#2290).
+         AT_STALE_THREAD_WRITE_OF_PRIMITIVE: mayRunAgain and composing are set by the thread that makes the
+         task or the function, before it hands it over; handedOver is read by that same thread alone
+         (HandedTask.run asks for it only where the thread is the one that handed the task over).
+         URF_UNREAD_FIELD: Handed.followed keeps futures reachable that are otherwise named weakly.
+         ISC_INSTANTIATE_STATIC_CLASS: a HandOver is a bare carrier, with fields and no methods.
+         NP_PARAMETER_MUST_BE_NONNULL_BUT_MARKED_AS_NULLABLE: ForkJoinTask.complete takes null, as the JDK
+         documents for a task without a result. Scoped to the field or the method. -->
+    <Match>
+        <Bug pattern="AT_STALE_THREAD_WRITE_OF_PRIMITIVE"/>
+        <Class name="se.deversity.asynctest.AgentHandOffHooks$HandedTask"/>
+        <Field name="~(mayRunAgain|handedOver)"/>
+    </Match>
+    <Match>
+        <Bug pattern="AT_STALE_THREAD_WRITE_OF_PRIMITIVE"/>
+        <Class name="se.deversity.asynctest.AgentHandOffHooks$StageFunction"/>
+        <Field name="composing"/>
+    </Match>
+    <Match>
+        <Bug pattern="URF_UNREAD_FIELD"/>
+        <Class name="se.deversity.asynctest.AgentHandOffHooks$Handed"/>
+        <Field name="followed"/>
+    </Match>
+    <Match>
+        <Bug pattern="ISC_INSTANTIATE_STATIC_CLASS"/>
+        <Class name="se.deversity.asynctest.AgentForkJoinHooks"/>
+        <Method name="handing"/>
+    </Match>
+    <Match>
+        <Bug pattern="NP_PARAMETER_MUST_BE_NONNULL_BUT_MARKED_AS_NULLABLE"/>
+        <Class name="se.deversity.asynctest.AgentForkJoinHooks"/>
+        <Method name="complete"/>
+    </Match>
+
+    <!-- An iterator is walked by one thread, the pool's caller, which publishes its place through the volatile
+         InvokeAllCall.handedOver. Scoped to that iterator. -->
+    <Match>
+        <Bug pattern="AT_NONATOMIC_OPERATIONS_ON_SHARED_VARIABLE"/>
+        <Class name="~se\.deversity\.asynctest\.diagnostics\.DiscardedTaskFutureDetector\$InvokeAllCall\$1\$1"/>
+    </Match>
+
+    <!-- HandleSites makes the VarHandle call the agent substituted (#1317), so what that call throws, a
+         WrongMethodTypeException or an index out of bounds, goes on to the code under test as it is. -->
+    <Match>
+        <Bug pattern="THROWS_METHOD_THROWS_RUNTIMEEXCEPTION"/>
+        <Class name="se.deversity.asynctest.telemetry.HandleSites"/>
+    </Match>
+
 </FindBugsFilter>

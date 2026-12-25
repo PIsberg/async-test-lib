@@ -215,7 +215,7 @@ final class HandleSites {
 
     /** {@return what a slot of type {@code held} is known by once it holds {@code value}} */
     static long bitsIn(Class<?> held, long value) {
-        return held == double.class ? Double.doubleToRawLongBits(value) : held == float.class ? Float.floatToRawIntBits(value) : value;
+        return held == double.class ? Double.doubleToRawLongBits((double) value) : held == float.class ? Float.floatToRawIntBits((float) value) : value;
     }
 
     private static long bitsIn(Class<?> held, double value) {
