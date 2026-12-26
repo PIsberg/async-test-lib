@@ -142,7 +142,18 @@ class EndedPoolHooksTest {
             } catch (InterruptedException e) {
                 throw new AssertionError(e);
             }
-        }, AgentConcurrencyUtilHooks::closeExecutor);
+        }, pool -> {
+            if (pool instanceof ForkJoinPool) {
+                // On JDK 21 the close of a pool that is stopping returns before the pool has ended, and
+                // then orders nobody. Asked of the pool itself, this wait orders nobody either.
+                try {
+                    assertTrue(pool.awaitTermination(30, TimeUnit.SECONDS));
+                } catch (InterruptedException e) {
+                    throw new AssertionError(e);
+                }
+            }
+            AgentConcurrencyUtilHooks.closeExecutor(pool);
+        });
         for (Consumer<ExecutorService> find : finds) {
             for (ExecutorService pool : pools()) {
                 Box box = new Box();
