@@ -53,6 +53,34 @@ class InterruptInjectionLateTaskTest {
         assertEquals(1, injection.delivered());
     }
 
+    @Test
+    void aTaskItsWorkerRunsItselfDoesNotCount() {
+        AtomicReference<@Nullable Function<Thread, @Nullable Consumer<@Nullable Throwable>>> following =
+                new AtomicReference<>();
+        InterruptInjection injection = new InterruptInjection(1, worker -> { }, following::set);
+
+        InterruptInjection.RoundInjection first = injection.open(42L, 0);
+        try {
+            Function<Thread, @Nullable Consumer<@Nullable Throwable>> follows = following.get();
+            assertNotNull(follows);
+            assertNull(follows.apply(Thread.currentThread()), "a full pool's CallerRunsPolicy: the body runs its task");
+        } finally {
+            first.close();
+        }
+
+        InterruptInjection.RoundInjection third = injection.open(43L, 2);
+        try {
+            long start = System.nanoTime();
+            third.enter(0, start);
+            assertTrue(InterruptInjectionWaits.sleepRestoringTheFlag(10_000), "no pool has a task, so the worker is interrupted");
+            assertNull(third.leave(0, start, null));
+        } finally {
+            third.close();
+            Thread.interrupted();
+        }
+        assertEquals(1, injection.delivered());
+    }
+
     /** Runs on a pool's thread what the agent calls there right before a task of {@code worker}'s. */
     private static void startTask(@Nullable Function<Thread, @Nullable Consumer<@Nullable Throwable>> following,
                                   Thread worker) throws InterruptedException {
