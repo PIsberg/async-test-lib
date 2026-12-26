@@ -1,8 +1,8 @@
 package se.deversity.asynctest;
 
 /**
- * Waits for {@code se.deversity.asynctest.runner.InterruptInjectionFlagTest}, from outside the
- * runner package: the injector interrupts only a worker whose first frame outside the JDK is not the
+ * Waits for {@code InterruptInjectionFlagTest} and {@code InterruptInjectionLateTaskTest} in
+ * {@code se.deversity.asynctest.runner}, from outside that package: the injector interrupts only a worker whose first frame outside the JDK is not the
  * runner's own (#2149 review).
  */
 public final class InterruptInjectionWaits {

@@ -29,7 +29,13 @@ import static org.junit.jupiter.api.Assumptions.assumeTrue;
 @Tag("e2e")
 class TaskInterruptInjectionWeavingTest {
 
-    private static final int ROUNDS = 4;
+    /**
+     * Round 0 interrupts the worker when the pool has not started its task yet, and odd rounds always
+     * do. Each even round after that aims at the task alone, but misses when the delay it draws, up to
+     * the length of the last body, ends after the task's wait. There are four of those, so that one
+     * miss does not fail the test.
+     */
+    private static final int ROUNDS = 10;
     private static ExecutorService pool;
 
     @BeforeAll
