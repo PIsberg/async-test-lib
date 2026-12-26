@@ -120,11 +120,7 @@ public class AtomicNonAtomicUpdateDetector extends AbstractInstanceDetector<Atom
         }
         // Before the pairs: one that is missing below is then asked about next time, or never excused.
         int writes = s.writes.get();
-        KnownPairs known = s.knownPairs.get(thread);
-        if (known == null) {
-            known = new KnownPairs();
-            s.knownPairs.put(thread, known);
-        }
+        KnownPairs known = s.knownPairs.computeIfAbsent(thread, id -> new KnownPairs());
         if (known.asked == writes) {
             return;
         }
