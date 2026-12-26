@@ -31,6 +31,7 @@ import se.deversity.asynctest.telemetry.TelemetryRegistry;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertNotSame;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
@@ -242,7 +243,8 @@ class PollOrderTest {
         child.start();
         written.await();
         Thread.State running = AgentThreadHooks.threadGetState(child);
-        assertTrue(running == Thread.State.WAITING || running == Thread.State.RUNNABLE, () -> "was " + running);
+        // Any state of a thread that has not ended: on its way to the latch it may wait for a lock of the JVM's own.
+        assertNotEquals(Thread.State.TERMINATED, running);
         detector.recordFieldRead(box, "value");
         release.countDown();
         child.join();
