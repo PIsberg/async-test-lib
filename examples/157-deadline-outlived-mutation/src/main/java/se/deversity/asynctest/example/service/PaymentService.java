@@ -78,10 +78,12 @@ public final class PaymentService {
      */
     public void charge(String order, long timeoutMs) {
         CountDownLatch gateway = new CountDownLatch(1);
+        CountDownLatch started = new CountDownLatch(1);
         CountDownLatch firstDone = new CountDownLatch(1);
         Object first = new Object();
         AtomicReference<CompletableFuture<String>> boundedRef = new AtomicReference<>();
         CompletableFuture<String> attempt = CompletableFuture.supplyAsync(() -> {
+            started.countDown();
             try {
                 gateway.await();                              // the slow gateway call
                 CompletableFuture<String> bounded = boundedRef.get();
@@ -97,6 +99,14 @@ public final class PaymentService {
                 firstDone.countDown();
             }
         }, task -> new Thread(task, "payment-attempt").start());
+        // The deadline has to pass while the attempt runs. A future that times out before its task
+        // starts never runs the task, so there would be no attempt to outlive anything.
+        try {
+            started.await();
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            return;
+        }
         CompletableFuture<String> bounded = attempt.orTimeout(timeoutMs, TimeUnit.MILLISECONDS);
         boundedRef.set(bounded);
         probe.bounded(bounded, first);

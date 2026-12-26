@@ -4389,6 +4389,7 @@ class DetectorAccuracyEvalTest {
             throws InterruptedException {
         java.util.Queue<String> ledger = new java.util.concurrent.ConcurrentLinkedQueue<>();
         CountDownLatch release = new CountDownLatch(1);
+        CountDownLatch started = new CountDownLatch(1);
         CountDownLatch firstDone = new CountDownLatch(1);
         Object first = new Object();
         java.util.concurrent.atomic.AtomicReference<CompletableFuture<String>> boundedRef =
@@ -4397,6 +4398,7 @@ class DetectorAccuracyEvalTest {
         // common-pool worker, and the attempt then never starts (seen once, 2026-12-15).
         java.util.concurrent.ExecutorService attemptThread = java.util.concurrent.Executors.newSingleThreadExecutor();
         CompletableFuture<String> work = CompletableFuture.supplyAsync(() -> {
+            started.countDown();
             try {
                 release.await();
                 CompletableFuture<String> bounded = boundedRef.get();
@@ -4412,6 +4414,9 @@ class DetectorAccuracyEvalTest {
                 firstDone.countDown();
             }
         }, attemptThread);
+        // The deadline goes on once the attempt runs: a future that times out before its task starts
+        // never runs the task.
+        assertTrue(started.await(10, TimeUnit.SECONDS), "premise: the first attempt started");
         CompletableFuture<String> bounded = detector.watch(work.orTimeout(20, TimeUnit.MILLISECONDS), first);
         boundedRef.set(bounded);
         try {

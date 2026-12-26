@@ -236,12 +236,15 @@ final class InterruptInjection {
          * interrupt.
          */
         @Nullable Consumer<@Nullable Throwable> taskStarting(Thread submitter) {
-            if (state.get() != ARMED || submitter == Thread.currentThread()) { // NOPMD CompareObjectsWithEquals - this very thread
+            if (submitter == Thread.currentThread()) { // NOPMD CompareObjectsWithEquals - this very thread
                 return null; // run inline on the worker (CallerRunsPolicy): the worker's judgement covers it
+            }
+            handsTasks = true; // also for a task the pool starts after the round's interrupt went to its worker
+            if (state.get() != ARMED) {
+                return null;
             }
             RunningTask task = new RunningTask(submitter, Thread.currentThread());
             running.add(task);
-            handsTasks = true;
             return task;
         }
 

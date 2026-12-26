@@ -65,14 +65,19 @@ class DeadlineOutlivedMutationDetectorTest {
     void orTimeoutIsReadFromTheWatchedFuture() throws Exception {
         var d = new DeadlineOutlivedMutationDetector();
         Object attempt = new Object();
+        var started = new CountDownLatch(1);
         var release = new CountDownLatch(1);
         var wrote = new CountDownLatch(1);
         CompletableFuture<String> work = CompletableFuture.supplyAsync(() -> {
+            started.countDown();
             await(release);
             d.recordMutation(attempt, "ledger");
             wrote.countDown();
             return "late";
         });
+        // The deadline goes on once the attempt runs: a future that times out before its task starts
+        // never runs the task.
+        assertTrue(started.await(10, TimeUnit.SECONDS), "the attempt never started");
         CompletableFuture<String> bounded = d.watch(work.orTimeout(10, TimeUnit.MILLISECONDS), attempt);
         var thrown = assertThrows(CompletionException.class, bounded::join);
         assertTrue(thrown.getCause() instanceof TimeoutException);

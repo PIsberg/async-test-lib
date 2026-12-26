@@ -46,17 +46,20 @@ pre-Java-5 JVMs and remains formally broken without `volatile` even today.
 
 ## How to Reproduce
 
-1. Open `ConfigurationSingletonTest`.
-2. Remove `@Disabled` from `testGetInstance_concurrent_detectsBrokenDCL`.
-3. Run the test.
-
-`LazyInitValidator` will report:
+The tests of this example all pass. `LazyInitValidator` is a standalone helper rather than one of the
+library's detectors, so `@AsyncTest` does not run it. A test records what each thread saw and asks for the
+report, as `testLazyInitValidator_nonVolatileFieldSeenBothWays_reports` does:
 
 ```
 LAZY INITIALIZATION ISSUES DETECTED:
-  - instance: lazy init observed from 8 threads without volatile/synchronization
+  - instance: lazy init observed from 2 threads without volatile/synchronization
   Fix: guard initialization with synchronization, holder class, or volatile DCL
 ```
+
+To see `@AsyncTest` find this bug, run [example 47](../47-double-checked-locking/), where
+`DoubleCheckedLockingDetector` reports the missing `volatile`, or
+[example 55](../55-lazy-init-race/), where `LazyInitRaceDetector` reports an initialization that two
+threads raced through.
 
 ## The Solution
 

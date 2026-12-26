@@ -10,6 +10,10 @@ Releases 1.13.2 and older are in [CHANGELOG-ARCHIVE.md](CHANGELOG-ARCHIVE.md).
 
 ### Added
 
+- **Every example has a README** (#2303). Examples 146 to 172 had none, so their directory on GitHub showed a list of
+  files. Each README now has the bug, the fix, what the detector reports with its severities, and how to run the example;
+  153 to 172 also say what to change to see the test fail. `ExampleCoverageTest` fails for an example without one.
+
 - **A race between tasks handed over through `invokeAll`, `invokeAny`, `schedule`, `scheduleAtFixedRate`,
   `scheduleWithFixedDelay`, `completeAsync` or an `ExecutorCompletionService` is reported** (#2290). The agent counted a pool thread's accesses as the run's for a `submit`,
   an `execute`, a `supplyAsync` or `runAsync` and a stage function only, so two such tasks could race on a field unseen. The caller comes
@@ -462,6 +466,10 @@ Releases 1.13.2 and older are in [CHANGELOG-ARCHIVE.md](CHANGELOG-ARCHIVE.md).
   release script, the gates that exempt history and the 1.13.0 migration note know both files.
 
 ### Fixed
+
+- **Example 157 no longer times out on a busy machine** (#2303). It put its 10 ms deadline on an attempt whose thread might
+  not have started. A `CompletableFuture` that times out before its task starts never runs the task, so each such round
+  waited 10 seconds for an attempt that did not exist. The deadline now goes on once the attempt runs.
 
 - **Claiming a state with a `compareAndSet` orders the claimer after the thread that stored it.** With `fields=true`,
   `if (state.compareAndSet(READY, TAKEN)) use(data)` was reported as a race on `data` unless the code also read
