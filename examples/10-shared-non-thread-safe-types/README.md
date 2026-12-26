@@ -35,52 +35,48 @@ Each call serialises naturally: `reset()` finishes before the next `reset()` sta
 
 ## How `@AsyncTest` Exposes the Bugs
 
+One demonstration per detector. This is the one for the `Matcher`:
+
 ```java
-@AsyncTest(
-    threads = 8,
-    invocations = 20,
-    includes = {DetectorType.SHARED_MATCHER, DetectorType.SHARED_DECIMAL_FORMAT, DetectorType.SHARED_MESSAGE_DIGEST}
-)
-void testValidateAndFormat_Concurrent() {
-    var d1 = AsyncTestContext.sharedMatcherDetector();
-    var d2 = AsyncTestContext.sharedDecimalFormatDetector();
-    var d3 = AsyncTestContext.sharedMessageDigestDetector();
-
-    d1.recordAccess(/* buggy matcher */, "txIdMatcher", Thread.currentThread());
-    service.validateTransactionId("TX-123456-USD");
-
-    d2.recordAccess(/* buggy format  */, "amountFormat", Thread.currentThread());
-    service.formatAmount(1234.56);
-
-    d3.recordAccess(/* buggy digest  */, "sha256", Thread.currentThread());
-    service.fingerprint("TX-123456-USD");
+@AsyncTest(threads = 8, invocations = 10, failOn = FailOn.LOW,
+        includes = DetectorType.SHARED_MATCHER)
+void testSharedMatcher_concurrent() {
+    AsyncTestContext.sharedMatcherDetector()
+            .recordAccess(service.getBuggyMatcher(), "txIdMatcher", Thread.currentThread());
+    ignoringTornState(() -> service.validateTransactionId("TX-123456-USD"));
 }
 ```
 
-With 8 threads colliding on every invocation the detectors report:
+`ignoringTornState` swallows the exception a corrupted object may throw, so that the run fails on the
+finding and not on whatever broke first. The three detectors report (shortened):
 
 ```
 SHARED REGEX MATCHER DETECTED:
-  - 'txIdMatcher' accessed from 8 threads — Matcher is not thread-safe
+  - 'txIdMatcher' accessed from 8 threads (async-test-worker-567, async-test-worker-566, ...)
+    — Matcher is not thread-safe; Pattern is safe but each Matcher holds mutable match state ...
 
 SHARED DECIMAL FORMAT / NUMBER FORMAT DETECTED:
-  - 'amountFormat' accessed from 8 threads — DecimalFormat/NumberFormat is not thread-safe
+  - 'amountFormat' accessed from 8 threads (async-test-worker-6, async-test-worker-5, ...)
+    — DecimalFormat/NumberFormat is not thread-safe ...
 
-SHARED MESSAGE DIGEST DETECTED:
-  - 'sha256' accessed from 8 threads — MessageDigest is not thread-safe; concurrent
-    unsynchronized concurrent update()/digest() calls corrupt the hash state
+SHARED MESSAGE DIGEST / CRYPTOGRAPHY DETECTED:
+  - 'sha256' accessed from 8 threads (async-test-worker-85, async-test-worker-86, ...)
+    — MessageDigest is not thread-safe; unsynchronized concurrent update()/digest() calls
+    corrupt the hash state ...
 ```
 
 ## Running the Example
 
 ```bash
-cd examples/10-shared-non-thread-safe-types
-mvn clean test
-# ✅ Tests pass — @Test gives false confidence
-
-# To see the detectors fire, change the @AsyncTest tests in
-# SharedNonThreadSafeTypesTest.java from @Test to @AsyncTest
+mvn -f ../../pom.xml install -DskipTests -Dlicense.mock.mode=true
+mvn -f pom.xml test
 ```
+
+The tests pass. Remove `@Disabled` from `testSharedMatcher_concurrent`,
+`testSharedDecimalFormat_concurrent` or `testSharedMessageDigest_concurrent` in
+`SharedNonThreadSafeTypesTest` and run them again: that test fails with its report above.
+`testFixed_concurrent` runs the fixed methods under the same load, and every worker gets the right
+answer.
 
 ## The Fixes
 

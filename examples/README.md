@@ -382,12 +382,8 @@ examples/
 **Impact**: Graceful shutdown hangs, workers run indefinitely, resources leak.
 
 **Primary Detector**: `VisibilityMonitor`
-- Flags: "Field 'running' accessed by multiple threads without volatile keyword"
-- Detects: Non-volatile fields read/written by multiple threads
-
-**Secondary Detectors**: 
-- `BusyWaitDetector` - Workers spinning indefinitely
-- `ThreadLeakDetector` - Workers that never terminate
+- Flags: "FIELD VALUES DIVERGED ACROSS THREADS WITHIN A ROUND: TaskProcessorService.running"
+- Detects: Two threads that recorded different values of one field in one round. That is a place to look, not proof of a stale read: a `volatile` flag that changes during the round is reported too
 
 ### 3. Shared Non-Thread-Safe Collection (Example 03)
 **What**: `ArrayList` and `HashMap` shared across threads without synchronization.

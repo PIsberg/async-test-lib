@@ -1,9 +1,13 @@
 package se.deversity.asynctest.example;
 
 import se.deversity.asynctest.AsyncTest;
+import se.deversity.asynctest.AsyncTestContext;
+import se.deversity.asynctest.DetectorType;
+import se.deversity.asynctest.FailOn;
 import se.deversity.asynctest.example.service.TaskProcessorService;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Disabled;
 import org.junit.jupiter.api.Test;
 
 import java.util.List;
@@ -35,16 +39,10 @@ import static org.junit.jupiter.api.Assertions.*;
  * - The JVM happens to flush the cache or the timing works out
  * - This gives false confidence that the code is correct
  *
- * WHY @AsyncTest FAILS:
- * - Forces maximum thread contention with barrier synchronization
- * - Multiple workers spin on the cached flag value simultaneously
- * - VisibilityMonitor detector flags non-volatile field accessed by multiple threads
- * - Workers may never see the shutdown signal, causing timeout
- *
- * DETECTORS TRIGGERED:
- * ✅ VisibilityMonitor - Primary detector for this example
- * ✅ BusyWaitDetector - Secondary detector for infinite spinning
- * ✅ ThreadLeakDetector - Tertiary detector for non-terminating workers
+ * WHAT @AsyncTest ADDS:
+ * - Workers read the flag and shut the service down in the same round
+ * - VisibilityMonitor reports that two threads saw different values of it in one round.
+ *   That is an observation to look into, not a proof of a stale read
  */
 class TaskProcessorServiceTest {
 
@@ -110,24 +108,12 @@ class TaskProcessorServiceTest {
     }
 
     /**
-     * CONCURRENCY STRESS TEST - Currently uses @Test to pass in CI
-     * 
-     * This test documents the visibility problem but uses @Test so CI passes.
-     * 
-     * TO SEE THE PROBLEM:
-     * Change @Test to @AsyncTest(threads = 10, invocations = 50, detectAll = true)
-     * 
-     * With @AsyncTest, this will fail because:
-     * 1. 10 workers simultaneously spin on the non-volatile `running` flag
-     * 2. Each worker may have cached the flag value independently
-     * 3. When shutdown() sets running=false, workers may never see it
-     * 4. VisibilityMonitor detector flags the non-volatile field
-     * 5. Test times out because workers don't terminate
-     * 
-     * The @AsyncTest framework's VisibilityMonitor will report:
-     * "Field 'running' accessed by multiple threads without volatile keyword"
+     * SEVERAL WORKERS, ONE TEST THREAD - This PASSES too
+     *
+     * Five workers loop on the flag and one thread clears it. The sleep in the loop and the timing
+     * usually let every worker see the write, so the missing volatile stays hidden.
      */
-    @Test  // <-- CHANGE TO @AsyncTest TO SEE THE PROBLEM
+    @Test
     void testWorkerVisibilityUnderConcurrency() throws InterruptedException {
         int workerCount = 5;
         CountDownLatch allWorkersStarted = new CountDownLatch(workerCount);
@@ -153,13 +139,10 @@ class TaskProcessorServiceTest {
         // Signal shutdown - this is where the visibility bug manifests
         service.shutdown();
         
-        // With @Test: Workers usually terminate (timing works out)
-        // With @AsyncTest: Workers often don't see the flag change
         executor.shutdown();
         boolean terminated = executor.awaitTermination(5, TimeUnit.SECONDS);
         
-        // This assertion documents the expected behavior
-        // It passes with @Test but may fail with @AsyncTest
+        // Usually true, which is the false confidence
         assertTrue(terminated, 
             "All workers should terminate after shutdown. " +
             "If this fails, it's likely a visibility issue - " +
@@ -175,19 +158,24 @@ class TaskProcessorServiceTest {
     }
 
     /**
-     * SOLUTION DEMONSTRATION - How the fixed version behaves
-     * 
-     * This test is COMMENTED OUT because it requires the fixed service.
-     * Uncomment to see the correct behavior with volatile flag.
+     * CONCURRENCY TEST - VisibilityMonitor reports the flag
+     *
+     * Each worker reads the flag, shuts the service down and reads it again, and hands both readings
+     * to the monitor. In the first round one worker saw true where another saw false, and that is what
+     * the monitor reports: two threads, one round, different values.
+     *
+     * The monitor cannot tell a stale read from one that simply came before the write, so this finding
+     * stays when `running` becomes volatile. It says where to look. The missing volatile is what you
+     * find there.
      */
-    // @AsyncTest(threads = 10, invocations = 50, detectAll = true)
-    // void testWorkerVisibility_WithVolatileFix() throws InterruptedException {
-    //     // Use the fixed service with volatile running flag
-    //     var fixedService = new TaskProcessorServiceWithVolatileFix();
-    //     
-    //     // ... same test logic ...
-    //     // This will PASS because volatile ensures visibility
-    // }
+    @Disabled("Remove @Disabled to see the diverging readings reported by VisibilityMonitor")
+    @AsyncTest(threads = 4, invocations = 3, failOn = FailOn.LOW, includes = DetectorType.VISIBILITY)
+    void testFlagReadings_concurrent() {
+        var monitor = AsyncTestContext.visibilityMonitor();
+        monitor.recordFieldAccess("TaskProcessorService.running", service.isRunning());
+        service.shutdown();
+        monitor.recordFieldAccess("TaskProcessorService.running", service.isRunning());
+    }
 }
 
 /**

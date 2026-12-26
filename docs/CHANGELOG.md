@@ -467,6 +467,15 @@ Releases 1.13.2 and older are in [CHANGELOG-ARCHIVE.md](CHANGELOG-ARCHIVE.md).
 
 ### Fixed
 
+- **Thirteen examples demonstrate their detectors again** (#2304). In examples 10 to 20 the `@AsyncTest` was commented
+  out until a release that shipped long ago, and most ran `assertTrue(true)` instead, under READMEs that quoted reports
+  the library never printed. Examples 02, 04 and 10 to 20 now have a demonstration that runs once `@Disabled` is
+  removed and fails on its own detector's finding, and nine of them an enabled twin on the fixed code. The READMEs
+  quote the real reports. Example 02 no longer says that `VisibilityMonitor` recognises a missing `volatile`: it reports
+  that two threads recorded different values in one round. Example 04's service clears its user when a request
+  succeeds, as its comments said. Example 16 compiles on JDK 26 and later, which have no `Thread.stop()`. A new gate in
+  `ExampleCoverageTest` requires every detector to be used by the code of an example, comments not counted.
+
 - **Example 157 no longer times out on a busy machine** (#2303). It put its 10 ms deadline on an attempt whose thread might
   not have started. A `CompletableFuture` that times out before its task starts never runs the task, so each such round
   waited 10 seconds for an attempt that did not exist. The deadline now goes on once the attempt runs.

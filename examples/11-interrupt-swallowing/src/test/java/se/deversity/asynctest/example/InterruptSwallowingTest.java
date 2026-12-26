@@ -1,19 +1,15 @@
 package se.deversity.asynctest.example;
 
+import se.deversity.asynctest.AsyncTest;
+import se.deversity.asynctest.AsyncTestContext;
+import se.deversity.asynctest.DetectorType;
+import se.deversity.asynctest.FailOn;
+import org.junit.jupiter.api.Disabled;
 import org.junit.jupiter.api.Test;
 import static org.junit.jupiter.api.Assertions.*;
 
 /**
  * Demonstrates the InterruptSwallowingDetector (Phase 12).
- *
- * ============================================================
- * NOTE: InterruptSwallowingDetector ships in async-test-lib 0.10.0.
- * This example targets 0.10.0 so it compiles from Maven Central.
- *
- * Upgrade steps:
- *   1. Change the Part 2 @Test to @AsyncTest
- *   2. Uncomment the AsyncTestContext calls inside Part 2
- * ============================================================
  *
  * THE BUG: A task runner catches InterruptedException but neither restores
  * the interrupt flag nor rethrows. Upper-level code (e.g., an executor
@@ -23,7 +19,7 @@ import static org.junit.jupiter.api.Assertions.*;
  * WHY @Test PASSES: Single-threaded execution never triggers the interrupt
  * path so the swallowing code is never exercised. All assertions pass.
  *
- * WHY @AsyncTest DETECTS THE BUG (0.10.0): The detector records every
+ * WHY @AsyncTest DETECTS THE BUG: The detector records every
  * catch block that does not restore the flag and reports the offending
  * thread and location.
  */
@@ -62,27 +58,23 @@ class InterruptSwallowingTest {
     }
 
     // =========================================================================
-    // Part 2: Upgrade to @AsyncTest (0.10.0) to detect the bug
-    //
-    // @AsyncTest(threads = 4, invocations = 3, timeoutMs = 5000, includes = DetectorType.INTERRUPT_SWALLOWING)
+    // Part 2: @AsyncTest, where the detector reports the bug
     // =========================================================================
 
-    @Test
-    void part2_detectInterruptSwallowing_placeholder() {
-        // Placeholder: run as plain @Test to compile against 0.10.0.
-        // After upgrading to 0.10.0, replace with:
-        //
-        //   var d = AsyncTestContext.interruptSwallowingDetector();
-        //   try {
-        //       Thread.sleep(10);
-        //   } catch (InterruptedException e) {
-        //       d.recordCatch(Thread.currentThread(), "TaskRunner.runWithSleep", false);
-        //       // BAD: does not restore the flag
-        //   }
-        //
-        // The detector will report "Thread 'xxx' caught InterruptedException at
-        // [TaskRunner.runWithSleep] without restoring the interrupt flag."
-        assertTrue(true, "Placeholder — see comments above");
+    /**
+     * Each worker is interrupted before it runs the task, as an executor's shutdownNow() would do.
+     * The sleep throws, the catch block swallows the interrupt, and the flag is gone when the task
+     * returns. That is what the test records.
+     */
+    @Disabled("Remove @Disabled to see the bug reported by InterruptSwallowingDetector")
+    @AsyncTest(threads = 4, invocations = 3, failOn = FailOn.LOW,
+            includes = DetectorType.INTERRUPT_SWALLOWING)
+    void part2_detectsInterruptSwallowing() {
+        Thread worker = Thread.currentThread();
+        worker.interrupt();
+        new TaskRunner().runWithSleep(10);
+        AsyncTestContext.interruptSwallowingDetector()
+                .recordCatch(worker, "TaskRunner.runWithSleep", worker.isInterrupted());
     }
 
     // =========================================================================
@@ -98,5 +90,17 @@ class InterruptSwallowingTest {
         try { worker.join(500); } catch (InterruptedException e) { Thread.currentThread().interrupt(); }
         // After join, the thread should have finished (the interrupt was handled properly)
         assertFalse(worker.isAlive(), "Worker thread should have completed");
+    }
+
+    /** The same run on the fixed code, with the same detector listening: no finding. */
+    @AsyncTest(threads = 4, invocations = 3, failOn = FailOn.LOW,
+            includes = DetectorType.INTERRUPT_SWALLOWING)
+    void part3_fixed_restoresInterruptFlag_concurrent() {
+        Thread worker = Thread.currentThread();
+        worker.interrupt();
+        new TaskRunner().runWithSleepFixed(10);
+        boolean restored = Thread.interrupted(); // reads the flag and clears it, so it ends with the test body
+        AsyncTestContext.interruptSwallowingDetector()
+                .recordCatch(worker, "TaskRunner.runWithSleepFixed", restored);
     }
 }

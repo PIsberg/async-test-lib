@@ -45,12 +45,20 @@ shutdown protocol over a hand-rolled one.
 One thread writes and reads the field, so there is no cache-coherence question and nothing
 for the JIT to optimise away. The test passes and keeps passing.
 
-`@AsyncTest` runs the worker and the shutdown on different threads, colliding on a barrier —
-and `VisibilityMonitor` reports the non-volatile field that two threads touched. Two
-secondary detectors usually fire with it: `BusyWaitDetector` (the worker spinning) and
-`ThreadLeakDetector` (the worker that never terminates).
+`testFlagReadings_concurrent` in
+[`TaskProcessorServiceTest`](src/test/java/se/deversity/asynctest/example/TaskProcessorServiceTest.java)
+has four workers read the flag, shut the service down and read it again, and hands both readings to
+`VisibilityMonitor`. Take its `@Disabled` away and it fails with:
 
-See [`TaskProcessorServiceTest`](src/test/java/se/deversity/asynctest/example/TaskProcessorServiceTest.java).
+```
+FIELD VALUES DIVERGED ACROSS THREADS WITHIN A ROUND:
+  - TaskProcessorService.running
+      Invocation 1: [false, true]
+```
+
+Read it as a place to look, not as proof. The monitor gets a field name and a value, so it cannot
+tell a stale read from one that came before the write, and the finding stays when `running` is
+`volatile`. Whether the field is ordered between its threads is for you to check at that place.
 
 ## Running
 

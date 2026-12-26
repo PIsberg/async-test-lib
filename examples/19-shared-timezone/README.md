@@ -1,6 +1,6 @@
 # Shared TimeZone Example
 
-This example demonstrates the **SharedTimeZoneDetector** (Phase 12, `async-test-lib` 0.10.0).
+This example demonstrates the **SharedTimeZoneDetector** (Phase 12, since `async-test-lib` 0.10.0).
 
 ## The Problem
 
@@ -29,32 +29,33 @@ Sequential execution means the write and read are adjacent — no other write ca
 ## How `@AsyncTest` Exposes the Bug
 
 ```java
-@AsyncTest(threads = 4, invocations = 3, timeoutMs = 5000, includes = DetectorType.SHARED_TIMEZONE)
-void part2_detectSharedTimeZone() {
-    var d = AsyncTestContext.sharedTimeZoneDetector();
-    d.recordMutation(sharedTz, "setRawOffset", Thread.currentThread());
-    sharedTz.setRawOffset(5 * 3_600_000); // mutating shared instance — flagged!
+@AsyncTest(threads = 4, invocations = 3, failOn = FailOn.LOW,
+        includes = DetectorType.SHARED_TIMEZONE)
+void part2_detectsSharedTimeZone() {
+    AsyncTestContext.sharedTimeZoneDetector()
+            .recordMutation(sharedService.sharedTz, "setRawOffset", Thread.currentThread());
+    sharedService.getOffsetHours(5 * 3_600_000);
 }
 ```
 
-The detector reports:
+The detector reports (shortened):
 
 ```
 SHARED TIMEZONE MUTATION DETECTED:
-  - TimeZone instance mutated from 4 threads via 'setRawOffset'
-    unsynchronized concurrent mutations corrupt date/time arithmetic
-    Fix: create a new TimeZone per operation, or switch to the immutable java.time.ZoneId API.
+  - TimeZone instance mutated from 4 threads (async-test-worker-203, async-test-worker-200, ...)
+    via 'setRawOffset' — unsynchronized concurrent mutations corrupt date/time arithmetic ...
 ```
 
 ## Running the Example
 
 ```bash
-cd examples/19-shared-timezone
-mvn clean test
-# ✅ Tests pass — @Test gives false confidence
-
-# Upgrade to 0.10.0 and enable @AsyncTest (see comments in the test file)
+mvn -f ../../pom.xml install -DskipTests -Dlicense.mock.mode=true
+mvn -f pom.xml test
 ```
+
+The tests pass. Remove `@Disabled` from `part2_detectsSharedTimeZone`
+in `SharedTimeZoneTest` and run them again: that test fails with the report above. `part3_fixed_copyPerCall_concurrent`
+puts the fixed code under the same load, and every worker gets its own offset back.
 
 ## The Fix
 

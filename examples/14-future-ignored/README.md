@@ -1,6 +1,6 @@
 # Future Ignored Example
 
-This example demonstrates the **FutureIgnoredDetector** (Phase 12, `async-test-lib` 0.10.0).
+This example demonstrates the **FutureIgnoredDetector** (Phase 12, since `async-test-lib` 0.10.0).
 
 ## The Problem
 
@@ -28,12 +28,14 @@ The test never submits a failing handler, so the bug is invisible.
 ## How `@AsyncTest` Exposes the Bug
 
 ```java
-@AsyncTest(threads = 4, invocations = 3, timeoutMs = 5000, includes = DetectorType.FUTURE_IGNORED)
-void part2_detectIgnoredFuture() {
-    var d = AsyncTestContext.futureIgnoredDetector();
-    Future<?> f = executor.submit(() -> { throw new RuntimeException("handler failed"); });
-    d.recordSubmit(f, "EventBus.publish", Thread.currentThread());
-    // No d.recordInspect(f) — detector flags it at analysis time
+@AsyncTest(threads = 4, invocations = 3, failOn = FailOn.LOW,
+        includes = DetectorType.FUTURE_IGNORED)
+void part2_detectsIgnoredFuture() {
+    Future<?> ignored = executor.submit(() -> {
+        throw new IllegalStateException("handler failed");
+    });
+    AsyncTestContext.futureIgnoredDetector()
+            .recordSubmit(ignored, "EventBus.publish", Thread.currentThread());
 }
 ```
 
@@ -41,20 +43,22 @@ The detector reports:
 
 ```
 IGNORED FUTURE DETECTED:
-  - Future submitted at [EventBus.publish] by 'Thread-1' was never inspected
-    (get/isDone/cancel not called) — exceptions thrown by the task are silently lost.
-    Fix: call Future.get() or log errors via CompletableFuture.exceptionally().
+  - Future for task 'EventBus.publish' submitted by thread 'async-test-worker-2 (id=48)' was never
+    inspected — exceptions thrown by the task are silently swallowed
+    ... and 11 more like it, different only in numbers
 ```
 
 ## Running the Example
 
 ```bash
-cd examples/14-future-ignored
-mvn clean test
-# ✅ Tests pass — @Test gives false confidence
-
-# Upgrade to 0.10.0 and enable @AsyncTest (see comments in the test file)
+mvn -f ../../pom.xml install -DskipTests -Dlicense.mock.mode=true
+mvn -f pom.xml test
 ```
+
+The tests pass. Remove `@Disabled` from `part2_detectsIgnoredFuture`
+in `FutureIgnoredTest` and run them again: that test fails with the report above.
+`part3_fixed_futureInspected_concurrent` is the same run on the fixed code,
+and it passes.
 
 ## The Fix
 

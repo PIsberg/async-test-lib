@@ -1,16 +1,16 @@
 package se.deversity.asynctest.example;
 
+import se.deversity.asynctest.AsyncTest;
+import se.deversity.asynctest.AsyncTestContext;
+import se.deversity.asynctest.DetectorType;
+import se.deversity.asynctest.FailOn;
+import org.junit.jupiter.api.Disabled;
 import org.junit.jupiter.api.Test;
 import java.util.concurrent.atomic.AtomicBoolean;
 import static org.junit.jupiter.api.Assertions.*;
 
 /**
  * Demonstrates the DeprecatedThreadApiDetector (Phase 12).
- *
- * ============================================================
- * NOTE: DeprecatedThreadApiDetector ships in async-test-lib 0.10.0.
- * This example targets 0.10.0 so it compiles from Maven Central.
- * ============================================================
  *
  * THE BUG: A thread manager uses Thread.stop() to forcibly terminate
  * a worker. Thread.stop() throws ThreadDeath into the target thread
@@ -21,7 +21,7 @@ import static org.junit.jupiter.api.Assertions.*;
  * WHY @Test PASSES: The single-threaded test just exercises the control
  * flow path; it does not verify thread safety of shared state.
  *
- * WHY @AsyncTest DETECTS THE BUG (0.10.0): The detector records any
+ * WHY @AsyncTest DETECTS THE BUG: The detector records any
  * call to Thread.stop/suspend/resume/destroy and reports it immediately.
  */
 @SuppressWarnings("deprecation")
@@ -71,22 +71,29 @@ class DeprecatedThreadApiTest {
     }
 
     // =========================================================================
-    // Part 2: Upgrade to @AsyncTest (0.10.0) to detect the bug
-    //
-    // @AsyncTest(threads = 4, invocations = 2, timeoutMs = 5000, includes = DetectorType.DEPRECATED_THREAD_API)
+    // Part 2: @AsyncTest, where the detector reports the bug
     // =========================================================================
 
-    @Test
-    void part2_detectDeprecatedApi_placeholder() {
-        // After upgrading to 0.10.0, replace with:
-        //
-        //   var d = AsyncTestContext.deprecatedThreadApiDetector();
-        //   d.recordApiUse("Thread.stop", Thread.currentThread());
-        //   // worker.stop(); // would be flagged
-        //
-        // The detector will report "Thread '...' called deprecated API 'Thread.stop' —
-        // this method is unsafe and was removed/deprecated in Java 20+."
-        assertTrue(true, "Placeholder — see comments above");
+    /**
+     * Each worker starts a thread and stops it by force. The JDK refuses since Java 20, so the thread
+     * runs on: the test ends it the safe way afterwards.
+     */
+    @Disabled("Remove @Disabled to see the bug reported by DeprecatedThreadApiDetector")
+    @AsyncTest(threads = 4, invocations = 3, failOn = FailOn.LOW,
+            includes = DetectorType.DEPRECATED_THREAD_API)
+    void part2_detectsDeprecatedApi() throws Exception {
+        WorkerManager mgr = new WorkerManager();
+        mgr.startWorker();
+        AsyncTestContext.deprecatedThreadApiDetector()
+                .recordApiUse("Thread.stop", Thread.currentThread());
+        try {
+            mgr.forceStop();
+        } catch (UnsupportedOperationException | NoSuchMethodError refused) {
+            // Thread.stop() throws since Java 20, and later JDKs no longer have the method. An
+            // exception that left the body would fail the run before the detector's report.
+        } finally {
+            mgr.cancelGracefully();
+        }
     }
 
     // =========================================================================

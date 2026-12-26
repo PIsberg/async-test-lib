@@ -33,20 +33,10 @@ import java.util.List;
  * - No CPU cache coherence issues on a single core
  * - The JIT compiler doesn't optimize away the read in simple loops
  *
- * WHY @AsyncTest FAILS:
- * - Multiple worker threads cache the `running` flag independently
- * - When main thread sets running=false, workers may never see it
- * - VisibilityMonitor detector flags the non-volatile field being accessed
- *   by multiple threads
- * - Test times out because workers never terminate
- *
- * DETECTORS TRIGGERED:
- * 1. VisibilityMonitor - Primary detector for this example
- *    Flags: "Field 'running' accessed by multiple threads without volatile keyword"
- * 2. BusyWaitDetector - Secondary detector
- *    Flags: Workers spinning indefinitely without seeing the flag change
- * 3. ThreadLeakDetector - Tertiary detector
- *    Flags: Workers that never terminate due to invisible flag
+ * WHAT @AsyncTest ADDS:
+ * - Workers read the flag and shut the service down in the same round
+ * - VisibilityMonitor reports that two threads saw different values of the flag
+ *   in one round, from the readings the test hands it
  *
  * ROOT CAUSE:
  * private boolean running = true;  // BUG: Not volatile!

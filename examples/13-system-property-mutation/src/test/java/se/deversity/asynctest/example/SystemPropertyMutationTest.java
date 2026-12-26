@@ -1,16 +1,16 @@
 package se.deversity.asynctest.example;
 
+import se.deversity.asynctest.AsyncTest;
+import se.deversity.asynctest.AsyncTestContext;
+import se.deversity.asynctest.DetectorType;
+import se.deversity.asynctest.FailOn;
 import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.Disabled;
 import org.junit.jupiter.api.Test;
 import static org.junit.jupiter.api.Assertions.*;
 
 /**
  * Demonstrates the SystemPropertyMutationDetector (Phase 12).
- *
- * ============================================================
- * NOTE: SystemPropertyMutationDetector ships in async-test-lib 0.10.0.
- * This example targets 0.10.0 so it compiles from Maven Central.
- * ============================================================
  *
  * THE BUG: A configuration service reads and writes a system property
  * ("app.mode") as a simple feature flag. When multiple threads call
@@ -22,7 +22,7 @@ import static org.junit.jupiter.api.Assertions.*;
  * the property at a time, so there is no race and the test assertion
  * is deterministic.
  *
- * WHY @AsyncTest DETECTS THE BUG (0.10.0): The detector records every
+ * WHY @AsyncTest DETECTS THE BUG: The detector records every
  * setProperty call and reports when the same key is mutated from
  * multiple threads concurrently.
  */
@@ -61,22 +61,19 @@ class SystemPropertyMutationTest {
     }
 
     // =========================================================================
-    // Part 2: Upgrade to @AsyncTest (0.10.0) to detect the bug
-    //
-    // @AsyncTest(threads = 4, invocations = 3, timeoutMs = 5000, includes = DetectorType.SYSTEM_PROPERTY_MUTATION)
+    // Part 2: @AsyncTest, where the detector reports the bug
     // =========================================================================
 
-    @Test
-    void part2_detectConcurrentPropertyMutation_placeholder() {
-        // After upgrading to 0.10.0, replace with:
-        //
-        //   var d = AsyncTestContext.systemPropertyMutationDetector();
-        //   d.recordSet("app.mode", "test", Thread.currentThread());
-        //   System.setProperty("app.mode", "test");
-        //
-        // The detector will report "'app.mode' mutated from N threads — concurrent
-        // property mutation causes non-deterministic configuration and test pollution."
-        assertTrue(true, "Placeholder — see comments above");
+    /**
+     * Four workers set the same system property in the same round, with no lock around it.
+     */
+    @Disabled("Remove @Disabled to see the bug reported by SystemPropertyMutationDetector")
+    @AsyncTest(threads = 4, invocations = 3, failOn = FailOn.LOW,
+            includes = DetectorType.SYSTEM_PROPERTY_MUTATION)
+    void part2_detectsConcurrentPropertyMutation() {
+        AsyncTestContext.systemPropertyMutationDetector()
+                .recordSet("app.mode", "production", Thread.currentThread());
+        new ConfigService().configure("production");
     }
 
     // =========================================================================

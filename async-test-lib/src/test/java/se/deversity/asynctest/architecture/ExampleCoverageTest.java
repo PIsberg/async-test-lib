@@ -2,20 +2,26 @@ package se.deversity.asynctest.architecture;
 
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+import se.deversity.asynctest.AsyncTestContext;
+import se.deversity.asynctest.DetectorType;
+import se.deversity.asynctest.diagnostics.DetectorTrust;
 
 import java.io.IOException;
 import java.io.UncheckedIOException;
+import java.lang.reflect.Method;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.EnumSet;
 import java.util.List;
 import java.util.Set;
 import java.util.TreeSet;
 import java.util.regex.Matcher;
 import java.util.regex.MatchResult;
 import java.util.regex.Pattern;
+import java.util.stream.Collectors;
 import java.util.stream.Stream;
 
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -32,15 +38,16 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * <p>What this test guarantees, precisely: every {@code *Detector} and {@code *Monitor} class
  * the library ships is named in the <em>source</em> of at least one example, and the three
  * places an example has to be registered agree with the directories on disk, and every example
- * has a {@code README.md} that names a detector its source uses.
+ * has a {@code README.md} that names a detector its source uses. Every {@link DetectorType} but the
+ * ones listed with a reason is used by the code of an example, comments not counted.
  *
  * <p>The scan covers {@code .java} and {@code .kt} only, deliberately. An earlier draft
  * included {@code .md} and was too weak to be worth having: a row in the index table names the
  * detector class, so the gate stayed green for a detector whose example directory had been
  * deleted. Requiring the name in code means something has to actually reference the class.
  *
- * <p>What it still does not guarantee: that the example is any good. A detector named in an
- * unused import satisfies this gate. That is a weaker promise than the consumer fixture's,
+ * <p>What it still does not guarantee: that the example is any good. A detector switched on in a
+ * test that never exercises it satisfies this gate. That is a weaker promise than the consumer fixture's,
  * which reflects over real {@code @AsyncTest} annotations, and it is the honest limit of a
  * text scan. Treat a pass as "nobody forgot the example", not "the example demonstrates the
  * detector".
@@ -74,6 +81,67 @@ class ExampleCoverageTest {
                         + ". Add one modelled on examples/129-confined-arena-thread-escape, "
                         + "register it in examples/pom.xml and examples/settings.gradle.kts, "
                         + "and add its row to examples/README.md.");
+    }
+
+    /**
+     * Detectors no example switches on, each with the reason.
+     *
+     * <p>{@code LIVELOCKS} reports a round that timed out with its workers still running, so a
+     * demonstration of it is a test that hangs until its timeout. {@code examples/07-livelock} says so,
+     * and why its own subject is not reported.
+     */
+    private static final Set<DetectorType> NOT_SWITCHED_ON = EnumSet.of(DetectorType.LIVELOCKS);
+
+    /**
+     * A detector named in a comment has no example.
+     *
+     * <p>{@link #everyDetectionComponentHasAnExample()} reads comments too, and eleven examples in a
+     * row had nothing else: their {@code @AsyncTest} was commented out for a release that had long
+     * shipped, and ten of them ran {@code assertTrue(true)} in its place (#2304). Here comments and string literals are left
+     * out, and a detector counts when an example names its {@link DetectorType} constant, calls its
+     * accessor on {@link AsyncTestContext}, or uses its class.
+     */
+    @Test
+    @DisplayName("every detector is switched on, fed or constructed by the code of an example")
+    void everyDetectorIsUsedByTheCodeOfAnExample() {
+        String code = withoutCommentsAndStrings(exampleCorpus(repoRoot()));
+        Set<String> words = IDENTIFIER.matcher(code).results().map(MatchResult::group)
+                .collect(Collectors.toSet());
+
+        List<String> unused = new ArrayList<>();
+        for (DetectorTrust.Row row : DetectorTrust.rows()) {
+            if (!NOT_SWITCHED_ON.contains(row.type())
+                    && Collections.disjoint(words, namesInCode(row))) {
+                unused.add(row.type() + " (" + row.detectorClass() + ")");
+            }
+        }
+
+        assertTrue(unused.isEmpty(),
+                "No example uses these detectors outside a comment: " + unused + ". Write the "
+                        + "demonstration as code: an @AsyncTest with includes = DetectorType.X, "
+                        + "@Disabled with a reason when it is meant to fail.");
+    }
+
+    /** What code that uses the detector of {@code row} has to name, any one of them. */
+    private static Set<String> namesInCode(DetectorTrust.Row row) {
+        Set<String> names = new TreeSet<>(Set.of(row.type().name(), row.detectorClass()));
+        for (Method method : AsyncTestContext.class.getMethods()) {
+            if (method.getReturnType().getSimpleName().equals(row.detectorClass())) {
+                names.add(method.getName());
+            }
+        }
+        return names;
+    }
+
+    private static final Pattern IDENTIFIER = Pattern.compile("\\b[A-Za-z_]\\w*\\b");
+
+    /** A text block, a string, a char literal or a comment: whichever starts first wins. */
+    private static final Pattern STRING_OR_COMMENT = Pattern.compile(
+            "\"\"\"[\\s\\S]*?\"\"\"|\"(?:\\\\.|[^\"\\\\\\n])*+\"|'(?:\\\\.|[^'\\\\\\n])*+'"
+                    + "|/\\*[\\s\\S]*?\\*/|//[^\\n]*+");
+
+    private static String withoutCommentsAndStrings(String source) {
+        return STRING_OR_COMMENT.matcher(source).replaceAll(" ");
     }
 
     @Test

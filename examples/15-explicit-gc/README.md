@@ -1,6 +1,6 @@
 # Explicit GC Example
 
-This example demonstrates the **ExplicitGcDetector** (Phase 12, `async-test-lib` 0.10.0).
+This example demonstrates the **ExplicitGcDetector** (Phase 12, since `async-test-lib` 0.10.0).
 
 ## The Problem
 
@@ -26,32 +26,36 @@ sequential test. The `System.gc()` is invisible to the assertion.
 ## How `@AsyncTest` Exposes the Bug
 
 ```java
-@AsyncTest(threads = 4, invocations = 3, timeoutMs = 5000, includes = DetectorType.EXPLICIT_GC)
-void part2_detectExplicitGc() {
-    var d = AsyncTestContext.explicitGcDetector();
-    d.recordGcInvocation(Thread.currentThread(), "CacheManager.evictAll");
-    cache.evictAll(); // triggers detection
+@AsyncTest(threads = 4, invocations = 3, failOn = FailOn.LOW,
+        includes = DetectorType.EXPLICIT_GC)
+void part2_detectsExplicitGc() {
+    CacheManager cache = new CacheManager();
+    cache.put("user:1", "Alice");
+    AsyncTestContext.explicitGcDetector()
+            .recordGcInvocation(Thread.currentThread(), "CacheManager.evictAll");
+    cache.evictAll();
 }
 ```
 
 The detector reports:
 
 ```
-EXPLICIT GC DETECTED:
-  - System.gc() requested by 'Thread-2' at [CacheManager.evictAll]
-    Explicit GC causes unpredictable STW pauses during concurrent tests.
-    Fix: remove System.gc(); let the JVM decide when to collect.
+EXPLICIT GC INVOCATION DETECTED:
+  - Explicit GC requested by thread 'async-test-worker-3' at [CacheManager.evictAll] — System.gc()
+    causes unpredictable STW pauses that corrupt latency measurements and concurrency-timing
+    tests
+    ... and 11 more like it, different only in numbers
 ```
 
 ## Running the Example
 
 ```bash
-cd examples/15-explicit-gc
-mvn clean test
-# ✅ Tests pass — no visible effect in sequential execution
-
-# Upgrade to 0.10.0 and enable @AsyncTest (see comments in the test file)
+mvn -f ../../pom.xml install -DskipTests -Dlicense.mock.mode=true
+mvn -f pom.xml test
 ```
+
+The tests pass. Remove `@Disabled` from `part2_detectsExplicitGc`
+in `ExplicitGcTest` and run them again: that test fails with the report above.
 
 ## The Fix
 

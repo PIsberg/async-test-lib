@@ -1,6 +1,6 @@
 # Deprecated Thread API Example
 
-This example demonstrates the **DeprecatedThreadApiDetector** (Phase 12, `async-test-lib` 0.10.0).
+This example demonstrates the **DeprecatedThreadApiDetector** (Phase 12, since `async-test-lib` 0.10.0).
 
 ## The Problem
 
@@ -30,31 +30,42 @@ API is never reached.
 ## How `@AsyncTest` Exposes the Bug
 
 ```java
-@AsyncTest(threads = 4, invocations = 2, timeoutMs = 5000, includes = DetectorType.DEPRECATED_THREAD_API)
-void part2_detectDeprecatedApi() {
-    var d = AsyncTestContext.deprecatedThreadApiDetector();
-    d.recordApiUse("Thread.stop", Thread.currentThread());
-    // worker.stop(); // would be flagged immediately
+@AsyncTest(threads = 4, invocations = 3, failOn = FailOn.LOW,
+        includes = DetectorType.DEPRECATED_THREAD_API)
+void part2_detectsDeprecatedApi() throws Exception {
+    WorkerManager mgr = new WorkerManager();
+    mgr.startWorker();
+    AsyncTestContext.deprecatedThreadApiDetector()
+            .recordApiUse("Thread.stop", Thread.currentThread());
+    try {
+        mgr.forceStop();
+    } catch (UnsupportedOperationException | NoSuchMethodError refused) {
+        // Thread.stop() throws since Java 20, and later JDKs no longer have the method. An
+        // exception that left the body would fail the run before the detector's report.
+    } finally {
+        mgr.cancelGracefully();
+    }
 }
 ```
 
 The detector reports:
 
 ```
-DEPRECATED THREAD API DETECTED:
-  - 'Thread-1' called 'Thread.stop' — this method is unsafe and removed in Java 20+.
-    Fix: use cooperative cancellation (volatile flag + interrupt) instead.
+DEPRECATED THREAD API USAGE DETECTED:
+  - Thread 'async-test-worker-2' called deprecated API 'Thread.stop' — this method is unsafe and
+    was removed/deprecated in Java 20+
+    ... and 11 more like it, different only in numbers
 ```
 
 ## Running the Example
 
 ```bash
-cd examples/16-deprecated-thread-api
-mvn clean test
-# ✅ Tests pass — the forceStop() path is not exercised
-
-# Upgrade to 0.10.0 and enable @AsyncTest (see comments in the test file)
+mvn -f ../../pom.xml install -DskipTests -Dlicense.mock.mode=true
+mvn -f pom.xml test
 ```
+
+The tests pass. Remove `@Disabled` from `part2_detectsDeprecatedApi`
+in `DeprecatedThreadApiTest` and run them again: that test fails with the report above.
 
 ## The Fix
 

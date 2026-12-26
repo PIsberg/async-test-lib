@@ -17,6 +17,8 @@ dependencies {
     testImplementation("org.junit.jupiter:junit-jupiter:$junitVersion")
     testRuntimeOnly("org.junit.platform:junit-platform-launcher:$junitPlatformVersion")
 }
+// JDK 26 and later have no Thread.stop() to compile against; release 21 still has.
+tasks.compileTestJava { options.release = 21 }
 tasks.test {
     useJUnitPlatform()
     systemProperty("license.mock.mode", "true")

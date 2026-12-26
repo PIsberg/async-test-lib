@@ -1,6 +1,6 @@
 # Uncaught Exception Handler Example
 
-This example demonstrates the **UncaughtExceptionHandlerDetector** (Phase 12, `async-test-lib` 0.10.0).
+This example demonstrates the **UncaughtExceptionHandlerDetector** (Phase 12, since `async-test-lib` 0.10.0).
 
 ## The Problem
 
@@ -28,15 +28,10 @@ The test does not verify that the work succeeded, only that the thread is done.
 ## How `@AsyncTest` Exposes the Bug
 
 ```java
-@AsyncTest(threads = 4, invocations = 2, timeoutMs = 5000, includes = DetectorType.UNCAUGHT_EXCEPTION_HANDLER)
-void part2_detectMissingHandler() {
-    var d = AsyncTestContext.uncaughtExceptionHandlerDetector();
-    Thread worker = new Thread(() -> { throw new RuntimeException("boom"); });
-    // NOTE: no setUncaughtExceptionHandler() call
-    d.recordThreadStart(worker);
-    worker.start();
-    try { worker.join(500); } catch (InterruptedException e) { Thread.currentThread().interrupt(); }
-    d.recordUncaughtException(worker, new RuntimeException("boom"));
+@AsyncTest(threads = 4, invocations = 3, failOn = FailOn.LOW,
+        includes = DetectorType.UNCAUGHT_EXCEPTION_HANDLER)
+void part2_detectsMissingHandler() throws Exception {
+    new OrderProcessor().processAsync(-1).join(1000);
 }
 ```
 
@@ -44,21 +39,22 @@ The detector reports:
 
 ```
 UNCAUGHT EXCEPTION HANDLER MISSING DETECTED:
-  - Thread 'Thread-5' threw 'RuntimeException: boom' but had no custom
-    UncaughtExceptionHandler — the exception was only printed to stderr.
-    Fix: call thread.setUncaughtExceptionHandler(...) before start(), or
-    use an ExecutorService that wraps tasks in try/catch.
+  - Thread 'Thread-23' threw 'IllegalArgumentException' but had no custom UncaughtExceptionHandler
+    — the exception was only printed to stderr and ignored by the submitter
+    ... and 11 more like it, different only in numbers
 ```
 
 ## Running the Example
 
 ```bash
-cd examples/20-uncaught-exception-handler
-mvn clean test
-# ✅ Tests pass — @Test gives false confidence
-
-# Upgrade to 0.10.0 and enable @AsyncTest (see comments in the test file)
+mvn -f ../../pom.xml install -DskipTests -Dlicense.mock.mode=true
+mvn -f pom.xml test
 ```
+
+The tests pass. Remove `@Disabled` from `part2_detectsMissingHandler`
+in `UncaughtExceptionHandlerTest` and run them again: that test fails with the report above.
+`part3_fixed_handlerCapturesException_concurrent` is the same run on the fixed code,
+and it passes.
 
 ## The Fix
 

@@ -2,7 +2,10 @@ package se.deversity.asynctest.example;
 
 import se.deversity.asynctest.DetectorType;
 import se.deversity.asynctest.AsyncTest;
+import se.deversity.asynctest.AsyncTestContext;
+import se.deversity.asynctest.FailOn;
 import se.deversity.asynctest.example.service.RequestScopedService;
+import org.junit.jupiter.api.Disabled;
 import org.junit.jupiter.api.Test;
 
 import java.util.concurrent.atomic.AtomicReference;
@@ -16,8 +19,8 @@ import static org.junit.jupiter.api.Assertions.*;
  * but forgets to clear it in the exception path. Under normal unit tests this is
  * invisible; under virtual-thread stress testing it becomes a correctness/security issue.
  *
- * <p><b>Detection:</b> Run with async-test-lib 0.7.0+ and
- * {@code includes = DetectorType.VIRTUAL_THREAD_CONTEXT_LEAKS} to surface the leak automatically.
+ * <p><b>Detection:</b> {@code includes = DetectorType.VIRTUAL_THREAD_CONTEXT_LEAKS}, with the set and
+ * the remove recorded by the test.
  */
 class RequestScopedServiceTest {
 
@@ -51,57 +54,39 @@ class RequestScopedServiceTest {
     // =========================================================================
 
     /**
-     * Under virtual-thread concurrent stress the ThreadLocal is not reliably cleared
-     * in the exception path.
+     * Every order here is invalid, so every request leaves by the exception path with its user still
+     * set. The detector reports each virtual thread that ended that way.
      *
-     * <p>With async-test-lib 0.7.0+ and {@code includes = DetectorType.VIRTUAL_THREAD_CONTEXT_LEAKS},
-     * this test would report:
-     * <pre>
-     * 🟡 MEDIUM: Virtual thread ThreadLocal set without remove (leaks once this code runs on a pool)
-     *   ThreadLocal leaks (set but never removed):
-     *     - Virtual thread (id=...): ThreadLocal 'CURRENT_USER' was set but never removed. ...
-     * </pre>
-     *
-     * <p>This test is commented out because it intentionally exposes the bug in the
-     * buggy {@link RequestScopedService}. Uncomment to observe the failure.
-     *
-     * <p>Fix: add a {@code finally} block in {@link RequestScopedService#processRequest}
-     * that always calls {@link RequestScopedService#clearCurrentUser()}.
+     * <p>Fix: a {@code finally} block in {@link RequestScopedService#processRequest} that calls
+     * {@link RequestScopedService#clearCurrentUser()}.
      */
-    // @AsyncTest(
-    //     threads = 10,
-    //     invocations = 50,
-    //     useVirtualThreads = true,
-    //     includes = DetectorType.VIRTUAL_THREAD_CONTEXT_LEAKS
-    // )
-    // void processRequest_concurrentStress_exposesContextLeak() {
-    //     // Alternate between valid and invalid orders to trigger the exception path
-    //     String orderId = (Thread.currentThread().threadId() % 3 == 0) ? "" : "order-123";
-    //     try {
-    //         service.processRequest("user-" + Thread.currentThread().threadId(), orderId);
-    //     } catch (RuntimeException ignored) {
-    //         // BUG: clearCurrentUser() was not called before this exception
-    //     }
-    // }
+    @Disabled("Remove @Disabled to see the bug reported by VirtualThreadContextLeakDetector")
+    @AsyncTest(threads = 10, invocations = 5, useVirtualThreads = true, failOn = FailOn.LOW,
+            includes = DetectorType.VIRTUAL_THREAD_CONTEXT_LEAKS)
+    void processRequest_exceptionPath_leavesTheUserBehind() {
+        handle("");
+    }
 
-    /**
-     * Demonstrates the service under concurrent virtual-thread stress with basic detection.
-     *
-     * <p>With async-test-lib 0.7.0+ you would add {@code includes = DetectorType.VIRTUAL_THREAD_CONTEXT_LEAKS}
-     * to catch the ThreadLocal that is never removed. Here we use only deadlock detection
-     * to stay compatible with the published library version.
-     */
-    @AsyncTest(threads = 10,
-        invocations = 30,
-        useVirtualThreads = true,
-        timeoutMs = 15000,
-        includes = DetectorType.DEADLOCKS)
-    void processRequest_concurrentVirtualThreads() {
-        // Only use valid order IDs — we're testing concurrency, not the exception path
-        String userId = "user-" + Thread.currentThread().threadId();
-        String result = service.processRequest(userId, "order-" + Thread.currentThread().threadId());
-        assertNotNull(result);
-        assertTrue(result.startsWith("Processed order"));
+    /** The success path clears the user, so the same detector has nothing to report. */
+    @AsyncTest(threads = 10, invocations = 30, useVirtualThreads = true, timeoutMs = 15000,
+            failOn = FailOn.LOW, includes = DetectorType.VIRTUAL_THREAD_CONTEXT_LEAKS)
+    void processRequest_happyPath_clearsTheUser() {
+        handle("order-123");
+    }
+
+    /** One request, recorded: the user is set, and removed only if the service removed it. */
+    private void handle(String orderId) {
+        Thread request = Thread.currentThread();
+        var detector = AsyncTestContext.virtualThreadContextLeakDetector();
+        detector.recordThreadLocalSet("CURRENT_USER", request);
+        try {
+            service.processRequest("user-" + request.threadId(), orderId);
+        } catch (RuntimeException failedRequest) {
+            // The caller answers with an error and goes on.
+        }
+        if (service.getCurrentUser() == null) {
+            detector.recordThreadLocalRemoved("CURRENT_USER", request);
+        }
     }
 
     /**

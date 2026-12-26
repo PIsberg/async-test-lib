@@ -1,5 +1,10 @@
 package se.deversity.asynctest.example;
 
+import se.deversity.asynctest.AsyncTest;
+import se.deversity.asynctest.AsyncTestContext;
+import se.deversity.asynctest.DetectorType;
+import se.deversity.asynctest.FailOn;
+import org.junit.jupiter.api.Disabled;
 import org.junit.jupiter.api.Test;
 import java.time.ZoneId;
 import java.util.TimeZone;
@@ -7,11 +12,6 @@ import static org.junit.jupiter.api.Assertions.*;
 
 /**
  * Demonstrates the SharedTimeZoneDetector (Phase 12).
- *
- * ============================================================
- * NOTE: SharedTimeZoneDetector ships in async-test-lib 0.10.0.
- * This example targets 0.10.0 so it compiles from Maven Central.
- * ============================================================
  *
  * THE BUG: A scheduling service adjusts a shared TimeZone's raw offset
  * to simulate different regions during tests. TimeZone is mutable and
@@ -21,7 +21,7 @@ import static org.junit.jupiter.api.Assertions.*;
  * WHY @Test PASSES: Sequential execution means each adjustment is visible
  * before the next one; the single-thread arithmetic is always correct.
  *
- * WHY @AsyncTest DETECTS THE BUG (0.10.0): The detector tracks mutations
+ * WHY @AsyncTest DETECTS THE BUG: The detector tracks mutations
  * and reports when multiple threads mutate the same TimeZone instance.
  */
 class SharedTimeZoneTest {
@@ -43,6 +43,9 @@ class SharedTimeZoneTest {
         }
     }
 
+    /** The service the workers of the @AsyncTest methods share. */
+    private final SchedulingService sharedService = new SchedulingService();
+
     // =========================================================================
     // Part 1: @Test — passes, gives false confidence
     // =========================================================================
@@ -54,22 +57,19 @@ class SharedTimeZoneTest {
     }
 
     // =========================================================================
-    // Part 2: Upgrade to @AsyncTest (0.10.0) to detect the bug
-    //
-    // @AsyncTest(threads = 4, invocations = 3, timeoutMs = 5000, includes = DetectorType.SHARED_TIMEZONE)
+    // Part 2: @AsyncTest, where the detector reports the bug
     // =========================================================================
 
-    @Test
-    void part2_detectSharedTimeZone_placeholder() {
-        // After upgrading to 0.10.0, replace with:
-        //
-        //   var d = AsyncTestContext.sharedTimeZoneDetector();
-        //   d.recordMutation(sharedTz, "setRawOffset", Thread.currentThread());
-        //   sharedTz.setRawOffset(5 * 3_600_000); // mutating shared instance — flagged!
-        //
-        // The detector will report "TimeZone instance mutated from N threads —
-        // unsynchronized concurrent mutations corrupt date/time arithmetic."
-        assertTrue(true, "Placeholder — see comments above");
+    /**
+     * Four workers set the offset of the service's one TimeZone in the same round.
+     */
+    @Disabled("Remove @Disabled to see the bug reported by SharedTimeZoneDetector")
+    @AsyncTest(threads = 4, invocations = 3, failOn = FailOn.LOW,
+            includes = DetectorType.SHARED_TIMEZONE)
+    void part2_detectsSharedTimeZone() {
+        AsyncTestContext.sharedTimeZoneDetector()
+                .recordMutation(sharedService.sharedTz, "setRawOffset", Thread.currentThread());
+        sharedService.getOffsetHours(5 * 3_600_000);
     }
 
     // =========================================================================
@@ -82,5 +82,14 @@ class SharedTimeZoneTest {
         ZoneId utcPlus5 = ZoneId.of("UTC+5");
         assertNotNull(utcPlus5);
         assertEquals("UTC+05:00", utcPlus5.toString());
+    }
+
+    /** Each worker asks for its own offset and has to get that one back; the shared zone mixes them up. */
+    @AsyncTest(threads = 4, invocations = 50, failOn = FailOn.LOW, includes = DetectorType.SHARED_TIMEZONE)
+    void part3_fixed_copyPerCall_concurrent() {
+        int hours = (int) (Thread.currentThread().threadId() % 12);
+        for (int i = 0; i < 1_000; i++) {
+            assertEquals(hours, sharedService.getOffsetHoursFixed(hours * 3_600_000));
+        }
     }
 }

@@ -1,6 +1,6 @@
 # Boxed Primitive Lock Example
 
-This example demonstrates the **BoxedPrimitiveLockDetector** (Phase 12, `async-test-lib` 0.10.0).
+This example demonstrates the **BoxedPrimitiveLockDetector** (Phase 12, since `async-test-lib` 0.10.0).
 
 ## The Problem
 
@@ -32,12 +32,13 @@ The counter increments correctly and the test passes.
 ## How `@AsyncTest` Exposes the Bug
 
 ```java
-@AsyncTest(threads = 4, invocations = 3, timeoutMs = 5000, includes = DetectorType.BOXED_PRIMITIVE_LOCK)
-void part2_detectBoxedPrimitiveLock() {
-    var d = AsyncTestContext.boxedPrimitiveLockDetector();
-    Integer lockObj = sessionCount.get(); // cached Integer
-    d.recordLockAcquire(lockObj, Thread.currentThread(), "SessionRegistry:12");
-    synchronized (lockObj) { ... } // flagged!
+@AsyncTest(threads = 4, invocations = 3, failOn = FailOn.LOW,
+        includes = DetectorType.BOXED_PRIMITIVE_LOCK)
+void part2_detectsBoxedPrimitiveLock() {
+    Integer lockObj = sharedRegistry.sessionCount.get(); // what registerSession() locks on
+    AsyncTestContext.boxedPrimitiveLockDetector()
+            .recordLockAcquire(lockObj, Thread.currentThread(), "SessionRegistry.registerSession");
+    sharedRegistry.registerSession("alice");
 }
 ```
 
@@ -45,20 +46,23 @@ The detector reports:
 
 ```
 BOXED PRIMITIVE LOCK DETECTED:
-  - Thread 'Thread-3' synchronized on cached Integer(0) at [SessionRegistry:12]
-    This is a JVM-global shared instance — other code may accidentally share this monitor.
-    Fix: use a dedicated private final Object lock = new Object();
+  - Thread 'async-test-worker-3' synchronized on cached Integer(0) at
+    [SessionRegistry.registerSession] — this is a JVM-global shared instance; any code using the
+    same value as a lock will accidentally share your monitor
+    ... and 11 more like it, different only in numbers
 ```
 
 ## Running the Example
 
 ```bash
-cd examples/18-boxed-primitive-lock
-mvn clean test
-# ✅ Tests pass — @Test gives false confidence
-
-# Upgrade to 0.10.0 and enable @AsyncTest (see comments in the test file)
+mvn -f ../../pom.xml install -DskipTests -Dlicense.mock.mode=true
+mvn -f pom.xml test
 ```
+
+The tests pass. Remove `@Disabled` from `part2_detectsBoxedPrimitiveLock`
+in `BoxedPrimitiveLockTest` and run them again: that test fails with the report above.
+`part3_fixed_dedicatedLock_concurrent` is the same run on the fixed code,
+and it passes.
 
 ## The Fix
 

@@ -53,11 +53,19 @@ ScopedValue.where(CURRENT_USER, userId).run(this::process);   // ✓ cannot leak
 One request at a time, and the next `set()` overwrites the stale value before anybody reads
 it. Cross-request contamination is not observable, so the test passes.
 
-`@AsyncTest` runs many requests concurrently on virtual threads, with a barrier making them
-collide, and one of them fails — leaving its context behind for whatever runs next.
-`VirtualThreadContextLeakDetector` reports the `ThreadLocal` that was never released.
+`processRequest_exceptionPath_leavesTheUserBehind` in
+[`RequestScopedServiceTest`](src/test/java/se/deversity/asynctest/example/RequestScopedServiceTest.java)
+sends ten failing requests at a time, each on a virtual thread, and records the set and, if there is
+one, the remove. Take its `@Disabled` away and it fails with a finding per thread:
 
-See [`RequestScopedServiceTest`](src/test/java/se/deversity/asynctest/example/RequestScopedServiceTest.java).
+```
+- Virtual thread (id=81): ThreadLocal 'CURRENT_USER' was set but never removed. A virtual thread is
+  never pooled, so here the value dies with the thread; if this code runs on a pooled thread, the
+  value leaks into the next task on it. ...
+```
+
+`processRequest_happyPath_clearsTheUser` does the same with requests that succeed, and stays silent.
+
 Related: `THREAD_LOCAL_LEAKS` ([example 23](../23-thread-local-leak/)),
 `THREAD_LOCAL_CONTAMINATION` ([example 85](../85-thread-local-contamination/)) and
 `MDC_CONTEXT_LEAK` ([example 12](../12-mdc-context-leak/)).
