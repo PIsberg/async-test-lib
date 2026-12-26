@@ -463,6 +463,10 @@ Releases 1.13.2 and older are in [CHANGELOG-ARCHIVE.md](CHANGELOG-ARCHIVE.md).
 
 ### Fixed
 
+- **Example 157 no longer times out on a busy machine** (#2303). It put its 10 ms deadline on an attempt whose thread might
+  not have started. A `CompletableFuture` that times out before its task starts never runs the task, so each such round
+  waited 10 seconds for an attempt that did not exist. The deadline now goes on once the attempt runs.
+
 - **Claiming a state with a `compareAndSet` orders the claimer after the thread that stored it.** With `fields=true`,
   `if (state.compareAndSet(READY, TAKEN)) use(data)` was reported as a race on `data` unless the code also read
   `state` with a `get`. It holds now for every atomic, updater, `VarHandle` and array element the agent follows, for a

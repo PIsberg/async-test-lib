@@ -4977,10 +4977,12 @@ class CorpusRecordingLaneTest {
         var detector = AsyncTestContext.deadlineOutlivedMutationDetector();
         java.util.Queue<String> ledger = new java.util.concurrent.ConcurrentLinkedQueue<>();
         CountDownLatch release = new CountDownLatch(1);
+        CountDownLatch started = new CountDownLatch(1);
         CountDownLatch firstDone = new CountDownLatch(1);
         Object first = new Object();
         AtomicReference<CompletableFuture<String>> boundedRef = new AtomicReference<>();
         CompletableFuture<String> work = CompletableFuture.supplyAsync(() -> {
+            started.countDown();
             try {
                 release.await();
                 CompletableFuture<String> bounded = boundedRef.get();
@@ -4996,6 +4998,13 @@ class CorpusRecordingLaneTest {
                 firstDone.countDown();
             }
         }, task -> new Thread(task, "charge-attempt").start());
+        // The deadline goes on once the attempt runs: a future that times out before its task starts
+        // never runs the task.
+        try {
+            started.await(10, TimeUnit.SECONDS);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+        }
         CompletableFuture<String> bounded = detector.watch(work.orTimeout(10, TimeUnit.MILLISECONDS), first);
         boundedRef.set(bounded);
         try {
