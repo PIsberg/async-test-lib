@@ -187,9 +187,9 @@ JavaBean accessors and feeds the detectors for you, see [../docs/AGENT.md](../do
 | 147 | [Scope Configuration Misuse](147-scope-configuration-misuse/) | `ScopeConfigurationMisuseDetector` | `Configuration` is immutable, so a lambda that drops what `withTimeout` returned applies no deadline at all and the scope waits on its slowest subtask forever | 🟠 High |
 | 148 | [Scope Result Escape](148-scope-result-escape/) | `ScopeResultEscapeDetector` | JDK 26 returns a `List` where JDK 25 returned a `Stream`; a `List` stores happily in a field, so the subtask handles are read after the scope that guaranteed them closed | 🔴 High |
 | 149 | [Lazy Collection Misuse](149-lazy-collection-misuse/) | `LazyCollectionMisuseDetector` | `List.ofLazy` elements compute on whichever thread asks first, so a mapping function reading its own collection deadlocks two threads the JDK's cycle check never sees | 🔴 High |
-| 150 | [Process Stream Starvation](150-process-stream-starvation/) | `ProcessStreamStarvationDetector` | `Process.waitFor()` before anyone reads the child's output returns on a quiet command and hangs forever once a verbose one fills its pipe |
-| 151 | [Blocking On A Non-Blocking Thread](151-blocking-on-non-blocking-thread/) | `BlockingOnNonBlockingThreadDetector` | a slow lookup on an event-loop thread answers one quote fine and stalls every quote queued behind it under load | 🟡 Medium |
-| 152 | [Kotlin Mutex Reentrancy](152-kotlin-mutex-reentrancy/) | `KotlinMutexReentrancyDetector` | a `withLock` inside the `withContext` block of the same `withLock` waits for the outer lock, which waits for the block - kotlinx `Mutex` is not reentrant, so the refresh never returns and nothing throws |
+| 150 | [Process Stream Starvation](150-process-stream-starvation/) | `ProcessStreamStarvationDetector` | `Process.waitFor()` before anyone reads the child's output returns on a quiet command and hangs forever once a verbose one fills its pipe | 🟡 Medium |
+| 151 | [Blocking On A Non-Blocking Thread](151-blocking-on-non-blocking-thread/) | `BlockingOnNonBlockingThreadDetector` | a slow lookup on an event-loop thread answers one quote fine and stalls every quote queued behind it under load | 🔴 High |
+| 152 | [Kotlin Mutex Reentrancy](152-kotlin-mutex-reentrancy/) | `KotlinMutexReentrancyDetector` | a `withLock` inside the `withContext` block of the same `withLock` waits for the outer lock, which waits for the block - kotlinx `Mutex` is not reentrant, so the refresh never returns and nothing throws | 🔴 High |
 | 153 | [Concurrent Close Race](153-concurrent-close-race/) | `ConcurrentCloseRaceDetector` | a `close()` guarded by a plain `boolean` returns a connection's buffer to the pool twice when two threads close it, and frees it under a reader that already passed the open check | 🔴 High |
 | 154 | [Pooled Object Use After Return](154-pooled-object-use-after-return/) | `PooledObjectUseAfterReturnDetector` | a connection released in both a `catch` and a `finally` sits on a last-in-first-out pool's idle stack twice, and the next two borrowers share one socket | 🔴 Critical |
 | 155 | [Alien Call Under Lock](155-alien-call-under-lock/) | `AlienCallUnderLockDetector` | an event bus that calls its listeners inside its own monitor lends it to a listener that takes the audit log's lock: a deadlock on the first call in the other order | 🟠 High |
@@ -538,8 +538,10 @@ When contributing new examples:
 2. Include buggy production code in `src/main/java`
 3. Include tests with `@Test` (passes) and commented `@AsyncTest` (fails)
 4. Document the problem, root cause, and solution in comments
-5. Update this README with the new example
-6. Copy `pom.xml`, `build.gradle.kts` and `settings.gradle.kts` from an existing example and add the
+5. Write a `README.md` in the example's directory: the bug, the fix, what the detector reports and
+   how to run it. `ExampleCoverageTest` fails without one
+6. Update this README with the new example
+7. Copy `pom.xml`, `build.gradle.kts` and `settings.gradle.kts` from an existing example and add the
    module to `examples/pom.xml` and `examples/settings.gradle.kts`. They name no versions: the pom
    inherits them from `examples/pom.xml`, whose parent is `versions/pom.xml`, and the Gradle build
    reads `libs.versions.*` from the same file. `SatelliteVersionsTest` fails on a version literal.

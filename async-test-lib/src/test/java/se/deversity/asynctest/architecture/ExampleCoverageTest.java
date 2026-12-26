@@ -9,10 +9,12 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.List;
 import java.util.Set;
 import java.util.TreeSet;
 import java.util.regex.Matcher;
+import java.util.regex.MatchResult;
 import java.util.regex.Pattern;
 import java.util.stream.Stream;
 
@@ -29,7 +31,8 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  *
  * <p>What this test guarantees, precisely: every {@code *Detector} and {@code *Monitor} class
  * the library ships is named in the <em>source</em> of at least one example, and the three
- * places an example has to be registered agree with the directories on disk.
+ * places an example has to be registered agree with the directories on disk, and every example
+ * has a {@code README.md} that names a detector its source uses.
  *
  * <p>The scan covers {@code .java} and {@code .kt} only, deliberately. An earlier draft
  * included {@code .md} and was too weak to be worth having: a row in the index table names the
@@ -47,6 +50,9 @@ class ExampleCoverageTest {
 
     /** Directories under {@code examples/} that are build output rather than an example. */
     private static final Set<String> NOT_AN_EXAMPLE = Set.of("build", "target");
+
+    /** What the name of a detector or monitor class looks like. */
+    private static final Pattern COMPONENT_NAME = Pattern.compile("\\b\\w+(?:Detector|Monitor)\\b");
 
     @Test
     @DisplayName("every shipped Detector and Monitor is named by at least one example")
@@ -105,6 +111,41 @@ class ExampleCoverageTest {
         assertTrue(missing.isEmpty(),
                 "The index table in examples/README.md is how anyone finds an example, so an "
                         + "unlisted one may as well not exist. Missing rows for: " + missing);
+    }
+
+    /**
+     * The index row links to the directory, and what a reader finds there is its README.
+     *
+     * <p>Examples 146 to 172 were added without one, 27 in a row, and every other gate in this
+     * class stayed green (#2303). The detector has to be named, so that an empty or copied file
+     * does not count; the examples that name no detector in their source are left out of that half.
+     */
+    @Test
+    @DisplayName("every example has a README.md that names a detector its source uses")
+    void everyExampleHasAReadme() {
+        Path root = repoRoot();
+        Set<String> components = detectionComponents(root);
+
+        List<String> missing = new ArrayList<>();
+        List<String> silent = new ArrayList<>();
+        for (String dir : exampleDirs(root)) {
+            Path example = root.resolve("examples").resolve(dir);
+            Path readme = example.resolve("README.md");
+            if (!Files.isRegularFile(readme)) {
+                missing.add(dir);
+                continue;
+            }
+            Set<String> used = componentsIn(sourceUnder(example), components);
+            if (!used.isEmpty() && Collections.disjoint(used, componentsIn(read(readme), components))) {
+                silent.add(dir + " (uses " + used + ")");
+            }
+        }
+
+        assertTrue(missing.isEmpty(),
+                "Every example needs a README.md: what the bug is, what the fix is, and what the "
+                        + "detector reports. Missing in: " + missing);
+        assertTrue(silent.isEmpty(),
+                "These READMEs name none of the detectors their example uses: " + silent);
     }
 
     /**
@@ -206,15 +247,19 @@ class ExampleCoverageTest {
      * satisfiable by an index-table row alone.
      */
     private static String exampleCorpus(Path root) {
-        Path examples = root.resolve("examples");
-        StringBuilder sb = new StringBuilder(1 << 20);
-        try (Stream<Path> files = Files.walk(examples)) {
+        return sourceUnder(root.resolve("examples"));
+    }
+
+    /** All {@code .java} and {@code .kt} source under {@code dir}, build output left out. */
+    private static String sourceUnder(Path dir) {
+        StringBuilder sb = new StringBuilder(1 << 16);
+        try (Stream<Path> files = Files.walk(dir)) {
             files.filter(Files::isRegularFile)
                     .filter(ExampleCoverageTest::isSource)
-                    .filter(p -> !isBuildOutput(examples, p))
+                    .filter(p -> !isBuildOutput(dir, p))
                     .forEach(p -> sb.append(read(p)).append('\n'));
         } catch (IOException e) {
-            throw new UncheckedIOException("Could not scan " + examples, e);
+            throw new UncheckedIOException("Could not scan " + dir, e);
         }
         return sb.toString();
     }
@@ -232,6 +277,16 @@ class ExampleCoverageTest {
             }
         }
         return false;
+    }
+
+    /** The {@code components} that {@code text} names, found in one pass over it. */
+    private static Set<String> componentsIn(String text, Set<String> components) {
+        Set<String> named = new TreeSet<>();
+        COMPONENT_NAME.matcher(text).results()
+                .map(MatchResult::group)
+                .filter(components::contains)
+                .forEach(named::add);
+        return named;
     }
 
     /** Word-boundary match, so {@code SharedRandomDetector} does not satisfy a longer sibling. */
