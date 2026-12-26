@@ -62,8 +62,10 @@ public class AtomicNonAtomicUpdateDetector extends AbstractInstanceDetector<Atom
         /** Read-then-store pairs the agent saw two threads of a round make (#1157). */
         final AtomicInteger      wovenUpdates       = new AtomicInteger();
         final List<String>       details            = new CopyOnWriteArrayList<>();
-        /** Threads that read then stored through woven calls in the round in progress (#1157). */
-        final Set<Long>          roundUpdaters      = ConcurrentHashMap.newKeySet();
+        /** Per thread, its last read then store through woven calls in the round in progress (#1157). */
+        final Map<Long, PairStore> roundPairs       = new ConcurrentHashMap<>();
+        /** Per thread, which of the others' pairs it came after in the round in progress (#2300). */
+        final Map<Long, KnownPairs> knownPairs      = new ConcurrentHashMap<>();
         /** Per thread, its last woven read that no store or update has spent yet. */
         final Map<Long, WovenRead> wovenReads       = new ConcurrentHashMap<>();
         /** Woven stores and updates of this atomic, so a read can tell one landed after it (#1249). */
@@ -90,6 +92,67 @@ public class AtomicNonAtomicUpdateDetector extends AbstractInstanceDetector<Atom
     // A carrier, never compared or hashed.
     @SuppressWarnings("ArrayRecordComponent")
     record WovenRead(int[] locks, int writesSeen) { }
+
+    // ---- #2300: pairs of which one was over before the other began ----
+
+    /** The store that ended a pair: which of the atomic's woven writes it was, and its thread's clock at it. */
+    record PairStore(int write, HappensBefore.Stamp stamp) { }
+
+    /** What one thread knows of the others' pairs in the round in progress; used by that thread only. */
+    static final class KnownPairs {
+        /** The atomic's woven writes when this thread last asked. */
+        int asked;
+        /** Per other thread, the {@link PairStore#write} of its last pair that this thread came after. */
+        final Map<Long, Integer> cameAfter = new ConcurrentHashMap<>();
+    }
+
+    /**
+     * Notes which of the other threads' pairs the calling thread comes after. Called before each of
+     * its operations that reads the atomic, and each pair is asked about once, at the first such
+     * operation after it. That is what tells the order the program made, by a future it waited for
+     * or a lock, from the one the atomic gives to whoever reads its value: two workers that race on
+     * {@code if (n.get() < 10) n.set(n.get() + 1)} are ordered by the atomic itself whenever they
+     * happen not to overlap, and the check is where the second one learns of the first.
+     */
+    private static void askWhatCameBefore(AtomicState s, long thread) {
+        if (s.roundPairs.isEmpty()) {
+            return;
+        }
+        // Before the pairs: one that is missing below is then asked about next time, or never excused.
+        int writes = s.writes.get();
+        KnownPairs known = s.knownPairs.get(thread);
+        if (known == null) {
+            known = new KnownPairs();
+            s.knownPairs.put(thread, known);
+        }
+        if (known.asked == writes) {
+            return;
+        }
+        HappensBefore.Stamp now = HappensBefore.current();
+        for (Map.Entry<Long, PairStore> other : s.roundPairs.entrySet()) {
+            PairStore pair = other.getValue();
+            if (pair.write() > known.asked
+                    && HappensBefore.ordered(other.getKey(), pair.stamp(), thread, now)) {
+                known.cameAfter.put(other.getKey(), pair.write());
+            }
+        }
+        known.asked = writes;
+    }
+
+    /** {@return whether another thread has made a pair that {@code thread} had not come after when it last read} */
+    private static boolean overlapsAPair(AtomicState s, long thread) {
+        KnownPairs known = s.knownPairs.get(thread);
+        for (Map.Entry<Long, PairStore> other : s.roundPairs.entrySet()) {
+            if (other.getKey() == thread) {
+                continue;
+            }
+            Integer cameAfter = known == null ? null : known.cameAfter.get(other.getKey());
+            if (cameAfter == null || cameAfter != other.getValue().write()) {
+                return true;
+            }
+        }
+        return false;
+    }
 
     // ---- #1961: a state published by compareAndSet before the field its readers need ----
 
@@ -319,8 +382,9 @@ public class AtomicNonAtomicUpdateDetector extends AbstractInstanceDetector<Atom
         if (key == null) return;
         AtomicState s = stateFor(key, name, "Atomic");
         s.noteAccess(receiver, false);
-        s.wovenReads.put(Thread.currentThread().threadId(),
-                new WovenRead(HeldLocks.intersect(null, receiver, true), s.writes.get()));
+        long thread = Thread.currentThread().threadId();
+        askWhatCameBefore(s, thread);
+        s.wovenReads.put(thread, new WovenRead(HeldLocks.intersect(null, receiver, true), s.writes.get()));
         used(s);
     }
 
@@ -332,7 +396,10 @@ public class AtomicNonAtomicUpdateDetector extends AbstractInstanceDetector<Atom
      * round has done the same. And a lock-free read elsewhere says nothing about an update made
      * under a lock, which is how Spring's {@code ConcurrentReferenceHashMap} and Jackson's
      * {@code PrivateMaxEntriesMap} keep their counts: so each pair is judged by the locks it held
-     * from its read to its store, not by every access the atomic ever saw.
+     * from its read to its store, not by every access the atomic ever saw. Nor does a pair that was
+     * over before this one's read lose anything, as in tasks of which each is waited for before the
+     * next is submitted, unless it is only the atomic that says so (#2300); see
+     * {@link #askWhatCameBefore}.
      *
      * @param atomic the atomic the call site wrote, tracked by identity
      * @since 1.14.1
@@ -354,7 +421,7 @@ public class AtomicNonAtomicUpdateDetector extends AbstractInstanceDetector<Atom
         if (key == null) return;
         AtomicState s = stateFor(key, name, "Atomic");
         s.noteAccess(receiver, true);
-        s.writes.incrementAndGet();
+        int write = s.writes.incrementAndGet();
         Thread thread = Thread.currentThread();
         WovenRead atRead = s.wovenReads.remove(thread.threadId());
         if (atRead == null) {
@@ -363,9 +430,11 @@ public class AtomicNonAtomicUpdateDetector extends AbstractInstanceDetector<Atom
         int[] heldThroughout = HeldLocks.intersect(atRead.locks(), receiver, true);
         int[] commonToPairs = s.roundPairLocks.updateAndGet(common -> common == null
                 ? heldThroughout : Lockset.intersect(common, heldThroughout));
-        boolean firstThisRound = s.roundUpdaters.add(thread.threadId());
+        // Put before the others are looked at, so of two that store at once at least one sees the other.
+        boolean firstThisRound = s.roundPairs.put(thread.threadId(),
+                new PairStore(write, HappensBefore.current())) == null;
         used(s);
-        if (s.roundUpdaters.size() < 2 || commonToPairs.length > 0) {
+        if (commonToPairs.length > 0 || !overlapsAPair(s, thread.threadId())) {
             return;
         }
         s.wovenUpdates.incrementAndGet();
@@ -417,8 +486,10 @@ public class AtomicNonAtomicUpdateDetector extends AbstractInstanceDetector<Atom
         if (key == null) return;
         endWindowOn(key);
         AtomicState s = stateFor(key, name, "Atomic");
+        long thread = Thread.currentThread().threadId();
+        askWhatCameBefore(s, thread);
         s.writes.incrementAndGet();
-        s.wovenReads.remove(Thread.currentThread().threadId());
+        s.wovenReads.remove(thread);
     }
 
     /**
@@ -454,6 +525,7 @@ public class AtomicNonAtomicUpdateDetector extends AbstractInstanceDetector<Atom
         AtomicState s = stateFor(key, name, "Atomic");
         s.noteAccess(receiver, true);
         Thread thread = Thread.currentThread();
+        askWhatCameBefore(s, thread.threadId());
         WovenRead read = s.wovenReads.remove(thread.threadId());
         int writesBefore = s.writes.getAndIncrement();
         if (read == null || writesBefore == read.writesSeen()
@@ -714,7 +786,8 @@ public class AtomicNonAtomicUpdateDetector extends AbstractInstanceDetector<Atom
         closeRound(s -> {
             s.pendingGetByThread.clear();
             s.wovenReads.clear();
-            s.roundUpdaters.clear();
+            s.roundPairs.clear();
+            s.knownPairs.clear();
             s.roundPairLocks.set(null);
             s.lastPublished = null;
         });

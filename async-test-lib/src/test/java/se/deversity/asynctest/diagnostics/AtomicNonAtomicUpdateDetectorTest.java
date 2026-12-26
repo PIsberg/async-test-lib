@@ -87,6 +87,177 @@ public class AtomicNonAtomicUpdateDetectorTest {
         assertFalse(d.analyze().hasIssues(), "null builds on nothing the read returned");
     }
 
+    // #2300: two updates of which one is over before the other reads lose nothing.
+
+    /** A woven get then set as the agent feeds it, the atomic's own release and acquire included. */
+    private static void update(AtomicNonAtomicUpdateDetector d, AtomicInteger atomic) {
+        read(d, atomic);
+        store(d, atomic);
+    }
+
+    private static int read(AtomicNonAtomicUpdateDetector d, AtomicInteger atomic) {
+        d.agentRead(atomic);
+        int value = atomic.get();
+        HappensBefore.acquireVolatile(atomic, "value", value);
+        return value;
+    }
+
+    private static void store(AtomicNonAtomicUpdateDetector d, AtomicInteger atomic) {
+        d.agentStore(atomic);
+        int next = atomic.get() + 1;
+        HappensBefore.releaseVolatile(atomic, "value", next);
+        atomic.set(next);
+    }
+
+    /** Runs {@code task} on {@code pool} as a woven submit does, and waits for it as a woven get does. */
+    private static void runAndWait(java.util.concurrent.ExecutorService pool, Runnable task) throws Exception {
+        HappensBefore.Stamp submitted = HappensBefore.handOff();
+        HappensBefore.receive(pool.submit(() -> {
+            HappensBefore.receive(submitted);
+            task.run();
+            return HappensBefore.handOff();
+        }).get());
+    }
+
+    /** Hands {@code body} two pools of one thread each. */
+    private static void withTwoThreads(OnTwoThreads body) throws Exception {
+        var first = java.util.concurrent.Executors.newSingleThreadExecutor();
+        var second = java.util.concurrent.Executors.newSingleThreadExecutor();
+        try {
+            body.run(first, second);
+        } finally {
+            first.shutdownNow();
+            second.shutdownNow();
+        }
+    }
+
+    private interface OnTwoThreads {
+        void run(java.util.concurrent.ExecutorService first, java.util.concurrent.ExecutorService second)
+                throws Exception;
+    }
+
+    @Test
+    void updatesInTasksThatWaitForEachOtherAreCorrect() throws Exception {
+        var d = new AtomicNonAtomicUpdateDetector();
+        AtomicInteger counter = new AtomicInteger();
+        withTwoThreads((first, second) -> {
+            for (int i = 0; i < 3; i++) { // so that each thread has touched the atomic before
+                runAndWait(first, () -> update(d, counter));
+                runAndWait(second, () -> update(d, counter));
+            }
+        });
+        assertEquals(6, counter.get());
+        assertEquals(List.of(), d.analyze().violations, "each task began after the one before it had ended");
+    }
+
+    @Test
+    void aCheckInFrontOfAnOrderedUpdateIsCorrectToo() throws Exception {
+        var d = new AtomicNonAtomicUpdateDetector();
+        AtomicInteger counter = new AtomicInteger();
+        Runnable bounded = () -> {
+            if (read(d, counter) < 10) {
+                update(d, counter);
+            }
+        };
+        withTwoThreads((first, second) -> {
+            runAndWait(first, bounded);
+            runAndWait(second, bounded);
+            assertEquals(2, read(d, counter), "what the submitter may ask between them");
+            runAndWait(first, bounded);
+        });
+        assertEquals(List.of(), d.analyze().violations, "the order was there before the check read anything");
+    }
+
+    @Test
+    void anOrderThatOnlyTheAtomicGivesIsNoExcuse() throws Exception {
+        var d = new AtomicNonAtomicUpdateDetector();
+        AtomicInteger counter = new AtomicInteger();
+        withTwoThreads((first, second) -> {
+            first.submit(() -> update(d, counter)).get();
+            second.submit(() -> {
+                if (read(d, counter) < 10) { // from here on the first update is ordered before this thread
+                    update(d, counter);
+                }
+            }).get();
+        });
+        assertTrue(d.analyze().hasIssues(), "they race whenever they overlap; this time they happened not to");
+    }
+
+    @Test
+    void anOrderTheAtomicGaveEarlierIsNoExcuseAfterItWasWrittenAgain() throws Exception {
+        var d = new AtomicNonAtomicUpdateDetector();
+        AtomicInteger counter = new AtomicInteger();
+        withTwoThreads((first, second) -> {
+            first.submit(() -> update(d, counter)).get();
+            second.submit(() -> {
+                read(d, counter); // learns of the first update, from the atomic
+                d.agentIncrement(counter);
+                counter.incrementAndGet();
+                update(d, counter);
+            }).get();
+        });
+        assertTrue(d.analyze().hasIssues(), "a pair is asked about once, when the thread may first have learned of it");
+    }
+
+    @Test
+    void aSwapOrAnIncrementLearnsFromTheAtomicAsAReadDoes() throws Exception {
+        for (boolean swap : new boolean[] {true, false}) {
+            var d = new AtomicNonAtomicUpdateDetector();
+            AtomicInteger counter = new AtomicInteger();
+            withTwoThreads((first, second) -> {
+                first.submit(() -> update(d, counter)).get();
+                second.submit(() -> {
+                    if (swap) {
+                        d.agentSwap(counter);
+                    } else {
+                        d.agentIncrement(counter);
+                    }
+                    HappensBefore.acquireVolatile(counter, "value", counter.getAndIncrement());
+                    update(d, counter);
+                }).get();
+            });
+            assertTrue(d.analyze().hasIssues(), swap ? "through a swap" : "through an increment");
+        }
+    }
+
+    @Test
+    void aValueReadBeforeTheOtherUpdateIsLostHoweverLongItsStoreWaits() throws Exception {
+        var d = new AtomicNonAtomicUpdateDetector();
+        AtomicInteger counter = new AtomicInteger();
+        withTwoThreads((first, second) -> {
+            read(d, counter);
+            runAndWait(first, () -> update(d, counter));
+            store(d, counter);
+        });
+        assertTrue(d.analyze().hasIssues(), "the store overwrites an update made since its read");
+    }
+
+    @Test
+    void anUpdateOrderedAfterOneOfTwoRacesWithTheOther() throws Exception {
+        var d = new AtomicNonAtomicUpdateDetector();
+        AtomicInteger counter = new AtomicInteger();
+        withTwoThreads((first, second) -> {
+            runAndWait(first, () -> update(d, counter));
+            update(d, counter);
+            assertEquals(List.of(), d.analyze().violations, "after the first, which it waited for");
+            second.submit(() -> update(d, counter)).get();
+        });
+        assertTrue(d.analyze().hasIssues(), "nobody told the second thread of either");
+    }
+
+    @Test
+    void aLaterUpdateOfTheThreadThatWasWaitedForIsNotExcused() throws Exception {
+        var d = new AtomicNonAtomicUpdateDetector();
+        AtomicInteger counter = new AtomicInteger();
+        withTwoThreads((first, second) -> {
+            runAndWait(first, () -> update(d, counter));
+            read(d, counter);
+            first.submit(() -> update(d, counter)).get(); // not waited for, as far as the clocks know
+            update(d, counter);
+        });
+        assertTrue(d.analyze().hasIssues(), "only the first of its updates came before");
+    }
+
     @Test
     void wovenGetThenSetFromOneWriterIsCorrect() throws InterruptedException {
         var d = new AtomicNonAtomicUpdateDetector();

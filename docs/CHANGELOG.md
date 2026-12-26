@@ -467,6 +467,16 @@ Releases 1.13.2 and older are in [CHANGELOG-ARCHIVE.md](CHANGELOG-ARCHIVE.md).
 
 ### Fixed
 
+- **An atomic updated in turns is no longer reported as a lost update** (#2300). With `fields=true`,
+  `AtomicNonAtomicUpdateDetector` reported `n.set(n.get() + 1)` in two tasks of which the second was submitted after a
+  `get()` of the first, or in a thread started after a `join()` of another: it counted two threads of a round and did
+  not ask whether one update was over before the other began. It now drops a pair that came before the other's read,
+  when something other than the atomic says so. A thread that reads the atomic is ordered after whoever stored the
+  value, so that order alone would hide two workers that race and happen not to overlap; they are still reported.
+  Under `controlledSchedule`, `AtomicReference.get` and the `long` updater and `VarHandle` reads are now recorded
+  after the scheduling point, as `AtomicInteger.get` is, so another thread's update made at that point no longer
+  counts as one between the read and what follows it.
+
 - **Thirteen examples demonstrate their detectors again** (#2304). In examples 10 to 20 the `@AsyncTest` was commented
   out until a release that shipped long ago, and most ran `assertTrue(true)` instead, under READMEs that quoted reports
   the library never printed. Examples 02, 04 and 10 to 20 now have a demonstration that runs once `@Disabled` is

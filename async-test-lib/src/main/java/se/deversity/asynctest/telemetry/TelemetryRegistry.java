@@ -1319,8 +1319,8 @@ public final class TelemetryRegistry {
      */
     public static long getLongUpdater(AtomicLongFieldUpdater<?> updater, Object receiver) {
         String field = SpinLocks.longFieldOf(updater);
-        AgentConcurrencyUtilHooks.updaterRead(receiver, field);
         ControlledSchedule.point();
+        AgentConcurrencyUtilHooks.updaterRead(receiver, field);
         Object before = HappensBefore.releasedSoFar(receiver, field);
         long value = erasedLong(updater).get(receiver);
         HappensBefore.acquireVolatile(receiver, field, value, before);
@@ -1637,8 +1637,8 @@ public final class TelemetryRegistry {
      * @since 1.14.4
      */
     public static int getVolatileInt(VarHandle handle, Object receiver) {
-        AgentConcurrencyUtilHooks.updaterRead(receiver, SpinLocks.fieldOf(handle));
         ControlledSchedule.point();
+        AgentConcurrencyUtilHooks.updaterRead(receiver, SpinLocks.fieldOf(handle));
         Object before = HappensBefore.releasedSoFar(receiver, SpinLocks.fieldOf(handle));
         int value = (int) handle.withInvokeBehavior().getVolatile(receiver);
         HappensBefore.acquireVolatile(receiver, SpinLocks.fieldOf(handle), value, before);
@@ -1654,8 +1654,8 @@ public final class TelemetryRegistry {
      * @since 1.14.4
      */
     public static int getAcquireInt(VarHandle handle, Object receiver) {
-        AgentConcurrencyUtilHooks.updaterRead(receiver, SpinLocks.fieldOf(handle));
         ControlledSchedule.point();
+        AgentConcurrencyUtilHooks.updaterRead(receiver, SpinLocks.fieldOf(handle));
         Object before = HappensBefore.releasedSoFar(receiver, SpinLocks.fieldOf(handle));
         int value = (int) handle.withInvokeBehavior().getAcquire(receiver);
         HappensBefore.acquireVolatile(receiver, SpinLocks.fieldOf(handle), value, before);
@@ -2365,8 +2365,8 @@ public final class TelemetryRegistry {
      * @since 1.14.4
      */
     public static long getVolatileLong(VarHandle handle, Object receiver) {
-        AgentConcurrencyUtilHooks.updaterRead(receiver, ReferenceSlots.fieldOf(handle));
         ControlledSchedule.point();
+        AgentConcurrencyUtilHooks.updaterRead(receiver, ReferenceSlots.fieldOf(handle));
         Object before = HappensBefore.releasedSoFar(receiver, ReferenceSlots.fieldOf(handle));
         long value = (long) handle.withInvokeBehavior().getVolatile(receiver);
         HappensBefore.acquireVolatile(receiver, ReferenceSlots.fieldOf(handle), value, before);
@@ -2382,8 +2382,8 @@ public final class TelemetryRegistry {
      * @since 1.14.4
      */
     public static long getAcquireLong(VarHandle handle, Object receiver) {
-        AgentConcurrencyUtilHooks.updaterRead(receiver, ReferenceSlots.fieldOf(handle));
         ControlledSchedule.point();
+        AgentConcurrencyUtilHooks.updaterRead(receiver, ReferenceSlots.fieldOf(handle));
         Object before = HappensBefore.releasedSoFar(receiver, ReferenceSlots.fieldOf(handle));
         long value = (long) handle.withInvokeBehavior().getAcquire(receiver);
         HappensBefore.acquireVolatile(receiver, ReferenceSlots.fieldOf(handle), value, before);
@@ -6400,8 +6400,8 @@ public final class TelemetryRegistry {
      * @since 1.12.3
      */
     public static @Nullable Object getAtomicReference(AtomicReference<Object> slot) {
-        AgentConcurrencyUtilHooks.atomicRead(slot);
         ControlledSchedule.point();
+        AgentConcurrencyUtilHooks.atomicRead(slot);
         ABAProblemDetector.AgentSlot aba = AgentConcurrencyUtilHooks.abaSlot(slot);
         Object released = HappensBefore.releasedSoFar(slot, SLOT_VALUE);
         Object value = aba == null ? slot.get() : aba.get(slot);
@@ -6419,8 +6419,8 @@ public final class TelemetryRegistry {
      * @since 1.12.3
      */
     public static @Nullable Object getAcquireAtomicReference(AtomicReference<Object> slot) {
-        AgentConcurrencyUtilHooks.atomicRead(slot);
         ControlledSchedule.point();
+        AgentConcurrencyUtilHooks.atomicRead(slot);
         ABAProblemDetector.AgentSlot aba = AgentConcurrencyUtilHooks.abaSlot(slot);
         Object released = HappensBefore.releasedSoFar(slot, SLOT_VALUE);
         Object value = aba == null ? slot.getAcquire() : aba.getAcquire(slot);
