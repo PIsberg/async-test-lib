@@ -467,6 +467,16 @@ Releases 1.13.2 and older are in [CHANGELOG-ARCHIVE.md](CHANGELOG-ARCHIVE.md).
 
 ### Fixed
 
+- **The second of two threads that each bring a half is not reported for putting them together** (#2292). With `fields=true`,
+  `left = compute(); if (!first.compareAndSet(false, true)) use(left, right);` was a race on both halves, in every run: a swap from 0 to 1 is how a
+  lock is taken, and a lost one ordered nobody. A thread that loses and goes on without the lock now comes after what the winner had done before
+  its swap, not after what it does since. One that takes the lock later still comes after nobody.
+
+- **A drain loop, a countdown or a reference count behind a `VarHandle` is read as one behind an `AtomicInteger` is** (#2292). What the loop
+  touches between `(int) WIP.getAndAdd(this, 1) == 0` and the step back to zero was reported as a race, and so was what the last of a
+  `getAndAdd(this, -1)` countdown reads. A `getAndAddAcquire` may take the loop and a `getAndAddRelease` give it up. Both rules hold for
+  `int` and `long` fields.
+
 - **A seed is no longer offered for replay when the round raced work the schedule does not control** (#2297). Under
   `controlledSchedule = true`, a task handed to a `ScheduledExecutorService`, a `Timer`, an `invokeAll`, a completion
   service or a fork/join pool, or a stage of a future, runs on a pool thread beside the workers. When it was done before

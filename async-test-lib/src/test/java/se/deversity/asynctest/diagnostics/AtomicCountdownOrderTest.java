@@ -1,5 +1,7 @@
 package se.deversity.asynctest.diagnostics;
 
+import java.lang.invoke.MethodHandles;
+import java.lang.invoke.VarHandle;
 import java.util.List;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicIntegerFieldUpdater;
@@ -39,8 +41,21 @@ class AtomicCountdownOrderTest {
         final AtomicLong total = new AtomicLong(3L);
         volatile int left = 3;
         volatile long leftLong = 3L;
+        volatile int held = 3;
+        volatile long heldLong = 3L;
+
+        static final VarHandle HELD;
+        static final VarHandle HELD_LONG;
 
         static {
+            try {
+                HELD = MethodHandles.lookup().findVarHandle(Pending.class, "held", int.class);
+                HELD_LONG = MethodHandles.lookup().findVarHandle(Pending.class, "heldLong", long.class);
+            } catch (ReflectiveOperationException e) {
+                throw new ExceptionInInitializerError(e);
+            }
+            TelemetryRegistry.varHandleBound(HELD, Pending.class.getName() + ".held");
+            TelemetryRegistry.varHandleBound(HELD_LONG, Pending.class.getName() + ".heldLong");
             // As the agent does where newUpdater is called; without it the field has no name here.
             TelemetryRegistry.atomicUpdaterBound(LEFT, Pending.class.getName() + ".left");
             TelemetryRegistry.atomicUpdaterBound(LEFT_LONG, Pending.class.getName() + ".leftLong");
@@ -66,7 +81,10 @@ class AtomicCountdownOrderTest {
                 Named.of("AtomicIntegerFieldUpdater.compareAndSet", p ->
                         assertTrue(TelemetryRegistry.compareAndSetIntUpdater(Pending.LEFT, p, p.left, p.left - 1))),
                 Named.of("AtomicLongFieldUpdater.compareAndSet", p -> assertTrue(
-                        TelemetryRegistry.compareAndSetLongUpdater(Pending.LEFT_LONG, p, p.leftLong, p.leftLong - 1L))));
+                        TelemetryRegistry.compareAndSetLongUpdater(Pending.LEFT_LONG, p, p.leftLong, p.leftLong - 1L))),
+                Named.of("int VarHandle.compareAndSet", p -> assertTrue(TelemetryRegistry.compareAndSetInt(Pending.HELD, p, p.held, p.held - 1))),
+                Named.of("long VarHandle.compareAndSet",
+                        p -> assertTrue(TelemetryRegistry.compareAndSetLong(Pending.HELD_LONG, p, p.heldLong, p.heldLong - 1L))));
     }
 
     private static Stream<Named<Consumer<Pending>>> decrements() {
@@ -79,7 +97,9 @@ class AtomicCountdownOrderTest {
                 Named.of("AtomicIntegerFieldUpdater.decrementAndGet",
                         p -> TelemetryRegistry.decrementAndGetIntUpdater(Pending.LEFT, p)),
                 Named.of("AtomicLongFieldUpdater.decrementAndGet",
-                        p -> TelemetryRegistry.decrementAndGetLongUpdater(Pending.LEFT_LONG, p)));
+                        p -> TelemetryRegistry.decrementAndGetLongUpdater(Pending.LEFT_LONG, p)),
+                Named.of("int VarHandle.getAndAdd", p -> TelemetryRegistry.getAndAddInt(Pending.HELD, p, -1)),
+                Named.of("long VarHandle.getAndAdd", p -> TelemetryRegistry.getAndAddLong(Pending.HELD_LONG, p, -1L)));
     }
 
     @TestFactory
@@ -132,6 +152,27 @@ class AtomicCountdownOrderTest {
         Party second = after(() -> TelemetryRegistry.decrementAndGetAtomicInteger(active));
 
         assertFalse(knows(second, first), "the other order was just as likely");
+    }
+
+    @Test
+    @DisplayName("so does a gauge behind a VarHandle, by whichever call it was raised (#2292)")
+    void aHandlesGaugeAtZeroOrdersNobody() throws InterruptedException {
+        for (Consumer<Pending> raise : List.<Consumer<Pending>>of(
+                p -> TelemetryRegistry.getAndAddInt(Pending.HELD, p, 1),
+                p -> TelemetryRegistry.getAndAddAcquireInt(Pending.HELD, p, 1),
+                p -> assertTrue(TelemetryRegistry.compareAndSetInt(Pending.HELD, p, p.held, p.held + 1)))) {
+            Pending active = new Pending();
+            active.held = 0;
+            Party first = after(() -> {
+                raise.accept(active);
+                raise.accept(active); // the second worker is in as well
+                TelemetryRegistry.getAndAddInt(Pending.HELD, active, -1);
+            });
+            Party second = after(() -> TelemetryRegistry.getAndAddInt(Pending.HELD, active, -1));
+
+            assertEquals(0, active.held);
+            assertFalse(knows(second, first), "the other order was just as likely");
+        }
     }
 
     /** {@return a reference count of one, kept in {@code count} and in {@code left}} */

@@ -276,7 +276,7 @@ class SpinLocksTest {
     }
 
     @Test
-    @DisplayName("a try for a lock whose holder is about to store the 0 comes after nobody, as one that finds it held")
+    @DisplayName("a try for a lock whose holder is about to store the 0 comes after what that one did before it took it, as one that finds it held")
     void aTryWhileTheHolderLetsGo() {
         AtomicInteger number = new AtomicInteger();
         AtomicBoolean flag = new AtomicBoolean();
@@ -285,16 +285,19 @@ class SpinLocksTest {
         takings.put(flag, () -> assertTrue(TelemetryRegistry.compareAndSetAtomicBoolean(flag, false, true)));
         for (Map.Entry<Object, Runnable> taking : takings.entrySet()) {
             Object lock = taking.getKey();
+            AtomicReference<HappensBefore.Stamp> before = new AtomicReference<>();
             AtomicReference<HappensBefore.Stamp> holder = new AtomicReference<>();
             onThread(() -> {
-                holder.set(HappensBefore.current());
+                before.set(HappensBefore.current());
                 taking.getValue().run();
+                holder.set(HappensBefore.current());
                 HappensBefore.releaseVolatile(lock, TelemetryRegistry.SLOT_VALUE, 0L); // and the 1 is there still
             });
             onThread(() -> {
                 assertFalse(lock == flag ? TelemetryRegistry.compareAndSetAtomicBoolean(flag, false, true)
                         : TelemetryRegistry.compareAndSetAtomicInteger(number, 0, 1));
-                assertFalse(isAfter(holder.get()), lock.getClass() + ": another schedule has it take the lock first");
+                assertTrue(isAfter(before.get()), lock.getClass() + ": it goes on without the lock (#2292)");
+                assertFalse(isAfter(holder.get()), lock.getClass() + ": the holder has not let go of it");
             });
         }
 

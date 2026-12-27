@@ -1240,10 +1240,6 @@ public final class TelemetryRegistry {
         boolean won = NumberSwaps.swapOrLock(NumberIn.UPDATED_FIELD, receiver, SpinLocks.fieldOf(updater), expected, update,
                 () -> target.get(receiver), () -> target.compareAndSet(receiver, expected, update));
         if (won) {
-            if (!NumberSwaps.takesSpinLock(expected, update)) {
-                PublishingUpdates.takeSlotFromZero(receiver, SpinLocks.fieldOf(updater), expected, update);
-            }
-            PublishingUpdates.slotCounted(receiver, SpinLocks.fieldOf(updater), expected, update);
             drainFieldSwapped(receiver, target, expected, update);
         }
         if (won && receiver != null && ((expected == 0 && update == 1) || (expected == 1 && update == 0))) {
@@ -1381,8 +1377,6 @@ public final class TelemetryRegistry {
         boolean won = NumberSwaps.swapValue(NumberIn.UPDATED_FIELD, receiver, field, expected, update, true, () -> erasedLong(updater).get(receiver),
                 () -> erasedLong(updater).compareAndSet(receiver, expected, update));
         if (won) {
-            PublishingUpdates.takeSlotFromZero(receiver, field, expected, update);
-            PublishingUpdates.slotCounted(receiver, field, expected, update);
             drainLongFieldSwapped(receiver, updater, expected, update);
         }
         return won;
@@ -2654,7 +2648,7 @@ public final class TelemetryRegistry {
                 ? ReferenceSlots.fieldOf(handle) : null;
         return field == null
                 ? (long) handle.withInvokeBehavior().getAndAdd(receiver, delta)
-                : PublishingUpdates.longHandleUpdatePublishing(handle, receiver, field, PublishingUpdates.HANDLE_ADD, delta);
+                : PublishingUpdates.longHandleUpdatePublishing(handle, receiver, field, PublishingUpdates.HANDLE_ADD, delta, PublishingUpdates.Sides.BOTH);
     }
 
     /**
@@ -2673,7 +2667,7 @@ public final class TelemetryRegistry {
                 ? ReferenceSlots.fieldOf(handle) : null;
         return field == null
                 ? (long) handle.withInvokeBehavior().getAndAddRelease(receiver, delta)
-                : PublishingUpdates.longHandleUpdatePublishing(handle, receiver, field, PublishingUpdates.HANDLE_ADD, delta);
+                : PublishingUpdates.longHandleUpdatePublishing(handle, receiver, field, PublishingUpdates.HANDLE_ADD, delta, PublishingUpdates.Sides.RELEASE);
     }
 
     /**
@@ -2688,7 +2682,11 @@ public final class TelemetryRegistry {
     public static long getAndAddAcquireLong(VarHandle handle, Object receiver, long delta) {
         AgentConcurrencyUtilHooks.updaterIncremented(receiver, ReferenceSlots.fieldOf(handle));
         ControlledSchedule.point();
-        return (long) handle.withInvokeBehavior().getAndAddAcquire(receiver, delta);
+        String field = receiver != null && ReferenceSwaps.isSwappable(handle)
+                ? ReferenceSlots.fieldOf(handle) : null;
+        return field == null
+                ? (long) handle.withInvokeBehavior().getAndAddAcquire(receiver, delta)
+                : PublishingUpdates.longHandleUpdatePublishing(handle, receiver, field, PublishingUpdates.HANDLE_ADD, delta, PublishingUpdates.Sides.ACQUIRE);
     }
 
     /**
@@ -2707,7 +2705,7 @@ public final class TelemetryRegistry {
                 ? ReferenceSlots.fieldOf(handle) : null;
         return field == null
                 ? (long) handle.withInvokeBehavior().getAndBitwiseOr(receiver, mask)
-                : PublishingUpdates.longHandleUpdatePublishing(handle, receiver, field, PublishingUpdates.HANDLE_OR, mask);
+                : PublishingUpdates.longHandleUpdatePublishing(handle, receiver, field, PublishingUpdates.HANDLE_OR, mask, PublishingUpdates.Sides.BOTH);
     }
 
     /**
@@ -2726,7 +2724,7 @@ public final class TelemetryRegistry {
                 ? ReferenceSlots.fieldOf(handle) : null;
         return field == null
                 ? (long) handle.withInvokeBehavior().getAndBitwiseOrRelease(receiver, mask)
-                : PublishingUpdates.longHandleUpdatePublishing(handle, receiver, field, PublishingUpdates.HANDLE_OR, mask);
+                : PublishingUpdates.longHandleUpdatePublishing(handle, receiver, field, PublishingUpdates.HANDLE_OR, mask, PublishingUpdates.Sides.RELEASE);
     }
 
     /**
@@ -2741,7 +2739,11 @@ public final class TelemetryRegistry {
     public static long getAndBitwiseOrAcquireLong(VarHandle handle, Object receiver, long mask) {
         AgentConcurrencyUtilHooks.updaterSwapped(receiver, ReferenceSlots.fieldOf(handle));
         ControlledSchedule.point();
-        return (long) handle.withInvokeBehavior().getAndBitwiseOrAcquire(receiver, mask);
+        String field = receiver != null && ReferenceSwaps.isSwappable(handle)
+                ? ReferenceSlots.fieldOf(handle) : null;
+        return field == null
+                ? (long) handle.withInvokeBehavior().getAndBitwiseOrAcquire(receiver, mask)
+                : PublishingUpdates.longHandleUpdatePublishing(handle, receiver, field, PublishingUpdates.HANDLE_OR, mask, PublishingUpdates.Sides.ACQUIRE);
     }
 
     /**
@@ -2760,7 +2762,7 @@ public final class TelemetryRegistry {
                 ? ReferenceSlots.fieldOf(handle) : null;
         return field == null
                 ? (long) handle.withInvokeBehavior().getAndBitwiseAnd(receiver, mask)
-                : PublishingUpdates.longHandleUpdatePublishing(handle, receiver, field, PublishingUpdates.HANDLE_AND, mask);
+                : PublishingUpdates.longHandleUpdatePublishing(handle, receiver, field, PublishingUpdates.HANDLE_AND, mask, PublishingUpdates.Sides.BOTH);
     }
 
     /**
@@ -2779,7 +2781,7 @@ public final class TelemetryRegistry {
                 ? ReferenceSlots.fieldOf(handle) : null;
         return field == null
                 ? (long) handle.withInvokeBehavior().getAndBitwiseAndRelease(receiver, mask)
-                : PublishingUpdates.longHandleUpdatePublishing(handle, receiver, field, PublishingUpdates.HANDLE_AND, mask);
+                : PublishingUpdates.longHandleUpdatePublishing(handle, receiver, field, PublishingUpdates.HANDLE_AND, mask, PublishingUpdates.Sides.RELEASE);
     }
 
     /**
@@ -2794,7 +2796,11 @@ public final class TelemetryRegistry {
     public static long getAndBitwiseAndAcquireLong(VarHandle handle, Object receiver, long mask) {
         AgentConcurrencyUtilHooks.updaterSwapped(receiver, ReferenceSlots.fieldOf(handle));
         ControlledSchedule.point();
-        return (long) handle.withInvokeBehavior().getAndBitwiseAndAcquire(receiver, mask);
+        String field = receiver != null && ReferenceSwaps.isSwappable(handle)
+                ? ReferenceSlots.fieldOf(handle) : null;
+        return field == null
+                ? (long) handle.withInvokeBehavior().getAndBitwiseAndAcquire(receiver, mask)
+                : PublishingUpdates.longHandleUpdatePublishing(handle, receiver, field, PublishingUpdates.HANDLE_AND, mask, PublishingUpdates.Sides.ACQUIRE);
     }
 
     /**
@@ -2813,7 +2819,7 @@ public final class TelemetryRegistry {
                 ? ReferenceSlots.fieldOf(handle) : null;
         return field == null
                 ? (long) handle.withInvokeBehavior().getAndBitwiseXor(receiver, mask)
-                : PublishingUpdates.longHandleUpdatePublishing(handle, receiver, field, PublishingUpdates.HANDLE_XOR, mask);
+                : PublishingUpdates.longHandleUpdatePublishing(handle, receiver, field, PublishingUpdates.HANDLE_XOR, mask, PublishingUpdates.Sides.BOTH);
     }
 
     /**
@@ -2832,7 +2838,7 @@ public final class TelemetryRegistry {
                 ? ReferenceSlots.fieldOf(handle) : null;
         return field == null
                 ? (long) handle.withInvokeBehavior().getAndBitwiseXorRelease(receiver, mask)
-                : PublishingUpdates.longHandleUpdatePublishing(handle, receiver, field, PublishingUpdates.HANDLE_XOR, mask);
+                : PublishingUpdates.longHandleUpdatePublishing(handle, receiver, field, PublishingUpdates.HANDLE_XOR, mask, PublishingUpdates.Sides.RELEASE);
     }
 
     /**
@@ -2847,7 +2853,11 @@ public final class TelemetryRegistry {
     public static long getAndBitwiseXorAcquireLong(VarHandle handle, Object receiver, long mask) {
         AgentConcurrencyUtilHooks.updaterSwapped(receiver, ReferenceSlots.fieldOf(handle));
         ControlledSchedule.point();
-        return (long) handle.withInvokeBehavior().getAndBitwiseXorAcquire(receiver, mask);
+        String field = receiver != null && ReferenceSwaps.isSwappable(handle)
+                ? ReferenceSlots.fieldOf(handle) : null;
+        return field == null
+                ? (long) handle.withInvokeBehavior().getAndBitwiseXorAcquire(receiver, mask)
+                : PublishingUpdates.longHandleUpdatePublishing(handle, receiver, field, PublishingUpdates.HANDLE_XOR, mask, PublishingUpdates.Sides.ACQUIRE);
     }
 
     /** {@link #handleStoring} for a {@code long} field, resolved by {@code ReferenceSlots} (#1317). */
@@ -4440,7 +4450,7 @@ public final class TelemetryRegistry {
                 ? SpinLocks.fieldOf(handle) : null;
         int previous = field == null
                 ? (int) handle.withInvokeBehavior().getAndAdd(receiver, delta)
-                : PublishingUpdates.handleUpdatePublishing(handle, receiver, field, PublishingUpdates.HANDLE_ADD, delta);
+                : PublishingUpdates.handleUpdatePublishing(handle, receiver, field, PublishingUpdates.HANDLE_ADD, delta, PublishingUpdates.Sides.BOTH);
         if (previous + delta != 1) {
             releaseIfSpinLockField(handle, receiver);
         }
@@ -4988,7 +4998,11 @@ public final class TelemetryRegistry {
     public static int getAndAddAcquireInt(VarHandle handle, Object receiver, int delta) {
         AgentConcurrencyUtilHooks.updaterIncremented(receiver, SpinLocks.fieldOf(handle));
         ControlledSchedule.point();
-        int previous = (int) handle.withInvokeBehavior().getAndAddAcquire(receiver, delta);
+        String field = receiver != null && ReferenceSwaps.isSwappable(handle)
+                ? SpinLocks.fieldOf(handle) : null;
+        int previous = field == null
+                ? (int) handle.withInvokeBehavior().getAndAddAcquire(receiver, delta)
+                : PublishingUpdates.handleUpdatePublishing(handle, receiver, field, PublishingUpdates.HANDLE_ADD, delta, PublishingUpdates.Sides.ACQUIRE);
         releaseUnlessLocked(handle, receiver, previous + delta);
         return previous;
     }
@@ -5009,7 +5023,7 @@ public final class TelemetryRegistry {
                 ? SpinLocks.fieldOf(handle) : null;
         int previous = field == null
                 ? (int) handle.withInvokeBehavior().getAndAddRelease(receiver, delta)
-                : PublishingUpdates.handleUpdatePublishing(handle, receiver, field, PublishingUpdates.HANDLE_ADD, delta);
+                : PublishingUpdates.handleUpdatePublishing(handle, receiver, field, PublishingUpdates.HANDLE_ADD, delta, PublishingUpdates.Sides.RELEASE);
         releaseUnlessLocked(handle, receiver, previous + delta);
         return previous;
     }
@@ -5123,7 +5137,7 @@ public final class TelemetryRegistry {
                 ? SpinLocks.fieldOf(handle) : null;
         int previous = field == null
                 ? (int) handle.withInvokeBehavior().getAndBitwiseOr(receiver, mask)
-                : PublishingUpdates.handleUpdatePublishing(handle, receiver, field, PublishingUpdates.HANDLE_OR, mask);
+                : PublishingUpdates.handleUpdatePublishing(handle, receiver, field, PublishingUpdates.HANDLE_OR, mask, PublishingUpdates.Sides.BOTH);
         releaseUnlessLocked(handle, receiver, previous | mask);
         return previous;
     }
@@ -5140,7 +5154,11 @@ public final class TelemetryRegistry {
     public static int getAndBitwiseOrAcquireInt(VarHandle handle, Object receiver, int mask) {
         AgentConcurrencyUtilHooks.updaterSwapped(receiver, SpinLocks.fieldOf(handle));
         ControlledSchedule.point();
-        int previous = (int) handle.withInvokeBehavior().getAndBitwiseOrAcquire(receiver, mask);
+        String field = receiver != null && ReferenceSwaps.isSwappable(handle)
+                ? SpinLocks.fieldOf(handle) : null;
+        int previous = field == null
+                ? (int) handle.withInvokeBehavior().getAndBitwiseOrAcquire(receiver, mask)
+                : PublishingUpdates.handleUpdatePublishing(handle, receiver, field, PublishingUpdates.HANDLE_OR, mask, PublishingUpdates.Sides.ACQUIRE);
         releaseUnlessLocked(handle, receiver, previous | mask);
         return previous;
     }
@@ -5161,7 +5179,7 @@ public final class TelemetryRegistry {
                 ? SpinLocks.fieldOf(handle) : null;
         int previous = field == null
                 ? (int) handle.withInvokeBehavior().getAndBitwiseOrRelease(receiver, mask)
-                : PublishingUpdates.handleUpdatePublishing(handle, receiver, field, PublishingUpdates.HANDLE_OR, mask);
+                : PublishingUpdates.handleUpdatePublishing(handle, receiver, field, PublishingUpdates.HANDLE_OR, mask, PublishingUpdates.Sides.RELEASE);
         releaseUnlessLocked(handle, receiver, previous | mask);
         return previous;
     }
@@ -5182,7 +5200,7 @@ public final class TelemetryRegistry {
                 ? SpinLocks.fieldOf(handle) : null;
         int previous = field == null
                 ? (int) handle.withInvokeBehavior().getAndBitwiseAnd(receiver, mask)
-                : PublishingUpdates.handleUpdatePublishing(handle, receiver, field, PublishingUpdates.HANDLE_AND, mask);
+                : PublishingUpdates.handleUpdatePublishing(handle, receiver, field, PublishingUpdates.HANDLE_AND, mask, PublishingUpdates.Sides.BOTH);
         releaseUnlessLocked(handle, receiver, previous & mask);
         return previous;
     }
@@ -5199,7 +5217,11 @@ public final class TelemetryRegistry {
     public static int getAndBitwiseAndAcquireInt(VarHandle handle, Object receiver, int mask) {
         AgentConcurrencyUtilHooks.updaterSwapped(receiver, SpinLocks.fieldOf(handle));
         ControlledSchedule.point();
-        int previous = (int) handle.withInvokeBehavior().getAndBitwiseAndAcquire(receiver, mask);
+        String field = receiver != null && ReferenceSwaps.isSwappable(handle)
+                ? SpinLocks.fieldOf(handle) : null;
+        int previous = field == null
+                ? (int) handle.withInvokeBehavior().getAndBitwiseAndAcquire(receiver, mask)
+                : PublishingUpdates.handleUpdatePublishing(handle, receiver, field, PublishingUpdates.HANDLE_AND, mask, PublishingUpdates.Sides.ACQUIRE);
         releaseUnlessLocked(handle, receiver, previous & mask);
         return previous;
     }
@@ -5220,7 +5242,7 @@ public final class TelemetryRegistry {
                 ? SpinLocks.fieldOf(handle) : null;
         int previous = field == null
                 ? (int) handle.withInvokeBehavior().getAndBitwiseAndRelease(receiver, mask)
-                : PublishingUpdates.handleUpdatePublishing(handle, receiver, field, PublishingUpdates.HANDLE_AND, mask);
+                : PublishingUpdates.handleUpdatePublishing(handle, receiver, field, PublishingUpdates.HANDLE_AND, mask, PublishingUpdates.Sides.RELEASE);
         releaseUnlessLocked(handle, receiver, previous & mask);
         return previous;
     }
@@ -5241,7 +5263,7 @@ public final class TelemetryRegistry {
                 ? SpinLocks.fieldOf(handle) : null;
         int previous = field == null
                 ? (int) handle.withInvokeBehavior().getAndBitwiseXor(receiver, mask)
-                : PublishingUpdates.handleUpdatePublishing(handle, receiver, field, PublishingUpdates.HANDLE_XOR, mask);
+                : PublishingUpdates.handleUpdatePublishing(handle, receiver, field, PublishingUpdates.HANDLE_XOR, mask, PublishingUpdates.Sides.BOTH);
         releaseUnlessLocked(handle, receiver, previous ^ mask);
         return previous;
     }
@@ -5258,7 +5280,11 @@ public final class TelemetryRegistry {
     public static int getAndBitwiseXorAcquireInt(VarHandle handle, Object receiver, int mask) {
         AgentConcurrencyUtilHooks.updaterSwapped(receiver, SpinLocks.fieldOf(handle));
         ControlledSchedule.point();
-        int previous = (int) handle.withInvokeBehavior().getAndBitwiseXorAcquire(receiver, mask);
+        String field = receiver != null && ReferenceSwaps.isSwappable(handle)
+                ? SpinLocks.fieldOf(handle) : null;
+        int previous = field == null
+                ? (int) handle.withInvokeBehavior().getAndBitwiseXorAcquire(receiver, mask)
+                : PublishingUpdates.handleUpdatePublishing(handle, receiver, field, PublishingUpdates.HANDLE_XOR, mask, PublishingUpdates.Sides.ACQUIRE);
         releaseUnlessLocked(handle, receiver, previous ^ mask);
         return previous;
     }
@@ -5279,7 +5305,7 @@ public final class TelemetryRegistry {
                 ? SpinLocks.fieldOf(handle) : null;
         int previous = field == null
                 ? (int) handle.withInvokeBehavior().getAndBitwiseXorRelease(receiver, mask)
-                : PublishingUpdates.handleUpdatePublishing(handle, receiver, field, PublishingUpdates.HANDLE_XOR, mask);
+                : PublishingUpdates.handleUpdatePublishing(handle, receiver, field, PublishingUpdates.HANDLE_XOR, mask, PublishingUpdates.Sides.RELEASE);
         releaseUnlessLocked(handle, receiver, previous ^ mask);
         return previous;
     }

@@ -45,6 +45,9 @@ abstract class LockWord extends CounterKind {
     /** Everything published up to the last store of a 0 that let go of no lock; {@code null} before the first. */
     private volatile @Nullable Stamp opened;
 
+    /** What the last thread to take the lock had done by then, and nothing of earlier holders; {@code null} before the first. */
+    private volatile @Nullable Stamp takenAfter;
+
     /** {@return what whoever takes the lock comes after; {@code null} for nothing} */
     final @Nullable Stamp opened() {
         return opened;
@@ -65,8 +68,17 @@ abstract class LockWord extends CounterKind {
         return isHeld() || isOneOfATaker;
     }
 
-    /** {@code thread} has swapped a 1 for the 0, and is about to release that 1. */
-    final void takenBy(long thread) {
+    /**
+     * {@return what the one whose 1 a thread finds had done before it took the lock} Whoever loses to it and goes on without the
+     * lock comes after that in every schedule in which it loses (#2292).
+     */
+    final @Nullable Stamp takenAfter() {
+        return takenAfter;
+    }
+
+    /** {@code thread}, which has done all of {@code done}, has swapped a 1 for the 0, and is about to release that 1. */
+    final void takenBy(long thread, Stamp done) {
+        takenAfter = done; // before the holder, by which a loser knows that it is there
         if (!isOneOfATaker) {
             isOneOfATaker = true;
         }

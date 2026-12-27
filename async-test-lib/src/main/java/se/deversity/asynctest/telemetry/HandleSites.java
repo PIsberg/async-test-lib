@@ -129,6 +129,16 @@ final class HandleSites {
             return field == null ? null : field.owner();
         }
 
+        /** {@return whether a drain loop or a countdown may keep its number in a field that holds {@code held}} An array's element is taken for none. */
+        boolean mayCount(Class<?> held) {
+            return place != Place.ELEMENT && (held == int.class || held == long.class);
+        }
+
+        /** {@return what {@link NumberSwaps} takes the slot for} */
+        NumberIn kind(VarHandle handle) {
+            return mayCount(handle.varType()) ? NumberIn.HANDLED_FIELD : NumberIn.ATOMIC;
+        }
+
         /** {@return the slot's name there, or {@code null}} */
         @Nullable String field(VarHandle handle, @Nullable Object receiver, int index) {
             return switch (place) {
@@ -255,14 +265,14 @@ final class HandleSites {
     /** Makes a compare-and-set of a known slot, all values by their bits. */
     static boolean swapped(Site site, boolean reads, MethodHandle read, MethodHandle swap, VarHandle handle,
                                    @Nullable Object receiver, int index, long expected, long update) {
-        return NumberSwaps.swapValue(NumberIn.HANDLED_FIELD, site.owner(handle, receiver), site.field(handle, receiver, index),
+        return NumberSwaps.swapValue(site.kind(handle), site.owner(handle, receiver), site.field(handle, receiver, index),
                 expected, update, reads, () -> held(read, handle, receiver, index), () -> won(swap, handle, receiver, index, expected, update));
     }
 
     /** {@link #swapped} for a compare-and-exchange. */
     static long exchanged(Site site, boolean reads, MethodHandle read, MethodHandle exchange, VarHandle handle,
                                   @Nullable Object receiver, int index, long expected, long update) {
-        return NumberSwaps.exchangeValue(NumberIn.HANDLED_FIELD, site.owner(handle, receiver), site.field(handle, receiver, index),
+        return NumberSwaps.exchangeValue(site.kind(handle), site.owner(handle, receiver), site.field(handle, receiver, index),
                 expected, update, reads, () -> held(read, handle, receiver, index), () -> {
                     try {
                         return (long) exchange.invokeExact(handle, receiver, index, expected, update);
@@ -274,12 +284,14 @@ final class HandleSites {
 
     /**
      * Makes a {@code getAnd...} that computes what it stores, as {@link PublishingUpdates#handleUpdatePublishing} does an
-     * {@code int} field's: what it returns orders its thread after nobody.
+     * {@code int} field's: what it returns orders its thread after nobody, but for a raise from zero and the end of a countdown.
      */
     static long updated(Site site, Class<?> held, Update update, MethodHandle read, MethodHandle swap, VarHandle handle,
                                 @Nullable Object receiver, int index, long operand) {
         Object owner = site.owner(handle, receiver);
         String field = site.field(handle, receiver, index);
+        boolean mayCount = site.mayCount(held);
+        PublishingUpdates.Sides sides = Update.reads(site.mode()) ? PublishingUpdates.Sides.BOTH : PublishingUpdates.Sides.RELEASE;
         for (;;) {
             long seen = held(read, handle, receiver, index);
             long next = update.of(held, seen, operand);
@@ -289,9 +301,16 @@ final class HandleSites {
                 }
                 continue;
             }
-            HappensBefore.releaseAttempted(owner, field, seen, next);
-            PublishingUpdates.keepLast(owner, field, next);
+            if (mayCount) {
+                PublishingUpdates.handleAboutToUpdate(owner, field, seen, next, sides);
+            } else {
+                HappensBefore.releaseAttempted(owner, field, seen, next);
+                PublishingUpdates.keepLast(owner, field, next);
+            }
             if (won(swap, handle, receiver, index, seen, next)) {
+                if (mayCount) {
+                    PublishingUpdates.handleUpdated(owner, field, seen, next, sides);
+                }
                 return seen;
             }
             HappensBefore.withdrawVolatile(owner, field);
@@ -328,6 +347,14 @@ final class HandleSites {
     /** What a {@code getAnd...} makes of two numbers, both by their bits. */
     enum Update {
         ADD, BITWISE_OR, BITWISE_AND, BITWISE_XOR;
+
+        /** {@return whether an update of that mode reads as a {@code get} does} */
+        static boolean reads(AccessMode mode) {
+            return switch (mode) {
+                case GET_AND_ADD_RELEASE, GET_AND_BITWISE_OR_RELEASE, GET_AND_BITWISE_AND_RELEASE, GET_AND_BITWISE_XOR_RELEASE -> false;
+                default -> true;
+            };
+        }
 
         static Update by(AccessMode mode) {
             return switch (mode) {

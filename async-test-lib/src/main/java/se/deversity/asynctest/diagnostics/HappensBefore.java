@@ -629,7 +629,7 @@ public final class HappensBefore {
      * schedule; ordering by that would hide a race the next schedule has, so it acquires nothing.
      *
      * <p>A gauge that starts full, a permit count of N, looks like a countdown until its first permit
-     * comes back, and one raised through a plain {@code set} or a {@code VarHandle} swap looks like one
+     * comes back, and one raised through a plain {@code set} looks like one
      * for good. A gauge that starts at 1 and is raised first, a pool's size, looks like a reference count
      * until it is raised from zero. Taking its last permit then orders the taker after the earlier takers'
      * writes from before their takes, in that schedule only.
@@ -2622,7 +2622,7 @@ public final class HappensBefore {
     }
 
     /** One thread's clock. Only its own thread writes it; {@link #join} reads it from another. */
-    static final class ThreadClock implements OfThread {
+    static final class ThreadClock extends LostLock implements OfThread {
 
         final long thread;
 
@@ -2638,7 +2638,13 @@ public final class HappensBefore {
         volatile Stamp current;
 
         @Override
+        void comeAfter(Stamp done) {
+            acquireStamp(this, done);
+        }
+
+        @Override
         public Stamp stamp() {
+            goOnWithoutIt();
             if (published) {
                 current = current.tick(thread);
                 published = false;

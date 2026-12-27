@@ -708,6 +708,28 @@ class HandleSitesTest {
         slot.hold(value);
     }
 
+    @Test
+    @DisplayName("whoever raises a static count from zero comes after the thread that brought it there, and a raise that only releases after nobody (#2292)")
+    void aStaticCountSaysWhoRunsADrainLoop() throws InterruptedException {
+        for (Class<?> type : List.of(int.class, long.class)) {
+            Slot slot = Slot.of(Place.STATIC, type);
+            // Raised, and lowered by adding the raise's opposite, all through what the agent links.
+            Runnable lower = adding(slot, "getAndAdd", -1);
+            assertFalse(reported(slot, number(type, 1), lower, adding(slot, "getAndAdd", 1)), slot.what() + ": it was given up");
+            assertTrue(reported(slot, number(type, 1), lower, adding(slot, "getAndAddRelease", 1)), slot.what() + ": that raise reads nothing");
+            assertTrue(reported(slot, number(type, 2), lower, adding(slot, "getAndAdd", 1)), slot.what() + ": another one still runs the loop");
+            assertFalse(reported(slot, number(type, 1), swapping(slot, 1, 0), swapping(slot, 0, 3)), slot.what() + ", swapped");
+        }
+    }
+
+    private static Runnable adding(Slot slot, String form, int delta) {
+        return calling(new Site(form, slot.place(), slot.handle().varType(), slot.handle().varType()), slot, 0, delta);
+    }
+
+    private static Runnable swapping(Slot slot, int expected, int update) {
+        return calling(new Site("compareAndSet", slot.place(), slot.handle().varType(), boolean.class), slot, expected, update);
+    }
+
     private static int asInt(@Nullable Object value) {
         return value instanceof Boolean flag ? (flag ? 1 : 0) : value instanceof Character letter ? letter : ((Number) value).intValue();
     }
