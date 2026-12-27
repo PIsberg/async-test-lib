@@ -156,6 +156,44 @@ class FutureTaskDoneWeaverTest {
         assertEquals(List.of("superThreadRun", "run"), callsIn(Working.class, "(I)V"));
     }
 
+    /** A task that says why it is cancelled, and asks another. */
+    public static class Closing extends FutureTask<Integer> {
+        public Closing() {
+            super(() -> 1);
+        }
+
+        public void done(int times) {
+            super.cancel(times > 0);
+            cancel(true);
+        }
+    }
+
+    /** A thread that says why it is interrupted, and interrupts another. */
+    public static class Leaving extends Thread {
+        public void done(int times) {
+            super.interrupt();
+            interrupt();
+        }
+    }
+
+    /** One of a pool, which may do the same. */
+    public static class LeavingAPool extends ForkJoinWorkerThread {
+        protected LeavingAPool(ForkJoinPool pool) {
+            super(pool);
+        }
+
+        public void done(int times) {
+            super.interrupt();
+        }
+    }
+
+    @Test
+    void aSuperCallOfAnOwnCancelOrInterruptIsHeard() {
+        assertEquals(List.of("superTaskCancel", "cancel"), callsIn(Closing.class, "(I)V"));
+        assertEquals(List.of("superThreadInterrupt", "interrupt", "interrupt"), callsIn(Leaving.class, "(I)V"));
+        assertEquals(List.of("superThreadInterrupt", "interrupt"), callsIn(LeavingAPool.class, "(I)V"));
+    }
+
     @Test
     void aCallOnAnotherTaskCountsAndARunOfItselfIsSomebodyElsesRow() {
         assertEquals(List.of("valueOf", "taskSet", "run", "run", "runAndReset"),

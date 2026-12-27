@@ -583,6 +583,12 @@ Releases 1.13.2 and older are in [CHANGELOG-ARCHIVE.md](CHANGELOG-ARCHIVE.md).
 - **`Headers` of the JDK's HTTP server shared by threads without a lock are reported** (#2298), for their `get`, `put` and `remove` as for a
   `HashMap`'s, with `collections=true`. `add`, `set` and `getFirst` are not followed.
 
+- **More ways to interrupt a thread order whoever finds it interrupted** (#2301). With `fields=true`, what a `Thread` subclass writes in its own
+  `interrupt()` before `super.interrupt()`, or a `FutureTask` subclass in its own `cancel` before `super.cancel(true)`, was reported as a race with the
+  thread that then found itself interrupted. So was what a thread did before a `ThreadGroup.interrupt()`, and whatever came before an interrupt
+  that the thread found through a method reference (`BooleanSupplier stopped = Thread::interrupted`). Whoever finds such a task cancelled comes after
+  what its `cancel` did before the super call, too.
+
 - **More ways to find a pool shut down order the one that does** (#2294). A read after `stage.join()` failed, since the pool
   of a `thenApplyAsync(fn, pool)` was shut down and refused the function, was reported as a race with what was done before the
   shutdown. So was one after a pool asked itself with `super.isShutdown()`, `super.isTerminating()` or `super.isTerminated()`, and one of what a pool's own `close()`

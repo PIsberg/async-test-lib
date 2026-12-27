@@ -33,25 +33,33 @@ import java.util.concurrent.FutureTask;
  * class makes on itself or its superclass, becomes an {@code LDC} of that method as a method handle and an {@code INVOKESTATIC}
  * of the hook that performs it: {@code superTaskRun}, {@code taskSet}, {@code taskSetException}. So does a {@code super.run()}
  * of a {@code Thread} subclass ({@code superThreadRun}), which may be running a task inside the JDK. A hook takes what the call
- * took plus the handle and returns nothing, as the call did. A class file older than Java 7 cannot hold a method handle and
+ * took plus the handle and returns what the call did. A class file older than Java 7 cannot hold a method handle and
  * keeps its calls.
+ *
+ * <p>A subclass's own {@code cancel(boolean)} or {@code interrupt()} may do something before its super call, which comes before
+ * whoever finds the task cancelled or the thread interrupted (#2301). So a {@code super.cancel(boolean)} becomes a call of
+ * {@code superTaskCancel} in the same way, and a {@code super.interrupt()} of a {@code Thread} subclass, which stays, gets a
+ * {@code DUP; INVOKESTATIC superThreadInterrupt(Thread)V} in front.
  */
 final class FutureTaskDoneWeaver implements AsmVisitorWrapper {
 
     static final String DONE = "futureTaskDone";
     static final String DESCRIPTOR = "(Ljava/util/concurrent/FutureTask;)V";
+    static final String INTERRUPT = "superThreadInterrupt";
+    static final String INTERRUPT_DESCRIPTOR = "(Ljava/lang/Thread;)V";
 
     private static final String HANDLE = "Ljava/lang/invoke/MethodHandle;";
 
     /**
-     * A method that may make a task done, whose call is performed by a hook.
+     * A method that may make a task done or cancelled, whose call is performed by a hook.
      *
      * @param onItself whether a call that is no super call counts too
      */
     record Settling(Class<?> of, String name, String descriptor, boolean onItself, String hook) {
 
         String hookDescriptor() {
-            return "(" + Type.getDescriptor(of) + descriptor.substring(1, descriptor.indexOf(')')) + HANDLE + ")V";
+            int end = descriptor.indexOf(')');
+            return "(" + Type.getDescriptor(of) + descriptor.substring(1, end) + HANDLE + descriptor.substring(end);
         }
     }
 
@@ -60,6 +68,7 @@ final class FutureTaskDoneWeaver implements AsmVisitorWrapper {
             new Settling(FutureTask.class, "run", "()V", false, "superTaskRun"),
             new Settling(FutureTask.class, "set", "(Ljava/lang/Object;)V", true, "taskSet"),
             new Settling(FutureTask.class, "setException", "(Ljava/lang/Throwable;)V", true, "taskSetException"),
+            new Settling(FutureTask.class, "cancel", "(Z)Z", false, "superTaskCancel"),
             new Settling(Thread.class, "run", "()V", false, "superThreadRun"));
 
     private final String hookOwner;
@@ -80,7 +89,9 @@ final class FutureTaskDoneWeaver implements AsmVisitorWrapper {
             hooks.getMethod("superTaskRun", FutureTask.class, MethodHandle.class);
             hooks.getMethod("taskSet", FutureTask.class, Object.class, MethodHandle.class);
             hooks.getMethod("taskSetException", FutureTask.class, Throwable.class, MethodHandle.class);
+            hooks.getMethod("superTaskCancel", FutureTask.class, boolean.class, MethodHandle.class);
             hooks.getMethod("superThreadRun", Thread.class, MethodHandle.class);
+            hooks.getMethod(INTERRUPT, Thread.class);
             return new FutureTaskDoneWeaver(Type.getInternalName(hooks));
         } catch (NoSuchMethodException e) {
             throw new IllegalStateException("no FutureTask hook on " + hooks.getName()
@@ -134,16 +145,17 @@ final class FutureTaskDoneWeaver implements AsmVisitorWrapper {
                              int writerFlags,
                              int readerFlags) {
         boolean task = isA(instrumentedType, FutureTask.class);
-        // A worker of a fork-join pool runs no task it was constructed around.
-        if (!task && (!isA(instrumentedType, Thread.class) || isA(instrumentedType, ForkJoinWorkerThread.class))) {
+        if (!task && !isA(instrumentedType, Thread.class)) {
             return classVisitor;
         }
+        // A worker of a fork-join pool runs no task it was constructed around.
+        boolean settles = task || !isA(instrumentedType, ForkJoinWorkerThread.class);
         return new ClassVisitor(Opcodes.ASM9, classVisitor) {
             private boolean holdsHandles;
 
             @Override
             public void visit(int version, int access, String name, String signature, String superName, String[] interfaces) {
-                holdsHandles = (version & 0xFFFF) >= Opcodes.V1_7;
+                holdsHandles = settles && (version & 0xFFFF) >= Opcodes.V1_7;
                 super.visit(version, access, name, signature, superName, interfaces);
             }
 
@@ -168,6 +180,11 @@ final class FutureTaskDoneWeaver implements AsmVisitorWrapper {
                         Settling call = holdsHandles
                                 ? settling(task, opcode, owner.equals(instrumentedType.getInternalName()), method, type) : null;
                         if (call == null) {
+                            if (!task && opcode == Opcodes.INVOKESPECIAL && "interrupt".equals(method) && "()V".equals(type)
+                                    && !owner.equals(instrumentedType.getInternalName())) {
+                                super.visitInsn(Opcodes.DUP);
+                                super.visitMethodInsn(Opcodes.INVOKESTATIC, hookOwner, INTERRUPT, INTERRUPT_DESCRIPTOR, false);
+                            }
                             super.visitMethodInsn(opcode, owner, method, type, isInterface);
                             return;
                         }

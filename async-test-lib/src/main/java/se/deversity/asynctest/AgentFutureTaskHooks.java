@@ -56,6 +56,41 @@ public final class AgentFutureTaskHooks {
     }
 
     /**
+     * Performs the {@code super.cancel(boolean)} of a {@code FutureTask} subclass the agent wove. The call of {@code cancel}
+     * that led here published what the thread had done before it; this publishes what the subclass did since, for whoever
+     * finds the task cancelled and for the thread it interrupts (#2301). Not a schedule point: that call was one.
+     *
+     * @param task                  the task, {@code this} in the subclass
+     * @param mayInterruptIfRunning whether to interrupt the thread that runs it
+     * @param original              the super method itself, taking the task and the flag
+     * @return what the super method answered
+     * @throws Throwable what the super method throws, unchanged
+     * @since 1.17.0
+     */
+    public static boolean superTaskCancel(FutureTask<?> task, boolean mayInterruptIfRunning, MethodHandle original)
+            throws Throwable {
+        FinishedFutures.Completion cancel = FinishedFutures.Completion.cancelling(task, mayInterruptIfRunning);
+        boolean cancelled = false;
+        try {
+            cancelled = (boolean) original.invoke(task, mayInterruptIfRunning);
+        } finally {
+            cancel.returned(cancelled);
+        }
+        return cancelled;
+    }
+
+    /**
+     * What the agent calls right before a {@code super.interrupt()} in a {@code Thread} subclass it wove: what the subclass
+     * did so far in its {@code interrupt()} comes before whoever finds the thread interrupted (#2301).
+     *
+     * @param thread the thread about to be interrupted, {@code this} in the subclass
+     * @since 1.17.0
+     */
+    public static void superThreadInterrupt(Thread thread) {
+        Interrupts.comingTo(thread);
+    }
+
+    /**
      * Performs a {@code set(value)} or {@code super.set(value)} in a {@code FutureTask} subclass the agent wove, as
      * {@link #superTaskRun} does its {@code super.run()}. Any thread may make one (#2299).
      *

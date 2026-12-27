@@ -582,6 +582,52 @@ class FutureTaskRunsTest {
         assertEquals(List.of("in the task"), reported());
     }
 
+    /** A task whose own {@code cancel} updates before and after its super call, which goes by the hook as in a woven class. */
+    private final class OwnCancel extends FutureTask<Integer> {
+        OwnCancel() {
+            super(() -> 1);
+        }
+
+        @Override
+        public boolean cancel(boolean mayInterruptIfRunning) {
+            update("before");
+            try {
+                boolean cancelled = AgentFutureTaskHooks.superTaskCancel(this, mayInterruptIfRunning, MethodHandles.lookup()
+                        .findSpecial(FutureTask.class, "cancel", MethodType.methodType(boolean.class, boolean.class), OwnCancel.class));
+                update("after");
+                return cancelled;
+            } catch (Throwable e) {
+                throw new AssertionError(e);
+            }
+        }
+    }
+
+    @Test
+    @DisplayName("whoever finds a task cancelled comes after what its own cancel() did before the super call, and not after the rest (#2301)")
+    void aCancelOfItsOwnOrders() throws InterruptedException {
+        FutureTask<Integer> task = new OwnCancel();
+        new Running(() -> assertTrue(AgentConcurrencyUtilHooks.cancel(task, false))).end();
+        new Running(() -> {
+            assertTrue(AgentConcurrencyUtilHooks.isCancelled(task));
+            update("before");
+            update("after");
+        }).end();
+        assertEquals(List.of("after"), reported());
+    }
+
+    @Test
+    @DisplayName("a cancel of its own that comes too late orders nobody (#2301)")
+    void aCancelOfItsOwnThatComesTooLateOrdersNobody() throws InterruptedException {
+        FutureTask<Integer> task = new OwnCancel();
+        new Running(() -> run(task)).end();
+        new Running(() -> assertFalse(AgentConcurrencyUtilHooks.cancel(task, true))).end();
+        new Running(() -> {
+            assertEquals(1, AgentConcurrencyUtilHooks.get(erased(task)));
+            update("before");
+        }).end();
+        assertEquals(List.of("before"), reported());
+    }
+
     @Test
     @DisplayName("whoever takes a task out of a queue comes after the thread that put it there, and not after its run (#2298)")
     void whoeverTakesATaskHasNotFoundItDone() throws InterruptedException {

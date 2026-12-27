@@ -99,7 +99,8 @@ import java.util.function.Consumer;
  * captured beside the thread (#2118), and before each linking an unbound {@code Thread::interrupt},
  * whose target becomes {@value #UNBOUND_REFERENCE_HOOK} with the location its one captured value
  * (#2146); and a {@code DUP} and a call of
- * {@value #CLEARED_HOOK} right after each {@code Thread.interrupted()}. A finally's start gets the
+ * {@value #CLEARED_HOOK} right after each {@code Thread.interrupted()}, {@value #CLEARED_REFERENCE_HOOK} being the target of
+ * a {@code Thread::interrupted} instead (#2301). A finally's start gets the
  * catch insertion too, with no location (#2117 review). A call of {@value #PROBE_HOOK}, taking and
  * leaving nothing, goes before each call (not a constructor, an {@code invokedynamic} or a
  * {@code Thread.interrupt()}) inside a range a loop-leaving catch protects (#2117). A catch gets its location
@@ -131,6 +132,9 @@ final class InterruptHandlerWeaver implements AsmVisitorWrapper {
 
     /** Runs after each {@code Thread.interrupted()} (#1964). */
     static final String CLEARED_HOOK = "interruptFlagCleared";
+
+    /** Replaces {@code Thread.interrupted} as the target of a method reference (#2301). */
+    static final String CLEARED_REFERENCE_HOOK = "interruptedThroughAMethodReference";
 
     /** Takes the receiver and the location of every other {@code Thread.interrupt()} (#2098). */
     static final String SET_ON_HOOK = "interruptSetOnThread";
@@ -203,13 +207,18 @@ final class InterruptHandlerWeaver implements AsmVisitorWrapper {
         requireHook(hooks, REFERENCE_HOOK, Thread.class, String.class);
         requireHook(hooks, PROBE_HOOK);
         requireHook(hooks, UNBOUND_REFERENCE_HOOK, String.class, Thread.class);
+        requireHook(hooks, CLEARED_REFERENCE_HOOK, boolean.class, new Class<?>[0]);
         return new InterruptHandlerWeaver(hooks);
     }
 
     private static void requireHook(Class<?> hooks, String hook, Class<?>... parameters) {
+        requireHook(hooks, hook, void.class, parameters);
+    }
+
+    private static void requireHook(Class<?> hooks, String hook, Class<?> returned, Class<?>[] parameters) {
         try {
-            if (hooks.getMethod(hook, parameters).getReturnType() != void.class) {
-                throw new IllegalStateException(hooks.getName() + "." + hook + " must return void");
+            if (hooks.getMethod(hook, parameters).getReturnType() != returned) {
+                throw new IllegalStateException(hooks.getName() + "." + hook + " must return " + returned);
             }
         } catch (NoSuchMethodException e) {
             throw new IllegalStateException("no hook " + hooks.getName() + "." + hook + java.util.Arrays.toString(parameters)
@@ -657,6 +666,13 @@ final class InterruptHandlerWeaver implements AsmVisitorWrapper {
                     mv.visitInvokeDynamicInsn(name, linked, bootstrapMethodHandle, arguments);
                 });
                 return;
+            }
+            if (retargetableLink(bootstrapMethodHandle, arguments) && arguments[1] instanceof Handle target
+                    && target.getTag() == Opcodes.H_INVOKESTATIC && "interrupted".equals(target.getName())
+                    && "()Z".equals(target.getDesc()) && ("java/lang/Thread".equals(target.getOwner())
+                    || isThreadsOwn(Opcodes.INVOKESTATIC, target.getOwner(), "interrupted", "()Z"))) {
+                // Thread::interrupted (#2301): the hook takes nothing and answers a boolean too, so the link is as it was.
+                arguments[1] = new Handle(Opcodes.H_INVOKESTATIC, hookOwner, CLEARED_REFERENCE_HOOK, "()Z", false);
             }
             action(mv -> mv.visitInvokeDynamicInsn(name, descriptor, bootstrapMethodHandle,
                     arguments));
