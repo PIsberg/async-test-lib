@@ -6,7 +6,9 @@ import se.deversity.asynctest.diagnostics.WeakInstances;
 
 import java.lang.ref.WeakReference;
 import java.lang.reflect.Method;
+import java.util.List;
 import java.util.Set;
+import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.Executor;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.ForkJoinPool;
@@ -37,6 +39,9 @@ final class EndedPools {
 
         /** The thread that is in a call that stops it: a method of the pool's own may do more before it does so ({@link #stoppingItself}). */
         private volatile @Nullable Thread stopping;
+
+        /** The threads that wait in a {@code close()} for its tasks, and stop it when they are interrupted (#2301). */
+        private final List<Interrupts.Waiting> closing = new CopyOnWriteArrayList<>();
     }
 
     private static final WeakInstances<End> ENDS = new WeakInstances<>();
@@ -109,6 +114,7 @@ final class EndedPools {
         private final HappensBefore.@Nullable Withdrawable shutDown;
         private HappensBefore.@Nullable Withdrawable stopped;
         private HappensBefore.@Nullable Withdrawable interrupts;
+        private Interrupts.@Nullable Waiting waits;
         private boolean stops;
 
         private Ending(ExecutorService pool, HappensBefore.@Nullable Withdrawable shutDown) {
@@ -123,6 +129,9 @@ final class EndedPools {
         void over() {
             if (stops) {
                 endOf(pool).stopping = null;
+            }
+            if (waits != null) {
+                endOf(pool).closing.remove(waits); // the tasks have ended
             }
             if (isKnownOpen(pool)) {
                 HappensBefore.withdraw(shutDown);
@@ -197,8 +206,8 @@ final class EndedPools {
 
     /**
      * Called before a {@code close()} of {@code pool}, which shuts it down and waits for its end. The JDK's stops the pool when
-     * the caller is interrupted, and an interrupted caller it stops at once (#2290). In a pool that was stopped before, the tasks
-     * have been interrupted already.
+     * the caller is interrupted, at once when it is so already (#2290), and otherwise after whoever does that while it waits
+     * (#2301). In a pool that was stopped before, the tasks have been interrupted already.
      */
     static Ending closing(ExecutorService pool) {
         return closing(pool, pool != null && FinishedFutures.isTheJdks(pool.getClass(), "close"));
@@ -206,7 +215,22 @@ final class EndedPools {
 
     /** @param byTheJdks whether the call is one of the JDK's {@code close()}, as a {@code super.close()} is */
     private static Ending closing(ExecutorService pool, boolean byTheJdks) {
-        return byTheJdks && Thread.currentThread().isInterrupted() && !endOf(pool).isStopped ? stopping(pool) : shuttingDown(pool);
+        if (!byTheJdks || endOf(pool).isStopped) {
+            return shuttingDown(pool);
+        }
+        if (Thread.currentThread().isInterrupted()) {
+            return stopping(pool);
+        }
+        Ending ending = shuttingDown(pool);
+        ending.waits = new Interrupts.Waiting();
+        endOf(pool).closing.add(ending.waits);
+        return ending;
+    }
+
+    /** {@return the threads that wait in a {@code close()} of {@code pool}, the one behind any wrapper} */
+    static List<Interrupts.Waiting> waitingFor(ExecutorService pool) {
+        End end = ENDS.get(pool);
+        return end == null ? List.of() : end.closing;
     }
 
     /**

@@ -187,8 +187,27 @@ class FutureTaskDoneWeaverTest {
         }
     }
 
+    /** A task with an {@code interrupt()} of the program's own, which is no thread's. */
+    public static class Interruptible extends FutureTask<Integer> {
+        public Interruptible() {
+            super(() -> 1);
+        }
+
+        public void interrupt() {
+            cancel(true);
+        }
+    }
+
+    /** Calls it. */
+    public static class InterruptibleToo extends Interruptible {
+        public void done(int times) {
+            super.interrupt();
+        }
+    }
+
     @Test
     void aSuperCallOfAnOwnCancelOrInterruptIsHeard() {
+        assertEquals(List.of("interrupt"), callsIn(InterruptibleToo.class, "(I)V"), "no thread");
         assertEquals(List.of("superTaskCancel", "cancel"), callsIn(Closing.class, "(I)V"));
         assertEquals(List.of("superThreadInterrupt", "interrupt", "interrupt"), callsIn(Leaving.class, "(I)V"));
         assertEquals(List.of("superThreadInterrupt", "interrupt"), callsIn(LeavingAPool.class, "(I)V"));

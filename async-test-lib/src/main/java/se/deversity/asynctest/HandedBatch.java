@@ -5,11 +5,14 @@ import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Iterator;
 import java.util.List;
+import java.util.Map;
 import java.util.concurrent.Callable;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.ForkJoinPool;
 import java.util.concurrent.Future;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicReference;
 
 import org.jspecify.annotations.Nullable;
 
@@ -23,22 +26,53 @@ import se.deversity.asynctest.FinishedFutures.Outcome;
  */
 final class HandedBatch {
 
+    /** Which call the batch is of, and whether an {@code invokeAny} looks at each task that fails before it goes on to the next. */
+    private enum Call { ALL, ANY, ANY_SEEING_FAILURES }
+
+    /** What a task still running when the call returned keeps of the others. */
+    private static final class Progress {
+
+        /** How many of the batch have ended. */
+        private final AtomicInteger ended = new AtomicInteger();
+
+        /**
+         * For an {@code invokeAny} that looks at each failure, the tasks that failed before one returned a value; for an
+         * {@code invokeAll} those that ended. By their place in the batch, without one that ended because it was interrupted.
+         */
+        private final Map<Integer, Outcome> seen = new ConcurrentHashMap<>();
+
+        /** The task whose value an {@code invokeAny} returns. */
+        private final AtomicReference<@Nullable Outcome> first = new AtomicReference<>();
+
+        /** The caller, which cancels them all when it is interrupted. */
+        private final Interrupts.Waiting caller = new Interrupts.Waiting();
+    }
+
     /** One task, with what became of it. */
-    private static final class Member implements Callable<Object> {
+    static final class Member implements Callable<Object> {
 
         private final HandedTask handed;
+        private final Progress progress;
 
-        /** How many of the batch have ended. All that a task still running when the call returned keeps of the others. */
-        private final AtomicInteger ended;
+        /** The task's place among those handed over. */
+        private final int index;
+
+        private final Call call;
+
+        /** Whether the task found itself interrupted. Used by the thread that runs it. */
+        private boolean interrupted;
+
         private volatile @Nullable Object value;
         private volatile boolean failed;
 
         /** The task's place among those that ended, 0 until it has. Set last. */
         private volatile int place;
 
-        Member(HandedTask handed, AtomicInteger ended) {
+        private Member(HandedTask handed, Progress progress, int index, Call call) {
             this.handed = handed;
-            this.ended = ended;
+            this.progress = progress;
+            this.index = index;
+            this.call = call;
         }
 
         @Override
@@ -46,13 +80,50 @@ final class HandedBatch {
             try {
                 Object returned = handed.call();
                 value = returned;
+                if (call != Call.ALL) {
+                    progress.first.compareAndSet(null, handed.outcome);
+                }
                 return returned;
             } catch (Throwable thrown) { // NOPMD AvoidCatchingThrowable - noted and rethrown as is
                 failed = true;
                 throw thrown;
             } finally {
-                place = ended.incrementAndGet();
+                place = progress.ended.incrementAndGet();
+                if (call == Call.ALL || (call == Call.ANY_SEEING_FAILURES && failed && progress.first.get() == null)) {
+                    noteUnlessInterrupted();
+                }
             }
+        }
+
+        private void noteUnlessInterrupted() {
+            if (!interrupted && !Thread.currentThread().isInterrupted()) {
+                progress.seen.put(index, handed.outcome);
+            }
+        }
+
+        /**
+         * Orders the task, which found itself interrupted, after what the call had seen when it cancelled the task: for an
+         * {@code invokeAny} the one whose value it returns, and before that each that failed if it looks at those; for an
+         * {@code invokeAll}, which waits for one after the other, those in front that had ended. And after whoever
+         * interrupted the caller, which made it give up (#2301). Another may have interrupted the task, and then this hides
+         * a race with those.
+         */
+        private void foundInterrupted() {
+            interrupted = true;
+            List<Outcome> before = new ArrayList<>();
+            if (call == Call.ALL) {
+                for (int i = 0; i < index && progress.seen.get(i) != null; i++) {
+                    before.add(progress.seen.get(i));
+                }
+            } else {
+                Outcome first = progress.first.get();
+                if (first != null) {
+                    before.add(first);
+                }
+                before.addAll(progress.seen.values());
+            }
+            FinishedFutures.observedAll(before);
+            progress.caller.passOn();
         }
 
         /** The task's own, so a future that prints its task prints the caller's. */
@@ -62,7 +133,9 @@ final class HandedBatch {
         }
     }
 
-    private final AtomicInteger ended = new AtomicInteger();
+    private final Progress progress = new Progress();
+
+    private final Call call;
 
     private final ExecutorService executor;
     private final Collection<? extends @Nullable Callable<Object>> given;
@@ -79,19 +152,36 @@ final class HandedBatch {
      */
     private @Nullable Object aside;
 
-    private HandedBatch(ExecutorService executor, Collection<? extends @Nullable Callable<Object>> given) {
+    private HandedBatch(ExecutorService executor, Collection<? extends @Nullable Callable<Object>> given, Call call) {
         this.executor = executor;
         this.given = given;
+        this.call = call;
     }
 
     /**
-     * {@return the batch to call {@code executor} with in place of {@code tasks}, or {@code null} when it might hand
-     * one of them to code that would see it is not the caller's}
+     * {@return the batch to call {@code executor}'s {@code invokeAll} with in place of {@code tasks}, or {@code null} when it
+     * might hand one of them to code that would see it is not the caller's}
      */
-    static @Nullable HandedBatch of(ExecutorService executor,
-                                    @Nullable Collection<? extends @Nullable Callable<Object>> tasks) {
+    static @Nullable HandedBatch forAll(ExecutorService executor,
+                                        @Nullable Collection<? extends @Nullable Callable<Object>> tasks) {
         return tasks == null || !AgentConcurrencyUtilHooks.runsInvisibly(executor) ? null
-                : new HandedBatch(executor, tasks);
+                : new HandedBatch(executor, tasks, Call.ALL);
+    }
+
+    /** {@return the same for an {@code invokeAny}} */
+    static @Nullable HandedBatch forAny(ExecutorService executor,
+                                        @Nullable Collection<? extends @Nullable Callable<Object>> tasks) {
+        return tasks == null || !AgentConcurrencyUtilHooks.runsInvisibly(executor) ? null
+                : new HandedBatch(executor, tasks,
+                        AgentConcurrencyUtilHooks.looksAtEachFailure(executor) ? Call.ANY_SEEING_FAILURES : Call.ANY);
+    }
+
+    /** The calling thread, which runs {@code task}, found itself interrupted: if it is one of a batch, that may have cancelled it. */
+    static void foundInterrupted(HandedTask task) {
+        Member member = task.member;
+        if (member != null) {
+            member.foundInterrupted();
+        }
     }
 
     /**
@@ -121,7 +211,10 @@ final class HandedBatch {
                     public Callable<Object> next() {
                         Callable<Object> task = asked.next();
                         Member member = task == null ? null
-                                : new Member(HandedTask.outsideTheRound(task).onExecutor(executor).once(), ended);
+                                : new Member(HandedTask.outsideTheRound(task).onExecutor(executor).once(), progress, members.size(), call);
+                        if (member != null) {
+                            member.handed.member = member;
+                        }
                         members.add(member);
                         return member;
                     }
@@ -143,6 +236,7 @@ final class HandedBatch {
     /** Called when the call has returned or thrown: the calling thread goes on with what it did before. */
     static void waitEnded(@Nullable HandedBatch batch) {
         if (batch != null) {
+            batch.progress.caller.over();
             AgentForkJoinHooks.waitEnded(batch.aside);
             batch.aside = null;
         }
@@ -180,11 +274,10 @@ final class HandedBatch {
                 last = member.place;
             }
         }
-        boolean failuresToo = AgentConcurrencyUtilHooks.looksAtEachFailure(executor);
         List<Outcome> seen = new ArrayList<>();
         for (Member member : members) {
             if (member != null && member.place > 0 && member.place <= last
-                    && (member.failed ? failuresToo : member.value == value)) { // NOPMD CompareObjectsWithEquals - identity
+                    && (member.failed ? call == Call.ANY_SEEING_FAILURES : member.value == value)) { // NOPMD CompareObjectsWithEquals - identity
                 seen.add(member.handed.outcome);
             }
         }

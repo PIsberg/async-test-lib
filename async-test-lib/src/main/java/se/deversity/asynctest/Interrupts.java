@@ -1,5 +1,6 @@
 package se.deversity.asynctest;
 
+import java.lang.ref.WeakReference;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.CompletableFuture;
@@ -9,6 +10,7 @@ import java.util.concurrent.ForkJoinWorkerThread;
 import java.util.concurrent.Future;
 
 import org.jspecify.annotations.Nullable;
+import se.deversity.asynctest.AgentHandOffHooks.HandedTask;
 import se.deversity.asynctest.diagnostics.HappensBefore;
 
 /**
@@ -18,13 +20,36 @@ import se.deversity.asynctest.diagnostics.HappensBefore;
  * <p>A cancel or a {@code shutdownNow} interrupts a thread the caller does not know. So it leaves what it did with the task
  * or the pool, and the interrupted thread, which knows both, looks there. That is only asked of a thread that is interrupted:
  * one that is not, and finds its future cancelled, say, has other edges for it.
+ *
+ * <p>Some of these calls the JDK makes itself, for a thread that waits in it: an {@code invokeAny} cancels the tasks it no longer
+ * needs, and a {@code close()} whose thread is interrupted stops the pool. So the task looks at its batch ({@link HandedBatch})
+ * and at who waits for the pool ({@link Waiting}) as well (#2301).
  */
 final class Interrupts {
 
     /** No name a field of the program's can have. */
     private static final String INTERRUPTED = "interrupted by";
 
+    /**
+     * The pool that the calling thread is one of, once it ran something handed to that: a thread of a pool stays its own. A stage
+     * function without an executor runs there too, after the task that made its stage complete. Weakly, since the pool may be a
+     * wrapper that stops its threads when it is collected.
+     */
+    private static final ThreadLocal<@Nullable WeakReference<Object>> WORKS_IN = new ThreadLocal<>();
+
     private Interrupts() {
+    }
+
+    /**
+     * Called when the calling thread, which runs nothing else that was handed to a pool, starts to run what was handed to
+     * {@code pool}, and not by itself in the call that hands it over.
+     */
+    static void worksIn(@Nullable Object pool) {
+        Object behind = EndedPools.endedInto(pool);
+        WeakReference<Object> known = WORKS_IN.get();
+        if (behind != null && (known == null || !known.refersTo(behind))) {
+            WORKS_IN.set(new WeakReference<>(behind));
+        }
     }
 
     /**
@@ -93,21 +118,95 @@ final class Interrupts {
         if (thread != Thread.currentThread()) { // NOPMD CompareObjectsWithEquals - identity
             return; // what that one runs is its own to know
         }
-        AgentHandOffHooks.HandedTask running = AgentConcurrencyUtilHooks.RUNNING_HANDED.get();
-        if (running != null) {
-            foundIn(running.outcome, running.pool());
+        for (HandedTask running = AgentConcurrencyUtilHooks.RUNNING_HANDED.get(); running != null; running = running.outer()) {
+            HandedBatch.foundInterrupted(running);
         }
-        AgentHandOffHooks.RepeatedTask repeated = AgentHandOffHooks.runningRepeated();
-        if (repeated != null) {
-            foundIn(repeated.outcome(), repeated.pool());
-        }
-        if (thread instanceof ForkJoinWorkerThread worker) {
-            foundIn(null, worker.getPool());
+        for (Object interrupted : runBy(thread)) {
+            HappensBefore.acquire(by(interrupted));
+            if (interrupted instanceof ExecutorService pool) {
+                EndedPools.waitingFor(pool).forEach(Waiting::passOn);
+            }
         }
     }
 
-    private static void foundIn(@Nullable Object work, @Nullable Object pool) {
-        HappensBefore.acquire(by(work));
-        HappensBefore.acquire(by(EndedPools.endedInto(pool)));
+    /**
+     * {@return what the calling thread {@code current} is interrupted with: the work it runs, a task inside another one that it
+     * runs for its caller too, and the pools it is a thread of}
+     */
+    private static List<Object> runBy(Thread current) {
+        List<Object> all = new ArrayList<>();
+        for (HandedTask running = AgentConcurrencyUtilHooks.RUNNING_HANDED.get(); running != null; running = running.outer()) {
+            add(all, running.outcome);
+            add(all, EndedPools.endedInto(running.threadOf()));
+        }
+        AgentHandOffHooks.RepeatedTask repeated = AgentHandOffHooks.runningRepeated();
+        if (repeated != null) {
+            add(all, repeated.outcome());
+            add(all, EndedPools.endedInto(repeated.pool()));
+        }
+        WeakReference<Object> known = WORKS_IN.get();
+        add(all, known == null ? null : known.get());
+        if (current instanceof ForkJoinWorkerThread worker) {
+            add(all, worker.getPool());
+        }
+        return all;
+    }
+
+    @SuppressWarnings("ReferenceEquality") // the same one, not an equal one: the program's classes are not asked
+    private static void add(List<Object> all, @Nullable Object interrupted) {
+        if (interrupted != null && all.stream().noneMatch(one -> one == interrupted)) { // NOPMD CompareObjectsWithEquals - identity
+            all.add(interrupted);
+        }
+    }
+
+    /**
+     * A thread that waits in a call of the JDK's which interrupts others once that thread is interrupted: a {@code close()} stops its
+     * pool, and an {@code invokeAll} or {@code invokeAny} cancels its tasks. Those come after whoever interrupted the thread
+     * while it waited (#2301).
+     */
+    static final class Waiting {
+
+        private final List<@Nullable Object> interrupted = new ArrayList<>();
+        private final List<HappensBefore.@Nullable Stamp> before;
+
+        /** What had been published when the call was over, {@code null} while it is not. */
+        private volatile @Nullable List<HappensBefore.@Nullable Stamp> after;
+
+        /** Called by the thread, before it waits. */
+        Waiting() {
+            Thread current = Thread.currentThread();
+            interrupted.add(by(current));
+            for (Object one : runBy(current)) {
+                interrupted.add(by(one));
+            }
+            before = published();
+        }
+
+        /** Called once the thread is back: an interrupt from now on is its own. */
+        void over() {
+            after = published();
+        }
+
+        private List<HappensBefore.@Nullable Stamp> published() {
+            List<HappensBefore.@Nullable Stamp> published = new ArrayList<>();
+            for (Object one : interrupted) {
+                published.add(HappensBefore.released(one));
+            }
+            return published;
+        }
+
+        /** Orders the calling thread, which found itself interrupted, after whoever interrupted the one that waits. */
+        @SuppressWarnings("ReferenceEquality") // the same stamp: nothing was released in between
+        void passOn() {
+            List<HappensBefore.@Nullable Stamp> now = after;
+            if (now == null) {
+                now = published();
+            }
+            for (int i = 0; i < now.size(); i++) {
+                if (now.get(i) != before.get(i)) { // NOPMD CompareObjectsWithEquals - identity
+                    HappensBefore.receive(now.get(i));
+                }
+            }
+        }
     }
 }

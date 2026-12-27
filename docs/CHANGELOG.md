@@ -587,7 +587,11 @@ Releases 1.13.2 and older are in [CHANGELOG-ARCHIVE.md](CHANGELOG-ARCHIVE.md).
   `interrupt()` before `super.interrupt()`, or a `FutureTask` subclass in its own `cancel` before `super.cancel(true)`, was reported as a race with the
   thread that then found itself interrupted. So was what a thread did before a `ThreadGroup.interrupt()`, and whatever came before an interrupt
   that the thread found through a method reference (`BooleanSupplier stopped = Thread::interrupted`). Whoever finds such a task cancelled comes after
-  what its `cancel` did before the super call, too.
+  what its `cancel` did before the super call, too. The same goes for an interrupt that the JDK makes: a task that an `invokeAny` gives up comes
+  after the one that won, one that a timed `invokeAll` gives up after those before it that had ended, and the tasks of a pool whose `close()` is
+  interrupted, or of a batch whose caller is, after whoever did that. A stage of `thenAcceptAsync(fn, pool)`, and a task that a `CallerRunsPolicy`
+  runs on a thread of another pool, come after a `shutdownNow()` of the pool whose thread runs them. The second no longer comes after one of the pool
+  that had no thread for it, which had hidden races.
 
 - **A run that times out is no longer said to be deadlocked because an earlier test was** (#2311). Two threads deadlocked on monitors never end, so in a
   JVM that several test classes share every later timeout's dump opened with `CRITICAL: Application threads are deadlocked` and drew their cycle. The

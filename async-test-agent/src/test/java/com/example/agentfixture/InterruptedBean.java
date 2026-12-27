@@ -1,8 +1,12 @@
 package com.example.agentfixture;
 
+import java.util.List;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.concurrent.FutureTask;
+import java.util.concurrent.TimeUnit;
 import java.util.function.BooleanSupplier;
 
 /** Work that another thread interrupts, and that then reads what that one wrote (JLS 17.4.4). */
@@ -21,7 +25,8 @@ public class InterruptedBean {
     /** What interrupts it. */
     public enum By {
         INTERRUPT, A_METHOD_REFERENCE, AN_INTERRUPT_OF_ITS_OWN, INTERRUPT_OF_ITS_GROUP, CANCEL, CANCEL_OF_AN_OWN_TASK,
-        CANCEL_OF_AN_EXECUTED_TASK, A_CANCEL_OF_ITS_OWN, SHUTDOWN_NOW
+        CANCEL_OF_AN_EXECUTED_TASK, A_CANCEL_OF_ITS_OWN, SHUTDOWN_NOW, SHUTDOWN_NOW_AROUND_ANOTHER_POOL, SHUTDOWN_NOW_IN_A_STAGE,
+        INVOKE_ANY, INVOKE_ALL_OUT_OF_TIME, CLOSE_THAT_IS_INTERRUPTED
     }
 
     private final Box box = new Box();
@@ -115,9 +120,14 @@ public class InterruptedBean {
         }
     }
 
-    /** Hands the work over, updates, and interrupts it; {@code late} is another update after that, and a race. */
-    public int updateAndInterrupt(ExecutorService pool, Finds finds, By by, Runnable begun, Runnable waitUntilBegun,
-                                  Runnable ended, Runnable waitUntilEnded, boolean late) {
+    /**
+     * Hands the work over, updates, and interrupts it; {@code late} is another update after that, and a race.
+     *
+     * @param pool one of two threads
+     * @param full one that has its caller run what it is given
+     */
+    public int updateAndInterrupt(ExecutorService pool, ExecutorService full, Finds finds, By by, Runnable begun, Runnable waitUntilBegun,
+                                  Runnable ended, Runnable waitUntilEnded, boolean late) throws Exception {
         Runnable work = () -> work(finds, begun, ended);
         switch (by) {
             case INTERRUPT, A_METHOD_REFERENCE -> {
@@ -176,6 +186,39 @@ public class InterruptedBean {
                 waitUntilBegun.run();
                 box.value++;
                 pool.shutdownNow();
+            }
+            case SHUTDOWN_NOW_AROUND_ANOTHER_POOL -> {
+                pool.execute(() -> full.submit(work));
+                waitUntilBegun.run();
+                box.value++;
+                pool.shutdownNow();
+            }
+            case SHUTDOWN_NOW_IN_A_STAGE -> {
+                CompletableFuture.completedFuture(1).thenAcceptAsync(one -> work.run(), pool);
+                waitUntilBegun.run();
+                box.value++;
+                pool.shutdownNow();
+            }
+            case INVOKE_ANY -> pool.invokeAny(List.of(Executors.callable(work, 2), () -> { // it is not said whose 1 it was
+                waitUntilBegun.run();
+                box.value++;
+                return 1;
+            }));
+            case INVOKE_ALL_OUT_OF_TIME -> pool.invokeAll(List.of(() -> {
+                waitUntilBegun.run();
+                box.value++;
+                return 1;
+            }, Executors.callable(work, 1)), 1, TimeUnit.SECONDS);
+            case CLOSE_THAT_IS_INTERRUPTED -> {
+                pool.execute(work);
+                waitUntilBegun.run();
+                Thread closing = new Thread(() -> pool.close());
+                closing.start();
+                while (closing.getState() != Thread.State.TIMED_WAITING && closing.getState() != Thread.State.WAITING) {
+                    Thread.onSpinWait();
+                }
+                box.value++;
+                closing.interrupt();
             }
         }
         if (late) {

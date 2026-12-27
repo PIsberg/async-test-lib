@@ -21,8 +21,10 @@ import java.util.concurrent.FutureTask;
 import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.RecursiveAction;
 import java.util.concurrent.ScheduledThreadPoolExecutor;
+import java.util.concurrent.SynchronousQueue;
 import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
 
@@ -155,10 +157,15 @@ class InterruptEdgeTest {
     @Test
     @DisplayName("each thread of a group and its subgroups comes after the one that interrupted the group (#2301)")
     void anInterruptOfAGroupOrders() throws InterruptedException {
-        ThreadGroup group = new ThreadGroup("interrupted");
+        ThreadGroup group = new ThreadGroup("interrupted") {
+            @Override
+            public int activeCount() {
+                return 0; // it is an estimate: threads may start before they are asked for
+            }
+        };
         ThreadGroup inner = new ThreadGroup(group, "inner");
         CountDownLatch end = new CountDownLatch(1);
-        for (int i = 0; i < 20; i++) { // more than the group says it has when it is asked first
+        for (int i = 0; i < 20; i++) {
             new Thread(inner, () -> running(() -> {
                 while (end.getCount() > 0) {
                     try {
@@ -206,6 +213,24 @@ class InterruptEdgeTest {
             interrupted.join();
             assertEquals(!told, isReported());
         }
+    }
+
+    @Test
+    @DisplayName("a super.cancel that answers no orders nobody who is interrupted by another (#2301)")
+    void aSuperCancelThatIsRefusedOrdersNobody() throws Exception {
+        ThreadPoolExecutor pool = one();
+        FutureTask<Object> own = new FutureTask<>(this::isRunAndInterrupted, "v");
+        assertTrue(isReportedWhenAnotherInterrupts(pool, () -> {
+            AgentConcurrencyUtilHooks.submit(pool, own);
+            return own;
+        }, future -> {
+            try {
+                assertFalse(AgentFutureTaskHooks.superTaskCancel(own, true, MethodHandles.dropArguments(
+                        MethodHandles.constant(boolean.class, false), 0, FutureTask.class, boolean.class)));
+            } catch (Throwable thrown) { // what the super method throws
+                throw new AssertionError(thrown);
+            }
+        }));
     }
 
     @Test
@@ -517,6 +542,392 @@ class InterruptEdgeTest {
                 AgentConcurrencyUtilHooks.closeExecutor(pool);
                 assertTrue(Thread.interrupted());
             }), pool.getClass().getSimpleName());
+        }
+    }
+
+    /** Starts {@code waits} on a thread of its own, updates once that waits, and interrupts it, which passes the interrupt on. */
+    private void updateAndInterruptWhileItWaits(Step waits) throws InterruptedException {
+        Thread waiting = thread(waits);
+        waiting.start();
+        await(inTheTask); // one that has not begun would be given up without running
+        while (waiting.getState() != Thread.State.TIMED_WAITING && waiting.getState() != Thread.State.WAITING) {
+            Thread.onSpinWait();
+        }
+        update();
+        AgentThreadHooks.threadInterrupt(waiting);
+        waiting.join();
+    }
+
+    @Test
+    @DisplayName("a close whose thread is interrupted while it waits stops the pool, and its tasks come after whoever did that (#2301)")
+    void aCloseThatIsInterruptedOrders() throws Exception {
+        List<ExecutorService> pools = List.of(one(), new ForkJoinPool(1), Executors.newVirtualThreadPerTaskExecutor(),
+                Executors.newSingleThreadExecutor());
+        for (ExecutorService pool : pools) {
+            assertFalse(isReportedWhen(pool, () -> AgentConcurrencyUtilHooks.submit(pool, (Runnable) this::findInACatch),
+                    future -> updateAndInterruptWhileItWaits(() -> {
+                        AgentConcurrencyUtilHooks.closeExecutor(pool);
+                        assertTrue(Thread.interrupted());
+                    })), pool.getClass().getSimpleName());
+        }
+    }
+
+    @Test
+    @DisplayName("a thread that was interrupted long before it closes a pool passes nothing of that on to the pool's tasks (#2301)")
+    void anInterruptBeforeTheCloseIsNotPassedOn() throws Exception {
+        ThreadPoolExecutor pool = one();
+        assertTrue(isReportedWhen(pool, () -> AgentConcurrencyUtilHooks.submit(pool, (Runnable) this::isRunAndInterrupted), future -> {
+            CountDownLatch cleared = new CountDownLatch(1);
+            Thread closing = thread(() -> {
+                while (!Thread.interrupted()) {
+                    Thread.onSpinWait();
+                }
+                cleared.countDown();
+                AgentConcurrencyUtilHooks.closeExecutor(pool);
+            });
+            closing.start();
+            AgentThreadHooks.threadInterrupt(closing); // after the update, which the task has nothing to do with
+            await(cleared);
+            Thread interrupted = runs.get();
+            assertTrue(interrupted != null);
+            Thread third = thread(() -> {
+                while (!pool.isShutdown()) {
+                    Thread.onSpinWait();
+                }
+                AgentThreadHooks.threadInterrupt(interrupted);
+            });
+            third.start();
+            third.join();
+            closing.join();
+        }));
+    }
+
+    /** A pool that has no thread to spare, so whoever hands it a task runs that itself. */
+    private static ThreadPoolExecutor full(CountDownLatch end) {
+        ThreadPoolExecutor full = new ThreadPoolExecutor(1, 1, 1, TimeUnit.SECONDS, new SynchronousQueue<>(),
+                new ThreadPoolExecutor.CallerRunsPolicy());
+        full.execute(() -> {
+            boolean ended = false;
+            while (!ended) {
+                try {
+                    end.await();
+                    ended = true;
+                } catch (InterruptedException e) {
+                    Thread.interrupted(); // a shutdownNow of this pool, which is not to end the test's task
+                }
+            }
+        });
+        return full;
+    }
+
+    @Test
+    @DisplayName("a task that its caller runs comes after whoever interrupts the task or the pool the caller belongs to (#2301)")
+    void aTaskTheCallerRunsIsOrdered() throws Exception {
+        for (boolean byThePool : List.of(true, false)) {
+            CountDownLatch end = new CountDownLatch(1);
+            ThreadPoolExecutor full = full(end);
+            ThreadPoolExecutor outer = one();
+            try {
+                assertFalse(isReportedWhen(outer, () -> AgentConcurrencyUtilHooks.submit(outer,
+                        (Runnable) () -> AgentConcurrencyUtilHooks.submit(full, (Runnable) this::findInACatch)), future -> {
+                    if (byThePool) {
+                        AgentConcurrencyUtilHooks.shutdownNow(outer);
+                    } else {
+                        AgentConcurrencyUtilHooks.cancel(future, true);
+                    }
+                }), "by the pool: " + byThePool);
+            } finally {
+                end.countDown();
+                full.shutdownNow();
+            }
+        }
+    }
+
+    @Test
+    @DisplayName("and not after whoever stops the pool that had no thread for it, which interrupts another (#2301)")
+    void aTaskTheCallerRunsIsNotOrderedByThePoolThatRefusedIt() throws Exception {
+        CountDownLatch end = new CountDownLatch(1);
+        ThreadPoolExecutor full = full(end);
+        ThreadPoolExecutor outer = one();
+        try {
+            assertTrue(isReportedWhenAnotherInterrupts(outer, () -> AgentConcurrencyUtilHooks.submit(outer,
+                    (Runnable) () -> AgentConcurrencyUtilHooks.submit(full, (Runnable) this::isRunAndInterrupted)),
+                    future -> AgentConcurrencyUtilHooks.shutdownNow(full)));
+        } finally {
+            end.countDown();
+        }
+    }
+
+    private void afterAnother(@Nullable Object value) {
+        findInACatch();
+    }
+
+    @Test
+    @DisplayName("a stage function comes after whoever stops the pool that runs it (#2301)")
+    void aStageFunctionIsOrderedByAStop() throws Exception {
+        CompletableFuture<Object> done = CompletableFuture.completedFuture("v");
+        for (ExecutorService pool : List.of(one(), new ForkJoinPool(1), Executors.newVirtualThreadPerTaskExecutor())) {
+            assertFalse(isReportedWhen(pool, () -> AgentConcurrencyUtilHooks.thenAcceptAsync(done, this::afterAnother, pool),
+                    future -> AgentConcurrencyUtilHooks.shutdownNow(pool)), pool.getClass().getSimpleName());
+        }
+        // One without a pool of its own runs on the thread of the stage before it, once that one's task is over.
+        ThreadPoolExecutor pool = one();
+        CountDownLatch registered = new CountDownLatch(1);
+        assertFalse(isReportedWhen(pool, () -> {
+            CompletableFuture<Object> first = AgentConcurrencyUtilHooks.supplyAsync(() -> {
+                try {
+                    await(registered);
+                } catch (InterruptedException e) {
+                    throw new AssertionError(e);
+                }
+                return "v";
+            }, pool);
+            Future<?> second = AgentConcurrencyUtilHooks.thenAccept(first, this::afterAnother);
+            registered.countDown();
+            return second;
+        }, future -> AgentConcurrencyUtilHooks.shutdownNow(pool)));
+    }
+
+    @Test
+    @DisplayName("a stage function that its caller runs is not ordered by the pool that had no thread for it (#2301)")
+    void aStageFunctionTheCallerRunsIsNot() throws Exception {
+        CountDownLatch end = new CountDownLatch(1);
+        ThreadPoolExecutor full = full(end);
+        CompletableFuture<Object> done = CompletableFuture.completedFuture("v");
+        try {
+            assertTrue(isReportedWhenAnotherInterrupts(full, () -> {
+                thread(() -> AgentConcurrencyUtilHooks.thenAcceptAsync(done, v -> isRunAndInterrupted(), full)).start();
+                return done;
+            }, future -> AgentConcurrencyUtilHooks.shutdownNow(full)));
+        } finally {
+            end.countDown();
+        }
+    }
+
+    /** {@return a task that updates once the other one waits to be interrupted} */
+    private Callable<Object> updating() {
+        return () -> {
+            await(inTheTask);
+            update();
+            return "v";
+        };
+    }
+
+    private Callable<Object> interrupted() {
+        return () -> {
+            findInACatch();
+            return "interrupted";
+        };
+    }
+
+    private static List<ExecutorService> pairs() {
+        return List.of(new ThreadPoolExecutor(2, 2, 1, TimeUnit.SECONDS, new LinkedBlockingQueue<>()),
+                new ScheduledThreadPoolExecutor(2), new ForkJoinPool(2), Executors.newVirtualThreadPerTaskExecutor());
+    }
+
+    @Test
+    @DisplayName("a task that an invokeAny gives up comes after the one whose value it returned (#2301)")
+    void aLoserOfAnInvokeAnyIsOrdered() throws Exception {
+        for (ExecutorService pool : pairs()) {
+            inTheTask = new CountDownLatch(1);
+            found = new CountDownLatch(1);
+            try {
+                assertEquals("v", AgentConcurrencyUtilHooks.invokeAny(pool, List.of(interrupted(), updating())));
+                await(found);
+                assertFalse(isReported(), pool.getClass().getSimpleName());
+            } finally {
+                pool.shutdownNow();
+            }
+        }
+    }
+
+    @Test
+    @DisplayName("two tasks that an invokeAny gives up are not ordered with each other (#2301)")
+    void twoLosersOfAnInvokeAnyRace() throws Exception {
+        ExecutorService pool = Executors.newFixedThreadPool(3);
+        inTheTask = new CountDownLatch(2);
+        CountDownLatch bothFound = new CountDownLatch(2);
+        Callable<Object> loser = () -> {
+            findInACatch();
+            bothFound.countDown();
+            return "interrupted";
+        };
+        try {
+            assertEquals("v", AgentConcurrencyUtilHooks.invokeAny(pool, List.of(loser, loser, () -> {
+                await(inTheTask);
+                return "v";
+            })));
+            await(bothFound);
+            assertTrue(isReported());
+        } finally {
+            pool.shutdownNow();
+        }
+    }
+
+    @Test
+    @DisplayName("nor is one that looks for the interrupt only once the other has ended (#2301)")
+    void aLoserThatLooksLateIsNotOrderedAfterAnother() throws Exception {
+        for (String call : List.of("invokeAny", "invokeAny that is out of time", "invokeAll that is out of time")) {
+            ExecutorService pool = Executors.newFixedThreadPool(3);
+            inTheTask = new CountDownLatch(2);
+            found = new CountDownLatch(1);
+            CountDownLatch bothFound = new CountDownLatch(1);
+            Callable<Object> late = () -> {
+                inTheTask.countDown();
+                while (!Thread.currentThread().isInterrupted()) {
+                    Thread.onSpinWait();
+                }
+                while (found.getCount() > 0 || ((ThreadPoolExecutor) pool).getActiveCount() > 1) {
+                    Thread.onSpinWait();
+                }
+                findInACatch();
+                bothFound.countDown();
+                return "late";
+            };
+            Callable<Object> givesUp = () -> {
+                findInACatch();
+                throw new IllegalStateException("on purpose");
+            };
+            try {
+                List<Callable<Object>> tasks = List.of(givesUp, late);
+                switch (call) {
+                    case "invokeAny" -> assertEquals("v", AgentConcurrencyUtilHooks.invokeAny(pool, List.of(interrupted(), late, () -> {
+                        await(inTheTask);
+                        return "v";
+                    })));
+                    case "invokeAll that is out of time" -> AgentConcurrencyUtilHooks.invokeAll(pool, tasks, 1, TimeUnit.SECONDS);
+                    default -> assertThrows(TimeoutException.class,
+                            () -> AgentConcurrencyUtilHooks.invokeAny(pool, tasks, 1, TimeUnit.SECONDS));
+                }
+                await(bothFound);
+                assertTrue(isReported(), call);
+            } finally {
+                pool.shutdownNow();
+            }
+        }
+    }
+
+    @Test
+    @DisplayName("a task that an invokeAny gives up comes after one that failed first, if the call looks at each failure (#2301)")
+    void aLoserOfAnInvokeAnyIsOrderedAfterAFailure() throws Exception {
+        for (ExecutorService pool : List.of(Executors.newFixedThreadPool(3), Executors.newVirtualThreadPerTaskExecutor())) {
+            inTheTask = new CountDownLatch(1);
+            found = new CountDownLatch(1);
+            AtomicBoolean fails = new AtomicBoolean();
+            Callable<Object> failing = () -> {
+                await(inTheTask);
+                update();
+                fails.set(true);
+                throw new IllegalStateException("on purpose");
+            };
+            try {
+                assertEquals("v", AgentConcurrencyUtilHooks.invokeAny(pool, List.of(interrupted(), failing, () -> {
+                    while (!fails.get()) {
+                        Thread.onSpinWait();
+                    }
+                    Thread.sleep(200); // the call has the failure by then
+                    return "v";
+                })));
+                await(found);
+                assertEquals(!(pool instanceof ThreadPoolExecutor), isReported(), pool.getClass().getSimpleName());
+            } finally {
+                pool.shutdownNow();
+            }
+        }
+    }
+
+    @Test
+    @DisplayName("a caller that is interrupted once its invokeAny has returned passes nothing of that on to the tasks (#2301)")
+    void anInterruptAfterTheCallIsNotPassedOn() throws Exception {
+        ExecutorService pool = Executors.newFixedThreadPool(2);
+        CountDownLatch returned = new CountDownLatch(1);
+        CountDownLatch looks = new CountDownLatch(1);
+        Callable<Object> late = () -> {
+            inTheTask.countDown();
+            while (!Thread.currentThread().isInterrupted()) {
+                Thread.onSpinWait();
+            }
+            while (looks.getCount() > 0) { // the interrupt of the call, which it has yet to look for
+                Thread.onSpinWait();
+            }
+            findInACatch();
+            return "interrupted";
+        };
+        try {
+            Thread calling = thread(() -> {
+                assertEquals("v", AgentConcurrencyUtilHooks.invokeAny(pool, List.of(late, () -> {
+                    await(inTheTask);
+                    return "v";
+                })));
+                returned.countDown();
+                while (!Thread.interrupted()) {
+                    Thread.onSpinWait();
+                }
+            });
+            calling.start();
+            await(returned);
+            update();
+            AgentThreadHooks.threadInterrupt(calling);
+            calling.join();
+            looks.countDown();
+            await(found);
+            assertTrue(isReported());
+        } finally {
+            pool.shutdownNow();
+        }
+    }
+
+    @Test
+    @DisplayName("a task that an invokeAll gives up as its time is over comes after those before it that had ended (#2301)")
+    void aLoserOfATimedInvokeAllIsOrdered() throws Exception {
+        for (ExecutorService pool : pairs().subList(0, 2)) {
+            inTheTask = new CountDownLatch(1);
+            found = new CountDownLatch(1);
+            try {
+                List<Future<Object>> futures = AgentConcurrencyUtilHooks.invokeAll(pool, List.of(updating(), interrupted()), 3, TimeUnit.SECONDS);
+                await(found);
+                assertFalse(futures.get(0).isCancelled(), "the first had three seconds");
+                assertFalse(isReported(), pool.getClass().getSimpleName());
+            } finally {
+                pool.shutdownNow();
+            }
+        }
+    }
+
+    @Test
+    @DisplayName("and not after one behind it, which the call had not looked at (#2301)")
+    void aLoserOfATimedInvokeAllIsNotOrderedAfterALaterTask() throws Exception {
+        ExecutorService pool = Executors.newFixedThreadPool(2);
+        try {
+            List<Future<Object>> futures = AgentConcurrencyUtilHooks.invokeAll(pool, List.of(interrupted(), updating()), 3, TimeUnit.SECONDS);
+            await(found);
+            assertTrue(futures.get(0).isCancelled());
+            assertTrue(isReported());
+        } finally {
+            pool.shutdownNow();
+        }
+    }
+
+    @Test
+    @DisplayName("the tasks of an invokeAll or invokeAny whose caller is interrupted come after whoever interrupted that (#2301)")
+    void anInterruptOfTheCallerOrdersTheTasks() throws Exception {
+        for (boolean any : List.of(true, false)) {
+            ThreadPoolExecutor pool = one();
+            inTheTask = new CountDownLatch(1);
+            found = new CountDownLatch(1);
+            try {
+                updateAndInterruptWhileItWaits(() -> assertThrows(InterruptedException.class, () -> {
+                    if (any) {
+                        AgentConcurrencyUtilHooks.invokeAny(pool, List.of(interrupted()));
+                    } else {
+                        AgentConcurrencyUtilHooks.invokeAll(pool, List.of(interrupted()));
+                    }
+                }));
+                await(found);
+                assertFalse(isReported(), "any: " + any);
+            } finally {
+                pool.shutdownNow();
+            }
         }
     }
 

@@ -10012,7 +10012,7 @@ public final class AgentConcurrencyUtilHooks {
         ControlledSchedule.point();
         EndedPools.handing(receiver);
         DiscardedTaskFutureDetector discarded = AsyncTestContext.currentDiscardedTaskFutureDetector();
-        HandedBatch batch = HandedBatch.of(receiver, tasks);
+        HandedBatch batch = HandedBatch.forAll(receiver, tasks);
         int count = batch == null ? taskCount(tasks) : 0; // read before the call, which the tasks may change
         Object pool = batchWaitBegins(receiver, batch == null ? () -> count : tasks::size); // may throw, the tasks' own
         Collection<? extends Callable<Object>> given = batch == null ? tasks : batch.tasks();
@@ -10071,7 +10071,7 @@ public final class AgentConcurrencyUtilHooks {
             throws InterruptedException, ExecutionException {
         ControlledSchedule.point();
         EndedPools.handing(receiver);
-        HandedBatch batch = HandedBatch.of(receiver, tasks);
+        HandedBatch batch = HandedBatch.forAny(receiver, tasks);
         Object pool = batchWaitBegins(receiver, () -> taskCount(tasks));
         MissedSignalDetector.agentScheduleCalling(); // a Callable is no drain (#2105)
         boolean accepted = false;
@@ -10130,7 +10130,7 @@ public final class AgentConcurrencyUtilHooks {
             throws InterruptedException, ExecutionException, TimeoutException {
         ControlledSchedule.point();
         EndedPools.handing(receiver);
-        HandedBatch batch = HandedBatch.of(receiver, tasks);
+        HandedBatch batch = HandedBatch.forAny(receiver, tasks);
         Object pool = batchWaitBegins(receiver, () -> taskCount(tasks));
         MissedSignalDetector.agentScheduleCalling(); // a Callable is no drain (#2105)
         boolean accepted = false;
@@ -10187,7 +10187,7 @@ public final class AgentConcurrencyUtilHooks {
             throws InterruptedException {
         ControlledSchedule.point();
         EndedPools.handing(receiver);
-        HandedBatch batch = HandedBatch.of(receiver, tasks);
+        HandedBatch batch = HandedBatch.forAll(receiver, tasks);
         int count = batch == null ? taskCount(tasks) : 0; // read before the call, which the tasks may change
         Object pool = batchWaitBegins(receiver, batch == null ? () -> count : tasks::size);
         MissedSignalDetector.agentScheduleCalling(); // a Callable is no drain (#2105)

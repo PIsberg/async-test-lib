@@ -669,9 +669,9 @@ final class InterruptHandlerWeaver implements AsmVisitorWrapper {
             }
             if (retargetableLink(bootstrapMethodHandle, arguments) && arguments[1] instanceof Handle target
                     && target.getTag() == Opcodes.H_INVOKESTATIC && "interrupted".equals(target.getName())
-                    && "()Z".equals(target.getDesc()) && ("java/lang/Thread".equals(target.getOwner())
-                    || isThreadsOwn(Opcodes.INVOKESTATIC, target.getOwner(), "interrupted", "()Z"))) {
-                // Thread::interrupted (#2301): the hook takes nothing and answers a boolean too, so the link is as it was.
+                    && "()Z".equals(target.getDesc()) && "java/lang/Thread".equals(target.getOwner())) {
+                // Thread::interrupted (#2301), which javac and ecj name so on a subclass too: the hook takes nothing and
+                // answers a boolean as well, so the link is as it was.
                 arguments[1] = new Handle(Opcodes.H_INVOKESTATIC, hookOwner, CLEARED_REFERENCE_HOOK, "()Z", false);
             }
             action(mv -> mv.visitInvokeDynamicInsn(name, descriptor, bootstrapMethodHandle,
