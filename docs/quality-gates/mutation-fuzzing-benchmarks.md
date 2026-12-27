@@ -50,7 +50,8 @@ both the property and the call, so a new test of either kind cannot reintroduce 
 That one JVM also keeps the threads that earlier classes deadlocked on purpose. From 2026-11-29 to 2026-12-27 no weekly
 run computed a score, because a test took their deadlock for its own (#2311). A test that asks about deadlocks builds
 a `DeadlockDetector` first and asks that, which leaves out what was there before. To check that the coverage pass is
-green without the two hours of mutants, add `-DdryRun=true`; it takes about 11 minutes on a desktop.
+green without the two hours of mutants, add `-Dpit.dryRun=true` (plain `-DdryRun` is ignored); it takes about 20 minutes on a desktop.
+A green pass still ends in `Mutation score of 0 is below threshold`; a red one says which tests `did not pass without mutation`.
 
 Surviving mutants are dominated by diagnostic output and timing-heuristic detectors — killing them
 would require flaky timing-forced tests, so they are deliberately tolerated. Mutation analysis has
