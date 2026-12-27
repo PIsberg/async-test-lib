@@ -142,7 +142,8 @@ concurrency-utility, shared-instance or atomic call, and `AsyncTestContext.sched
 is PCT's choice (random distinct priorities, `scheduleDepth` - 1 random priority drops per round, two
 by default, #2111), so it depends on the seed and the depth alone. A worker that blocks or stalls without reaching a point is marked escaped by the
 workers waiting for a turn, which keeps the round live and is counted in `runner.schedule.round`;
-only a round without an escape replays exactly, and the failure line says which it was. Controlled
+so is work of the run that starts on a thread the round does not control, as `outside=` (#2297). Only a
+round with neither replays exactly, and the failure line says which it was. Controlled
 rounds run on platform workers: on JDK 21 a virtual worker parked by the schedule inside
 `synchronized` pins its carrier, and enough of them leave the next worker nowhere to run.
 

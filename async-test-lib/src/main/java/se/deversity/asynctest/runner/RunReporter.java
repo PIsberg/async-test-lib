@@ -327,7 +327,7 @@ final class RunReporter {
 
     /**
      * The line a failing run prints about its seed. It used to say the seed reproduced the
-     * failure, which only a controlled schedule with no escapes makes true.
+     * failure, which only a controlled schedule that decided all that ran makes true.
      */
     static String replayHint(long seed, ControlledSchedule.@Nullable Summary schedule, int depth) {
         String head = "[AsyncTest] Failure with replaySeed=" + seed + "L — ";
@@ -335,13 +335,42 @@ final class RunReporter {
             return head + "paste into @AsyncTest(replaySeed=...) to replay the seed's random choices;"
                     + " add controlledSchedule = true to replay the interleaving too.";
         }
-        if (schedule.escapes() == 0) {
+        Unscheduled unscheduled = Unscheduled.NONE.plus(schedule);
+        if (unscheduled.none()) {
             return head + "paste into @AsyncTest(replaySeed=..., " + depthArgument(depth) + "controlledSchedule = true) to replay"
                     + " this interleaving.";
         }
-        return head + "under " + depthArgument(depth) + "controlledSchedule = true, but " + schedule.escapes() + " time(s) a worker"
-                + " stopped without reaching a scheduling point (blocked, slept or waited) and left the"
-                + " schedule, so a replay may interleave differently.";
+        return head + "under " + depthArgument(depth) + "controlledSchedule = true, but " + unscheduled.said()
+                + ", so a replay may interleave differently.";
+    }
+
+    /**
+     * What a controlled schedule did not decide, in a round or over a run: the seed replays the
+     * interleaving only when there was none of it.
+     *
+     * @param escapes times a worker stopped without reaching a scheduling point
+     * @param outside times work of the run started on a thread the schedule does not control (#2297)
+     */
+    record Unscheduled(long escapes, long outside) {
+
+        static final Unscheduled NONE = new Unscheduled(0, 0);
+
+        Unscheduled plus(ControlledSchedule.Summary round) {
+            return new Unscheduled(escapes + round.escapes(), outside + round.outside());
+        }
+
+        boolean none() {
+            return escapes == 0 && outside == 0;
+        }
+
+        /** {@return what happened, as part of a sentence} Corpus-eval reads the "N time(s)" of each half. */
+        String said() {
+            String left = escapes == 0 ? "" : escapes + " time(s) a worker stopped without reaching a scheduling point"
+                    + " (blocked, slept or waited) and left the schedule";
+            String beside = outside == 0 ? "" : outside + " time(s) work started on a thread the schedule does not control"
+                    + " (a scheduled, batch or fork/join task, or a stage of a future)";
+            return left.isEmpty() || beside.isEmpty() ? left + beside : left + ", and " + beside;
+        }
     }
 
     /**
@@ -352,18 +381,18 @@ final class RunReporter {
      *                changes between runs of one test
      */
     static String failedRunSeedHint(long runSeed, int roundsBefore, int threads, boolean controlled, int depth,
-                                    long escapes) {
+                                    Unscheduled unscheduled) {
         return "[AsyncTest] " + roundsBefore + " round(s) of " + threads + " thread(s) completed before the failure,"
                 + " on seeds drawn from runSeed=" + runSeed + "L. If the failure needs what they left behind, "
-                + pasteRunSeed(controlled, depth, escapes);
+                + pasteRunSeed(controlled, depth, unscheduled);
     }
 
     /** The line a run that timed out prints about its run seed, since no round's seed is printed for it. */
     static String timedOutRunSeedHint(long runSeed, int roundsBefore, int threads, boolean controlled, int depth,
-                                      long escapes) {
+                                      Unscheduled unscheduled) {
         return "[AsyncTest] The run timed out after " + roundsBefore + " completed round(s) of " + threads
                 + " thread(s), on seeds drawn from runSeed=" + runSeed + "L. To try for the same timeout, "
-                + pasteRunSeed(controlled, depth, escapes);
+                + pasteRunSeed(controlled, depth, unscheduled);
     }
 
     /** The line a failed run prints when the test pins {@code runSeed}: the round's own seed cannot join it. */
@@ -380,26 +409,25 @@ final class RunReporter {
         return depth == ControlledSchedule.DEPTH ? "" : "scheduleDepth = " + depth + ", ";
     }
 
-    private static String pasteRunSeed(boolean controlled, int depth, long escapes) {
+    private static String pasteRunSeed(boolean controlled, int depth, Unscheduled unscheduled) {
         return "paste into @AsyncTest(runSeed=..."
                 + (controlled ? ", " + depthArgument(depth) + "controlledSchedule = true) to replay the run from its first round."
                         : ") to repeat the random choices of every round.")
-                + escapeNote(escapes);
+                + unscheduledNote(unscheduled);
     }
 
     /**
      * The line a controlled run prints once its rounds have all completed, for a check made after the
      * run to have a seed to paste (#2106).
      */
-    static String completedRunSeedHint(long runSeed, int threads, int depth, long escapes) {
+    static String completedRunSeedHint(long runSeed, int threads, int depth, Unscheduled unscheduled) {
         return "[AsyncTest] Every round of " + threads + " thread(s) completed under controlledSchedule, on seeds"
                 + " drawn from runSeed=" + runSeed + "L. If a check after the run fails, paste into @AsyncTest(runSeed=..., "
-                + depthArgument(depth) + "controlledSchedule = true) to replay the run." + escapeNote(escapes);
+                + depthArgument(depth) + "controlledSchedule = true) to replay the run." + unscheduledNote(unscheduled);
     }
 
-    private static String escapeNote(long escapes) {
-        return escapes == 0 ? "" : " Over the run, " + escapes + " time(s) a worker stopped without reaching a"
-                + " scheduling point and left the schedule, so a replay may interleave differently.";
+    private static String unscheduledNote(Unscheduled unscheduled) {
+        return unscheduled.none() ? "" : " Over the run, " + unscheduled.said() + ", so a replay may interleave differently.";
     }
 
     /**

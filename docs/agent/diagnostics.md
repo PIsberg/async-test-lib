@@ -84,7 +84,9 @@ woven (the agent is not attached, `fields=true` and `collections=true` are off, 
 classes are outside `includes=`) and
 nothing called `AsyncTestContext.schedulePoint()`, so each worker ran its body whole and the round
 interleaved nothing. Every controlled round also logs `runner.schedule.round ... steps= switches=
-escapes= fallbacks=` at DEBUG; `escapes=0` is what makes its seed replay exactly. `fallbacks=` counts
+escapes= fallbacks= outside=` at DEBUG; `escapes=0` and `outside=0` are what make its seed replay
+exactly. `outside=` counts work of the run that started on a thread the round does not control, such as a
+scheduled task ([#2297](https://github.com/PIsberg/async-test-lib/issues/2297)). `fallbacks=` counts
 the grants made when every ready worker waited on a lock the schedule saw held: a deadlock in the
 body, or a hold the schedule did not see released, such as a wait the agent did not weave.
 

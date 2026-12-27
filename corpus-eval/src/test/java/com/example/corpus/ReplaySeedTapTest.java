@@ -160,6 +160,14 @@ class ReplaySeedTapTest {
         assertNotNull(escaped);
         assertEquals(7L, escaped.seed());
         assertEquals(3, escaped.escapes());
+        UsefulnessComparison.SeedLine raced = UsefulnessComparison.SeedLine.parse(
+                "[AsyncTest] Failure with replaySeed=7L — under controlledSchedule = true, but 1 time(s) a worker stopped without reaching a scheduling point (blocked, slept or waited) and left the schedule, and 2 time(s) work started on a thread the schedule does not control (a scheduled, batch or fork/join task, or a stage of a future), so a replay may interleave differently.");
+        assertNotNull(raced);
+        assertEquals(3, raced.escapes(), "work that started beside the round costs the replay as much (#2297)");
+        UsefulnessComparison.RunSeedLine racedRun = UsefulnessComparison.RunSeedLine.parse(
+                "[AsyncTest] Every round of 4 thread(s) completed under controlledSchedule, on seeds drawn from runSeed=-9L. If a check after the run fails, paste into @AsyncTest(runSeed=..., controlledSchedule = true) to replay the run. Over the run, 2 time(s) work started on a thread the schedule does not control (a scheduled, batch or fork/join task, or a stage of a future), so a replay may interleave differently.");
+        assertNotNull(racedRun);
+        assertEquals(2, racedRun.escapes());
         assertNull(UsefulnessComparison.SeedLine.parse(
                 "[AsyncTest] Failure with replaySeed=7L — paste into @AsyncTest(replaySeed=...) to replay the seed's random choices; add controlledSchedule = true to replay the interleaving too."),
                 "a run without a controlled schedule has no interleaving to replay");

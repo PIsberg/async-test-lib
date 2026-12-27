@@ -373,7 +373,10 @@ rejected one is, instead of being waited for until the stall bound counts an esc
 ([#1514](https://github.com/PIsberg/async-test-lib/issues/1514)). A
 task given to an executor outside `java.util.concurrent` runs outside the schedule, and so does one handed over
 through `invokeAll`, `invokeAny`, `schedule`, `completeAsync` or an `ExecutorCompletionService`: its accesses are the
-run's (#2290), its turn is not.
+run's (#2290), its turn is not. When one starts while a round is open, `runner.schedule.round` counts it as
+`outside=`, and the failure line does not promise that the seed replays
+([#2297](https://github.com/PIsberg/async-test-lib/issues/2297)). A task of an executor outside `java.util.concurrent` is not
+seen to start, and is not counted.
 
 The call carries the receiver, so the analysis can tell six threads racing on one object from six
 threads each using their own, and — for a store of a reference type — the value being stored. That

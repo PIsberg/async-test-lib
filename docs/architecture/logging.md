@@ -54,9 +54,9 @@ that only happens sometimes, and it is worthless if it is only printed on the fa
 `runner.config` carries `runSeed=`, the seed the rounds' seeds are drawn from (0 when `replaySeed` pins
 them), which is what a check that fails after the run has to repeat it with (#2106). Under
 `controlledSchedule = true` each round also logs `runner.schedule.round` with its seed, the points
-reached, `escapes=` and `fallbacks=` (grants made while every ready worker waited on a held lock),
-because whether the seed replays the round's interleaving depends on that
-count, and `runner.config` says `schedule=controlled`, `schedule=perturbed` (`perturb = true`) or
+reached, `escapes=`, `fallbacks=` (grants made while every ready worker waited on a held lock) and
+`outside=` (work of the run that started on a thread the round does not control, #2297), because
+whether the seed replays the round's interleaving depends on the first and the last of those, and `runner.config` says `schedule=controlled`, `schedule=perturbed` (`perturb = true`) or
 `schedule=os`, or `schedule=serial` under `-Dasynctest.serialBodies=true` (#1708), followed by `scheduleDepth=` (0 without a controlled schedule). It also says `interrupts=injected` under `injectInterrupts = true`, or
 `interrupts=off`, and such a run logs `runner.interrupt` once per round that opened an injection with `target=` (the worker slot
 the seed drew), `delivered=` and `site=` (the wait the interrupt reached, or `none`), so a run that

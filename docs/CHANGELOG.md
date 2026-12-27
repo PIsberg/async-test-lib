@@ -467,6 +467,14 @@ Releases 1.13.2 and older are in [CHANGELOG-ARCHIVE.md](CHANGELOG-ARCHIVE.md).
 
 ### Fixed
 
+- **A seed is no longer offered for replay when the round raced work the schedule does not control** (#2297). Under
+  `controlledSchedule = true`, a task handed to a `ScheduledExecutorService`, a `Timer`, an `invokeAll`, a completion
+  service or a fork/join pool, or a stage of a future, runs on a pool thread beside the workers. When it was done before
+  anyone waited for it no worker left the schedule, and the failure line said its seed replays the interleaving, which
+  it need not. The line now says how many times such work started while the round was open, and `runner.schedule.round`
+  counts it as `outside=`. A timeout that never fires costs a round nothing. Work still running from an earlier round
+  is not counted (#2308).
+
 - **An atomic updated in turns is no longer reported as a lost update** (#2300). With `fields=true`,
   `AtomicNonAtomicUpdateDetector` reported `n.set(n.get() + 1)` in two tasks of which the second was submitted after a
   `get()` of the first, or in a thread started after a `join()` of another: it counted two threads of a round and did

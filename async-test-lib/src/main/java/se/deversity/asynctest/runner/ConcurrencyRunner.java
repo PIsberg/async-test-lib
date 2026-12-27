@@ -438,10 +438,10 @@ public class ConcurrencyRunner {
                 timeoutMultiplier, effectiveTimeoutMs, runSeed, serial != null);
         long currentSeed = 0L;
         // The last controlled round's schedule, read by the failure report: whether the printed
-        // seed replays the round's interleaving depends on whether any worker escaped it.
+        // seed replays the round's interleaving depends on whether all of it was scheduled.
         ControlledSchedule.@Nullable Summary lastSchedule = null;
-        // Over every round so far: a replayed run repeats an interleaving only where none escaped.
-        long runEscapes = 0;
+        // Over every round so far: a replayed run repeats an interleaving only where all of it was.
+        RunReporter.Unscheduled unscheduled = RunReporter.Unscheduled.NONE;
         // How many race windows each worker slot met in its last body, so each perturbed round
         // spreads its pauses over the windows a body actually has (#2042).
         java.util.concurrent.atomic.@Nullable AtomicIntegerArray perturbWindows =
@@ -553,7 +553,7 @@ public class ConcurrencyRunner {
                 progress = new RunProgress(i, config.invocations, remainingMs);
                 if (remainingMs <= 0) {
                     timeoutAlreadyReported = true;
-                    printTimedOutRunSeed(config, controlled, runSeed, i, actualThreads, runEscapes);
+                    printTimedOutRunSeed(config, controlled, runSeed, i, actualThreads, unscheduled);
                     throw RunReporter.timeoutError(effectiveTimeoutMs, null, phase2Analysis,
                             config.detectDeadlocks, progress, timeoutNotes(virtualWorkers, accessesBefore)
                                     + SerialBodies.timeoutNote(serial, actualThreads));
@@ -588,7 +588,7 @@ public class ConcurrencyRunner {
                 // Opened immediately before the try whose finally closes it, so nothing can throw
                 // in between and leave the JVM-wide open count raised for every later hook call.
                 @Nullable ControlledSchedule schedule = controlled && roundFailure == null
-                    ? ControlledSchedule.open(actualThreads, currentSeed, config.scheduleDepth)
+                    ? ControlledSchedule.open(actualThreads, currentSeed, config.scheduleDepth, phase2Context)
                     : null;
                 @Nullable Perturbation perturbation = perturbWindows != null && roundFailure == null
                     ? Perturbation.open(currentSeed, perturbWindows)
@@ -627,7 +627,7 @@ public class ConcurrencyRunner {
                     // before the quiesce below waits for it to stop.
                     if (schedule != null) {
                         lastSchedule = closeSchedule(schedule, testMethod.getName(), i, currentSeed);
-                        runEscapes += lastSchedule.escapes();
+                        unscheduled = unscheduled.plus(lastSchedule);
                         if (lastSchedule.steps() == 0 && !unpointedLogged) {
                             unpointedLogged = true;
                             announceUnpointedSchedule(testMethod.getName());
@@ -697,7 +697,7 @@ public class ConcurrencyRunner {
             // missing test (#426). It stays as the guard local to this branch.
             quiesceWorkers(executor, testMethod, liveWorkers);
             if (isTimeoutLike(e)) {
-                printTimedOutRunSeed(config, controlled, runSeed, progress.roundsCompleted(), actualThreads, runEscapes);
+                printTimedOutRunSeed(config, controlled, runSeed, progress.roundsCompleted(), actualThreads, unscheduled);
                 throw RunReporter.timeoutError(effectiveTimeoutMs, e, phase2Analysis, config.detectDeadlocks,
                         progressAfter(e, progress), timeoutNotes(virtualWorkers, accessesBefore)
                                 + SerialBodies.timeoutNote(serial, actualThreads));
@@ -705,7 +705,7 @@ public class ConcurrencyRunner {
             printLine(SerialBodies.failedLine(serial, actualThreads, TelemetryRegistry.agentArguments()));
             // A listener's error from the reports rides on the run's own failure (#1579).
             RunReporter.reportFailure(e, currentSeed, lastSchedule, config.scheduleDepth,
-                    failedRunSeedHint(config, controlled, runSeed, progress.roundsCompleted(), actualThreads, runEscapes),
+                    failedRunSeedHint(config, controlled, runSeed, progress.roundsCompleted(), actualThreads, unscheduled),
                     phase2Analysis)
                 .forEach(e::addSuppressed);
             throw e;
@@ -725,7 +725,7 @@ public class ConcurrencyRunner {
             Throwable thrown = unwrap(t);
             printLine(SerialBodies.failedLine(serial, actualThreads, TelemetryRegistry.agentArguments()));
             RunReporter.reportFailure(t, currentSeed, lastSchedule, config.scheduleDepth,
-                    failedRunSeedHint(config, controlled, runSeed, progress.roundsCompleted(), actualThreads, runEscapes),
+                    failedRunSeedHint(config, controlled, runSeed, progress.roundsCompleted(), actualThreads, unscheduled),
                     phase2Analysis)
                 .forEach(thrown::addSuppressed);
             throw thrown;
@@ -758,7 +758,7 @@ public class ConcurrencyRunner {
         // Nothing the runner can see failed, so a check the test makes next would have no seed to
         // name (#2106). Only where the seed decides the interleaving, and only a seed the runner drew.
         if (controlled && drewRunSeed(config)) {
-            System.err.println(RunReporter.completedRunSeedHint(runSeed, actualThreads, config.scheduleDepth, runEscapes));
+            System.err.println(RunReporter.completedRunSeedHint(runSeed, actualThreads, config.scheduleDepth, unscheduled));
         }
 
         // Success path only (the catch blocks above rethrow): analyze detectors,
@@ -807,22 +807,24 @@ public class ConcurrencyRunner {
      * the failing round's own seed: no round completed before it, or {@code replaySeed} pins them all}
      */
     private static @Nullable String failedRunSeedHint(AsyncTestConfig config, boolean controlled, long runSeed,
-                                                      int roundsBefore, int threads, long escapes) {
+                                                      int roundsBefore, int threads,
+                                                      RunReporter.Unscheduled unscheduled) {
         if (config.runSeed != 0L) {
             return RunReporter.pinnedRunSeedHint();
         }
         return roundsBefore > 0 && drewRunSeed(config)
                 ? RunReporter.failedRunSeedHint(runSeed, roundsBefore, threads, controlled,
-                        config.scheduleDepth, escapes)
+                        config.scheduleDepth, unscheduled)
                 : null;
     }
 
     /** Prints the seed of a run that timed out, unless the test already names one: no other line does. */
     private static void printTimedOutRunSeed(AsyncTestConfig config, boolean controlled, long runSeed,
-                                             int roundsBefore, int threads, long escapes) {
+                                             int roundsBefore, int threads,
+                                             RunReporter.Unscheduled unscheduled) {
         if (drewRunSeed(config)) {
             System.err.println(RunReporter.timedOutRunSeedHint(runSeed, roundsBefore, threads,
-                    controlled, config.scheduleDepth, escapes));
+                    controlled, config.scheduleDepth, unscheduled));
         }
     }
 
@@ -2635,9 +2637,9 @@ public class ConcurrencyRunner {
         schedule.close();
         ControlledSchedule.Summary summary = schedule.summary();
         log.debug("runner.schedule.round test={} round={} seed={} steps={} switches={} "
-                + "escapes={} fallbacks={}", testName, round, seed,
+                + "escapes={} fallbacks={} outside={}", testName, round, seed,
             summary.steps(), summary.switches(), summary.escapes(),
-            summary.fallbacks());
+            summary.fallbacks(), summary.outside());
         return summary;
     }
 
