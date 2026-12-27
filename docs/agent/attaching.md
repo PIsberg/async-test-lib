@@ -492,7 +492,8 @@ and the `Deque` end-specific offers and takes. Each call becomes a
 call to a hook that records and then performs the original operation, so behaviour is unchanged;
 `CollectionWeavingEndToEndTest` pins that a woven program still computes the same values.
 `EnumMap.put` has a row of its own, because the class narrows the key to `Enum` and a call compiled
-against `EnumMap` carries a descriptor the `Map.put` row does not match.
+against `EnumMap` carries a descriptor the `Map.put` row does not match. `get`, `put` and `remove` of
+`com.sun.net.httpserver.Headers` have theirs for the same reason (#2298); its own `add`, `set` and `getFirst` are not woven.
 
 The same option rewrites the blocking I/O calls `BLOCKING_IO_UNDER_LOCK` judges (#2185): `Files`
 reads and writes, host-name lookups, `HttpClient.send`, `Socket.connect`, `FileChannel` I/O, JDBC
@@ -1060,7 +1061,8 @@ refused publishes nothing, and a `BlockingQueue.drainTo` takes each element it m
 (with `put`, `replace`, `putAll` or `Properties.setProperty`, #2095),
 an element added to such a collection with `add`, `addAll` or `List.set` and read back with
 `List.get`, `Queue.peek` or `element`, `Deque.peekFirst` or `peekLast`, or a for-each, `forEach`
-or `stream()` over it, a value stored with `putIfAbsent` and one read with `getOrDefault` or
+or `stream()` over it, or handed to the predicate of a `removeIf` or the function of a `replaceAll`, whose result is
+published in turn (#2298), a value stored with `putIfAbsent` and one read with `getOrDefault` or
 `Map.forEach`, and a value a `compute`, `computeIfAbsent`, `computeIfPresent` or `merge` stored,
 received by the caller it is returned to (#1294; a refused `add` or `putIfAbsent` publishes
 nothing), the key and value of each entry a for-each, `forEach` or `stream()` over `entrySet()`

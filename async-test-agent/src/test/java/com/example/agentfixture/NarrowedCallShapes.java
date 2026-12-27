@@ -1,6 +1,9 @@
 package com.example.agentfixture;
 
+import com.sun.net.httpserver.Headers;
+
 import java.nio.MappedByteBuffer;
+import java.util.List;
 import java.util.PrimitiveIterator;
 import java.util.concurrent.Callable;
 import java.util.concurrent.ConcurrentHashMap;
@@ -50,6 +53,12 @@ public final class NarrowedCallShapes {
 
     public static MappedByteBuffer flip(MappedByteBuffer buffer) {
         return buffer.flip();
+    }
+
+    public static List<String> replaceHeader(Headers headers, String name, List<String> values) {
+        headers.remove(name);
+        headers.put(name, values);
+        return headers.get(name);
     }
 
     public static int next(PrimitiveIterator.OfInt numbers) {

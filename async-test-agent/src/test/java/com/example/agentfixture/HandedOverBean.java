@@ -561,14 +561,15 @@ public class HandedOverBean {
 
     /** How a caller gets a future back from a completion service, or out of the queue it gave that. */
     public enum Taking {
-        TAKE, POLL, POLL_TIMED, TAKE_FROM_ITS_QUEUE, POLL_ITS_QUEUE, POLL_ITS_QUEUE_TIMED, DRAIN_ITS_QUEUE, DRAIN_ITS_QUEUE_INTO_A_SET
+        TAKE, POLL, POLL_TIMED, TAKE_FROM_ITS_QUEUE, POLL_ITS_QUEUE, POLL_ITS_QUEUE_TIMED, DRAIN_ITS_QUEUE, DRAIN_ITS_QUEUE_INTO_A_SET,
+        PEEK_AT_ITS_QUEUE, ITERATE_ITS_QUEUE, FOR_EACH_OF_ITS_QUEUE, STREAM_ITS_QUEUE, REMOVE_IF_FROM_ITS_QUEUE, COPY_ITS_QUEUE
     }
 
     /** Updates once the future of some work came out of its completion service, without asking for its value. */
     public int updateOnceTaken(ScheduledExecutorService pool, Taking how) throws InterruptedException {
         BlockingQueue<Future<Integer>> completed = new LinkedBlockingQueue<>();
         CompletionService<Integer> service = new ExecutorCompletionService<>(pool, completed);
-        service.submit(() -> ++box.value);
+        Future<Integer> submitted = service.submit(() -> ++box.value);
         Future<Integer> taken = null;
         while (taken == null) {
             taken = switch (how) {
@@ -586,6 +587,22 @@ public class HandedOverBean {
                     Set<Future<Integer>> all = new HashSet<>();
                     yield completed.drainTo(all) == 0 ? null : all.iterator().next();
                 }
+                case PEEK_AT_ITS_QUEUE -> completed.peek();
+                case ITERATE_ITS_QUEUE -> {
+                    Future<Integer> last = null;
+                    for (Future<Integer> each : completed) {
+                        last = each;
+                    }
+                    yield last;
+                }
+                case FOR_EACH_OF_ITS_QUEUE -> {
+                    List<Future<Integer>> all = new ArrayList<>();
+                    completed.forEach(all::add);
+                    yield all.isEmpty() ? null : submitted;
+                }
+                case STREAM_ITS_QUEUE -> completed.stream().toList().isEmpty() ? null : submitted;
+                case REMOVE_IF_FROM_ITS_QUEUE -> completed.removeIf(each -> true) ? submitted : null;
+                case COPY_ITS_QUEUE -> completed.toArray().length == 0 ? null : submitted;
             };
         }
         return ++box.value;

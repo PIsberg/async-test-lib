@@ -19,7 +19,7 @@ import java.util.concurrent.ForkJoinPool;
 final class NarrowingTypes {
 
     /** Only types whose hooks return what the call returned: the answer is cast. {@code NarrowedCallsTest} looks for others. */
-    private static final List<Class<?>> TYPES = List.of(
+    private static final List<Class<?>> TYPES = withThoseOfOtherModules(List.of(
             ForkJoinPool.class,
             DelayQueue.class,
             ConcurrentHashMap.class,
@@ -27,9 +27,19 @@ final class NarrowingTypes {
             MappedByteBuffer.class,
             PrimitiveIterator.OfInt.class,
             PrimitiveIterator.OfLong.class,
-            PrimitiveIterator.OfDouble.class);
+            PrimitiveIterator.OfDouble.class));
 
     private NarrowingTypes() {
+    }
+
+    /** {@return {@code types}, and the ones of modules that a runtime image may lack, where they are there} */
+    private static List<Class<?>> withThoseOfOtherModules(List<Class<?>> types) {
+        List<Class<?>> all = new ArrayList<>(types);
+        try {
+            all.add(Class.forName("com.sun.net.httpserver.Headers", false, ClassLoader.getPlatformClassLoader()));
+        } catch (ClassNotFoundException e) { // NOPMD EmptyCatchBlock - no jdk.httpserver, so no call of it either
+        }
+        return List.copyOf(all);
     }
 
     /**

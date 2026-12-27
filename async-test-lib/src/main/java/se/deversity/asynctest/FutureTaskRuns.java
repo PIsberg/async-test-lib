@@ -15,7 +15,8 @@ import java.util.stream.Stream;
  *
  * <p>Nobody made such a task for the program, so no wrapper goes with it: the program may run it itself, start a thread
  * for it, or hand it to an executor that knows nothing of the future its caller asks. The one that runs it releases into
- * the task, and a woven {@code get} or {@code isDone} that found it done acquires that. The JDK lets a {@code get} return
+ * what is known of the task, and a woven {@code get} or {@code isDone} that found it done acquires that; the task itself stands
+ * for who put it into a collection (#2298). The JDK lets a {@code get} return
  * before the task's {@code done()} runs, so the release belongs before that: the agent calls {@link #done} at the start of
  * every {@code done()} it weaves, and after every {@code super.run()}, {@code set} or {@code setException} of such a class
  * a {@link Settling} does (#2299). A task without any says it at the end of its run, and its reader waits for that.
@@ -83,7 +84,7 @@ final class FutureTaskRuns {
     }
 
     /**
-     * Runs {@code task}, and releases into it what the thread did when that made it done. A run that finds it done, or in
+     * Runs {@code task}, and releases what the thread did when that made it done. A run that finds it done, or in
      * another thread's hands, does nothing and says nothing. Nor does one that leaves it to be run again, or that somebody
      * cancelled: its reader hears the cancel, not a run that went on (#2288).
      */
@@ -101,7 +102,7 @@ final class FutureTaskRuns {
             task.run();
         } finally {
             if (!late && !runs.told && !FinishedFutures.isKnownUndone(task) && !FinishedFutures.isCancelled(task)) {
-                HappensBefore.release(task);
+                HappensBefore.release(runs);
             }
             runs.leave(self);
         }
@@ -155,7 +156,7 @@ final class FutureTaskRuns {
      */
     static void done(FutureTask<?> task) {
         if (!FinishedFutures.isKnownUndone(task)) { // which the program would have to call itself
-            of(task).tell(task);
+            of(task).tell();
         }
     }
 
@@ -170,9 +171,9 @@ final class FutureTaskRuns {
         return started == null ? inside : Stream.concat(inside.stream(), Stream.of(started)).toList();
     }
 
-    private synchronized void tell(Object task) {
+    private synchronized void tell() {
         if (!told) {
-            HappensBefore.release(task);
+            HappensBefore.release(this);
             told = true;
         }
     }
@@ -186,10 +187,10 @@ final class FutureTaskRuns {
         Thread started = AgentThreadHooks.runnerOf(task);
         if (crowded || (started != null && started != self)) { // NOPMD CompareObjectsWithEquals - identity
             if (!told) {
-                HappensBefore.release(task);
+                HappensBefore.release(this);
             }
         } else {
-            tell(task);
+            tell();
         }
     }
 
@@ -242,8 +243,8 @@ final class FutureTaskRuns {
                 Thread.onSpinWait();
             } while (isUnderWay(task, started));
         }
-        HappensBefore.acquire(task);
         runs = RUNS.get(task);
+        HappensBefore.acquire(runs);
         if (started != null && (runs == null || !runs.told)) {
             HappensBefore.join(started); // which orders nothing while it lives
         }

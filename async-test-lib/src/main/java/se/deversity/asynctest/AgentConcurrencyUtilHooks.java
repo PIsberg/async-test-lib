@@ -10358,8 +10358,8 @@ public final class AgentConcurrencyUtilHooks {
     }
 
     /**
-     * Orders the calling thread, which took {@code taken} out of {@code queue}, after the work behind it, where a
-     * completion service put it there. The program may have given it the queue, and takes from it directly then. A
+     * Orders the calling thread, which took {@code taken} out of {@code queue} or saw it there, after the work behind it,
+     * where a completion service put it there. The program may have given it the queue, and takes from it directly then. A
      * future that the program put there itself says nothing of its work, though that may have ended by now.
      *
      * @param queue the queue, or {@code null} when it is not known
@@ -10722,8 +10722,8 @@ public final class AgentConcurrencyUtilHooks {
         }
         if (future instanceof FutureTask<?> task) {
             FutureTaskRuns.observed(task);
-        } else if (future instanceof ForkJoinTask<?>) {
-            HappensBefore.acquire(future); // from its compute(), or whoever completed it (#2290)
+        } else if (future instanceof ForkJoinTask<?> task) {
+            AgentForkJoinHooks.observed(task); // from its compute(), or whoever completed it (#2290)
         }
         FinishedFutures.observed(future, handed);
     }

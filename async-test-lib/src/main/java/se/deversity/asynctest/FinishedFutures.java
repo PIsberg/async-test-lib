@@ -342,11 +342,11 @@ final class FinishedFutures {
                 hears(after);
                 if (after != outcome.madeDoneAfter && future instanceof CompletableFuture) { // NOPMD CompareObjectsWithEquals - identity
                     // Read off a call still under way, which may be refused, since another gave the very same value.
-                    hears(HappensBefore.released(future));
+                    hears(releasedByWhatMadeItDone(future));
                 }
             } else {
                 // What a woven complete or cancel released, on a future nothing was known of then.
-                hears(future instanceof CompletableFuture ? HappensBefore.released(future) : null);
+                hears(future instanceof CompletableFuture ? releasedByWhatMadeItDone(future) : null);
                 if (future == null || !(isCancelled(future) || failedByItself(future))) {
                     for (Work one = outcome.alsoBy; one != null; one = one.earlier()) {
                         hears(one.outcome().finished);
@@ -544,6 +544,22 @@ final class FinishedFutures {
     }
 
     /**
+     * Names what a call that made a future done released into it. The future itself stands for who put it into a collection,
+     * and a thread that takes it out of one has not found it done (#2298).
+     */
+    private static final String DONE = "#done";
+
+    /** {@return what a call that made {@code future} done released, {@code null} when no woven one did} */
+    private static HappensBefore.@Nullable Stamp releasedByWhatMadeItDone(Object future) {
+        return HappensBefore.hasReleased(future, DONE) ? HappensBefore.released(HappensBefore.fieldKey(future, DONE)) : null;
+    }
+
+    /** Takes what a call that made {@code future} done released, if a woven one did. */
+    private static void acquireDone(Object future) {
+        HappensBefore.receive(releasedByWhatMadeItDone(future));
+    }
+
+    /**
      * Orders the calling thread, which found {@code future} done, after what made it so.
      *
      * @param mine the work the calling thread remembers behind it, {@code null} when it remembers none
@@ -552,7 +568,7 @@ final class FinishedFutures {
         Outcome outcome = latest(future, mine);
         if (outcome == null) {
             if (future instanceof CompletableFuture) {
-                HappensBefore.acquire(future); // what a woven complete released
+                acquireDone(future); // what a woven complete released
             }
             return;
         }
@@ -571,7 +587,7 @@ final class FinishedFutures {
      * @param mine the work the calling thread remembers behind it, {@code null} when it remembers none
      */
     static void cancelObserved(Object future, @Nullable Handed mine) {
-        HappensBefore.acquire(future);
+        acquireDone(future);
         Outcome outcome = latest(future, mine);
         LastRun last = outcome == null ? null : outcome.lastRun;
         if (outcome == null || last == null) {
@@ -648,7 +664,7 @@ final class FinishedFutures {
             }
             begins(this, placeOf(future));
             try {
-                this.release = HappensBefore.releaseWithdrawable(future);
+                this.release = HappensBefore.releaseWithdrawable(HappensBefore.fieldKey(future, DONE));
             } catch (Throwable failed) { // NOPMD AvoidCatchingThrowable - a stack overflow, say: nobody will call returned
                 ends(this, placeOf(future));
                 throw failed;

@@ -42,6 +42,7 @@ import java.util.function.Consumer;
 import java.util.function.IntConsumer;
 import java.util.function.IntSupplier;
 import java.util.function.IntUnaryOperator;
+import java.util.function.Predicate;
 import java.util.function.Supplier;
 import java.util.stream.IntStream;
 
@@ -712,6 +713,69 @@ class AgentHappensBeforeFeedTest {
         assertTrue(containerHandOffReported(b -> AgentCollectionHooks.collectionAdd(plain, b),
                 () -> lastSeen(seen -> AgentCollectionHooks.iterableForEach(plain, seen))),
                 "nor does its forEach");
+    }
+
+    @Test
+    @DisplayName("the predicate of a woven removeIf receives each element of a concurrent collection (#2298)")
+    void wovenRemoveIf() throws InterruptedException {
+        for (Collection<Object> concurrent : List.of(new CopyOnWriteArrayList<>(), new ConcurrentLinkedQueue<>(),
+                new LinkedBlockingQueue<>())) {
+            String type = concurrent.getClass().getSimpleName();
+            assertFalse(containerHandOffReported(b -> AgentCollectionHooks.collectionAdd(concurrent, b),
+                    () -> lastSeen(seen -> AgentCollectionHooks.collectionRemoveIf(concurrent, keeping(seen)))), type);
+            assertTrue(containerHandOffReported(b -> AgentCollectionHooks.collectionAdd(concurrent, b),
+                    () -> lastSeen(seen -> concurrent.removeIf(keeping(seen)))), "the unwoven one received nothing: " + type);
+        }
+        Map<Object, Object> map = new ConcurrentHashMap<>();
+        assertFalse(containerHandOffReported(b -> AgentCollectionHooks.mapPut(map, "k", b), () -> lastSeen(seen ->
+                AgentCollectionHooks.collectionRemoveIf(AgentCollectionHooks.mapValues(map), keeping(seen)))), "a map's values");
+
+        List<Object> plain = new ArrayList<>();
+        assertTrue(containerHandOffReported(b -> AgentCollectionHooks.collectionAdd(plain, b),
+                () -> lastSeen(seen -> AgentCollectionHooks.collectionRemoveIf(plain, keeping(seen)))),
+                "an ArrayList orders nothing");
+        assertThrows(NullPointerException.class,
+                () -> AgentCollectionHooks.collectionRemoveIf(new CopyOnWriteArrayList<>(List.of("a")), null));
+    }
+
+    /** {@return a predicate that shows {@code seen} each element and removes none} */
+    private static Predicate<Object> keeping(Consumer<Object> seen) {
+        return element -> {
+            seen.accept(element);
+            return false;
+        };
+    }
+
+    @Test
+    @DisplayName("a woven replaceAll receives what a concurrent collection holds, and publishes what it puts there (#2298)")
+    void wovenReplaceAll() throws InterruptedException {
+        List<Object> list = new CopyOnWriteArrayList<>();
+        assertFalse(containerHandOffReported(b -> AgentCollectionHooks.collectionAdd(list, b),
+                () -> lastSeen(seen -> AgentCollectionHooks.listReplaceAll(list, old -> {
+                    seen.accept(old);
+                    return old;
+                }))), "add then replaceAll");
+        assertFalse(containerHandOffReported(b -> AgentCollectionHooks.listReplaceAll(list, old -> b),
+                () -> AgentCollectionHooks.listGet(list, 0)), "replaceAll then get");
+        assertTrue(containerHandOffReported(b -> list.replaceAll(old -> b), () -> AgentCollectionHooks.listGet(list, 0)),
+                "the unwoven one published nothing");
+
+        Map<Object, Object> map = new ConcurrentHashMap<>();
+        assertFalse(containerHandOffReported(b -> AgentCollectionHooks.mapPut(map, "k", b),
+                () -> lastSeen(seen -> AgentCollectionHooks.mapReplaceAll(map, (key, old) -> {
+                    seen.accept(old);
+                    return old;
+                }))), "put then Map.replaceAll");
+        assertFalse(containerHandOffReported(b -> AgentCollectionHooks.mapReplaceAll(map, (key, old) -> b),
+                () -> AgentCollectionHooks.mapGet(map, "k")), "Map.replaceAll then get");
+        assertTrue(containerHandOffReported(b -> map.replaceAll((key, old) -> b), () -> AgentCollectionHooks.mapGet(map, "k")),
+                "the unwoven one published nothing");
+
+        List<Object> plain = new ArrayList<>(List.of("a"));
+        assertTrue(containerHandOffReported(b -> AgentCollectionHooks.listReplaceAll(plain, old -> b),
+                () -> AgentCollectionHooks.listGet(plain, 0)), "an ArrayList orders nothing");
+        assertThrows(NullPointerException.class, () -> AgentCollectionHooks.listReplaceAll(list, null));
+        assertThrows(NullPointerException.class, () -> AgentCollectionHooks.mapReplaceAll(map, null));
     }
 
     @Test

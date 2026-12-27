@@ -24,6 +24,7 @@ import java.util.concurrent.Executor;
 import java.util.concurrent.ForkJoinPool;
 import java.util.concurrent.ForkJoinTask;
 import java.util.concurrent.Future;
+import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.RecursiveAction;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
@@ -371,6 +372,26 @@ class AgentForkJoinHooksTest {
             one.shutdownNow();
         }
         assertFalse(racy());
+    }
+
+    @Test
+    @DisplayName("whoever takes a task out of a queue comes after the thread that put it there, and not after its compute() (#2298)")
+    void whoeverTakesATaskHasNotFoundItDone() throws InterruptedException {
+        for (boolean joins : List.of(false, true)) {
+            String field = joins ? "joined" : "taken";
+            LinkedBlockingQueue<Object> queue = new LinkedBlockingQueue<>();
+            Task task = new Task(() -> update(field));
+            onAThread(() -> AgentConcurrencyUtilHooks.put(queue, task));
+            onAThread(() -> AgentForkJoinHooks.invoke(erased(task)));
+            onAThread(() -> {
+                assertSame(task, AgentConcurrencyUtilHooks.take(queue));
+                if (joins) {
+                    AgentForkJoinHooks.join(erased(task));
+                }
+                update(field);
+            });
+            assertEquals(!joins, detector.analyzeRaceConditions().toString().contains("." + field + ": "), "joins: " + joins);
+        }
     }
 
     @Test

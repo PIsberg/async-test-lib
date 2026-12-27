@@ -134,15 +134,14 @@ class NarrowedCallsTest {
     private static List<Class<?>> publicTypesOfTheJdk() throws IOException {
         List<Path> files;
         try (Stream<Path> modules = Files.walk(FileSystems.getFileSystem(URI.create("jrt:/")).getPath("/modules"))) {
-            files = modules.filter(path -> path.getNameCount() > 3 && path.getName(2).toString().startsWith("java")
-                    && path.toString().endsWith(".class")).toList();
+            files = modules.filter(path -> path.getNameCount() > 3 && path.toString().endsWith(".class")).toList();
         }
         List<Class<?>> types = new ArrayList<>();
         for (Path file : files) {
             String name = file.subpath(2, file.getNameCount()).toString().replace('/', '.').replaceAll("\\.class$", "");
             try {
                 Class<?> type = Class.forName(name, false, ClassLoader.getPlatformClassLoader());
-                if (Modifier.isPublic(type.getModifiers())) {
+                if (Modifier.isPublic(type.getModifiers()) && type.getModule().isExported(type.getPackageName())) {
                     types.add(type);
                 }
             } catch (ClassNotFoundException | LinkageError unavailable) { // NOPMD - not a type a program can name here
@@ -260,6 +259,8 @@ class NarrowedCallsTest {
         assertEquals(List.of("AgentConcurrencyUtilHooks.poll", "cast Delayed", "Delayed.getDelay"), shapes.get("delayIfAny"));
         assertEquals(List.of("AgentSharedInstanceHooks.flip", "cast MappedByteBuffer"), shapes.get("flip"));
         assertEquals(List.of("AgentSharedInstanceHooks.iteratorNext", "cast Integer", "Integer.intValue"), shapes.get("next"));
+        assertEquals(List.of("AgentCollectionHooks.mapRemove", "cast List", "pop", "AgentCollectionHooks.mapPut", "cast List",
+                "pop", "AgentCollectionHooks.mapGet", "cast List"), shapes.get("replaceHeader"));
     }
 
     private static <T> T newWoven(Class<? extends T> type) throws Exception {

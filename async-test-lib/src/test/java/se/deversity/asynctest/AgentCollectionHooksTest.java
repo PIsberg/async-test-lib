@@ -238,6 +238,14 @@ class AgentCollectionHooksTest {
     }
 
     @Test
+    @DisplayName("the headers of the JDK's HTTP server are recorded, a script engine's bindings are not (#2298)")
+    void mapsOfThePlatformClassLoader() throws InterruptedException {
+        assertTrue(reportsTwoUnguardedWriters(new com.sun.net.httpserver.Headers()), "they are kept in a HashMap, which nothing weaves");
+        assertFalse(reportsTwoUnguardedWriters(new javax.script.SimpleBindings(new ConcurrentHashMap<>())),
+                "they are as safe as the map they were given");
+    }
+
+    @Test
     @DisplayName("the JDK field behind a newSetFromMap set keeps its shape (#1690)")
     void theSetFromMapFieldKeepsItsShape() throws ReflectiveOperationException {
         // The read is silent when the field moves, and every such set would be reported again.
@@ -279,7 +287,7 @@ class AgentCollectionHooksTest {
                     if (receiver instanceof Map<?, ?>) {
                         @SuppressWarnings("unchecked")
                         Map<Object, Object> map = (Map<Object, Object>) receiver;
-                        AgentCollectionHooks.mapPut(map, "k", "v");
+                        AgentCollectionHooks.mapPut(map, "k", List.of("v"));
                     } else if (!(receiver instanceof Queue<?>)) {
                         @SuppressWarnings("unchecked")
                         java.util.Collection<Object> collection = (java.util.Collection<Object>) receiver;

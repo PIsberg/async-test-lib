@@ -583,6 +583,27 @@ class FutureTaskRunsTest {
     }
 
     @Test
+    @DisplayName("whoever takes a task out of a queue comes after the thread that put it there, and not after its run (#2298)")
+    void whoeverTakesATaskHasNotFoundItDone() throws InterruptedException {
+        LinkedBlockingQueue<Object> queue = new LinkedBlockingQueue<>();
+        FutureTask<Integer> task = new FutureTask<>(() -> {
+            update("in the task");
+            return 1;
+        });
+        new Running(() -> {
+            update("before");
+            AgentConcurrencyUtilHooks.put(queue, task);
+        }).end();
+        new Running(() -> run(task)).end();
+        new Running(() -> {
+            assertTrue(AgentConcurrencyUtilHooks.take(queue) == task);
+            update("before");
+            update("in the task");
+        }).end();
+        assertEquals(List.of("in the task"), reported());
+    }
+
+    @Test
     @DisplayName("a callable made of a task orders the task's reader, and is the JDK's to look at (#2299)")
     void aCallableMadeOfATaskOrders() throws InterruptedException {
         for (boolean value : List.of(false, true)) {

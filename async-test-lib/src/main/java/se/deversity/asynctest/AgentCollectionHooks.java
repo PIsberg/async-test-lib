@@ -482,7 +482,7 @@ public final class AgentCollectionHooks {
             return elements;
         }
         if (HappensBefore.publishesElements(receiver)) {
-            return new ReceivingIterators.ReceivingIterator(elements);
+            return new ReceivingIterators.ReceivingIterator(receiver, elements);
         }
         // Under a lock, a walk of a plain container takes each element as a get would (#1752).
         return HappensBefore.holdsAnyLock() ? new ReceivingIterators.GuardedIterator(receiver, elements) : elements;
@@ -501,7 +501,7 @@ public final class AgentCollectionHooks {
         java.util.stream.Stream<Object> elements = receiver.stream();
         // Each element is received as the pipeline reaches it, on the thread that does (#1294).
         return elements != null && HappensBefore.publishesElements(receiver)
-                ? elements.peek(AgentCollectionHooks::receive) : elements;
+                ? elements.peek(element -> receive(receiver, element)) : elements;
     }
 
     /**
@@ -559,9 +559,18 @@ public final class AgentCollectionHooks {
             return;
         }
         receiver.forEach(element -> {
-            receive(element);
+            receive(receiver, element);
             action.accept(element);
         });
+    }
+
+    /**
+     * As {@link #receive(Object)}, of an element that a walk of {@code container} handed out: a future that a completion
+     * service put into its queue comes after the work behind it (#2298).
+     */
+    static void receive(Object container, @Nullable Object element) {
+        receive(element);
+        AgentConcurrencyUtilHooks.tookFrom(container, element);
     }
 
     /**
@@ -1060,7 +1069,7 @@ public final class AgentCollectionHooks {
         iterated(receiver, false);
         Iterator<Object> elements = receiver.descendingIterator();
         return elements != null && HappensBefore.publishesElements(receiver)
-                ? new ReceivingIterators.ReceivingIterator(elements) : elements;
+                ? new ReceivingIterators.ReceivingIterator(receiver, elements) : elements;
     }
 
     /**
@@ -1075,7 +1084,7 @@ public final class AgentCollectionHooks {
         iterated(receiver, false);
         java.util.stream.Stream<Object> elements = receiver.parallelStream();
         return elements != null && HappensBefore.publishesElements(receiver)
-                ? elements.peek(AgentCollectionHooks::receive) : elements;
+                ? elements.peek(element -> receive(receiver, element)) : elements;
     }
 
     /**
@@ -1407,7 +1416,7 @@ public final class AgentCollectionHooks {
         Object[] elements = receiver.toArray();
         if (elements != null && HappensBefore.publishesElements(receiver)) {
             for (Object element : elements) {
-                receive(element);
+                receive(receiver, element);
             }
         }
         return elements;
@@ -1433,7 +1442,7 @@ public final class AgentCollectionHooks {
                 if (element == null && reused) {
                     break;
                 }
-                receive(element);
+                receive(receiver, element);
             }
         }
         return elements;
@@ -1453,7 +1462,7 @@ public final class AgentCollectionHooks {
         Object[] elements = receiver.toArray(generator);
         if (elements != null && HappensBefore.publishesElements(receiver)) {
             for (Object element : elements) {
-                receive(element);
+                receive(receiver, element);
             }
         }
         return elements;
@@ -2411,6 +2420,7 @@ public final class AgentCollectionHooks {
         }
         if (HappensBefore.publishesElements(receiver)) {
             HappensBefore.acquire(value);
+            AgentConcurrencyUtilHooks.tookFrom(receiver, value);
         } else {
             HappensBefore.acquireGuarded(receiver, ELEMENTS, value);
         }
@@ -3123,7 +3133,8 @@ public final class AgentCollectionHooks {
 
     /**
      * Weaves {@code Collection.removeIf}: on a queue, a removal that names no element, reported
-     * like {@code drainTo} (#692). Every offer recorded into the queue before it is stale.
+     * like {@code drainTo} (#692). Every offer recorded into the queue before it is stale. Over a container that orders
+     * what passes through it, each element is received before the predicate sees it (#2298).
      *
      * @param receiver the collection
      * @param filter   the predicate selecting what to remove
@@ -3134,7 +3145,10 @@ public final class AgentCollectionHooks {
                                              Predicate<? super Object> filter) {
         ControlledSchedule.point();
         record(receiver, "removeIf", true);
-        boolean removed = receiver.removeIf(filter);
+        boolean removed = receiver.removeIf(filter == null || !HappensBefore.publishesElements(receiver) ? filter : element -> {
+            receive(receiver, element);
+            return filter.test(element);
+        });
         if (removed && receiver instanceof Queue) {
             TelemetryRegistry.ownershipDrained(receiver);
         }
@@ -3173,7 +3187,8 @@ public final class AgentCollectionHooks {
     }
 
     /**
-     * Weaves {@code List.replaceAll}, a write like {@link #listSort} (#2269).
+     * Weaves {@code List.replaceAll}, a write like {@link #listSort} (#2269). In a list that orders what passes through it
+     * the operator receives each element, and what it returns is published as a {@code set} would publish it (#2298).
      *
      * @param receiver the list
      * @param operator what computes each new element
@@ -3181,11 +3196,21 @@ public final class AgentCollectionHooks {
     public static void listReplaceAll(List<Object> receiver, java.util.function.UnaryOperator<Object> operator) {
         ControlledSchedule.point();
         record(receiver, "replaceAll", true);
-        receiver.replaceAll(operator);
+        if (operator == null || !HappensBefore.publishesElements(receiver)) {
+            receiver.replaceAll(operator);
+            return;
+        }
+        receiver.replaceAll(old -> {
+            receive(receiver, old);
+            Object stored = operator.apply(old);
+            HappensBefore.release(stored);
+            return stored;
+        });
     }
 
     /**
-     * Weaves {@code Map.replaceAll}, a write like {@link #listSort} (#2269).
+     * Weaves {@code Map.replaceAll}, a write like {@link #listSort} (#2269). In a map that orders what passes through it
+     * the function receives each value and publishes what it returns, as that of a {@code compute} does (#2298).
      *
      * @param receiver the map
      * @param function what computes each new value
@@ -3194,7 +3219,13 @@ public final class AgentCollectionHooks {
                                      BiFunction<? super Object, ? super Object, ?> function) {
         ControlledSchedule.point();
         record(receiver, "replaceAll", true);
-        receiver.replaceAll(function);
+        if (function == null || !HappensBefore.publishesElements(receiver)) {
+            receiver.replaceAll(function);
+            return;
+        }
+        BiFunction<Object, Object, Object> replacing = function::apply;
+        receiver.replaceAll((key, old) ->
+                publishing(receiver, replacing, AtomicMapUpdateTokens.tokenFor(receiver, key)).apply(key, old));
     }
 
     /**

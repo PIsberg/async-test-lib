@@ -568,6 +568,21 @@ Releases 1.13.2 and older are in [CHANGELOG-ARCHIVE.md](CHANGELOG-ARCHIVE.md).
   that for part of the run. A reader was ordered after it if it ended within 100 ms, which hid a race with it, and after nothing if it took longer, so
   correct code was reported. A task that another thread settled with `set` or `setException`, and one run through `Executors.callable(task)`, ordered nobody.
 
+- **A finished task taken out of a queue orders the one that takes it after whoever put it there, and no longer after its work** (#2298). A
+  thread that polled a `FutureTask` or a fork/join task out of a `BlockingQueue` was ordered after its `run()` or `compute()` too, and one that polled a
+  `CompletableFuture` after whoever completed or cancelled it, though it had not asked whether it was done. That hid a race with the work. It is
+  ordered after that once it asks.
+
+- **What the predicate of a `removeIf` and the function of a `replaceAll` read is ordered after whoever put it there** (#2298). With
+  `collections=true` and a concurrent collection or map, an element's fields read there were reported as a race, and so was the read of an
+  element that a `replaceAll` had stored.
+
+- **Whoever sees a future in the queue of an `ExecutorCompletionService` comes after its work, without taking it** (#2298): by a `peek()`, a for-each,
+  `forEach`, `stream()`, `toArray()` or `removeIf`.
+
+- **`Headers` of the JDK's HTTP server shared by threads without a lock are reported** (#2298), for their `get`, `put` and `remove` as for a
+  `HashMap`'s, with `collections=true`. `add`, `set` and `getFirst` are not followed.
+
 - **More ways to find a pool shut down order the one that does** (#2294). A read after `stage.join()` failed, since the pool
   of a `thenApplyAsync(fn, pool)` was shut down and refused the function, was reported as a race with what was done before the
   shutdown. So was one after a pool asked itself with `super.isShutdown()`, `super.isTerminating()` or `super.isTerminated()`, and one of what a pool's own `close()`
