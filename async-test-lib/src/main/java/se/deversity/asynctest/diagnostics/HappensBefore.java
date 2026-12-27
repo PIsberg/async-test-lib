@@ -3,11 +3,9 @@ package se.deversity.asynctest.diagnostics;
 import java.lang.ref.Reference;
 import java.lang.ref.ReferenceQueue;
 import java.util.Arrays;
-import java.util.Collections;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.WeakHashMap;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ConcurrentMap;
 import java.util.concurrent.atomic.AtomicReferenceFieldUpdater;
@@ -278,12 +276,10 @@ public final class HappensBefore {
     }
 
     /** Every thread's clock, so {@link #join} can read a finished thread's final one. */
-    private static final Map<Thread, ThreadClock> THREADS =
-            Collections.synchronizedMap(new WeakHashMap<>());
+    private static final WeakInstances<ThreadClock> THREADS = new WeakInstances<>();
 
     /** Clocks forked to threads that have not taken them up yet. */
-    private static final Map<Thread, Stamp> FORKS =
-            Collections.synchronizedMap(new WeakHashMap<>());
+    private static final WeakInstances<Stamp> FORKS = new WeakInstances<>();
 
     /** Clocks of synchronization objects, by identity and weakly held. */
     private static final Map<IdentityKey.Weak, SyncClock> SYNC = new ConcurrentHashMap<>();

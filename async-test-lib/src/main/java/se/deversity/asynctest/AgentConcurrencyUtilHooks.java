@@ -147,6 +147,7 @@ import se.deversity.asynctest.diagnostics.ThreadLocalMonitor;
 import se.deversity.asynctest.diagnostics.SemaphoreMisuseDetector;
 import se.deversity.asynctest.diagnostics.ThreadPoolMonitor;
 import se.deversity.asynctest.diagnostics.UnreachableMaxPoolSizeDetector;
+import se.deversity.asynctest.diagnostics.WeakInstances;
 import se.deversity.asynctest.telemetry.TelemetryRegistry;
 import se.deversity.asynctest.telemetry.ControlledSchedule;
 import se.deversity.vibetags.annotations.AIContract;
@@ -804,8 +805,7 @@ public final class AgentConcurrencyUtilHooks {
      * Per root phaser, the object {@link HappensBefore} keys each recent phase by (#1265). Weak
      * on the phaser, so a phaser that is collected takes its tokens with it.
      */
-    private static final Map<Phaser, PhaseTokens> PHASE_TOKENS =
-            Collections.synchronizedMap(new WeakHashMap<>());
+    private static final WeakInstances<PhaseTokens> PHASE_TOKENS = new WeakInstances<>();
 
     /**
      * A token for each of a phaser's last four phases. A registered party cannot be more than one
@@ -846,7 +846,7 @@ public final class AgentConcurrencyUtilHooks {
         if (phase < 0) {
             return null;
         }
-        return PHASE_TOKENS.computeIfAbsent(phaser.getRoot(), root -> new PhaseTokens()).token(phase);
+        return PHASE_TOKENS.computeIfAbsent(phaser.getRoot(), PhaseTokens::new).token(phase);
     }
 
     /** {@return the token of {@code phase} of {@code phaser}'s root, or {@code null}} */
@@ -6158,8 +6158,7 @@ public final class AgentConcurrencyUtilHooks {
      * Weak in the stream, which an abandoned pipeline drops, and holding only the slots, which hold
      * nothing of the stream.
      */
-    static final Map<BaseStream<?, ?>, List<StageSlot>> PIPELINES =
-            Collections.synchronizedMap(new WeakHashMap<>());
+    static final WeakInstances<List<StageSlot>> PIPELINES = new WeakInstances<>();
 
     /**
      * Runs {@code body} as an element of {@code operation}, or as it was when there is none.
@@ -6209,7 +6208,7 @@ public final class AgentConcurrencyUtilHooks {
     /** {@link #staged} for a {@code sorted} that runs no lambda: it only parts what ran before it from what runs after. */
     private static <S extends BaseStream<?, ?>> S sortedStage(BaseStream<?, ?> receiver, S result) {
         return AsyncTestContext.agentContext() == null ? result
-                : staged(receiver, result, PIPELINES.containsKey(receiver) ? new StageSlot(true) : null);
+                : staged(receiver, result, PIPELINES.get(receiver) != null ? new StageSlot(true) : null);
     }
 
     /**

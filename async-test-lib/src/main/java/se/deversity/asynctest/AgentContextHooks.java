@@ -4,11 +4,9 @@ import java.lang.invoke.MethodHandle;
 import java.lang.invoke.MethodHandles;
 import java.lang.invoke.MethodType;
 import java.util.ArrayList;
-import java.util.Collections;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
-import java.util.WeakHashMap;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicLong;
 import org.apiguardian.api.API;
@@ -16,6 +14,7 @@ import org.apiguardian.api.API.Status;
 import org.jspecify.annotations.Nullable;
 import se.deversity.asynctest.AgentHandOffHooks.HandedTask;
 import se.deversity.asynctest.diagnostics.AsyncContextPropagationLossDetector;
+import se.deversity.asynctest.diagnostics.WeakInstances;
 
 /**
  * The agent feed of {@code ASYNC_CONTEXT_PROPAGATION_LOSS} (#2187): what a task handed to a woven
@@ -49,17 +48,16 @@ public final class AgentContextHooks {
      * The inheritable thread-locals the calling thread set through woven code while the detector
      * was enabled: the ones whose value a task it hands over should see. Weakly held.
      */
-    private static final ThreadLocal<@Nullable Set<ThreadLocal<?>>> INHERITABLES_SET = new ThreadLocal<>();
+    private static final ThreadLocal<@Nullable WeakInstances<Boolean>> INHERITABLES_SET = new ThreadLocal<>();
 
     /** The report key of each inheritable or scoped value seen, numbered once, so two never share a key. */
-    private static final Map<Object, String> KEYS = Collections.synchronizedMap(new WeakHashMap<>());
+    private static final WeakInstances<String> KEYS = new WeakInstances<>();
 
     /**
      * The {@code ScopedValue}s a woven {@code where} bound while the detector was enabled: the ones
      * a hand-off asks whether its submitter has bound. Weakly held.
      */
-    private static final Set<Object> SCOPED_VALUES =
-            Collections.synchronizedSet(Collections.newSetFromMap(new WeakHashMap<>()));
+    private static final WeakInstances<Boolean> SCOPED_VALUES = new WeakInstances<>();
 
     private static final AtomicLong NEXT_KEY = new AtomicLong();
 
@@ -84,7 +82,7 @@ public final class AgentContextHooks {
             return;
         }
         Map<String, String> mdc = AgentConcurrencyUtilHooks.mdcCopy();
-        Set<ThreadLocal<?>> inheritables = INHERITABLES_SET.get();
+        WeakInstances<Boolean> inheritables = INHERITABLES_SET.get();
         List<Object> scoped = boundScopedValues();
         boolean noMdc = mdc == null || mdc.isEmpty();
         if (noMdc && (inheritables == null || inheritables.isEmpty()) && scoped.isEmpty()) {
@@ -100,8 +98,8 @@ public final class AgentContextHooks {
             }
         }
         if (inheritables != null) {
-            for (ThreadLocal<?> local : inheritables.toArray(new ThreadLocal<?>[0])) {
-                detector.recordHandOff(handed, keyOf(local), local.get());
+            for (Object local : inheritables.instances()) {
+                detector.recordHandOff(handed, keyOf(local), ((ThreadLocal<?>) local).get());
             }
         }
     }
@@ -153,7 +151,7 @@ public final class AgentContextHooks {
             return List.of();
         }
         List<Object> bound = new ArrayList<>();
-        for (Object value : SCOPED_VALUES.toArray()) {
+        for (Object value : SCOPED_VALUES.instances()) {
             if (ScopedValues.boundValue(value) != null) {
                 bound.add(value);
             }
@@ -178,7 +176,7 @@ public final class AgentContextHooks {
             carried.written.add(keyOf(value));
         }
         if (AsyncTestContext.currentAsyncContextPropagationLossDetector() != null) {
-            SCOPED_VALUES.add(value);
+            SCOPED_VALUES.put(value, Boolean.TRUE);
         }
     }
 
@@ -275,7 +273,7 @@ public final class AgentContextHooks {
         if (carried != null) {
             carried.written.add(keyOf(local));
         }
-        Set<ThreadLocal<?>> set = INHERITABLES_SET.get();
+        WeakInstances<Boolean> set = INHERITABLES_SET.get();
         if (removed) {
             if (set != null) {
                 set.remove(local);
@@ -286,10 +284,10 @@ public final class AgentContextHooks {
             return;
         }
         if (set == null) {
-            set = Collections.newSetFromMap(new WeakHashMap<>());
+            set = new WeakInstances<>();
             INHERITABLES_SET.set(set);
         }
-        set.add(local);
+        set.put(local, Boolean.TRUE);
     }
 
     /**
@@ -297,7 +295,7 @@ public final class AgentContextHooks {
      * number given the first time it is seen, never its value}
      */
     static String keyOf(Object local) {
-        return KEYS.computeIfAbsent(local, l -> l.getClass().getName() + '#' + NEXT_KEY.incrementAndGet());
+        return KEYS.computeIfAbsent(local, () -> local.getClass().getName() + '#' + NEXT_KEY.incrementAndGet());
     }
 
     /** {@code MDC.get(key)}, or {@code null} where the backend refuses. */

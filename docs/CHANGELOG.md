@@ -584,6 +584,12 @@ Releases 1.13.2 and older are in [CHANGELOG-ARCHIVE.md](CHANGELOG-ARCHIVE.md).
 - **`Timer.schedule` no longer throws when the task's `hashCode()` does.** The agent kept scheduled tasks in a map by their own hash. It goes by
   identity now, so two tasks that equal each other are two as well.
 
+- **The agent asks no thread, lock, phaser, pool, job or thread-local of the program for its `hashCode()` or `equals()`** (#2295). Twenty
+  maps of the hooks and the ordering model did, so a `Thread` or a `Lock` whose `hashCode()` throws made `start()` or `readLock()` throw under the
+  agent, and two threads that equal each other were one to the ordering model: a race between them went unreported. They go by
+  identity now. Some detectors still key what they record by the object itself, `CountDownLatchDetector` and
+  `MissedSignalDetector` among them.
+
 - **A `VarHandle` publishes whatever it is a handle of** (#1317). With `fields=true` only a handle of an `int`, a `long` or a reference
   field ordered anybody. `READY.setRelease(this, true)` and a `getAcquire` that finds it, a hand-off through a `byte`, a `double`,
   a `static` number or an element of an `int[]`, or through a field that holds its number boxed, was reported as a race on what

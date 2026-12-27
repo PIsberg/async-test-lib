@@ -2,12 +2,10 @@ package se.deversity.asynctest;
 
 import java.lang.ref.WeakReference;
 import java.time.Duration;
-import java.util.Collections;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
-import java.util.WeakHashMap;
 import java.util.concurrent.FutureTask;
 import java.util.concurrent.ThreadFactory;
 
@@ -83,26 +81,22 @@ import se.deversity.vibetags.annotations.AIContract;
 public final class AgentThreadHooks {
 
     /** Explicit {@code setDaemon} decisions seen by a woven call site, by thread identity. */
-    private static final Map<Thread, Boolean> EXPLICIT_DAEMON =
-            Collections.synchronizedMap(new WeakHashMap<>());
+    private static final WeakInstances<Boolean> EXPLICIT_DAEMON = new WeakInstances<>();
 
     /** Threads that inherited the daemon flag from one that is a daemon outside the test as well (#2277). */
-    private static final Map<Thread, Boolean> DAEMON_BY_DESCENT =
-            Collections.synchronizedMap(new WeakHashMap<>());
+    private static final WeakInstances<Boolean> DAEMON_BY_DESCENT = new WeakInstances<>();
 
     /**
      * Platform builders a woven call site gave a {@code daemon} decision, by builder identity;
      * copied to each thread the builder then makes, as the builder itself applies it to them.
      */
-    private static final Map<Thread.Builder, Boolean> BUILDER_DAEMON =
-            Collections.synchronizedMap(new WeakHashMap<>());
+    private static final WeakInstances<Boolean> BUILDER_DAEMON = new WeakInstances<>();
 
     /**
      * Platform threads the agent saw constructed in a woven class, by identity, with the daemon
      * flag of the thread that constructed each, which is the flag it inherited.
      */
-    private static final Map<Thread, Boolean> CONSTRUCTED_IN_WOVEN_CODE =
-            Collections.synchronizedMap(new WeakHashMap<>());
+    private static final WeakInstances<Boolean> CONSTRUCTED_IN_WOVEN_CODE = new WeakInstances<>();
 
     /**
      * The {@code FutureTask} a woven {@code new Thread(task)} on this thread handed over, waiting
@@ -125,8 +119,7 @@ public final class AgentThreadHooks {
      * daemon decision a woven call site gave the builder by then, if any: the factory applies the
      * builder's settings as they were when it was made.
      */
-    private static final Map<ThreadFactory, Optional<Boolean>> BUILDER_FACTORIES =
-            Collections.synchronizedMap(new WeakHashMap<>());
+    private static final WeakInstances<Optional<Boolean>> BUILDER_FACTORIES = new WeakInstances<>();
 
     /** Whether the agent installed the thread substitutions in this JVM. */
     private static volatile boolean threadWeavingInstalled;
@@ -204,7 +197,7 @@ public final class AgentThreadHooks {
     public static void threadStart(Thread receiver) {
         DaemonThreadHygieneDetector detector = AsyncTestContext.currentDaemonThreadHygieneDetector();
         if (detector != null) {
-            if (observedUndecidedOrDecided(receiver) && !DAEMON_BY_DESCENT.containsKey(receiver)) {
+            if (observedUndecidedOrDecided(receiver) && DAEMON_BY_DESCENT.get(receiver) == null) {
                 detector.recordObservedStart(receiver);
             } else {
                 detector.recordThread(receiver, null);
@@ -221,7 +214,7 @@ public final class AgentThreadHooks {
     private static boolean observedUndecidedOrDecided(Thread thread) {
         Boolean inherited = CONSTRUCTED_IN_WOVEN_CODE.get(thread);
         return inherited != null
-                && (EXPLICIT_DAEMON.containsKey(thread) || thread.isDaemon() == inherited);
+                && (EXPLICIT_DAEMON.get(thread) != null || thread.isDaemon() == inherited);
     }
 
     /**
@@ -254,7 +247,7 @@ public final class AgentThreadHooks {
         Thread parent = Thread.currentThread();
         boolean daemon = parent.isDaemon();
         if (daemon && AsyncTestContext.notAWorker() && AsyncTestContext.currentDaemonThreadHygieneDetector() != null
-                && (EXPLICIT_DAEMON.containsKey(parent) || DAEMON_BY_DESCENT.containsKey(parent)
+                && (EXPLICIT_DAEMON.get(parent) != null || DAEMON_BY_DESCENT.get(parent) != null
                     || parent.isVirtual() || parent instanceof java.util.concurrent.ForkJoinWorkerThread)) {
             DAEMON_BY_DESCENT.put(thread, Boolean.TRUE);
         }
@@ -344,7 +337,7 @@ public final class AgentThreadHooks {
      * @param thread the thread to check
      */
     public static boolean constructedInWovenCode(Thread thread) {
-        return CONSTRUCTED_IN_WOVEN_CODE.containsKey(thread);
+        return CONSTRUCTED_IN_WOVEN_CODE.get(thread) != null;
     }
 
     /**

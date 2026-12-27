@@ -6,10 +6,7 @@ import se.deversity.asynctest.diagnostics.WeakInstances;
 
 import java.lang.ref.WeakReference;
 import java.lang.reflect.Method;
-import java.util.Collections;
-import java.util.Map;
 import java.util.Set;
-import java.util.WeakHashMap;
 import java.util.concurrent.Executor;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.RejectedExecutionException;
@@ -44,8 +41,7 @@ final class EndedPools {
      * Wrappers a woven {@code Executors.unconfigurable*} call made, to the executor each forwards
      * to (#1107). Weak on the wrapper, which the executor behind it never references.
      */
-    static final Map<Executor, Executor> UNCONFIGURABLE =
-            Collections.synchronizedMap(new WeakHashMap<>());
+    static final WeakInstances<Executor> UNCONFIGURABLE = new WeakInstances<>();
 
     /** What a thread knows of the last pool that it asked to take a task. */
     private static final class Asked {

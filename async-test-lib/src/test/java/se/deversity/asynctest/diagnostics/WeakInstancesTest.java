@@ -6,6 +6,7 @@ import org.junit.jupiter.api.Test;
 import java.util.ArrayList;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -42,6 +43,40 @@ class WeakInstancesTest {
         assertNull(states.get(one));
         assertNull(states.remove(one));
         assertEquals("other", states.get(other));
+    }
+
+    @Test
+    @DisplayName("a state goes only when it is the expected one, and joins the one there is")
+    void expectedAndJoined() {
+        ArrayList<String> one = new ArrayList<>();
+        ArrayList<String> other = new ArrayList<>();
+        states.merge(one, "a", String::concat);
+        states.merge(one, "b", String::concat);
+        one.add("changes its hashCode");
+        assertEquals("ab", states.get(one));
+        assertFalse(states.remove(one, "a"));
+        assertFalse(states.remove(other, "ab"));
+        assertTrue(states.remove(one, "ab"));
+        assertTrue(states.isEmpty());
+        assertNull(states.putIfAbsent(one, "c"));
+        assertEquals("c", states.putIfAbsent(one, "d"));
+        assertEquals("c", states.get(one));
+    }
+
+    @Test
+    @DisplayName("the objects that have a state are listed, but not one that was collected")
+    void listed() throws InterruptedException {
+        ArrayList<String> one = new ArrayList<>();
+        ArrayList<String> other = new ArrayList<>();
+        states.put(one, "one");
+        states.put(other, "other");
+        states.put(new Object(), "gone");
+        for (int i = 0; i < 100 && states.instances().size() > 2; i++) {
+            System.gc();
+            Thread.sleep(10);
+        }
+        assertEquals(2, states.instances().size());
+        assertTrue(states.instances().stream().anyMatch(each -> each == one) && states.instances().stream().anyMatch(each -> each == other));
     }
 
     @Test

@@ -872,7 +872,7 @@ public class AtomicityValidator implements RoundScoped {
         long unlockedWrites;
         /** Set once this field's lost update has been reported, so it is reported once. */
         boolean reported;
-        final Map<Object, long[]> seen = new java.util.WeakHashMap<>();
+        final WeakInstances<long[]> seen = new WeakInstances<>();
     }
 
     /** Set by the run before analysis: array accesses it could not record (#1262). */
@@ -2934,7 +2934,7 @@ public class AtomicityValidator implements RoundScoped {
         synchronized (state) {
             // {write count seen, step seen in, 1 when seen under the owner's monitor, unlocked
             // writes counted then}; -1 until this coroutine first touches the field.
-            long[] seen = state.seen.computeIfAbsent(coroutine, ignored -> new long[] {-1L, -1L, 0L, 0L});
+            long[] seen = state.seen.computeIfAbsent(coroutine, () -> new long[] {-1L, -1L, 0L, 0L});
             if (isWrite) {
                 boolean allLocked = ownerLocked && seen[2] == 1L && seen[3] == state.unlockedWrites;
                 if (seen[0] >= 0L && seen[1] != step && seen[0] != state.version && !state.reported

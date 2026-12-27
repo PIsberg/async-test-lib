@@ -66,6 +66,47 @@ class HappensBeforeTest {
                 later.orderThread(), later.orderStamp());
     }
 
+    /** A thread that equals every other one of its class. */
+    private static final class Alike extends Thread {
+
+        Alike(Runnable work) {
+            super(work);
+        }
+
+        @Override
+        public int hashCode() {
+            return 1;
+        }
+
+        @Override
+        public boolean equals(Object other) {
+            return other instanceof Alike;
+        }
+    }
+
+    @Test
+    @DisplayName("two threads that equal each other have a clock each, and a start each (#2295)")
+    void threadsThatEqualEachOther() throws InterruptedException {
+        AtomicReference<Recorded> first = new AtomicReference<>();
+        AtomicReference<Recorded> second = new AtomicReference<>();
+        Alike one = new Alike(() -> first.set(stampHere(true)));
+        Alike two = new Alike(() -> second.set(stampHere(true)));
+        one.start();
+        one.join();
+        Recorded beforeTheSecond = stampHere(true);
+        HappensBefore.fork(two);
+        two.start();
+        two.join();
+
+        assertFalse(ordered(first.get(), second.get()), "the second knows nothing of the first");
+        assertTrue(ordered(beforeTheSecond, second.get()), "it knows of the start");
+        HappensBefore.join(two);
+        assertTrue(ordered(second.get(), stampHere(true)));
+        assertFalse(ordered(first.get(), stampHere(true)), "only the second was joined");
+        HappensBefore.join(one);
+        assertTrue(ordered(first.get(), stampHere(true)));
+    }
+
     @Test
     @DisplayName("an access before a release is ordered before an access after the matching acquire")
     void releaseThenAcquireOrders() throws InterruptedException {
