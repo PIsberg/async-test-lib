@@ -92,6 +92,8 @@ class SubstitutionHooksArePointsTest {
             // The super.run() of a task or a thread, inside the run() whose call was the point, or that the thread
             // started with; and an adapter made of a task, which runs nothing (#2299).
             "superTaskRun", "superThreadRun", "executorsCallable",
+            // The super call inside a task's own cancel or a thread's own interrupt(), whose call was the point (#2301).
+            "superTaskCancel", "superThreadInterrupt",
             // Around a compute(), which the pool or a thread that joins calls (#2290).
             "computeStarting", "computeEnded",
             // After a poll of a fork/join queue, with what it returned (#2290).
@@ -166,7 +168,7 @@ class SubstitutionHooksArePointsTest {
     @Test
     void theInterruptHooksReachAPoint() {
         ClassCalls calls = ClassCalls.of(AgentThreadHooks.class);
-        for (String hook : List.of("threadInterrupt", "threadIsInterrupted")) {
+        for (String hook : List.of("threadInterrupt", "threadIsInterrupted", "threadGroupInterrupt")) {
             String method = calls.publicStatic.stream().filter(m -> m.startsWith(hook + "(")).findFirst().orElseThrow();
             assertTrue(calls.reachesPoint(method, new HashSet<>()), hook + " must reach ControlledSchedule.point()");
         }

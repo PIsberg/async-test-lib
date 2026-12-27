@@ -81,7 +81,8 @@ public final class AgentFutureTaskHooks {
 
     /**
      * What the agent calls right before a {@code super.interrupt()} in a {@code Thread} subclass it wove: what the subclass
-     * did so far in its {@code interrupt()} comes before whoever finds the thread interrupted (#2301).
+     * did so far in its {@code interrupt()} comes before whoever finds the thread interrupted (#2301). Not a schedule point: the
+     * call of {@code interrupt()} that led here was one.
      *
      * @param thread the thread about to be interrupted, {@code this} in the subclass
      * @since 1.17.0
