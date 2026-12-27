@@ -493,7 +493,7 @@ call to a hook that records and then performs the original operation, so behavio
 `CollectionWeavingEndToEndTest` pins that a woven program still computes the same values.
 `EnumMap.put` has a row of its own, because the class narrows the key to `Enum` and a call compiled
 against `EnumMap` carries a descriptor the `Map.put` row does not match. `get`, `put` and `remove` of
-`com.sun.net.httpserver.Headers` have theirs for the same reason (#2298); its own `add`, `set` and `getFirst` are not woven.
+`com.sun.net.httpserver.Headers` have theirs for the same reason (#2298), and so have its own `add`, `set` and `getFirst` (#2309).
 
 The same option rewrites the blocking I/O calls `BLOCKING_IO_UNDER_LOCK` judges (#2185): `Files`
 reads and writes, host-name lookups, `HttpClient.send`, `Socket.connect`, `FileChannel` I/O, JDBC

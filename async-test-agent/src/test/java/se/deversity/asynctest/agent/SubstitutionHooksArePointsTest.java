@@ -9,6 +9,7 @@ import se.deversity.asynctest.AgentCollectionHooks;
 import se.deversity.asynctest.AgentConcurrencyUtilHooks;
 import se.deversity.asynctest.AgentForkJoinHooks;
 import se.deversity.asynctest.AgentFutureTaskHooks;
+import se.deversity.asynctest.AgentHttpHeadersHooks;
 import se.deversity.asynctest.AgentSharedInstanceHooks;
 import se.deversity.asynctest.AgentThreadHooks;
 import se.deversity.asynctest.telemetry.TelemetryRegistry;
@@ -105,7 +106,8 @@ class SubstitutionHooksArePointsTest {
     void everyCollectionWeaverHookReachesAPoint() {
         List<String> missing = new ArrayList<>();
         for (Class<?> hooks : List.of(AgentCollectionHooks.class, AgentConcurrencyUtilHooks.class,
-                AgentSharedInstanceHooks.class, AgentForkJoinHooks.class, AgentFutureTaskHooks.class)) {
+                AgentSharedInstanceHooks.class, AgentForkJoinHooks.class, AgentFutureTaskHooks.class,
+                AgentHttpHeadersHooks.class)) {
             ClassCalls calls = ClassCalls.of(hooks);
             for (String method : calls.publicStatic) {
                 String name = method.substring(0, method.indexOf('('));

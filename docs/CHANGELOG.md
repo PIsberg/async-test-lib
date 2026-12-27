@@ -581,7 +581,7 @@ Releases 1.13.2 and older are in [CHANGELOG-ARCHIVE.md](CHANGELOG-ARCHIVE.md).
   `forEach`, `stream()`, `toArray()` or `removeIf`.
 
 - **`Headers` of the JDK's HTTP server shared by threads without a lock are reported** (#2298), for their `get`, `put` and `remove` as for a
-  `HashMap`'s, with `collections=true`. `add`, `set` and `getFirst` are not followed.
+  `HashMap`'s, with `collections=true`, and for their own `add`, `set` and `getFirst` (#2309), which most handlers use alone.
 
 - **More ways to interrupt a thread order whoever finds it interrupted** (#2301). With `fields=true`, what a `Thread` subclass writes in its own
   `interrupt()` before `super.interrupt()`, or a `FutureTask` subclass in its own `cancel` before `super.cancel(true)`, was reported as a race with the

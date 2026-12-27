@@ -98,24 +98,24 @@ text { font-family: 'Outfit', 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe
 <text class="edge-label" data-source="AgentForkJoinHooks" data-target="WeakInstances" data-type="HAS" x="5474.1" y="330.6" text-anchor="middle" font-family="sans-serif" font-size="10" fill="#374151" font-style="italic">HANDED_OVER</text>
 <path class="edge-line" data-source="AgentHandOffHooks" data-target="WeakInstances" data-type="HAS" d="M4148.0 224.0 Q5772.9 351.6 7402.0 403.5" fill="none" stroke="#374151" stroke-width="1.6" marker-end="url(#marker-open-374151)"/>
 <text class="edge-label" data-source="AgentHandOffHooks" data-target="WeakInstances" data-type="HAS" x="5774.0" y="326.7" text-anchor="middle" font-family="sans-serif" font-size="10" fill="#374151" font-style="italic">SCHEDULED_TIMER_TASKS</text>
-<path class="edge-line" data-source="AgentLockHooks" data-target="WeakInstances" data-type="HAS" d="M4548.0 224.0 Q5972.6 351.3 7402.0 403.5" fill="none" stroke="#374151" stroke-width="1.6" marker-end="url(#marker-open-374151)"/>
-<text class="edge-label" data-source="AgentLockHooks" data-target="WeakInstances" data-type="HAS" x="5973.8" y="326.5" text-anchor="middle" font-family="sans-serif" font-size="10" fill="#374151" font-style="italic">VIEWS</text>
-<path class="edge-line" data-source="AgentLockHooks" data-target="WeakInstances" data-type="HAS" d="M4548.0 224.0 Q5972.6 351.3 7402.0 403.5" fill="none" stroke="#374151" stroke-width="1.6" marker-end="url(#marker-open-374151)"/>
-<text class="edge-label" data-source="AgentLockHooks" data-target="WeakInstances" data-type="HAS" x="5973.8" y="326.5" text-anchor="middle" font-family="sans-serif" font-size="10" fill="#374151" font-style="italic">SYNC_OWNERS</text>
-<path class="edge-line" data-source="AgentThreadHooks" data-target="WeakInstances" data-type="HAS" d="M4348.0 344.0 Q5874.3 411.5 7402.0 403.5" fill="none" stroke="#374151" stroke-width="1.6" marker-end="url(#marker-open-374151)"/>
-<text class="edge-label" data-source="AgentThreadHooks" data-target="WeakInstances" data-type="HAS" x="5874.6" y="386.6" text-anchor="middle" font-family="sans-serif" font-size="10" fill="#374151" font-style="italic">EXPLICIT_DAEMON</text>
-<path class="edge-line" data-source="AgentThreadHooks" data-target="WeakInstances" data-type="HAS" d="M4348.0 344.0 Q5874.3 411.5 7402.0 403.5" fill="none" stroke="#374151" stroke-width="1.6" marker-end="url(#marker-open-374151)"/>
-<text class="edge-label" data-source="AgentThreadHooks" data-target="WeakInstances" data-type="HAS" x="5874.6" y="386.6" text-anchor="middle" font-family="sans-serif" font-size="10" fill="#374151" font-style="italic">DAEMON_BY_DESCENT</text>
-<path class="edge-line" data-source="AgentThreadHooks" data-target="WeakInstances" data-type="HAS" d="M4348.0 344.0 Q5874.3 411.5 7402.0 403.5" fill="none" stroke="#374151" stroke-width="1.6" marker-end="url(#marker-open-374151)"/>
-<text class="edge-label" data-source="AgentThreadHooks" data-target="WeakInstances" data-type="HAS" x="5874.6" y="386.6" text-anchor="middle" font-family="sans-serif" font-size="10" fill="#374151" font-style="italic">BUILDER_DAEMON</text>
-<path class="edge-line" data-source="AgentThreadHooks" data-target="WeakInstances" data-type="HAS" d="M4348.0 344.0 Q5874.3 411.5 7402.0 403.5" fill="none" stroke="#374151" stroke-width="1.6" marker-end="url(#marker-open-374151)"/>
-<text class="edge-label" data-source="AgentThreadHooks" data-target="WeakInstances" data-type="HAS" x="5874.6" y="386.6" text-anchor="middle" font-family="sans-serif" font-size="10" fill="#374151" font-style="italic">CONSTRUCTED_IN_WOVEN_CODE</text>
-<path class="edge-line" data-source="AgentThreadHooks" data-target="WeakInstances" data-type="HAS" d="M4348.0 344.0 Q5874.3 411.5 7402.0 403.5" fill="none" stroke="#374151" stroke-width="1.6" marker-end="url(#marker-open-374151)"/>
-<text class="edge-label" data-source="AgentThreadHooks" data-target="WeakInstances" data-type="HAS" x="5874.6" y="386.6" text-anchor="middle" font-family="sans-serif" font-size="10" fill="#374151" font-style="italic">TASK_RUNNERS</text>
-<path class="edge-line" data-source="AgentThreadHooks" data-target="WeakInstances" data-type="HAS" d="M4348.0 344.0 Q5874.3 411.5 7402.0 403.5" fill="none" stroke="#374151" stroke-width="1.6" marker-end="url(#marker-open-374151)"/>
-<text class="edge-label" data-source="AgentThreadHooks" data-target="WeakInstances" data-type="HAS" x="5874.6" y="386.6" text-anchor="middle" font-family="sans-serif" font-size="10" fill="#374151" font-style="italic">TASKS_RUN</text>
-<path class="edge-line" data-source="AgentThreadHooks" data-target="WeakInstances" data-type="HAS" d="M4348.0 344.0 Q5874.3 411.5 7402.0 403.5" fill="none" stroke="#374151" stroke-width="1.6" marker-end="url(#marker-open-374151)"/>
-<text class="edge-label" data-source="AgentThreadHooks" data-target="WeakInstances" data-type="HAS" x="5874.6" y="386.6" text-anchor="middle" font-family="sans-serif" font-size="10" fill="#374151" font-style="italic">BUILDER_FACTORIES</text>
+<path class="edge-line" data-source="AgentLockHooks" data-target="WeakInstances" data-type="HAS" d="M4748.0 224.0 Q6072.5 351.1 7402.0 403.5" fill="none" stroke="#374151" stroke-width="1.6" marker-end="url(#marker-open-374151)"/>
+<text class="edge-label" data-source="AgentLockHooks" data-target="WeakInstances" data-type="HAS" x="6073.7" y="326.4" text-anchor="middle" font-family="sans-serif" font-size="10" fill="#374151" font-style="italic">VIEWS</text>
+<path class="edge-line" data-source="AgentLockHooks" data-target="WeakInstances" data-type="HAS" d="M4748.0 224.0 Q6072.5 351.1 7402.0 403.5" fill="none" stroke="#374151" stroke-width="1.6" marker-end="url(#marker-open-374151)"/>
+<text class="edge-label" data-source="AgentLockHooks" data-target="WeakInstances" data-type="HAS" x="6073.7" y="326.4" text-anchor="middle" font-family="sans-serif" font-size="10" fill="#374151" font-style="italic">SYNC_OWNERS</text>
+<path class="edge-line" data-source="AgentThreadHooks" data-target="WeakInstances" data-type="HAS" d="M4548.0 344.0 Q5974.2 411.4 7402.0 403.5" fill="none" stroke="#374151" stroke-width="1.6" marker-end="url(#marker-open-374151)"/>
+<text class="edge-label" data-source="AgentThreadHooks" data-target="WeakInstances" data-type="HAS" x="5974.6" y="386.6" text-anchor="middle" font-family="sans-serif" font-size="10" fill="#374151" font-style="italic">EXPLICIT_DAEMON</text>
+<path class="edge-line" data-source="AgentThreadHooks" data-target="WeakInstances" data-type="HAS" d="M4548.0 344.0 Q5974.2 411.4 7402.0 403.5" fill="none" stroke="#374151" stroke-width="1.6" marker-end="url(#marker-open-374151)"/>
+<text class="edge-label" data-source="AgentThreadHooks" data-target="WeakInstances" data-type="HAS" x="5974.6" y="386.6" text-anchor="middle" font-family="sans-serif" font-size="10" fill="#374151" font-style="italic">DAEMON_BY_DESCENT</text>
+<path class="edge-line" data-source="AgentThreadHooks" data-target="WeakInstances" data-type="HAS" d="M4548.0 344.0 Q5974.2 411.4 7402.0 403.5" fill="none" stroke="#374151" stroke-width="1.6" marker-end="url(#marker-open-374151)"/>
+<text class="edge-label" data-source="AgentThreadHooks" data-target="WeakInstances" data-type="HAS" x="5974.6" y="386.6" text-anchor="middle" font-family="sans-serif" font-size="10" fill="#374151" font-style="italic">BUILDER_DAEMON</text>
+<path class="edge-line" data-source="AgentThreadHooks" data-target="WeakInstances" data-type="HAS" d="M4548.0 344.0 Q5974.2 411.4 7402.0 403.5" fill="none" stroke="#374151" stroke-width="1.6" marker-end="url(#marker-open-374151)"/>
+<text class="edge-label" data-source="AgentThreadHooks" data-target="WeakInstances" data-type="HAS" x="5974.6" y="386.6" text-anchor="middle" font-family="sans-serif" font-size="10" fill="#374151" font-style="italic">CONSTRUCTED_IN_WOVEN_CODE</text>
+<path class="edge-line" data-source="AgentThreadHooks" data-target="WeakInstances" data-type="HAS" d="M4548.0 344.0 Q5974.2 411.4 7402.0 403.5" fill="none" stroke="#374151" stroke-width="1.6" marker-end="url(#marker-open-374151)"/>
+<text class="edge-label" data-source="AgentThreadHooks" data-target="WeakInstances" data-type="HAS" x="5974.6" y="386.6" text-anchor="middle" font-family="sans-serif" font-size="10" fill="#374151" font-style="italic">TASK_RUNNERS</text>
+<path class="edge-line" data-source="AgentThreadHooks" data-target="WeakInstances" data-type="HAS" d="M4548.0 344.0 Q5974.2 411.4 7402.0 403.5" fill="none" stroke="#374151" stroke-width="1.6" marker-end="url(#marker-open-374151)"/>
+<text class="edge-label" data-source="AgentThreadHooks" data-target="WeakInstances" data-type="HAS" x="5974.6" y="386.6" text-anchor="middle" font-family="sans-serif" font-size="10" fill="#374151" font-style="italic">TASKS_RUN</text>
+<path class="edge-line" data-source="AgentThreadHooks" data-target="WeakInstances" data-type="HAS" d="M4548.0 344.0 Q5974.2 411.4 7402.0 403.5" fill="none" stroke="#374151" stroke-width="1.6" marker-end="url(#marker-open-374151)"/>
+<text class="edge-label" data-source="AgentThreadHooks" data-target="WeakInstances" data-type="HAS" x="5974.6" y="386.6" text-anchor="middle" font-family="sans-serif" font-size="10" fill="#374151" font-style="italic">BUILDER_FACTORIES</text>
 <path class="edge-line" data-source="AsyncFindings" data-target="AsyncTestListener" data-type="IMPLEMENTS" d="M4548.0 936.5 Q4577.5 884.2 4568.0 825.0" fill="none" stroke="#1d4ed8" stroke-width="1.6" stroke-dasharray="8,4" marker-end="url(#marker-hollow-1d4ed8)"/>
 <text class="edge-label" data-source="AsyncFindings" data-target="AsyncTestListener" data-type="IMPLEMENTS" x="4567.7" y="876.5" text-anchor="middle" font-family="sans-serif" font-size="10" fill="#1d4ed8" font-style="italic">implements</text>
 <path class="edge-line" data-source="AsyncFindings" data-target="Violation" data-type="HAS" d="M4368.0 936.5 Q3563.2 469.2 2724.0 67.0" fill="none" stroke="#374151" stroke-width="1.6" marker-end="url(#marker-open-374151)"/>
@@ -1214,24 +1214,24 @@ text { font-family: 'Outfit', 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe
 <text class="edge-label" data-source="WeakHashMapSharedDetector" data-target="AbstractInstanceDetector" data-type="EXTENDS" x="8489.7" y="6535.3" text-anchor="middle" font-family="sans-serif" font-size="10" fill="#374151" font-style="italic">extends</text>
 <path class="edge-line" data-source="WeakReferenceRaceDetector" data-target="AbstractInstanceDetector" data-type="EXTENDS" d="M7992.0 7385.7 Q8506.2 6279.8 8952.0 5144.7" fill="none" stroke="#374151" stroke-width="1.6" marker-end="url(#marker-hollow-374151)"/>
 <text class="edge-label" data-source="WeakReferenceRaceDetector" data-target="AbstractInstanceDetector" data-type="EXTENDS" x="8489.1" y="6266.5" text-anchor="middle" font-family="sans-serif" font-size="10" fill="#374151" font-style="italic">extends</text>
-<path class="edge-line" data-source="EndedPools" data-target="WeakInstances" data-type="HAS" d="M4748.0 419.0 Q6075.2 448.7 7402.0 403.5" fill="none" stroke="#374151" stroke-width="1.6" marker-end="url(#marker-open-374151)"/>
-<text class="edge-label" data-source="EndedPools" data-target="WeakInstances" data-type="HAS" x="6075.1" y="424.0" text-anchor="middle" font-family="sans-serif" font-size="10" fill="#374151" font-style="italic">ENDS</text>
-<path class="edge-line" data-source="EndedPools" data-target="WeakInstances" data-type="HAS" d="M4748.0 419.0 Q6075.2 448.7 7402.0 403.5" fill="none" stroke="#374151" stroke-width="1.6" marker-end="url(#marker-open-374151)"/>
-<text class="edge-label" data-source="EndedPools" data-target="WeakInstances" data-type="HAS" x="6075.1" y="424.0" text-anchor="middle" font-family="sans-serif" font-size="10" fill="#374151" font-style="italic">UNCONFIGURABLE</text>
-<path class="edge-line" data-source="AsyncTestInvocationInterceptor" data-target="AsyncTest" data-type="HAS" d="M204.0 239.0 Q1784.8 325.8 3368.0 337.0" fill="none" stroke="#374151" stroke-width="1.6" marker-end="url(#marker-open-374151)"/>
-<text class="edge-label" data-source="AsyncTestInvocationInterceptor" data-target="AsyncTest" data-type="HAS" x="1785.4" y="300.9" text-anchor="middle" font-family="sans-serif" font-size="10" fill="#374151" font-style="italic">asyncTest</text>
-<path class="edge-line" data-source="FileChannelPaths" data-target="WeakInstances" data-type="HAS" d="M3548.0 471.5 Q5475.7 475.7 7402.0 403.5" fill="none" stroke="#374151" stroke-width="1.6" marker-end="url(#marker-open-374151)"/>
-<text class="edge-label" data-source="FileChannelPaths" data-target="WeakInstances" data-type="HAS" x="5475.3" y="450.6" text-anchor="middle" font-family="sans-serif" font-size="10" fill="#374151" font-style="italic">ASYNC</text>
-<path class="edge-line" data-source="FindingSink" data-target="IssueSeverity" data-type="HAS" d="M3748.0 509.0 Q6280.3 2618.5 8862.0 4667.2" fill="none" stroke="#374151" stroke-width="1.6" marker-end="url(#marker-open-374151)"/>
-<text class="edge-label" data-source="FindingSink" data-target="IssueSeverity" data-type="HAS" x="6292.6" y="2597.3" text-anchor="middle" font-family="sans-serif" font-size="10" fill="#374151" font-style="italic">severities</text>
-<path class="edge-line" data-source="FinishedFutures" data-target="WeakInstances" data-type="HAS" d="M3948.0 524.0 Q5676.3 501.7 7402.0 403.5" fill="none" stroke="#374151" stroke-width="1.6" marker-end="url(#marker-open-374151)"/>
-<text class="edge-label" data-source="FinishedFutures" data-target="WeakInstances" data-type="HAS" x="5675.7" y="476.7" text-anchor="middle" font-family="sans-serif" font-size="10" fill="#374151" font-style="italic">CANCELLED_BY_HAND</text>
-<path class="edge-line" data-source="FutureTaskRuns" data-target="WeakInstances" data-type="HAS" d="M4148.0 524.0 Q5776.4 501.6 7402.0 403.5" fill="none" stroke="#374151" stroke-width="1.6" marker-end="url(#marker-open-374151)"/>
-<text class="edge-label" data-source="FutureTaskRuns" data-target="WeakInstances" data-type="HAS" x="5775.7" y="476.7" text-anchor="middle" font-family="sans-serif" font-size="10" fill="#374151" font-style="italic">RUNS</text>
+<path class="edge-line" data-source="EndedPools" data-target="WeakInstances" data-type="HAS" d="M3548.0 509.0 Q5476.0 494.5 7402.0 403.5" fill="none" stroke="#374151" stroke-width="1.6" marker-end="url(#marker-open-374151)"/>
+<text class="edge-label" data-source="EndedPools" data-target="WeakInstances" data-type="HAS" x="5475.5" y="469.4" text-anchor="middle" font-family="sans-serif" font-size="10" fill="#374151" font-style="italic">ENDS</text>
+<path class="edge-line" data-source="EndedPools" data-target="WeakInstances" data-type="HAS" d="M3548.0 509.0 Q5476.0 494.5 7402.0 403.5" fill="none" stroke="#374151" stroke-width="1.6" marker-end="url(#marker-open-374151)"/>
+<text class="edge-label" data-source="EndedPools" data-target="WeakInstances" data-type="HAS" x="5475.5" y="469.4" text-anchor="middle" font-family="sans-serif" font-size="10" fill="#374151" font-style="italic">UNCONFIGURABLE</text>
+<path class="edge-line" data-source="AsyncTestInvocationInterceptor" data-target="AsyncTest" data-type="HAS" d="M204.0 239.0 Q1884.9 326.0 3568.0 337.0" fill="none" stroke="#374151" stroke-width="1.6" marker-end="url(#marker-open-374151)"/>
+<text class="edge-label" data-source="AsyncTestInvocationInterceptor" data-target="AsyncTest" data-type="HAS" x="1885.4" y="301.0" text-anchor="middle" font-family="sans-serif" font-size="10" fill="#374151" font-style="italic">asyncTest</text>
+<path class="edge-line" data-source="FileChannelPaths" data-target="WeakInstances" data-type="HAS" d="M3748.0 471.5 Q5575.7 475.6 7402.0 403.5" fill="none" stroke="#374151" stroke-width="1.6" marker-end="url(#marker-open-374151)"/>
+<text class="edge-label" data-source="FileChannelPaths" data-target="WeakInstances" data-type="HAS" x="5575.4" y="450.6" text-anchor="middle" font-family="sans-serif" font-size="10" fill="#374151" font-style="italic">ASYNC</text>
+<path class="edge-line" data-source="FindingSink" data-target="IssueSeverity" data-type="HAS" d="M3948.0 509.0 Q6379.7 2618.0 8862.0 4667.2" fill="none" stroke="#374151" stroke-width="1.6" marker-end="url(#marker-open-374151)"/>
+<text class="edge-label" data-source="FindingSink" data-target="IssueSeverity" data-type="HAS" x="6392.4" y="2597.0" text-anchor="middle" font-family="sans-serif" font-size="10" fill="#374151" font-style="italic">severities</text>
+<path class="edge-line" data-source="FinishedFutures" data-target="WeakInstances" data-type="HAS" d="M4148.0 524.0 Q5776.4 501.6 7402.0 403.5" fill="none" stroke="#374151" stroke-width="1.6" marker-end="url(#marker-open-374151)"/>
+<text class="edge-label" data-source="FinishedFutures" data-target="WeakInstances" data-type="HAS" x="5775.7" y="476.7" text-anchor="middle" font-family="sans-serif" font-size="10" fill="#374151" font-style="italic">CANCELLED_BY_HAND</text>
+<path class="edge-line" data-source="FutureTaskRuns" data-target="WeakInstances" data-type="HAS" d="M4348.0 524.0 Q5876.5 501.5 7402.0 403.5" fill="none" stroke="#374151" stroke-width="1.6" marker-end="url(#marker-open-374151)"/>
+<text class="edge-label" data-source="FutureTaskRuns" data-target="WeakInstances" data-type="HAS" x="5875.7" y="476.6" text-anchor="middle" font-family="sans-serif" font-size="10" fill="#374151" font-style="italic">RUNS</text>
 <path class="edge-line" data-source="ListenerRegistryCore" data-target="AsyncTestListener" data-type="HAS" d="M4548.0 884.0 Q4568.6 858.1 4568.0 825.0" fill="none" stroke="#374151" stroke-width="1.6" marker-end="url(#marker-open-374151)"/>
 <text class="edge-label" data-source="ListenerRegistryCore" data-target="AsyncTestListener" data-type="HAS" x="4563.3" y="850.3" text-anchor="middle" font-family="sans-serif" font-size="10" fill="#374151" font-style="italic">listeners</text>
-<path class="edge-line" data-source="LoanNumbers" data-target="LoanNumbers" data-type="HAS" d="M4058.0 474.0 Q4018.4 584.0 4058.0 694.0" fill="none" stroke="#374151" stroke-width="1.6" marker-end="url(#marker-open-374151)"/>
-<text class="edge-label" data-source="LoanNumbers" data-target="LoanNumbers" data-type="HAS" x="4038.2" y="578.0" text-anchor="middle" font-family="sans-serif" font-size="10" fill="#374151" font-style="italic">MINE</text>
+<path class="edge-line" data-source="LoanNumbers" data-target="LoanNumbers" data-type="HAS" d="M4258.0 474.0 Q4218.4 584.0 4258.0 694.0" fill="none" stroke="#374151" stroke-width="1.6" marker-end="url(#marker-open-374151)"/>
+<text class="edge-label" data-source="LoanNumbers" data-target="LoanNumbers" data-type="HAS" x="4238.2" y="578.0" text-anchor="middle" font-family="sans-serif" font-size="10" fill="#374151" font-style="italic">MINE</text>
 <path class="edge-line" data-source="NoopAsyncTestListener" data-target="AsyncTestListener" data-type="IMPLEMENTS" d="M4548.0 720.0 Q4539.4 776.0 4568.0 825.0" fill="none" stroke="#1d4ed8" stroke-width="1.6" stroke-dasharray="8,4" marker-end="url(#marker-hollow-1d4ed8)"/>
 <text class="edge-label" data-source="NoopAsyncTestListener" data-target="AsyncTestListener" data-type="IMPLEMENTS" x="4548.7" y="768.3" text-anchor="middle" font-family="sans-serif" font-size="10" fill="#1d4ed8" font-style="italic">implements</text>
 <path class="edge-line" data-source="Baseline" data-target="Baseline" data-type="HAS" d="M2834.0 24.0 Q2783.6 164.0 2834.0 304.0" fill="none" stroke="#374151" stroke-width="1.6" marker-end="url(#marker-open-374151)"/>
@@ -1317,7 +1317,7 @@ text { font-family: 'Outfit', 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe
   <text x="3776.0" y="243.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">checkHalf(Map&lt;Object,Objec…</text>
   <text x="3776.0" y="258.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">keylessCheck(Map&lt;Object,Ob…</text>
   <text x="3776.0" y="273.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">actHalf(Map&lt;Object,Object&gt;…</text>
-  <text x="3776.0" y="288.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">…(+216 more)</text>
+  <text x="3776.0" y="288.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">…(+217 more)</text>
 </g>
 <g id="AgentConcurrencyUtilHooks">
   <title>AgentConcurrencyUtilHooks [CLASS]</title>
@@ -1430,7 +1430,7 @@ text { font-family: 'Outfit', 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe
   <text x="3576.0" y="873.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">sharedThreadLocalMonitor()…</text>
   <text x="3576.0" y="888.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">sharedBusyWaitDetector(): …</text>
   <text x="3576.0" y="903.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">sharedAtomicityValidator()…</text>
-  <text x="3576.0" y="918.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">…(+315 more)</text>
+  <text x="3576.0" y="918.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">…(+317 more)</text>
 </g>
 <g id="AgentDeadlineHooks">
   <title>AgentDeadlineHooks [CLASS]</title>
@@ -1469,14 +1469,16 @@ text { font-family: 'Outfit', 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe
 </g>
 <g id="AgentFutureTaskHooks">
   <title>AgentFutureTaskHooks [CLASS]</title>
-  <rect class="node-rect" x="3568.0" y="114.0" width="180.0" height="132.0" rx="6.0" fill="url(#grad-CLASS)" stroke="#374151" stroke-width="1.8" filter="url(#nodeShadow)"/>
+  <rect class="node-rect" x="3568.0" y="114.0" width="180.0" height="162.0" rx="6.0" fill="url(#grad-CLASS)" stroke="#374151" stroke-width="1.8" filter="url(#nodeShadow)"/>
   <text class="node-label" x="3658.0" y="136.0" text-anchor="middle" dominant-baseline="central" font-family="sans-serif" font-size="13.0" font-weight="bold" fill="#1f2937">AgentFutureTaskHooks</text>
   <line x1="3568.0" y1="158.0" x2="3748.0" y2="158.0" stroke="#374151" stroke-width="0.8" opacity="0.4"/>
   <text x="3576.0" y="171.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">futureTaskDone(FutureTask&lt;…</text>
   <text x="3576.0" y="186.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">superTaskRun(FutureTask&lt;?&gt;…</text>
-  <text x="3576.0" y="201.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">taskSet(FutureTask&lt;?&gt;, Obj…</text>
-  <text x="3576.0" y="216.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">taskSetException(FutureTas…</text>
-  <text x="3576.0" y="231.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">superThreadRun(Thread, Met…</text>
+  <text x="3576.0" y="201.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">superTaskCancel(FutureTask…</text>
+  <text x="3576.0" y="216.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">superThreadInterrupt(Threa…</text>
+  <text x="3576.0" y="231.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">taskSet(FutureTask&lt;?&gt;, Obj…</text>
+  <text x="3576.0" y="246.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">taskSetException(FutureTas…</text>
+  <text x="3576.0" y="261.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">…(+1 more)</text>
 </g>
 <g id="AgentGcHooks">
   <title>AgentGcHooks [CLASS]</title>
@@ -1504,178 +1506,187 @@ text { font-family: 'Outfit', 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe
   <text x="3976.0" y="303.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">timerTaskStarting(TimerTas…</text>
   <text x="3976.0" y="318.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">timerTaskEnded(TimerTask):…</text>
 </g>
+<g id="AgentHttpHeadersHooks">
+  <title>AgentHttpHeadersHooks [CLASS]</title>
+  <rect class="node-rect" x="4168.0" y="114.0" width="180.0" height="102.0" rx="6.0" fill="url(#grad-CLASS)" stroke="#374151" stroke-width="1.8" filter="url(#nodeShadow)"/>
+  <text class="node-label" x="4258.0" y="136.0" text-anchor="middle" dominant-baseline="central" font-family="sans-serif" font-size="12.9" font-weight="bold" fill="#1f2937">AgentHttpHeadersHooks</text>
+  <line x1="4168.0" y1="158.0" x2="4348.0" y2="158.0" stroke="#374151" stroke-width="0.8" opacity="0.4"/>
+  <text x="4176.0" y="171.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">headersAdd(Headers, String…</text>
+  <text x="4176.0" y="186.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">headersSet(Headers, String…</text>
+  <text x="4176.0" y="201.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">headersGetFirst(Headers, S…</text>
+</g>
 <g id="AgentIoHooks">
   <title>AgentIoHooks [CLASS]</title>
-  <rect class="node-rect" x="4168.0" y="114.0" width="180.0" height="250.0" rx="6.0" fill="url(#grad-CLASS)" stroke="#374151" stroke-width="1.8" filter="url(#nodeShadow)"/>
-  <text class="node-label" x="4258.0" y="136.0" text-anchor="middle" dominant-baseline="central" font-family="sans-serif" font-size="13.0" font-weight="bold" fill="#1f2937">AgentIoHooks</text>
-  <line x1="4168.0" y1="158.0" x2="4348.0" y2="158.0" stroke="#374151" stroke-width="0.8" opacity="0.4"/>
-  <text x="4176.0" y="171.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">APPENDING: Opening</text>
-  <text x="4176.0" y="186.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">EMPTIED: ThreadLocal&lt;Empti…</text>
-  <text x="4176.0" y="201.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">OPENING: ThreadLocal&lt;Openi…</text>
-  <text x="4176.0" y="216.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">CALLERS: StackWalker</text>
-  <text x="4176.0" y="231.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">mappedSeen: boolean</text>
-  <line x1="4168.0" y1="245.0" x2="4348.0" y2="245.0" stroke="#374151" stroke-width="0.8" opacity="0.4"/>
-  <text x="4176.0" y="258.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">moment(): long</text>
-  <text x="4176.0" y="273.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">read(Path, T): T</text>
-  <text x="4176.0" y="288.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">checked(Path, long, boolea…</text>
-  <text x="4176.0" y="303.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">write(Path, OpenOption[], …</text>
-  <text x="4176.0" y="318.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">write(Path, boolean, boole…</text>
-  <text x="4176.0" y="333.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">filesExists(Path, LinkOpti…</text>
-  <text x="4176.0" y="348.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">…(+182 more)</text>
+  <rect class="node-rect" x="4368.0" y="114.0" width="180.0" height="250.0" rx="6.0" fill="url(#grad-CLASS)" stroke="#374151" stroke-width="1.8" filter="url(#nodeShadow)"/>
+  <text class="node-label" x="4458.0" y="136.0" text-anchor="middle" dominant-baseline="central" font-family="sans-serif" font-size="13.0" font-weight="bold" fill="#1f2937">AgentIoHooks</text>
+  <line x1="4368.0" y1="158.0" x2="4548.0" y2="158.0" stroke="#374151" stroke-width="0.8" opacity="0.4"/>
+  <text x="4376.0" y="171.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">APPENDING: Opening</text>
+  <text x="4376.0" y="186.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">EMPTIED: ThreadLocal&lt;Empti…</text>
+  <text x="4376.0" y="201.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">OPENING: ThreadLocal&lt;Openi…</text>
+  <text x="4376.0" y="216.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">CALLERS: StackWalker</text>
+  <text x="4376.0" y="231.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">mappedSeen: boolean</text>
+  <line x1="4368.0" y1="245.0" x2="4548.0" y2="245.0" stroke="#374151" stroke-width="0.8" opacity="0.4"/>
+  <text x="4376.0" y="258.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">moment(): long</text>
+  <text x="4376.0" y="273.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">read(Path, T): T</text>
+  <text x="4376.0" y="288.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">checked(Path, long, boolea…</text>
+  <text x="4376.0" y="303.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">write(Path, OpenOption[], …</text>
+  <text x="4376.0" y="318.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">write(Path, boolean, boole…</text>
+  <text x="4376.0" y="333.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">filesExists(Path, LinkOpti…</text>
+  <text x="4376.0" y="348.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">…(+182 more)</text>
 </g>
 <g id="AgentLockHooks">
   <title>AgentLockHooks [CLASS]</title>
-  <rect class="node-rect" x="4368.0" y="114.0" width="180.0" height="220.0" rx="6.0" fill="url(#grad-CLASS)" stroke="#374151" stroke-width="1.8" filter="url(#nodeShadow)"/>
-  <text class="node-label" x="4458.0" y="136.0" text-anchor="middle" dominant-baseline="central" font-family="sans-serif" font-size="13.0" font-weight="bold" fill="#1f2937">AgentLockHooks</text>
-  <line x1="4368.0" y1="158.0" x2="4548.0" y2="158.0" stroke="#374151" stroke-width="0.8" opacity="0.4"/>
-  <text x="4376.0" y="171.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">VIEWS: WeakInstances&lt;View&gt;</text>
-  <text x="4376.0" y="186.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">SYNC_OWNERS: WeakInstances…</text>
-  <text x="4376.0" y="201.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">foreignViews: boolean</text>
-  <line x1="4368.0" y1="215.0" x2="4548.0" y2="215.0" stroke="#374151" stroke-width="0.8" opacity="0.4"/>
-  <text x="4376.0" y="228.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">readLock(ReadWriteLock): L…</text>
-  <text x="4376.0" y="243.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">writeLock(ReadWriteLock): …</text>
-  <text x="4376.0" y="258.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">readLock(ReentrantReadWrit…</text>
-  <text x="4376.0" y="273.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">writeLock(ReentrantReadWri…</text>
-  <text x="4376.0" y="288.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">remember(Lock, Object, boo…</text>
-  <text x="4376.0" y="303.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">viewOf(Lock): View</text>
-  <text x="4376.0" y="318.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">…(+52 more)</text>
+  <rect class="node-rect" x="4568.0" y="114.0" width="180.0" height="220.0" rx="6.0" fill="url(#grad-CLASS)" stroke="#374151" stroke-width="1.8" filter="url(#nodeShadow)"/>
+  <text class="node-label" x="4658.0" y="136.0" text-anchor="middle" dominant-baseline="central" font-family="sans-serif" font-size="13.0" font-weight="bold" fill="#1f2937">AgentLockHooks</text>
+  <line x1="4568.0" y1="158.0" x2="4748.0" y2="158.0" stroke="#374151" stroke-width="0.8" opacity="0.4"/>
+  <text x="4576.0" y="171.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">VIEWS: WeakInstances&lt;View&gt;</text>
+  <text x="4576.0" y="186.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">SYNC_OWNERS: WeakInstances…</text>
+  <text x="4576.0" y="201.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">foreignViews: boolean</text>
+  <line x1="4568.0" y1="215.0" x2="4748.0" y2="215.0" stroke="#374151" stroke-width="0.8" opacity="0.4"/>
+  <text x="4576.0" y="228.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">readLock(ReadWriteLock): L…</text>
+  <text x="4576.0" y="243.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">writeLock(ReadWriteLock): …</text>
+  <text x="4576.0" y="258.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">readLock(ReentrantReadWrit…</text>
+  <text x="4576.0" y="273.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">writeLock(ReentrantReadWri…</text>
+  <text x="4576.0" y="288.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">remember(Lock, Object, boo…</text>
+  <text x="4576.0" y="303.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">viewOf(Lock): View</text>
+  <text x="4576.0" y="318.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">…(+52 more)</text>
 </g>
 <g id="AgentMonitorHooks">
   <title>AgentMonitorHooks [CLASS]</title>
-  <rect class="node-rect" x="4568.0" y="114.0" width="180.0" height="190.0" rx="6.0" fill="url(#grad-CLASS)" stroke="#374151" stroke-width="1.8" filter="url(#nodeShadow)"/>
-  <text class="node-label" x="4658.0" y="136.0" text-anchor="middle" dominant-baseline="central" font-family="sans-serif" font-size="13.0" font-weight="bold" fill="#1f2937">AgentMonitorHooks</text>
-  <line x1="4568.0" y1="158.0" x2="4748.0" y2="158.0" stroke="#374151" stroke-width="0.8" opacity="0.4"/>
-  <text x="4576.0" y="171.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">TIMED_OUT_CONDITION: Threa…</text>
-  <line x1="4568.0" y1="185.0" x2="4748.0" y2="185.0" stroke="#374151" stroke-width="0.8" opacity="0.4"/>
-  <text x="4576.0" y="198.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">monitorWait(Object): void</text>
-  <text x="4576.0" y="213.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">monitorWait(Object, long):…</text>
-  <text x="4576.0" y="228.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">monitorWait(Object, long, …</text>
-  <text x="4576.0" y="243.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">scheduledWait(Object): void</text>
-  <text x="4576.0" y="258.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">scheduledWait(Object, long…</text>
-  <text x="4576.0" y="273.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">scheduledWait(Object, long…</text>
-  <text x="4576.0" y="288.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">…(+31 more)</text>
+  <rect class="node-rect" x="3368.0" y="204.0" width="180.0" height="190.0" rx="6.0" fill="url(#grad-CLASS)" stroke="#374151" stroke-width="1.8" filter="url(#nodeShadow)"/>
+  <text class="node-label" x="3458.0" y="226.0" text-anchor="middle" dominant-baseline="central" font-family="sans-serif" font-size="13.0" font-weight="bold" fill="#1f2937">AgentMonitorHooks</text>
+  <line x1="3368.0" y1="248.0" x2="3548.0" y2="248.0" stroke="#374151" stroke-width="0.8" opacity="0.4"/>
+  <text x="3376.0" y="261.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">TIMED_OUT_CONDITION: Threa…</text>
+  <line x1="3368.0" y1="275.0" x2="3548.0" y2="275.0" stroke="#374151" stroke-width="0.8" opacity="0.4"/>
+  <text x="3376.0" y="288.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">monitorWait(Object): void</text>
+  <text x="3376.0" y="303.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">monitorWait(Object, long):…</text>
+  <text x="3376.0" y="318.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">monitorWait(Object, long, …</text>
+  <text x="3376.0" y="333.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">scheduledWait(Object): void</text>
+  <text x="3376.0" y="348.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">scheduledWait(Object, long…</text>
+  <text x="3376.0" y="363.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">scheduledWait(Object, long…</text>
+  <text x="3376.0" y="378.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">…(+31 more)</text>
 </g>
 <g id="AgentNativeHooks">
   <title>AgentNativeHooks [CLASS]</title>
-  <rect class="node-rect" x="3368.0" y="204.0" width="180.0" height="175.0" rx="6.0" fill="url(#grad-CLASS)" stroke="#374151" stroke-width="1.8" filter="url(#nodeShadow)"/>
-  <text class="node-label" x="3458.0" y="226.0" text-anchor="middle" dominant-baseline="central" font-family="sans-serif" font-size="13.0" font-weight="bold" fill="#1f2937">AgentNativeHooks</text>
-  <line x1="3368.0" y1="248.0" x2="3548.0" y2="248.0" stroke="#374151" stroke-width="0.8" opacity="0.4"/>
-  <text x="3376.0" y="261.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">ENTER: MethodHandle</text>
-  <text x="3376.0" y="276.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">EXIT: MethodHandle</text>
-  <line x1="3368.0" y1="290.0" x2="3548.0" y2="290.0" stroke="#374151" stroke-width="0.8" opacity="0.4"/>
-  <text x="3376.0" y="303.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">downcall(MethodHandle, Str…</text>
-  <text x="3376.0" y="318.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">nativeCall(MethodHandles.L…</text>
-  <text x="3376.0" y="333.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">enter(String): void</text>
-  <text x="3376.0" y="348.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">exit(String): void</text>
-  <text x="3376.0" y="363.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">wrap(MethodHandle, String)…</text>
+  <rect class="node-rect" x="3568.0" y="204.0" width="180.0" height="175.0" rx="6.0" fill="url(#grad-CLASS)" stroke="#374151" stroke-width="1.8" filter="url(#nodeShadow)"/>
+  <text class="node-label" x="3658.0" y="226.0" text-anchor="middle" dominant-baseline="central" font-family="sans-serif" font-size="13.0" font-weight="bold" fill="#1f2937">AgentNativeHooks</text>
+  <line x1="3568.0" y1="248.0" x2="3748.0" y2="248.0" stroke="#374151" stroke-width="0.8" opacity="0.4"/>
+  <text x="3576.0" y="261.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">ENTER: MethodHandle</text>
+  <text x="3576.0" y="276.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">EXIT: MethodHandle</text>
+  <line x1="3568.0" y1="290.0" x2="3748.0" y2="290.0" stroke="#374151" stroke-width="0.8" opacity="0.4"/>
+  <text x="3576.0" y="303.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">downcall(MethodHandle, Str…</text>
+  <text x="3576.0" y="318.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">nativeCall(MethodHandles.L…</text>
+  <text x="3576.0" y="333.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">enter(String): void</text>
+  <text x="3576.0" y="348.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">exit(String): void</text>
+  <text x="3576.0" y="363.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">wrap(MethodHandle, String)…</text>
 </g>
 <g id="AgentPoolHooks">
   <title>AgentPoolHooks [CLASS]</title>
-  <rect class="node-rect" x="3568.0" y="204.0" width="180.0" height="280.0" rx="6.0" fill="url(#grad-CLASS)" stroke="#374151" stroke-width="1.8" filter="url(#nodeShadow)"/>
-  <text class="node-label" x="3658.0" y="226.0" text-anchor="middle" dominant-baseline="central" font-family="sans-serif" font-size="13.0" font-weight="bold" fill="#1f2937">AgentPoolHooks</text>
-  <line x1="3568.0" y1="248.0" x2="3748.0" y2="248.0" stroke="#374151" stroke-width="0.8" opacity="0.4"/>
-  <text x="3576.0" y="261.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">poolLent: boolean</text>
-  <text x="3576.0" y="276.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">RETURNING: ThreadLocal&lt;Ret…</text>
-  <text x="3576.0" y="291.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">returnsSeen: boolean</text>
-  <text x="3576.0" y="306.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">REGISTRY: String</text>
-  <text x="3576.0" y="321.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">overrideSeen: boolean</text>
-  <text x="3576.0" y="336.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">OVERRIDDEN_BORROW: ThreadL…</text>
-  <text x="3576.0" y="351.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">…(+10 more)</text>
-  <line x1="3568.0" y1="365.0" x2="3748.0" y2="365.0" stroke="#374151" stroke-width="0.8" opacity="0.4"/>
-  <text x="3576.0" y="378.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">borrowStarting(): void</text>
-  <text x="3576.0" y="393.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">borrowOverridden(Object): …</text>
-  <text x="3576.0" y="408.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">lentByAnOverride(Object, O…</text>
-  <text x="3576.0" y="423.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">taken(Object, Object): void</text>
-  <text x="3576.0" y="438.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">offered(Object, Object): v…</text>
-  <text x="3576.0" y="453.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">offeredToUnconfirmedPool(O…</text>
-  <text x="3576.0" y="468.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">…(+14 more)</text>
+  <rect class="node-rect" x="3768.0" y="204.0" width="180.0" height="280.0" rx="6.0" fill="url(#grad-CLASS)" stroke="#374151" stroke-width="1.8" filter="url(#nodeShadow)"/>
+  <text class="node-label" x="3858.0" y="226.0" text-anchor="middle" dominant-baseline="central" font-family="sans-serif" font-size="13.0" font-weight="bold" fill="#1f2937">AgentPoolHooks</text>
+  <line x1="3768.0" y1="248.0" x2="3948.0" y2="248.0" stroke="#374151" stroke-width="0.8" opacity="0.4"/>
+  <text x="3776.0" y="261.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">poolLent: boolean</text>
+  <text x="3776.0" y="276.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">RETURNING: ThreadLocal&lt;Ret…</text>
+  <text x="3776.0" y="291.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">returnsSeen: boolean</text>
+  <text x="3776.0" y="306.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">REGISTRY: String</text>
+  <text x="3776.0" y="321.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">overrideSeen: boolean</text>
+  <text x="3776.0" y="336.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">OVERRIDDEN_BORROW: ThreadL…</text>
+  <text x="3776.0" y="351.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">…(+10 more)</text>
+  <line x1="3768.0" y1="365.0" x2="3948.0" y2="365.0" stroke="#374151" stroke-width="0.8" opacity="0.4"/>
+  <text x="3776.0" y="378.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">borrowStarting(): void</text>
+  <text x="3776.0" y="393.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">borrowOverridden(Object): …</text>
+  <text x="3776.0" y="408.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">lentByAnOverride(Object, O…</text>
+  <text x="3776.0" y="423.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">taken(Object, Object): void</text>
+  <text x="3776.0" y="438.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">offered(Object, Object): v…</text>
+  <text x="3776.0" y="453.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">offeredToUnconfirmedPool(O…</text>
+  <text x="3776.0" y="468.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">…(+14 more)</text>
 </g>
 <g id="AgentSharedInstanceHooks">
   <title>AgentSharedInstanceHooks [CLASS]</title>
-  <rect class="node-rect" x="3768.0" y="204.0" width="180.0" height="190.0" rx="6.0" fill="url(#grad-CLASS)" stroke="#374151" stroke-width="1.8" filter="url(#nodeShadow)"/>
-  <text class="node-label" x="3858.0" y="226.0" text-anchor="middle" dominant-baseline="central" font-family="sans-serif" font-size="11.3" font-weight="bold" fill="#1f2937">AgentSharedInstanceHooks</text>
-  <line x1="3768.0" y1="248.0" x2="3948.0" y2="248.0" stroke="#374151" stroke-width="0.8" opacity="0.4"/>
-  <text x="3776.0" y="261.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">ZLIB_CLOSE: MethodHandle</text>
-  <line x1="3768.0" y1="275.0" x2="3948.0" y2="275.0" stroke="#374151" stroke-width="0.8" opacity="0.4"/>
-  <text x="3776.0" y="288.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">format(SimpleDateFormat, D…</text>
-  <text x="3776.0" y="303.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">parse(SimpleDateFormat, St…</text>
-  <text x="3776.0" y="318.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">parse(SimpleDateFormat, St…</text>
-  <text x="3776.0" y="333.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">format(DateFormat, Date): …</text>
-  <text x="3776.0" y="348.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">parse(DateFormat, String):…</text>
-  <text x="3776.0" y="363.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">parse(DateFormat, String, …</text>
-  <text x="3776.0" y="378.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">…(+219 more)</text>
+  <rect class="node-rect" x="3968.0" y="204.0" width="180.0" height="190.0" rx="6.0" fill="url(#grad-CLASS)" stroke="#374151" stroke-width="1.8" filter="url(#nodeShadow)"/>
+  <text class="node-label" x="4058.0" y="226.0" text-anchor="middle" dominant-baseline="central" font-family="sans-serif" font-size="11.3" font-weight="bold" fill="#1f2937">AgentSharedInstanceHooks</text>
+  <line x1="3968.0" y1="248.0" x2="4148.0" y2="248.0" stroke="#374151" stroke-width="0.8" opacity="0.4"/>
+  <text x="3976.0" y="261.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">ZLIB_CLOSE: MethodHandle</text>
+  <line x1="3968.0" y1="275.0" x2="4148.0" y2="275.0" stroke="#374151" stroke-width="0.8" opacity="0.4"/>
+  <text x="3976.0" y="288.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">format(SimpleDateFormat, D…</text>
+  <text x="3976.0" y="303.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">parse(SimpleDateFormat, St…</text>
+  <text x="3976.0" y="318.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">parse(SimpleDateFormat, St…</text>
+  <text x="3976.0" y="333.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">format(DateFormat, Date): …</text>
+  <text x="3976.0" y="348.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">parse(DateFormat, String):…</text>
+  <text x="3976.0" y="363.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">parse(DateFormat, String, …</text>
+  <text x="3976.0" y="378.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">…(+219 more)</text>
 </g>
 <g id="AgentSleepHooks">
   <title>AgentSleepHooks [CLASS]</title>
-  <rect class="node-rect" x="3968.0" y="204.0" width="180.0" height="235.0" rx="6.0" fill="url(#grad-CLASS)" stroke="#374151" stroke-width="1.8" filter="url(#nodeShadow)"/>
-  <text class="node-label" x="4058.0" y="226.0" text-anchor="middle" dominant-baseline="central" font-family="sans-serif" font-size="13.0" font-weight="bold" fill="#1f2937">AgentSleepHooks</text>
-  <line x1="3968.0" y1="248.0" x2="4148.0" y2="248.0" stroke="#374151" stroke-width="0.8" opacity="0.4"/>
-  <text x="3976.0" y="261.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">DEFAULT_LOCALE: String</text>
-  <text x="3976.0" y="276.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">DEFAULT_LOCALE_DISPLAY: St…</text>
-  <text x="3976.0" y="291.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">DEFAULT_LOCALE_FORMAT: Str…</text>
-  <text x="3976.0" y="306.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">DEFAULT_TIME_ZONE: String</text>
-  <line x1="3968.0" y1="320.0" x2="4148.0" y2="320.0" stroke="#374151" stroke-width="0.8" opacity="0.4"/>
-  <text x="3976.0" y="333.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">sleep(long): void</text>
-  <text x="3976.0" y="348.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">sleepHoldingMonitor(long, …</text>
-  <text x="3976.0" y="363.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">sleep(Duration): void</text>
-  <text x="3976.0" y="378.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">sleepHoldingMonitor(Durati…</text>
-  <text x="3976.0" y="393.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">sleep(long, int): void</text>
-  <text x="3976.0" y="408.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">sleepHoldingMonitor(long, …</text>
-  <text x="3976.0" y="423.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">…(+10 more)</text>
+  <rect class="node-rect" x="4168.0" y="204.0" width="180.0" height="235.0" rx="6.0" fill="url(#grad-CLASS)" stroke="#374151" stroke-width="1.8" filter="url(#nodeShadow)"/>
+  <text class="node-label" x="4258.0" y="226.0" text-anchor="middle" dominant-baseline="central" font-family="sans-serif" font-size="13.0" font-weight="bold" fill="#1f2937">AgentSleepHooks</text>
+  <line x1="4168.0" y1="248.0" x2="4348.0" y2="248.0" stroke="#374151" stroke-width="0.8" opacity="0.4"/>
+  <text x="4176.0" y="261.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">DEFAULT_LOCALE: String</text>
+  <text x="4176.0" y="276.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">DEFAULT_LOCALE_DISPLAY: St…</text>
+  <text x="4176.0" y="291.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">DEFAULT_LOCALE_FORMAT: Str…</text>
+  <text x="4176.0" y="306.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">DEFAULT_TIME_ZONE: String</text>
+  <line x1="4168.0" y1="320.0" x2="4348.0" y2="320.0" stroke="#374151" stroke-width="0.8" opacity="0.4"/>
+  <text x="4176.0" y="333.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">sleep(long): void</text>
+  <text x="4176.0" y="348.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">sleepHoldingMonitor(long, …</text>
+  <text x="4176.0" y="363.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">sleep(Duration): void</text>
+  <text x="4176.0" y="378.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">sleepHoldingMonitor(Durati…</text>
+  <text x="4176.0" y="393.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">sleep(long, int): void</text>
+  <text x="4176.0" y="408.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">sleepHoldingMonitor(long, …</text>
+  <text x="4176.0" y="423.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">…(+10 more)</text>
 </g>
 <g id="AgentThreadHooks">
   <title>AgentThreadHooks [CLASS]</title>
-  <rect class="node-rect" x="4168.0" y="204.0" width="180.0" height="280.0" rx="6.0" fill="url(#grad-CLASS)" stroke="#374151" stroke-width="1.8" filter="url(#nodeShadow)"/>
-  <text class="node-label" x="4258.0" y="226.0" text-anchor="middle" dominant-baseline="central" font-family="sans-serif" font-size="13.0" font-weight="bold" fill="#1f2937">AgentThreadHooks</text>
-  <line x1="4168.0" y1="248.0" x2="4348.0" y2="248.0" stroke="#374151" stroke-width="0.8" opacity="0.4"/>
-  <text x="4176.0" y="261.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">EXPLICIT_DAEMON: WeakInsta…</text>
-  <text x="4176.0" y="276.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">DAEMON_BY_DESCENT: WeakIns…</text>
-  <text x="4176.0" y="291.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">BUILDER_DAEMON: WeakInstan…</text>
-  <text x="4176.0" y="306.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">CONSTRUCTED_IN_WOVEN_CODE:…</text>
-  <text x="4176.0" y="321.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">PENDING_TARGET: ThreadLoca…</text>
-  <text x="4176.0" y="336.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">TASK_RUNNERS: WeakInstance…</text>
-  <text x="4176.0" y="351.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">…(+13 more)</text>
-  <line x1="4168.0" y1="365.0" x2="4348.0" y2="365.0" stroke="#374151" stroke-width="0.8" opacity="0.4"/>
-  <text x="4176.0" y="378.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">threadWeavingInstalled(): …</text>
-  <text x="4176.0" y="393.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">lockWeavingInstalled(): vo…</text>
-  <text x="4176.0" y="408.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">locksWovenWithoutWaits(): …</text>
-  <text x="4176.0" y="423.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">isThreadWeavingInstalled()…</text>
-  <text x="4176.0" y="438.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">lockCallsUnseen(): boolean</text>
-  <text x="4176.0" y="453.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">threadStart(Thread): void</text>
-  <text x="4176.0" y="468.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">…(+51 more)</text>
+  <rect class="node-rect" x="4368.0" y="204.0" width="180.0" height="280.0" rx="6.0" fill="url(#grad-CLASS)" stroke="#374151" stroke-width="1.8" filter="url(#nodeShadow)"/>
+  <text class="node-label" x="4458.0" y="226.0" text-anchor="middle" dominant-baseline="central" font-family="sans-serif" font-size="13.0" font-weight="bold" fill="#1f2937">AgentThreadHooks</text>
+  <line x1="4368.0" y1="248.0" x2="4548.0" y2="248.0" stroke="#374151" stroke-width="0.8" opacity="0.4"/>
+  <text x="4376.0" y="261.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">EXPLICIT_DAEMON: WeakInsta…</text>
+  <text x="4376.0" y="276.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">DAEMON_BY_DESCENT: WeakIns…</text>
+  <text x="4376.0" y="291.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">BUILDER_DAEMON: WeakInstan…</text>
+  <text x="4376.0" y="306.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">CONSTRUCTED_IN_WOVEN_CODE:…</text>
+  <text x="4376.0" y="321.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">PENDING_TARGET: ThreadLoca…</text>
+  <text x="4376.0" y="336.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">TASK_RUNNERS: WeakInstance…</text>
+  <text x="4376.0" y="351.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">…(+13 more)</text>
+  <line x1="4368.0" y1="365.0" x2="4548.0" y2="365.0" stroke="#374151" stroke-width="0.8" opacity="0.4"/>
+  <text x="4376.0" y="378.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">threadWeavingInstalled(): …</text>
+  <text x="4376.0" y="393.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">lockWeavingInstalled(): vo…</text>
+  <text x="4376.0" y="408.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">locksWovenWithoutWaits(): …</text>
+  <text x="4376.0" y="423.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">isThreadWeavingInstalled()…</text>
+  <text x="4376.0" y="438.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">lockCallsUnseen(): boolean</text>
+  <text x="4376.0" y="453.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">threadStart(Thread): void</text>
+  <text x="4376.0" y="468.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">…(+53 more)</text>
 </g>
 <g id="AsyncAssert">
   <title>AsyncAssert [CLASS]</title>
-  <rect class="node-rect" x="4368.0" y="204.0" width="180.0" height="205.0" rx="6.0" fill="url(#grad-CLASS)" stroke="#374151" stroke-width="1.8" filter="url(#nodeShadow)"/>
-  <text class="node-label" x="4458.0" y="226.0" text-anchor="middle" dominant-baseline="central" font-family="sans-serif" font-size="13.0" font-weight="bold" fill="#1f2937">AsyncAssert</text>
-  <line x1="4368.0" y1="248.0" x2="4548.0" y2="248.0" stroke="#374151" stroke-width="0.8" opacity="0.4"/>
-  <text x="4376.0" y="261.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">MAX_DELIVERY_BOUND: Durati…</text>
-  <text x="4376.0" y="276.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">DEFAULT_POLL_INTERVAL: Dur…</text>
-  <line x1="4368.0" y1="290.0" x2="4548.0" y2="290.0" stroke="#374151" stroke-width="0.8" opacity="0.4"/>
-  <text x="4376.0" y="303.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">awaitUntil(Callable&lt;Boolea…</text>
-  <text x="4376.0" y="318.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">awaitUntil(Callable&lt;Boolea…</text>
-  <text x="4376.0" y="333.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">awaitUntil(Callable&lt;Boolea…</text>
-  <text x="4376.0" y="348.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">awaitUntil(Callable&lt;Boolea…</text>
-  <text x="4376.0" y="363.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">timeoutError(Duration, Str…</text>
-  <text x="4376.0" y="378.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">capture(CompletableFuture&lt;…</text>
-  <text x="4376.0" y="393.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">…(+5 more)</text>
+  <rect class="node-rect" x="4568.0" y="204.0" width="180.0" height="205.0" rx="6.0" fill="url(#grad-CLASS)" stroke="#374151" stroke-width="1.8" filter="url(#nodeShadow)"/>
+  <text class="node-label" x="4658.0" y="226.0" text-anchor="middle" dominant-baseline="central" font-family="sans-serif" font-size="13.0" font-weight="bold" fill="#1f2937">AsyncAssert</text>
+  <line x1="4568.0" y1="248.0" x2="4748.0" y2="248.0" stroke="#374151" stroke-width="0.8" opacity="0.4"/>
+  <text x="4576.0" y="261.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">MAX_DELIVERY_BOUND: Durati…</text>
+  <text x="4576.0" y="276.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">DEFAULT_POLL_INTERVAL: Dur…</text>
+  <line x1="4568.0" y1="290.0" x2="4748.0" y2="290.0" stroke="#374151" stroke-width="0.8" opacity="0.4"/>
+  <text x="4576.0" y="303.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">awaitUntil(Callable&lt;Boolea…</text>
+  <text x="4576.0" y="318.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">awaitUntil(Callable&lt;Boolea…</text>
+  <text x="4576.0" y="333.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">awaitUntil(Callable&lt;Boolea…</text>
+  <text x="4576.0" y="348.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">awaitUntil(Callable&lt;Boolea…</text>
+  <text x="4576.0" y="363.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">timeoutError(Duration, Str…</text>
+  <text x="4576.0" y="378.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">capture(CompletableFuture&lt;…</text>
+  <text x="4576.0" y="393.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">…(+5 more)</text>
 </g>
 <g id="AsyncChannelOps">
   <title>AsyncChannelOps [CLASS]</title>
-  <rect class="node-rect" x="4568.0" y="204.0" width="180.0" height="220.0" rx="6.0" fill="url(#grad-CLASS)" stroke="#374151" stroke-width="1.8" filter="url(#nodeShadow)"/>
-  <text class="node-label" x="4658.0" y="226.0" text-anchor="middle" dominant-baseline="central" font-family="sans-serif" font-size="13.0" font-weight="bold" fill="#1f2937">AsyncChannelOps</text>
-  <line x1="4568.0" y1="248.0" x2="4748.0" y2="248.0" stroke="#374151" stroke-width="0.8" opacity="0.4"/>
-  <text x="4576.0" y="261.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">MAX_QUEUED: int</text>
-  <text x="4576.0" y="276.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">QUEUED: Queue&lt;Op&gt;</text>
-  <text x="4576.0" y="291.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">SIZE: AtomicInteger</text>
-  <text x="4576.0" y="306.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">SWEEPING: ReentrantLock</text>
-  <text x="4576.0" y="321.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">seen: boolean</text>
-  <line x1="4568.0" y1="335.0" x2="4748.0" y2="335.0" stroke="#374151" stroke-width="0.8" opacity="0.4"/>
-  <text x="4576.0" y="348.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">seen(): boolean</text>
-  <text x="4576.0" y="363.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">submit(NioAsyncChannelConc…</text>
-  <text x="4576.0" y="378.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">track(NioAsyncChannelConcu…</text>
-  <text x="4576.0" y="393.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">sweep(): void</text>
-  <text x="4576.0" y="408.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">completing(NioAsyncChannel…</text>
+  <rect class="node-rect" x="3368.0" y="294.0" width="180.0" height="220.0" rx="6.0" fill="url(#grad-CLASS)" stroke="#374151" stroke-width="1.8" filter="url(#nodeShadow)"/>
+  <text class="node-label" x="3458.0" y="316.0" text-anchor="middle" dominant-baseline="central" font-family="sans-serif" font-size="13.0" font-weight="bold" fill="#1f2937">AsyncChannelOps</text>
+  <line x1="3368.0" y1="338.0" x2="3548.0" y2="338.0" stroke="#374151" stroke-width="0.8" opacity="0.4"/>
+  <text x="3376.0" y="351.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">MAX_QUEUED: int</text>
+  <text x="3376.0" y="366.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">QUEUED: Queue&lt;Op&gt;</text>
+  <text x="3376.0" y="381.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">SIZE: AtomicInteger</text>
+  <text x="3376.0" y="396.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">SWEEPING: ReentrantLock</text>
+  <text x="3376.0" y="411.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">seen: boolean</text>
+  <line x1="3368.0" y1="425.0" x2="3548.0" y2="425.0" stroke="#374151" stroke-width="0.8" opacity="0.4"/>
+  <text x="3376.0" y="438.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">seen(): boolean</text>
+  <text x="3376.0" y="453.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">submit(NioAsyncChannelConc…</text>
+  <text x="3376.0" y="468.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">track(NioAsyncChannelConcu…</text>
+  <text x="3376.0" y="483.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">sweep(): void</text>
+  <text x="3376.0" y="498.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">completing(NioAsyncChannel…</text>
 </g>
 <g id="AsyncFindings">
   <title>AsyncFindings [CLASS]</title>
@@ -1714,8 +1725,8 @@ text { font-family: 'Outfit', 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe
 </g>
 <g id="AsyncTest">
   <title>AsyncTest [CLASS]</title>
-  <rect class="node-rect" x="3368.0" y="294.0" width="180.0" height="86.0" rx="6.0" fill="url(#grad-CLASS)" stroke="#374151" stroke-width="1.8" filter="url(#nodeShadow)"/>
-  <text class="node-label" x="3458.0" y="337.0" text-anchor="middle" dominant-baseline="central" font-family="sans-serif" font-size="13.0" font-weight="bold" fill="#1f2937">AsyncTest</text>
+  <rect class="node-rect" x="3568.0" y="294.0" width="180.0" height="86.0" rx="6.0" fill="url(#grad-CLASS)" stroke="#374151" stroke-width="1.8" filter="url(#nodeShadow)"/>
+  <text class="node-label" x="3658.0" y="337.0" text-anchor="middle" dominant-baseline="central" font-family="sans-serif" font-size="13.0" font-weight="bold" fill="#1f2937">AsyncTest</text>
 </g>
 <g id="AsyncTestConfig">
   <title>AsyncTestConfig [CLASS]</title>
@@ -4433,33 +4444,33 @@ text { font-family: 'Outfit', 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe
 </g>
 <g id="AsyncTestRunner">
   <title>AsyncTestRunner [CLASS]</title>
-  <rect class="node-rect" x="3568.0" y="294.0" width="180.0" height="145.0" rx="6.0" fill="url(#grad-CLASS)" stroke="#374151" stroke-width="1.8" filter="url(#nodeShadow)"/>
-  <text class="node-label" x="3658.0" y="316.0" text-anchor="middle" dominant-baseline="central" font-family="sans-serif" font-size="13.0" font-weight="bold" fill="#1f2937">AsyncTestRunner</text>
-  <line x1="3568.0" y1="338.0" x2="3748.0" y2="338.0" stroke="#374151" stroke-width="0.8" opacity="0.4"/>
-  <text x="3576.0" y="351.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">log: Logger</text>
-  <line x1="3568.0" y1="365.0" x2="3748.0" y2="365.0" stroke="#374151" stroke-width="0.8" opacity="0.4"/>
-  <text x="3576.0" y="378.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">run(AsyncTestConfig, Body)…</text>
-  <text x="3576.0" y="393.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">run(String, AsyncTestConfi…</text>
-  <text x="3576.0" y="408.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">codeUnderTest(Body): Class…</text>
-  <text x="3576.0" y="423.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">isRunnerOrRuntime(Class&lt;?&gt;…</text>
+  <rect class="node-rect" x="3768.0" y="294.0" width="180.0" height="145.0" rx="6.0" fill="url(#grad-CLASS)" stroke="#374151" stroke-width="1.8" filter="url(#nodeShadow)"/>
+  <text class="node-label" x="3858.0" y="316.0" text-anchor="middle" dominant-baseline="central" font-family="sans-serif" font-size="13.0" font-weight="bold" fill="#1f2937">AsyncTestRunner</text>
+  <line x1="3768.0" y1="338.0" x2="3948.0" y2="338.0" stroke="#374151" stroke-width="0.8" opacity="0.4"/>
+  <text x="3776.0" y="351.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">log: Logger</text>
+  <line x1="3768.0" y1="365.0" x2="3948.0" y2="365.0" stroke="#374151" stroke-width="0.8" opacity="0.4"/>
+  <text x="3776.0" y="378.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">run(AsyncTestConfig, Body)…</text>
+  <text x="3776.0" y="393.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">run(String, AsyncTestConfi…</text>
+  <text x="3776.0" y="408.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">codeUnderTest(Body): Class…</text>
+  <text x="3776.0" y="423.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">isRunnerOrRuntime(Class&lt;?&gt;…</text>
 </g>
 <g id="BarrierFields">
   <title>BarrierFields [CLASS]</title>
-  <rect class="node-rect" x="3768.0" y="294.0" width="180.0" height="160.0" rx="6.0" fill="url(#grad-CLASS)" stroke="#374151" stroke-width="1.8" filter="url(#nodeShadow)"/>
-  <text class="node-label" x="3858.0" y="316.0" text-anchor="middle" dominant-baseline="central" font-family="sans-serif" font-size="13.0" font-weight="bold" fill="#1f2937">BarrierFields</text>
-  <line x1="3768.0" y1="338.0" x2="3948.0" y2="338.0" stroke="#374151" stroke-width="0.8" opacity="0.4"/>
-  <text x="3776.0" y="351.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">generationField: Field</text>
-  <text x="3776.0" y="366.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">lockField: Field</text>
-  <line x1="3768.0" y1="380.0" x2="3948.0" y2="380.0" stroke="#374151" stroke-width="0.8" opacity="0.4"/>
-  <text x="3776.0" y="393.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">resolve(): Field</text>
-  <text x="3776.0" y="408.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">trips(CyclicBarrier): bool…</text>
-  <text x="3776.0" y="423.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">lockOf(CyclicBarrier): Ree…</text>
-  <text x="3776.0" y="438.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">generationOf(CyclicBarrier…</text>
+  <rect class="node-rect" x="3968.0" y="294.0" width="180.0" height="160.0" rx="6.0" fill="url(#grad-CLASS)" stroke="#374151" stroke-width="1.8" filter="url(#nodeShadow)"/>
+  <text class="node-label" x="4058.0" y="316.0" text-anchor="middle" dominant-baseline="central" font-family="sans-serif" font-size="13.0" font-weight="bold" fill="#1f2937">BarrierFields</text>
+  <line x1="3968.0" y1="338.0" x2="4148.0" y2="338.0" stroke="#374151" stroke-width="0.8" opacity="0.4"/>
+  <text x="3976.0" y="351.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">generationField: Field</text>
+  <text x="3976.0" y="366.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">lockField: Field</text>
+  <line x1="3968.0" y1="380.0" x2="4148.0" y2="380.0" stroke="#374151" stroke-width="0.8" opacity="0.4"/>
+  <text x="3976.0" y="393.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">resolve(): Field</text>
+  <text x="3976.0" y="408.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">trips(CyclicBarrier): bool…</text>
+  <text x="3976.0" y="423.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">lockOf(CyclicBarrier): Ree…</text>
+  <text x="3976.0" y="438.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">generationOf(CyclicBarrier…</text>
 </g>
 <g id="BeforeEachInvocation">
   <title>BeforeEachInvocation [CLASS]</title>
-  <rect class="node-rect" x="3968.0" y="294.0" width="180.0" height="86.0" rx="6.0" fill="url(#grad-CLASS)" stroke="#374151" stroke-width="1.8" filter="url(#nodeShadow)"/>
-  <text class="node-label" x="4058.0" y="337.0" text-anchor="middle" dominant-baseline="central" font-family="sans-serif" font-size="13.0" font-weight="bold" fill="#1f2937">BeforeEachInvocation</text>
+  <rect class="node-rect" x="4168.0" y="294.0" width="180.0" height="86.0" rx="6.0" fill="url(#grad-CLASS)" stroke="#374151" stroke-width="1.8" filter="url(#nodeShadow)"/>
+  <text class="node-label" x="4258.0" y="337.0" text-anchor="middle" dominant-baseline="central" font-family="sans-serif" font-size="13.0" font-weight="bold" fill="#1f2937">BeforeEachInvocation</text>
 </g>
 <g id="BenchmarkComparator">
   <title>BenchmarkComparator [CLASS]</title>
@@ -4557,40 +4568,40 @@ text { font-family: 'Outfit', 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe
 </g>
 <g id="BodyThreadFailures">
   <title>BodyThreadFailures [CLASS]</title>
-  <rect class="node-rect" x="4168.0" y="294.0" width="180.0" height="265.0" rx="6.0" fill="url(#grad-CLASS)" stroke="#374151" stroke-width="1.8" filter="url(#nodeShadow)"/>
-  <text class="node-label" x="4258.0" y="316.0" text-anchor="middle" dominant-baseline="central" font-family="sans-serif" font-size="13.0" font-weight="bold" fill="#1f2937">BodyThreadFailures</text>
-  <line x1="4168.0" y1="338.0" x2="4348.0" y2="338.0" stroke="#374151" stroke-width="0.8" opacity="0.4"/>
-  <text x="4176.0" y="351.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">RUN: InheritableThreadLoca…</text>
-  <text x="4176.0" y="366.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">HANDED_THROW: ThreadLocal&lt;…</text>
-  <text x="4176.0" y="381.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">HANDLER: Thread.UncaughtEx…</text>
-  <text x="4176.0" y="396.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">LOCK: Object</text>
-  <text x="4176.0" y="411.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">installs: int</text>
-  <text x="4176.0" y="426.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">found: Thread.UncaughtExce…</text>
-  <line x1="4168.0" y1="440.0" x2="4348.0" y2="440.0" stroke="#374151" stroke-width="0.8" opacity="0.4"/>
-  <text x="4176.0" y="453.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">install(): void</text>
-  <text x="4176.0" y="468.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">uninstall(): void</text>
-  <text x="4176.0" y="483.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">userDefaultHandler(): Thre…</text>
-  <text x="4176.0" y="498.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">enter(AsyncTestContext): v…</text>
-  <text x="4176.0" y="513.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">exit(): void</text>
-  <text x="4176.0" y="528.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">openRunOfCallingThread(): …</text>
-  <text x="4176.0" y="543.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">…(+4 more)</text>
+  <rect class="node-rect" x="4368.0" y="294.0" width="180.0" height="265.0" rx="6.0" fill="url(#grad-CLASS)" stroke="#374151" stroke-width="1.8" filter="url(#nodeShadow)"/>
+  <text class="node-label" x="4458.0" y="316.0" text-anchor="middle" dominant-baseline="central" font-family="sans-serif" font-size="13.0" font-weight="bold" fill="#1f2937">BodyThreadFailures</text>
+  <line x1="4368.0" y1="338.0" x2="4548.0" y2="338.0" stroke="#374151" stroke-width="0.8" opacity="0.4"/>
+  <text x="4376.0" y="351.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">RUN: InheritableThreadLoca…</text>
+  <text x="4376.0" y="366.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">HANDED_THROW: ThreadLocal&lt;…</text>
+  <text x="4376.0" y="381.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">HANDLER: Thread.UncaughtEx…</text>
+  <text x="4376.0" y="396.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">LOCK: Object</text>
+  <text x="4376.0" y="411.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">installs: int</text>
+  <text x="4376.0" y="426.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">found: Thread.UncaughtExce…</text>
+  <line x1="4368.0" y1="440.0" x2="4548.0" y2="440.0" stroke="#374151" stroke-width="0.8" opacity="0.4"/>
+  <text x="4376.0" y="453.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">install(): void</text>
+  <text x="4376.0" y="468.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">uninstall(): void</text>
+  <text x="4376.0" y="483.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">userDefaultHandler(): Thre…</text>
+  <text x="4376.0" y="498.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">enter(AsyncTestContext): v…</text>
+  <text x="4376.0" y="513.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">exit(): void</text>
+  <text x="4376.0" y="528.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">openRunOfCallingThread(): …</text>
+  <text x="4376.0" y="543.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">…(+4 more)</text>
 </g>
 <g id="DetectorFailurePolicy">
   <title>DetectorFailurePolicy [CLASS]</title>
-  <rect class="node-rect" x="4368.0" y="294.0" width="180.0" height="220.0" rx="6.0" fill="url(#grad-CLASS)" stroke="#374151" stroke-width="1.8" filter="url(#nodeShadow)"/>
-  <text class="node-label" x="4458.0" y="316.0" text-anchor="middle" dominant-baseline="central" font-family="sans-serif" font-size="12.9" font-weight="bold" fill="#1f2937">DetectorFailurePolicy</text>
-  <line x1="4368.0" y1="338.0" x2="4548.0" y2="338.0" stroke="#374151" stroke-width="0.8" opacity="0.4"/>
-  <text x="4376.0" y="351.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">STRICT_PROPERTY: String</text>
-  <text x="4376.0" y="366.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">UNREADABLE_SAID: ClassValu…</text>
-  <text x="4376.0" y="381.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">FRAMES_SHOWN: int</text>
-  <line x1="4368.0" y1="395.0" x2="4548.0" y2="395.0" stroke="#374151" stroke-width="0.8" opacity="0.4"/>
-  <text x="4376.0" y="408.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">detectorFailed(String, Thr…</text>
-  <text x="4376.0" y="423.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">structuredFindingsMissing(…</text>
-  <text x="4376.0" y="438.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">structuredFindingsUnreadab…</text>
-  <text x="4376.0" y="453.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">checkedReport(Object, R): R</text>
-  <text x="4376.0" y="468.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">hasIssues(Object): boolean</text>
-  <text x="4376.0" y="483.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">keepsStructuredFindings(Ob…</text>
-  <text x="4376.0" y="498.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">…(+1 more)</text>
+  <rect class="node-rect" x="4568.0" y="294.0" width="180.0" height="220.0" rx="6.0" fill="url(#grad-CLASS)" stroke="#374151" stroke-width="1.8" filter="url(#nodeShadow)"/>
+  <text class="node-label" x="4658.0" y="316.0" text-anchor="middle" dominant-baseline="central" font-family="sans-serif" font-size="12.9" font-weight="bold" fill="#1f2937">DetectorFailurePolicy</text>
+  <line x1="4568.0" y1="338.0" x2="4748.0" y2="338.0" stroke="#374151" stroke-width="0.8" opacity="0.4"/>
+  <text x="4576.0" y="351.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">STRICT_PROPERTY: String</text>
+  <text x="4576.0" y="366.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">UNREADABLE_SAID: ClassValu…</text>
+  <text x="4576.0" y="381.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">FRAMES_SHOWN: int</text>
+  <line x1="4568.0" y1="395.0" x2="4748.0" y2="395.0" stroke="#374151" stroke-width="0.8" opacity="0.4"/>
+  <text x="4576.0" y="408.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">detectorFailed(String, Thr…</text>
+  <text x="4576.0" y="423.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">structuredFindingsMissing(…</text>
+  <text x="4576.0" y="438.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">structuredFindingsUnreadab…</text>
+  <text x="4576.0" y="453.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">checkedReport(Object, R): R</text>
+  <text x="4576.0" y="468.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">hasIssues(Object): boolean</text>
+  <text x="4576.0" y="483.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">keepsStructuredFindings(Ob…</text>
+  <text x="4576.0" y="498.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">…(+1 more)</text>
 </g>
 <g id="DeadlockDetector">
   <title>DeadlockDetector [CLASS]</title>
@@ -4611,7 +4622,7 @@ text { font-family: 'Outfit', 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe
   <text x="8870.0" y="11387.2" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">enableVirtualThreadScan():…</text>
   <text x="8870.0" y="11402.2" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">formedAfter(VirtualThreadL…</text>
   <text x="8870.0" y="11417.2" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">printThreadDump(): void</text>
-  <text x="8870.0" y="11432.2" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">…(+14 more)</text>
+  <text x="8870.0" y="11432.2" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">…(+19 more)</text>
 </g>
 <g id="VisibilityMonitor">
   <title>VisibilityMonitor [CLASS]</title>
@@ -5662,22 +5673,22 @@ text { font-family: 'Outfit', 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe
 </g>
 <g id="EndedPools">
   <title>EndedPools [CLASS]</title>
-  <rect class="node-rect" x="4568.0" y="294.0" width="180.0" height="250.0" rx="6.0" fill="url(#grad-CLASS)" stroke="#374151" stroke-width="1.8" filter="url(#nodeShadow)"/>
-  <text class="node-label" x="4658.0" y="316.0" text-anchor="middle" dominant-baseline="central" font-family="sans-serif" font-size="13.0" font-weight="bold" fill="#1f2937">EndedPools</text>
-  <line x1="4568.0" y1="338.0" x2="4748.0" y2="338.0" stroke="#374151" stroke-width="0.8" opacity="0.4"/>
-  <text x="4576.0" y="351.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">ENDS: WeakInstances&lt;End&gt;</text>
-  <text x="4576.0" y="366.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">UNCONFIGURABLE: WeakInstan…</text>
-  <text x="4576.0" y="381.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">ASKED: ThreadLocal&lt;Asked&gt;</text>
-  <text x="4576.0" y="396.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">TAKING: Set&lt;String&gt;</text>
-  <text x="4576.0" y="411.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">LEFT: ClassValue&lt;LeftToThe…</text>
-  <line x1="4568.0" y1="425.0" x2="4748.0" y2="425.0" stroke="#374151" stroke-width="0.8" opacity="0.4"/>
-  <text x="4576.0" y="438.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">endOf(ExecutorService): End</text>
-  <text x="4576.0" y="453.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">shuttingDown(ExecutorServi…</text>
-  <text x="4576.0" y="468.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">stopping(ExecutorService):…</text>
-  <text x="4576.0" y="483.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">stoppingItself(ThreadPoolE…</text>
-  <text x="4576.0" y="498.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">terminating(ThreadPoolExec…</text>
-  <text x="4576.0" y="513.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">closing(ExecutorService): …</text>
-  <text x="4576.0" y="528.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">…(+25 more)</text>
+  <rect class="node-rect" x="3368.0" y="384.0" width="180.0" height="250.0" rx="6.0" fill="url(#grad-CLASS)" stroke="#374151" stroke-width="1.8" filter="url(#nodeShadow)"/>
+  <text class="node-label" x="3458.0" y="406.0" text-anchor="middle" dominant-baseline="central" font-family="sans-serif" font-size="13.0" font-weight="bold" fill="#1f2937">EndedPools</text>
+  <line x1="3368.0" y1="428.0" x2="3548.0" y2="428.0" stroke="#374151" stroke-width="0.8" opacity="0.4"/>
+  <text x="3376.0" y="441.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">ENDS: WeakInstances&lt;End&gt;</text>
+  <text x="3376.0" y="456.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">UNCONFIGURABLE: WeakInstan…</text>
+  <text x="3376.0" y="471.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">ASKED: ThreadLocal&lt;Asked&gt;</text>
+  <text x="3376.0" y="486.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">TAKING: Set&lt;String&gt;</text>
+  <text x="3376.0" y="501.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">LEFT: ClassValue&lt;LeftToThe…</text>
+  <line x1="3368.0" y1="515.0" x2="3548.0" y2="515.0" stroke="#374151" stroke-width="0.8" opacity="0.4"/>
+  <text x="3376.0" y="528.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">endOf(ExecutorService): End</text>
+  <text x="3376.0" y="543.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">shuttingDown(ExecutorServi…</text>
+  <text x="3376.0" y="558.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">stopping(ExecutorService):…</text>
+  <text x="3376.0" y="573.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">stoppingItself(ThreadPoolE…</text>
+  <text x="3376.0" y="588.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">terminating(ThreadPoolExec…</text>
+  <text x="3376.0" y="603.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">closing(ExecutorService): …</text>
+  <text x="3376.0" y="618.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">…(+26 more)</text>
 </g>
 <g id="AsyncTestExtension">
   <title>AsyncTestExtension [CLASS]</title>
@@ -5727,229 +5738,231 @@ text { font-family: 'Outfit', 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe
 </g>
 <g id="FileChannelPaths">
   <title>FileChannelPaths [CLASS]</title>
-  <rect class="node-rect" x="3368.0" y="384.0" width="180.0" height="175.0" rx="6.0" fill="url(#grad-CLASS)" stroke="#374151" stroke-width="1.8" filter="url(#nodeShadow)"/>
-  <text class="node-label" x="3458.0" y="406.0" text-anchor="middle" dominant-baseline="central" font-family="sans-serif" font-size="13.0" font-weight="bold" fill="#1f2937">FileChannelPaths</text>
-  <line x1="3368.0" y1="428.0" x2="3548.0" y2="428.0" stroke="#374151" stroke-width="0.8" opacity="0.4"/>
-  <text x="3376.0" y="441.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">PATH_FIELD: String</text>
-  <text x="3376.0" y="456.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">ASYNC: WeakInstances&lt;Path&gt;</text>
-  <text x="3376.0" y="471.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">path: Field</text>
-  <line x1="3368.0" y1="485.0" x2="3548.0" y2="485.0" stroke="#374151" stroke-width="0.8" opacity="0.4"/>
-  <text x="3376.0" y="498.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">opened(AsynchronousFileCha…</text>
-  <text x="3376.0" y="513.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">of(AsynchronousFileChannel…</text>
-  <text x="3376.0" y="528.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">of(FileChannel): Path</text>
-  <text x="3376.0" y="543.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">field(Class&lt;?&gt;): Field</text>
+  <rect class="node-rect" x="3568.0" y="384.0" width="180.0" height="175.0" rx="6.0" fill="url(#grad-CLASS)" stroke="#374151" stroke-width="1.8" filter="url(#nodeShadow)"/>
+  <text class="node-label" x="3658.0" y="406.0" text-anchor="middle" dominant-baseline="central" font-family="sans-serif" font-size="13.0" font-weight="bold" fill="#1f2937">FileChannelPaths</text>
+  <line x1="3568.0" y1="428.0" x2="3748.0" y2="428.0" stroke="#374151" stroke-width="0.8" opacity="0.4"/>
+  <text x="3576.0" y="441.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">PATH_FIELD: String</text>
+  <text x="3576.0" y="456.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">ASYNC: WeakInstances&lt;Path&gt;</text>
+  <text x="3576.0" y="471.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">path: Field</text>
+  <line x1="3568.0" y1="485.0" x2="3748.0" y2="485.0" stroke="#374151" stroke-width="0.8" opacity="0.4"/>
+  <text x="3576.0" y="498.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">opened(AsynchronousFileCha…</text>
+  <text x="3576.0" y="513.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">of(AsynchronousFileChannel…</text>
+  <text x="3576.0" y="528.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">of(FileChannel): Path</text>
+  <text x="3576.0" y="543.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">field(Class&lt;?&gt;): Field</text>
 </g>
 <g id="FindingSink">
   <title>FindingSink [CLASS]</title>
-  <rect class="node-rect" x="3568.0" y="384.0" width="180.0" height="250.0" rx="6.0" fill="url(#grad-CLASS)" stroke="#374151" stroke-width="1.8" filter="url(#nodeShadow)"/>
-  <text class="node-label" x="3658.0" y="406.0" text-anchor="middle" dominant-baseline="central" font-family="sans-serif" font-size="13.0" font-weight="bold" fill="#1f2937">FindingSink</text>
-  <line x1="3568.0" y1="428.0" x2="3748.0" y2="428.0" stroke="#374151" stroke-width="0.8" opacity="0.4"/>
-  <text x="3576.0" y="441.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">reports: Map&lt;String,String&gt;</text>
-  <text x="3576.0" y="456.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">grades: Map&lt;String,List&lt;Gr…</text>
-  <text x="3576.0" y="471.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">severities: Map&lt;String,Iss…</text>
-  <text x="3576.0" y="486.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">notes: Map&lt;String,List&lt;Str…</text>
-  <text x="3576.0" y="501.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">messages: Map&lt;String,List&lt;…</text>
-  <line x1="3568.0" y1="515.0" x2="3748.0" y2="515.0" stroke="#374151" stroke-width="0.8" opacity="0.4"/>
-  <text x="3576.0" y="528.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">add(String, String, List&lt;G…</text>
-  <text x="3576.0" y="543.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">add(String, String, List&lt;G…</text>
-  <text x="3576.0" y="558.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">add(String, String, List&lt;G…</text>
-  <text x="3576.0" y="573.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">note(String, List&lt;String&gt;)…</text>
-  <text x="3576.0" y="588.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">reports(): Map&lt;String,Stri…</text>
-  <text x="3576.0" y="603.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">grades(): Map&lt;String,List&lt;…</text>
-  <text x="3576.0" y="618.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">…(+3 more)</text>
+  <rect class="node-rect" x="3768.0" y="384.0" width="180.0" height="250.0" rx="6.0" fill="url(#grad-CLASS)" stroke="#374151" stroke-width="1.8" filter="url(#nodeShadow)"/>
+  <text class="node-label" x="3858.0" y="406.0" text-anchor="middle" dominant-baseline="central" font-family="sans-serif" font-size="13.0" font-weight="bold" fill="#1f2937">FindingSink</text>
+  <line x1="3768.0" y1="428.0" x2="3948.0" y2="428.0" stroke="#374151" stroke-width="0.8" opacity="0.4"/>
+  <text x="3776.0" y="441.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">reports: Map&lt;String,String&gt;</text>
+  <text x="3776.0" y="456.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">grades: Map&lt;String,List&lt;Gr…</text>
+  <text x="3776.0" y="471.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">severities: Map&lt;String,Iss…</text>
+  <text x="3776.0" y="486.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">notes: Map&lt;String,List&lt;Str…</text>
+  <text x="3776.0" y="501.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">messages: Map&lt;String,List&lt;…</text>
+  <line x1="3768.0" y1="515.0" x2="3948.0" y2="515.0" stroke="#374151" stroke-width="0.8" opacity="0.4"/>
+  <text x="3776.0" y="528.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">add(String, String, List&lt;G…</text>
+  <text x="3776.0" y="543.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">add(String, String, List&lt;G…</text>
+  <text x="3776.0" y="558.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">add(String, String, List&lt;G…</text>
+  <text x="3776.0" y="573.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">note(String, List&lt;String&gt;)…</text>
+  <text x="3776.0" y="588.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">reports(): Map&lt;String,Stri…</text>
+  <text x="3776.0" y="603.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">grades(): Map&lt;String,List&lt;…</text>
+  <text x="3776.0" y="618.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">…(+3 more)</text>
 </g>
 <g id="FinishedFutures">
   <title>FinishedFutures [CLASS]</title>
-  <rect class="node-rect" x="3768.0" y="384.0" width="180.0" height="280.0" rx="6.0" fill="url(#grad-CLASS)" stroke="#374151" stroke-width="1.8" filter="url(#nodeShadow)"/>
-  <text class="node-label" x="3858.0" y="406.0" text-anchor="middle" dominant-baseline="central" font-family="sans-serif" font-size="13.0" font-weight="bold" fill="#1f2937">FinishedFutures</text>
-  <line x1="3768.0" y1="428.0" x2="3948.0" y2="428.0" stroke="#374151" stroke-width="0.8" opacity="0.4"/>
-  <text x="3776.0" y="441.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">TABLE: AtomicReferenceArra…</text>
-  <text x="3776.0" y="456.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">UNDER_WAY: AtomicReference…</text>
-  <text x="3776.0" y="471.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">DONE: String</text>
-  <text x="3776.0" y="486.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">CANCELLED_BY_HAND: WeakIns…</text>
-  <text x="3776.0" y="501.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">ASKED: ClassValue&lt;Asked&gt;</text>
-  <text x="3776.0" y="516.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">MINIMAL_STAGE: Class&lt;?&gt;</text>
-  <text x="3776.0" y="531.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">…(+4 more)</text>
-  <line x1="3768.0" y1="545.0" x2="3948.0" y2="545.0" stroke="#374151" stroke-width="0.8" opacity="0.4"/>
-  <text x="3776.0" y="558.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">slotOf(Object): int</text>
-  <text x="3776.0" y="573.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">placeOf(Object): int</text>
-  <text x="3776.0" y="588.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">begins(Completion, int): v…</text>
-  <text x="3776.0" y="603.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">ends(Completion, int): void</text>
-  <text x="3776.0" y="618.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">remember(Object, Outcome):…</text>
-  <text x="3776.0" y="633.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">outcomeOf(Object): Outcome</text>
-  <text x="3776.0" y="648.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">…(+31 more)</text>
+  <rect class="node-rect" x="3968.0" y="384.0" width="180.0" height="280.0" rx="6.0" fill="url(#grad-CLASS)" stroke="#374151" stroke-width="1.8" filter="url(#nodeShadow)"/>
+  <text class="node-label" x="4058.0" y="406.0" text-anchor="middle" dominant-baseline="central" font-family="sans-serif" font-size="13.0" font-weight="bold" fill="#1f2937">FinishedFutures</text>
+  <line x1="3968.0" y1="428.0" x2="4148.0" y2="428.0" stroke="#374151" stroke-width="0.8" opacity="0.4"/>
+  <text x="3976.0" y="441.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">TABLE: AtomicReferenceArra…</text>
+  <text x="3976.0" y="456.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">UNDER_WAY: AtomicReference…</text>
+  <text x="3976.0" y="471.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">DONE: String</text>
+  <text x="3976.0" y="486.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">CANCELLED_BY_HAND: WeakIns…</text>
+  <text x="3976.0" y="501.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">ASKED: ClassValue&lt;Asked&gt;</text>
+  <text x="3976.0" y="516.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">MINIMAL_STAGE: Class&lt;?&gt;</text>
+  <text x="3976.0" y="531.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">…(+4 more)</text>
+  <line x1="3968.0" y1="545.0" x2="4148.0" y2="545.0" stroke="#374151" stroke-width="0.8" opacity="0.4"/>
+  <text x="3976.0" y="558.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">slotOf(Object): int</text>
+  <text x="3976.0" y="573.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">placeOf(Object): int</text>
+  <text x="3976.0" y="588.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">begins(Completion, int): v…</text>
+  <text x="3976.0" y="603.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">ends(Completion, int): void</text>
+  <text x="3976.0" y="618.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">remember(Object, Outcome):…</text>
+  <text x="3976.0" y="633.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">outcomeOf(Object): Outcome</text>
+  <text x="3976.0" y="648.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">…(+31 more)</text>
 </g>
 <g id="FutureTaskRuns">
   <title>FutureTaskRuns [CLASS]</title>
-  <rect class="node-rect" x="3968.0" y="384.0" width="180.0" height="280.0" rx="6.0" fill="url(#grad-CLASS)" stroke="#374151" stroke-width="1.8" filter="url(#nodeShadow)"/>
-  <text class="node-label" x="4058.0" y="406.0" text-anchor="middle" dominant-baseline="central" font-family="sans-serif" font-size="13.0" font-weight="bold" fill="#1f2937">FutureTaskRuns</text>
-  <line x1="3968.0" y1="428.0" x2="4148.0" y2="428.0" stroke="#374151" stroke-width="0.8" opacity="0.4"/>
-  <text x="3976.0" y="441.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">RUNS: WeakInstances&lt;Future…</text>
-  <text x="3976.0" y="456.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">any: boolean</text>
-  <text x="3976.0" y="471.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">WAIT_NANOS: long</text>
-  <text x="3976.0" y="486.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">inside: List&lt;Thread&gt;</text>
-  <text x="3976.0" y="501.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">told: boolean</text>
-  <text x="3976.0" y="516.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">crowded: boolean</text>
-  <text x="3976.0" y="531.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">…(+1 more)</text>
-  <line x1="3968.0" y1="545.0" x2="4148.0" y2="545.0" stroke="#374151" stroke-width="0.8" opacity="0.4"/>
-  <text x="3976.0" y="558.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">of(Object): FutureTaskRuns</text>
-  <text x="3976.0" y="573.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">toRun(Runnable): Runnable</text>
-  <text x="3976.0" y="588.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">runAny(Runnable): void</text>
-  <text x="3976.0" y="603.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">run(FutureTask&lt;?&gt;): void</text>
-  <text x="3976.0" y="618.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">settling(FutureTask&lt;?&gt;): S…</text>
-  <text x="3976.0" y="633.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">done(FutureTask&lt;?&gt;): void</text>
-  <text x="3976.0" y="648.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">…(+7 more)</text>
+  <rect class="node-rect" x="4168.0" y="384.0" width="180.0" height="280.0" rx="6.0" fill="url(#grad-CLASS)" stroke="#374151" stroke-width="1.8" filter="url(#nodeShadow)"/>
+  <text class="node-label" x="4258.0" y="406.0" text-anchor="middle" dominant-baseline="central" font-family="sans-serif" font-size="13.0" font-weight="bold" fill="#1f2937">FutureTaskRuns</text>
+  <line x1="4168.0" y1="428.0" x2="4348.0" y2="428.0" stroke="#374151" stroke-width="0.8" opacity="0.4"/>
+  <text x="4176.0" y="441.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">RUNS: WeakInstances&lt;Future…</text>
+  <text x="4176.0" y="456.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">any: boolean</text>
+  <text x="4176.0" y="471.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">WAIT_NANOS: long</text>
+  <text x="4176.0" y="486.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">inside: List&lt;Thread&gt;</text>
+  <text x="4176.0" y="501.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">told: boolean</text>
+  <text x="4176.0" y="516.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">crowded: boolean</text>
+  <text x="4176.0" y="531.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">…(+1 more)</text>
+  <line x1="4168.0" y1="545.0" x2="4348.0" y2="545.0" stroke="#374151" stroke-width="0.8" opacity="0.4"/>
+  <text x="4176.0" y="558.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">of(Object): FutureTaskRuns</text>
+  <text x="4176.0" y="573.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">toRun(Runnable): Runnable</text>
+  <text x="4176.0" y="588.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">runAny(Runnable): void</text>
+  <text x="4176.0" y="603.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">run(FutureTask&lt;?&gt;): void</text>
+  <text x="4176.0" y="618.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">settling(FutureTask&lt;?&gt;): S…</text>
+  <text x="4176.0" y="633.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">done(FutureTask&lt;?&gt;): void</text>
+  <text x="4176.0" y="648.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">…(+7 more)</text>
 </g>
 <g id="HandedBatch">
   <title>HandedBatch [CLASS]</title>
-  <rect class="node-rect" x="4168.0" y="384.0" width="180.0" height="250.0" rx="6.0" fill="url(#grad-CLASS)" stroke="#374151" stroke-width="1.8" filter="url(#nodeShadow)"/>
-  <text class="node-label" x="4258.0" y="406.0" text-anchor="middle" dominant-baseline="central" font-family="sans-serif" font-size="13.0" font-weight="bold" fill="#1f2937">HandedBatch</text>
-  <line x1="4168.0" y1="428.0" x2="4348.0" y2="428.0" stroke="#374151" stroke-width="0.8" opacity="0.4"/>
-  <text x="4176.0" y="441.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">ended: AtomicInteger</text>
-  <text x="4176.0" y="456.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">executor: ExecutorService</text>
-  <text x="4176.0" y="471.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">given: Collection&lt;? extend…</text>
-  <text x="4176.0" y="486.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">members: List&lt;Member&gt;</text>
-  <text x="4176.0" y="501.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">aside: Object</text>
-  <line x1="4168.0" y1="515.0" x2="4348.0" y2="515.0" stroke="#374151" stroke-width="0.8" opacity="0.4"/>
-  <text x="4176.0" y="528.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">of(ExecutorService, Collec…</text>
-  <text x="4176.0" y="543.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">tasks(): Collection&lt;Callab…</text>
-  <text x="4176.0" y="558.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">waitEnded(HandedBatch): vo…</text>
-  <text x="4176.0" y="573.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">read(): int</text>
-  <text x="4176.0" y="588.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">allDone(List&lt;Future&lt;Object…</text>
-  <text x="4176.0" y="603.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">anyReturned(Object): void</text>
-  <text x="4176.0" y="618.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">…(+1 more)</text>
+  <rect class="node-rect" x="4368.0" y="384.0" width="180.0" height="265.0" rx="6.0" fill="url(#grad-CLASS)" stroke="#374151" stroke-width="1.8" filter="url(#nodeShadow)"/>
+  <text class="node-label" x="4458.0" y="406.0" text-anchor="middle" dominant-baseline="central" font-family="sans-serif" font-size="13.0" font-weight="bold" fill="#1f2937">HandedBatch</text>
+  <line x1="4368.0" y1="428.0" x2="4548.0" y2="428.0" stroke="#374151" stroke-width="0.8" opacity="0.4"/>
+  <text x="4376.0" y="441.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">progress: Progress</text>
+  <text x="4376.0" y="456.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">call: Call</text>
+  <text x="4376.0" y="471.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">executor: ExecutorService</text>
+  <text x="4376.0" y="486.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">given: Collection&lt;? extend…</text>
+  <text x="4376.0" y="501.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">members: List&lt;Member&gt;</text>
+  <text x="4376.0" y="516.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">aside: Object</text>
+  <line x1="4368.0" y1="530.0" x2="4548.0" y2="530.0" stroke="#374151" stroke-width="0.8" opacity="0.4"/>
+  <text x="4376.0" y="543.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">forAll(ExecutorService, Co…</text>
+  <text x="4376.0" y="558.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">forAny(ExecutorService, Co…</text>
+  <text x="4376.0" y="573.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">foundInterrupted(HandedTas…</text>
+  <text x="4376.0" y="588.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">tasks(): Collection&lt;Callab…</text>
+  <text x="4376.0" y="603.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">waitEnded(HandedBatch): vo…</text>
+  <text x="4376.0" y="618.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">read(): int</text>
+  <text x="4376.0" y="633.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">…(+3 more)</text>
 </g>
 <g id="Interrupts">
   <title>Interrupts [CLASS]</title>
-  <rect class="node-rect" x="4368.0" y="384.0" width="180.0" height="205.0" rx="6.0" fill="url(#grad-CLASS)" stroke="#374151" stroke-width="1.8" filter="url(#nodeShadow)"/>
-  <text class="node-label" x="4458.0" y="406.0" text-anchor="middle" dominant-baseline="central" font-family="sans-serif" font-size="13.0" font-weight="bold" fill="#1f2937">Interrupts</text>
-  <line x1="4368.0" y1="428.0" x2="4548.0" y2="428.0" stroke="#374151" stroke-width="0.8" opacity="0.4"/>
-  <text x="4376.0" y="441.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">INTERRUPTED: String</text>
-  <text x="4376.0" y="456.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">INTERRUPTS: ClassValue&lt;Boo…</text>
-  <line x1="4368.0" y1="470.0" x2="4548.0" y2="470.0" stroke="#374151" stroke-width="0.8" opacity="0.4"/>
-  <text x="4376.0" y="483.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">comingTo(Thread): void</text>
-  <text x="4376.0" y="498.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">comingToTheTaskOf(Future&lt;?…</text>
-  <text x="4376.0" y="513.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">addTo(List&lt;HappensBefore.W…</text>
-  <text x="4376.0" y="528.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">by(Object): Object</text>
-  <text x="4376.0" y="543.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">comingToTheTasksOf(Executo…</text>
-  <text x="4376.0" y="558.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">foundOn(Thread): void</text>
-  <text x="4376.0" y="573.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">…(+1 more)</text>
+  <rect class="node-rect" x="4568.0" y="384.0" width="180.0" height="220.0" rx="6.0" fill="url(#grad-CLASS)" stroke="#374151" stroke-width="1.8" filter="url(#nodeShadow)"/>
+  <text class="node-label" x="4658.0" y="406.0" text-anchor="middle" dominant-baseline="central" font-family="sans-serif" font-size="13.0" font-weight="bold" fill="#1f2937">Interrupts</text>
+  <line x1="4568.0" y1="428.0" x2="4748.0" y2="428.0" stroke="#374151" stroke-width="0.8" opacity="0.4"/>
+  <text x="4576.0" y="441.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">INTERRUPTED: String</text>
+  <text x="4576.0" y="456.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">WORKS_IN: ThreadLocal&lt;Weak…</text>
+  <text x="4576.0" y="471.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">INTERRUPTS: ClassValue&lt;Boo…</text>
+  <line x1="4568.0" y1="485.0" x2="4748.0" y2="485.0" stroke="#374151" stroke-width="0.8" opacity="0.4"/>
+  <text x="4576.0" y="498.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">worksIn(Object): void</text>
+  <text x="4576.0" y="513.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">comingTo(Thread): void</text>
+  <text x="4576.0" y="528.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">comingToTheTaskOf(Future&lt;?…</text>
+  <text x="4576.0" y="543.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">addTo(List&lt;HappensBefore.W…</text>
+  <text x="4576.0" y="558.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">by(Object): Object</text>
+  <text x="4576.0" y="573.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">comingToTheTasksOf(Executo…</text>
+  <text x="4576.0" y="588.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">…(+3 more)</text>
 </g>
 <g id="KotlinChannels">
   <title>KotlinChannels [CLASS]</title>
-  <rect class="node-rect" x="4568.0" y="384.0" width="180.0" height="250.0" rx="6.0" fill="url(#grad-CLASS)" stroke="#374151" stroke-width="1.8" filter="url(#nodeShadow)"/>
-  <text class="node-label" x="4658.0" y="406.0" text-anchor="middle" dominant-baseline="central" font-family="sans-serif" font-size="13.0" font-weight="bold" fill="#1f2937">KotlinChannels</text>
-  <line x1="4568.0" y1="428.0" x2="4748.0" y2="428.0" stroke="#374151" stroke-width="0.8" opacity="0.4"/>
-  <text x="4576.0" y="441.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">FLOW_COLLECTOR: String</text>
-  <text x="4576.0" y="456.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">SEND_CHANNEL: String</text>
-  <text x="4576.0" y="471.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">RECEIVE_CHANNEL: String</text>
-  <text x="4576.0" y="486.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">CONTINUATION: String</text>
-  <text x="4576.0" y="501.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">EMITS: ClassValue&lt;MethodHa…</text>
-  <text x="4576.0" y="516.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">SENDS: ClassValue&lt;Sending&gt;</text>
-  <text x="4576.0" y="531.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">…(+1 more)</text>
-  <line x1="4568.0" y1="545.0" x2="4748.0" y2="545.0" stroke="#374151" stroke-width="0.8" opacity="0.4"/>
-  <text x="4576.0" y="558.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">emit(Object): MethodHandle</text>
-  <text x="4576.0" y="573.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">sending(Object): Sending</text>
-  <text x="4576.0" y="588.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">receiving(Object): Receivi…</text>
-  <text x="4576.0" y="603.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">implemented(Class&lt;?&gt;, Stri…</text>
-  <text x="4576.0" y="618.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">continuation(Class&lt;?&gt;): Cl…</text>
+  <rect class="node-rect" x="3368.0" y="474.0" width="180.0" height="250.0" rx="6.0" fill="url(#grad-CLASS)" stroke="#374151" stroke-width="1.8" filter="url(#nodeShadow)"/>
+  <text class="node-label" x="3458.0" y="496.0" text-anchor="middle" dominant-baseline="central" font-family="sans-serif" font-size="13.0" font-weight="bold" fill="#1f2937">KotlinChannels</text>
+  <line x1="3368.0" y1="518.0" x2="3548.0" y2="518.0" stroke="#374151" stroke-width="0.8" opacity="0.4"/>
+  <text x="3376.0" y="531.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">FLOW_COLLECTOR: String</text>
+  <text x="3376.0" y="546.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">SEND_CHANNEL: String</text>
+  <text x="3376.0" y="561.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">RECEIVE_CHANNEL: String</text>
+  <text x="3376.0" y="576.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">CONTINUATION: String</text>
+  <text x="3376.0" y="591.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">EMITS: ClassValue&lt;MethodHa…</text>
+  <text x="3376.0" y="606.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">SENDS: ClassValue&lt;Sending&gt;</text>
+  <text x="3376.0" y="621.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">…(+1 more)</text>
+  <line x1="3368.0" y1="635.0" x2="3548.0" y2="635.0" stroke="#374151" stroke-width="0.8" opacity="0.4"/>
+  <text x="3376.0" y="648.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">emit(Object): MethodHandle</text>
+  <text x="3376.0" y="663.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">sending(Object): Sending</text>
+  <text x="3376.0" y="678.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">receiving(Object): Receivi…</text>
+  <text x="3376.0" y="693.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">implemented(Class&lt;?&gt;, Stri…</text>
+  <text x="3376.0" y="708.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">continuation(Class&lt;?&gt;): Cl…</text>
 </g>
 <g id="KotlinMutexes">
   <title>KotlinMutexes [CLASS]</title>
-  <rect class="node-rect" x="3368.0" y="474.0" width="180.0" height="280.0" rx="6.0" fill="url(#grad-CLASS)" stroke="#374151" stroke-width="1.8" filter="url(#nodeShadow)"/>
-  <text class="node-label" x="3458.0" y="496.0" text-anchor="middle" dominant-baseline="central" font-family="sans-serif" font-size="13.0" font-weight="bold" fill="#1f2937">KotlinMutexes</text>
-  <line x1="3368.0" y1="518.0" x2="3548.0" y2="518.0" stroke="#374151" stroke-width="0.8" opacity="0.4"/>
-  <text x="3376.0" y="531.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">MUTEX: String</text>
-  <text x="3376.0" y="546.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">CONTINUATION: String</text>
-  <text x="3376.0" y="561.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">CONTEXT: String</text>
-  <text x="3376.0" y="576.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">KEY: String</text>
-  <text x="3376.0" y="591.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">ELEMENT: String</text>
-  <text x="3376.0" y="606.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">JOB: String</text>
-  <text x="3376.0" y="621.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">…(+10 more)</text>
-  <line x1="3368.0" y1="635.0" x2="3548.0" y2="635.0" stroke="#374151" stroke-width="0.8" opacity="0.4"/>
-  <text x="3376.0" y="648.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">onLockWatch(KotlinMutexRee…</text>
-  <text x="3376.0" y="663.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">selectOf(Object): SelectBi…</text>
-  <text x="3376.0" y="678.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">of(Object): Binding</text>
-  <text x="3376.0" y="693.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">names(List&lt;Object&gt;): List&lt;…</text>
-  <text x="3376.0" y="708.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">suspended(Object): boolean</text>
-  <text x="3376.0" y="723.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">rethrow(Throwable): Assert…</text>
-  <text x="3376.0" y="738.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">…(+8 more)</text>
+  <rect class="node-rect" x="3568.0" y="474.0" width="180.0" height="280.0" rx="6.0" fill="url(#grad-CLASS)" stroke="#374151" stroke-width="1.8" filter="url(#nodeShadow)"/>
+  <text class="node-label" x="3658.0" y="496.0" text-anchor="middle" dominant-baseline="central" font-family="sans-serif" font-size="13.0" font-weight="bold" fill="#1f2937">KotlinMutexes</text>
+  <line x1="3568.0" y1="518.0" x2="3748.0" y2="518.0" stroke="#374151" stroke-width="0.8" opacity="0.4"/>
+  <text x="3576.0" y="531.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">MUTEX: String</text>
+  <text x="3576.0" y="546.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">CONTINUATION: String</text>
+  <text x="3576.0" y="561.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">CONTEXT: String</text>
+  <text x="3576.0" y="576.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">KEY: String</text>
+  <text x="3576.0" y="591.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">ELEMENT: String</text>
+  <text x="3576.0" y="606.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">JOB: String</text>
+  <text x="3576.0" y="621.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">…(+10 more)</text>
+  <line x1="3568.0" y1="635.0" x2="3748.0" y2="635.0" stroke="#374151" stroke-width="0.8" opacity="0.4"/>
+  <text x="3576.0" y="648.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">onLockWatch(KotlinMutexRee…</text>
+  <text x="3576.0" y="663.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">selectOf(Object): SelectBi…</text>
+  <text x="3576.0" y="678.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">of(Object): Binding</text>
+  <text x="3576.0" y="693.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">names(List&lt;Object&gt;): List&lt;…</text>
+  <text x="3576.0" y="708.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">suspended(Object): boolean</text>
+  <text x="3576.0" y="723.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">rethrow(Throwable): Assert…</text>
+  <text x="3576.0" y="738.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">…(+8 more)</text>
 </g>
 <g id="LentPipeline">
   <title>LentPipeline [CLASS]</title>
-  <rect class="node-rect" x="3568.0" y="474.0" width="180.0" height="145.0" rx="6.0" fill="url(#grad-CLASS)" stroke="#374151" stroke-width="1.8" filter="url(#nodeShadow)"/>
-  <text class="node-label" x="3658.0" y="496.0" text-anchor="middle" dominant-baseline="central" font-family="sans-serif" font-size="13.0" font-weight="bold" fill="#1f2937">LentPipeline</text>
-  <line x1="3568.0" y1="518.0" x2="3748.0" y2="518.0" stroke="#374151" stroke-width="0.8" opacity="0.4"/>
-  <text x="3576.0" y="531.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">stages: List&lt;StageSlot&gt;</text>
-  <text x="3576.0" y="546.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">active: int</text>
-  <line x1="3568.0" y1="560.0" x2="3748.0" y2="560.0" stroke="#374151" stroke-width="0.8" opacity="0.4"/>
-  <text x="3576.0" y="573.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">call(Supplier&lt;T&gt;): T</text>
-  <text x="3576.0" y="588.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">call(Function&lt;ParallelForE…</text>
-  <text x="3576.0" y="603.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">of(BaseStream&lt;?,?&gt;): LentP…</text>
+  <rect class="node-rect" x="3768.0" y="474.0" width="180.0" height="145.0" rx="6.0" fill="url(#grad-CLASS)" stroke="#374151" stroke-width="1.8" filter="url(#nodeShadow)"/>
+  <text class="node-label" x="3858.0" y="496.0" text-anchor="middle" dominant-baseline="central" font-family="sans-serif" font-size="13.0" font-weight="bold" fill="#1f2937">LentPipeline</text>
+  <line x1="3768.0" y1="518.0" x2="3948.0" y2="518.0" stroke="#374151" stroke-width="0.8" opacity="0.4"/>
+  <text x="3776.0" y="531.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">stages: List&lt;StageSlot&gt;</text>
+  <text x="3776.0" y="546.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">active: int</text>
+  <line x1="3768.0" y1="560.0" x2="3948.0" y2="560.0" stroke="#374151" stroke-width="0.8" opacity="0.4"/>
+  <text x="3776.0" y="573.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">call(Supplier&lt;T&gt;): T</text>
+  <text x="3776.0" y="588.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">call(Function&lt;ParallelForE…</text>
+  <text x="3776.0" y="603.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">of(BaseStream&lt;?,?&gt;): LentP…</text>
 </g>
 <g id="LinearizabilityChecker">
   <title>LinearizabilityChecker [CLASS]</title>
-  <rect class="node-rect" x="3768.0" y="474.0" width="180.0" height="160.0" rx="6.0" fill="url(#grad-CLASS)" stroke="#374151" stroke-width="1.8" filter="url(#nodeShadow)"/>
-  <text class="node-label" x="3858.0" y="496.0" text-anchor="middle" dominant-baseline="central" font-family="sans-serif" font-size="12.3" font-weight="bold" fill="#1f2937">LinearizabilityChecker</text>
-  <line x1="3768.0" y1="518.0" x2="3948.0" y2="518.0" stroke="#374151" stroke-width="0.8" opacity="0.4"/>
-  <text x="3776.0" y="531.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">MAX_OPERATIONS: int</text>
-  <text x="3776.0" y="546.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">DEFAULT_BUDGET: long</text>
-  <text x="3776.0" y="561.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">NO_RESPONSE: long</text>
-  <line x1="3768.0" y1="575.0" x2="3948.0" y2="575.0" stroke="#374151" stroke-width="0.8" opacity="0.4"/>
-  <text x="3776.0" y="588.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">check(List&lt;Op&gt;, Sequential…</text>
-  <text x="3776.0" y="603.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">shortestViolatingCut(List&lt;…</text>
-  <text x="3776.0" y="618.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">prefix(List&lt;Op&gt;, long): Li…</text>
+  <rect class="node-rect" x="3968.0" y="474.0" width="180.0" height="160.0" rx="6.0" fill="url(#grad-CLASS)" stroke="#374151" stroke-width="1.8" filter="url(#nodeShadow)"/>
+  <text class="node-label" x="4058.0" y="496.0" text-anchor="middle" dominant-baseline="central" font-family="sans-serif" font-size="12.3" font-weight="bold" fill="#1f2937">LinearizabilityChecker</text>
+  <line x1="3968.0" y1="518.0" x2="4148.0" y2="518.0" stroke="#374151" stroke-width="0.8" opacity="0.4"/>
+  <text x="3976.0" y="531.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">MAX_OPERATIONS: int</text>
+  <text x="3976.0" y="546.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">DEFAULT_BUDGET: long</text>
+  <text x="3976.0" y="561.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">NO_RESPONSE: long</text>
+  <line x1="3968.0" y1="575.0" x2="4148.0" y2="575.0" stroke="#374151" stroke-width="0.8" opacity="0.4"/>
+  <text x="3976.0" y="588.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">check(List&lt;Op&gt;, Sequential…</text>
+  <text x="3976.0" y="603.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">shortestViolatingCut(List&lt;…</text>
+  <text x="3976.0" y="618.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">prefix(List&lt;Op&gt;, long): Li…</text>
 </g>
 <g id="LoanNumbers">
   <title>LoanNumbers [CLASS]</title>
-  <rect class="node-rect" x="3968.0" y="474.0" width="180.0" height="220.0" rx="6.0" fill="url(#grad-CLASS)" stroke="#374151" stroke-width="1.8" filter="url(#nodeShadow)"/>
-  <text class="node-label" x="4058.0" y="496.0" text-anchor="middle" dominant-baseline="central" font-family="sans-serif" font-size="13.0" font-weight="bold" fill="#1f2937">LoanNumbers</text>
-  <line x1="3968.0" y1="518.0" x2="4148.0" y2="518.0" stroke="#374151" stroke-width="0.8" opacity="0.4"/>
-  <text x="3976.0" y="531.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">MINE: ThreadLocal&lt;LoanNumb…</text>
-  <text x="3976.0" y="546.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">last: long</text>
-  <text x="3976.0" y="561.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">current: long</text>
-  <text x="3976.0" y="576.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">outer: long</text>
-  <text x="3976.0" y="591.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">depth: int</text>
-  <line x1="3968.0" y1="605.0" x2="4148.0" y2="605.0" stroke="#374151" stroke-width="0.8" opacity="0.4"/>
-  <text x="3976.0" y="618.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">begin(boolean): void</text>
-  <text x="3976.0" y="633.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">end(): void</text>
-  <text x="3976.0" y="648.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">current(): long</text>
-  <text x="3976.0" y="663.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">push(boolean): void</text>
-  <text x="3976.0" y="678.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">pop(): void</text>
+  <rect class="node-rect" x="4168.0" y="474.0" width="180.0" height="220.0" rx="6.0" fill="url(#grad-CLASS)" stroke="#374151" stroke-width="1.8" filter="url(#nodeShadow)"/>
+  <text class="node-label" x="4258.0" y="496.0" text-anchor="middle" dominant-baseline="central" font-family="sans-serif" font-size="13.0" font-weight="bold" fill="#1f2937">LoanNumbers</text>
+  <line x1="4168.0" y1="518.0" x2="4348.0" y2="518.0" stroke="#374151" stroke-width="0.8" opacity="0.4"/>
+  <text x="4176.0" y="531.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">MINE: ThreadLocal&lt;LoanNumb…</text>
+  <text x="4176.0" y="546.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">last: long</text>
+  <text x="4176.0" y="561.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">current: long</text>
+  <text x="4176.0" y="576.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">outer: long</text>
+  <text x="4176.0" y="591.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">depth: int</text>
+  <line x1="4168.0" y1="605.0" x2="4348.0" y2="605.0" stroke="#374151" stroke-width="0.8" opacity="0.4"/>
+  <text x="4176.0" y="618.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">begin(boolean): void</text>
+  <text x="4176.0" y="633.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">end(): void</text>
+  <text x="4176.0" y="648.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">current(): long</text>
+  <text x="4176.0" y="663.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">push(boolean): void</text>
+  <text x="4176.0" y="678.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">pop(): void</text>
 </g>
 <g id="LoopbackLink">
   <title>LoopbackLink [CLASS]</title>
-  <rect class="node-rect" x="4168.0" y="474.0" width="180.0" height="280.0" rx="6.0" fill="url(#grad-CLASS)" stroke="#374151" stroke-width="1.8" filter="url(#nodeShadow)"/>
-  <text class="node-label" x="4258.0" y="496.0" text-anchor="middle" dominant-baseline="central" font-family="sans-serif" font-size="13.0" font-weight="bold" fill="#1f2937">LoopbackLink</text>
-  <line x1="4168.0" y1="518.0" x2="4348.0" y2="518.0" stroke="#374151" stroke-width="0.8" opacity="0.4"/>
-  <text x="4176.0" y="531.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">CONNECT_TIMEOUT_MILLIS: int</text>
-  <text x="4176.0" y="546.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">target: InetSocketAddress</text>
-  <text x="4176.0" y="561.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">listen: ServerSocketChannel</text>
-  <text x="4176.0" y="576.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">selector: Selector</text>
-  <text x="4176.0" y="591.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">port: int</text>
-  <text x="4176.0" y="606.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">open: Set&lt;Connection&gt;</text>
-  <text x="4176.0" y="621.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">…(+4 more)</text>
-  <line x1="4168.0" y1="635.0" x2="4348.0" y2="635.0" stroke="#374151" stroke-width="0.8" opacity="0.4"/>
-  <text x="4176.0" y="648.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">to(int): LoopbackLink</text>
-  <text x="4176.0" y="663.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">to(InetSocketAddress): Loo…</text>
-  <text x="4176.0" y="678.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">port(): int</text>
-  <text x="4176.0" y="693.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">cut(): int</text>
-  <text x="4176.0" y="708.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">cutClientSide(): int</text>
-  <text x="4176.0" y="723.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">connections(): int</text>
-  <text x="4176.0" y="738.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">…(+12 more)</text>
+  <rect class="node-rect" x="4368.0" y="474.0" width="180.0" height="280.0" rx="6.0" fill="url(#grad-CLASS)" stroke="#374151" stroke-width="1.8" filter="url(#nodeShadow)"/>
+  <text class="node-label" x="4458.0" y="496.0" text-anchor="middle" dominant-baseline="central" font-family="sans-serif" font-size="13.0" font-weight="bold" fill="#1f2937">LoopbackLink</text>
+  <line x1="4368.0" y1="518.0" x2="4548.0" y2="518.0" stroke="#374151" stroke-width="0.8" opacity="0.4"/>
+  <text x="4376.0" y="531.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">CONNECT_TIMEOUT_MILLIS: int</text>
+  <text x="4376.0" y="546.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">target: InetSocketAddress</text>
+  <text x="4376.0" y="561.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">listen: ServerSocketChannel</text>
+  <text x="4376.0" y="576.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">selector: Selector</text>
+  <text x="4376.0" y="591.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">port: int</text>
+  <text x="4376.0" y="606.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">open: Set&lt;Connection&gt;</text>
+  <text x="4376.0" y="621.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">…(+4 more)</text>
+  <line x1="4368.0" y1="635.0" x2="4548.0" y2="635.0" stroke="#374151" stroke-width="0.8" opacity="0.4"/>
+  <text x="4376.0" y="648.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">to(int): LoopbackLink</text>
+  <text x="4376.0" y="663.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">to(InetSocketAddress): Loo…</text>
+  <text x="4376.0" y="678.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">port(): int</text>
+  <text x="4376.0" y="693.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">cut(): int</text>
+  <text x="4376.0" y="708.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">cutClientSide(): int</text>
+  <text x="4376.0" y="723.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">connections(): int</text>
+  <text x="4376.0" y="738.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">…(+12 more)</text>
 </g>
 <g id="MapWalkHooks">
   <title>MapWalkHooks [CLASS]</title>
-  <rect class="node-rect" x="4368.0" y="474.0" width="180.0" height="162.0" rx="6.0" fill="url(#grad-CLASS)" stroke="#374151" stroke-width="1.8" filter="url(#nodeShadow)"/>
-  <text class="node-label" x="4458.0" y="496.0" text-anchor="middle" dominant-baseline="central" font-family="sans-serif" font-size="13.0" font-weight="bold" fill="#1f2937">MapWalkHooks</text>
-  <line x1="4368.0" y1="518.0" x2="4548.0" y2="518.0" stroke="#374151" stroke-width="0.8" opacity="0.4"/>
-  <text x="4376.0" y="531.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">detector(): NonAtomicConcu…</text>
-  <text x="4376.0" y="546.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">walked(Map&lt;?,?&gt;, Object): …</text>
-  <text x="4376.0" y="561.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">used(Object, boolean): void</text>
-  <text x="4376.0" y="576.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">underWay(Map&lt;?,?&gt;): Object</text>
-  <text x="4376.0" y="591.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">added(Object, Map&lt;?,?&gt;, Ob…</text>
-  <text x="4376.0" y="606.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">noting(Function&lt;Object,Obj…</text>
-  <text x="4376.0" y="621.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">…(+7 more)</text>
+  <rect class="node-rect" x="4568.0" y="474.0" width="180.0" height="162.0" rx="6.0" fill="url(#grad-CLASS)" stroke="#374151" stroke-width="1.8" filter="url(#nodeShadow)"/>
+  <text class="node-label" x="4658.0" y="496.0" text-anchor="middle" dominant-baseline="central" font-family="sans-serif" font-size="13.0" font-weight="bold" fill="#1f2937">MapWalkHooks</text>
+  <line x1="4568.0" y1="518.0" x2="4748.0" y2="518.0" stroke="#374151" stroke-width="0.8" opacity="0.4"/>
+  <text x="4576.0" y="531.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">detector(): NonAtomicConcu…</text>
+  <text x="4576.0" y="546.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">walked(Map&lt;?,?&gt;, Object): …</text>
+  <text x="4576.0" y="561.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">used(Object, boolean): void</text>
+  <text x="4576.0" y="576.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">underWay(Map&lt;?,?&gt;): Object</text>
+  <text x="4576.0" y="591.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">added(Object, Map&lt;?,?&gt;, Ob…</text>
+  <text x="4576.0" y="606.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">noting(Function&lt;Object,Obj…</text>
+  <text x="4576.0" y="621.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">…(+7 more)</text>
 </g>
 <g id="NoopAsyncTestListener">
   <title>NoopAsyncTestListener [CLASS]</title>
@@ -5964,36 +5977,36 @@ text { font-family: 'Outfit', 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe
 </g>
 <g id="OperationHistory">
   <title>OperationHistory [CLASS]</title>
-  <rect class="node-rect" x="4568.0" y="474.0" width="180.0" height="280.0" rx="6.0" fill="url(#grad-CLASS)" stroke="#374151" stroke-width="1.8" filter="url(#nodeShadow)"/>
-  <text class="node-label" x="4658.0" y="496.0" text-anchor="middle" dominant-baseline="central" font-family="sans-serif" font-size="13.0" font-weight="bold" fill="#1f2937">OperationHistory</text>
-  <line x1="4568.0" y1="518.0" x2="4748.0" y2="518.0" stroke="#374151" stroke-width="0.8" opacity="0.4"/>
-  <text x="4576.0" y="531.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">TICKETS: AtomicLong</text>
-  <text x="4576.0" y="546.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">MAX_OPERATIONS_PER_ROUND: …</text>
-  <text x="4576.0" y="561.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">NO_ROUND: Object</text>
-  <text x="4576.0" y="576.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">fresh: Supplier&lt;? extends …</text>
-  <text x="4576.0" y="591.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">subjects: Map&lt;Object,S&gt;</text>
-  <text x="4576.0" y="606.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">rounds: Map&lt;Object,RoundLo…</text>
-  <text x="4576.0" y="621.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">…(+10 more)</text>
-  <line x1="4568.0" y1="635.0" x2="4748.0" y2="635.0" stroke="#374151" stroke-width="0.8" opacity="0.4"/>
-  <text x="4576.0" y="648.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">of(Supplier&lt;? extends S&gt;):…</text>
-  <text x="4576.0" y="663.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">subject(): S</text>
-  <text x="4576.0" y="678.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">call(String, Object, Suppl…</text>
-  <text x="4576.0" y="693.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">run(String, Object, Runnab…</text>
-  <text x="4576.0" y="708.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">operation(String, Function…</text>
-  <text x="4576.0" y="723.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">generate(int): void</text>
-  <text x="4576.0" y="738.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">…(+32 more)</text>
+  <rect class="node-rect" x="3368.0" y="564.0" width="180.0" height="280.0" rx="6.0" fill="url(#grad-CLASS)" stroke="#374151" stroke-width="1.8" filter="url(#nodeShadow)"/>
+  <text class="node-label" x="3458.0" y="586.0" text-anchor="middle" dominant-baseline="central" font-family="sans-serif" font-size="13.0" font-weight="bold" fill="#1f2937">OperationHistory</text>
+  <line x1="3368.0" y1="608.0" x2="3548.0" y2="608.0" stroke="#374151" stroke-width="0.8" opacity="0.4"/>
+  <text x="3376.0" y="621.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">TICKETS: AtomicLong</text>
+  <text x="3376.0" y="636.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">MAX_OPERATIONS_PER_ROUND: …</text>
+  <text x="3376.0" y="651.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">NO_ROUND: Object</text>
+  <text x="3376.0" y="666.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">fresh: Supplier&lt;? extends …</text>
+  <text x="3376.0" y="681.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">subjects: Map&lt;Object,S&gt;</text>
+  <text x="3376.0" y="696.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">rounds: Map&lt;Object,RoundLo…</text>
+  <text x="3376.0" y="711.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">…(+10 more)</text>
+  <line x1="3368.0" y1="725.0" x2="3548.0" y2="725.0" stroke="#374151" stroke-width="0.8" opacity="0.4"/>
+  <text x="3376.0" y="738.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">of(Supplier&lt;? extends S&gt;):…</text>
+  <text x="3376.0" y="753.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">subject(): S</text>
+  <text x="3376.0" y="768.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">call(String, Object, Suppl…</text>
+  <text x="3376.0" y="783.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">run(String, Object, Runnab…</text>
+  <text x="3376.0" y="798.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">operation(String, Function…</text>
+  <text x="3376.0" y="813.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">generate(int): void</text>
+  <text x="3376.0" y="828.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">…(+32 more)</text>
 </g>
 <g id="Preset">
   <title>Preset [CLASS]</title>
-  <rect class="node-rect" x="3368.0" y="564.0" width="180.0" height="86.0" rx="6.0" fill="url(#grad-CLASS)" stroke="#374151" stroke-width="1.8" filter="url(#nodeShadow)"/>
-  <text class="node-label" x="3458.0" y="586.0" text-anchor="middle" dominant-baseline="central" font-family="sans-serif" font-size="13.0" font-weight="bold" fill="#1f2937">Preset</text>
-  <line x1="3368.0" y1="608.0" x2="3548.0" y2="608.0" stroke="#374151" stroke-width="0.8" opacity="0.4"/>
-  <text x="3376.0" y="621.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">enabled: Set&lt;DetectorType&gt;</text>
+  <rect class="node-rect" x="3568.0" y="564.0" width="180.0" height="86.0" rx="6.0" fill="url(#grad-CLASS)" stroke="#374151" stroke-width="1.8" filter="url(#nodeShadow)"/>
+  <text class="node-label" x="3658.0" y="586.0" text-anchor="middle" dominant-baseline="central" font-family="sans-serif" font-size="13.0" font-weight="bold" fill="#1f2937">Preset</text>
+  <line x1="3568.0" y1="608.0" x2="3748.0" y2="608.0" stroke="#374151" stroke-width="0.8" opacity="0.4"/>
+  <text x="3576.0" y="621.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">enabled: Set&lt;DetectorType&gt;</text>
 </g>
 <g id="ReceivingIterators">
   <title>ReceivingIterators [CLASS]</title>
-  <rect class="node-rect" x="3568.0" y="564.0" width="180.0" height="86.0" rx="6.0" fill="url(#grad-CLASS)" stroke="#374151" stroke-width="1.8" filter="url(#nodeShadow)"/>
-  <text class="node-label" x="3658.0" y="607.0" text-anchor="middle" dominant-baseline="central" font-family="sans-serif" font-size="13.0" font-weight="bold" fill="#1f2937">ReceivingIterators</text>
+  <rect class="node-rect" x="3768.0" y="564.0" width="180.0" height="86.0" rx="6.0" fill="url(#grad-CLASS)" stroke="#374151" stroke-width="1.8" filter="url(#nodeShadow)"/>
+  <text class="node-label" x="3858.0" y="607.0" text-anchor="middle" dominant-baseline="central" font-family="sans-serif" font-size="13.0" font-weight="bold" fill="#1f2937">ReceivingIterators</text>
 </g>
 <g id="Baseline">
   <title>Baseline [CLASS]</title>
@@ -6353,38 +6366,38 @@ text { font-family: 'Outfit', 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe
 </g>
 <g id="RunOutcomes">
   <title>RunOutcomes [CLASS]</title>
-  <rect class="node-rect" x="3768.0" y="564.0" width="180.0" height="280.0" rx="6.0" fill="url(#grad-CLASS)" stroke="#374151" stroke-width="1.8" filter="url(#nodeShadow)"/>
-  <text class="node-label" x="3858.0" y="586.0" text-anchor="middle" dominant-baseline="central" font-family="sans-serif" font-size="13.0" font-weight="bold" fill="#1f2937">RunOutcomes</text>
-  <line x1="3768.0" y1="608.0" x2="3948.0" y2="608.0" stroke="#374151" stroke-width="0.8" opacity="0.4"/>
-  <text x="3776.0" y="621.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">THREADS_NAMED: int</text>
-  <text x="3776.0" y="636.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">DUPLICATES_LISTED: int</text>
-  <text x="3776.0" y="651.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">events: ConcurrentMap&lt;Stri…</text>
-  <text x="3776.0" y="666.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">values: ConcurrentMap&lt;Obje…</text>
-  <text x="3776.0" y="681.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">callbacks: ConcurrentMap&lt;O…</text>
-  <text x="3776.0" y="696.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">states: ConcurrentMap&lt;Obje…</text>
-  <text x="3776.0" y="711.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">…(+4 more)</text>
-  <line x1="3768.0" y1="725.0" x2="3948.0" y2="725.0" stroke="#374151" stroke-width="0.8" opacity="0.4"/>
-  <text x="3776.0" y="738.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">record(String): void</text>
-  <text x="3776.0" y="753.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">recordValue(Object): void</text>
-  <text x="3776.0" y="768.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">count(String): long</text>
-  <text x="3776.0" y="783.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">assertExactlyOnce(String):…</text>
-  <text x="3776.0" y="798.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">assertAtMostOnce(String): …</text>
-  <text x="3776.0" y="813.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">assertCount(String, long):…</text>
-  <text x="3776.0" y="828.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">…(+17 more)</text>
+  <rect class="node-rect" x="3968.0" y="564.0" width="180.0" height="280.0" rx="6.0" fill="url(#grad-CLASS)" stroke="#374151" stroke-width="1.8" filter="url(#nodeShadow)"/>
+  <text class="node-label" x="4058.0" y="586.0" text-anchor="middle" dominant-baseline="central" font-family="sans-serif" font-size="13.0" font-weight="bold" fill="#1f2937">RunOutcomes</text>
+  <line x1="3968.0" y1="608.0" x2="4148.0" y2="608.0" stroke="#374151" stroke-width="0.8" opacity="0.4"/>
+  <text x="3976.0" y="621.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">THREADS_NAMED: int</text>
+  <text x="3976.0" y="636.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">DUPLICATES_LISTED: int</text>
+  <text x="3976.0" y="651.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">events: ConcurrentMap&lt;Stri…</text>
+  <text x="3976.0" y="666.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">values: ConcurrentMap&lt;Obje…</text>
+  <text x="3976.0" y="681.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">callbacks: ConcurrentMap&lt;O…</text>
+  <text x="3976.0" y="696.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">states: ConcurrentMap&lt;Obje…</text>
+  <text x="3976.0" y="711.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">…(+4 more)</text>
+  <line x1="3968.0" y1="725.0" x2="4148.0" y2="725.0" stroke="#374151" stroke-width="0.8" opacity="0.4"/>
+  <text x="3976.0" y="738.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">record(String): void</text>
+  <text x="3976.0" y="753.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">recordValue(Object): void</text>
+  <text x="3976.0" y="768.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">count(String): long</text>
+  <text x="3976.0" y="783.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">assertExactlyOnce(String):…</text>
+  <text x="3976.0" y="798.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">assertAtMostOnce(String): …</text>
+  <text x="3976.0" y="813.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">assertCount(String, long):…</text>
+  <text x="3976.0" y="828.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">…(+17 more)</text>
 </g>
 <g id="SequentialSpec">
   <title>SequentialSpec [INTERFACE]</title>
-  <rect class="node-rect" x="3968.0" y="564.0" width="180.0" height="162.0" rx="6.0" fill="url(#grad-INTERFACE)" stroke="#1d4ed8" stroke-width="1.8" filter="url(#nodeShadow)"/>
-  <text class="node-label" x="4058.0" y="577.5" text-anchor="middle" dominant-baseline="central" font-family="sans-serif" font-size="10" fill="#1d4ed8" font-style="italic">«interface»</text>
-  <text class="node-label" x="4058.0" y="592.5" text-anchor="middle" dominant-baseline="central" font-family="sans-serif" font-size="13.0" font-weight="bold" fill="#1f2937">SequentialSpec</text>
-  <line x1="3968.0" y1="608.0" x2="4148.0" y2="608.0" stroke="#1d4ed8" stroke-width="0.8" opacity="0.4"/>
-  <text x="3976.0" y="621.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">initial(): M</text>
-  <text x="3976.0" y="636.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">copy(M): M</text>
-  <text x="3976.0" y="651.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">apply(M, String, Object): …</text>
-  <text x="3976.0" y="666.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">accepts(M, String, Object,…</text>
-  <text x="3976.0" y="681.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">latestWrite(Function&lt;Objec…</text>
-  <text x="3976.0" y="696.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">loans(int): SequentialSpec…</text>
-  <text x="3976.0" y="711.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">…(+3 more)</text>
+  <rect class="node-rect" x="4168.0" y="564.0" width="180.0" height="162.0" rx="6.0" fill="url(#grad-INTERFACE)" stroke="#1d4ed8" stroke-width="1.8" filter="url(#nodeShadow)"/>
+  <text class="node-label" x="4258.0" y="577.5" text-anchor="middle" dominant-baseline="central" font-family="sans-serif" font-size="10" fill="#1d4ed8" font-style="italic">«interface»</text>
+  <text class="node-label" x="4258.0" y="592.5" text-anchor="middle" dominant-baseline="central" font-family="sans-serif" font-size="13.0" font-weight="bold" fill="#1f2937">SequentialSpec</text>
+  <line x1="4168.0" y1="608.0" x2="4348.0" y2="608.0" stroke="#1d4ed8" stroke-width="0.8" opacity="0.4"/>
+  <text x="4176.0" y="621.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">initial(): M</text>
+  <text x="4176.0" y="636.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">copy(M): M</text>
+  <text x="4176.0" y="651.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">apply(M, String, Object): …</text>
+  <text x="4176.0" y="666.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">accepts(M, String, Object,…</text>
+  <text x="4176.0" y="681.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">latestWrite(Function&lt;Objec…</text>
+  <text x="4176.0" y="696.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">loans(int): SequentialSpec…</text>
+  <text x="4176.0" y="711.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">…(+3 more)</text>
 </g>
 <g id="Detector">
   <title>Detector [INTERFACE]</title>
@@ -6433,15 +6446,15 @@ text { font-family: 'Outfit', 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe
   <text x="2128.0" y="126.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">SPIN_LIMIT: int</text>
   <text x="2128.0" y="141.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">OPEN: AtomicInteger</text>
   <text x="2128.0" y="156.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">CURRENT: ThreadLocal&lt;Worke…</text>
-  <text x="2128.0" y="171.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">…(+39 more)</text>
+  <text x="2128.0" y="171.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">…(+42 more)</text>
   <line x1="2120.0" y1="185.0" x2="2300.0" y2="185.0" stroke="#374151" stroke-width="0.8" opacity="0.4"/>
   <text x="2128.0" y="198.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">current(): Worker</text>
   <text x="2128.0" y="213.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">open(int, long): Controlle…</text>
   <text x="2128.0" y="228.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">open(int, long, int): Cont…</text>
   <text x="2128.0" y="243.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">open(int, long, int, Objec…</text>
   <text x="2128.0" y="258.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">workStarting(Object): void</text>
-  <text x="2128.0" y="273.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">point(): void</text>
-  <text x="2128.0" y="288.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">…(+70 more)</text>
+  <text x="2128.0" y="273.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">countOutside(): void</text>
+  <text x="2128.0" y="288.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">…(+72 more)</text>
 </g>
 <g id="HandleSites">
   <title>HandleSites [CLASS]</title>
@@ -6675,28 +6688,28 @@ text { font-family: 'Outfit', 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe
 </g>
 <g id="UnweavableState">
   <title>UnweavableState [CLASS]</title>
-  <rect class="node-rect" x="4168.0" y="564.0" width="180.0" height="115.0" rx="6.0" fill="url(#grad-CLASS)" stroke="#374151" stroke-width="1.8" filter="url(#nodeShadow)"/>
-  <text class="node-label" x="4258.0" y="586.0" text-anchor="middle" dominant-baseline="central" font-family="sans-serif" font-size="13.0" font-weight="bold" fill="#1f2937">UnweavableState</text>
-  <line x1="4168.0" y1="608.0" x2="4348.0" y2="608.0" stroke="#374151" stroke-width="0.8" opacity="0.4"/>
-  <text x="4176.0" y="621.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">HTTP_HEADERS: String</text>
-  <text x="4176.0" y="636.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">INHERITS: ClassValue&lt;Boole…</text>
-  <line x1="4168.0" y1="650.0" x2="4348.0" y2="650.0" stroke="#374151" stroke-width="0.8" opacity="0.4"/>
-  <text x="4176.0" y="663.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">isInheritedBy(Class&lt;?&gt;): b…</text>
+  <rect class="node-rect" x="4368.0" y="564.0" width="180.0" height="115.0" rx="6.0" fill="url(#grad-CLASS)" stroke="#374151" stroke-width="1.8" filter="url(#nodeShadow)"/>
+  <text class="node-label" x="4458.0" y="586.0" text-anchor="middle" dominant-baseline="central" font-family="sans-serif" font-size="13.0" font-weight="bold" fill="#1f2937">UnweavableState</text>
+  <line x1="4368.0" y1="608.0" x2="4548.0" y2="608.0" stroke="#374151" stroke-width="0.8" opacity="0.4"/>
+  <text x="4376.0" y="621.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">HTTP_HEADERS: String</text>
+  <text x="4376.0" y="636.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">INHERITS: ClassValue&lt;Boole…</text>
+  <line x1="4368.0" y1="650.0" x2="4548.0" y2="650.0" stroke="#374151" stroke-width="0.8" opacity="0.4"/>
+  <text x="4376.0" y="663.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">isInheritedBy(Class&lt;?&gt;): b…</text>
 </g>
 <g id="UnwrappingTaskQueue">
   <title>UnwrappingTaskQueue [CLASS]</title>
-  <rect class="node-rect" x="4368.0" y="564.0" width="180.0" height="190.0" rx="6.0" fill="url(#grad-CLASS)" stroke="#374151" stroke-width="1.8" filter="url(#nodeShadow)"/>
-  <text class="node-label" x="4458.0" y="586.0" text-anchor="middle" dominant-baseline="central" font-family="sans-serif" font-size="13.0" font-weight="bold" fill="#1f2937">UnwrappingTaskQueue</text>
-  <line x1="4368.0" y1="608.0" x2="4548.0" y2="608.0" stroke="#374151" stroke-width="0.8" opacity="0.4"/>
-  <text x="4376.0" y="621.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">queue: BlockingQueue&lt;Runna…</text>
-  <line x1="4368.0" y1="635.0" x2="4548.0" y2="635.0" stroke="#374151" stroke-width="0.8" opacity="0.4"/>
-  <text x="4376.0" y="648.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">queue(): BlockingQueue&lt;Run…</text>
-  <text x="4376.0" y="663.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">given(Runnable): Runnable</text>
-  <text x="4376.0" y="678.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">taken(Runnable): Runnable</text>
-  <text x="4376.0" y="693.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">matches(Runnable, Object):…</text>
-  <text x="4376.0" y="708.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">iterator(): Iterator&lt;Runna…</text>
-  <text x="4376.0" y="723.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">size(): int</text>
-  <text x="4376.0" y="738.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">…(+13 more)</text>
+  <rect class="node-rect" x="4568.0" y="564.0" width="180.0" height="190.0" rx="6.0" fill="url(#grad-CLASS)" stroke="#374151" stroke-width="1.8" filter="url(#nodeShadow)"/>
+  <text class="node-label" x="4658.0" y="586.0" text-anchor="middle" dominant-baseline="central" font-family="sans-serif" font-size="13.0" font-weight="bold" fill="#1f2937">UnwrappingTaskQueue</text>
+  <line x1="4568.0" y1="608.0" x2="4748.0" y2="608.0" stroke="#374151" stroke-width="0.8" opacity="0.4"/>
+  <text x="4576.0" y="621.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">queue: BlockingQueue&lt;Runna…</text>
+  <line x1="4568.0" y1="635.0" x2="4748.0" y2="635.0" stroke="#374151" stroke-width="0.8" opacity="0.4"/>
+  <text x="4576.0" y="648.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">queue(): BlockingQueue&lt;Run…</text>
+  <text x="4576.0" y="663.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">given(Runnable): Runnable</text>
+  <text x="4576.0" y="678.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">taken(Runnable): Runnable</text>
+  <text x="4576.0" y="693.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">matches(Runnable, Object):…</text>
+  <text x="4576.0" y="708.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">iterator(): Iterator&lt;Runna…</text>
+  <text x="4576.0" y="723.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">size(): int</text>
+  <text x="4576.0" y="738.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">…(+13 more)</text>
 </g>
 <rect x="11796.0" y="11688.7" width="220.0" height="124.0" rx="6" fill="#ffffff" stroke="#d1d5db" stroke-width="1" filter="url(#nodeShadow)"/>
 <text x="11812.0" y="11708.7" font-family="sans-serif" font-size="11" font-weight="bold" fill="#374151">Legend</text>
