@@ -6,9 +6,12 @@ import org.jspecify.annotations.Nullable;
 
 import java.lang.ref.Reference;
 import java.lang.ref.ReferenceQueue;
+import java.util.ArrayList;
 import java.util.Collection;
+import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.function.BinaryOperator;
 import java.util.function.Supplier;
 
 /**
@@ -67,6 +70,18 @@ public final class WeakInstances<V> {
     }
 
     /**
+     * Gives {@code instance} a state unless it has one. Drops the state of objects that were collected first.
+     *
+     * @param instance compared by reference
+     * @param state    its state if it has none
+     * @return the one it has already, {@code null} for none
+     */
+    public @Nullable V putIfAbsent(Object instance, V state) {
+        V had = get(instance);
+        return had != null ? had : states.putIfAbsent(new IdentityKey.Weak(instance, collected), state);
+    }
+
+    /**
      * Forgets the state of {@code instance}.
      *
      * @param instance compared by reference
@@ -74,6 +89,48 @@ public final class WeakInstances<V> {
      */
     public @Nullable V remove(Object instance) {
         return states.remove(new IdentityKey(instance));
+    }
+
+    /**
+     * Forgets the state of {@code instance} if it is {@code state}.
+     *
+     * @param instance compared by reference
+     * @param state    the state it is expected to have
+     * @return whether it had that state
+     */
+    public boolean remove(Object instance, V state) {
+        return states.remove(new IdentityKey(instance), state);
+    }
+
+    /**
+     * Gives {@code instance} {@code state}, or what {@code join} makes of the one it has and {@code state}. Drops the
+     * state of objects that were collected first.
+     *
+     * @param instance compared by reference
+     * @param state    its state if it has none
+     * @param join     given the state it has and {@code state}; must not use this map
+     */
+    public void merge(Object instance, V state, BinaryOperator<V> join) {
+        dropCollected();
+        states.merge(new IdentityKey.Weak(instance, collected), state, join);
+    }
+
+    /** {@return the objects that have a state and are not collected, as they are now} */
+    public List<Object> instances() {
+        dropCollected();
+        List<Object> live = new ArrayList<>();
+        for (Object key : states.keySet()) {
+            Object instance = ((IdentityKey.Weak) key).get();
+            if (instance != null) {
+                live.add(instance);
+            }
+        }
+        return live;
+    }
+
+    /** {@return whether no object has a state} */
+    public boolean isEmpty() {
+        return states.isEmpty();
     }
 
     private void dropCollected() {

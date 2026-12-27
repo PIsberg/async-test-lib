@@ -1,6 +1,11 @@
 package se.deversity.asynctest.example;
 
+import se.deversity.asynctest.AsyncTest;
+import se.deversity.asynctest.AsyncTestContext;
+import se.deversity.asynctest.DetectorType;
+import se.deversity.asynctest.FailOn;
 import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.Disabled;
 import org.junit.jupiter.api.Test;
 import java.util.concurrent.*;
 import java.util.concurrent.atomic.AtomicBoolean;
@@ -8,11 +13,6 @@ import static org.junit.jupiter.api.Assertions.*;
 
 /**
  * Demonstrates the FutureIgnoredDetector (Phase 12).
- *
- * ============================================================
- * NOTE: FutureIgnoredDetector ships in async-test-lib 0.10.0.
- * This example targets 0.10.0 so it compiles from Maven Central.
- * ============================================================
  *
  * THE BUG: An event bus submits background tasks but discards the
  * returned Future. When a submitted task throws an exception the
@@ -22,7 +22,7 @@ import static org.junit.jupiter.api.Assertions.*;
  * WHY @Test PASSES: The test only checks visible side effects, not
  * whether the submitted Future completed successfully.
  *
- * WHY @AsyncTest DETECTS THE BUG (0.10.0): The detector flags every
+ * WHY @AsyncTest DETECTS THE BUG: The detector flags every
  * Future that was submitted but never had get/isDone called on it.
  */
 class FutureIgnoredTest {
@@ -77,24 +77,22 @@ class FutureIgnoredTest {
     }
 
     // =========================================================================
-    // Part 2: Upgrade to @AsyncTest (0.10.0) to detect the bug
-    //
-    // @AsyncTest(threads = 4, invocations = 3, timeoutMs = 5000, includes = DetectorType.FUTURE_IGNORED)
+    // Part 2: @AsyncTest, where the detector reports the bug
     // =========================================================================
 
-    @Test
-    void part2_detectIgnoredFuture_placeholder() {
-        // After upgrading to 0.10.0, replace with:
-        //
-        //   var d = AsyncTestContext.futureIgnoredDetector();
-        //   Future<?> f = executor.submit(() -> { /* task */ });
-        //   d.recordSubmit(f, "orderProcessor", Thread.currentThread());
-        //   // BUG: no recordInspect call, no f.get()
-        //
-        // The detector will report "Future for task 'orderProcessor' submitted by
-        // thread '...' was never inspected — exceptions thrown by the task are
-        // silently swallowed."
-        assertTrue(true, "Placeholder — see comments above");
+    /**
+     * The handler fails and nobody asks its Future. publish() drops the Future inside the bus, so the
+     * test submits the same way and records the Future it then ignores.
+     */
+    @Disabled("Remove @Disabled to see the bug reported by FutureIgnoredDetector")
+    @AsyncTest(threads = 4, invocations = 3, failOn = FailOn.LOW,
+            includes = DetectorType.FUTURE_IGNORED)
+    void part2_detectsIgnoredFuture() {
+        Future<?> ignored = executor.submit(() -> {
+            throw new IllegalStateException("handler failed");
+        });
+        AsyncTestContext.futureIgnoredDetector()
+                .recordSubmit(ignored, "EventBus.publish", Thread.currentThread());
     }
 
     // =========================================================================
@@ -107,6 +105,20 @@ class FutureIgnoredTest {
         EventBus bus = new EventBus(executor);
         Future<?> f = bus.publishTracked(() -> handled.set(true));
         f.get(5, TimeUnit.SECONDS); // properly wait + retrieve any exception
+        assertTrue(handled.get());
+    }
+
+    /** The same run on the fixed code, with the same detector listening: no finding. */
+    @AsyncTest(threads = 4, invocations = 3, failOn = FailOn.LOW,
+            includes = DetectorType.FUTURE_IGNORED)
+    void part3_fixed_futureInspected_concurrent() throws Exception {
+        Thread worker = Thread.currentThread();
+        AtomicBoolean handled = new AtomicBoolean(false);
+        var detector = AsyncTestContext.futureIgnoredDetector();
+        Future<?> f = new EventBus(executor).publishTracked(() -> handled.set(true));
+        detector.recordSubmit(f, "EventBus.publishTracked", worker);
+        detector.recordInspect(f, worker);
+        f.get(5, TimeUnit.SECONDS);
         assertTrue(handled.get());
     }
 }

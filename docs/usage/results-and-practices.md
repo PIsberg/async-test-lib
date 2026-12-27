@@ -75,8 +75,12 @@ and one you can debug. A woven monitor or `ReentrantLock` held by a paused worke
 anything: the schedule knows the holder and runs another worker. When a worker blocked without
 reaching a point (on a lock the schedule does not track, a sleep, a `get`) it left the schedule
 until its next point, and the line says how many times
-that happened, since only a round without such an escape is guaranteed to replay. Each round's
-`runner.schedule.round` event at DEBUG carries the same count as `escapes=`, and `fallbacks=`, the
+that happened, since only a round without such an escape is guaranteed to replay. The line also says how
+many times work started on a thread the schedule does not control while the round was open: a task of a
+scheduler, a timer, an `invokeAll`, a completion service or a fork/join pool, or a stage of a future that
+ran on a pool thread. It interleaves as the machine has it, so such a round need not replay either
+([#2297](https://github.com/PIsberg/async-test-lib/issues/2297)); a timeout that never fires costs nothing. Each round's
+`runner.schedule.round` event at DEBUG carries the same counts as `escapes=` and `outside=`, and `fallbacks=`, the
 times every ready worker waited on a lock the schedule saw held, so it ran one of them anyway.
 
 #### Repeating the whole run
@@ -104,7 +108,7 @@ to replay the failed round alone.
 
 Keep `threads`, `invocations`, `controlledSchedule` and `scheduleDepth` as they were (a line names a depth that is not 3); the line gives the thread count,
 which tells one `threadCounts` entry's run from another's. Either line says so when a worker
-left the schedule at any time in the run, since the replay may then interleave differently. Without
+left the schedule, or work started beside it, at any time in the run, since the replay may then interleave differently. Without
 `controlledSchedule` a run that completed prints nothing; `runner.config` at DEBUG logs `runSeed=` for
 every run. `runSeed` and `replaySeed` cannot both be set.
 

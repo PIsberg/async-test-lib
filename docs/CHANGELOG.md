@@ -467,6 +467,43 @@ Releases 1.13.2 and older are in [CHANGELOG-ARCHIVE.md](CHANGELOG-ARCHIVE.md).
 
 ### Fixed
 
+- **The second of two threads that each bring a half is not reported for putting them together** (#2292). With `fields=true`,
+  `left = compute(); if (!first.compareAndSet(false, true)) use(left, right);` was a race on both halves, in every run: a swap from 0 to 1 is how a
+  lock is taken, and a lost one ordered nobody. A thread that loses and goes on without the lock now comes after what the winner had done before
+  its swap, not after what it does since. One that takes the lock later still comes after nobody.
+
+- **A drain loop, a countdown or a reference count behind a `VarHandle` is read as one behind an `AtomicInteger` is** (#2292). What the loop
+  touches between `(int) WIP.getAndAdd(this, 1) == 0` and the step back to zero was reported as a race, and so was what the last of a
+  `getAndAdd(this, -1)` countdown reads. A `getAndAddAcquire` may take the loop and a `getAndAddRelease` give it up. Both rules hold for
+  `int` and `long` fields.
+
+- **A seed is no longer offered for replay when the round raced work the schedule does not control** (#2297). Under
+  `controlledSchedule = true`, a task handed to a `ScheduledExecutorService`, a `Timer`, an `invokeAll`, a completion
+  service or a fork/join pool, or a stage of a future, runs on a pool thread beside the workers. When it was done before
+  anyone waited for it no worker left the schedule, and the failure line said its seed replays the interleaving, which
+  it need not. The line now says how many times such work started while the round was open, and `runner.schedule.round`
+  counts it as `outside=`. A timeout that never fires costs a round nothing. Work still running from an earlier round
+  is not counted (#2308).
+
+- **An atomic updated in turns is no longer reported as a lost update** (#2300). With `fields=true`,
+  `AtomicNonAtomicUpdateDetector` reported `n.set(n.get() + 1)` in two tasks of which the second was submitted after a
+  `get()` of the first, or in a thread started after a `join()` of another: it counted two threads of a round and did
+  not ask whether one update was over before the other began. It now drops a pair that came before the other's read,
+  when something other than the atomic says so. A thread that reads the atomic is ordered after whoever stored the
+  value, so that order alone would hide two workers that race and happen not to overlap; they are still reported.
+  Under `controlledSchedule`, `AtomicReference.get` and the `long` updater and `VarHandle` reads are now recorded
+  after the scheduling point, as `AtomicInteger.get` is, so another thread's update made at that point no longer
+  counts as one between the read and what follows it.
+
+- **Thirteen examples demonstrate their detectors again** (#2304). In examples 10 to 20 the `@AsyncTest` was commented
+  out until a release that shipped long ago, and most ran `assertTrue(true)` instead, under READMEs that quoted reports
+  the library never printed. Examples 02, 04 and 10 to 20 now have a demonstration that runs once `@Disabled` is
+  removed and fails on its own detector's finding, and nine of them an enabled twin on the fixed code. The READMEs
+  quote the real reports. Example 02 no longer says that `VisibilityMonitor` recognises a missing `volatile`: it reports
+  that two threads recorded different values in one round. Example 04's service clears its user when a request
+  succeeds, as its comments said. Example 16 compiles on JDK 26 and later, which have no `Thread.stop()`. A new gate in
+  `ExampleCoverageTest` requires every detector to be used by the code of an example, comments not counted.
+
 - **Example 157 no longer times out on a busy machine** (#2303). It put its 10 ms deadline on an attempt whose thread might
   not have started. A `CompletableFuture` that times out before its task starts never runs the task, so each such round
   waited 10 seconds for an attempt that did not exist. The deadline now goes on once the attempt runs.
@@ -526,6 +563,32 @@ Releases 1.13.2 and older are in [CHANGELOG-ARCHIVE.md](CHANGELOG-ARCHIVE.md).
   after the `shutdown()` comes before whoever finds the pool ended. A handler that a shut-down pool calls with a refused task comes after the shutdown too. And `((Future<?>) task).cancel(false)` on what `shutdownNow()` handed back comes
   after the task's last run.
 
+- **A `FutureTask` orders whoever finds it done after what made it done, and after no more** (#2299). In a subclass that went on after
+  `super.run()`, `super.set(value)` or `super.setException(e)`, or a `Thread` subclass that did after the `super.run()` that ran the task, the agent took
+  that for part of the run. A reader was ordered after it if it ended within 100 ms, which hid a race with it, and after nothing if it took longer, so
+  correct code was reported. A task that another thread settled with `set` or `setException`, and one run through `Executors.callable(task)`, ordered nobody.
+
+- **A finished task taken out of a queue orders the one that takes it after whoever put it there, and no longer after its work** (#2298). A
+  thread that polled a `FutureTask` or a fork/join task out of a `BlockingQueue` was ordered after its `run()` or `compute()` too, and one that polled a
+  `CompletableFuture` after whoever completed or cancelled it, though it had not asked whether it was done. That hid a race with the work. It is
+  ordered after that once it asks.
+
+- **What the predicate of a `removeIf` and the function of a `replaceAll` read is ordered after whoever put it there** (#2298). With
+  `collections=true` and a concurrent collection or map, an element's fields read there were reported as a race, and so was the read of an
+  element that a `replaceAll` had stored.
+
+- **Whoever sees a future in the queue of an `ExecutorCompletionService` comes after its work, without taking it** (#2298): by a `peek()`, a for-each,
+  `forEach`, `stream()`, `toArray()` or `removeIf`.
+
+- **`Headers` of the JDK's HTTP server shared by threads without a lock are reported** (#2298), for their `get`, `put` and `remove` as for a
+  `HashMap`'s, with `collections=true`. `add`, `set` and `getFirst` are not followed.
+
+- **More ways to find a pool shut down order the one that does** (#2294). A read after `stage.join()` failed, since the pool
+  of a `thenApplyAsync(fn, pool)` was shut down and refused the function, was reported as a race with what was done before the
+  shutdown. So was one after a pool asked itself with `super.isShutdown()`, `super.isTerminating()` or `super.isTerminated()`, and one of what a pool's own `close()`
+  does before `super.close()`, its `shutdownNow()` between its `shutdown()` and `super.shutdownNow()`, or its `terminated()`, once the
+  pool has ended. A stage that a full pool refused, or whose function failed, orders nobody by a later shutdown.
+
 - **An unchecked poll of a thread that is then started or joined is reported.** `if (!queue.isEmpty()) queue.poll().start();` with `collections=true`:
   the agent took the hook for `start()` for a test of what the poll returned.
 
@@ -546,6 +609,12 @@ Releases 1.13.2 and older are in [CHANGELOG-ARCHIVE.md](CHANGELOG-ARCHIVE.md).
 
 - **`Timer.schedule` no longer throws when the task's `hashCode()` does.** The agent kept scheduled tasks in a map by their own hash. It goes by
   identity now, so two tasks that equal each other are two as well.
+
+- **The agent asks no thread, lock, phaser, pool, job or thread-local of the program for its `hashCode()` or `equals()`** (#2295). Twenty
+  maps of the hooks and the ordering model did, so a `Thread` or a `Lock` whose `hashCode()` throws made `start()` or `readLock()` throw under the
+  agent, and two threads that equal each other were one to the ordering model: a race between them went unreported. They go by
+  identity now. Some detectors still key what they record by the object itself, `CountDownLatchDetector` and
+  `MissedSignalDetector` among them.
 
 - **A `VarHandle` publishes whatever it is a handle of** (#1317). With `fields=true` only a handle of an `int`, a `long` or a reference
   field ordered anybody. `READY.setRelease(this, true)` and a `getAcquire` that finds it, a hand-off through a `byte`, a `double`,

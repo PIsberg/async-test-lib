@@ -46,18 +46,23 @@ final class NumberSwaps {
         LockWords.acquireOpening(owner, field); // before the swap too, for one who sees the 1 while this thread is stalled
         kind.moving(owner, field, 0L, 1L);
         HappensBefore.swappingValue(owner, field, 1L, released);
+        boolean won;
         try {
-            boolean won = swap.getAsBoolean();
+            won = swap.getAsBoolean();
             if (won) {
                 LockWords.taken(owner, field);
                 if (slot != null && slot.getAsLong() != 1L) {
                     LockWords.lost(owner, field, true); // another thread moved it on, and noted that, before this one had noted its 1
                 }
             }
-            return won;
         } finally {
             HappensBefore.swapEnded();
         }
+        if (!won && slot != null) {
+            long now = slot.getAsLong(); // it lost to whoever came in between, and that one may have let go by now
+            LockWords.missed(owner, field, now == 0L ? 1L : now, released);
+        }
+        return won;
     }
 
     /**
@@ -91,6 +96,9 @@ final class NumberSwaps {
             }
             kind.moving(owner, field, expected, update);
             boolean won = swapValueOnce(owner, field, expected, update, reads, own, released, swap);
+            if (won && reads) {
+                kind.moved(owner, field, expected, update);
+            }
             if (won || slot == null || !reads) {
                 return won;
             }
@@ -100,7 +108,7 @@ final class NumberSwaps {
     /** What holds a number a hook swaps. */
     enum NumberIn {
 
-        /** An {@code AtomicBoolean}, or an element of an {@code AtomicIntegerArray} or {@code AtomicLongArray}. */
+        /** An {@code AtomicBoolean}, an element of an array, or a field that holds no {@code int} or {@code long}: nothing is counted in it. */
         ATOMIC,
 
         /** An {@code AtomicInteger} or {@code AtomicLong}, which may count something. */
@@ -109,17 +117,29 @@ final class NumberSwaps {
         /** A field an updater reaches, which may count something, or say who runs a drain loop. */
         UPDATED_FIELD,
 
-        /** A field a {@code VarHandle} reaches. */
+        /** An {@code int} or {@code long} field a {@code VarHandle} reaches, which may do the same (#2292). */
         HANDLED_FIELD;
 
         /** Called before a swap that the slot, as far as is known, lets win. */
         void moving(@Nullable Object owner, @Nullable String field, long expected, long update) {
-            if (this == UPDATED_FIELD) {
+            if (isField()) {
                 PublishingUpdates.giveUpSlot(owner, field, expected, update);
             }
-            if (this == UPDATED_FIELD || this == COUNTER) {
+            if (this != ATOMIC) {
                 HappensBefore.raising(owner, field, expected, update);
             }
+        }
+
+        /** Called after a swap that won and read what it expected. An atomic's hooks do this themselves, and so do not here. */
+        void moved(@Nullable Object owner, String field, long expected, long update) {
+            if (isField()) {
+                PublishingUpdates.takeSlotFromZero(owner, field, expected, update);
+                HappensBefore.counted(owner, field, expected, update);
+            }
+        }
+
+        private boolean isField() {
+            return this == UPDATED_FIELD || this == HANDLED_FIELD;
         }
     }
 

@@ -63,7 +63,8 @@ import java.util.concurrent.locks.ReentrantReadWriteLock;
  * notice, mark it escaped and hand the round to the next; it rejoins at its next point. That keeps
  * a round live, but an escaped worker runs alongside the next one until then, so the round is no
  * longer guaranteed to replay. Each escape is counted, and {@link Summary#escapes()} is how the
- * runner knows whether a seed it prints replays exactly.
+ * runner knows whether a seed it prints replays exactly, together with {@link Summary#outside()}, the
+ * work that started on a thread the round does not control ({@link #workStarting}).
  *
  * <p>Points come from the agent's field-access hooks, from every hook that replaces a collection,
  * concurrency-utility, shared-instance or atomic call (#1023, kept true by the agent module's
@@ -125,6 +126,9 @@ public final class ControlledSchedule {
 
     private record Adoption(ControlledSchedule schedule, int slot) {}
 
+    /** The open round of each run, by the run itself, for {@link #workStarting}. */
+    private static final Map<Object, ControlledSchedule> ROUNDS = new ConcurrentHashMap<>();
+
     /** A lock {@code slot} held {@code holds} times before a wait that released it. */
     private record LetGo(int slot, Object held, int holds) {}
 
@@ -153,13 +157,29 @@ public final class ControlledSchedule {
      * @param seed     the round's replay seed
      * @param steps    scheduling points the workers reached while running
      * @param switches times the round changed hands
-     * @param escapes  times a worker stopped running without reaching a point; zero means the seed
-     *                 replays this round's interleaving exactly
+     * @param escapes  times a worker stopped running without reaching a point; zero, with nothing
+     *                 outside, means the seed replays this round's interleaving exactly
      * @param fallbacks times the round went to a worker waiting on a lock the schedule saw held,
      *                 because every ready worker was (#1048); the schedule's record may be stale,
      *                 or the body deadlocked
+     * @param outside  times work of the run started on a thread this round does not control while it
+     *                 was open (#2297): a scheduled, batch, completion-service or fork/join task, or a
+     *                 stage of a future. Not zero, the seed need not replay the round either
      */
-    public record Summary(long seed, long steps, int switches, int escapes, int fallbacks) {
+    public record Summary(long seed, long steps, int switches, int escapes, int fallbacks, int outside) {
+
+        /**
+         * A summary with nothing started outside, the shape before #2297.
+         *
+         * @param seed      the round's replay seed
+         * @param steps     scheduling points the workers reached while running
+         * @param switches  times the round changed hands
+         * @param escapes   times a worker stopped running without reaching a point
+         * @param fallbacks times the round went to a worker waiting on a lock the schedule saw held
+         */
+        public Summary(long seed, long steps, int switches, int escapes, int fallbacks) {
+            this(seed, steps, switches, escapes, fallbacks, 0);
+        }
 
         /**
          * A summary with no fallbacks, the shape before #1048.
@@ -170,7 +190,7 @@ public final class ControlledSchedule {
          * @param escapes  times a worker stopped running without reaching a point
          */
         public Summary(long seed, long steps, int switches, int escapes) {
-            this(seed, steps, switches, escapes, 0);
+            this(seed, steps, switches, escapes, 0, 0);
         }
     }
 
@@ -229,6 +249,10 @@ public final class ControlledSchedule {
     private int switches;
     private int escapes;
     private int fallbacks;
+    /** Pieces of the run's work that started beside the round (#2297). No grant reads it. Lock held. */
+    private int outside;
+    /** The run this is a round of, as {@link #open(int, long, int, Object)} was told, or {@code null}. */
+    private @Nullable Object run;
     /** Volatile: {@link #current} reads it outside the lock, on any thread. */
     private volatile boolean closed;
     /**
@@ -309,6 +333,53 @@ public final class ControlledSchedule {
         ControlledSchedule schedule = new ControlledSchedule(workers, seed, depth);
         OPEN.incrementAndGet();
         return schedule;
+    }
+
+    /**
+     * Opens the schedule for one round of a run whose work is reported to {@link #workStarting}.
+     *
+     * @param workers the round's worker count
+     * @param seed    the round's replay seed
+     * @param depth   PCT's bug depth
+     * @param run     what the run's work names it by; it has one round open at a time
+     * @return the round's schedule
+     * @since 1.17.0
+     */
+    public static ControlledSchedule open(int workers, long seed, int depth, Object run) {
+        ControlledSchedule schedule = open(workers, seed, depth);
+        schedule.run = run;
+        ROUNDS.put(run, schedule);
+        return schedule;
+    }
+
+    /**
+     * Counts work of {@code run} that starts on a thread the run's open round does not control: a task
+     * a scheduler, a batch, a completion service or a fork/join pool runs, or a stage of a future. It
+     * interleaves with the workers as the machine has it, so the seed need not replay the round,
+     * although no worker escaped (#2297). Counted where it starts, not where it is handed over: a
+     * timeout that never fires costs a round nothing. Work a worker or an adopted task runs itself
+     * is part of that one's turn, and a thread the round adopted joins it at its first point.
+     *
+     * @param run what {@link #open(int, long, int, Object)} was told
+     */
+    public static void workStarting(Object run) {
+        if (OPEN.get() == 0) {
+            return;
+        }
+        ControlledSchedule round = ROUNDS.get(run);
+        if (round == null || ADOPTED.containsKey(Thread.currentThread())) {
+            return;
+        }
+        Worker worker = current();
+        if (worker != null && worker.schedule == round) { // NOPMD CompareObjectsWithEquals - identity
+            return;
+        }
+        round.lock.lock();
+        try {
+            round.outside++;
+        } finally {
+            round.lock.unlock();
+        }
     }
 
     /**
@@ -737,6 +808,9 @@ public final class ControlledSchedule {
             lock.unlock();
         }
         ADOPTED.values().removeIf(adoption -> adoption.schedule() == this); // NOPMD - identity
+        if (run != null) {
+            ROUNDS.remove(run);
+        }
         OPEN.decrementAndGet();
     }
 
@@ -744,7 +818,7 @@ public final class ControlledSchedule {
     public Summary summary() {
         lock.lock();
         try {
-            return new Summary(seed, steps, switches, escapes, fallbacks);
+            return new Summary(seed, steps, switches, escapes, fallbacks, outside);
         } finally {
             lock.unlock();
         }

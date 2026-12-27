@@ -1,16 +1,16 @@
 package se.deversity.asynctest.example;
 
+import se.deversity.asynctest.AsyncTest;
+import se.deversity.asynctest.AsyncTestContext;
+import se.deversity.asynctest.DetectorType;
+import se.deversity.asynctest.FailOn;
+import org.junit.jupiter.api.Disabled;
 import org.junit.jupiter.api.Test;
 import java.util.concurrent.atomic.AtomicInteger;
 import static org.junit.jupiter.api.Assertions.*;
 
 /**
  * Demonstrates the BoxedPrimitiveLockDetector (Phase 12).
- *
- * ============================================================
- * NOTE: BoxedPrimitiveLockDetector ships in async-test-lib 0.10.0.
- * This example targets 0.10.0 so it compiles from Maven Central.
- * ============================================================
  *
  * THE BUG: A session registry uses a shared Integer (the session count,
  * range 0–127) as a lock object. The JVM caches all Integer.valueOf()
@@ -21,7 +21,7 @@ import static org.junit.jupiter.api.Assertions.*;
  * WHY @Test PASSES: With only one logical "test" thread the synchronization
  * always succeeds and the counter increments correctly.
  *
- * WHY @AsyncTest DETECTS THE BUG (0.10.0): The detector identifies the lock
+ * WHY @AsyncTest DETECTS THE BUG: The detector identifies the lock
  * object as a cached Integer and reports the hazard immediately.
  */
 class BoxedPrimitiveLockTest {
@@ -46,6 +46,9 @@ class BoxedPrimitiveLockTest {
         }
     }
 
+    /** The registry the workers of the @AsyncTest methods share. */
+    private final SessionRegistry sharedRegistry = new SessionRegistry();
+
     // =========================================================================
     // Part 1: @Test — passes, gives false confidence
     // =========================================================================
@@ -60,23 +63,21 @@ class BoxedPrimitiveLockTest {
     }
 
     // =========================================================================
-    // Part 2: Upgrade to @AsyncTest (0.10.0) to detect the bug
-    //
-    // @AsyncTest(threads = 4, invocations = 3, timeoutMs = 5000, includes = DetectorType.BOXED_PRIMITIVE_LOCK)
+    // Part 2: @AsyncTest, where the detector reports the bug
     // =========================================================================
 
-    @Test
-    void part2_detectBoxedPrimitiveLock_placeholder() {
-        // After upgrading to 0.10.0, replace with:
-        //
-        //   var d = AsyncTestContext.boxedPrimitiveLockDetector();
-        //   Integer lockObj = sessionCount.get(); // cached Integer
-        //   d.recordLockAcquire(lockObj, Thread.currentThread(), "SessionRegistry:12");
-        //   synchronized (lockObj) { ... } // flagged!
-        //
-        // The detector will report "Thread '...' synchronized on cached Integer(N) at
-        // [SessionRegistry:12] — this is a JVM-global shared instance."
-        assertTrue(true, "Placeholder — see comments above");
+    /**
+     * Four workers register sessions in one registry. The lock each of them takes is the Integer that
+     * holds the count, which every class in the JVM shares.
+     */
+    @Disabled("Remove @Disabled to see the bug reported by BoxedPrimitiveLockDetector")
+    @AsyncTest(threads = 4, invocations = 3, failOn = FailOn.LOW,
+            includes = DetectorType.BOXED_PRIMITIVE_LOCK)
+    void part2_detectsBoxedPrimitiveLock() {
+        Integer lockObj = sharedRegistry.sessionCount.get(); // what registerSession() locks on
+        AsyncTestContext.boxedPrimitiveLockDetector()
+                .recordLockAcquire(lockObj, Thread.currentThread(), "SessionRegistry.registerSession");
+        sharedRegistry.registerSession("alice");
     }
 
     // =========================================================================
@@ -98,5 +99,14 @@ class BoxedPrimitiveLockTest {
         }
         latch.await();
         assertEquals(threads, lastId.get() > 0 ? registry.sessionCount.get() : -1);
+    }
+
+    /** The same run on the fixed code, with the same detector listening: no finding. */
+    @AsyncTest(threads = 4, invocations = 3, failOn = FailOn.LOW,
+            includes = DetectorType.BOXED_PRIMITIVE_LOCK)
+    void part3_fixed_dedicatedLock_concurrent() {
+        AsyncTestContext.boxedPrimitiveLockDetector()
+                .recordLockAcquire(sharedRegistry.lock, Thread.currentThread(), "SessionRegistry.registerSessionFixed");
+        sharedRegistry.registerSessionFixed("alice");
     }
 }

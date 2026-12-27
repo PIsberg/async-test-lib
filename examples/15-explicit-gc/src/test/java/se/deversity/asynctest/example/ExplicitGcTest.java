@@ -1,15 +1,15 @@
 package se.deversity.asynctest.example;
 
+import se.deversity.asynctest.AsyncTest;
+import se.deversity.asynctest.AsyncTestContext;
+import se.deversity.asynctest.DetectorType;
+import se.deversity.asynctest.FailOn;
+import org.junit.jupiter.api.Disabled;
 import org.junit.jupiter.api.Test;
 import static org.junit.jupiter.api.Assertions.*;
 
 /**
  * Demonstrates the ExplicitGcDetector (Phase 12).
- *
- * ============================================================
- * NOTE: ExplicitGcDetector ships in async-test-lib 0.10.0.
- * This example targets 0.10.0 so it compiles from Maven Central.
- * ============================================================
  *
  * THE BUG: A cache manager calls System.gc() to hint memory reclamation
  * after eviction. In a concurrent stress test this triggers a full
@@ -19,7 +19,7 @@ import static org.junit.jupiter.api.Assertions.*;
  * WHY @Test PASSES: Single-threaded execution and no latency assertions
  * mean the GC hint has no visible effect on the test result.
  *
- * WHY @AsyncTest DETECTS THE BUG (0.10.0): The detector records any
+ * WHY @AsyncTest DETECTS THE BUG: The detector records any
  * System.gc() call and reports it as a hygiene violation.
  */
 class ExplicitGcTest {
@@ -54,22 +54,21 @@ class ExplicitGcTest {
     }
 
     // =========================================================================
-    // Part 2: Upgrade to @AsyncTest (0.10.0) to detect the bug
-    //
-    // @AsyncTest(threads = 4, invocations = 3, timeoutMs = 5000, includes = DetectorType.EXPLICIT_GC)
+    // Part 2: @AsyncTest, where the detector reports the bug
     // =========================================================================
 
-    @Test
-    void part2_detectExplicitGc_placeholder() {
-        // After upgrading to 0.10.0, replace with:
-        //
-        //   var d = AsyncTestContext.explicitGcDetector();
-        //   d.recordGcInvocation(Thread.currentThread(), "CacheManager.evictAll");
-        //   System.gc(); // triggers detection
-        //
-        // The detector will report "Explicit GC requested by thread '...' at
-        // [CacheManager.evictAll] — System.gc() causes unpredictable STW pauses."
-        assertTrue(true, "Placeholder — see comments above");
+    /**
+     * Every eviction asks for a full collection, from every worker.
+     */
+    @Disabled("Remove @Disabled to see the bug reported by ExplicitGcDetector")
+    @AsyncTest(threads = 4, invocations = 3, failOn = FailOn.LOW,
+            includes = DetectorType.EXPLICIT_GC)
+    void part2_detectsExplicitGc() {
+        CacheManager cache = new CacheManager();
+        cache.put("user:1", "Alice");
+        AsyncTestContext.explicitGcDetector()
+                .recordGcInvocation(Thread.currentThread(), "CacheManager.evictAll");
+        cache.evictAll();
     }
 
     // =========================================================================

@@ -3,11 +3,9 @@ package se.deversity.asynctest.diagnostics;
 import java.lang.ref.Reference;
 import java.lang.ref.ReferenceQueue;
 import java.util.Arrays;
-import java.util.Collections;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.WeakHashMap;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ConcurrentMap;
 import java.util.concurrent.atomic.AtomicReferenceFieldUpdater;
@@ -278,12 +276,10 @@ public final class HappensBefore {
     }
 
     /** Every thread's clock, so {@link #join} can read a finished thread's final one. */
-    private static final Map<Thread, ThreadClock> THREADS =
-            Collections.synchronizedMap(new WeakHashMap<>());
+    private static final WeakInstances<ThreadClock> THREADS = new WeakInstances<>();
 
     /** Clocks forked to threads that have not taken them up yet. */
-    private static final Map<Thread, Stamp> FORKS =
-            Collections.synchronizedMap(new WeakHashMap<>());
+    private static final WeakInstances<Stamp> FORKS = new WeakInstances<>();
 
     /** Clocks of synchronization objects, by identity and weakly held. */
     private static final Map<IdentityKey.Weak, SyncClock> SYNC = new ConcurrentHashMap<>();
@@ -629,7 +625,7 @@ public final class HappensBefore {
      * schedule; ordering by that would hide a race the next schedule has, so it acquires nothing.
      *
      * <p>A gauge that starts full, a permit count of N, looks like a countdown until its first permit
-     * comes back, and one raised through a plain {@code set} or a {@code VarHandle} swap looks like one
+     * comes back, and one raised through a plain {@code set} looks like one
      * for good. A gauge that starts at 1 and is raised first, a pool's size, looks like a reference count
      * until it is raised from zero. Taking its last permit then orders the taker after the earlier takers'
      * writes from before their takes, in that schedule only.
@@ -2622,7 +2618,7 @@ public final class HappensBefore {
     }
 
     /** One thread's clock. Only its own thread writes it; {@link #join} reads it from another. */
-    static final class ThreadClock implements OfThread {
+    static final class ThreadClock extends LostLock implements OfThread {
 
         final long thread;
 
@@ -2638,7 +2634,13 @@ public final class HappensBefore {
         volatile Stamp current;
 
         @Override
+        void comeAfter(Stamp done) {
+            acquireStamp(this, done);
+        }
+
+        @Override
         public Stamp stamp() {
+            goOnWithoutIt();
             if (published) {
                 current = current.tick(thread);
                 published = false;

@@ -254,6 +254,49 @@ class HandedOverTasksWeavingTest {
     }
 
     @Test
+    @DisplayName("what the method that made a FutureTask done does after that comes after nobody who found it done (#2299)")
+    void aReaderDoesNotWaitForWhatFollows() throws InterruptedException {
+        List<String> wrong = new ArrayList<>();
+        for (HandedOverBean.GoesOn how : HandedOverBean.GoesOn.values()) {
+            for (boolean onAThread : how == HandedOverBean.GoesOn.THE_THREADS_RUN ? new boolean[] {true} : new boolean[] {true, false}) {
+                CountDownLatch over = new CountDownLatch(1);
+                if (onAWorker(() -> {
+                    int value = new HandedOverBean().updateOnceATaskThatGoesOnIsDone(how, onAThread, true, over::countDown, () -> { });
+                    await(over);
+                    return value;
+                }).isEmpty()) {
+                    wrong.add(how + (onAThread ? ", on a thread" : "") + ": the rest ran beside the reader, and nobody said so");
+                }
+                CountDownLatch updated = new CountDownLatch(1);
+                List<String> findings = onAWorker(() -> new HandedOverBean().updateOnceATaskThatGoesOnIsDone(how, onAThread, false,
+                        () -> await(updated), updated::countDown));
+                if (!findings.isEmpty()) {
+                    wrong.add(how + (onAThread ? ", on a thread" : "") + ": the work came before the reader, and was reported");
+                }
+            }
+        }
+        assertEquals(List.of(), wrong);
+    }
+
+    @Test
+    @DisplayName("a FutureTask that another thread settles orders its reader after that thread, which one settled already does not (#2299)")
+    void aTaskThatAnotherThreadSettlesOrdersItsReader() throws InterruptedException {
+        for (boolean fails : new boolean[] {false, true}) {
+            assertEquals(List.of(), onAWorker(() -> new HandedOverBean().updateOnceSettled(fails, false, () -> { })),
+                    "what the thread did before" + (fails ? ", setException" : ", set"));
+            CountDownLatch over = new CountDownLatch(1);
+            assertFalse(onAWorker(() -> {
+                int value = new HandedOverBean().updateOnceSettled(fails, true, over::countDown);
+                await(over);
+                return value;
+            }).isEmpty(), "what it did after" + (fails ? ", setException" : ", set"));
+            CountDownLatch second = new CountDownLatch(1);
+            assertFalse(onAWorker(() -> new HandedOverBean().updateBesideASecondSettling(fails, second::countDown, () -> await(second)))
+                    .isEmpty(), "a task that was settled already" + (fails ? ", setException" : ", set"));
+        }
+    }
+
+    @Test
     @DisplayName("a pool's end orders its tasks whichever name of the pool they were given to (#1266)")
     void thePoolsEndUnderAnotherName() throws InterruptedException {
         for (boolean polls : new boolean[] {true, false}) {

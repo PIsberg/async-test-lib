@@ -3,18 +3,21 @@ package se.deversity.asynctest;
 import java.lang.ref.WeakReference;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.concurrent.BlockingQueue;
 import java.util.concurrent.Callable;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionStage;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.concurrent.atomic.AtomicReferenceArray;
 import java.util.function.BiConsumer;
+import java.util.function.Consumer;
 import java.util.function.Function;
 
 import org.junit.jupiter.api.AfterEach;
@@ -30,6 +33,7 @@ import se.deversity.asynctest.telemetry.TelemetryRegistry;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
@@ -542,6 +546,46 @@ class FinishedFuturesTest {
                 races.recordFieldRead(box, "value");
                 return races.analyzeRaceConditions().hasIssues();
             }), "call " + how);
+        }
+    }
+
+    @Test
+    @DisplayName("whoever takes a future out of a queue comes after the thread that put it there, not after the one that made it done (#2298)")
+    void whoeverTakesAFutureHasNotFoundItDone() throws Exception {
+        List<Consumer<CompletableFuture<Object>>> ends = List.of(future -> AgentConcurrencyUtilHooks.complete(future, "v"),
+                future -> AgentConcurrencyUtilHooks.completeExceptionally(future, new IllegalStateException("over")),
+                future -> AgentConcurrencyUtilHooks.cancel(future, false));
+        for (int i = 0; i < ends.size(); i++) {
+            Consumer<CompletableFuture<Object>> end = ends.get(i);
+            for (boolean asks : List.of(false, true)) {
+                RaceConditionDetector races = new RaceConditionDetector();
+                Box before = new Box();
+                Box ofTheOneThatEndsIt = new Box();
+                BlockingQueue<Object> queue = new LinkedBlockingQueue<>();
+                CompletableFuture<Object> future = new CompletableFuture<>();
+                onAThread(() -> {
+                    races.recordFieldWrite(before, "before");
+                    AgentConcurrencyUtilHooks.put(queue, future);
+                    return null;
+                });
+                onAThread(() -> {
+                    races.recordFieldWrite(ofTheOneThatEndsIt, "atItsEnd");
+                    end.accept(future);
+                    return null;
+                });
+                onAThread(() -> {
+                    assertSame(future, AgentConcurrencyUtilHooks.take(queue));
+                    if (asks) {
+                        assertTrue(AgentConcurrencyUtilHooks.isDone(future));
+                    }
+                    races.recordFieldRead(before, "before");
+                    races.recordFieldRead(ofTheOneThatEndsIt, "atItsEnd");
+                    return null;
+                });
+                String report = races.analyzeRaceConditions().toString();
+                assertFalse(report.contains(".before: "), report);
+                assertEquals(!asks, report.contains(".atItsEnd: "), "way " + i + ", asks: " + asks + ", " + report);
+            }
         }
     }
 

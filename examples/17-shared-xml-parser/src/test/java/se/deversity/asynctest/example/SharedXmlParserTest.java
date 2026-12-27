@@ -1,6 +1,11 @@
 package se.deversity.asynctest.example;
 
+import se.deversity.asynctest.AsyncTest;
+import se.deversity.asynctest.AsyncTestContext;
+import se.deversity.asynctest.DetectorType;
+import se.deversity.asynctest.FailOn;
 import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Disabled;
 import org.junit.jupiter.api.Test;
 import javax.xml.parsers.DocumentBuilder;
 import javax.xml.parsers.DocumentBuilderFactory;
@@ -12,11 +17,6 @@ import static org.junit.jupiter.api.Assertions.*;
 /**
  * Demonstrates the SharedXmlParserDetector (Phase 12).
  *
- * ============================================================
- * NOTE: SharedXmlParserDetector ships in async-test-lib 0.10.0.
- * This example targets 0.10.0 so it compiles from Maven Central.
- * ============================================================
- *
  * THE BUG: An XML service holds a single shared DocumentBuilder.
  * DocumentBuilder is stateful and NOT thread-safe: concurrent parse()
  * calls share internal SAX parser state (entity resolver, error handler,
@@ -25,7 +25,7 @@ import static org.junit.jupiter.api.Assertions.*;
  * WHY @Test PASSES: Sequential parsing means only one thread uses the
  * DocumentBuilder at a time — no concurrent state corruption.
  *
- * WHY @AsyncTest DETECTS THE BUG (0.10.0): The detector tracks which
+ * WHY @AsyncTest DETECTS THE BUG: The detector tracks which
  * threads access each parser instance and reports when multiple threads
  * share one instance.
  */
@@ -63,23 +63,24 @@ class SharedXmlParserTest {
     }
 
     // =========================================================================
-    // Part 2: Upgrade to @AsyncTest (0.10.0) to detect the bug
-    //
-    // @AsyncTest(threads = 4, invocations = 3, timeoutMs = 5000, includes = DetectorType.SHARED_XML_PARSER)
+    // Part 2: @AsyncTest, where the detector reports the bug
     // =========================================================================
 
-    @Test
-    void part2_detectSharedParser_placeholder() {
-        // After upgrading to 0.10.0, replace with:
-        //
-        //   var d = AsyncTestContext.sharedXmlParserDetector();
-        //   d.recordAccess(sharedBuilder, "DocumentBuilder", Thread.currentThread());
-        //   sharedBuilder.parse(...); // shared instance — flagged!
-        //
-        // The detector will report "'DocumentBuilder' instance accessed from N threads
-        // — XML parsers are not thread-safe; concurrent use causes corrupted parse
-        // results or ConcurrentModificationExceptions."
-        assertTrue(true, "Placeholder — see comments above");
+    /**
+     * Four workers parse with the one DocumentBuilder in the same round.
+     */
+    @Disabled("Remove @Disabled to see the bug reported by SharedXmlParserDetector")
+    @AsyncTest(threads = 4, invocations = 3, failOn = FailOn.LOW,
+            includes = DetectorType.SHARED_XML_PARSER)
+    void part2_detectsSharedParser() {
+        AsyncTestContext.sharedXmlParserDetector()
+                .recordAccess(sharedBuilder, "DocumentBuilder", Thread.currentThread());
+        try {
+            new XmlProcessor(sharedBuilder).parse(String.format(XML_TEMPLATE, 1, "hello"));
+        } catch (Exception corrupted) {
+            // The shared parser may tear its own state and throw. That is the bug, but an exception that
+            // left the body would fail the run before the detector's report.
+        }
     }
 
     // =========================================================================
@@ -98,5 +99,16 @@ class SharedXmlParserTest {
         String xml = String.format(XML_TEMPLATE, 1, "hello");
         Document doc = localBuilder.parse(new InputSource(new StringReader(xml)));
         assertNotNull(doc.getElementsByTagName("id").item(0));
+    }
+
+    /** The same run on the fixed code, with the same detector listening: no finding. */
+    @AsyncTest(threads = 4, invocations = 3, failOn = FailOn.LOW,
+            includes = DetectorType.SHARED_XML_PARSER)
+    void part3_fixed_threadLocalBuilder_concurrent() throws Exception {
+        DocumentBuilder localBuilder = THREAD_LOCAL_BUILDER.get();
+        AsyncTestContext.sharedXmlParserDetector()
+                .recordAccess(localBuilder, "DocumentBuilder", Thread.currentThread());
+        Document doc = new XmlProcessor(localBuilder).parse(String.format(XML_TEMPLATE, 1, "hello"));
+        assertEquals("hello", doc.getElementsByTagName("value").item(0).getTextContent());
     }
 }

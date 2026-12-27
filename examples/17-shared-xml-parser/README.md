@@ -1,6 +1,6 @@
 # Shared XML Parser Example
 
-This example demonstrates the **SharedXmlParserDetector** (Phase 12, `async-test-lib` 0.10.0).
+This example demonstrates the **SharedXmlParserDetector** (Phase 12, since `async-test-lib` 0.10.0).
 
 ## The Problem
 
@@ -30,33 +30,40 @@ produces a correct `Document`.
 ## How `@AsyncTest` Exposes the Bug
 
 ```java
-@AsyncTest(threads = 4, invocations = 3, timeoutMs = 5000, includes = DetectorType.SHARED_XML_PARSER)
-void part2_detectSharedParser() {
-    var d = AsyncTestContext.sharedXmlParserDetector();
-    d.recordAccess(sharedBuilder, "DocumentBuilder", Thread.currentThread());
-    sharedBuilder.parse(...); // shared instance — flagged!
+@AsyncTest(threads = 4, invocations = 3, failOn = FailOn.LOW,
+        includes = DetectorType.SHARED_XML_PARSER)
+void part2_detectsSharedParser() {
+    AsyncTestContext.sharedXmlParserDetector()
+            .recordAccess(sharedBuilder, "DocumentBuilder", Thread.currentThread());
+    try {
+        new XmlProcessor(sharedBuilder).parse(String.format(XML_TEMPLATE, 1, "hello"));
+    } catch (Exception corrupted) {
+        // The shared parser may tear its own state and throw. That is the bug, but an exception that
+        // left the body would fail the run before the detector's report.
+    }
 }
 ```
 
-The detector reports:
+The detector reports (shortened):
 
 ```
 SHARED XML PARSER DETECTED:
-  - 'DocumentBuilder' instance accessed from 4 threads — XML parsers (DocumentBuilder,
-    SAXParser, Transformer, XPath) are not thread-safe; concurrent use causes corrupted
-    parse results or ConcurrentModificationExceptions.
-    Fix: use ThreadLocal<DocumentBuilder> or create a new instance per invocation.
+  - 'DocumentBuilder' instance accessed from 4 threads (async-test-worker-12,
+    async-test-worker-13, ...) — XML parsers are not thread-safe; unsynchronized concurrent use
+    causes corrupted parse results or ConcurrentModificationExceptions ...
 ```
 
 ## Running the Example
 
 ```bash
-cd examples/17-shared-xml-parser
-mvn clean test
-# ✅ Tests pass — @Test gives false confidence
-
-# Upgrade to 0.10.0 and enable @AsyncTest (see comments in the test file)
+mvn -f ../../pom.xml install -DskipTests -Dlicense.mock.mode=true
+mvn -f pom.xml test
 ```
+
+The tests pass. Remove `@Disabled` from `part2_detectsSharedParser`
+in `SharedXmlParserTest` and run them again: that test fails with the report above.
+`part3_fixed_threadLocalBuilder_concurrent` is the same run on the fixed code,
+and it passes.
 
 ## The Fix
 

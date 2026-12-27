@@ -816,9 +816,10 @@ public final class AsyncTestAgent {
             // whose woven schedule recorded the task (#1351).
             all.add(TimerTaskWeaver.of(
                     Class.forName(CollectionAccessWeaver.concurrencyHooksClassName(), false, loader)));
-            // The done() of a FutureTask subclass, which runs beside whoever found the task done (#1307).
+            // The done() of a FutureTask subclass, which runs beside whoever found the task done (#1307), and
+            // the calls by which it, or a thread around it, makes the task done (#2299).
             all.add(FutureTaskDoneWeaver.of(
-                    Class.forName(CollectionAccessWeaver.concurrencyHooksClassName(), false, loader)));
+                    Class.forName(CollectionAccessWeaver.futureTaskHooksClassName(), false, loader)));
             return all;
         } catch (ClassNotFoundException e) {
             throw new IllegalStateException(

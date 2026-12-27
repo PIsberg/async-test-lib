@@ -249,7 +249,10 @@ public @interface AsyncTest {
      * the JDK's executors through a woven {@code submit}, {@code execute}, {@code supplyAsync} or
      * {@code runAsync}: it joins the round when it starts on the pool thread and leaves when it
      * ends, and a woven {@code get} or {@code join} on its future waits inside the schedule
-     * (#1049); a task given to another executor runs outside it.
+     * (#1049). A task given to another executor, a scheduler, a batch, a completion service or a
+     * fork/join pool runs outside it, as does a stage of a future on a pool thread. A round in which
+     * such work started need not replay either, and the failure line says so ({@code outside=N},
+     * #2297).
      *
      * @since 1.13.2
      *

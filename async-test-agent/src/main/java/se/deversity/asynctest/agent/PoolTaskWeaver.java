@@ -56,11 +56,14 @@ import java.util.concurrent.ThreadPoolExecutor;
  * method of the same class that nothing can override counts, since only then is the body that runs
  * the one rewritten here; a reference to another class's method is left alone.
  *
- * <p>A subclass with an {@code execute}, {@code remove}, {@code shutdown} or {@code shutdownNow} of its own is handed the
- * caller's task and passes it on with a super call (#1238), or shuts the pool down with one (#2290). Each such {@code INVOKESPECIAL} becomes an
- * {@code LDC} of the super method as a method handle and an {@code INVOKESTATIC} of the hook that
- * performs it ({@code superExecute}, {@code superRemove}, {@code superShutdown}, {@code superShutdownNow}): the hook takes what
- * the call took plus the handle and returns what it returned, so nothing around it changes. The class is
+ * <p>A subclass with an {@code execute}, {@code remove}, {@code shutdown}, {@code shutdownNow} or {@code close} of its own is
+ * handed the caller's task and passes it on with a super call (#1238), or shuts the pool down with one (#2290), and any of its
+ * methods may ask how the pool stands with one ({@code isShutdown}, {@code isTerminating}, {@code isTerminated}, #2294). Each such
+ * {@code INVOKESPECIAL} becomes an {@code LDC} of the super method as a method handle and an {@code INVOKESTATIC} of the hook that
+ * performs it, named {@code super} and the method ({@code superExecute}, {@code superIsShutdown}): the hook takes what
+ * the call took plus the handle and returns what it returned, so nothing around it changes. Before each {@code RETURN} of a
+ * {@code terminated()} of its own go an {@code ALOAD 0} and an {@code INVOKESTATIC} of {@code poolTerminating(ThreadPoolExecutor)},
+ * since the pool says that it has ended only once that is over (#2294). The class is
  * reported first ({@code poolSuperCallsWoven}). A super call that reaches another class's override is
  * left as it is, since that class makes the call that reaches the pool. A class file older than Java 7
  * cannot hold a method handle and is left alone.
@@ -109,6 +112,10 @@ final class PoolTaskWeaver implements AsmVisitorWrapper {
     static final String REFUSING_HOOK = "refusing";
     private static final String REFUSING_HOOK_DESCRIPTOR = "(Ljava/util/concurrent/ThreadPoolExecutor;)V";
 
+    /** The hook a pool's own {@code terminated()} ends with, given the pool (#2294); in a library that has {@link #SUPER_REPORT}. */
+    static final String TERMINATING_HOOK = "poolTerminating";
+    private static final String TERMINATING_HOOK_DESCRIPTOR = "(" + POOL + ")V";
+
     /** The types the library's view of a queue is itself: a cast to one keeps the view. */
     private static final Set<String> VIEW_TYPES = Set.of("java/util/concurrent/BlockingQueue", "java/util/Queue",
             "java/util/AbstractQueue", "java/util/AbstractCollection", "java/util/Collection",
@@ -124,7 +131,7 @@ final class PoolTaskWeaver implements AsmVisitorWrapper {
 
         /** {@return whether it shuts the pool down} */
         boolean ends() {
-            return name.startsWith("shutdown");
+            return name.startsWith("shutdown") || "close".equals(name);
         }
 
         String hookDescriptor() {
@@ -133,12 +140,19 @@ final class PoolTaskWeaver implements AsmVisitorWrapper {
         }
     }
 
-    /** The pool methods that take a queued task or return queued tasks, and the queue methods that take one. */
+    /**
+     * The pool methods that take a queued task or return queued tasks, end the pool or say how it stands (#2294), and the queue
+     * methods that take a task.
+     */
     static final List<SuperCall> SUPER_CALLS = List.of(
             new SuperCall(POOL, "execute", "(Ljava/lang/Runnable;)V", "superExecute"),
             new SuperCall(POOL, "remove", "(Ljava/lang/Runnable;)Z", "superRemove"),
             new SuperCall(POOL, "shutdownNow", "()Ljava/util/List;", "superShutdownNow"),
             new SuperCall(POOL, "shutdown", "()V", "superShutdown"),
+            new SuperCall(POOL, "close", "()V", "superClose"),
+            new SuperCall(POOL, "isShutdown", "()Z", "superIsShutdown"),
+            new SuperCall(POOL, "isTerminating", "()Z", "superIsTerminating"),
+            new SuperCall(POOL, "isTerminated", "()Z", "superIsTerminated"),
             new SuperCall(QUEUE, "offer", "(Ljava/lang/Object;)Z", "superQueueOffer"),
             new SuperCall(QUEUE, "offer", "(Ljava/lang/Object;JLjava/util/concurrent/TimeUnit;)Z", "superQueueOffer"),
             new SuperCall(QUEUE, "put", "(Ljava/lang/Object;)V", "superQueuePut"));
@@ -386,9 +400,21 @@ final class PoolTaskWeaver implements AsmVisitorWrapper {
                 MethodVisitor delegate = super.visitMethod(access, name, descriptor, signature, exceptions);
                 Site override = site(pool, handler, access, name, descriptor);
                 Site site = override != null || !marksHandlers ? override : handlerBody(access, name, descriptor);
+                boolean terminated = pool && superReport != null && "terminated".equals(name) && "()V".equals(descriptor)
+                        && (access & (Opcodes.ACC_STATIC | Opcodes.ACC_ABSTRACT)) == 0;
                 return new MethodVisitor(Opcodes.ASM9, delegate) {
                     // Whether a pool's queue was read above, in the order of the code.
                     private boolean queueRead;
+
+                    @Override
+                    public void visitInsn(int opcode) {
+                        if (terminated && opcode == Opcodes.RETURN) {
+                            super.visitVarInsn(Opcodes.ALOAD, 0);
+                            super.visitMethodInsn(Opcodes.INVOKESTATIC, hookOwner, TERMINATING_HOOK,
+                                    TERMINATING_HOOK_DESCRIPTOR, false);
+                        }
+                        super.visitInsn(opcode);
+                    }
 
                     @Override
                     public void visitTypeInsn(int opcode, String type) {

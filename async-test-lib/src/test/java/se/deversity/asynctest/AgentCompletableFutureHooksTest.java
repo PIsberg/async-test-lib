@@ -10,7 +10,6 @@ import se.deversity.asynctest.diagnostics.CompletableFutureExceptionDetector;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.CompletableFuture;
-import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ForkJoinPool;
@@ -121,17 +120,16 @@ class AgentCompletableFutureHooksTest {
         try {
             CompletableFuture<Object> source = new CompletableFuture<>();
             CompletableFuture<Object> gate = new CompletableFuture<>();
-            CountDownLatch completing = new CountDownLatch(1);
             CompletableFuture<Object> stage = AgentConcurrencyUtilHooks.thenApply(source,
                     v -> AgentConcurrencyUtilHooks.join(gate));
 
-            Thread completer = new Thread(() -> {
-                completing.countDown();
-                source.complete("go"); // runs the callback inline, which blocks on gate
-            }, "completer");
+            // Runs the callback inline, which blocks on gate.
+            Thread completer = new Thread(() -> source.complete("go"), "completer");
             completer.start();
-            completing.await();
-            Thread.sleep(100); // lets the callback reach the join
+            long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(30);
+            while (gate.getNumberOfDependents() == 0 && System.nanoTime() < deadline) { // until the callback waits in its join
+                Thread.sleep(1);
+            }
             gate.complete("open");
             completer.join(5_000);
             assertEquals("open", stage.get(5, TimeUnit.SECONDS));

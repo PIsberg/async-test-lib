@@ -8,6 +8,7 @@ import se.deversity.asynctest.diagnostics.CoroutineCancellationSwallowingDetecto
 import se.deversity.asynctest.diagnostics.HappensBefore;
 import se.deversity.asynctest.diagnostics.KotlinFlowAndChannelConcurrencyDetector;
 import se.deversity.asynctest.diagnostics.UnstructuredCoroutineLeakDetector;
+import se.deversity.asynctest.diagnostics.WeakInstances;
 import se.deversity.asynctest.telemetry.ClassInitHooks;
 
 import java.lang.invoke.MethodHandle;
@@ -16,11 +17,8 @@ import java.lang.invoke.MethodType;
 import java.lang.ref.WeakReference;
 import java.lang.reflect.Field;
 import java.lang.reflect.Method;
-import java.util.Collections;
 import java.util.List;
-import java.util.Map;
 import java.util.Optional;
-import java.util.WeakHashMap;
 import java.util.concurrent.CancellationException;
 import java.util.concurrent.atomic.AtomicLong;
 
@@ -88,7 +86,7 @@ public final class AgentCoroutineHooks {
      * value or a failure, is where the call returns, so it ends the wait. Weak keys, and a
      * {@link Wait} reaches nothing strongly, so a coroutine that never resumes is not kept.
      */
-    private static final Map<Object, Wait> WAITS = Collections.synchronizedMap(new WeakHashMap<>());
+    private static final WeakInstances<Wait> WAITS = new WeakInstances<>();
 
     /** Set once a call was followed into a suspension, so a step pays one volatile read until then. */
     private static volatile boolean waitsSeen;
@@ -102,8 +100,7 @@ public final class AgentCoroutineHooks {
      * {@code IO} workers (#2202). Weak keys and a weakly held run, so neither a finished coroutine nor
      * a run that has ended is kept.
      */
-    private static final Map<Object, WeakReference<AsyncTestContext>> ROOT_RUNS =
-            Collections.synchronizedMap(new WeakHashMap<>());
+    private static final WeakInstances<WeakReference<AsyncTestContext>> ROOT_RUNS = new WeakInstances<>();
 
     /**
      * What {@link #ROOT_RUNS} holds for a coroutine a static initializer started, and for what such a
@@ -148,8 +145,7 @@ public final class AgentCoroutineHooks {
      * {@code runBlocking(Dispatchers.Default)} body steps only on workers while its caller blocks,
      * so its coroutine is found through the thread it blocks. Weak keys and a weakly held run.
      */
-    private static final Map<Thread, WeakReference<AsyncTestContext>> BLOCKED_RUNS =
-            Collections.synchronizedMap(new WeakHashMap<>());
+    private static final WeakInstances<WeakReference<AsyncTestContext>> BLOCKED_RUNS = new WeakInstances<>();
 
     /** kotlinx's {@code BlockingCoroutine.blockedThread}, read where the class can be opened; empty elsewhere. */
     private static final ClassValue<Optional<MethodHandle>> BLOCKED_THREAD = new ClassValue<>() {
@@ -354,8 +350,9 @@ public final class AgentCoroutineHooks {
                 return run;
             }
             Optional<MethodHandle> blocked = BLOCKED_THREAD.get(job.getClass());
-            if (blocked.isPresent()) {
-                run = BLOCKED_RUNS.get(read(blocked.get(), job));
+            Object thread = blocked.isPresent() ? read(blocked.get(), job) : null;
+            if (thread != null) {
+                run = BLOCKED_RUNS.get(thread);
                 if (isLive(run)) {
                     return run;
                 }

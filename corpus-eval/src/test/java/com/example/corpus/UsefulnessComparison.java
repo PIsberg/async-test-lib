@@ -161,11 +161,11 @@ public final class UsefulnessComparison {
 
     /**
      * The seed line a failing controlled run prints ({@code RunReporter.replayHint}): the failing
-     * round's seed, and how many times a worker escaped the schedule in it.
+     * round's seed, and how many times a worker escaped the schedule in it or work started beside it.
      */
     record SeedLine(long seed, int escapes) {
         private static final Pattern LINE = Pattern.compile("\\[AsyncTest] Failure with replaySeed=(-?\\d+)L \\S+ (.*)");
-        private static final Pattern ESCAPED = Pattern.compile("under (?:scheduleDepth = \\d+, )?controlledSchedule = true, but (\\d+) time\\(s\\) a worker");
+        private static final Pattern ESCAPED = Pattern.compile("under (?:scheduleDepth = \\d+, )?controlledSchedule = true, but (.*)");
         private static final String EXACT = "controlledSchedule = true) to replay this interleaving";
 
         /**
@@ -181,19 +181,27 @@ public final class UsefulnessComparison {
                 return new SeedLine(Long.parseLong(m.group(1)), 0);
             }
             Matcher escaped = ESCAPED.matcher(m.group(2));
-            return escaped.find() ? new SeedLine(Long.parseLong(m.group(1)), Integer.parseInt(escaped.group(1))) : null;
+            return escaped.find() ? new SeedLine(Long.parseLong(m.group(1)), (int) times(escaped.group(1))) : null;
         }
+    }
+
+    private static final Pattern TIMES = Pattern.compile("(\\d+) time\\(s\\) (?:a worker|work) ");
+
+    /** {@return how often a seed line says the schedule did not decide what ran: a worker's escape, or work beside it} */
+    private static long times(String said) {
+        return TIMES.matcher(said).results().mapToLong(r -> Long.parseLong(r.group(1))).sum();
     }
 
     /**
      * The run seed a controlled run prints ({@code RunReporter.failedRunSeedHint} and its siblings): the
-     * seed its rounds' seeds were drawn from, and how many times a worker escaped the schedule in it.
+     * seed its rounds' seeds were drawn from, and how many times a worker escaped the schedule in it or
+     * work started beside it.
      */
     record RunSeedLine(long seed, long escapes) {
         private static final Pattern LINE = Pattern.compile("\\[AsyncTest] .* drawn from runSeed=(-?\\d+)L\\. (.*)");
         private static final Pattern CONTROLLED = Pattern.compile(
                 "paste into @AsyncTest\\(runSeed=\\.\\.\\., (?:scheduleDepth = \\d+, )?controlledSchedule = true\\)");
-        private static final Pattern ESCAPED = Pattern.compile("Over the run, (\\d+) time\\(s\\) a worker");
+        private static final Pattern ESCAPED = Pattern.compile("Over the run, (.*)");
 
         /** {@return the line's run seed and escapes, or {@code null} for any other line and for a run without a controlled schedule} */
         static RunSeedLine parse(String line) {
@@ -202,7 +210,7 @@ public final class UsefulnessComparison {
                 return null;
             }
             Matcher escaped = ESCAPED.matcher(m.group(2));
-            return new RunSeedLine(Long.parseLong(m.group(1)), escaped.find() ? Long.parseLong(escaped.group(1)) : 0);
+            return new RunSeedLine(Long.parseLong(m.group(1)), escaped.find() ? times(escaped.group(1)) : 0);
         }
     }
 
@@ -700,8 +708,8 @@ public final class UsefulnessComparison {
             + " ready-made check's verdict, or its own assertion on what the bodies left; #2106). Such a run prints"
             + " the seed of the whole run, for `runSeed`, since 1.17.0; replaying that is measured separately, with"
             + " `RUN_SEED=1 async-findings/replay-compare.sh` (#2216). An escape is a time a"
-            + " worker stopped outside a scheduling point (blocked, slept or waited) and left the schedule; the printed"
-            + " line says so when its round had any. One run, " + machine + ".\n\n"
+            + " worker stopped outside a scheduling point (blocked, slept or waited) and left the schedule, or work"
+            + " started on a thread the schedule does not control; the printed line says so when its round had any. One run, " + machine + ".\n\n"
             + "Of " + cells.size() + " defects, the controlled run missed " + missed + ", caught " + byReport
             + " through a detector's report and " + afterRun + " through a check after the run, neither with a round's"
             + " seed printed. Of the " + (round + later + unclear + not) + " that printed one, " + round + " replay their failing"

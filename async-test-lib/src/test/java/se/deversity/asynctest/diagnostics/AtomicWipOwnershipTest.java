@@ -3,9 +3,12 @@ package se.deversity.asynctest.diagnostics;
 import java.lang.invoke.MethodHandles;
 import java.lang.invoke.VarHandle;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicIntegerFieldUpdater;
@@ -23,6 +26,8 @@ import se.deversity.asynctest.telemetry.TelemetryRegistry;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
@@ -100,6 +105,109 @@ class AtomicWipOwnershipTest {
                 "the holder has not given the loop up, so nothing it does is before this thread's");
     }
 
+    @Test
+    @DisplayName("a caller that raises any counter from zero comes after the last owner, and one that raises it further after nobody (#2292)")
+    void onlyARaiseFromZeroTakesTheLoop() throws Exception {
+        for (Counter busy : Counter.all()) {
+            Moment first = onThread(out -> {
+                busy.raise().run();
+                out.set(Moment.now());
+                busy.lower().run();
+            });
+            Moment owner = onThread(out -> {
+                busy.raise().run();
+                out.set(Moment.now()); // still inside: the counter stays at 1
+            });
+            Moment skipper = onThread(out -> {
+                busy.raise().run(); // 1 to 2: queued behind the owner
+                out.set(Moment.now());
+            });
+
+            assertTrue(ordered(first, owner), busy.name() + ": the first owner gave the loop up");
+            assertFalse(ordered(owner, skipper), busy.name() + ": the owner has not given the loop up");
+        }
+    }
+
+    @Test
+    @DisplayName("one that swaps a handle's count down to zero gives the loop up, and one that swaps it up from zero takes it (#2292)")
+    void aHandlesCountIsSwappedEitherWay() throws Exception {
+        for (Counter busy : List.of(Handled.slot(), Handled.wideSlot())) {
+            Moment first = onThread(out -> {
+                busy.raise().run();
+                busy.raise().run();
+                out.set(Moment.now());
+                assertTrue(busy.swap().test(2, 0)); // done with all it had been asked for
+            });
+            Moment second = onThread(out -> {
+                busy.raise().run();
+                out.set(Moment.now());
+                busy.lower().run();
+            });
+            Moment third = onThread(out -> {
+                assertTrue(busy.swap().test(0, 2));
+                out.set(Moment.now());
+            });
+
+            assertTrue(ordered(first, second), busy.name());
+            assertTrue(ordered(second, third), busy.name());
+        }
+    }
+
+    @Test
+    @DisplayName("an acquiring raise takes the loop that a releasing step gave up; a releasing raise and an acquiring step do neither (#2292)")
+    void eachSideOfAHandlesUpdateDoesItsHalf() throws Exception {
+        /* what raises a count, or sets its bit, and what undoes that: of both sides, acquiring only, releasing only */
+        record Forms(String name, List<Consumer<Handled>> enter, List<Consumer<Handled>> leave) { }
+        List<Forms> all = List.of(
+                new Forms("int add", List.of(h -> TelemetryRegistry.getAndAddInt(Handled.STATE, h, 1),
+                                h -> TelemetryRegistry.getAndAddAcquireInt(Handled.STATE, h, 1), h -> TelemetryRegistry.getAndAddReleaseInt(Handled.STATE, h, 1)),
+                        List.of(h -> TelemetryRegistry.getAndAddInt(Handled.STATE, h, -1),
+                                h -> TelemetryRegistry.getAndAddAcquireInt(Handled.STATE, h, -1), h -> TelemetryRegistry.getAndAddReleaseInt(Handled.STATE, h, -1))),
+                new Forms("long add", List.of(h -> TelemetryRegistry.getAndAddLong(Handled.WIDE, h, 1L),
+                                h -> TelemetryRegistry.getAndAddAcquireLong(Handled.WIDE, h, 1L), h -> TelemetryRegistry.getAndAddReleaseLong(Handled.WIDE, h, 1L)),
+                        List.of(h -> TelemetryRegistry.getAndAddLong(Handled.WIDE, h, -1L),
+                                h -> TelemetryRegistry.getAndAddAcquireLong(Handled.WIDE, h, -1L), h -> TelemetryRegistry.getAndAddReleaseLong(Handled.WIDE, h, -1L))),
+                new Forms("int or, and", List.of(h -> TelemetryRegistry.getAndBitwiseOrInt(Handled.STATE, h, 1),
+                                h -> TelemetryRegistry.getAndBitwiseOrAcquireInt(Handled.STATE, h, 1), h -> TelemetryRegistry.getAndBitwiseOrReleaseInt(Handled.STATE, h, 1)),
+                        List.of(h -> TelemetryRegistry.getAndBitwiseAndInt(Handled.STATE, h, ~1),
+                                h -> TelemetryRegistry.getAndBitwiseAndAcquireInt(Handled.STATE, h, ~1), h -> TelemetryRegistry.getAndBitwiseAndReleaseInt(Handled.STATE, h, ~1))),
+                new Forms("long or, and", List.of(h -> TelemetryRegistry.getAndBitwiseOrLong(Handled.WIDE, h, 1L),
+                                h -> TelemetryRegistry.getAndBitwiseOrAcquireLong(Handled.WIDE, h, 1L), h -> TelemetryRegistry.getAndBitwiseOrReleaseLong(Handled.WIDE, h, 1L)),
+                        List.of(h -> TelemetryRegistry.getAndBitwiseAndLong(Handled.WIDE, h, ~1L),
+                                h -> TelemetryRegistry.getAndBitwiseAndAcquireLong(Handled.WIDE, h, ~1L), h -> TelemetryRegistry.getAndBitwiseAndReleaseLong(Handled.WIDE, h, ~1L))),
+                new Forms("int xor", List.of(h -> TelemetryRegistry.getAndBitwiseXorInt(Handled.STATE, h, 1),
+                                h -> TelemetryRegistry.getAndBitwiseXorAcquireInt(Handled.STATE, h, 1), h -> TelemetryRegistry.getAndBitwiseXorReleaseInt(Handled.STATE, h, 1)),
+                        List.of(h -> TelemetryRegistry.getAndBitwiseXorInt(Handled.STATE, h, 1),
+                                h -> TelemetryRegistry.getAndBitwiseXorAcquireInt(Handled.STATE, h, 1), h -> TelemetryRegistry.getAndBitwiseXorReleaseInt(Handled.STATE, h, 1))),
+                new Forms("long xor", List.of(h -> TelemetryRegistry.getAndBitwiseXorLong(Handled.WIDE, h, 1L),
+                                h -> TelemetryRegistry.getAndBitwiseXorAcquireLong(Handled.WIDE, h, 1L), h -> TelemetryRegistry.getAndBitwiseXorReleaseLong(Handled.WIDE, h, 1L)),
+                        List.of(h -> TelemetryRegistry.getAndBitwiseXorLong(Handled.WIDE, h, 1L),
+                                h -> TelemetryRegistry.getAndBitwiseXorAcquireLong(Handled.WIDE, h, 1L), h -> TelemetryRegistry.getAndBitwiseXorReleaseLong(Handled.WIDE, h, 1L))));
+        int acquiring = 1;
+        int releasing = 2;
+        for (Forms form : all) {
+            for (int in = 0; in < 3; in++) {
+                for (int out = 0; out < 3; out++) {
+                    Handled held = new Handled();
+                    Consumer<Handled> enter = form.enter().get(in);
+                    Consumer<Handled> leave = form.leave().get(out);
+                    Moment first = onThread(moment -> {
+                        enter.accept(held);
+                        moment.set(Moment.now());
+                        leave.accept(held);
+                    });
+                    Moment next = onThread(moment -> {
+                        enter.accept(held);
+                        moment.set(Moment.now());
+                    });
+
+                    assertEquals(in != releasing && out != acquiring, ordered(first, next),
+                            form.name() + ", in by form " + in + " and out by form " + out);
+                }
+            }
+        }
+    }
+
     /** One kind of counter, through the hooks for it: raise by one, lower by one, swap one value for another, set and get-and-set. */
     private record Counter(String name, Runnable raise, Runnable lower, BiPredicate<Integer, Integer> swap, IntConsumer set,
                            IntConsumer exchange) {
@@ -117,8 +225,7 @@ class AtomicWipOwnershipTest {
         /** {@return a slot of each kind whose swap from 0 to 1 is known to take a lock; no lock is known by its long} */
         static List<Counter> locks() {
             List<Counter> locks = new ArrayList<>(all());
-            locks.removeIf(slot -> "AtomicLong".equals(slot.name()));
-            locks.add(Handled.slot());
+            locks.removeIf(slot -> slot.name().contains("Long"));
             return locks;
         }
 
@@ -151,24 +258,38 @@ class AtomicWipOwnershipTest {
                             () -> TelemetryRegistry.decrementAndGetIntUpdater(UpdaterWip.WIP, counted),
                             (from, to) -> TelemetryRegistry.compareAndSetIntUpdater(UpdaterWip.WIP, counted, from, to),
                             value -> TelemetryRegistry.setIntUpdater(UpdaterWip.WIP, counted, value),
-                            value -> TelemetryRegistry.getAndSetIntUpdater(UpdaterWip.WIP, counted, value)));
+                            value -> TelemetryRegistry.getAndSetIntUpdater(UpdaterWip.WIP, counted, value)),
+                    Handled.slot(), Handled.wideSlot());
         }
     }
 
-    /** A slot that is only swapped and stored, through a {@code VarHandle}. */
+    /** Two slots that are counted, swapped and stored through a {@code VarHandle}. */
     static final class Handled {
         static final VarHandle STATE;
+        static final VarHandle WIDE;
 
         static {
             try {
                 STATE = MethodHandles.lookup().findVarHandle(Handled.class, "state", int.class);
+                WIDE = MethodHandles.lookup().findVarHandle(Handled.class, "wide", long.class);
             } catch (ReflectiveOperationException e) {
                 throw new ExceptionInInitializerError(e);
             }
             TelemetryRegistry.varHandleBound(STATE, Handled.class.getName() + ".state");
+            TelemetryRegistry.varHandleBound(WIDE, Handled.class.getName() + ".wide");
         }
 
         volatile int state;
+        volatile long wide;
+
+        static Counter wideSlot() {
+            Handled held = new Handled();
+            return new Counter("VarHandle of a Long", () -> TelemetryRegistry.getAndAddLong(WIDE, held, 1L),
+                    () -> TelemetryRegistry.getAndAddLong(WIDE, held, -1L),
+                    (from, to) -> TelemetryRegistry.compareAndSetLong(WIDE, held, from, to),
+                    value -> TelemetryRegistry.setVolatileLong(WIDE, held, value),
+                    value -> TelemetryRegistry.getAndSetLong(WIDE, held, value));
+        }
 
         static Counter slot() {
             Handled held = new Handled();
@@ -217,9 +338,7 @@ class AtomicWipOwnershipTest {
     @Test
     @DisplayName("a claim by a swap from 0 to 1 comes after the store of the 0 once the slot has held another number")
     void aClaimOfASlotWithMoreStatesIsOrdered() throws Exception {
-        List<Counter> slots = new ArrayList<>(Counter.all());
-        slots.add(Handled.slot());
-        for (Counter state : slots) {
+        for (Counter state : Counter.all()) {
             onThread(out -> {
                 assertTrue(state.swap().test(0, 1)); // being filled
                 state.set().accept(2);               // full
@@ -235,6 +354,77 @@ class AtomicWipOwnershipTest {
             });
 
             assertTrue(ordered(emptied, next), state.name() + ": it found the slot empty");
+        }
+    }
+
+    private static void awaitOrFail(CountDownLatch latch) {
+        try {
+            assertTrue(latch.await(30, TimeUnit.SECONDS));
+        } catch (InterruptedException e) {
+            throw new IllegalStateException(e);
+        }
+    }
+
+    @Test
+    @DisplayName("the second of two that each bring a half comes after the first, however close the two are (#2292)")
+    void theSecondOfTwoComesAfterTheFirst() throws Exception {
+        int rounds = 20_000;
+        AtomicBoolean[] seen = new AtomicBoolean[rounds];
+        Moment[][] brought = new Moment[rounds][2];
+        Moment[][] combined = new Moment[rounds][2];
+        Arrays.setAll(seen, i -> new AtomicBoolean());
+        AtomicInteger arrived = new AtomicInteger(); // the test's own, which orders nobody: no hook sees it
+        Thread[] halves = new Thread[2];
+        for (int half = 0; half < 2; half++) {
+            int me = half;
+            halves[half] = new Thread(() -> {
+                for (int round = 0; round < rounds; round++) {
+                    arrived.incrementAndGet();
+                    while (arrived.get() < 2 * (round + 1)) {
+                        Thread.onSpinWait();
+                    }
+                    brought[round][me] = Moment.now();
+                    if (!TelemetryRegistry.compareAndSetAtomicBoolean(seen[round], false, true)) {
+                        combined[round][me] = Moment.now();
+                    }
+                }
+            });
+        }
+        for (Thread half : halves) { half.start(); }
+        for (Thread half : halves) { half.join(); }
+
+        int late = 0;
+        for (int round = 0; round < rounds; round++) {
+            int second = combined[round][0] == null ? 1 : 0;
+            assertNotNull(combined[round][second], "one of the two is the second");
+            assertNull(combined[round][1 - second], "and only one");
+            if (!ordered(brought[round][1 - second], combined[round][second])) {
+                late++;
+            }
+        }
+        assertEquals(0, late, "rounds of " + rounds + " in which the second does not know what the first brought");
+    }
+
+    @Test
+    @DisplayName("a loser that tries another lock has gone on without the first (#2292)")
+    void aLoserOfTwoLocksComesAfterBothHolders() throws Exception {
+        Counter first = Counter.flag(false);
+        Counter second = Counter.flag(false);
+        List<Moment> holders = new ArrayList<>();
+        for (Counter lock : List.of(first, second)) {
+            holders.add(onThread(out -> {
+                out.set(Moment.now());
+                assertTrue(lock.swap().test(0, 1));
+            }));
+        }
+        Moment loser = onThread(out -> {
+            assertFalse(first.swap().test(0, 1));
+            assertFalse(second.swap().test(0, 1));
+            out.set(Moment.now());
+        });
+
+        for (Moment holder : holders) {
+            assertTrue(ordered(holder, loser));
         }
     }
 
@@ -469,7 +659,7 @@ class AtomicWipOwnershipTest {
     }
 
     @Test
-    @DisplayName("a swap from 0 to 1 that finds another number comes after its store, and one that finds a held lock after nobody")
+    @DisplayName("a swap from 0 to 1 that finds another number comes after its store, and one that finds a held lock after none of its earlier holders")
     void aClaimThatIsLost() throws Exception {
         for (Counter state : Counter.locks()) {
             for (int found : new int[] {2, -1, 1}) {
@@ -485,15 +675,59 @@ class AtomicWipOwnershipTest {
             }
         }
         for (Counter lock : freeLocks()) {
+            Moment earlier = onThread(out -> {
+                out.set(Moment.now());
+                assertTrue(lock.swap().test(0, 1));
+                lock.set().accept(0);
+            });
+            AtomicReference<Moment> since = new AtomicReference<>();
             Moment holder = onThread(out -> {
                 out.set(Moment.now());
                 assertTrue(lock.swap().test(0, 1));
+                since.set(Moment.now());
             });
             Moment loser = onThread(out -> {
                 assertFalse(lock.swap().test(0, 1));
-                out.set(Moment.now());
+                out.set(Moment.now()); // it goes on without the lock
             });
-            assertFalse(ordered(holder, loser), lock.name() + ": another schedule has it take the lock first");
+
+            assertTrue(ordered(holder, loser), lock.name() + ": it is the loser wherever it gets there (#2292)");
+            assertFalse(ordered(since.get(), loser), lock.name() + ": the holder is still at it");
+            assertFalse(ordered(earlier, loser), lock.name() + ": another schedule has it lose to somebody before that one");
+        }
+    }
+
+    @Test
+    @DisplayName("a thread that loses a lock and takes it later comes after nobody (#2292)")
+    void aTakerThatHadToWaitIsOrderedAfterNobody() throws Exception {
+        for (Counter lock : freeLocks()) {
+            CountDownLatch isTaken = new CountDownLatch(1);
+            CountDownLatch hasLost = new CountDownLatch(1);
+            CountDownLatch isFree = new CountDownLatch(1);
+            AtomicReference<Moment> before = new AtomicReference<>();
+            AtomicReference<Moment> after = new AtomicReference<>();
+            Thread holder = new Thread(() -> {
+                before.set(Moment.now());
+                assertTrue(lock.swap().test(0, 1));
+                isTaken.countDown();
+                awaitOrFail(hasLost);
+                lock.set().accept(0);
+                isFree.countDown();
+            });
+            Thread waiter = new Thread(() -> {
+                awaitOrFail(isTaken);
+                assertFalse(lock.swap().test(0, 1));
+                hasLost.countDown();
+                awaitOrFail(isFree);
+                assertTrue(lock.swap().test(0, 1));
+                after.set(Moment.now());
+            });
+            holder.start();
+            waiter.start();
+            holder.join();
+            waiter.join();
+
+            assertFalse(ordered(before.get(), after.get()), lock.name() + ": another schedule has it take the lock first");
         }
     }
 

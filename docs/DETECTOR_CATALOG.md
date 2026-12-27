@@ -913,7 +913,14 @@ stays silent as well (#1611), and so is the same update of a field through an up
 replace still counts, but a check made in a caller's frame does not. A woven get then set is reported once a
 second thread of the same round has done the same with no lock in common. Each read-then-store pair
 is judged by the locks it held throughout, so a lock-free read elsewhere does not taint an update
-made under a lock. One writer among readers loses nothing, and a compare-and-set spends the read. On
+made under a lock. A pair that was over before the other's read is no lost update either (#2300):
+two tasks of which the second is submitted after a `get()` of the first, or a thread started after a
+`join()` of another. The order must come from something other than the atomic itself, because a
+thread that reads the atomic is ordered after whoever stored the value, so two workers that race
+would look ordered whenever they happen not to overlap. Any other synchronization the agent sees
+counts, so a race can go unreported in a round in which one thread, after its own update, happened to
+release a lock that the other took before its read. One writer among readers loses nothing, and a
+compare-and-set spends the read. On
 `AtomicInteger` and `AtomicLong` the agent tells `set(get() + 1)` from a thread that reads a gauge and
 then stores an unrelated value by a taint pass over the class's own bytes, which follows calls into
 helpers of the same class that no subclass can replace (#1187, #1190); a value that passes through any

@@ -1,10 +1,7 @@
 package se.deversity.asynctest;
 
 import java.lang.ref.WeakReference;
-import java.util.Collections;
 import java.util.Date;
-import java.util.Map;
-import java.util.WeakHashMap;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.locks.Condition;
 import java.util.concurrent.locks.Lock;
@@ -22,6 +19,7 @@ import se.deversity.asynctest.diagnostics.LockLeakDetector;
 import se.deversity.asynctest.diagnostics.LockUpgradeDeadlockDetector;
 import se.deversity.asynctest.diagnostics.LockOrderValidator;
 import se.deversity.asynctest.diagnostics.TryLockMisuseDetector;
+import se.deversity.asynctest.diagnostics.WeakInstances;
 import se.deversity.asynctest.telemetry.ControlledSchedule;
 import se.deversity.asynctest.telemetry.TelemetryRegistry;
 import se.deversity.vibetags.annotations.AIContract;
@@ -97,15 +95,14 @@ public final class AgentLockHooks {
      * Every view handed out through a woven {@code readLock()} or {@code writeLock()} call,
      * keyed by identity and held weakly so a lock's lifetime stays its own.
      */
-    private static final Map<Lock, View> VIEWS = Collections.synchronizedMap(new WeakHashMap<>());
+    private static final WeakInstances<View> VIEWS = new WeakInstances<>();
 
     /**
      * The {@code ReentrantReadWriteLock} behind each {@code Sync} a woven view call has shown, so
      * a view obtained in unwoven code, which shares its owner's {@code Sync}, resolves to the
      * owner too (#1498). Weak both ways: the lock holds its {@code Sync}.
      */
-    private static final Map<Object, WeakReference<ReentrantReadWriteLock>> SYNC_OWNERS =
-            Collections.synchronizedMap(new WeakHashMap<>());
+    private static final WeakInstances<WeakReference<ReentrantReadWriteLock>> SYNC_OWNERS = new WeakInstances<>();
 
     /** Set once a view of a {@link ReadWriteLock} other than the JDK's is registered. */
     private static volatile boolean foreignViews;

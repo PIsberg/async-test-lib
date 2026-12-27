@@ -89,7 +89,9 @@ public class RequestScopedService {
         setCurrentUser(userId);
         // BUG: clearCurrentUser() is missing from the exception path
         try {
-            return processOrder(orderId);
+            String result = processOrder(orderId);
+            clearCurrentUser();
+            return result;
         } catch (Exception e) {
             // ThreadLocal is NOT cleared here — the leak happens
             throw new RuntimeException("Order processing failed for user " + userId, e);

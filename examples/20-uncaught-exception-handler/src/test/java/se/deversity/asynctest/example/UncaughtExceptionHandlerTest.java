@@ -1,16 +1,15 @@
 package se.deversity.asynctest.example;
 
+import se.deversity.asynctest.AsyncTest;
+import se.deversity.asynctest.DetectorType;
+import se.deversity.asynctest.FailOn;
+import org.junit.jupiter.api.Disabled;
 import org.junit.jupiter.api.Test;
 import java.util.concurrent.atomic.AtomicReference;
 import static org.junit.jupiter.api.Assertions.*;
 
 /**
  * Demonstrates the UncaughtExceptionHandlerDetector (Phase 12).
- *
- * ============================================================
- * NOTE: UncaughtExceptionHandlerDetector ships in async-test-lib 0.10.0.
- * This example targets 0.10.0 so it compiles from Maven Central.
- * ============================================================
  *
  * THE BUG: A background worker thread throws an uncaught exception but
  * has no UncaughtExceptionHandler installed. The exception is routed to
@@ -23,7 +22,7 @@ import static org.junit.jupiter.api.Assertions.*;
  * the thread terminates regardless of whether it threw. The test does
  * not check whether the work completed successfully.
  *
- * WHY @AsyncTest DETECTS THE BUG (0.10.0): The detector records the
+ * WHY @AsyncTest DETECTS THE BUG: The detector records the
  * absence of a custom handler and flags the combination of "no handler"
  * + "exception thrown".
  */
@@ -69,26 +68,18 @@ class UncaughtExceptionHandlerTest {
     }
 
     // =========================================================================
-    // Part 2: Upgrade to @AsyncTest (0.10.0) to detect the bug
-    //
-    // @AsyncTest(threads = 4, invocations = 2, timeoutMs = 5000, includes = DetectorType.UNCAUGHT_EXCEPTION_HANDLER)
+    // Part 2: @AsyncTest, where the detector reports the bug
     // =========================================================================
 
-    @Test
-    void part2_detectMissingHandler_placeholder() {
-        // After upgrading to 0.10.0, replace with:
-        //
-        //   var d = AsyncTestContext.uncaughtExceptionHandlerDetector();
-        //   Thread worker = new Thread(() -> { throw new RuntimeException("boom"); });
-        //   // NOTE: no setUncaughtExceptionHandler() call
-        //   d.recordThreadStart(worker);
-        //   worker.start();
-        //   try { worker.join(500); } catch (InterruptedException e) { Thread.currentThread().interrupt(); }
-        //   d.recordUncaughtException(worker, new RuntimeException("boom"));
-        //
-        // The detector will report "Thread '...' threw 'RuntimeException' but had no
-        // custom UncaughtExceptionHandler — the exception was only printed to stderr."
-        assertTrue(true, "Placeholder — see comments above");
+    /**
+     * Each worker starts a thread that throws, and waits for its end. The runner sees the thread die, so
+     * nothing has to be recorded by hand.
+     */
+    @Disabled("Remove @Disabled to see the bug reported by UncaughtExceptionHandlerDetector")
+    @AsyncTest(threads = 4, invocations = 3, failOn = FailOn.LOW,
+            includes = DetectorType.UNCAUGHT_EXCEPTION_HANDLER)
+    void part2_detectsMissingHandler() throws Exception {
+        new OrderProcessor().processAsync(-1).join(1000);
     }
 
     // =========================================================================
@@ -104,5 +95,14 @@ class UncaughtExceptionHandlerTest {
         assertNotNull(error.get(), "Exception should have been captured by the handler");
         assertInstanceOf(IllegalArgumentException.class, error.get());
         assertTrue(error.get().getMessage().contains("-1"));
+    }
+
+    /** The same run on the fixed code, with the same detector listening: no finding. */
+    @AsyncTest(threads = 4, invocations = 3, failOn = FailOn.LOW,
+            includes = DetectorType.UNCAUGHT_EXCEPTION_HANDLER)
+    void part3_fixed_handlerCapturesException_concurrent() throws Exception {
+        AtomicReference<Throwable> error = new AtomicReference<>();
+        new OrderProcessor().processAsyncFixed(-1, error).join(1000);
+        assertInstanceOf(IllegalArgumentException.class, error.get());
     }
 }

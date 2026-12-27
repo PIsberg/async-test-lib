@@ -1,7 +1,12 @@
 package se.deversity.asynctest.example;
 
+import se.deversity.asynctest.AsyncTest;
+import se.deversity.asynctest.AsyncTestContext;
+import se.deversity.asynctest.DetectorType;
+import se.deversity.asynctest.FailOn;
 import se.deversity.asynctest.example.service.DataProcessingService;
 import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Disabled;
 import org.junit.jupiter.api.Test;
 
 import static org.junit.jupiter.api.Assertions.*;
@@ -9,18 +14,6 @@ import static org.junit.jupiter.api.Assertions.*;
 /**
  * Demonstrates Phase 11 detectors: SharedMatcherDetector, SharedDecimalFormatDetector,
  * and SharedMessageDigestDetector.
- *
- * ========================================================================
- * NOTE: The Phase 11 detectors (detectSharedMatcher, detectSharedDecimalFormat,
- * detectSharedMessageDigest, detectWeakReferenceRace, detectStatefulLambda) ship
- * in async-test-lib 0.10.0. This example targets 0.8.0 so it runs from Maven
- * Central without a local build.
- *
- * Upgrade steps (shown as comments throughout this file):
- *   1. Bump async-test-lib.version in pom.xml to 0.10.0
- *   2. Change @Test to @AsyncTest on the three Part 2 methods
- *   3. Uncomment the AsyncTestContext detector calls inside each method
- * ========================================================================
  *
  * THE PATTERN:
  *
@@ -37,7 +30,7 @@ import static org.junit.jupiter.api.Assertions.*;
  * thread touching the shared object at once, so no corruption occurs and all
  * assertions pass deterministically.
  *
- * WHY @AsyncTest DETECTS THE BUG (0.10.0):
+ * WHY @AsyncTest DETECTS THE BUG:
  * With multiple threads colliding on the same object simultaneously the detectors
  * report which threads accessed which instance — the access pattern alone is
  * sufficient to flag the risk, similar to a race detector:
@@ -46,6 +39,10 @@ import static org.junit.jupiter.api.Assertions.*;
  *   - SharedMessageDigestDetector reports 'sha256' accessed from N threads
  */
 class SharedNonThreadSafeTypesTest {
+
+    /** SHA-256 of "TX-123456-USD". */
+    private static final String FINGERPRINT =
+            "c7eecf0d6ea52ff2496583c6bf29308ff4b2ea942b5b0905ab245b677b7c1703";
 
     private DataProcessingService service;
 
@@ -86,100 +83,73 @@ class SharedNonThreadSafeTypesTest {
     }
 
     // =========================================================================
-    // Part 2: @AsyncTest — exposes the concurrent bug via detector reports
-    //
-    // Currently @Test so this compiles against 0.8.0.
-    //
-    // To activate Phase 11 detection (requires 0.10.0):
-    //   1. Bump pom.xml: <async-test-lib.version>0.10.0</async-test-lib.version>
-    //   2. Change @Test to @AsyncTest on each method below
-    //   3. Uncomment the AsyncTestContext / import lines
+    // Part 2: @AsyncTest, where each detector reports its shared object
     // =========================================================================
 
-    // import se.deversity.asynctest.AsyncTest;           // uncomment for 0.10.0
-    // import se.deversity.asynctest.AsyncTestContext;    // uncomment for 0.10.0
-
     /**
-     * Detector: SharedMatcherDetector (0.10.0)
-     *
-     * Change to:
-     *   @AsyncTest(threads = 8, invocations = 10, includes = DetectorType.SHARED_MATCHER)
-     * and uncomment the detector lines to see:
-     *
-     *   SHARED REGEX MATCHER DETECTED:
-     *     - 'txIdMatcher' accessed from 8 threads — Matcher is not thread-safe;
-     *       Pattern is safe but each Matcher holds mutable match state
+     * Eight workers validate with the one Matcher of the service.
      */
-    @Test
+    @Disabled("Remove @Disabled to see the bug reported by SharedMatcherDetector")
+    @AsyncTest(threads = 8, invocations = 10, failOn = FailOn.LOW,
+            includes = DetectorType.SHARED_MATCHER)
     void testSharedMatcher_concurrent() {
-        // With 0.10.0 — uncomment these lines and change to @AsyncTest above:
-        // AsyncTestContext.sharedMatcherDetector()
-        //     .recordAccess(service.getBuggyMatcher(), "txIdMatcher", Thread.currentThread());
-
-        boolean valid = service.validateTransactionId("TX-123456-USD");
-        assertTrue(valid, "Valid transaction ID should pass validation");
+        AsyncTestContext.sharedMatcherDetector()
+                .recordAccess(service.getBuggyMatcher(), "txIdMatcher", Thread.currentThread());
+        ignoringTornState(() -> service.validateTransactionId("TX-123456-USD"));
     }
 
     /**
-     * Detector: SharedDecimalFormatDetector (0.10.0)
-     *
-     * Change to:
-     *   @AsyncTest(threads = 8, invocations = 10, includes = DetectorType.SHARED_DECIMAL_FORMAT)
-     * and uncomment the detector lines to see:
-     *
-     *   SHARED DECIMAL FORMAT / NUMBER FORMAT DETECTED:
-     *     - 'amountFormat' accessed from 8 threads — DecimalFormat/NumberFormat is not thread-safe
+     * Eight workers format with the one DecimalFormat of the service.
      */
-    @Test
+    @Disabled("Remove @Disabled to see the bug reported by SharedDecimalFormatDetector")
+    @AsyncTest(threads = 8, invocations = 10, failOn = FailOn.LOW,
+            includes = DetectorType.SHARED_DECIMAL_FORMAT)
     void testSharedDecimalFormat_concurrent() {
-        // With 0.10.0 — uncomment these lines and change to @AsyncTest above:
-        // AsyncTestContext.sharedDecimalFormatDetector()
-        //     .recordAccess(service.getBuggyAmountFormat(), "amountFormat", Thread.currentThread());
-
-        String formatted = service.formatAmount(9999.99);
-        assertNotNull(formatted, "Formatted amount should not be null");
+        AsyncTestContext.sharedDecimalFormatDetector()
+                .recordAccess(service.getBuggyAmountFormat(), "amountFormat", Thread.currentThread());
+        ignoringTornState(() -> service.formatAmount(9999.99));
     }
 
     /**
-     * Detector: SharedMessageDigestDetector (0.10.0)
-     *
-     * Change to:
-     *   @AsyncTest(threads = 8, invocations = 10, includes = DetectorType.SHARED_MESSAGE_DIGEST)
-     * and uncomment the detector lines to see:
-     *
-     *   SHARED MESSAGE DIGEST DETECTED:
-     *     - 'sha256' accessed from 8 threads — concurrent update()/digest() calls
-     *       corrupt the hash state when not externally synchronized
-     *
-     * NOTE: Under concurrent load the fingerprint() results may also differ across
-     * threads for the same input, demonstrating the silent corruption directly.
+     * Eight workers hash with the one MessageDigest of the service. Their updates end up in one hash, so
+     * the fingerprints they get may differ although the input is the same.
      */
-    @Test
+    @Disabled("Remove @Disabled to see the bug reported by SharedMessageDigestDetector")
+    @AsyncTest(threads = 8, invocations = 10, failOn = FailOn.LOW,
+            includes = DetectorType.SHARED_MESSAGE_DIGEST)
     void testSharedMessageDigest_concurrent() {
-        // With 0.10.0 — uncomment these lines and change to @AsyncTest above:
-        // AsyncTestContext.sharedMessageDigestDetector()
-        //     .recordAccess(service.getBuggyMessageDigest(), "sha256", Thread.currentThread());
+        AsyncTestContext.sharedMessageDigestDetector()
+                .recordAccess(service.getBuggyMessageDigest(), "sha256", Thread.currentThread());
+        ignoringTornState(() -> service.fingerprint("TX-123456-USD"));
+    }
 
-        String hash = service.fingerprint("TX-123456-USD");
-        assertEquals(64, hash.length(), "SHA-256 hex digest must be 64 characters");
+    /**
+     * Runs one call on a shared object, which may throw when another worker tears its state. That is
+     * the bug, but an exception that left the test body would fail the run before the detector's report.
+     */
+    private static void ignoringTornState(Runnable call) {
+        try {
+            call.run();
+        } catch (RuntimeException corrupted) {
+            // Evidence, not a failure.
+        }
     }
 
     // =========================================================================
-    // Part 3: Fixed versions — all pass with @AsyncTest
+    // Part 3: Fixed versions, which hold under @AsyncTest
     // =========================================================================
 
     /**
-     * The fixed versions use thread-local or per-call instances.
-     * Uncomment @AsyncTest (0.10.0) to verify the fixes hold under concurrent load.
+     * A new Matcher and MessageDigest per call and a DecimalFormat per thread: every worker gets the
+     * right answer in every round.
      */
-    // @AsyncTest(threads = 8, invocations = 20,
-    //         includes = {DetectorType.SHARED_MATCHER, DetectorType.SHARED_DECIMAL_FORMAT,
-    //                     DetectorType.SHARED_MESSAGE_DIGEST})
-    @Test
-    void testFixed_singleThread() {
+    @AsyncTest(threads = 8, invocations = 50, failOn = FailOn.LOW,
+            includes = {DetectorType.SHARED_MATCHER, DetectorType.SHARED_DECIMAL_FORMAT,
+                        DetectorType.SHARED_MESSAGE_DIGEST})
+    void testFixed_concurrent() {
         assertTrue(service.validateTransactionIdFixed("TX-123456-USD"));
         assertFalse(service.validateTransactionIdFixed("bad-format"));
-        assertNotNull(service.formatAmountFixed(1234.56));
-        assertEquals(64, service.fingerprintFixed("TX-999999-EUR").length());
+        assertEquals("1,234.56", service.formatAmountFixed(1234.56));
+        assertEquals(FINGERPRINT, service.fingerprintFixed("TX-123456-USD"));
     }
 }

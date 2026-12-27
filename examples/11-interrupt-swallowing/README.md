@@ -1,6 +1,6 @@
 # Interrupt Swallowing Example
 
-This example demonstrates the **InterruptSwallowingDetector** (Phase 12, `async-test-lib` 0.10.0).
+This example demonstrates the **InterruptSwallowingDetector** (Phase 12, since `async-test-lib` 0.10.0).
 
 ## The Problem
 
@@ -28,15 +28,14 @@ never reached. All assertions pass and the problem is invisible.
 ## How `@AsyncTest` Exposes the Bug
 
 ```java
-@AsyncTest(threads = 4, invocations = 3, timeoutMs = 5000, includes = DetectorType.INTERRUPT_SWALLOWING)
-void part2_detectInterruptSwallowing() {
-    var d = AsyncTestContext.interruptSwallowingDetector();
-    try {
-        Thread.sleep(10);
-    } catch (InterruptedException e) {
-        d.recordCatch(Thread.currentThread(), "TaskRunner.runWithSleep", false);
-        // false = interrupt flag NOT restored
-    }
+@AsyncTest(threads = 4, invocations = 3, failOn = FailOn.LOW,
+        includes = DetectorType.INTERRUPT_SWALLOWING)
+void part2_detectsInterruptSwallowing() {
+    Thread worker = Thread.currentThread();
+    worker.interrupt();
+    new TaskRunner().runWithSleep(10);
+    AsyncTestContext.interruptSwallowingDetector()
+            .recordCatch(worker, "TaskRunner.runWithSleep", worker.isInterrupted());
 }
 ```
 
@@ -44,21 +43,23 @@ The detector reports:
 
 ```
 INTERRUPT SWALLOWING DETECTED:
-  - Thread 'Thread-3' caught InterruptedException at [TaskRunner.runWithSleep]
-    without restoring the interrupt flag — callers cannot observe the cancellation.
-    Fix: add Thread.currentThread().interrupt() in the catch block, or rethrow.
+  - Thread 'async-test-worker-15' caught InterruptedException at [TaskRunner.runWithSleep] without
+    restoring the interrupt flag — call Thread.currentThread().interrupt() or rethrow the
+    exception
+    ... and 11 more like it, different only in numbers
 ```
 
 ## Running the Example
 
 ```bash
-cd examples/11-interrupt-swallowing
-mvn clean test
-# ✅ Tests pass — @Test gives false confidence
-
-# To see the detector fire, upgrade pom.xml to 0.10.0 and change Part 2
-# from @Test to @AsyncTest (see comments inside the test file)
+mvn -f ../../pom.xml install -DskipTests -Dlicense.mock.mode=true
+mvn -f pom.xml test
 ```
+
+The tests pass. Remove `@Disabled` from `part2_detectsInterruptSwallowing`
+in `InterruptSwallowingTest` and run them again: that test fails with the report above.
+`part3_fixed_restoresInterruptFlag_concurrent` is the same run on the fixed code,
+and it passes.
 
 ## The Fix
 

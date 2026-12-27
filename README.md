@@ -748,8 +748,9 @@ the same rounds again in the same order.
 
 Workers run one at a time, so a controlled round explores interleavings, not memory-model
 reorderings. A worker that blocks without reaching a point (a lock its paused peer holds, a sleep,
-a `get`) leaves the schedule until its next point; the failure line says when that happened, since
-only a round without such an escape is guaranteed to replay exactly.
+a `get`) leaves the schedule until its next point, and work it hands to a scheduler, a batch or a
+fork/join pool, or a stage of a future, runs on a thread the schedule does not control. The failure line
+says when either happened, since only a round without it is guaranteed to replay exactly.
 
 `perturb = true` is the parallel alternative. Workers keep running at the same time, and a worker
 pauses inside a race window, between a read of a field and its own later write of it, between a

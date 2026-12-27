@@ -46,6 +46,12 @@ import java.util.concurrent.TimeUnit;
 @API(status = Status.INTERNAL, since = "1.17.0")
 public final class AgentForkJoinHooks {
 
+    /**
+     * Names what the thread that made a task done released into it. The task itself stands for who put it into a collection,
+     * and a thread that takes it out of one has not found it done (#2298).
+     */
+    private static final String DONE = "#done";
+
     private AgentForkJoinHooks() {
     }
 
@@ -95,7 +101,7 @@ public final class AgentForkJoinHooks {
 
         private void ends(ForkJoinTask<?> done) {
             // Before the JDK marks the task as done, so whoever finds it done finds this.
-            HappensBefore.release(done);
+            HappensBefore.releaseVolatile(done, DONE);
             endsInItsPool();
             HappensBefore.taskEnding(outerLaunch);
             TelemetryRegistry.taskEnded();
@@ -561,8 +567,13 @@ public final class AgentForkJoinHooks {
 
     private static void completing(ForkJoinTask<?> task) {
         if (!task.isDone()) {
-            HappensBefore.release(task);
+            HappensBefore.releaseVolatile(task, DONE);
         }
+    }
+
+    /** Orders the calling thread, which found {@code task} done, after its {@code compute()}, or whoever completed it. */
+    static void observed(ForkJoinTask<?> task) {
+        HappensBefore.acquireVolatile(task, DONE);
     }
 
     /**

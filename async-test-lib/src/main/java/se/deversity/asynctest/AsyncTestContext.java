@@ -1261,6 +1261,9 @@ public final class AsyncTestContext {
         if (context != null && lent) {
             LENT.set(context);
             SelfGuard.Scope.lend(context.sharingScope);
+            if (before != context) { // NOPMD CompareObjectsWithEquals - the run, by identity
+                ControlledSchedule.workStarting(context); // else part of work already counted (#2297)
+            }
         }
         return before;
     }

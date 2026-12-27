@@ -73,7 +73,8 @@ public final class LockWords {
         ThreadClock me = HappensBefore.me();
         FieldClock clock = HappensBefore.fieldClock(me, owner, field);
         Stamp before = clock.publishedByZero();
-        clock.takenBy(me.thread);
+        me.took(clock);
+        clock.takenBy(me.thread, me.current);
         clock.release(me.current, 1L, true, null, false, false);
         me.forgetRelease();
         me.published = true;
@@ -120,13 +121,18 @@ public final class LockWords {
     public static void exchanged(@Nullable Object owner, String field) {
         if (owner != null) {
             ThreadClock me = HappensBefore.me();
-            HappensBefore.fieldClock(me, owner, field).takenBy(me.thread);
+            FieldClock clock = HappensBefore.fieldClock(me, owner, field);
+            me.took(clock);
+            clock.takenBy(me.thread, me.current);
         }
     }
 
     /**
      * The calling thread found {@code value} in {@code field} and not the 0 that it would have swapped a 1 for. It comes after
      * the store of that, unless it is the 1 by which a thread took the lock: which of them takes it first is up to the schedule.
+     * One that then goes on without the lock is the loser in every schedule that gets there, such as the second of two that each
+     * bring a half, and puts them together. So it comes after what the taker had done before it took the lock, from its next
+     * access on, unless it takes the lock first (#2292).
      *
      * @param owner  the object the field belongs to; {@code null} is ignored
      * @param field  the field's name
@@ -142,6 +148,11 @@ public final class LockWords {
             // One that has just swapped the 1 in is listed until it has taken the lock.
             if (value != 1L || (!clock.isOneOfATaker() && !clock.isBeingSwappedIn(HappensBefore.PRIMITIVE, 1L, me) && !clock.isOneOfATaker())) {
                 HappensBefore.acquireVolatile(owner, field, value, before);
+            } else {
+                // A taker that is not listed as the holder yet may be about to say what it had done. Should this one let go and the
+                // next take the lock in between, the loser comes after that next one instead.
+                Stamp stalled = clock.isHeld() ? null : clock.awaitSwapOf(HappensBefore.PRIMITIVE, 1L, me);
+                me.lostTo(clock, stalled != null ? stalled : clock.takenAfter());
             }
         }
     }

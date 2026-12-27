@@ -290,6 +290,22 @@ final class PublishingUpdates {
         testHookBeforeSwap = hook;
     }
 
+    /**
+     * The sides an update through a {@code VarHandle} has. One that only acquires publishes nothing, and one that only
+     * releases reads as a plain read does, so it comes after nobody.
+     */
+    enum Sides {
+        BOTH, ACQUIRE, RELEASE;
+
+        boolean publish() {
+            return this != ACQUIRE;
+        }
+
+        boolean read() {
+            return this != RELEASE;
+        }
+    }
+
     /** Which update a {@link #handleUpdatePublishing} loop applies. */
     static final int HANDLE_ADD = 0;
     static final int HANDLE_OR = 1;
@@ -299,13 +315,16 @@ final class PublishingUpdates {
     /**
      * An {@code int} {@code VarHandle} add or bitwise update as a compare-and-set loop that releases
      * the value about to be stored and withdraws a lost attempt, as
-     * {@link #addPublishing(AtomicInteger, int)} runs an atomic's (#1317). The value it returns
-     * acquires nothing (AtomicCounterClockTest).
+     * {@link #updaterAddPublishing} runs an updater's (#1317). The value it returns
+     * acquires nothing (AtomicCounterClockTest), unless it raises the count from zero ({@link #takeSlotFromZero})
+     * or brings a countdown there ({@link HappensBefore#counted}), as in a drain loop whose counter a handle
+     * reaches (#2292).
      *
+     * @param sides what the call is besides atomic
      * @return the previous value
      */
     static int handleUpdatePublishing(VarHandle handle, Object receiver, String field, int op,
-                                      int operand) {
+                                      int operand, Sides sides) {
         VarHandle exact = handle.withInvokeBehavior();
         for (;;) {
             int seen = (int) exact.getVolatile(receiver);
@@ -315,23 +334,25 @@ final class PublishingUpdates {
                 case HANDLE_XOR -> seen ^ operand;
                 default -> seen + operand;
             };
-            HappensBefore.releaseAttempted(receiver, field, seen, next);
-            HappensBefore.raising(receiver, field, seen, next);
-            keepLast(receiver, field, next);
+            handleAboutToUpdate(receiver, field, seen, next, sides);
             if (exact.compareAndSet(receiver, seen, next)) {
+                handleUpdated(receiver, field, seen, next, sides);
                 return seen;
             }
-            HappensBefore.withdrawVolatile(receiver, field);
+            if (sides.publish()) {
+                HappensBefore.withdrawVolatile(receiver, field);
+            }
         }
     }
 
     /**
      * {@link #handleUpdatePublishing} for a {@code long} field (#1317).
      *
+     * @param sides what the call is besides atomic
      * @return the previous value
      */
     static long longHandleUpdatePublishing(VarHandle handle, Object receiver, String field, int op,
-                                           long operand) {
+                                           long operand, Sides sides) {
         VarHandle exact = handle.withInvokeBehavior();
         for (;;) {
             long seen = (long) exact.getVolatile(receiver);
@@ -341,13 +362,36 @@ final class PublishingUpdates {
                 case HANDLE_XOR -> seen ^ operand;
                 default -> seen + operand;
             };
-            HappensBefore.releaseAttempted(receiver, field, seen, next);
-            HappensBefore.raising(receiver, field, seen, next);
-            keepLast(receiver, field, next);
+            handleAboutToUpdate(receiver, field, seen, next, sides);
             if (exact.compareAndSet(receiver, seen, next)) {
+                handleUpdated(receiver, field, seen, next, sides);
                 return seen;
             }
-            HappensBefore.withdrawVolatile(receiver, field);
+            if (sides.publish()) {
+                HappensBefore.withdrawVolatile(receiver, field);
+            }
+        }
+    }
+
+    /** The part of an update's loop before its swap, for a count that a {@code VarHandle} reaches. */
+    static void handleAboutToUpdate(@Nullable Object owner, String field, long seen, long next, Sides sides) {
+        if (sides.publish()) {
+            giveUpSlot(owner, field, seen, next);
+            HappensBefore.releaseAttempted(owner, field, seen, next);
+        }
+        HappensBefore.raising(owner, field, seen, next);
+        if (sides.publish()) {
+            keepLast(owner, field, next);
+        }
+    }
+
+    /** The part after it, once the swap has won. */
+    static void handleUpdated(@Nullable Object owner, String field, long seen, long next, Sides sides) {
+        if (sides.read()) {
+            takeSlotFromZero(owner, field, seen, next);
+            if (sides.publish()) {
+                HappensBefore.counted(owner, field, seen, next);
+            }
         }
     }
 
@@ -429,24 +473,17 @@ final class PublishingUpdates {
     }
 
     /**
-     * {@link #takeOwnershipFromZero} for a field swapped through an updater (#1952): a won swap that
+     * {@link #takeOwnershipFromZero} for a field swapped through an updater (#1952) or a {@code VarHandle} (#2292): a won swap that
      * raises the count in the field's low half from zero takes what the swap that cleared it gave up,
      * through the field's own clock. Reactor counts its drain loop's owner on an
      * {@code AtomicIntegerFieldUpdater}, and rsocket-java in the low half of a {@code long} whose
-     * high half holds flags, so the count's zero is not the field's. Nothing when the updater's field
+     * high half holds flags, so the count's zero is not the field's. Nothing when the field
      * could not be resolved.
      */
     static void takeSlotFromZero(@Nullable Object receiver, @Nullable String field, long seen,
                                  long next) {
         if (receiver != null && field != null && (seen & COUNT_BITS) == 0L && (next & COUNT_BITS) != 0L) {
             HappensBefore.acquire(HappensBefore.fieldKey(receiver, field));
-        }
-    }
-
-    /** {@link HappensBefore#counted} for a field an updater swapped, when its name is known (#1445). */
-    static void slotCounted(@Nullable Object receiver, @Nullable String field, long seen, long next) {
-        if (field != null) {
-            HappensBefore.counted(receiver, field, seen, next);
         }
     }
 

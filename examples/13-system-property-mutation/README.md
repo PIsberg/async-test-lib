@@ -1,6 +1,6 @@
 # System Property Mutation Example
 
-This example demonstrates the **SystemPropertyMutationDetector** (Phase 12, `async-test-lib` 0.10.0).
+This example demonstrates the **SystemPropertyMutationDetector** (Phase 12, since `async-test-lib` 0.10.0).
 
 ## The Problem
 
@@ -27,32 +27,32 @@ Sequential calls serialise naturally: one write then one read, no interleaving p
 ## How `@AsyncTest` Exposes the Bug
 
 ```java
-@AsyncTest(threads = 4, invocations = 3, timeoutMs = 5000, includes = DetectorType.SYSTEM_PROPERTY_MUTATION)
-void part2_detectConcurrentPropertyMutation() {
-    var d = AsyncTestContext.systemPropertyMutationDetector();
-    d.recordSet("app.mode", "test", Thread.currentThread());
-    System.setProperty("app.mode", "test");
+@AsyncTest(threads = 4, invocations = 3, failOn = FailOn.LOW,
+        includes = DetectorType.SYSTEM_PROPERTY_MUTATION)
+void part2_detectsConcurrentPropertyMutation() {
+    AsyncTestContext.systemPropertyMutationDetector()
+            .recordSet("app.mode", "production", Thread.currentThread());
+    new ConfigService().configure("production");
 }
 ```
 
-The detector reports:
+The detector reports (shortened):
 
 ```
 SYSTEM PROPERTY MUTATION DETECTED:
-  - 'app.mode' mutated from 4 threads — concurrent System.setProperty/clearProperty
-    calls cause non-deterministic configuration and pollute subsequent tests.
-    Fix: use a local configuration map or restore the original value in @AfterEach.
+  - Property 'app.mode' mutated from 12 threads (async-test-worker-2, async-test-worker-3, ...) —
+    concurrent property mutation causes non-deterministic configuration and test pollution ...
 ```
 
 ## Running the Example
 
 ```bash
-cd examples/13-system-property-mutation
-mvn clean test
-# ✅ Tests pass — @Test gives false confidence
-
-# Upgrade to 0.10.0 and enable @AsyncTest (see comments in the test file)
+mvn -f ../../pom.xml install -DskipTests -Dlicense.mock.mode=true
+mvn -f pom.xml test
 ```
+
+The tests pass. Remove `@Disabled` from `part2_detectsConcurrentPropertyMutation`
+in `SystemPropertyMutationTest` and run them again: that test fails with the report above.
 
 ## The Fix
 

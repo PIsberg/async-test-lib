@@ -6,12 +6,10 @@ import se.deversity.asynctest.diagnostics.WeakInstances;
 
 import java.lang.ref.WeakReference;
 import java.lang.reflect.Method;
-import java.util.Collections;
-import java.util.Map;
 import java.util.Set;
-import java.util.WeakHashMap;
 import java.util.concurrent.Executor;
 import java.util.concurrent.ExecutorService;
+import java.util.concurrent.ForkJoinPool;
 import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.RunnableScheduledFuture;
 import java.util.concurrent.ScheduledThreadPoolExecutor;
@@ -36,6 +34,9 @@ final class EndedPools {
 
         /** Whether a thread has stopped it. */
         private volatile boolean isStopped;
+
+        /** The thread that is in a call that stops it: a method of the pool's own may do more before it does so ({@link #stoppingItself}). */
+        private volatile @Nullable Thread stopping;
     }
 
     private static final WeakInstances<End> ENDS = new WeakInstances<>();
@@ -44,8 +45,7 @@ final class EndedPools {
      * Wrappers a woven {@code Executors.unconfigurable*} call made, to the executor each forwards
      * to (#1107). Weak on the wrapper, which the executor behind it never references.
      */
-    static final Map<Executor, Executor> UNCONFIGURABLE =
-            Collections.synchronizedMap(new WeakHashMap<>());
+    static final WeakInstances<Executor> UNCONFIGURABLE = new WeakInstances<>();
 
     /** What a thread knows of the last pool that it asked to take a task. */
     private static final class Asked {
@@ -121,6 +121,9 @@ final class EndedPools {
          * comes before nobody.
          */
         void over() {
+            if (stops) {
+                endOf(pool).stopping = null;
+            }
             if (isKnownOpen(pool)) {
                 HappensBefore.withdraw(shutDown);
                 HappensBefore.withdraw(stopped);
@@ -165,9 +168,31 @@ final class EndedPools {
             ending.stopped = HappensBefore.releaseWithdrawable(end.stopped);
             ending.stops = true;
             end.isStopped = true;
+            end.stopping = Thread.currentThread();
         }
         ending.interrupts = Interrupts.comingToTheTasksOf(pool);
         return ending;
+    }
+
+    /**
+     * The same before the {@code super.shutdownNow()} of a pool with one of its own, which does the stopping. What that did
+     * since it was called comes before the end of the pool too, though it may have shut the pool down first (#2294).
+     */
+    @SuppressWarnings("ReferenceEquality") // this very thread
+    static void stoppingItself(ThreadPoolExecutor pool) {
+        End end = endOf(pool);
+        if (end.stopping == Thread.currentThread()) { // NOPMD CompareObjectsWithEquals - this very thread
+            HappensBefore.release(end.stopped);
+        }
+        stopping(pool);
+    }
+
+    /**
+     * Called once a pool's own {@code terminated()} is over, by the thread that found nothing left of the pool. Only then does
+     * the pool say that it has ended, so what the method did comes before whoever finds that (#2294).
+     */
+    static void terminating(ThreadPoolExecutor pool) {
+        HappensBefore.release(endedInto(pool));
     }
 
     /**
@@ -176,13 +201,34 @@ final class EndedPools {
      * have been interrupted already.
      */
     static Ending closing(ExecutorService pool) {
-        return pool != null && Thread.currentThread().isInterrupted() && FinishedFutures.isTheJdks(pool.getClass(), "close")
-                && !endOf(pool).isStopped ? stopping(pool) : shuttingDown(pool);
+        return closing(pool, pool != null && FinishedFutures.isTheJdks(pool.getClass(), "close"));
+    }
+
+    /** @param byTheJdks whether the call is one of the JDK's {@code close()}, as a {@code super.close()} is */
+    private static Ending closing(ExecutorService pool, boolean byTheJdks) {
+        return byTheJdks && Thread.currentThread().isInterrupted() && !endOf(pool).isStopped ? stopping(pool) : shuttingDown(pool);
+    }
+
+    /**
+     * The same before the {@code super.close()} of a pool with one of its own: what that did before comes before whoever finds
+     * the pool shut down (#2294).
+     */
+    static Ending closingItself(ThreadPoolExecutor pool) {
+        return closing(pool, true);
     }
 
     /** {@return the pool behind {@code pool} if it is of a kind that can be asked for what it leaves to the JDK, or {@code null}} */
     private static @Nullable ExecutorService askable(@Nullable Object pool) {
         return endedInto(pool) instanceof ExecutorService asked && ranWrappedTasks(asked) ? asked : null;
+    }
+
+    /**
+     * {@return whether a hand-over to {@code executor} may throw since that is shut down} The common pool never is, and a
+     * {@code CompletableFuture} looks whether it was given that one.
+     */
+    @SuppressWarnings("ReferenceEquality") // the one there is
+    static boolean canRefuse(@Nullable Executor executor) {
+        return executor != ForkJoinPool.commonPool() && askable(executor) != null; // NOPMD CompareObjectsWithEquals - identity
     }
 
     /** {@return whether nothing can stop {@code pool} any more, asked of the JDK's own code alone} */

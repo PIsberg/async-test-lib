@@ -1,0 +1,73 @@
+package com.example.agentfixture;
+
+import java.util.Timer;
+import java.util.TimerTask;
+import java.util.concurrent.ExecutorCompletionService;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.ForkJoinPool;
+import java.util.concurrent.Future;
+import java.util.concurrent.RecursiveAction;
+import java.util.concurrent.ScheduledExecutorService;
+import java.util.concurrent.TimeUnit;
+
+/**
+ * A worker that races work it hands to something a controlled round does not control (#2297). Each
+ * body looks at the field once the work has written it, waiting without blocking, so no worker ever
+ * leaves the schedule. Unmodified code.
+ */
+public final class OutsideWorkBean {
+
+    private volatile int written;
+
+    /** Fails once the task of a scheduler has written: whether it had is the machine's doing. */
+    public void readsWhatAScheduledTaskWrote(ScheduledExecutorService scheduler) {
+        scheduler.schedule(this::write, 0, TimeUnit.NANOSECONDS);
+        awaitWrite();
+        throw new AssertionError("the read came after the write");
+    }
+
+    /** As {@link #readsWhatAScheduledTaskWrote}, for a completion service. */
+    public void racesACompletionService(ExecutorService pool) {
+        new ExecutorCompletionService<Object>(pool).submit(this::write, null);
+        awaitWrite();
+    }
+
+    /** As {@link #readsWhatAScheduledTaskWrote}, for a fork/join task. */
+    public void racesAForkJoinTask(ForkJoinPool pool) {
+        pool.execute(new RecursiveAction() {
+            @Override
+            protected void compute() {
+                write();
+            }
+        });
+        awaitWrite();
+    }
+
+    /** As {@link #readsWhatAScheduledTaskWrote}, for a timer. */
+    public void racesATimerTask(Timer timer) {
+        timer.schedule(new TimerTask() {
+            @Override
+            public void run() {
+                write();
+            }
+        }, 0);
+        awaitWrite();
+    }
+
+    /** Arms a timeout and cancels it in time, as correct code does. */
+    public void cancelsATimeout(ScheduledExecutorService scheduler) {
+        Future<?> timeout = scheduler.schedule(this::write, 1, TimeUnit.HOURS);
+        written = 2;
+        timeout.cancel(false);
+    }
+
+    private void write() {
+        written = 1;
+    }
+
+    private void awaitWrite() {
+        while (written != 1) {
+            Thread.onSpinWait();
+        }
+    }
+}

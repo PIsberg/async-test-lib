@@ -14,6 +14,7 @@ import java.util.concurrent.ExecutionException;
 import java.util.concurrent.Executor;
 import java.util.concurrent.ExecutorCompletionService;
 import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.concurrent.FutureTask;
 import java.util.concurrent.LinkedBlockingQueue;
@@ -257,7 +258,7 @@ public class HandedOverBean {
 
     /** Who runs a {@code FutureTask} of the program's own. */
     public enum Runner {
-        EXECUTE, SUBMIT, SCHEDULE, AT_FIXED_RATE, RUN_ASYNC, A_LOOP_OF_ITS_OWN
+        EXECUTE, SUBMIT, SCHEDULE, AT_FIXED_RATE, RUN_ASYNC, A_LOOP_OF_ITS_OWN, AS_A_CALLABLE, AS_A_CALLABLE_WITH_A_VALUE
     }
 
     /** Updates once a {@code FutureTask} of its own that updates too is done, which nobody told of who runs it. */
@@ -270,6 +271,8 @@ public class HandedOverBean {
             case SCHEDULE -> pool.schedule(own, 1, TimeUnit.MILLISECONDS);
             case AT_FIXED_RATE -> pool.scheduleAtFixedRate(own, 0, 1, TimeUnit.MILLISECONDS);
             case RUN_ASYNC -> CompletableFuture.runAsync(own, pool);
+            case AS_A_CALLABLE -> pool.submit(Executors.callable(own));
+            case AS_A_CALLABLE_WITH_A_VALUE -> pool.submit(Executors.callable(own, 1));
             case A_LOOP_OF_ITS_OWN -> {
                 BlockingQueue<Runnable> tasks = new LinkedBlockingQueue<>();
                 new Thread(() -> {
@@ -317,6 +320,129 @@ public class HandedOverBean {
         ++box.value;
         updated.run();
         return box.value;
+    }
+
+    /** The method that makes a task done and then goes on. */
+    public enum GoesOn {
+        RUN, SET, SET_EXCEPTION, THE_THREADS_RUN
+    }
+
+    /** Updates once a task of its own is done, which updates in its work, or after that in the method that made it done. */
+    public int updateOnceATaskThatGoesOnIsDone(GoesOn how, boolean onAThread, boolean inTheRest, Runnable rest, Runnable updated)
+            throws InterruptedException {
+        Callable<Integer> work = () -> {
+            if (!inTheRest) {
+                ++box.value;
+            }
+            if (how == GoesOn.SET_EXCEPTION) {
+                throw new IllegalStateException("as asked");
+            }
+            return 1;
+        };
+        Runnable more = () -> {
+            if (inTheRest) {
+                ++box.value;
+            }
+            rest.run();
+        };
+        FutureTask<Integer> own = switch (how) { // each with one method of its own, so none speaks for another
+            case RUN -> new FutureTask<>(work) {
+                @Override
+                public void run() {
+                    super.run();
+                    more.run();
+                }
+            };
+            case SET -> new FutureTask<>(work) {
+                @Override
+                protected void set(Integer value) {
+                    super.set(value);
+                    more.run();
+                }
+            };
+            case SET_EXCEPTION -> new FutureTask<>(work) {
+                @Override
+                protected void setException(Throwable thrown) {
+                    super.setException(thrown);
+                    more.run();
+                }
+            };
+            case THE_THREADS_RUN -> new FutureTask<>(work);
+        };
+        if (how == GoesOn.THE_THREADS_RUN) {
+            new Thread(own) {
+                @Override
+                public void run() {
+                    super.run();
+                    more.run();
+                }
+            }.start();
+        } else if (onAThread) {
+            new Thread(own).start();
+        } else {
+            new Thread(() -> {
+                Runnable asked = own;
+                asked.run();
+            }).start();
+        }
+        waitFor(own);
+        ++box.value;
+        updated.run();
+        return box.value;
+    }
+
+    private static void waitFor(FutureTask<Integer> own) throws InterruptedException {
+        try {
+            own.get();
+        } catch (ExecutionException e) {
+            // one of these fails, as asked
+        }
+    }
+
+    /** A task that nobody runs: whoever has its value sets it. */
+    private static final class Promise extends FutureTask<Integer> {
+        Promise() {
+            super(() -> 0);
+        }
+
+        void settle(boolean fails) {
+            if (fails) {
+                setException(new IllegalStateException("as asked"));
+            } else {
+                set(1);
+            }
+        }
+    }
+
+    /** Updates once another thread has settled a task of its own, which updates before or after it does. */
+    public int updateOnceSettled(boolean fails, boolean after, Runnable over) throws InterruptedException {
+        Promise promise = new Promise();
+        new Thread(() -> {
+            if (!after) {
+                ++box.value;
+            }
+            promise.settle(fails);
+            if (after) {
+                ++box.value;
+            }
+            over.run();
+        }).start();
+        waitFor(promise);
+        return ++box.value;
+    }
+
+    /** Updates once its own task is settled, beside a thread that updates and then settles that again, for nothing. */
+    public int updateBesideASecondSettling(boolean fails, Runnable over, Runnable waitUntilOver) throws InterruptedException {
+        Promise promise = new Promise();
+        promise.settle(false);
+        new Thread(() -> {
+            ++box.value;
+            promise.settle(fails);
+            over.run();
+        }).start();
+        waitUntilOver.run();
+        waitFor(promise);
+        return ++box.value;
     }
 
     /** Runs tasks whose {@code done()} asks for their value. */
@@ -435,14 +561,15 @@ public class HandedOverBean {
 
     /** How a caller gets a future back from a completion service, or out of the queue it gave that. */
     public enum Taking {
-        TAKE, POLL, POLL_TIMED, TAKE_FROM_ITS_QUEUE, POLL_ITS_QUEUE, POLL_ITS_QUEUE_TIMED, DRAIN_ITS_QUEUE, DRAIN_ITS_QUEUE_INTO_A_SET
+        TAKE, POLL, POLL_TIMED, TAKE_FROM_ITS_QUEUE, POLL_ITS_QUEUE, POLL_ITS_QUEUE_TIMED, DRAIN_ITS_QUEUE, DRAIN_ITS_QUEUE_INTO_A_SET,
+        PEEK_AT_ITS_QUEUE, ITERATE_ITS_QUEUE, FOR_EACH_OF_ITS_QUEUE, STREAM_ITS_QUEUE, REMOVE_IF_FROM_ITS_QUEUE, COPY_ITS_QUEUE
     }
 
     /** Updates once the future of some work came out of its completion service, without asking for its value. */
     public int updateOnceTaken(ScheduledExecutorService pool, Taking how) throws InterruptedException {
         BlockingQueue<Future<Integer>> completed = new LinkedBlockingQueue<>();
         CompletionService<Integer> service = new ExecutorCompletionService<>(pool, completed);
-        service.submit(() -> ++box.value);
+        Future<Integer> submitted = service.submit(() -> ++box.value);
         Future<Integer> taken = null;
         while (taken == null) {
             taken = switch (how) {
@@ -460,6 +587,22 @@ public class HandedOverBean {
                     Set<Future<Integer>> all = new HashSet<>();
                     yield completed.drainTo(all) == 0 ? null : all.iterator().next();
                 }
+                case PEEK_AT_ITS_QUEUE -> completed.peek();
+                case ITERATE_ITS_QUEUE -> {
+                    Future<Integer> last = null;
+                    for (Future<Integer> each : completed) {
+                        last = each;
+                    }
+                    yield last;
+                }
+                case FOR_EACH_OF_ITS_QUEUE -> {
+                    List<Future<Integer>> all = new ArrayList<>();
+                    completed.forEach(all::add);
+                    yield all.isEmpty() ? null : submitted;
+                }
+                case STREAM_ITS_QUEUE -> completed.stream().toList().isEmpty() ? null : submitted;
+                case REMOVE_IF_FROM_ITS_QUEUE -> completed.removeIf(each -> true) ? submitted : null;
+                case COPY_ITS_QUEUE -> completed.toArray().length == 0 ? null : submitted;
             };
         }
         return ++box.value;

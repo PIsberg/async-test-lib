@@ -1,14 +1,12 @@
 package se.deversity.asynctest;
 
 import org.jspecify.annotations.Nullable;
+import se.deversity.asynctest.diagnostics.WeakInstances;
 
 import java.lang.reflect.Field;
 import java.nio.channels.AsynchronousFileChannel;
 import java.nio.channels.FileChannel;
 import java.nio.file.Path;
-import java.util.Collections;
-import java.util.Map;
-import java.util.WeakHashMap;
 
 /**
  * The file a channel was opened on, which neither {@code FileChannel} nor
@@ -27,8 +25,8 @@ final class FileChannelPaths {
     /** The JDK {@code FileChannel} implementation's private field holding the path it was opened on. */
     static final String PATH_FIELD = "path";
 
-    /** Asynchronous channels the woven {@code open} saw, weakly keyed; neither class overrides equals. */
-    private static final Map<AsynchronousFileChannel, Path> ASYNC = Collections.synchronizedMap(new WeakHashMap<>());
+    /** The file of each asynchronous channel that the woven {@code open} saw. */
+    private static final WeakInstances<Path> ASYNC = new WeakInstances<>();
 
     private static volatile @Nullable Field path;
 

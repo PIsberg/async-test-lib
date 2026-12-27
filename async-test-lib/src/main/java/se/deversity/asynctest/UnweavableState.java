@@ -20,8 +20,15 @@ import java.lang.reflect.Modifier;
  * is not recorded either: gRPC's {@code ThreadlessExecutor} extends
  * {@code ConcurrentLinkedQueue} and was reported (#1685). The JDK's empty and one-element collections
  * inherit fields and never change, and one instance serves the whole JVM (#2269).
+ *
+ * <p>No class of the platform class loader is woven either, but its collections are not all of one kind:
+ * {@code javax.script.SimpleBindings} is as safe as the map it was given. So of those only {@code Headers} of the JDK's HTTP
+ * server is known here, which keeps a {@code HashMap} (#2298).
  */
 final class UnweavableState {
+
+    /** Named, since a runtime image may lack its module. */
+    private static final String HTTP_HEADERS = "com.sun.net.httpserver.Headers";
 
     private static final ClassValue<Boolean> INHERITS = new ClassValue<>() {
         @Override
@@ -32,7 +39,7 @@ final class UnweavableState {
             }
             for (Class<?> current = type; current != null && current != Object.class;
                     current = current.getSuperclass()) {
-                if (current.getClassLoader() != null) {
+                if (current.getClassLoader() != null && !HTTP_HEADERS.equals(current.getName())) {
                     continue;
                 }
                 if (current.getName().startsWith("java.util.concurrent.")) {

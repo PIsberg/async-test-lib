@@ -277,6 +277,14 @@ class DiscardedOfferWeavingTest {
             f.obtrudeException(t);
         }
 
+        public static java.util.concurrent.Callable<Object> executorsCallable(Runnable task) {
+            return java.util.concurrent.Executors.callable(task);
+        }
+
+        public static java.util.concurrent.Callable<Object> executorsCallable(Runnable task, Object result) {
+            return java.util.concurrent.Executors.callable(task, result);
+        }
+
         public static void futureTaskRun(java.util.concurrent.FutureTask<Object> t) {
             t.run();
         }

@@ -19,9 +19,11 @@ final class ReceivingIterators {
      * (#1294): a for-each is a read of every element it visits.
      */
     static final class ReceivingIterator implements Iterator<Object> {
+        private final Object container;
         private final Iterator<Object> delegate;
 
-        ReceivingIterator(Iterator<Object> delegate) {
+        ReceivingIterator(Object container, Iterator<Object> delegate) {
+            this.container = container;
             this.delegate = delegate;
         }
 
@@ -33,7 +35,7 @@ final class ReceivingIterators {
         @Override
         public @Nullable Object next() {
             Object element = delegate.next();
-            AgentCollectionHooks.receive(element);
+            AgentCollectionHooks.receive(container, element);
             return element;
         }
 
@@ -46,7 +48,7 @@ final class ReceivingIterators {
         public void forEachRemaining(java.util.function.Consumer<? super Object> action) {
             Objects.requireNonNull(action);
             delegate.forEachRemaining(element -> {
-                AgentCollectionHooks.receive(element);
+                AgentCollectionHooks.receive(container, element);
                 action.accept(element);
             });
         }
