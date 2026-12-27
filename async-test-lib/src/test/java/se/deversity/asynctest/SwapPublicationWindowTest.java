@@ -662,6 +662,7 @@ class SwapPublicationWindowTest {
     @Test
     @DisplayName("a slot keeps no more than a few dozen of its releases, however often and by however many threads it is swapped")
     void aBusySlotKeepsLittle() throws InterruptedException {
+        AllocationBudgets.assumeMeasurable(); // the heap is the JVM's: PIT's holds every other test class's threads too (#2311)
         int slots = 500;
         List<AtomicReference<Object>> busy = new ArrayList<>();
         for (int i = 0; i < slots; i++) {

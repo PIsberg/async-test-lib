@@ -15,6 +15,7 @@ import java.util.Optional;
 import java.util.Set;
 import java.util.function.BooleanSupplier;
 import java.util.function.LongPredicate;
+import java.util.function.UnaryOperator;
 import java.util.stream.Collectors;
 
 import org.jspecify.annotations.Nullable;
@@ -193,11 +194,30 @@ public class DeadlockDetector {
         }
     }
     /**
-     * Prints the thread dump a timed-out run shows: every thread's stack, then a lock analysis that
-     * draws each deadlock cycle the JVM reports and, when it reports none, lists the threads that
-     * were blocked or waiting.
+     * Prints every thread's stack, then a lock analysis that draws each deadlock cycle the JVM
+     * reports and, when it reports none, lists the threads that were blocked or waiting. The whole
+     * JVM's, whoever deadlocked; a run that timed out prints {@link #printRunThreadDump()}.
      */
     public static void printThreadDump() {
+        printThreadDump(ids -> ids);
+    }
+
+    /**
+     * Prints the thread dump a timed-out run shows: {@link #printThreadDump()}, with a verdict about
+     * this run alone (#2311).
+     *
+     * <p>The cycles it draws are those {@link #analyze()} reports. Other deadlocked threads, which an
+     * earlier test left behind or a run beside this one caused, are named at the end instead: they
+     * are not why this run timed out, unless it waits for a lock one of them holds.
+     *
+     * @since 1.17.0
+     */
+    public void printRunThreadDump() {
+        printThreadDump(this::reportable);
+    }
+
+    /** Prints the dump; {@code own} picks, of the deadlocked thread ids, those the verdict is about. */
+    private static void printThreadDump(UnaryOperator<long[]> own) {
         ThreadMXBean threadMXBean = ManagementFactory.getThreadMXBean();
 
         System.err.println("\n=======================================================");
@@ -206,8 +226,10 @@ public class DeadlockDetector {
         System.err.println("=======================================================\n");
 
         ThreadInfo[] threadInfos = threadMXBean.dumpAllThreads(true, true);
-        long[] deadlockedThreads = threadMXBean.findDeadlockedThreads();
-        boolean deadlocked = deadlockedThreads != null && deadlockedThreads.length > 0;
+        long[] found = threadMXBean.findDeadlockedThreads();
+        long[] everyDeadlocked = found == null ? NO_THREADS : found;
+        long[] deadlockedThreads = own.apply(everyDeadlocked);
+        boolean deadlocked = deadlockedThreads.length > 0;
 
         // Only a cycle the JVM reports is a deadlock. Said before asking, the CRITICAL line opened
         // every timeout's dump, a slow but correct body included, and contradicted both the
@@ -228,6 +250,9 @@ public class DeadlockDetector {
             printDeadlock(deadlockedThreads, threadInfos);
         } else {
             printTimeoutWithoutDeadlock(threadInfos);
+        }
+        if (deadlockedThreads.length < everyDeadlocked.length) {
+            printDeadlockedElsewhere(everyDeadlocked, deadlockedThreads, threadInfos);
         }
 
         System.err.println("\n=======================================================\n");
@@ -336,6 +361,24 @@ public class DeadlockDetector {
                 }
             }
         }
+    }
+
+    /** Names the threads of {@code every} that are not in {@code own}: deadlocked, and not by this run. */
+    private static void printDeadlockedElsewhere(long[] every, long[] own, ThreadInfo[] threadInfos) {
+        System.err.println();
+        System.err.println((every.length - own.length) + " deadlocked thread(s) in this JVM are not this run's:"
+                + " an earlier test left them behind, or a run beside this one deadlocked them.");
+        System.err.println("They never release the locks they hold, so whatever waits for one of those waits forever.");
+        for (ThreadInfo ti : threadInfos) {
+            long id = ti.getThreadId();
+            if (contains(every, id) && !contains(own, id)) {
+                System.err.println("  \"" + ti.getThreadName() + "\" (Thread-" + id + ") waiting for " + ti.getLockName());
+            }
+        }
+    }
+
+    private static boolean contains(long[] ids, long id) {
+        return Arrays.stream(ids).anyMatch(each -> each == id);
     }
 
     private static void printLockChain(ThreadInfo thread, Map<Long, ThreadInfo> threadMap) {
@@ -460,9 +503,11 @@ public class DeadlockDetector {
      */
     private long[] reportablePlatformDeadlock() {
         long[] current = ManagementFactory.getThreadMXBean().findDeadlockedThreads();
-        if (current == null) {
-            return NO_THREADS;
-        }
+        return current == null ? NO_THREADS : reportable(current);
+    }
+
+    /** {@return the threads of {@code current} that deadlocked since this detector was created, when that is this run's to report} */
+    private long[] reportable(long[] current) {
         long[] fresh = Arrays.stream(current)
                 .filter(id -> !preexistingDeadlockedThreads.contains(id))
                 .toArray();

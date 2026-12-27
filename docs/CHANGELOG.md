@@ -589,6 +589,11 @@ Releases 1.13.2 and older are in [CHANGELOG-ARCHIVE.md](CHANGELOG-ARCHIVE.md).
   that the thread found through a method reference (`BooleanSupplier stopped = Thread::interrupted`). Whoever finds such a task cancelled comes after
   what its `cancel` did before the super call, too.
 
+- **A run that times out is no longer said to be deadlocked because an earlier test was** (#2311). Two threads deadlocked on monitors never end, so in a
+  JVM that several test classes share every later timeout's dump opened with `CRITICAL: Application threads are deadlocked` and drew their cycle. The
+  dump's verdict is about the run's own threads now, as the finding was before. The others are named below it, since the run may wait for a lock that one
+  of them holds. `DeadlockDetector.printThreadDump()` still prints the whole JVM's, and `printRunThreadDump()` is the run's.
+
 - **More ways to find a pool shut down order the one that does** (#2294). A read after `stage.join()` failed, since the pool
   of a `thenApplyAsync(fn, pool)` was shut down and refused the function, was reported as a race with what was done before the
   shutdown. So was one after a pool asked itself with `super.isShutdown()`, `super.isTerminating()` or `super.isTerminated()`, and one of what a pool's own `close()`

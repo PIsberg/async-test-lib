@@ -88,7 +88,8 @@ preset stress levels.
 scaled by a CI multiplier via `resolveTimeoutMultiplier()`, and every downstream wait — per-round
 remaining time, barrier awaits, completion waits — derives from that single value, never from
 `config.timeoutMs` directly. That is what keeps the scaling from being applied twice. On exhaustion
-the runner throws a timeout error enriched with `DeadlockDetector.printThreadDump()`.
+the runner prints `DeadlockDetector.printRunThreadDump()` and throws a timeout error. That dump calls the run deadlocked only
+for a cycle the detector would report for it; deadlocked threads an earlier test left behind are named apart (#2311).
 
 **Context lifecycle.** `AsyncTestContext.install(...)` may only be called by `ConcurrencyRunner` —
 nothing else installs contexts. `uninstall()` is idempotent (extra uninstalls are safe no-ops) and

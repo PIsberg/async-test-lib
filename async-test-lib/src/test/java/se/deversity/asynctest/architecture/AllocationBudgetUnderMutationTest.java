@@ -30,7 +30,9 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * test classes leave behind in a shared JVM change that. A budget test kills few mutants anyway:
  * it asserts a cost, not a behaviour. So PIT's {@code jvmArgs} set
  * {@value AllocationBudgets#MUTATION_RUN_PROPERTY}, and every test that reads an allocation counter
- * calls {@link AllocationBudgets#assumeMeasurable()} first.
+ * calls {@link AllocationBudgets#assumeMeasurable()} first. So does one that reads the used heap,
+ * which in a shared JVM is every other class's too: {@code SwapPublicationWindowTest} stopped the run
+ * of 2026-12-27 that way (#2311).
  */
 class AllocationBudgetUnderMutationTest {
 
@@ -69,7 +71,7 @@ class AllocationBudgetUnderMutationTest {
     }
 
     @Test
-    @DisplayName("every test that reads an allocation counter calls the guard")
+    @DisplayName("every test that reads an allocation counter or the used heap calls the guard")
     void everyAllocationReadIsGuarded() {
         TreeSet<String> unguarded = new TreeSet<>();
         Path tests = Path.of("src/test/java");
@@ -78,16 +80,19 @@ class AllocationBudgetUnderMutationTest {
             assertFalse(java.isEmpty(), "no test sources under " + tests.toAbsolutePath());
             for (Path file : java) {
                 String source = Files.readString(file, StandardCharsets.UTF_8);
-                if (source.contains("AllocatedBytes(") && !source.contains("assumeMeasurable()")) {
+                boolean reads = source.contains("AllocatedBytes(") || source.contains("freeMemory()")
+                        || source.contains("getHeapMemoryUsage()");
+                // This file names the calls it looks for.
+                if (reads && !source.contains("assumeMeasurable()") && !file.endsWith("AllocationBudgetUnderMutationTest.java")) {
                     unguarded.add(tests.relativize(file).toString().replace('\\', '/'));
                 }
             }
         } catch (IOException e) {
             throw new UncheckedIOException(e);
         }
-        assertTrue(unguarded.isEmpty(), "these tests read a thread allocation counter without"
-                + " AllocationBudgets.assumeMeasurable(), so PIT's shared coverage JVM measures them"
-                + " and a budget miss there stops the mutation gate from computing a score (#951): "
+        assertTrue(unguarded.isEmpty(), "these tests read a thread allocation counter or the used heap"
+                + " without AllocationBudgets.assumeMeasurable(), so PIT's shared coverage JVM measures them"
+                + " and a budget miss there stops the mutation gate from computing a score (#951, #2311): "
                 + unguarded);
     }
 }

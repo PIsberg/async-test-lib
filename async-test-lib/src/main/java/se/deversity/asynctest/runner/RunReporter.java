@@ -452,7 +452,7 @@ final class RunReporter {
                                                String notes) {
         AsyncTestListenerRegistry.fireTimeout(timeoutMs);
         if (detectDeadlocks) {
-            DeadlockDetector.printThreadDump();
+            phase2Analysis.printThreadDump();
             DeadlockDetector.printLearningAndFix();
         }
         // Report-only: this is a failure/timeout path, so the failOn gate in
@@ -721,6 +721,11 @@ final class RunReporter {
         /** Sets the stream {@link #get()} stops before analyzing; {@code null} when there is none. */
         void drainBeforeAnalysis(@Nullable JfrPinningStream stream) {
             this.pinningStream = stream;
+        }
+
+        /** Prints the dump of a run that timed out, with a verdict about this run's threads (#2311). */
+        void printThreadDump() {
+            ctx.printRunThreadDump();
         }
 
         /**

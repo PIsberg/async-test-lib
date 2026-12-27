@@ -283,6 +283,81 @@ class ConcurrencyRunnerTest {
 
     // ---- execute(): timeout path quiesces cancelled workers before analyzing ----
 
+    /** Waits past its round budget without a deadlock, and ends when it is cancelled. */
+    static final class SleepyFixture {
+        private void sleeps() throws InterruptedException {
+            Thread.sleep(60_000);
+        }
+    }
+
+    @Test
+    @org.junit.jupiter.api.DisplayName("a run that times out beside a deadlock an earlier test left is not reported as deadlocked")
+    void execute_roundTimeout_doesNotClaimAnEarlierTestsDeadlock() throws Exception {
+        String previousLicense = System.getProperty("license.mock.mode");
+        System.setProperty("license.mock.mode", "true");
+        java.util.concurrent.locks.ReentrantLock first = new java.util.concurrent.locks.ReentrantLock();
+        java.util.concurrent.locks.ReentrantLock second = new java.util.concurrent.locks.ReentrantLock();
+        java.util.concurrent.CyclicBarrier bothHold = new java.util.concurrent.CyclicBarrier(2);
+        Thread one = holdThenWait("left-by-an-earlier-test-1", first, second, bothHold);
+        Thread other = holdThenWait("left-by-an-earlier-test-2", second, first, bothHold);
+        java.io.PrintStream realErr = System.err;
+        java.io.ByteArrayOutputStream captured = new java.io.ByteArrayOutputStream();
+        try {
+            long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10);
+            while (!first.hasQueuedThreads() || !second.hasQueuedThreads()) {
+                assertTrue(System.nanoTime() < deadline, "the two threads never deadlocked");
+                Thread.onSpinWait();
+            }
+            AsyncTestConfig config = AsyncTestConfig.builder()
+                    .threads(1).invocations(1).useVirtualThreads(false)
+                    .timeoutMs(100).detectAll(false).detectDeadlocks(true)
+                    .build();
+            FakeInvocationContext context = new FakeInvocationContext(new SleepyFixture(),
+                    SleepyFixture.class.getDeclaredMethod("sleeps"), List.of());
+            System.setErr(new java.io.PrintStream(captured, true, java.nio.charset.StandardCharsets.UTF_8));
+
+            AssertionError timeout = assertThrows(AssertionError.class,
+                    () -> se.deversity.asynctest.runner.ConcurrencyRunner.execute(context, config));
+
+            String printed = captured.toString(java.nio.charset.StandardCharsets.UTF_8);
+            assertTrue(timeout.getMessage().contains("No enabled detector produced a finding"), timeout.getMessage());
+            assertTrue(printed.contains("ENHANCED THREAD DUMP"), printed);
+            assertFalse(printed.contains("Application threads are deadlocked"),
+                    "the dump blamed this timeout on a deadlock that was there before the run (#2311): " + printed);
+            assertTrue(printed.contains("\"left-by-an-earlier-test-1\" (Thread-"),
+                    "the deadlock is named, since the run may wait for a lock it holds: " + printed);
+        } finally {
+            System.setErr(realErr);
+            one.interrupt();
+            other.interrupt();
+            one.join(5_000);
+            other.join(5_000);
+            restoreProperty("license.mock.mode", previousLicense);
+        }
+    }
+
+    private static Thread holdThenWait(String name, java.util.concurrent.locks.ReentrantLock mine,
+                                       java.util.concurrent.locks.ReentrantLock theirs,
+                                       java.util.concurrent.CyclicBarrier bothHold) {
+        Thread thread = new Thread(() -> {
+            try {
+                mine.lockInterruptibly();
+                try {
+                    bothHold.await();
+                    theirs.lockInterruptibly();
+                    theirs.unlock();
+                } finally {
+                    mine.unlock();
+                }
+            } catch (InterruptedException | BrokenBarrierException e) {
+                Thread.currentThread().interrupt();
+            }
+        }, name);
+        thread.setDaemon(true);
+        thread.start();
+        return thread;
+    }
+
     /** Set when {@link StubbornFixture}'s body finally unwinds; reset by the test. */
     private static final java.util.concurrent.atomic.AtomicBoolean STUBBORN_WORKER_EXITED =
             new java.util.concurrent.atomic.AtomicBoolean();

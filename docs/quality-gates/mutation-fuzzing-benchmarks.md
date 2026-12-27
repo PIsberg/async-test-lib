@@ -43,8 +43,14 @@ record-path budget in `SharedStatefulCryptoDetectorTest` failed there on 2026-10
 in its own JVM and in a scoped pitest run, so that week computed no score (#951). The plugin's
 `jvmArgs` set `-Dasynctest.mutationRun=true`, and every test that reads a thread allocation counter
 calls `AllocationBudgets.assumeMeasurable()` first, which skips it there. Surefire still measures
-each budget in a JVM of its own. `AllocationBudgetUnderMutationTest` requires both the property and
-the call, so a new budget test cannot reintroduce the failure.
+each budget in a JVM of its own. The used heap is not measured there either, since it holds what every other class
+left: `SwapPublicationWindowTest` failed on it on 2026-12-27 (#2311). `AllocationBudgetUnderMutationTest` requires
+both the property and the call, so a new test of either kind cannot reintroduce the failure.
+
+That one JVM also keeps the threads that earlier classes deadlocked on purpose. From 2026-11-29 to 2026-12-27 no weekly
+run computed a score, because a test took their deadlock for its own (#2311). A test that asks about deadlocks builds
+a `DeadlockDetector` first and asks that, which leaves out what was there before. To check that the coverage pass is
+green without the two hours of mutants, add `-DdryRun=true`; it takes about 11 minutes on a desktop.
 
 Surviving mutants are dominated by diagnostic output and timing-heuristic detectors — killing them
 would require flaky timing-forced tests, so they are deliberately tolerated. Mutation analysis has
