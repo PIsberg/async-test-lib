@@ -5,6 +5,7 @@ import java.nio.MappedByteBuffer;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
+import java.util.Optional;
 import java.util.PrimitiveIterator;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ConcurrentNavigableMap;
@@ -35,11 +36,17 @@ final class NarrowingTypes {
     /** {@return {@code types}, and the ones of modules that a runtime image may lack, where they are there} */
     private static List<Class<?>> withThoseOfOtherModules(List<Class<?>> types) {
         List<Class<?>> all = new ArrayList<>(types);
-        try {
-            all.add(Class.forName("com.sun.net.httpserver.Headers", false, ClassLoader.getPlatformClassLoader()));
-        } catch (ClassNotFoundException e) { // NOPMD EmptyCatchBlock - no jdk.httpserver, so no call of it either
-        }
+        httpHeaders().ifPresent(all::add);
         return List.copyOf(all);
+    }
+
+    /** {@return the headers of the JDK's HTTP server, empty in a runtime image without {@code jdk.httpserver}, where nothing calls them} */
+    static Optional<Class<?>> httpHeaders() {
+        try {
+            return Optional.of(Class.forName("com.sun.net.httpserver.Headers", false, ClassLoader.getPlatformClassLoader()));
+        } catch (ClassNotFoundException e) {
+            return Optional.empty();
+        }
     }
 
     /**

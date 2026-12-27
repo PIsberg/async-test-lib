@@ -9,6 +9,7 @@ import static org.junit.jupiter.api.Assumptions.assumeFalse;
  * PIT's coverage pass every test class shares one JVM, whose type profiles from other classes can
  * defeat the escape analysis a budget relies on. Such a test calls {@link #assumeMeasurable()}
  * before it measures; {@code AllocationBudgetUnderMutationTest} requires the call and the property.
+ * So does a test that reads how much heap is used, which there is what every class before it left (#2311).
  */
 public final class AllocationBudgets {
 
@@ -21,6 +22,6 @@ public final class AllocationBudgets {
     /** Skips the calling test inside a mutation run; does nothing anywhere else. */
     public static void assumeMeasurable() {
         assumeFalse(Boolean.getBoolean(MUTATION_RUN_PROPERTY),
-                "allocation budgets are measured in a JVM of their own, not in PIT's shared one");
+                "allocation and heap budgets are measured in a JVM of their own, not in PIT's shared one");
     }
 }

@@ -173,6 +173,12 @@ final class AgentHandOffHooks {
         /** As {@link #runsOn}, also for a task that came through an {@code execute}, which is not judged itself. */
         private @Nullable Object threadOf;
 
+        /** The task that the thread was running when it started this one, while it runs this ({@link #outer}). */
+        private @Nullable HandedTask within;
+
+        /** The place of this task in a woven {@code invokeAll} or {@code invokeAny}, {@code null} for any other. */
+        HandedBatch.@Nullable Member member;
+
         /** The thread that handed this task over, and whether the call it did so with has returned; for {@link #runsOn}. */
         private final long handedOverBy = Thread.currentThread().threadId();
         private boolean handedOver;
@@ -270,6 +276,16 @@ final class AgentHandOffHooks {
             return pool;
         }
 
+        /** {@return the executor or pool whose thread runs this task, {@code null} when it is not known} */
+        @Nullable Object threadOf() {
+            return threadOf;
+        }
+
+        /** {@return the task inside which the thread runs this one, as its caller, {@code null} for none or once this is over} */
+        @Nullable HandedTask outer() {
+            return within;
+        }
+
         /** {@return this task, remembering the pool it ends in, for termination only (#1266)} */
         HandedTask endsIn(Object executedBy) {
             pool = executedBy;
@@ -361,13 +377,18 @@ final class AgentHandOffHooks {
             } else {
                 threadOf = executor != null ? executor : pool;
                 runsOn = executor;
+                if (outer == null) {
+                    Interrupts.worksIn(threadOf);
+                }
             }
+            within = outer;
             AgentConcurrencyUtilHooks.RUNNING_HANDED.set(this);
             return outer;
         }
 
         private void ended(@Nullable HandedTask outer) {
             AgentConcurrencyUtilHooks.RUNNING_HANDED.set(outer);
+            within = null;
             hasRun = true;
             if (runsOnce) {
                 letGo();
@@ -649,6 +670,10 @@ final class AgentHandOffHooks {
          */
         @Nullable Object composed;
 
+        /** The executor that runs the function, when it is known, and the thread that is in the call which hands it that. */
+        private @Nullable Executor runsOn;
+        private @Nullable Thread handing;
+
         /**
          * Takes the registering thread's clock, on that thread.
          *
@@ -671,7 +696,12 @@ final class AgentHandOffHooks {
          *
          * @return what the thread was lent before, for {@link #end}
          */
+        @SuppressWarnings("ReferenceEquality") // this very thread
         final @Nullable AsyncTestContext begin() {
+            if (runsOn != null && handing != Thread.currentThread() // NOPMD CompareObjectsWithEquals - identity
+                    && AgentConcurrencyUtilHooks.RUNNING_HANDED.get() == null) {
+                Interrupts.worksIn(runsOn);
+            }
             HappensBefore.receive(registered);
             FinishedFutures.observedAll(outcome.follows());
             follow(); // from here on the function makes the stage done, and a long chain keeps no stage before it
@@ -697,7 +727,7 @@ final class AgentHandOffHooks {
          */
         final Executor through(CompletableFuture<Object> follows, Executor executor) {
             return follows.getClass().getClassLoader() == null && EndedPools.canRefuse(executor)
-                    ? new StageExecutor(executor, outcome) : executor;
+                    ? new StageExecutor(executor, this) : executor;
         }
 
         /** {@return the caller's function this stage runs} */
@@ -730,17 +760,21 @@ final class AgentHandOffHooks {
     }
 
     /** What the JDK hands the function of one stage to; see {@link HandedStage#through}. */
-    private record StageExecutor(Executor executor, Outcome stage) implements Executor {
+    private record StageExecutor(Executor executor, HandedStage stage) implements Executor {
 
         @Override
         public void execute(Runnable function) {
             EndedPools.handing(executor);
+            stage.runsOn = executor;
+            stage.handing = Thread.currentThread();
             try {
                 executor.execute(function);
             } catch (RejectedExecutionException refused) {
                 EndedPools.refusedBy(executor, refused);
-                stage.finishedWith(HappensBefore.handOff());
+                stage.outcome.finishedWith(HappensBefore.handOff());
                 throw refused;
+            } finally {
+                stage.handing = null; // NOPMD NullAssignment - the call is over
             }
         }
     }

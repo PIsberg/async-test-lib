@@ -755,6 +755,8 @@ public final class AsyncTestAgent {
             all.add(ComputeWeaver.of(
                     Class.forName(CollectionAccessWeaver.forkJoinHooksClassName(), false, loader)));
             all.addAll(CollectionAccessWeaver.substitutions(hooks));
+            all.addAll(CollectionAccessWeaver.httpHeadersSubstitutions(
+                    Class.forName(CollectionAccessWeaver.httpHeadersHooksClassName(), false, loader)));
             all.addAll(CollectionAccessWeaver.lockSubstitutions(lockHooks));
             // File, socket, HTTP, DNS and JDBC calls, for a lock held across blocking I/O (#2185).
             // Ahead of the coordination table on purpose: a later wrapper sees an instruction

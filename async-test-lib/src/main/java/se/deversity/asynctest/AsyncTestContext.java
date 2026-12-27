@@ -1248,6 +1248,37 @@ public final class AsyncTestContext {
     }
 
     /**
+     * Prints the thread dump of a run that timed out, which does not call a deadlock this run's when
+     * an earlier test or a run beside it caused it (#2311).
+     *
+     * <p>Public only so the runner, in another package, can call it; not part of the stable public
+     * API.
+     *
+     * @since 1.17.0
+     */
+    public void printRunThreadDump() {
+        DeadlockDetector deadlocks = registry.deadlockDetector;
+        if (deadlocks == null) {
+            DeadlockDetector.printThreadDump();
+        } else {
+            deadlocks.printRunThreadDump();
+        }
+    }
+
+    /**
+     * {@return the run the calling thread works for, as a worker, on a task or a stage it was lent for or as a
+     * thread the run started, or {@code null}}
+     *
+     * <p>Public only so {@code ControlledSchedule}, in another package, can ask it (#2308); not part of the
+     * stable public API.
+     *
+     * @since 1.17.0
+     */
+    public static @Nullable Object runWorkedFor() {
+        return ownedContext();
+    }
+
+    /**
      * Lends {@code context} to the calling pool thread for one handed task, unless it is a worker
      * with a context of its own. Pair with {@link #restoreLent} in a {@code finally} (#834).
      *

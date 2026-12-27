@@ -1848,6 +1848,15 @@ public final class AgentCollectionHooks {
     }
 
     /**
+     * What the hook of a map's call for one key does after its scheduling point and before the call, where the map's class
+     * orders nobody and has no check-then-act of its own to judge: {@link AgentHttpHeadersHooks}.
+     */
+    static void keyedCall(Map<?, ?> receiver, @Nullable Object key, String operation, boolean isWrite) {
+        Perturbation.key(receiver, key, isWrite); // a check-then-act on the key is a window (#2072)
+        record(receiver, operation, isWrite);
+    }
+
+    /**
      * Weaves {@code Map.put}.
      *
      * @param receiver the map

@@ -225,6 +225,9 @@ final class CollectionAccessWeaver {
     /** The library-side class holding the thread start and daemon hooks. */
     private static final String THREAD_HOOKS = LIBRARY_ROOT + "AgentThreadHooks";
 
+    /** What {@code Headers} of the JDK's HTTP server declares itself (#2309). */
+    private static final String HTTP_HEADERS_HOOKS = LIBRARY_ROOT + "AgentHttpHeadersHooks";
+
     private CollectionAccessWeaver() {
     }
 
@@ -449,6 +452,7 @@ final class CollectionAccessWeaver {
         tables.put("IO_ENTRIES", IO_ENTRIES);
         tables.put("CLOSE_ENTRIES", CLOSE_ENTRIES);
         tables.put("FORK_JOIN_ENTRIES", FORK_JOIN_ENTRIES);
+        tables.put("HTTP_HEADERS_ENTRIES", HTTP_HEADERS_ENTRIES);
         return tables;
     }
 
@@ -1775,6 +1779,17 @@ final class CollectionAccessWeaver {
             Entry.call(Runtime.class, "gc", "runtimeGc"));
 
     /**
+     * What {@code Headers} of the JDK's HTTP server declares itself (#2309): most handlers use nothing else of it. The rest is
+     * the {@code Map} rows'. No rows where the runtime image lacks its module.
+     */
+    private static final List<Entry> HTTP_HEADERS_ENTRIES = NarrowingTypes.httpHeaders()
+            .map(headers -> List.of(
+                    Entry.call(headers, "add", "headersAdd", String.class, String.class),
+                    Entry.call(headers, "set", "headersSet", String.class, String.class),
+                    Entry.call(headers, "getFirst", "headersGetFirst", String.class)))
+            .orElse(List.of());
+
+    /**
      * The fork/join table (#2290): what hands a {@code ForkJoinTask} over, and what finds one done.
      *
      * <p>The task cannot be wrapped as an executor's is, so the hand-over is left with it and {@link ComputeWeaver} brackets
@@ -2694,6 +2709,21 @@ final class CollectionAccessWeaver {
      */
     static List<AsmVisitorWrapper> forkJoinSubstitutions(Class<?> forkJoinHooks) {
         return List.of(new SubstitutionWrapper(targets(FORK_JOIN_ENTRIES, forkJoinHooks)));
+    }
+
+    /** {@return the hook class name the calls that {@code Headers} declares itself land in} */
+    static String httpHeadersHooksClassName() {
+        return HTTP_HEADERS_HOOKS;
+    }
+
+    /**
+     * {@return the substitutions of what {@code Headers} declares itself (#2309), none where the JDK lacks it}
+     *
+     * @param httpHeadersHooks the class holding the hooks, resolved in the weaving class loader
+     */
+    static List<AsmVisitorWrapper> httpHeadersSubstitutions(Class<?> httpHeadersHooks) {
+        return HTTP_HEADERS_ENTRIES.isEmpty() ? List.of()
+                : List.of(new SubstitutionWrapper(targets(HTTP_HEADERS_ENTRIES, httpHeadersHooks)));
     }
 
     /** {@return the hook class name the substituted zip operations and closes land in} */

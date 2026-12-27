@@ -493,7 +493,7 @@ call to a hook that records and then performs the original operation, so behavio
 `CollectionWeavingEndToEndTest` pins that a woven program still computes the same values.
 `EnumMap.put` has a row of its own, because the class narrows the key to `Enum` and a call compiled
 against `EnumMap` carries a descriptor the `Map.put` row does not match. `get`, `put` and `remove` of
-`com.sun.net.httpserver.Headers` have theirs for the same reason (#2298); its own `add`, `set` and `getFirst` are not woven.
+`com.sun.net.httpserver.Headers` have theirs for the same reason (#2298), and so have its own `add`, `set` and `getFirst` (#2309).
 
 The same option rewrites the blocking I/O calls `BLOCKING_IO_UNDER_LOCK` judges (#2185): `Files`
 reads and writes, host-name lookups, `HttpClient.send`, `Socket.connect`, `FileChannel` I/O, JDBC
@@ -1101,9 +1101,9 @@ children share; a phaser forced to terminate mid-phase orders nothing, while one
 as a phase completes, its last party deregistering or `onAdvance` returning `true`, still orders
 that phase, #1499), and `Thread.start` and a `Thread.join` that returned with the thread finished (every
 `join` overload is substituted for this), an `isAlive` that answered `false` or a `getState` that answered
-`TERMINATED`, and what interrupts a thread (`Thread.interrupt`, a `ThreadGroup.interrupt`, a `cancel(true)` that is in time for the task it runs, from JDK 22 on also of a `ForkJoinPool`'s, a `shutdownNow` of its pool, or a `close` of it by a thread that was interrupted before it called that) and whoever finds
+`TERMINATED`, and what interrupts a thread (`Thread.interrupt`, a `ThreadGroup.interrupt`, a `cancel(true)` that is in time for the task it runs, from JDK 22 on also of a `ForkJoinPool`'s, a `shutdownNow` of its pool, or a `close` of it by a thread that is interrupted before or while it waits there, and what an `invokeAny` or a timed `invokeAll` had seen when it gives a task up, or who interrupted the caller of one) and whoever finds
 it interrupted, the thread itself in a woven catch or finally that gets the `InterruptedException`, or any thread by an `interrupted` or `isInterrupted` that said
-yes. What a `Thread` subclass's own `interrupt()` or a `FutureTask` subclass's own `cancel` does before its super call counts, when the agent wove it (#2301). A task that `invokeAny` or a timed `invokeAll` cancels, a stage function or a caller-run task that a pool's `shutdownNow` interrupts are not followed. `size()`, `isEmpty()`, `availablePermits()`, `isLocked()` and a pool's `getCompletedTaskCount()` order
+yes. What a `Thread` subclass's own `interrupt()` or a `FutureTask` subclass's own `cancel` does before its super call counts, when the agent wove it (#2301). A stage function on a pool's thread, and a task that a `CallerRunsPolicy` runs there, are interrupted by a stop of that pool. A stage of a class of the program's own, and an `interrupt()` or `cancel` override in a class the agent did not weave, are not followed. `size()`, `isEmpty()`, `availablePermits()`, `isLocked()` and a pool's `getCompletedTaskCount()` order
 nothing: they name no element that was handed over, and most are documented as estimates or for monitoring. Since #741 also: a `CompletableFuture` completed with
 `complete`, `completeExceptionally` or an `obtrude` call and a `join` or `get` that observed it, where a
 `complete` the future refused publishes nothing; a task handed to `ExecutorService.submit` or

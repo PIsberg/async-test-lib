@@ -349,7 +349,7 @@ final class RunReporter {
      * interleaving only when there was none of it.
      *
      * @param escapes times a worker stopped without reaching a scheduling point
-     * @param outside times work of the run started on a thread the schedule does not control (#2297)
+     * @param outside times work of the run was seen on a thread the schedule does not control (#2297, #2308)
      */
     record Unscheduled(long escapes, long outside) {
 
@@ -452,7 +452,7 @@ final class RunReporter {
                                                String notes) {
         AsyncTestListenerRegistry.fireTimeout(timeoutMs);
         if (detectDeadlocks) {
-            DeadlockDetector.printThreadDump();
+            phase2Analysis.printThreadDump();
             DeadlockDetector.printLearningAndFix();
         }
         // Report-only: this is a failure/timeout path, so the failOn gate in
@@ -721,6 +721,11 @@ final class RunReporter {
         /** Sets the stream {@link #get()} stops before analyzing; {@code null} when there is none. */
         void drainBeforeAnalysis(@Nullable JfrPinningStream stream) {
             this.pinningStream = stream;
+        }
+
+        /** Prints the dump of a run that timed out, with a verdict about this run's threads (#2311). */
+        void printThreadDump() {
+            ctx.printRunThreadDump();
         }
 
         /**

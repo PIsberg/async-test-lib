@@ -1,6 +1,9 @@
 package se.deversity.asynctest;
 
+import java.util.Arrays;
 import java.util.List;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 
 import ch.qos.logback.classic.Level;
@@ -31,6 +34,32 @@ class InterruptInjectionTest {
                 .injectInterrupts(true).timeoutMs(60_000).licenseMockMode(true).build();
     }
 
+    /**
+     * Where the two bodies of a round wait until one of them is interrupted. A body that sleeps for a
+     * fixed time can end before its interrupt comes, since a round draws the delay within the previous
+     * body's time: a loaded machine delivered one interrupt in four rounds (#2311).
+     */
+    private static final class UntilOneIsInterrupted {
+        private final AtomicInteger bodies = new AtomicInteger();
+        private final CountDownLatch[] interrupted = new CountDownLatch[ROUNDS];
+
+        UntilOneIsInterrupted() {
+            Arrays.setAll(interrupted, round -> new CountDownLatch(1));
+        }
+
+        /** {@return whether the calling body was the one, with its flag cleared} */
+        boolean await() {
+            CountDownLatch mine = interrupted[bodies.getAndIncrement() / 2]; // rounds do not overlap
+            try {
+                mine.await(10, TimeUnit.SECONDS);
+                return false;
+            } catch (InterruptedException e) {
+                mine.countDown();
+                return true;
+            }
+        }
+    }
+
     @Test
     void aBodyThatSwallowsTheInterruptFails() {
         AssertionError e = assertThrows(AssertionError.class, () -> AsyncTestRunner.run(config(), () -> {
@@ -47,21 +76,16 @@ class InterruptInjectionTest {
     @Test
     void aBodyThatRestoresTheFlagPasses() throws Throwable {
         AtomicInteger interrupted = new AtomicInteger();
+        UntilOneIsInterrupted wait = new UntilOneIsInterrupted();
         AsyncTestRunner.run(config(), () -> {
-            try {
-                Thread.sleep(300);
-            } catch (InterruptedException e) {
+            if (wait.await()) {
                 interrupted.incrementAndGet();
                 Thread.currentThread().interrupt();
             }
         });
-        // At most one per round. A round can see none: its delay is drawn within the previous body's
-        // time, and when it lands in the body's last moments a loaded machine can end the sleep before
-        // the injector finds the worker waiting (3 of 4 in 1 of 25 runs under CPU load, #2149). A leak
-        // into the next round cannot be seen from here, since the pool clears a worker's flag between
+        // A leak into the next round cannot be seen from here, since the pool clears a worker's flag between
         // tasks; InterruptInjectionFlagTest checks that leave() clears it (#2149 review).
-        assertTrue(interrupted.get() >= ROUNDS - 1 && interrupted.get() <= ROUNDS,
-                "one interrupt per round, one round at most missing: " + interrupted.get());
+        assertEquals(ROUNDS, interrupted.get(), "one interrupt per round");
     }
 
     @Test
@@ -128,13 +152,11 @@ class InterruptInjectionTest {
     @Test
     void aBodyCanJudgeItsResultByWhetherItWasTheOneInterrupted() throws Throwable {
         AtomicInteger told = new AtomicInteger();
+        UntilOneIsInterrupted wait = new UntilOneIsInterrupted();
         AsyncTestRunner.run(config(), () -> {
             assertFalse(AsyncTestContext.interruptInjected(), "nothing waited yet, so nothing was interrupted");
-            boolean caught = false;
-            try {
-                Thread.sleep(300);
-            } catch (InterruptedException e) {
-                caught = true;
+            boolean caught = wait.await();
+            if (caught) {
                 Thread.currentThread().interrupt();
             }
             if (AsyncTestContext.interruptInjected()) {
@@ -144,7 +166,7 @@ class InterruptInjectionTest {
             }
         });
         // One worker per round, and a worker's answer does not carry over to its next body.
-        assertTrue(told.get() >= ROUNDS - 1 && told.get() <= ROUNDS, "told: " + told.get());
+        assertEquals(ROUNDS, told.get(), "told");
     }
 
     @Test

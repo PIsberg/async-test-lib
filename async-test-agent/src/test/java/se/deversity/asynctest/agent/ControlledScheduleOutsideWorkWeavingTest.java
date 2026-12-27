@@ -24,10 +24,12 @@ import java.io.PrintStream;
 import java.nio.charset.StandardCharsets;
 import java.util.List;
 import java.util.Timer;
+import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ForkJoinPool;
 import java.util.concurrent.ScheduledExecutorService;
+import java.util.concurrent.atomic.AtomicInteger;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -88,13 +90,21 @@ class ControlledScheduleOutsideWorkWeavingTest {
     }
 
     private static void run(AsyncTestRunner.Body body) throws Throwable {
-        AsyncTestRunner.run(AsyncTestConfig.builder().threads(1).invocations(1).replaySeed(7L)
-                .controlledSchedule(true).timeoutMs(60_000).licenseMockMode(true).build(), body);
+        AsyncTestRunner.run(config(1), body);
+    }
+
+    private static AsyncTestConfig config(int rounds) {
+        return AsyncTestConfig.builder().threads(1).invocations(rounds).replaySeed(7L)
+                .controlledSchedule(true).timeoutMs(60_000).licenseMockMode(true).build();
+    }
+
+    private List<String> rounds() {
+        return appender.list.stream().map(ILoggingEvent::getFormattedMessage)
+                .filter(m -> m.startsWith("runner.schedule.round")).toList();
     }
 
     private void assertOutside(int expected) {
-        List<String> rounds = appender.list.stream().map(ILoggingEvent::getFormattedMessage)
-                .filter(m -> m.startsWith("runner.schedule.round")).toList();
+        List<String> rounds = rounds();
         assertEquals(1, rounds.size(), rounds.toString());
         assertTrue(rounds.get(0).contains("escapes=0 ") && rounds.get(0).endsWith("outside=" + expected),
                 "expected escapes=0 and outside=" + expected + ": " + rounds);
@@ -150,6 +160,44 @@ class ControlledScheduleOutsideWorkWeavingTest {
             timer.cancel();
         }
         assertOutside(1);
+    }
+
+    /** The task began in the first round, and writes a woven field beside the second one's worker (#2308). */
+    @Test
+    void aTaskLeftOverFromTheRoundBeforeIsCounted() throws Throwable {
+        ExecutorService pool = Executors.newSingleThreadExecutor();
+        CountDownLatch begun = new CountDownLatch(1);
+        CountDownLatch secondRound = new CountDownLatch(1);
+        AtomicInteger round = new AtomicInteger();
+        OutsideWorkBean bean = new OutsideWorkBean();
+        try {
+            AsyncTestRunner.run(config(2), () -> {
+                if (round.incrementAndGet() == 1) {
+                    bean.leavesATaskBehind(pool, () -> {
+                        begun.countDown();
+                        await(secondRound);
+                    });
+                    await(begun);
+                } else {
+                    secondRound.countDown();
+                    bean.meetsWhatWasLeftBehind();
+                }
+            });
+        } finally {
+            secondRound.countDown();
+            pool.shutdownNow();
+        }
+        List<String> rounds = rounds();
+        assertEquals(2, rounds.size(), rounds.toString());
+        assertTrue(rounds.get(0).endsWith("outside=0") && rounds.get(1).endsWith("outside=1"), rounds.toString());
+    }
+
+    private static void await(CountDownLatch latch) {
+        try {
+            latch.await();
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+        }
     }
 
     @Test

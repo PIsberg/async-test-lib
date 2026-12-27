@@ -20,12 +20,13 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  */
 class DeadlockDetectorThreadDumpTest {
 
-    private static String dump() {
+    /** What {@code print} writes to stderr. */
+    private static String dump(Runnable print) {
         ByteArrayOutputStream captured = new ByteArrayOutputStream();
         PrintStream previous = System.err;
         System.setErr(new PrintStream(captured, true, StandardCharsets.UTF_8));
         try {
-            DeadlockDetector.printThreadDump();
+            print.run();
         } finally {
             System.setErr(previous);
         }
@@ -49,7 +50,9 @@ class DeadlockDetectorThreadDumpTest {
             while (waiter.getState() != Thread.State.WAITING) {
                 Thread.onSpinWait();
             }
-            String dump = dump();
+            // A run's own dump, not the whole JVM's: PIT runs every test class in one JVM, where the
+            // deadlock tests before this one have left threads that never end (#2311).
+            String dump = dump(new DeadlockDetector()::printRunThreadDump);
 
             assertTrue(dump.contains("ASYNC-TEST DEADLOCK / TIMEOUT DETECTED"), dump);
             assertTrue(dump.contains("=== RAW THREAD DUMP ==="), dump);
@@ -71,20 +74,8 @@ class DeadlockDetectorThreadDumpTest {
     @Test
     @DisplayName("a real lock cycle is drawn as a graph, then each thread's chain")
     void aDeadlockIsDrawnAsACycle() throws Exception {
-        ReentrantLock first = new ReentrantLock();
-        ReentrantLock second = new ReentrantLock();
-        CyclicBarrier bothHold = new CyclicBarrier(2);
-        Thread a = deadlocker("dump-probe-a", first, second, bothHold);
-        Thread b = deadlocker("dump-probe-b", second, first, bothHold);
-        a.start();
-        b.start();
-        try {
-            long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10);
-            while (!first.hasQueuedThreads() || !second.hasQueuedThreads()) {
-                assertTrue(System.nanoTime() < deadline, "the two threads never deadlocked");
-                Thread.onSpinWait();
-            }
-            String dump = dump();
+        try (Deadlock ignored = new Deadlock("dump-probe-a", "dump-probe-b")) {
+            String dump = dump(DeadlockDetector::printThreadDump);
 
             assertTrue(dump.contains("*** CIRCULAR DEADLOCK DETECTED ***"), dump);
             assertTrue(dump.contains("CIRCULAR DEADLOCK GRAPH"), dump);
@@ -96,11 +87,79 @@ class DeadlockDetectorThreadDumpTest {
             assertTrue(!dump.contains("No circular deadlocks detected"), dump);
             assertTrue(dump.contains("Application threads are deadlocked"),
                     "a real cycle still opens with the CRITICAL deadlock line (#1491): " + dump);
-        } finally {
-            a.interrupt();
-            b.interrupt();
-            a.join(5_000);
-            b.join(5_000);
+        }
+    }
+
+    @Test
+    @DisplayName("a deadlock an earlier test left behind is named, and not called this run's")
+    void aDeadlockFromBeforeTheRunIsNotTheRuns() throws Exception {
+        try (Deadlock ignored = new Deadlock("leaked-a", "leaked-b")) {
+            DeadlockDetector run = new DeadlockDetector();
+            String dump = dump(run::printRunThreadDump);
+
+            assertTrue(!dump.contains("Application threads are deadlocked"),
+                    "the run that timed out did not deadlock: " + dump);
+            assertTrue(!dump.contains("*** CIRCULAR DEADLOCK DETECTED ***"), dump);
+            assertTrue(dump.contains("No circular deadlocks detected, but test timed out."), dump);
+            // Still said: the run may be waiting for a lock that one of the two will never release.
+            // How many there are is not: other classes may have left theirs in this JVM too, as in PIT's one.
+            assertTrue(dump.contains(" deadlocked thread(s) in this JVM are not this run's"), dump);
+            assertTrue(dump.contains("  \"leaked-a\" (Thread-") && dump.contains("  \"leaked-b\" (Thread-"), dump);
+
+            try (Deadlock own = new Deadlock("own-a", "own-b")) {
+                String both = dump(run::printRunThreadDump);
+                String drawn = both.substring(both.indexOf("CIRCULAR DEADLOCK GRAPH"),
+                        both.indexOf("are not this run's"));
+
+                assertTrue(both.contains("Application threads are deadlocked"), both);
+                assertTrue(drawn.contains("\"own-a\"") && drawn.contains("\"own-b\""), both);
+                assertTrue(!drawn.contains("leaked-"), "drawn as if it were this run's: " + both);
+                String elsewhere = both.substring(both.indexOf("are not this run's"));
+                assertTrue(elsewhere.contains("  \"leaked-a\" (Thread-") && !elsewhere.contains("\"own-"), both);
+            }
+        }
+    }
+
+    @Test
+    @DisplayName("a deadlock of a run beside this one is named, and not called this run's")
+    void aDeadlockOfAnotherRunIsNotTheRuns() throws Exception {
+        DeadlockDetector run = new DeadlockDetector();
+        run.attributeTo(id -> false, () -> true);
+        try (Deadlock ignored = new Deadlock("beside-a", "beside-b")) {
+            String dump = dump(run::printRunThreadDump);
+
+            assertTrue(dump.contains("No circular deadlocks detected, but test timed out."), dump);
+            assertTrue(dump.contains("  \"beside-a\" (Thread-"), dump);
+        }
+    }
+
+    /** Two threads that wait for each other's lock from the constructor's return until {@link #close}. */
+    private static final class Deadlock implements AutoCloseable {
+
+        private final Thread one;
+        private final Thread other;
+
+        Deadlock(String oneName, String otherName) {
+            ReentrantLock first = new ReentrantLock();
+            ReentrantLock second = new ReentrantLock();
+            CyclicBarrier bothHold = new CyclicBarrier(2);
+            one = deadlocker(oneName, first, second, bothHold);
+            other = deadlocker(otherName, second, first, bothHold);
+            one.start();
+            other.start();
+            long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10);
+            while (!first.hasQueuedThreads() || !second.hasQueuedThreads()) {
+                assertTrue(System.nanoTime() < deadline, "the two threads never deadlocked");
+                Thread.onSpinWait();
+            }
+        }
+
+        @Override
+        public void close() throws InterruptedException {
+            one.interrupt();
+            other.interrupt();
+            one.join(5_000);
+            other.join(5_000);
         }
     }
 

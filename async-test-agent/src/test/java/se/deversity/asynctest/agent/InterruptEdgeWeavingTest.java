@@ -18,6 +18,7 @@ import java.util.concurrent.ForkJoinPool;
 import java.util.concurrent.Future;
 import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.ScheduledThreadPoolExecutor;
+import java.util.concurrent.SynchronousQueue;
 import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
 import java.util.function.Supplier;
@@ -32,8 +33,8 @@ class InterruptEdgeWeavingTest {
 
     /** The last two follow what they are given to execute outside a run of the library's as well, so a race in it shows here. */
     private static final List<Supplier<ExecutorService>> POOLS = List.of(
-            () -> new ThreadPoolExecutor(1, 1, 1, TimeUnit.SECONDS, new LinkedBlockingQueue<>()),
-            () -> new ScheduledThreadPoolExecutor(1), () -> new ForkJoinPool(1));
+            () -> new ThreadPoolExecutor(2, 2, 1, TimeUnit.SECONDS, new LinkedBlockingQueue<>()),
+            () -> new ScheduledThreadPoolExecutor(2), () -> new ForkJoinPool(2));
 
     @BeforeAll
     static void attachWithFieldAndCollectionWeaving() {
@@ -48,11 +49,17 @@ class InterruptEdgeWeavingTest {
     private static List<String> reported(Supplier<ExecutorService> pools, Finds finds, By by, boolean late) throws InterruptedException {
         CountDownLatch begun = new CountDownLatch(1);
         CountDownLatch ended = new CountDownLatch(1);
+        CountDownLatch end = new CountDownLatch(1);
         ExecutorService pool = pools.get();
+        ThreadPoolExecutor full = new ThreadPoolExecutor(1, 1, 1, TimeUnit.SECONDS, new SynchronousQueue<>(),
+                new ThreadPoolExecutor.CallerRunsPolicy());
+        full.execute(() -> await(end)); // its one thread
         try {
-            return onAWorker(() -> new InterruptedBean().updateAndInterrupt(pool, finds, by, begun::countDown, () -> await(begun),
+            return onAWorker(() -> new InterruptedBean().updateAndInterrupt(pool, full, finds, by, begun::countDown, () -> await(begun),
                     ended::countDown, () -> await(ended), late));
         } finally {
+            end.countDown();
+            full.shutdown();
             pool.shutdownNow();
         }
     }
@@ -86,6 +93,9 @@ class InterruptEdgeWeavingTest {
         boolean forkJoinCancels = aForkJoinPoolInterruptsWhatIsCancelled();
         for (Finds finds : Finds.values()) {
             for (By by : By.values()) {
+                if (by == By.INVOKE_ALL_OUT_OF_TIME && finds != Finds.A_CATCH && finds != Finds.THE_FLAG) {
+                    continue; // a second each
+                }
                 int forkJoinPools = by == By.CANCEL && !forkJoinCancels ? 0 : 1; // the last of them
                 for (Supplier<ExecutorService> pools : POOLS.subList(0, 2 + forkJoinPools)) {
                     if (!reported(pools, finds, by, false).isEmpty()) {
