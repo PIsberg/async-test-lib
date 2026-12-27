@@ -55,6 +55,10 @@ public final class NarrowedCallShapes {
         return buffer.flip();
     }
 
+    public static boolean removeHeader(Headers headers, String name, List<String> values) {
+        return headers.remove(name, values);
+    }
+
     public static List<String> replaceHeader(Headers headers, String name, List<String> values) {
         headers.remove(name);
         headers.put(name, values);

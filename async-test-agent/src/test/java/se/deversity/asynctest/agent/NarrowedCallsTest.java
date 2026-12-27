@@ -261,6 +261,7 @@ class NarrowedCallsTest {
         assertEquals(List.of("AgentSharedInstanceHooks.iteratorNext", "cast Integer", "Integer.intValue"), shapes.get("next"));
         assertEquals(List.of("AgentCollectionHooks.mapRemove", "cast List", "pop", "AgentCollectionHooks.mapPut", "cast List",
                 "pop", "AgentCollectionHooks.mapGet", "cast List"), shapes.get("replaceHeader"));
+        assertEquals(List.of("AgentCollectionHooks.mapRemove"), shapes.get("removeHeader"), "inherited, so no row of its own");
     }
 
     private static <T> T newWoven(Class<? extends T> type) throws Exception {
