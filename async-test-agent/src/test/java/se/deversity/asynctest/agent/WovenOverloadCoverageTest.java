@@ -217,6 +217,11 @@ class WovenOverloadCoverageTest {
                             + "segments (#2191)");
         }
 
+        for (String action : List.of("PrivilegedAction", "PrivilegedExceptionAction")) {
+            decided("java.util.concurrent.Executors#callable(java.security." + action + ")",
+                    "the woven ones are for a FutureTask, which is a Runnable and no such action");
+        }
+
         // KNOWN_GAP is deliberately empty. The three entries it held - Thread.sleep(Duration),
         // Thread.sleep(long, int) and Map.remove(Object, Object) - were closed in #440, and the
         // mechanism is kept rather than deleted with them: the next overload that ought to be
