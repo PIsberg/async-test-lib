@@ -2184,6 +2184,7 @@ final class CollectionAccessWeaver {
             Entry.call(Thread.class, "getState", "threadGetState"),
             Entry.call(Thread.class, "interrupt", "threadInterrupt"),
             Entry.call(Thread.class, "isInterrupted", "threadIsInterrupted"),
+            Entry.call(ThreadGroup.class, "interrupt", "threadGroupInterrupt"),
             Entry.call(Thread.Builder.class, "start", "threadBuilderStart", Runnable.class),
             Entry.staticCall(Thread.class, "startVirtualThread", "threadStartVirtual",
                     Runnable.class),

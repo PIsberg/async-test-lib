@@ -83,6 +83,11 @@ class InterruptHandlerWeaverTest {
             CLEARED.incrementAndGet();
         }
 
+        public static boolean interruptedThroughAMethodReference() {
+            CLEARED.incrementAndGet();
+            return Thread.interrupted();
+        }
+
         public static void interruptSetOnThread(Thread target, String location) {
             SET_ON.add((target == Thread.currentThread() ? "self|" : "other|") + location);
         }

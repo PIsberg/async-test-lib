@@ -119,6 +119,15 @@ class InterruptEdgeTest {
         found.countDown();
     }
 
+    private void findByAReferenceToTheClearedFlag() {
+        inTheTask.countDown();
+        while (!AgentThreadHooks.interruptedThroughAMethodReference()) {
+            Thread.onSpinWait();
+        }
+        update();
+        found.countDown();
+    }
+
     private static void await(CountDownLatch latch) throws InterruptedException {
         assertTrue(latch.await(30, TimeUnit.SECONDS));
     }
@@ -126,7 +135,8 @@ class InterruptEdgeTest {
     @Test
     @DisplayName("a thread that finds itself interrupted comes after the one that interrupted it")
     void anInterruptOrders() throws InterruptedException {
-        List<Step> ways = List.of(this::findInACatch, this::findByClearingTheFlag, this::findByReadingTheFlag);
+        List<Step> ways = List.of(this::findInACatch, this::findByClearingTheFlag, this::findByReadingTheFlag,
+                this::findByAReferenceToTheClearedFlag);
         for (Step finds : ways) {
             Thread interrupted = thread(finds);
             interrupted.start();
@@ -139,6 +149,62 @@ class InterruptEdgeTest {
             other.join();
             interrupted.join();
             assertFalse(isReported(), "way " + ways.indexOf(finds));
+        }
+    }
+
+    @Test
+    @DisplayName("each thread of a group and its subgroups comes after the one that interrupted the group (#2301)")
+    void anInterruptOfAGroupOrders() throws InterruptedException {
+        ThreadGroup group = new ThreadGroup("interrupted");
+        ThreadGroup inner = new ThreadGroup(group, "inner");
+        CountDownLatch end = new CountDownLatch(1);
+        for (int i = 0; i < 20; i++) { // more than the group says it has when it is asked first
+            new Thread(inner, () -> running(() -> {
+                while (end.getCount() > 0) {
+                    try {
+                        end.await();
+                    } catch (InterruptedException expected) {
+                        Thread.interrupted();
+                    }
+                }
+            })).start();
+        }
+        Thread interrupted = new Thread(inner, () -> running(this::findInACatch));
+        interrupted.start();
+        await(inTheTask);
+        Thread other = thread(() -> {
+            update();
+            AgentThreadHooks.threadGroupInterrupt(group);
+        });
+        other.start();
+        other.join();
+        interrupted.join();
+        end.countDown();
+        assertFalse(isReported());
+    }
+
+    @Test
+    @DisplayName("what a thread's own interrupt() does before its super call comes before whoever finds it interrupted (#2301)")
+    void anInterruptOfItsOwnOrders() throws InterruptedException {
+        for (boolean told : List.of(true, false)) {
+            inTheTask = new CountDownLatch(1);
+            Thread interrupted = new Thread(() -> running(this::findInACatch)) {
+                @Override
+                public void interrupt() {
+                    update();
+                    if (told) {
+                        AgentFutureTaskHooks.superThreadInterrupt(this);
+                    }
+                    super.interrupt();
+                }
+            };
+            interrupted.start();
+            await(inTheTask);
+            Thread other = thread(() -> AgentThreadHooks.threadInterrupt(interrupted));
+            other.start();
+            other.join();
+            interrupted.join();
+            assertEquals(!told, isReported());
         }
     }
 
