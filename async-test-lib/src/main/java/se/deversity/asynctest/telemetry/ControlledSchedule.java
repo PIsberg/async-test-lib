@@ -1,6 +1,7 @@
 package se.deversity.asynctest.telemetry;
 
 import org.jspecify.annotations.Nullable;
+import se.deversity.asynctest.AsyncTestContext;
 import se.deversity.vibetags.annotations.AICore;
 
 import java.lang.management.LockInfo;
@@ -17,6 +18,7 @@ import java.util.SplittableRandom;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.locks.Condition;
 import java.util.concurrent.locks.Lock;
 import java.util.concurrent.locks.ReentrantLock;
@@ -64,7 +66,7 @@ import java.util.concurrent.locks.ReentrantReadWriteLock;
  * a round live, but an escaped worker runs alongside the next one until then, so the round is no
  * longer guaranteed to replay. Each escape is counted, and {@link Summary#escapes()} is how the
  * runner knows whether a seed it prints replays exactly, together with {@link Summary#outside()}, the
- * work that started on a thread the round does not control ({@link #workStarting}).
+ * work on a thread the round does not control, started in it ({@link #workStarting}) or left over from an earlier round.
  *
  * <p>Points come from the agent's field-access hooks, from every hook that replaces a collection,
  * concurrency-utility, shared-instance or atomic call (#1023, kept true by the agent module's
@@ -126,8 +128,13 @@ public final class ControlledSchedule {
 
     private record Adoption(ControlledSchedule schedule, int slot) {}
 
-    /** The open round of each run, by the run itself, for {@link #workStarting}. */
+    /** The open round of each run, by the run itself, for {@link #workStarting} and {@link #countLeftOver}. */
     private static final Map<Object, ControlledSchedule> ROUNDS = new ConcurrentHashMap<>();
+
+    private static final AtomicLong NUMBERS = new AtomicLong();
+
+    /** The {@link #number} of the round that last counted what the calling thread runs; no round, which a pool thread would keep. */
+    private static final ThreadLocal<Long> COUNTED_IN = new ThreadLocal<>();
 
     /** A lock {@code slot} held {@code holds} times before a wait that released it. */
     private record LetGo(int slot, Object held, int holds) {}
@@ -162,9 +169,10 @@ public final class ControlledSchedule {
      * @param fallbacks times the round went to a worker waiting on a lock the schedule saw held,
      *                 because every ready worker was (#1048); the schedule's record may be stale,
      *                 or the body deadlocked
-     * @param outside  times work of the run started on a thread this round does not control while it
-     *                 was open (#2297): a scheduled, batch, completion-service or fork/join task, or a
-     *                 stage of a future. Not zero, the seed need not replay the round either
+     * @param outside  times work of the run was seen on a thread this round does not control while it
+     *                 was open: a scheduled, batch, completion-service or fork/join task or a stage of
+     *                 a future that started (#2297), or work an earlier round left over that reached a
+     *                 woven call (#2308). Not zero, the seed need not replay the round either
      */
     public record Summary(long seed, long steps, int switches, int escapes, int fallbacks, int outside) {
 
@@ -249,8 +257,10 @@ public final class ControlledSchedule {
     private int switches;
     private int escapes;
     private int fallbacks;
-    /** Pieces of the run's work that started beside the round (#2297). No grant reads it. Lock held. */
+    /** Pieces of the run's work beside the round, started in it (#2297) or left over (#2308). No grant reads it. Lock held. */
     private int outside;
+    /** Tells this round from every other of the JVM, for {@link #COUNTED_IN}. */
+    private final long number = NUMBERS.incrementAndGet();
     /** The run this is a round of, as {@link #open(int, long, int, Object)} was told, or {@code null}. */
     private @Nullable Object run;
     /** Volatile: {@link #current} reads it outside the lock, on any thread. */
@@ -374,11 +384,35 @@ public final class ControlledSchedule {
         if (worker != null && worker.schedule == round) { // NOPMD CompareObjectsWithEquals - identity
             return;
         }
-        round.lock.lock();
+        round.countOutside();
+    }
+
+    private void countOutside() {
+        lock.lock();
         try {
-            round.outside++;
+            outside++;
         } finally {
-            round.lock.unlock();
+            lock.unlock();
+        }
+        COUNTED_IN.set(number);
+    }
+
+    /**
+     * Counts work left over from an earlier round of the run whose round is open, a task, a stage or a
+     * thread that outlived the round it started in, once a round (#2308). Counted at its first woven
+     * call in the round and not when the round opens: a task that ends its round with a
+     * {@code countDown()} is under way for a moment longer, and touches nothing more. The calling
+     * thread is in no round.
+     */
+    private static void countLeftOver() {
+        Object run = AsyncTestContext.runWorkedFor();
+        ControlledSchedule round = run == null ? null : ROUNDS.get(run);
+        if (round == null) {
+            return;
+        }
+        Long counted = COUNTED_IN.get();
+        if (counted == null || counted != round.number) {
+            round.countOutside();
         }
     }
 
@@ -452,11 +486,14 @@ public final class ControlledSchedule {
     /**
      * A child's first woven call: it joins its round and waits for a turn like any worker, holding
      * {@code held} when the call is the entry of a monitor or lock it already took. The caller then
-     * does the call's own work, as a worker would.
+     * does the call's own work, as a worker would. Any other thread's may be that of work an earlier
+     * round left over.
      */
     private static void joinIfAdopted(@Nullable Object held) {
         Adoption adoption = ADOPTED.remove(Thread.currentThread());
-        if (adoption != null) {
+        if (adoption == null) {
+            countLeftOver();
+        } else {
             adoption.schedule().join(adoption.slot(), held);
         }
     }

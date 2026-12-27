@@ -79,7 +79,8 @@ that happened, since only a round without such an escape is guaranteed to replay
 many times work started on a thread the schedule does not control while the round was open: a task of a
 scheduler, a timer, an `invokeAll`, a completion service or a fork/join pool, or a stage of a future that
 ran on a pool thread. It interleaves as the machine has it, so such a round need not replay either
-([#2297](https://github.com/PIsberg/async-test-lib/issues/2297)); a timeout that never fires costs nothing. Each round's
+([#2297](https://github.com/PIsberg/async-test-lib/issues/2297)); a timeout that never fires costs nothing. A task or
+a thread that an earlier round left running counts too, once it reaches a woven call in this one. Each round's
 `runner.schedule.round` event at DEBUG carries the same counts as `escapes=` and `outside=`, and `fallbacks=`, the
 times every ready worker waited on a lock the schedule saw held, so it ran one of them anyway.
 

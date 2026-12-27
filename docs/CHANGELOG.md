@@ -482,8 +482,8 @@ Releases 1.13.2 and older are in [CHANGELOG-ARCHIVE.md](CHANGELOG-ARCHIVE.md).
   service or a fork/join pool, or a stage of a future, runs on a pool thread beside the workers. When it was done before
   anyone waited for it no worker left the schedule, and the failure line said its seed replays the interleaving, which
   it need not. The line now says how many times such work started while the round was open, and `runner.schedule.round`
-  counts it as `outside=`. A timeout that never fires costs a round nothing. Work still running from an earlier round
-  is not counted (#2308).
+  counts it as `outside=`. A timeout that never fires costs a round nothing. A task, a stage or a thread that an earlier
+  round left running counts in each later round in which it reaches a woven call (#2308).
 
 - **An atomic updated in turns is no longer reported as a lost update** (#2300). With `fields=true`,
   `AtomicNonAtomicUpdateDetector` reported `n.set(n.get() + 1)` in two tasks of which the second was submitted after a

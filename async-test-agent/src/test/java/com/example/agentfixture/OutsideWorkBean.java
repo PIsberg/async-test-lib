@@ -61,6 +61,19 @@ public final class OutsideWorkBean {
         timeout.cancel(false);
     }
 
+    /** Hands over a task that writes once {@code held} returns, and does not wait for it. */
+    public void leavesATaskBehind(ExecutorService pool, Runnable held) {
+        pool.submit(() -> {
+            held.run();
+            write();
+        });
+    }
+
+    /** Waits for what {@link #leavesATaskBehind} left. */
+    public void meetsWhatWasLeftBehind() {
+        awaitWrite();
+    }
+
     private void write() {
         written = 1;
     }

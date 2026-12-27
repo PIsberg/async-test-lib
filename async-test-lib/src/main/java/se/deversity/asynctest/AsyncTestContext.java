@@ -1266,6 +1266,19 @@ public final class AsyncTestContext {
     }
 
     /**
+     * {@return the run the calling thread works for, as a worker, on a task or a stage it was lent for or as a
+     * thread the run started, or {@code null}}
+     *
+     * <p>Public only so {@code ControlledSchedule}, in another package, can ask it (#2308); not part of the
+     * stable public API.
+     *
+     * @since 1.17.0
+     */
+    public static @Nullable Object runWorkedFor() {
+        return ownedContext();
+    }
+
+    /**
      * Lends {@code context} to the calling pool thread for one handed task, unless it is a worker
      * with a context of its own. Pair with {@link #restoreLent} in a {@code finally} (#834).
      *

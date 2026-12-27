@@ -349,7 +349,7 @@ final class RunReporter {
      * interleaving only when there was none of it.
      *
      * @param escapes times a worker stopped without reaching a scheduling point
-     * @param outside times work of the run started on a thread the schedule does not control (#2297)
+     * @param outside times work of the run was seen on a thread the schedule does not control (#2297, #2308)
      */
     record Unscheduled(long escapes, long outside) {
 

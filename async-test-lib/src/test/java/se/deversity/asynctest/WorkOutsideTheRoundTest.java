@@ -10,6 +10,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
 import org.slf4j.LoggerFactory;
 import se.deversity.asynctest.runner.ConcurrencyRunner;
+import se.deversity.asynctest.telemetry.ControlledSchedule;
 
 import java.util.List;
 import java.util.concurrent.Callable;
@@ -204,6 +205,75 @@ class WorkOutsideTheRoundTest {
         } finally {
             secondRound.countDown();
             scheduler.shutdownNow();
+        }
+    }
+
+    /** Runs two rounds, the second of which waits for what {@code firstRound} left behind to write. */
+    private List<String> roundsWithWorkLeftOver(LeftOver firstRound, int writes) throws Throwable {
+        CountDownLatch secondRound = new CountDownLatch(1);
+        AtomicInteger round = new AtomicInteger();
+        AtomicInteger written = new AtomicInteger();
+        CountDownLatch started = new CountDownLatch(1);
+        try {
+            List<String> rounds = rounds(2, () -> {
+                if (round.incrementAndGet() == 1) {
+                    firstRound.start(() -> {
+                        started.countDown();
+                        awaitUninterruptibly(secondRound);
+                        for (int i = 0; i < writes; i++) {
+                            ControlledSchedule.point(); // what a woven write does
+                        }
+                        written.set(1);
+                    });
+                    spinUntil(() -> started.getCount() == 0);
+                } else {
+                    secondRound.countDown();
+                    spinUntil(() -> written.get() == 1);
+                }
+            });
+            assertEquals(2, rounds.size(), rounds.toString());
+            return rounds;
+        } finally {
+            secondRound.countDown();
+        }
+    }
+
+    /** Hands a round's work to a thread, and does not wait for it. */
+    @FunctionalInterface
+    private interface LeftOver {
+        void start(Runnable work) throws Exception;
+    }
+
+    /** Work left from the round before races this one too, once it does something the schedule would order (#2308). */
+    @Test
+    void workLeftOverIsCountedInTheRoundItReachesAPointIn() throws Throwable {
+        ExecutorService pool = Executors.newFixedThreadPool(1);
+        ScheduledExecutorService scheduler = new ScheduledThreadPoolExecutor(1);
+        try {
+            List<String> task = roundsWithWorkLeftOver(work -> AgentConcurrencyUtilHooks.submit(pool, work), 3);
+            assertTrue(task.get(0).endsWith("outside=0") && task.get(1).endsWith("outside=1"), "a task: " + task);
+            List<String> scheduled = roundsWithWorkLeftOver(
+                    work -> AgentConcurrencyUtilHooks.schedule(scheduler, work, 0, TimeUnit.NANOSECONDS), 3);
+            assertTrue(scheduled.get(0).endsWith("outside=1") && scheduled.get(1).endsWith("outside=1"),
+                    "a scheduled task races both: " + scheduled);
+            List<String> thread = roundsWithWorkLeftOver(
+                    work -> AgentThreadHooks.threadStart(new Thread(work, "left over")), 3);
+            assertTrue(thread.get(0).endsWith("outside=0") && thread.get(1).endsWith("outside=1"), "a thread: " + thread);
+        } finally {
+            pool.shutdownNow();
+            scheduler.shutdownNow();
+        }
+    }
+
+    /** As a task is that ends its round with a {@code countDown()} and then only returns. */
+    @Test
+    void workLeftOverThatTouchesNothingCostsTheNextRoundNothing() throws Throwable {
+        ExecutorService pool = Executors.newFixedThreadPool(1);
+        try {
+            List<String> rounds = roundsWithWorkLeftOver(work -> AgentConcurrencyUtilHooks.submit(pool, work), 0);
+            assertTrue(rounds.get(1).endsWith("outside=0"), rounds.toString());
+        } finally {
+            pool.shutdownNow();
         }
     }
 
