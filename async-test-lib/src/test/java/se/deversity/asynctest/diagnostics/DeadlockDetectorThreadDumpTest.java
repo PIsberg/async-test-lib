@@ -102,7 +102,8 @@ class DeadlockDetectorThreadDumpTest {
             assertTrue(!dump.contains("*** CIRCULAR DEADLOCK DETECTED ***"), dump);
             assertTrue(dump.contains("No circular deadlocks detected, but test timed out."), dump);
             // Still said: the run may be waiting for a lock that one of the two will never release.
-            assertTrue(dump.contains("2 deadlocked thread(s) in this JVM are not this run's"), dump);
+            // How many there are is not: other classes may have left theirs in this JVM too, as in PIT's one.
+            assertTrue(dump.contains(" deadlocked thread(s) in this JVM are not this run's"), dump);
             assertTrue(dump.contains("  \"leaked-a\" (Thread-") && dump.contains("  \"leaked-b\" (Thread-"), dump);
 
             try (Deadlock own = new Deadlock("own-a", "own-b")) {
