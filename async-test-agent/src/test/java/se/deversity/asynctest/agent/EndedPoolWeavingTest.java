@@ -20,6 +20,7 @@ import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ForkJoinPool;
 import java.util.concurrent.ThreadPoolExecutor;
+import java.util.concurrent.locks.LockSupport;
 import java.util.concurrent.atomic.AtomicReference;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -72,6 +73,17 @@ class EndedPoolWeavingTest {
         }
     }
 
+    private static void keepBusyUntilItIsStopped(ThreadPoolExecutor pool) {
+        CountDownLatch busy = new CountDownLatch(1);
+        pool.execute(() -> {
+            busy.countDown();
+            while (!Thread.currentThread().isInterrupted()) {
+                LockSupport.park();
+            }
+        });
+        await(busy);
+    }
+
     @Test
     @DisplayName("whoever finds a pool ended comes after what it did of its own before the JDK's part of a close or a stop, and as it ended (#2294)")
     void whatAPoolDoesAsItEndsIsOrdered() throws InterruptedException {
@@ -79,6 +91,9 @@ class EndedPoolWeavingTest {
             for (boolean asks : List.of(true, false)) {
                 Box box = new Box();
                 OwnEndPool pool = new OwnEndPool(box, updates);
+                if (updates == Updates.BEFORE_ITS_STOP) {
+                    keepBusyUntilItIsStopped(pool); // or the shutdown before that is the end of it
+                }
                 List<String> reported = onWorkers(() -> bean.endAsItDoes(pool, updates),
                         () -> asks ? bean.updateOnceItHasEnded(pool, box, true) : bean.updateAfter(() -> untilItEnded(pool), box));
                 assertEquals(asks, reported.isEmpty(), updates + ", asks: " + asks + ": " + reported);
