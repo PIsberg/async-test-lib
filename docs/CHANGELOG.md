@@ -563,6 +563,11 @@ Releases 1.13.2 and older are in [CHANGELOG-ARCHIVE.md](CHANGELOG-ARCHIVE.md).
   after the `shutdown()` comes before whoever finds the pool ended. A handler that a shut-down pool calls with a refused task comes after the shutdown too. And `((Future<?>) task).cancel(false)` on what `shutdownNow()` handed back comes
   after the task's last run.
 
+- **A `FutureTask` orders whoever finds it done after what made it done, and after no more** (#2299). In a subclass that went on after
+  `super.run()`, `super.set(value)` or `super.setException(e)`, or a `Thread` subclass that did after the `super.run()` that ran the task, the agent took
+  that for part of the run. A reader was ordered after it if it ended within 100 ms, which hid a race with it, and after nothing if it took longer, so
+  correct code was reported. A task that another thread settled with `set` or `setException`, and one run through `Executors.callable(task)`, ordered nobody.
+
 - **More ways to find a pool shut down order the one that does** (#2294). A read after `stage.join()` failed, since the pool
   of a `thenApplyAsync(fn, pool)` was shut down and refused the function, was reported as a race with what was done before the
   shutdown. So was one after a pool asked itself with `super.isShutdown()`, `super.isTerminating()` or `super.isTerminated()`, and one of what a pool's own `close()`

@@ -8,6 +8,7 @@ import org.junit.jupiter.api.Test;
 import se.deversity.asynctest.AgentCollectionHooks;
 import se.deversity.asynctest.AgentConcurrencyUtilHooks;
 import se.deversity.asynctest.AgentForkJoinHooks;
+import se.deversity.asynctest.AgentFutureTaskHooks;
 import se.deversity.asynctest.AgentSharedInstanceHooks;
 import se.deversity.asynctest.AgentThreadHooks;
 import se.deversity.asynctest.telemetry.TelemetryRegistry;
@@ -88,6 +89,9 @@ class SubstitutionHooksArePointsTest {
             // Inserted at the entry and before each return of a TimerTask's run(), which the timer
             // thread calls, not the code under test (#1351).
             "timerTaskStarting", "timerTaskEnded", "futureTaskDone",
+            // The super.run() of a task or a thread, inside the run() whose call was the point, or that the thread
+            // started with; and an adapter made of a task, which runs nothing (#2299).
+            "superTaskRun", "superThreadRun", "executorsCallable",
             // Around a compute(), which the pool or a thread that joins calls (#2290).
             "computeStarting", "computeEnded",
             // After a poll of a fork/join queue, with what it returned (#2290).
@@ -99,7 +103,7 @@ class SubstitutionHooksArePointsTest {
     void everyCollectionWeaverHookReachesAPoint() {
         List<String> missing = new ArrayList<>();
         for (Class<?> hooks : List.of(AgentCollectionHooks.class, AgentConcurrencyUtilHooks.class,
-                AgentSharedInstanceHooks.class, AgentForkJoinHooks.class)) {
+                AgentSharedInstanceHooks.class, AgentForkJoinHooks.class, AgentFutureTaskHooks.class)) {
             ClassCalls calls = ClassCalls.of(hooks);
             for (String method : calls.publicStatic) {
                 String name = method.substring(0, method.indexOf('('));

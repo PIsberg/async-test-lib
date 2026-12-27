@@ -344,14 +344,27 @@ public final class AgentConcurrencyUtilHooks {
     }
 
     /**
-     * What the agent calls at the start of each {@code done()} of a {@code FutureTask} subclass it weaves: what the thread
-     * did so far comes before whoever finds the task done, what the {@code done()} does need not (#1307).
+     * Weaves {@code Executors.callable(Runnable)}: a {@code FutureTask} of the program's own orders whoever finds it done
+     * after the thread that calls it through that (#2299).
      *
-     * @param task the task that is done
+     * @param task the task to adapt
+     * @return the JDK's callable around it
      * @since 1.17.0
      */
-    public static void futureTaskDone(FutureTask<?> task) {
-        FutureTaskRuns.done(task);
+    public static Callable<Object> executorsCallable(Runnable task) {
+        return Executors.callable(FutureTaskRuns.toRun(task));
+    }
+
+    /**
+     * Weaves {@code Executors.callable(Runnable, Object)}, as {@link #executorsCallable(Runnable)}.
+     *
+     * @param task  the task to adapt
+     * @param value what the callable returns
+     * @return the JDK's callable around it
+     * @since 1.17.0
+     */
+    public static Callable<Object> executorsCallable(Runnable task, Object value) {
+        return Executors.callable(FutureTaskRuns.toRun(task), value);
     }
 
     /**

@@ -111,6 +111,9 @@ public final class AgentThreadHooks {
      */
     private static final WeakInstances<WeakReference<Thread>> TASK_RUNNERS = new WeakInstances<>();
 
+    /** The other way round: each of those threads, and its task (#2299). */
+    private static final WeakInstances<WeakReference<FutureTask<?>>> TASKS_RUN = new WeakInstances<>();
+
     /** Whether {@link #TASK_RUNNERS} was ever written, so a get looks nothing up until it was. */
     private static volatile boolean taskRunnersSeen;
 
@@ -256,8 +259,9 @@ public final class AgentThreadHooks {
 
     /** Notes that {@code thread} will run {@code task} when that is a {@code FutureTask} (#1350). */
     private static void willRun(@Nullable Object task, Thread thread) {
-        if (task instanceof FutureTask) {
+        if (task instanceof FutureTask<?> future) {
             TASK_RUNNERS.put(task, new WeakReference<>(thread));
+            TASKS_RUN.put(thread, new WeakReference<>(future));
             taskRunnersSeen = true;
         }
     }
@@ -328,6 +332,15 @@ public final class AgentThreadHooks {
         }
         WeakReference<Thread> runner = TASK_RUNNERS.get(task);
         return runner == null ? null : runner.get();
+    }
+
+    /** {@return the {@code FutureTask} a woven class constructed {@code thread} around, or {@code null}} */
+    static @Nullable FutureTask<?> taskOf(Thread thread) {
+        if (!taskRunnersSeen) {
+            return null;
+        }
+        WeakReference<FutureTask<?>> task = TASKS_RUN.get(thread);
+        return task == null ? null : task.get();
     }
 
     /**

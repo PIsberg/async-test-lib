@@ -137,7 +137,7 @@ TimerTaskWeaver inserts an ALOAD 0 and a call at the entry of the run() of a jav
 
 ## FutureTaskDoneWeaver
 
-FutureTaskDoneWeaver inserts an ALOAD 0 and a call of futureTaskDone at the entry of the done() of a java.util.concurrent.FutureTask subclass (#1307). The JDK calls done() after a waiting get may have returned, so what the thread did up to there comes before the get's caller, and what done() does is the program's to order.
+FutureTaskDoneWeaver, with its hooks in AgentFutureTaskHooks, inserts an ALOAD 0 and a call of futureTaskDone at the entry of the done() of a java.util.concurrent.FutureTask subclass (#1307). In such a class, of class file version 51 or later, it replaces each INVOKESPECIAL of a superclass's run(), set(Object) or setException(Throwable), and each INVOKEVIRTUAL of the latter two that names the class itself, by an LDC of that method as an H_INVOKESPECIAL or H_INVOKEVIRTUAL method handle and an INVOKESTATIC of superTaskRun, taskSet or taskSetException, which take the same operands plus the handle and return nothing, as the call did; and in a Thread subclass that is no ForkJoinWorkerThread, each INVOKESPECIAL of a superclass's run() by one of superThreadRun the same way (#2299). The JDK calls done() after a waiting get may have returned, so what the thread did up to there comes before the get's caller, and what done() does is the program's to order.
 
 ## ComputeWeaver
 

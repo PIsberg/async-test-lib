@@ -17,7 +17,8 @@ import java.util.stream.Stream;
  * for it, or hand it to an executor that knows nothing of the future its caller asks. The one that runs it releases into
  * the task, and a woven {@code get} or {@code isDone} that found it done acquires that. The JDK lets a {@code get} return
  * before the task's {@code done()} runs, so the release belongs before that: the agent calls {@link #done} at the start of
- * every {@code done()} it weaves. A task without one says it at the end of its run, and its reader waits for that.
+ * every {@code done()} it weaves, and after every {@code super.run()}, {@code set} or {@code setException} of such a class
+ * a {@link Settling} does (#2299). A task without any says it at the end of its run, and its reader waits for that.
  *
  * <p>The task is asked nothing the program did not write for the agent to ask, and is told from others by identity: its
  * {@code hashCode} is the program's.
@@ -39,6 +40,9 @@ final class FutureTaskRuns {
     /** Whether the thread that made the task done said so before it went on to {@code done()}. */
     private volatile boolean told;
 
+    /** Whether two threads were in it at once, so that the one that leaves first need not be the one that made it done. */
+    private boolean crowded;
+
     /** Whether a reader waited in vain, since the run had more to do. The next one, a loop that polls say, does not wait again. */
     private volatile boolean waitedInVain;
 
@@ -49,6 +53,24 @@ final class FutureTaskRuns {
         FutureTaskRuns known = RUNS.get(task);
         any = true;
         return known != null ? known : RUNS.computeIfAbsent(task, FutureTaskRuns::new);
+    }
+
+    /** A task of the program's own that a method of the JDK, which is not woven, is given to run. */
+    private record Run(FutureTask<?> task) implements Runnable {
+        @Override
+        public void run() {
+            FutureTaskRuns.run(task);
+        }
+
+        @Override
+        public String toString() {
+            return task.toString();
+        }
+    }
+
+    /** {@return what to give the JDK in the place of {@code work}, which runs it as {@link #runAny} does} */
+    static Runnable toRun(Runnable work) {
+        return work instanceof FutureTask<?> task ? new Run(task) : work;
     }
 
     /** Runs {@code work}, for whoever reads it should it be a {@code FutureTask}. */
@@ -86,6 +108,48 @@ final class FutureTaskRuns {
     }
 
     /**
+     * A call by which a task may be made done, while it is made: its own {@code super.run()}, {@code set} or
+     * {@code setException}, or the {@code Thread.run} it is the target of. What the thread did up to the end of that comes
+     * before whoever finds the task done, and what it goes on to do does not (#2299).
+     */
+    static final class Settling {
+        private final FutureTask<?> task;
+        /** {@code null} for a call that found the task done. */
+        private final @Nullable FutureTaskRuns runs;
+
+        private Settling(FutureTask<?> task, @Nullable FutureTaskRuns runs) {
+            this.task = task;
+            this.runs = runs;
+        }
+
+        /** Called once the call has returned or thrown. */
+        void over() {
+            if (runs != null) {
+                Thread self = Thread.currentThread();
+                if (!FinishedFutures.isKnownUndone(task) && !FinishedFutures.isCancelled(task)) {
+                    runs.made(task, self);
+                }
+                runs.leave(self);
+            }
+        }
+    }
+
+    /** {@return what to tell once the call that is about to be made is over} One that finds the task done says nothing, as in {@link #run}. */
+    static Settling settling(FutureTask<?> task) {
+        if (FinishedFutures.isKnownDone(task)) {
+            return new Settling(task, null);
+        }
+        FutureTaskRuns runs = of(task);
+        Thread self = Thread.currentThread();
+        runs.enter(self);
+        if (FinishedFutures.isKnownDone(task)) { // before it could tell whoever asks that it is in there
+            runs.leave(self);
+            return new Settling(task, null);
+        }
+        return new Settling(task, runs);
+    }
+
+    /**
      * The start of a woven {@code done()}, in the thread that made {@code task} done, or cancelled it. What {@code done()}
      * does from here on comes before nobody, and one that calls {@code super.done()} has said it already.
      */
@@ -113,7 +177,27 @@ final class FutureTaskRuns {
         }
     }
 
+    /**
+     * The calling thread was in the task when that was made done. Unless another was there too, it is the one that did it,
+     * and says so for good. Of two, each says what it did, and the one that leaves first does not speak for the other.
+     */
+    @SuppressWarnings("ReferenceEquality") // this very thread
+    private synchronized void made(FutureTask<?> task, Thread self) {
+        Thread started = AgentThreadHooks.runnerOf(task);
+        if (crowded || (started != null && started != self)) { // NOPMD CompareObjectsWithEquals - identity
+            if (!told) {
+                HappensBefore.release(task);
+            }
+        } else {
+            tell(task);
+        }
+    }
+
+    @SuppressWarnings("ReferenceEquality") // this very thread
     private synchronized void enter(Thread thread) {
+        for (Thread other : inside) {
+            crowded |= other != thread; // NOPMD CompareObjectsWithEquals - identity
+        }
         List<Thread> more = new ArrayList<>(inside);
         more.add(thread);
         inside = List.copyOf(more);

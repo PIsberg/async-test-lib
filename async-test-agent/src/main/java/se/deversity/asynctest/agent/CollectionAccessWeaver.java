@@ -219,6 +219,9 @@ final class CollectionAccessWeaver {
     /** The library-side class holding the fork and join hooks (#2290). */
     private static final String FORK_JOIN_HOOKS = LIBRARY_ROOT + "AgentForkJoinHooks";
 
+    /** The library-side class holding what a {@code FutureTask} subclass says as it is made done. */
+    private static final String FUTURE_TASK_HOOKS = LIBRARY_ROOT + "AgentFutureTaskHooks";
+
     /** The library-side class holding the thread start and daemon hooks. */
     private static final String THREAD_HOOKS = LIBRARY_ROOT + "AgentThreadHooks";
 
@@ -1632,6 +1635,9 @@ final class CollectionAccessWeaver {
                     "unconfigurableExecutorService", ExecutorService.class),
             Entry.staticCall(Executors.class, "unconfigurableScheduledExecutorService",
                     "unconfigurableScheduledExecutorService", ScheduledExecutorService.class),
+            // A FutureTask adapted to a Callable is run inside the JDK, out of sight of the run() row (#2299).
+            Entry.staticCall(Executors.class, "callable", "executorsCallable", Runnable.class),
+            Entry.staticCall(Executors.class, "callable", "executorsCallable", Runnable.class, Object.class),
             Entry.call(Exchanger.class, "exchange", "exchange", Object.class),
             Entry.call(Exchanger.class, "exchange", "exchange", Object.class, long.class,
                     TimeUnit.class),
@@ -2668,6 +2674,11 @@ final class CollectionAccessWeaver {
      */
     static List<AsmVisitorWrapper> closeSubstitutions(Class<?> closeHooks) {
         return List.of(new SubstitutionWrapper(targets(CLOSE_ENTRIES, closeHooks)));
+    }
+
+    /** {@return the hook class name the calls {@link FutureTaskDoneWeaver} weaves land in} */
+    static String futureTaskHooksClassName() {
+        return FUTURE_TASK_HOOKS;
     }
 
     /** {@return the hook class name the forks and joins land in} */

@@ -1125,10 +1125,12 @@ the same object, `null` or a constant, both count. The tasks that failed before 
 not on a `ForkJoinPool` or a virtual-thread executor. So does each side of an
 `Exchanger.exchange`, ordered before its partner's return. A `FutureTask` of the program's own is ordered before a woven `get` of it on any
 thread, whether a woven class calls its `run()` itself, the Memoizer idiom, or hands it to `execute`, `submit`, `schedule`,
-`runAsync` or `thenRun` (#1307). What a `done()` of a woven class does is not: the JDK lets the `get` return before that runs. Without one
-the agent sees the end of the run, not the moment the task was done: what the thread does after a `super.run()` or `super.set(...)`, or in an
-unwoven `done()`, counts as part of the run when that ends within 100 ms of the `get`, and else the `get` orders nothing. A task the JDK runs for a call that
-is not woven (`Executors.callable(task)`), and one that another thread makes done with `set`, order their reader after nothing. A
+`runAsync` or `thenRun` (#1307). What a `done()` of a woven class does is not: the JDK lets the `get` return before that runs. Nor is what a woven
+subclass does after its `super.run()`, `set(...)` or `setException(...)`, or a `Thread` subclass after the `super.run()` that ran the task (#2299), unless two
+threads were in the task at once. Any thread may settle a task by `set` or `setException`, and comes before the `get`; one that finds it settled orders nobody. In a class that is not woven
+the agent sees the end of the run, not the moment the task was done: what the thread does in the rest of `run()`, or in an unwoven `done()`,
+counts as part of the run when that ends within 100 ms of the `get`, and else the `get` orders nothing. A task run through `Executors.callable(task)` orders its
+reader too, and one the JDK runs for a call that is not woven (`new FutureTask<>(task, value)`) orders its reader after nothing. A
 `Future.isDone()` that answered `true` orders its caller as a returned `get` would, and one that
 answered `false` orders nothing. `isCancelled()`, `isCompletedExceptionally()`, `state()`, `resultNow()`,
 `exceptionNow()` and `getNow` order their caller too when they found the future done. A future that a `cancel`, an `orTimeout` or a `complete` made done while its task

@@ -7,6 +7,8 @@ import org.jspecify.annotations.Nullable;
 import se.deversity.asynctest.diagnostics.HappensBefore;
 import se.deversity.asynctest.diagnostics.RaceConditionDetector;
 
+import java.lang.invoke.MethodHandles;
+import java.lang.invoke.MethodType;
 import java.lang.ref.WeakReference;
 import java.lang.reflect.Proxy;
 import java.util.List;
@@ -459,6 +461,150 @@ class FutureTaskRunsTest {
         assertEquals(List.of("before"), reported());
     }
 
+    /** Has {@code task} do {@code call} in the place of its {@code super.run()}, as the agent has a woven subclass do that. */
+    private static void inItsRun(FutureTask<?> task, Consumer<FutureTask<?>> call) {
+        try {
+            AgentFutureTaskHooks.superTaskRun(task, MethodHandles.lookup().findVirtual(Consumer.class, "accept",
+                    MethodType.methodType(void.class, Object.class)).bindTo(call));
+        } catch (Throwable e) {
+            throw new AssertionError(e);
+        }
+    }
+
+    @Test
+    @DisplayName("of two threads in a task at once, the one that leaves first does not speak for the one that did it (#2299)")
+    void eachOfTwoInATaskSpeaksForItself() throws InterruptedException {
+        CountDownLatch both = new CountDownLatch(2);
+        CountDownLatch done = new CountDownLatch(1);
+        CountDownLatch otherLeft = new CountDownLatch(1);
+        FutureTask<Integer> task = new FutureTask<>(() -> {
+            update("in the task");
+            return 1;
+        });
+        Running runs = new Running(() -> inItsRun(task, own -> {
+            both.countDown();
+            awaitOrFail(both);
+            own.run();
+            done.countDown();
+            awaitOrFail(otherLeft);
+        }));
+        Running other = new Running(() -> {
+            inItsRun(task, own -> {
+                both.countDown();
+                awaitOrFail(done);
+                own.run(); // does nothing
+            });
+            otherLeft.countDown();
+        });
+        other.end();
+        runs.end();
+        new Running(() -> {
+            assertEquals(1, AgentConcurrencyUtilHooks.get(erased(task)));
+            update("in the task");
+        }).end();
+        assertEquals(List.of(), reported());
+    }
+
+    @Test
+    @DisplayName("nor for the thread that was started for the task (#2299)")
+    void whoIsInATaskBesideItsThreadSpeaksForItself() throws InterruptedException {
+        FutureTask<Integer> task = new FutureTask<>(() -> {
+            update("in the task");
+            return 1;
+        });
+        AgentThreadHooks.threadTarget(task);
+        Thread thread = new Thread(task);
+        AgentThreadHooks.threadConstructed(thread);
+        new Running(() -> inItsRun(task, own -> {
+            thread.start(); // which nobody has told of
+            try {
+                thread.join();
+            } catch (InterruptedException e) {
+                throw new AssertionError(e);
+            }
+            own.run(); // does nothing
+        })).end();
+        new Running(() -> {
+            assertEquals(1, AgentConcurrencyUtilHooks.get(erased(task)));
+            update("in the task");
+        }).end();
+        assertEquals(List.of(), reported());
+    }
+
+    @Test
+    @DisplayName("a super call that finds the task done orders nobody, though nobody told who did it (#2299)")
+    void aCallThatFindsTheTaskDoneSaysNothing() throws InterruptedException {
+        FutureTask<Integer> task = new FutureTask<>(() -> 1);
+        task.run(); // which no agent has woven
+        new Running(() -> {
+            update("before");
+            inItsRun(task, FutureTask::run); // does nothing
+        }).end();
+        new Running(() -> {
+            assertEquals(1, AgentConcurrencyUtilHooks.get(erased(task)));
+            update("before");
+        }).end();
+        assertEquals(List.of("before"), reported());
+    }
+
+    @Test
+    @DisplayName("a super call that leaves the task undone says nothing, and leaves the word to the one that makes it done (#2299)")
+    void aCallThatLeavesTheTaskUndoneSaysNothing() throws InterruptedException {
+        FutureTask<Integer> task = new FutureTask<>(() -> {
+            update("in the task");
+            return 1;
+        });
+        new Running(() -> {
+            update("before");
+            inItsRun(task, own -> { });
+        }).end();
+        new Running(() -> inItsRun(task, FutureTask::run)).end();
+        new Running(() -> {
+            assertEquals(1, AgentConcurrencyUtilHooks.get(erased(task)));
+            update("before");
+            update("in the task");
+        }).end();
+        assertEquals(List.of("before"), reported());
+    }
+
+    @Test
+    @DisplayName("a super call of a task that was cancelled meanwhile orders nobody (#2299)")
+    void aTaskCancelledInItsRunSaysNothing() throws InterruptedException {
+        FutureTask<Integer> task = new FutureTask<>(() -> 1);
+        new Running(() -> inItsRun(task, own -> {
+            update("in the task");
+            own.cancel(false); // which nobody has told of
+        })).end();
+        new Running(() -> {
+            assertTrue(AgentConcurrencyUtilHooks.isCancelled(erased(task)));
+            update("in the task");
+        }).end();
+        assertEquals(List.of("in the task"), reported());
+    }
+
+    @Test
+    @DisplayName("a callable made of a task orders the task's reader, and is the JDK's to look at (#2299)")
+    void aCallableMadeOfATaskOrders() throws InterruptedException {
+        for (boolean value : List.of(false, true)) {
+            Box shared = new Box();
+            RaceConditionDetector own = new RaceConditionDetector();
+            FutureTask<Integer> task = new FutureTask<>(() -> {
+                update(own, shared, "in the task");
+                return 1;
+            });
+            Callable<Object> callable = value ? AgentConcurrencyUtilHooks.executorsCallable(task, "value")
+                    : AgentConcurrencyUtilHooks.executorsCallable(task);
+            assertTrue(callable.toString().endsWith("[Wrapped task = " + task + "]"), callable.toString());
+            new Running(() -> assertEquals(value ? "value" : null, callable.call())).end();
+            new Running(() -> {
+                assertEquals(1, AgentConcurrencyUtilHooks.get(erased(task)));
+                update(own, shared, "in the task");
+            }).end();
+            assertEquals(List.of(), reported(own), "with a value: " + value);
+        }
+        assertThrows(NullPointerException.class, () -> AgentConcurrencyUtilHooks.executorsCallable(null));
+    }
+
     /** A task whose class the agent has woven, and so is its superclass, whose {@code done()} it calls. */
     private FutureTask<Integer> withAWovenDone() {
         return new FutureTask<>(() -> {
@@ -467,9 +613,9 @@ class FutureTaskRunsTest {
         }) {
             @Override
             protected void done() {
-                AgentConcurrencyUtilHooks.futureTaskDone(this);
+                AgentFutureTaskHooks.futureTaskDone(this);
                 update("after");
-                AgentConcurrencyUtilHooks.futureTaskDone(this);
+                AgentFutureTaskHooks.futureTaskDone(this);
             }
         };
     }
@@ -533,7 +679,7 @@ class FutureTaskRunsTest {
                 @Override
                 protected void done() {
                     if (lasts) {
-                        AgentConcurrencyUtilHooks.futureTaskDone(this);
+                        AgentFutureTaskHooks.futureTaskDone(this);
                         done.countDown();
                         try {
                             await(read);
