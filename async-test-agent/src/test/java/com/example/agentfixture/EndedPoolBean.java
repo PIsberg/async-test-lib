@@ -1,8 +1,11 @@
 package com.example.agentfixture;
 
 import java.util.List;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CompletionException;
 import java.util.concurrent.CompletionService;
 import java.util.concurrent.ExecutorCompletionService;
+import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ForkJoinPool;
 import java.util.concurrent.Future;
@@ -71,6 +74,99 @@ public class EndedPoolBean {
         public List<Runnable> shutdownNow() {
             box.value++;
             return super.shutdownNow();
+        }
+    }
+
+    /** Where an {@link OwnEndPool} updates, and does nothing special otherwise. */
+    public enum Updates { NOWHERE, BEFORE_ITS_CLOSE, AFTER_ITS_CLOSE, AS_IT_ENDS, BEFORE_ITS_STOP }
+
+    /** What an {@link OwnEndPool} asks itself. */
+    public enum Asks { WHETHER_IT_IS_SHUT_DOWN, WHETHER_IT_IS_ENDING, WHETHER_IT_HAS_ENDED }
+
+    /** A pool with something of its own to do as it ends, and with a method that asks it by a super call how it stands (#2294). */
+    public static class OwnEndPool extends ThreadPoolExecutor {
+        private final Box box;
+        private final Updates updates;
+
+        public OwnEndPool(Box box, Updates updates) {
+            super(1, 1, 1, TimeUnit.SECONDS, new LinkedBlockingQueue<>());
+            this.box = box;
+            this.updates = updates;
+        }
+
+        private void at(Updates where) {
+            if (updates == where) {
+                box.value++;
+            }
+        }
+
+        @Override
+        public void close() {
+            at(Updates.BEFORE_ITS_CLOSE);
+            super.close();
+            at(Updates.AFTER_ITS_CLOSE);
+        }
+
+        @Override
+        public List<Runnable> shutdownNow() {
+            shutdown();
+            at(Updates.BEFORE_ITS_STOP);
+            return super.shutdownNow();
+        }
+
+        @Override
+        protected void terminated() {
+            super.terminated();
+            at(Updates.AS_IT_ENDS);
+        }
+
+        /** Updates once {@code super.isShutdown()}, or a sister of it, says yes. */
+        public int updateOnceItSaysSo(Asks asks) {
+            boolean yes;
+            do {
+                yes = switch (asks) {
+                    case WHETHER_IT_IS_SHUT_DOWN -> super.isShutdown();
+                    case WHETHER_IT_IS_ENDING -> super.isTerminating();
+                    case WHETHER_IT_HAS_ENDED -> super.isTerminated();
+                };
+            } while (!yes);
+            return ++box.value;
+        }
+    }
+
+    /** Closes {@code pool}, or stops it, or shuts it down, with no update but the pool's own. */
+    public int endAsItDoes(ExecutorService pool, Updates updates) {
+        switch (updates) {
+            case BEFORE_ITS_CLOSE, AFTER_ITS_CLOSE -> pool.close();
+            case BEFORE_ITS_STOP -> pool.shutdownNow();
+            default -> pool.shutdown();
+        }
+        return 1;
+    }
+
+    /** Updates once {@code wait} is over, which says nothing of who ended it. */
+    public int updateAfter(Runnable wait, Box box) {
+        wait.run();
+        return ++box.value;
+    }
+
+    /** Has {@code pool} run the next stage of {@code source}. */
+    public CompletableFuture<Integer> stageOf(CompletableFuture<Integer> source, ThreadPoolExecutor pool) {
+        return source.thenApplyAsync(value -> value + 1, pool);
+    }
+
+    /** Makes {@code source} done once {@code wait} is over. */
+    public int complete(CompletableFuture<Integer> source, Runnable wait) {
+        wait.run();
+        return source.complete(1) ? 1 : -1;
+    }
+
+    /** Updates once {@code stage} has failed. */
+    public int updateOnceItFailed(CompletableFuture<Integer> stage, Box box) {
+        try {
+            return -stage.join();
+        } catch (CompletionException refused) {
+            return ++box.value;
         }
     }
 

@@ -79,7 +79,9 @@ class SubstitutionHooksArePointsTest {
             "refusing",
             // The super call inside a pool's own execute, remove or shutdownNow: the call that led to
             // the override was the point (#1238). And the agent's report of such a pool.
-            "superExecute", "superRemove", "superShutdown", "superShutdownNow", "poolSuperCallsWoven",
+            "superExecute", "superRemove", "superShutdown", "superShutdownNow", "superClose", "poolSuperCallsWoven",
+            // At the end of a pool's own terminated(), which the pool calls (#2294).
+            "poolTerminating",
             // The super call inside a pool's queue, reached from that same override or from the pool
             // itself, and the call before a cast that gives the queue a point already read (#2229).
             "superQueueOffer", "superQueuePut", "queueBehindView",

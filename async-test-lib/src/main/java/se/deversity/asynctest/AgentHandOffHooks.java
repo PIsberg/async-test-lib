@@ -12,8 +12,10 @@ import java.util.concurrent.CompletionStage;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ForkJoinPool;
 import java.util.concurrent.ForkJoinWorkerThread;
+import java.util.concurrent.Executor;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.FutureTask;
+import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.function.BiConsumer;
@@ -685,6 +687,19 @@ final class AgentHandOffHooks {
             return lentBefore;
         }
 
+        /**
+         * {@return {@code executor}, or one in front of it that notes on whichever thread hands it this function that it
+         * refused} That thread makes the stage fail, so whoever sees that comes after it, and with it after the shutdown the
+         * function was refused for (#2294). A stage of a class of the program's own is given what its caller gave.
+         *
+         * @param follows  the stage that is asked for this one
+         * @param executor what the caller gave, {@code null} for the JDK to refuse
+         */
+        final Executor through(CompletableFuture<Object> follows, Executor executor) {
+            return follows.getClass().getClassLoader() == null && EndedPools.canRefuse(executor)
+                    ? new StageExecutor(executor, outcome) : executor;
+        }
+
         /** {@return the caller's function this stage runs} */
         abstract Object callback();
 
@@ -711,6 +726,22 @@ final class AgentHandOffHooks {
             TelemetryRegistry.taskEnded();
             LockOrderValidator.taskEnded(orderBefore);
             AsyncTestContext.restoreLent(lentBefore);
+        }
+    }
+
+    /** What the JDK hands the function of one stage to; see {@link HandedStage#through}. */
+    private record StageExecutor(Executor executor, Outcome stage) implements Executor {
+
+        @Override
+        public void execute(Runnable function) {
+            EndedPools.handing(executor);
+            try {
+                executor.execute(function);
+            } catch (RejectedExecutionException refused) {
+                EndedPools.refusedBy(executor, refused);
+                stage.finishedWith(HappensBefore.handOff());
+                throw refused;
+            }
         }
     }
 

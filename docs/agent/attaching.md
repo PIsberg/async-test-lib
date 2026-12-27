@@ -1089,9 +1089,9 @@ barrier action ordered after every party's arrival and before every return (#126
 and an `ExecutorService.awaitTermination` or `isTerminated` (#2278) that returned `true` or a `close` that returned, once the
 executor reports itself terminated (#1266; the common pool never does, so its `close` orders
 nothing), the first `shutdown`, `shutdownNow` or `close` of an executor and any of these three, an `isShutdown` or `isTerminating` that returned `true`, a
-later one of the same calls, a task the executor refused by throwing because it was shut down (one that it discards says nothing), the `rejectedExecution` it was refused by, or an `isCancelled` that found a periodic or delayed task
+later one of the same calls, a task the executor refused by throwing because it was shut down (one that it discards says nothing), a stage of a `CompletableFuture` that failed since the executor of its `*Async` call refused it for that (#2294), the `rejectedExecution` it was refused by, or an `isCancelled` that found a periodic or delayed task
 cancelled by it (#2290; two threads that both shut it down first, at the same moment, count both, and a `ForkJoinPool` subclass's own `shutdown` orders nobody by what it did
-before its super call; the rest that is missed is in #2294), the first `shutdownNow` of one that another thread had shut down before and whatever says that it has ended or found such a task cancelled
+before its super call; what a `ThreadPoolExecutor` subclass does in its own `close` before the `super.close()`, between its own `shutdown` and `super.shutdownNow()`, and in its `terminated()` does count, for whoever finds it ended, and so does a `super.isShutdown()` or a sister of it that asks; the rest that is missed is in #2294), the first `shutdownNow` of one that another thread had shut down before and whatever says that it has ended or found such a task cancelled
 (but no `isShutdown`, which was so already), a `Phaser` `arrive`, `arriveAndDeregister` or `arriveAndAwaitAdvance` and every return
 from waiting for that phase to advance, through `arriveAndAwaitAdvance`, `awaitAdvance` or either
 `awaitAdvanceInterruptibly`, or from a `getPhase` or `isTerminated` that found it advanced (#1265; keyed by the root phaser, whose phase a tiered phaser's

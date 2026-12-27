@@ -17,7 +17,9 @@ import java.util.List;
 import java.util.Map;
 import java.util.concurrent.Callable;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CompletionException;
 import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.Executor;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ForkJoinPool;
@@ -38,7 +40,9 @@ import java.util.function.Function;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -908,6 +912,303 @@ class EndedPoolHooksTest {
             box.update("ordered");
         });
         assertEquals(List.of(), box.reported());
+    }
+
+    /** A stage of one source whose function a pool is to run. */
+    private interface Staged {
+        Object by(CompletableFuture<Object> source, ThreadPoolExecutor pool);
+    }
+
+    private static Map<String, Staged> stages() {
+        CompletableFuture<Object> never = new CompletableFuture<>();
+        CompletableFuture<Object> done = CompletableFuture.completedFuture(1);
+        Function<Object, Object> composes = value -> done;
+        Map<String, Staged> stages = new LinkedHashMap<>();
+        stages.put("thenApplyAsync", (source, pool) -> AgentConcurrencyUtilHooks.thenApplyAsync(source, value -> value, pool));
+        stages.put("thenAcceptAsync", (source, pool) -> AgentConcurrencyUtilHooks.thenAcceptAsync(source, value -> { }, pool));
+        stages.put("thenRunAsync", (source, pool) -> AgentConcurrencyUtilHooks.thenRunAsync(source, () -> { }, pool));
+        stages.put("thenCombineAsync", (source, pool) -> AgentConcurrencyUtilHooks.thenCombineAsync(source, done, (a, b) -> a, pool));
+        stages.put("thenAcceptBothAsync", (source, pool) -> AgentConcurrencyUtilHooks.thenAcceptBothAsync(source, done, (a, b) -> { }, pool));
+        stages.put("runAfterBothAsync", (source, pool) -> AgentConcurrencyUtilHooks.runAfterBothAsync(source, done, () -> { }, pool));
+        stages.put("applyToEitherAsync", (source, pool) -> AgentConcurrencyUtilHooks.applyToEitherAsync(source, never, value -> value, pool));
+        stages.put("acceptEitherAsync", (source, pool) -> AgentConcurrencyUtilHooks.acceptEitherAsync(source, never, value -> { }, pool));
+        stages.put("runAfterEitherAsync", (source, pool) -> AgentConcurrencyUtilHooks.runAfterEitherAsync(source, never, () -> { }, pool));
+        stages.put("thenComposeAsync", (source, pool) -> AgentConcurrencyUtilHooks.thenComposeAsync(source, composes, pool));
+        stages.put("whenCompleteAsync", (source, pool) -> AgentConcurrencyUtilHooks.whenCompleteAsync(source, (value, failure) -> { }, pool));
+        stages.put("handleAsync", (source, pool) -> AgentConcurrencyUtilHooks.handleAsync(source, (value, failure) -> value, pool));
+        stages.put("exceptionallyAsync", (source, pool) -> AgentConcurrencyUtilHooks.exceptionallyAsync(source, failure -> 1, pool));
+        stages.put("exceptionallyComposeAsync",
+                (source, pool) -> AgentConcurrencyUtilHooks.exceptionallyComposeAsync(source, failure -> done, pool));
+        return stages;
+    }
+
+    /** Makes {@code source} done, so that the functions of any of {@link #stages} are due. */
+    private static void makeDone(CompletableFuture<Object> source, String stage) {
+        if (stage.startsWith("exceptionally")) {
+            AgentConcurrencyUtilHooks.completeExceptionally(source, new IllegalStateException("the source's own"));
+        } else {
+            AgentConcurrencyUtilHooks.complete(source, 1);
+        }
+    }
+
+    private static void failsAsRefused(AtomicReference<@Nullable Object> stage) {
+        CompletionException failed = assertThrows(CompletionException.class,
+                () -> AgentConcurrencyUtilHooks.join(erased(stage.get())));
+        assertInstanceOf(RejectedExecutionException.class, failed.getCause());
+    }
+
+    @Test
+    @DisplayName("whoever finds a stage failed that a pool did not run since it was shut down comes after the shutdown (#2294)")
+    void aRefusedStageOrders() throws InterruptedException {
+        List<String> missed = new ArrayList<>();
+        for (Map.Entry<String, Staged> one : stages().entrySet()) {
+            for (boolean doneBefore : List.of(true, false)) {
+                Box box = new Box();
+                ThreadPoolExecutor pool = new ThreadPoolExecutor(1, 1, 1, TimeUnit.SECONDS, new LinkedBlockingQueue<>());
+                CompletableFuture<Object> source = new CompletableFuture<>();
+                AtomicReference<@Nullable Object> stage = new AtomicReference<>();
+                Step registers = () -> stage.set(one.getValue().by(source, pool));
+                Step shutsDown = () -> {
+                    box.update("ordered");
+                    AgentConcurrencyUtilHooks.shutdown(pool);
+                    box.update("racy");
+                };
+                Step reads = () -> {
+                    failsAsRefused(stage);
+                    box.update("ordered");
+                    box.update("racy");
+                };
+                Step makesDone = () -> makeDone(source, one.getKey());
+                if (doneBefore) { // whoever registers it is refused
+                    inTurn(makesDone, shutsDown, registers, reads);
+                } else { // whoever makes the source done is
+                    inTurn(registers, shutsDown, makesDone, reads);
+                }
+                if (!List.of("racy").equals(box.reported())) {
+                    missed.add(one.getKey() + ", done before: " + doneBefore + ": " + box.reported());
+                }
+            }
+        }
+        assertEquals(List.of(), missed);
+    }
+
+    @Test
+    @DisplayName("whoever finds a stage failed that a full pool refused, or whose function failed, comes after no shutdown (#2294)")
+    void aStageThatFailedForAnotherReasonOrdersNobody() throws InterruptedException {
+        for (boolean refused : List.of(true, false)) {
+            Box box = new Box();
+            CountDownLatch end = new CountDownLatch(1);
+            ThreadPoolExecutor pool = refused ? full(new ThreadPoolExecutor.AbortPolicy(), end)
+                    : new ThreadPoolExecutor(1, 1, 1, TimeUnit.SECONDS, new LinkedBlockingQueue<>());
+            AtomicReference<@Nullable Object> stage = new AtomicReference<>();
+            inTurn(() -> {
+                CompletableFuture<Object> failing = AgentConcurrencyUtilHooks.thenApplyAsync(CompletableFuture.completedFuture(1), value -> {
+                    throw new RejectedExecutionException("by the function");
+                }, pool);
+                stage.set(failing);
+                assertThrows(CompletionException.class, failing::join);
+            }, () -> {
+                box.update("racy");
+                AgentConcurrencyUtilHooks.shutdown(pool);
+            }, () -> {
+                failsAsRefused(stage);
+                box.update("racy");
+            });
+            end.countDown();
+            assertEquals(List.of("racy"), box.reported(), "refused: " + refused);
+        }
+    }
+
+    @Test
+    @DisplayName("a stage's executor is the JDK's to ask, and the program's own where the stage is of a class of its own (#2294)")
+    void theProgramsOwnStageIsGivenItsExecutor() {
+        AtomicReference<@Nullable Executor> given = new AtomicReference<>();
+        class Own extends CompletableFuture<Object> {
+            @Override
+            public <U> CompletableFuture<U> thenApplyAsync(Function<? super Object, ? extends U> function, Executor executor) {
+                given.set(executor);
+                return super.thenApplyAsync(function, executor);
+            }
+        }
+        ThreadPoolExecutor pool = new ThreadPoolExecutor(1, 1, 1, TimeUnit.SECONDS, new LinkedBlockingQueue<>());
+        try {
+            AgentConcurrencyUtilHooks.thenApplyAsync(new Own(), value -> value, pool);
+            assertSame(pool, given.get());
+            assertThrows(NullPointerException.class,
+                    () -> AgentConcurrencyUtilHooks.thenApplyAsync(new CompletableFuture<>(), value -> value, null));
+        } finally {
+            pool.shutdown();
+        }
+    }
+
+    /** What the agent makes of the super calls of a pool that has something of its own to do around them. */
+    private static final class OwnEnd extends ThreadPoolExecutor {
+        private static final MethodHandle CLOSE = superMethod("close", void.class);
+        private static final MethodHandle SHUTDOWN_NOW = superMethod("shutdownNow", List.class);
+        private static final Map<String, MethodHandle> ASKS = Map.of("isShutdown", superMethod("isShutdown", boolean.class),
+                "isTerminating", superMethod("isTerminating", boolean.class), "isTerminated", superMethod("isTerminated", boolean.class));
+
+        private static MethodHandle superMethod(String name, Class<?> returns) {
+            try {
+                return MethodHandles.lookup().findSpecial(ThreadPoolExecutor.class, name, MethodType.methodType(returns), OwnEnd.class);
+            } catch (ReflectiveOperationException e) {
+                throw new ExceptionInInitializerError(e);
+            }
+        }
+
+        private Runnable beforeItsClose = () -> { };
+        private Runnable beforeItsStop = () -> { };
+        private Runnable whenTerminated = () -> { };
+
+        OwnEnd() {
+            super(1, 1, 1, TimeUnit.SECONDS, new LinkedBlockingQueue<>());
+        }
+
+        boolean says(String method) {
+            try {
+                return switch (method) {
+                    case "isShutdown" -> AgentConcurrencyUtilHooks.superIsShutdown(this, ASKS.get(method));
+                    case "isTerminating" -> AgentConcurrencyUtilHooks.superIsTerminating(this, ASKS.get(method));
+                    default -> AgentConcurrencyUtilHooks.superIsTerminated(this, ASKS.get(method));
+                };
+            } catch (Throwable e) {
+                throw new AssertionError(e);
+            }
+        }
+
+        @Override
+        public void close() {
+            beforeItsClose.run();
+            try {
+                AgentConcurrencyUtilHooks.superClose(this, CLOSE);
+            } catch (Throwable e) {
+                throw new AssertionError(e);
+            }
+        }
+
+        @Override
+        public List<Runnable> shutdownNow() {
+            shutdown();
+            beforeItsStop.run();
+            try {
+                return AgentConcurrencyUtilHooks.superShutdownNow(this, SHUTDOWN_NOW);
+            } catch (Throwable e) {
+                throw new AssertionError(e);
+            }
+        }
+
+        @Override
+        protected void terminated() {
+            whenTerminated.run();
+            AgentConcurrencyUtilHooks.poolTerminating(this);
+        }
+    }
+
+    @Test
+    @DisplayName("a pool that asks itself by a super call how it stands comes after the thread that shut it down (#2294)")
+    void aSuperCallThatAsksOrders() throws InterruptedException {
+        for (String method : OwnEnd.ASKS.keySet()) {
+            for (boolean asks : List.of(true, false)) {
+                boolean ended = method.equals("isTerminated");
+                Box box = new Box();
+                OwnEnd pool = new OwnEnd();
+                pool.whenTerminated = () -> box.update("as it ended");
+                CountDownLatch end = new CountDownLatch(1);
+                keepBusy(pool, end);
+                inTurn(() -> {
+                    assertFalse(pool.says(method));
+                    box.update("ordered");
+                    AgentConcurrencyUtilHooks.shutdown(pool);
+                    if (ended) {
+                        end.countDown();
+                        assertTrue(pool.awaitTermination(30, TimeUnit.SECONDS));
+                    }
+                }, () -> {
+                    assertTrue(!asks || pool.says(method));
+                    box.update("ordered");
+                    if (ended) {
+                        box.update("as it ended");
+                    }
+                });
+                end.countDown();
+                assertEquals(asks ? List.of() : ended ? List.of("ordered", "as it ended") : List.of("ordered"),
+                        box.reported("ordered", "as it ended"), method + ", asks: " + asks);
+            }
+        }
+    }
+
+    @Test
+    @DisplayName("whoever finds a pool shut down comes after what its own close did before the JDK's, and not after what comes later (#2294)")
+    void whatAPoolsOwnCloseDoesFirstOrders() throws InterruptedException {
+        for (boolean interrupted : List.of(false, true)) {
+            for (boolean ended : List.of(false, true)) { // an end that terminated() has ordered already, or only a shutdown
+                Box box = new Box();
+                OwnEnd pool = new OwnEnd();
+                pool.beforeItsClose = () -> box.update("ordered");
+                inTurn(() -> {
+                    if (interrupted) {
+                        Thread.currentThread().interrupt();
+                    }
+                    AgentConcurrencyUtilHooks.closeExecutor(pool);
+                    assertEquals(interrupted, Thread.interrupted());
+                    box.update("racy");
+                }, () -> {
+                    assertTrue(ended ? AgentConcurrencyUtilHooks.isTerminated(pool) : AgentConcurrencyUtilHooks.isShutdown(pool));
+                    box.update("ordered");
+                    box.update("racy");
+                });
+                assertEquals(List.of("racy"), box.reported(), "interrupted: " + interrupted + ", asks whether it ended: " + ended);
+            }
+        }
+    }
+
+    @Test
+    @DisplayName("whoever finds a pool ended comes after what it did as it ended, on the thread that shut it down; one that finds it shut down does not (#2294)")
+    void whatAPoolDoesAsItEndsOrders() throws InterruptedException {
+        Box box = new Box();
+        OwnEnd pool = new OwnEnd();
+        pool.whenTerminated = () -> {
+            box.update("ordered");
+            box.update("racy");
+        };
+        inTurn(() -> AgentConcurrencyUtilHooks.shutdown(pool), () -> {
+            assertTrue(AgentConcurrencyUtilHooks.isShutdown(pool));
+            box.update("racy");
+            assertTrue(AgentConcurrencyUtilHooks.isTerminated(pool));
+            box.update("ordered");
+        });
+        assertEquals(List.of("racy"), box.reported());
+    }
+
+    @Test
+    @DisplayName("whoever finds a pool ended comes after what its own shutdownNow did between its shutdown and its stop; one that finds it shut down does not (#2294)")
+    void whatComesBeforeAPoolsOwnStopOrders() throws InterruptedException {
+        for (boolean twice : List.of(false, true)) {
+            Box box = new Box();
+            OwnEnd pool = new OwnEnd();
+            CountDownLatch end = new CountDownLatch(1);
+            keepBusy(pool, end);
+            pool.beforeItsStop = () -> {
+                box.update("ordered");
+                box.update("racy");
+            };
+            inTurn(() -> {
+                AgentConcurrencyUtilHooks.shutdownNow(pool);
+                if (twice) { // which changes nothing any more
+                    pool.beforeItsStop = () -> { };
+                    box.update("late");
+                    AgentConcurrencyUtilHooks.shutdownNow(pool);
+                }
+            }, () -> {
+                end.countDown();
+                assertTrue(AgentConcurrencyUtilHooks.isShutdown(pool));
+                box.update("racy");
+                assertTrue(AgentConcurrencyUtilHooks.awaitTermination(pool, 30, TimeUnit.SECONDS));
+                box.update("ordered");
+                box.update("late");
+            });
+            assertEquals(twice ? List.of("racy", "late") : List.of("racy"), box.reported("ordered", "racy", "late"), "twice: " + twice);
+        }
     }
 
     /** A pool that is never closed, and has an answer of its own to whether it has ended. */

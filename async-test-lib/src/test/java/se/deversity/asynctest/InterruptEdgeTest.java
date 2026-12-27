@@ -7,6 +7,8 @@ import org.junit.jupiter.api.Timeout;
 import org.jspecify.annotations.Nullable;
 import se.deversity.asynctest.diagnostics.RaceConditionDetector;
 
+import java.lang.invoke.MethodHandles;
+import java.lang.invoke.MethodType;
 import java.util.List;
 import java.util.concurrent.Callable;
 import java.util.concurrent.CompletableFuture;
@@ -399,6 +401,43 @@ class InterruptEdgeTest {
                 }
                 return denies;
             }, future -> assertFalse(AgentConcurrencyUtilHooks.cancel(future, true))), "interrupted: " + interrupted);
+        }
+    }
+
+    @Test
+    @DisplayName("and so does one of a pool with a close of its own, whose super call does the stopping (#2294)")
+    void aCloseOfItsOwnByAnInterruptedThreadOrders() throws Exception {
+        AgentConcurrencyUtilHooks.poolSuperCallsWoven(OwnClose.class.getName());
+        AsyncTestContext.install(new AsyncTestContext(AsyncTestConfig.builder().detectAll(true).build()));
+        try {
+            OwnClose pool = new OwnClose();
+            assertFalse(isReportedWhen(pool, () -> {
+                AgentConcurrencyUtilHooks.execute(pool, this::findInACatch);
+                return CompletableFuture.completedFuture(null);
+            }, future -> {
+                Thread.currentThread().interrupt();
+                AgentConcurrencyUtilHooks.closeExecutor(pool);
+                assertTrue(Thread.interrupted());
+            }));
+        } finally {
+            AsyncTestContext.uninstall();
+        }
+    }
+
+    /** A pool with a {@code close} of its own, whose super call the agent has rewritten (#2294). */
+    private static final class OwnClose extends ThreadPoolExecutor {
+        OwnClose() {
+            super(1, 1, 1, TimeUnit.SECONDS, new LinkedBlockingQueue<>());
+        }
+
+        @Override
+        public void close() {
+            try {
+                AgentConcurrencyUtilHooks.superClose(this, MethodHandles.lookup().findSpecial(ThreadPoolExecutor.class, "close",
+                        MethodType.methodType(void.class), OwnClose.class));
+            } catch (Throwable e) {
+                throw new AssertionError(e);
+            }
         }
     }
 

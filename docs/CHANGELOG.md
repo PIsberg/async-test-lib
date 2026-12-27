@@ -563,6 +563,12 @@ Releases 1.13.2 and older are in [CHANGELOG-ARCHIVE.md](CHANGELOG-ARCHIVE.md).
   after the `shutdown()` comes before whoever finds the pool ended. A handler that a shut-down pool calls with a refused task comes after the shutdown too. And `((Future<?>) task).cancel(false)` on what `shutdownNow()` handed back comes
   after the task's last run.
 
+- **More ways to find a pool shut down order the one that does** (#2294). A read after `stage.join()` failed, since the pool
+  of a `thenApplyAsync(fn, pool)` was shut down and refused the function, was reported as a race with what was done before the
+  shutdown. So was one after a pool asked itself with `super.isShutdown()`, `super.isTerminating()` or `super.isTerminated()`, and one of what a pool's own `close()`
+  does before `super.close()`, its `shutdownNow()` between its `shutdown()` and `super.shutdownNow()`, or its `terminated()`, once the
+  pool has ended. A stage that a full pool refused, or whose function failed, orders nobody by a later shutdown.
+
 - **An unchecked poll of a thread that is then started or joined is reported.** `if (!queue.isEmpty()) queue.poll().start();` with `collections=true`:
   the agent took the hook for `start()` for a test of what the poll returned.
 

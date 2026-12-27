@@ -1,9 +1,12 @@
 package se.deversity.asynctest.agent;
 
 import com.example.agentfixture.EndedPoolBean;
+import com.example.agentfixture.EndedPoolBean.Asks;
 import com.example.agentfixture.EndedPoolBean.Box;
 import com.example.agentfixture.EndedPoolBean.NotingPool;
 import com.example.agentfixture.EndedPoolBean.NotingScheduler;
+import com.example.agentfixture.EndedPoolBean.OwnEndPool;
+import com.example.agentfixture.EndedPoolBean.Updates;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.DisplayName;
@@ -13,6 +16,7 @@ import se.deversity.asynctest.telemetry.TelemetryRegistry;
 
 import java.lang.ref.WeakReference;
 import java.util.List;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ForkJoinPool;
 import java.util.concurrent.ThreadPoolExecutor;
@@ -59,6 +63,82 @@ class EndedPoolWeavingTest {
         Box box = new Box();
         NotingPool pool = new NotingPool(box, true);
         assertFalse(onWorkers(() -> bean.end(pool, box, false, false), () -> bean.updateOnceItIsShutDown(pool, box)).isEmpty());
+    }
+
+    /** Waits, unwoven, until {@code pool} has ended. */
+    private static void untilItEnded(ThreadPoolExecutor pool) {
+        while (!pool.isTerminated()) {
+            Thread.onSpinWait();
+        }
+    }
+
+    @Test
+    @DisplayName("whoever finds a pool ended comes after what it did of its own before the JDK's part of a close or a stop, and as it ended (#2294)")
+    void whatAPoolDoesAsItEndsIsOrdered() throws InterruptedException {
+        for (Updates updates : List.of(Updates.BEFORE_ITS_CLOSE, Updates.BEFORE_ITS_STOP, Updates.AS_IT_ENDS)) {
+            for (boolean asks : List.of(true, false)) {
+                Box box = new Box();
+                OwnEndPool pool = new OwnEndPool(box, updates);
+                List<String> reported = onWorkers(() -> bean.endAsItDoes(pool, updates),
+                        () -> asks ? bean.updateOnceItHasEnded(pool, box, true) : bean.updateAfter(() -> untilItEnded(pool), box));
+                assertEquals(asks, reported.isEmpty(), updates + ", asks: " + asks + ": " + reported);
+            }
+        }
+        Box box = new Box();
+        OwnEndPool pool = new OwnEndPool(box, Updates.AFTER_ITS_CLOSE);
+        assertFalse(onWorkers(() -> bean.endAsItDoes(pool, Updates.AFTER_ITS_CLOSE), () -> bean.updateOnceItHasEnded(pool, box, true)).isEmpty(),
+                "an update after the close is ordered before nobody");
+    }
+
+    @Test
+    @DisplayName("a pool that asks itself by a super call how it stands comes after the thread that shut it down (#2294)")
+    void aSuperCallThatAsksIsOrdered() throws InterruptedException {
+        for (Asks asks : Asks.values()) {
+            Box box = new Box();
+            OwnEndPool pool = new OwnEndPool(box, Updates.NOWHERE);
+            CountDownLatch busy = new CountDownLatch(1);
+            CountDownLatch end = new CountDownLatch(asks == Asks.WHETHER_IT_IS_ENDING ? 1 : 0);
+            pool.execute(() -> {
+                busy.countDown();
+                await(end);
+            });
+            await(busy);
+            assertEquals(List.of(), onWorkers(() -> bean.end(pool, box, false, true), () -> pool.updateOnceItSaysSo(asks)), asks.name());
+            end.countDown();
+        }
+    }
+
+    @Test
+    @DisplayName("whoever finds a stage failed that a pool refused to run since it was shut down comes after the shutdown (#2294)")
+    void aRefusedStageIsOrdered() throws InterruptedException {
+        for (boolean full : List.of(false, true)) {
+            Box box = new Box();
+            CountDownLatch end = new CountDownLatch(1);
+            ThreadPoolExecutor pool = new ThreadPoolExecutor(1, 1, 1, java.util.concurrent.TimeUnit.SECONDS,
+                    new java.util.concurrent.SynchronousQueue<>());
+            CompletableFuture<Integer> source = new CompletableFuture<>();
+            CompletableFuture<Integer> stage = bean.stageOf(source, pool);
+            if (full) { // so it is refused before, for want of a thread
+                pool.execute(() -> await(end));
+            }
+            CountDownLatch refused = new CountDownLatch(1);
+            List<String> reported = onWorkers(() -> {
+                if (full) {
+                    await(refused);
+                }
+                return bean.end(pool, box, false, true);
+            }, () -> {
+                int completed = bean.complete(source, () -> {
+                    while (!full && !pool.isShutdown()) { // unwoven
+                        Thread.onSpinWait();
+                    }
+                });
+                refused.countDown();
+                return completed;
+            }, () -> bean.updateOnceItFailed(stage, box));
+            end.countDown();
+            assertEquals(!full, reported.isEmpty(), "full: " + full + ": " + reported);
+        }
     }
 
     @Test
