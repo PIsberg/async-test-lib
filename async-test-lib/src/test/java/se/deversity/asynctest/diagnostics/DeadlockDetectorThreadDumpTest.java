@@ -320,7 +320,9 @@ class DeadlockDetectorThreadDumpTest {
             one.start();
             other.start();
             long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10);
-            while (!first.hasQueuedThreads() || !second.hasQueuedThreads()) {
+            // Queued is not yet parked, and the JVM calls it a deadlock only once both are.
+            while (!first.hasQueuedThreads() || !second.hasQueuedThreads()
+                    || one.getState() != Thread.State.WAITING || other.getState() != Thread.State.WAITING) {
                 assertTrue(System.nanoTime() < deadline, "the two threads never deadlocked");
                 Thread.onSpinWait();
             }
