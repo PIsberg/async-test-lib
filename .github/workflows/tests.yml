@@ -374,7 +374,7 @@ jobs:
         # job; continue-on-error lets that through too, as a failed upload already is.
         timeout-minutes: 5
         continue-on-error: true
-        uses: codecov/codecov-action@303a32d7a59b442fa8d48b6a1cc6825c09c847a5 # v7.1.1
+        uses: codecov/codecov-action@84b928902c8a96b3233d9019a0c1384c2a593d32 # v7.2.0
         with:
           # The library and the agent in one report: the agent's tests exercise the library's
           # agent hooks, and uploading the library's own report alone left that coverage out, so
