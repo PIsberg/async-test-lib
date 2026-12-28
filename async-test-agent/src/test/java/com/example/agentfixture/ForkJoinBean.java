@@ -10,6 +10,7 @@ import java.util.concurrent.RecursiveTask;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
 import java.util.function.Consumer;
+import java.util.function.Function;
 
 /** Work split into fork/join tasks, with and without the race (#2290). */
 public class ForkJoinBean {
@@ -360,16 +361,17 @@ public class ForkJoinBean {
 
     /**
      * Has the thread that waits for one task run what that task forked: an update in a task that is not followed, after
-     * one the task made itself. {@code forked} says that both are, and {@code untilForked} waits for that.
+     * one the task made itself; {@code unwoven} makes it, of a class the agent did not weave. {@code forked} says that both are, and {@code untilForked} waits for that.
      *
      * @return whether that thread ran it, 1 for yes
      */
-    public int updateInAnUnfollowedTask(ForkJoinPool pool, Runnable forked, Runnable untilForked, Consumer<ForkJoinTask<?>> untilDone) {
+    public int updateInAnUnfollowedTask(ForkJoinPool pool, Runnable forked, Runnable untilForked, Consumer<ForkJoinTask<?>> untilDone,
+                                        Function<Runnable, ForkJoinTask<?>> unwoven) {
         Thread[] ran = new Thread[1];
         return pool.invoke(new Root(() -> {
             ForkJoinTask<Integer> left = new Root(() -> {
                 box.value++;
-                ForkJoinTask<?> unfollowed = ForkJoinTask.adapt(() -> {
+                ForkJoinTask<?> unfollowed = unwoven.apply(() -> {
                     ran[0] = Thread.currentThread();
                     box.value++;
                 }).fork();
@@ -397,6 +399,124 @@ public class ForkJoinBean {
         pool.execute(failing);
         failing.quietlyJoin();
         return failing.isCompletedAbnormally() ? 1 : -1;
+    }
+
+    /** Updates the box in an {@code exec()} of its own, and says whether that is all there is to it. */
+    private static final class OwnExec extends ForkJoinTask<Integer> {
+        private final transient Box box;
+        private final transient Runnable first;
+        private final transient Runnable last;
+        private final boolean finishes;
+
+        OwnExec(Box box, Runnable first, Runnable last, boolean finishes) {
+            this.box = box;
+            this.first = first;
+            this.last = last;
+            this.finishes = finishes;
+        }
+
+        @Override
+        public Integer getRawResult() {
+            return 1;
+        }
+
+        @Override
+        protected void setRawResult(Integer value) {
+        }
+
+        @Override
+        protected boolean exec() {
+            first.run();
+            box.value++;
+            last.run();
+            return finishes;
+        }
+    }
+
+    /** What else a program can fork than a {@code RecursiveTask} (#2293). */
+    public enum Kind {
+        OWN_EXEC, ADAPTED_RUNNABLE, ADAPTED_WITH_A_RESULT, ADAPTED_CALLABLE, ADAPTED_INTERRUPTIBLE, ADAPTED_BY_REFERENCE
+    }
+
+    private ForkJoinTask<?> updating(Kind kind, Box updated, Runnable first) {
+        return switch (kind) {
+            case OWN_EXEC -> new OwnExec(updated, first, () -> { }, true);
+            case ADAPTED_RUNNABLE -> ForkJoinTask.adapt(() -> {
+                first.run();
+                updated.value++;
+            });
+            case ADAPTED_WITH_A_RESULT -> ForkJoinTask.adapt(() -> {
+                first.run();
+                updated.value++;
+            }, 1);
+            case ADAPTED_CALLABLE -> ForkJoinTask.adapt(() -> {
+                first.run();
+                return ++updated.value;
+            });
+            case ADAPTED_INTERRUPTIBLE -> ForkJoinTask.adaptInterruptible(() -> {
+                first.run();
+                return ++updated.value;
+            });
+            case ADAPTED_BY_REFERENCE -> {
+                Function<Runnable, ForkJoinTask<?>> adapts = ForkJoinTask::adapt;
+                yield adapts.apply(() -> {
+                    first.run();
+                    updated.value++;
+                });
+            }
+        };
+    }
+
+    /** Updates before the task and after it. */
+    public int updateOnBothSidesOf(ForkJoinPool pool, Kind kind, boolean invokes) {
+        return pool.invoke(new Root(() -> {
+            box.value = 1;
+            ForkJoinTask<?> task = updating(kind, box, () -> { });
+            if (invokes) {
+                task.invoke();
+            } else {
+                task.fork();
+                task.join();
+            }
+            return ++box.value;
+        }));
+    }
+
+    /** Has two such tasks update the same box; {@code meet} returns once both are there. */
+    public int updateInTwoOf(ForkJoinPool pool, Kind kind, Runnable meet) {
+        return pool.invoke(new Root(() -> {
+            ForkJoinTask.invokeAll(updating(kind, box, meet), updating(kind, box, meet));
+            return 1;
+        }));
+    }
+
+    /**
+     * Updates once a task is done whose {@code exec()} updated and said it was not. The thread that updates is the one
+     * that completes it, and does not wait for the {@code exec()}: {@code waitUntilUpdated} is not known to order anything.
+     */
+    public int updateAfterCompletingAnUnfinishedExec(ForkJoinPool pool, Runnable updated, Runnable waitUntilUpdated) {
+        return pool.invoke(new Root(() -> {
+            OwnExec unfinished = new OwnExec(box, () -> { }, updated, false);
+            unfinished.fork();
+            waitUntilUpdated.run();
+            unfinished.quietlyComplete();
+            unfinished.join();
+            return ++box.value;
+        }));
+    }
+
+    /** {@return what an adapted task calls itself, without the part that differs from run to run} */
+    public String nameOfAnAdaptedTask(Runnable task) {
+        return ForkJoinTask.adapt(task).toString().replaceAll("@[0-9a-f]+", "");
+    }
+
+    /** {@return what an adapted task throws that fails with a checked exception} */
+    public Throwable failureOfAnAdaptedTask(Exception failure) {
+        ForkJoinTask<Integer> task = ForkJoinTask.adapt(() -> {
+            throw failure;
+        });
+        task.quietlyInvoke();
+        return task.getException();
     }
 
     /** Updates the box, whoever calls. */

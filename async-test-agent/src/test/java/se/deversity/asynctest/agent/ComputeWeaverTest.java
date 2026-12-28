@@ -29,12 +29,16 @@ import java.util.concurrent.ForkJoinPool;
 import java.util.concurrent.ForkJoinTask;
 import java.util.concurrent.RecursiveAction;
 import java.util.concurrent.RecursiveTask;
+import java.util.concurrent.TimeUnit;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
- * {@link ComputeWeaver} calls one hook at the entry of a {@code compute()} and the other however it ends (#2290).
+ * {@link ComputeWeaver} calls one hook at the entry of a {@code compute()} or an {@code exec()} and another however it
+ * ends (#2290, #2293).
  */
 class ComputeWeaverTest {
 
@@ -51,6 +55,10 @@ class ComputeWeaverTest {
             CALLED.add("end");
         }
 
+        public static void execEnded(boolean done) {
+            CALLED.add(done ? "done" : "not done");
+        }
+
         public static void polled(ForkJoinTask<?> task) {
             CALLED.add(task == null ? "polled nothing" : "polled");
         }
@@ -63,6 +71,42 @@ class ComputeWeaverTest {
         public static Collection<Object> collecting(Object pool, Collection<Object> tasks) {
             CALLED.add("collecting " + tasks + " of " + pool.getClass().getName().replaceAll(".*\\$", ""));
             return tasks;
+        }
+    }
+
+    /** Is no {@code RecursiveTask}, and says itself whether it is done: 0 for yes, 1 for no, 2 for a failure. */
+    public static class Own extends ForkJoinTask<Integer> {
+        private final int way;
+
+        public Own(Integer way) {
+            this.way = way;
+        }
+
+        @Override
+        public Integer getRawResult() {
+            return way;
+        }
+
+        @Override
+        protected void setRawResult(Integer value) {
+            // there is none
+        }
+
+        @Override
+        protected boolean exec() {
+            if (way == 2) {
+                throw new IllegalArgumentException("2");
+            }
+            return way == 0 || exec(way) < 0;
+        }
+
+        private int exec(int number) {
+            return number;
+        }
+
+        /** What a {@code RecursiveTask} has, and the JDK does not call here. */
+        protected Integer compute() {
+            return way;
         }
     }
 
@@ -217,7 +261,7 @@ class ComputeWeaverTest {
                 Map.of(Shapes.class.getName(), woven(Shapes.class), Above.class.getName(), woven(Above.class),
                         Empty.class.getName(), woven(Empty.class), Taking.class.getName(), woven(Taking.class),
                         HandingOut.class.getName(), woven(HandingOut.class), HandingOn.class.getName(), woven(HandingOn.class),
-                        Helped.class.getName(), woven(Helped.class), Tank.class.getName(), woven(Tank.class)),
+                        Own.class.getName(), woven(Own.class), Helped.class.getName(), woven(Helped.class), Tank.class.getName(), woven(Tank.class)),
                 ByteArrayClassLoader.PersistenceHandler.MANIFEST);
         return loader.loadClass(type.getName()).getConstructor(Integer.class).newInstance(way);
     }
@@ -233,6 +277,29 @@ class ComputeWeaverTest {
         }
         CALLED.clear();
         ForkJoinTask<?> failing = (ForkJoinTask<?>) made(Shapes.class, 6);
+        assertThrows(IllegalArgumentException.class, failing::invoke);
+        assertEquals(List.of("start", "end"), List.copyOf(CALLED));
+    }
+
+    @Test
+    @DisplayName("an exec() says whether the task is done, and one that throws has its end as a compute() has")
+    void anExecSaysWhetherTheTaskIsDone() throws Exception {
+        CALLED.clear();
+        assertEquals(0, ((ForkJoinTask<?>) made(Own.class, 0)).invoke());
+        assertEquals(List.of("start", "done"), List.copyOf(CALLED));
+        CALLED.clear();
+        ForkJoinTask<?> unfinished = (ForkJoinTask<?>) made(Own.class, 1);
+        ForkJoinPool one = new ForkJoinPool(1);
+        try {
+            one.execute(unfinished);
+            assertTrue(one.awaitQuiescence(10, TimeUnit.SECONDS));
+        } finally {
+            one.shutdownNow();
+        }
+        assertFalse(unfinished.isDone());
+        assertEquals(List.of("start", "not done"), List.copyOf(CALLED));
+        CALLED.clear();
+        ForkJoinTask<?> failing = (ForkJoinTask<?>) made(Own.class, 2);
         assertThrows(IllegalArgumentException.class, failing::invoke);
         assertEquals(List.of("start", "end"), List.copyOf(CALLED));
     }
@@ -296,6 +363,9 @@ class ComputeWeaverTest {
         assertEquals(List.of(), hooksIn(woven(Shapes.class), "compute", "(I)Ljava/lang/Integer;"));
         assertEquals(List.of(), hooksIn(woven(Shapes.class), "call", "()Ljava/lang/Integer;"));
         assertEquals(List.of(), hooksIn(woven(NoTask.class), "compute", "()Ljava/lang/Integer;"));
+        assertEquals(List.of("computeStarting", "execEnded", "computeEnded"), hooksIn(woven(Own.class), "exec", "()Z"));
+        assertEquals(List.of(), hooksIn(woven(Own.class), "exec", "(I)I"));
+        assertEquals(List.of(), hooksIn(woven(Own.class), "compute", "()Ljava/lang/Integer;"));
     }
 
     private static List<String> hooksIn(byte[] type, String method, String signatureOfIt) {
@@ -309,7 +379,8 @@ class ComputeWeaverTest {
                 return new MethodVisitor(Opcodes.ASM9) {
                     @Override
                     public void visitMethodInsn(int opcode, String owner, String hook, String desc, boolean isInterface) {
-                        if (hook.startsWith("computeStarting") || hook.startsWith("computeEnded") || hook.equals("polled")) {
+                        if (hook.startsWith("computeStarting") || hook.startsWith("computeEnded") || hook.equals("execEnded")
+                                || hook.equals("polled")) {
                             calls.add(hook);
                         }
                     }

@@ -50,9 +50,9 @@ class EveryHookTakesAStepTest {
      * runs where the JDK calls, and not the code under test.
      */
     private static final Set<String> NO_OPERATION = Set.of(
-            "atomicIncremented", "atomicObserved", "atomicPublished", "atomicRead", "atomicReferenceStored",
+            "adapt", "adaptInterruptible", "atomicIncremented", "atomicObserved", "atomicPublished", "atomicRead", "atomicReferenceStored",
             "atomicReplaced", "atomicStored", "atomicSwapped", "awaitResultTested", "collecting", "computeEnded",
-            "computeStarting", "counterAdded", "counterSwapped", "executorsCallable", "fieldCounterAdded",
+            "computeStarting", "counterAdded", "counterSwapped", "execEnded", "executorsCallable", "fieldCounterAdded",
             "fieldCounterSwapped", "flagLoaded", "flagStored", "futureTaskDone", "longCounterAdded",
             "longCounterSwapped", "longFieldCounterAdded", "longFieldCounterSwapped", "offerResultDiscarded",
             "polled", "poolSuperCallsWoven", "poolTask", "poolTaskOverrideWoven", "poolTerminating",

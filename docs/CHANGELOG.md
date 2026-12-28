@@ -26,6 +26,10 @@ Releases 1.13.2 and older are in [CHANGELOG-ARCHIVE.md](CHANGELOG-ARCHIVE.md).
   the other clears, whoever waits reads old values on the way, and `AtomicityValidator` took each for a check that another store had
   overtaken: `mixed read/write compound access`, in every run. The agent marks a volatile read in a loop that only looks, and the
   validator judges the stores without them. A flag that two threads find down and both raise is still reported.
+- **A race in a `ForkJoinTask` with an `exec()` of its own, or in one made with `ForkJoinTask.adapt`, is reported** (#2293). With
+  `collections=true` the agent follows both from the `fork` to the `join`, as it does a `RecursiveTask`; before, what they did counted for
+  no run. Whoever finds such a task done comes after it, unless its `exec()` answered `false` and somebody else completed it. A
+  `CountedCompleter` is still not followed.
 
 ## [1.17.0] - 2027-01-01
 
