@@ -72,7 +72,7 @@ public class WakeupDetector extends AbstractInstanceDetector<WakeupDetector.Moni
         final String label;
         private final List<OpenWait> openWaits = new ArrayList<>();
         /** Threads whose last return was unaccounted for and that have not waited again. */
-        private final Set<Thread> returnedUnsignalled = new HashSet<>();
+        private final Set<Thread> returnedUnsignalled = IdentityMap.newKeySet();
         private long notifies;
         private int notifiesWithNoWaiter;
         private int unsignalledReturns;

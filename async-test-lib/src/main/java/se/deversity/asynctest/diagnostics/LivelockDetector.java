@@ -9,7 +9,6 @@ import java.lang.management.ThreadMXBean;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.EnumSet;
-import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
@@ -120,7 +119,7 @@ public class LivelockDetector {
     private volatile @Nullable DeadlockDetector deadlocks;
 
     /** The workers inside a test body right now, as the runner marks them. */
-    private final Set<Thread> workersInBody = ConcurrentHashMap.newKeySet();
+    private final Set<Thread> workersInBody = IdentityMap.newKeySet();
 
     /**
      * Ids of every worker the runner has marked inside a body during the run. One of these that is
@@ -203,10 +202,10 @@ public class LivelockDetector {
      * @since 1.14.1
      */
     public void roundTimedOut() {
-        Map<Thread, Set<Thread.State>> seen = new HashMap<>();
+        Map<Thread, Set<Thread.State>> seen = new IdentityMap<>();
         // Asked once, and only when a worker looks starved: it costs a thread dump on virtual workers.
         Set<Long> inReportedDeadlock = null;
-        Map<Thread, Long> cpuAtStart = new HashMap<>();
+        Map<Thread, Long> cpuAtStart = new IdentityMap<>();
         for (Thread worker : workersInBody) {
             cpuAtStart.put(worker, cpuTimeOf(worker));
         }

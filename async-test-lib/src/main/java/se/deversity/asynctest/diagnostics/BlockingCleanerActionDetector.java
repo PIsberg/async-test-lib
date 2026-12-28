@@ -70,26 +70,26 @@ public final class BlockingCleanerActionDetector {
      * The threads running a watched action now, with its detector, so a thread releasing a monitor
      * can ask whether one of them waits for it (#2243). Each entry lives as long as its action.
      */
-    private static final Map<Thread, BlockingCleanerActionDetector> ACTING = new ConcurrentHashMap<>();
+    private static final Map<Thread, BlockingCleanerActionDetector> ACTING = new IdentityMap<>();
 
     private final Map<Finding, LongAdder> findings = new ConcurrentHashMap<>();
 
     /** The {@code synchronized} block each Cleaner's thread is entering now; a thread enters one at a time. */
-    private final Map<Thread, Entering> entering = new ConcurrentHashMap<>();
+    private final Map<Thread, Entering> entering = new IdentityMap<>();
 
     /**
      * For each Cleaner's thread, the JVM's count of its blocks when a wait of it was last counted
      * through {@link #wovenMonitorReleasing}: a wait two holders release in turn is one wait. An entry
      * lasts as long as the thread's action.
      */
-    private final Map<Thread, Long> countedWaits = new ConcurrentHashMap<>();
+    private final Map<Thread, Long> countedWaits = new IdentityMap<>();
 
     /**
      * For each Cleaner's thread, the identity hash of the monitor a woven {@code synchronized} block
      * last probed in {@link #enter}, until the thread releases it or probes another: the block's real
      * entry comes after the probe, and a wait there is the block's, which the probe judged.
      */
-    private final Map<Thread, Integer> probed = new ConcurrentHashMap<>();
+    private final Map<Thread, Integer> probed = new IdentityMap<>();
 
     /**
      * A {@code synchronized} block a Cleaner's thread is entering: a finding if it has to wait.

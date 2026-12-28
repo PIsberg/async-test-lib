@@ -111,7 +111,7 @@ public final class VirtualThreadNativeCarrierHoldDetector implements RoundScoped
     private final int carriers;
     private final ThreadLocal<long[]> entered = ThreadLocal.withInitial(() -> new long[] {0L, 0L});
     /** The virtual threads inside a native call now, each with its {@code entered} pair. */
-    private final Map<Thread, long[]> inside = new ConcurrentHashMap<>();
+    private final Map<Thread, long[]> inside = new IdentityMap<>();
     private final AtomicInteger peak = new AtomicInteger();
     private final AtomicReference<@Nullable String> peakCall = new AtomicReference<>();
     private final AtomicInteger round = new AtomicInteger();

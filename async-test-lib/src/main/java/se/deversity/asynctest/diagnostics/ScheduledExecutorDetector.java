@@ -6,7 +6,6 @@ import java.time.Instant;
 import java.util.List;
 import java.util.ArrayList;
 import java.util.Collections;
-import java.util.HashMap;
 import java.util.HashSet;
 import java.util.Map;
 import java.util.Set;
@@ -25,8 +24,8 @@ public class ScheduledExecutorDetector {
     /** Task duration, in milliseconds, above which a scheduled task is reported long-running (#756). */
     private static final long LONG_RUNNING_TASK_THRESHOLD_MS = 1000;
 
-    private final Map<ScheduledExecutorService, ExecutorInfo> executorRegistry = new ConcurrentHashMap<>();
-    private final Set<ScheduledExecutorService> notShutdownExecutors = ConcurrentHashMap.newKeySet();
+    private final Map<ScheduledExecutorService, ExecutorInfo> executorRegistry = new IdentityMap<>();
+    private final Set<ScheduledExecutorService> notShutdownExecutors = IdentityMap.newKeySet();
     private final Set<String> longRunningTasks = ConcurrentHashMap.newKeySet();
     private final java.util.concurrent.atomic.AtomicInteger exceptionInTasks =
             new java.util.concurrent.atomic.AtomicInteger();
@@ -169,8 +168,8 @@ public class ScheduledExecutorDetector {
             Set<String> longRunningTasks,
             int exceptionInTasks
         ) {
-            this.executorRegistry = Collections.unmodifiableMap(new HashMap<>(executorRegistry));
-            this.notShutdownExecutors = Collections.unmodifiableSet(new HashSet<>(notShutdownExecutors));
+            this.executorRegistry = IdentityMap.copyOf(executorRegistry);
+            this.notShutdownExecutors = IdentityMap.copyOf(notShutdownExecutors);
             this.longRunningTasks = Collections.unmodifiableSet(new HashSet<>(longRunningTasks));
             this.exceptionInTasks = exceptionInTasks;
         }

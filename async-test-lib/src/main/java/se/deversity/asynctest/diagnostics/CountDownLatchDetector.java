@@ -5,12 +5,8 @@ import se.deversity.asynctest.report.Violation;
 import java.time.Instant;
 import java.util.List;
 import java.util.ArrayList;
-import java.util.Collections;
-import java.util.HashMap;
-import java.util.HashSet;
 import java.util.Map;
 import java.util.Set;
-import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.atomic.AtomicInteger;
 
@@ -27,12 +23,12 @@ public class CountDownLatchDetector {
     /** An extra countDown() may open the latch early, and may be harmless, so it ranks below a timeout. */
     private static final IssueSeverity EXTRA_SEVERITY = IssueSeverity.HIGH;
 
-    private final Map<CountDownLatch, LatchInfo> latchRegistry = new ConcurrentHashMap<>();
+    private final Map<CountDownLatch, LatchInfo> latchRegistry = new IdentityMap<>();
     /** Timeouts per latch, less those the caller handled (#1501): a count, not a flag, so one
      *  thread's handled poll cannot withdraw another thread's unhandled timeout. */
-    private final Map<CountDownLatch, AtomicInteger> timeouts = new ConcurrentHashMap<>();
-    private final Set<CountDownLatch> succeededLatches = ConcurrentHashMap.newKeySet();
-    private final Set<CountDownLatch> extraCountDownLatches = ConcurrentHashMap.newKeySet();
+    private final Map<CountDownLatch, AtomicInteger> timeouts = new IdentityMap<>();
+    private final Set<CountDownLatch> succeededLatches = IdentityMap.newKeySet();
+    private final Set<CountDownLatch> extraCountDownLatches = IdentityMap.newKeySet();
 
     /**
      * Register a CountDownLatch for monitoring.
@@ -142,7 +138,7 @@ public class CountDownLatchDetector {
      * @return the findings this detector collected during the run
      */
     public CountDownLatchReport analyze() {
-        Set<CountDownLatch> unresolvedTimeouts = new HashSet<>();
+        Set<CountDownLatch> unresolvedTimeouts = IdentityMap.newKeySet();
         timeouts.forEach((latch, count) -> {
             if (count.get() > 0) {
                 unresolvedTimeouts.add(latch);
@@ -183,9 +179,9 @@ public class CountDownLatchDetector {
             Set<CountDownLatch> timedOutLatches,
             Set<CountDownLatch> extraCountDownLatches
         ) {
-            this.latchRegistry = Collections.unmodifiableMap(new HashMap<>(latchRegistry));
-            this.timedOutLatches = Collections.unmodifiableSet(new HashSet<>(timedOutLatches));
-            this.extraCountDownLatches = Collections.unmodifiableSet(new HashSet<>(extraCountDownLatches));
+            this.latchRegistry = IdentityMap.copyOf(latchRegistry);
+            this.timedOutLatches = IdentityMap.copyOf(timedOutLatches);
+            this.extraCountDownLatches = IdentityMap.copyOf(extraCountDownLatches);
         }
 
         /** Adds a Violation per finding, worded as its text line (#801); once, from {@code analyze()}. */

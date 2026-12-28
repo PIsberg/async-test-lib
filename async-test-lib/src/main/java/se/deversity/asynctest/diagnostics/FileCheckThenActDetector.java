@@ -198,7 +198,7 @@ public final class FileCheckThenActDetector implements RoundScoped {
         for (Map.Entry<Path, List<Event>> entry : byFile.entrySet()) {
             List<Event> onFile = entry.getValue();
             onFile.sort(Comparator.comparingLong(Event::start));
-            Map<Thread, Event> found = new LinkedHashMap<>(); // what each thread last found, until it writes
+            Map<Thread, Event> found = IdentityMap.inOrder(); // what each thread last found, until it writes
             for (Event e : onFile) {
                 if (e.kind() != Kind.WRITE) {
                     found.put(e.thread(), e);

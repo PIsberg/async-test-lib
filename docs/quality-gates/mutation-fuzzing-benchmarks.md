@@ -17,7 +17,8 @@ the gate measured 79% (9645 of 12216 killed, 695 with no coverage, run 378729576
 The next complete run, 52266684513 of 2026-12-28, measured 75% (23012 of 30494 killed, 1756 with no coverage), below the
 threshold: every hook takes a step of a controlled round, and removing `ControlledSchedule.point()` from one failed no test
 of this module. `EveryHookTakesAStepTest` and `TelemetryRegistryHooksMatchTheJdkTest` call each hook in a round now, and
-fail for one that takes no step.
+fail for one that takes no step. With them the gate measured 78% (23855 of 30530 detected, 1578 with no coverage, run
+52300307458, 2026-12-28).
 It is never bound to `verify`; `mutation.yml` runs it weekly
 (Sundays 02:00 UTC) and on demand from the Actions tab, and that run fails below the threshold.
 Until 2026-08-15 nothing in CI ran it at all, while `CONTRIBUTING.md` said it ran on a schedule.

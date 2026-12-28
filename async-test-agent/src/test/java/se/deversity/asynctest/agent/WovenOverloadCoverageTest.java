@@ -54,7 +54,7 @@ class WovenOverloadCoverageTest {
      * would let one pass for the other. A decision needs no follow-up; a gap does, and an entry
      * that cannot name an issue is a to-do wearing a decision's clothes.
      *
-     * <p>Currently empty, which is the state to keep it in.
+     * <p>Empty but for what #2293 leaves, which is the state to keep it in.
      */
     private static final Map<String, String> KNOWN_GAP = new LinkedHashMap<>();
 
@@ -226,10 +226,16 @@ class WovenOverloadCoverageTest {
                     "the woven ones are for a FutureTask, which is a Runnable and no such action");
         }
 
-        // KNOWN_GAP is deliberately empty. The three entries it held - Thread.sleep(Duration),
-        // Thread.sleep(long, int) and Map.remove(Object, Object) - were closed in #440, and the
-        // mechanism is kept rather than deleted with them: the next overload that ought to be
-        // woven and is not needs somewhere to live that is visibly not a decision.
+        // The three entries KNOWN_GAP once held - Thread.sleep(Duration), Thread.sleep(long, int)
+        // and Map.remove(Object, Object) - were closed in #440.
+        for (String added : List.of("adaptInterruptible(java.lang.Runnable)",
+                "adaptInterruptible(java.lang.Runnable, java.lang.Object)")) {
+            String site = "java.util.concurrent.ForkJoinTask#" + added;
+            if (methodExists(site)) {
+                gap(site, "added in JDK 22, and the library is compiled against JDK 21, so its hook needs a "
+                        + "method handle to call it (#2293)");
+            }
+        }
     }
 
     private static void decided(String callSite, String reason) {

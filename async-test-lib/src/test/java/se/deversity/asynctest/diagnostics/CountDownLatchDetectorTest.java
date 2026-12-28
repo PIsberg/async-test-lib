@@ -304,4 +304,40 @@ public class CountDownLatchDetectorTest {
             "a withdrawal takes one timeout, never another thread's unhandled one");
         detector.recordTimeoutHandled(null);
     }
+
+    /** Two of these are equal, as two of a subclass with a name for its {@code equals} would be. */
+    private static final class Named extends CountDownLatch {
+        Named() {
+            super(1);
+        }
+
+        @Override
+        public boolean equals(Object other) {
+            return other instanceof Named;
+        }
+
+        @Override
+        public int hashCode() {
+            return 1;
+        }
+    }
+
+    @Test
+    void theSuccessOfOneLatchDoesNotHideTheTimeoutOfAnEqualOne() {
+        CountDownLatchDetector detector = new CountDownLatchDetector();
+        CountDownLatch opened = new Named();
+        CountDownLatch stuck = new Named();
+        assertEquals(opened, stuck);
+        detector.registerLatch(opened, "opened", 1);
+        detector.registerLatch(stuck, "stuck", 1);
+        opened.countDown();
+        detector.recordCountDown(opened);
+        detector.recordAwaitSuccess(opened);
+        detector.recordTimeout(stuck);
+
+        String report = detector.analyze().toString();
+
+        assertTrue(report.contains("stuck"), report);
+        assertFalse(report.contains("opened"), report);
+    }
 }

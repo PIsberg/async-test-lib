@@ -23,12 +23,13 @@ import java.util.concurrent.RecursiveTask;
 
 /**
  * Brackets the {@code compute()} of each {@code RecursiveTask} and {@code RecursiveAction} a woven class declares, so the
- * thread that runs it works for the run that forked it (#2290).
+ * thread that runs it works for the run that forked it (#2290), and the {@code exec()} of each other {@code ForkJoinTask} (#2293).
  *
  * <p>A pool, and a thread that joins, run the very object the program forked, so it cannot be wrapped as an executor's task
  * is. The woven {@code fork} leaves its hand-over with the task, and this weaver inserts {@code ALOAD 0; INVOKESTATIC
  * computeStarting(ForkJoinTask)V} at the entry of {@code compute()} and {@code INVOKESTATIC computeEnded()V} before each
- * return.
+ * return. An {@code exec()} says by what it returns whether the task is done, so there it is {@code DUP; INVOKESTATIC
+ * execEnded(Z)V} before each.
  *
  * <p>A task may take another's out of a queue and run that itself, which orders it after whoever put it there. The calls that
  * do so are protected, so only a task or a pool makes one: after each, {@code DUP; INVOKESTATIC polled(ForkJoinTask)V}. The
@@ -48,6 +49,7 @@ final class ComputeWeaver implements AsmVisitorWrapper {
 
     static final String STARTING = "computeStarting";
     static final String ENDED = "computeEnded";
+    static final String EXEC_ENDED = "execEnded";
     static final String STARTING_DESCRIPTOR = "(Ljava/util/concurrent/ForkJoinTask;)V";
     static final String POLLED = "polled";
 
@@ -81,6 +83,7 @@ final class ComputeWeaver implements AsmVisitorWrapper {
         try {
             hooks.getMethod(STARTING, ForkJoinTask.class);
             hooks.getMethod(ENDED);
+            hooks.getMethod(EXEC_ENDED, boolean.class);
             hooks.getMethod(POLLED, ForkJoinTask.class);
             hooks.getMethod(COLLECTING, Collection.class, Class.class);
             hooks.getMethod(COLLECTING, Object.class, Collection.class);
@@ -132,6 +135,7 @@ final class ComputeWeaver implements AsmVisitorWrapper {
             return classVisitor;
         }
         boolean recursive = isRecursive(instrumentedType);
+        boolean task = isOneOf(instrumentedType, ForkJoinTask.class, ForkJoinTask.class);
         return new ClassVisitor(Opcodes.ASM9, classVisitor) {
             private boolean hasFrames;
             private boolean loadsClasses;
@@ -148,9 +152,12 @@ final class ComputeWeaver implements AsmVisitorWrapper {
                                              String signature, String[] exceptions) {
                 MethodVisitor polls = new Polls(super.visitMethod(access, name, descriptor, signature, exceptions), hookOwner,
                         loadsClasses);
-                return !recursive || !"compute".equals(name) || !descriptor.startsWith("()")
-                        || (access & (Opcodes.ACC_STATIC | Opcodes.ACC_ABSTRACT | Opcodes.ACC_NATIVE | Opcodes.ACC_BRIDGE)) != 0
-                        ? polls : new Bracket(polls, hookOwner, hasFrames);
+                if ((access & (Opcodes.ACC_STATIC | Opcodes.ACC_ABSTRACT | Opcodes.ACC_NATIVE | Opcodes.ACC_BRIDGE)) != 0) {
+                    return polls;
+                }
+                boolean exec = task && "exec".equals(name) && "()Z".equals(descriptor);
+                return exec || (recursive && "compute".equals(name) && descriptor.startsWith("()"))
+                        ? new Bracket(polls, hookOwner, hasFrames, exec) : polls;
             }
         };
     }
@@ -198,18 +205,21 @@ final class ComputeWeaver implements AsmVisitorWrapper {
         }
     }
 
-    /** Puts the hooks around one {@code compute()}. */
+    /** Puts the hooks around one {@code compute()} or {@code exec()}. */
     private static final class Bracket extends MethodVisitor {
 
         private final String hookOwner;
         private final boolean hasFrames;
+        private final boolean saysWhetherDone;
         private final Label start = new Label();
         private boolean expanded;
 
-        Bracket(MethodVisitor delegate, String hookOwner, boolean hasFrames) {
+        /** @param saysWhetherDone whether it is an {@code exec()}, which returns that */
+        Bracket(MethodVisitor delegate, String hookOwner, boolean hasFrames, boolean saysWhetherDone) {
             super(Opcodes.ASM9, delegate);
             this.hookOwner = hookOwner;
             this.hasFrames = hasFrames;
+            this.saysWhetherDone = saysWhetherDone;
         }
 
         @Override
@@ -228,7 +238,10 @@ final class ComputeWeaver implements AsmVisitorWrapper {
 
         @Override
         public void visitInsn(int opcode) {
-            if (opcode >= Opcodes.IRETURN && opcode <= Opcodes.RETURN) {
+            if (opcode == Opcodes.IRETURN && saysWhetherDone) {
+                super.visitInsn(Opcodes.DUP);
+                super.visitMethodInsn(Opcodes.INVOKESTATIC, hookOwner, EXEC_ENDED, "(Z)V", false);
+            } else if (opcode >= Opcodes.IRETURN && opcode <= Opcodes.RETURN) {
                 ended();
             }
             super.visitInsn(opcode);
@@ -244,7 +257,8 @@ final class ComputeWeaver implements AsmVisitorWrapper {
             }
             ended();
             super.visitInsn(Opcodes.ATHROW);
-            super.visitMaxs(Math.max(maxStack, 1), maxLocals); // an empty body has none, and the handler starts with one
+            // An empty body has none, and the handler starts with one; an exec() has its answer there twice.
+            super.visitMaxs(Math.max(maxStack, 1) + (saysWhetherDone ? 1 : 0), maxLocals);
         }
 
         private void ended() {

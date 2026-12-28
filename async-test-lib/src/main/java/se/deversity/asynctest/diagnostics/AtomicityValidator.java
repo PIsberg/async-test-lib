@@ -866,8 +866,7 @@ public class AtomicityValidator implements RoundScoped {
      * What coroutines did to each field the agent saw them touch (#1007), keyed by the field's
      * key from {@code HappensBefore.fieldKey}, weakly, so a field of a collected object goes too.
      */
-    private final Map<Object, CoroutineField> coroutineFields =
-            java.util.Collections.synchronizedMap(new java.util.WeakHashMap<>());
+    private final WeakInstances<CoroutineField> coroutineFields = new WeakInstances<>();
 
     /**
      * One field as coroutines saw it: how many writes it has had, and for each coroutine that
@@ -2944,10 +2943,7 @@ public class AtomicityValidator implements RoundScoped {
         if (!enabled) {
             return;
         }
-        CoroutineField state;
-        synchronized (coroutineFields) {
-            state = coroutineFields.computeIfAbsent(field, ignored -> new CoroutineField());
-        }
+        CoroutineField state = coroutineFields.computeIfAbsent(field, CoroutineField::new);
         synchronized (state) {
             // {write count seen, step seen in, 1 when seen under the owner's monitor, unlocked
             // writes counted then}; -1 until this coroutine first touches the field.

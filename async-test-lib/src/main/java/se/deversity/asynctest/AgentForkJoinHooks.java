@@ -14,23 +14,25 @@ import java.lang.ref.WeakReference;
 import java.util.AbstractCollection;
 import java.util.Collection;
 import java.util.Iterator;
+import java.util.Objects;
+import java.util.concurrent.Callable;
+import java.util.concurrent.CountedCompleter;
 import java.util.concurrent.ForkJoinPool;
 import java.util.concurrent.ForkJoinTask;
 import java.util.concurrent.ForkJoinWorkerThread;
-import java.util.concurrent.RecursiveAction;
-import java.util.concurrent.RecursiveTask;
 import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.TimeUnit;
 
 /**
  * What a woven {@code fork}, {@code join} or {@code invoke} of a {@code ForkJoinTask} does beside the call itself, and
- * what a {@code RecursiveTask} or {@code RecursiveAction} does around its {@code compute()} (#2290).
+ * what a {@code RecursiveTask} or {@code RecursiveAction} does around its {@code compute()} (#2290), and another
+ * {@code ForkJoinTask} around its {@code exec()} (#2293).
  *
  * <p>The task cannot be wrapped as an executor's is: who joins it looks for that very object in its own queue, and
  * runs it itself if it is still there. So the hand-over is remembered by the task, and the woven {@code compute()}
  * asks for it: the thread then comes after whoever handed the task over, and works for that run until it returns or
- * throws. A task that calls another's {@code compute()} itself has handed nothing over. A {@code CountedCompleter}, a
- * task of {@code ForkJoinTask.adapt} and one that overrides {@code exec()} are not followed.
+ * throws. A task that calls another's {@code compute()} itself has handed nothing over. One of {@code ForkJoinTask.adapt}
+ * has neither method in a woven class, so what it runs is wrapped where it is made. A {@code CountedCompleter} is not followed.
  *
  * <p>A task that {@code ForkJoinPool.submit} made of a lambda is followed by the submit; what is here orders whoever
  * joins it.
@@ -99,9 +101,11 @@ public final class AgentForkJoinHooks {
             TelemetryRegistry.taskStarted(handOver.token);
         }
 
-        private void ends(ForkJoinTask<?> done) {
-            // Before the JDK marks the task as done, so whoever finds it done finds this.
-            HappensBefore.releaseVolatile(done, DONE);
+        /** @param done whether the JDK marks the task as done next, and does not leave that to somebody else */
+        private void ends(ForkJoinTask<?> ended, boolean done) {
+            if (done) { // before the JDK does so, and whoever finds it done finds this
+                HappensBefore.releaseVolatile(ended, DONE);
+            }
             endsInItsPool();
             HappensBefore.taskEnding(outerLaunch);
             TelemetryRegistry.taskEnded();
@@ -159,10 +163,10 @@ public final class AgentForkJoinHooks {
     }
 
     /**
-     * The start of the {@code compute()} of a {@code RecursiveTask} or {@code RecursiveAction}. Each is followed by one
-     * {@link #computeEnded}, however it ends.
+     * The start of the {@code compute()} of a {@code RecursiveTask} or {@code RecursiveAction}, or of the {@code exec()} of
+     * another task. Each is followed by one {@link #computeEnded} or {@link #execEnded}, however it ends.
      *
-     * @param task whose {@code compute()} it is
+     * @param task whose {@code compute()} or {@code exec()} it is
      */
     public static void computeStarting(ForkJoinTask<?> task) {
         HandOver handOver = HANDED_OVER.remove(task);
@@ -173,8 +177,18 @@ public final class AgentForkJoinHooks {
         COMPUTING.set(computing);
     }
 
-    /** The end of the {@code compute()} the calling thread entered last, by a return or an exception. */
+    /** The end of the {@code compute()} the calling thread entered last, by a return or an exception, or of an {@code exec()} by one. */
     public static void computeEnded() {
+        execEnded(true);
+    }
+
+    /**
+     * The end of the {@code exec()} the calling thread entered last, by a return.
+     *
+     * @param done what it returns: whether the task is done. One that is not is completed by somebody who need not have
+     *             waited for this, so whoever finds it done then does not come after it
+     */
+    public static void execEnded(boolean done) {
         Computing computing = COMPUTING.get();
         if (computing == null) {
             return; // its start did not get as far as this
@@ -185,13 +199,13 @@ public final class AgentForkJoinHooks {
             COMPUTING.set(computing.outer);
         }
         if (computing.task != null) {
-            computing.ends(computing.task);
+            computing.ends(computing.task, done);
         }
     }
 
     /** Called before {@code task} is handed over: another thread may run it before the call returns. */
     private static void handing(@Nullable ForkJoinTask<?> task) {
-        if (task instanceof RecursiveTask || task instanceof RecursiveAction) {
+        if (task != null && !(task instanceof CountedCompleter)) {
             HandOver handOver = new HandOver();
             HANDED_OVER.put(task, handOver);
             TelemetryRegistry.taskSubmitted(handOver.token);
@@ -280,6 +294,125 @@ public final class AgentForkJoinHooks {
         public int size() {
             return tasks.size();
         }
+    }
+
+    /** What {@code ForkJoinTask.adapt} is given in the place of the program's own, to say when the task starts and ends. */
+    private abstract static class Adapted {
+        private final Object given;
+        private @Nullable ForkJoinTask<?> task;
+
+        Adapted(Object given) {
+            this.given = given;
+        }
+
+        /** {@return {@code adapted}, the task made of this, which nobody else has yet} */
+        final <T> ForkJoinTask<T> in(ForkJoinTask<T> adapted) {
+            task = adapted;
+            return adapted;
+        }
+
+        final void starting() {
+            if (task != null) {
+                computeStarting(task);
+            }
+        }
+
+        final void ended() {
+            if (task != null) {
+                computeEnded();
+            }
+        }
+
+        /** The adapted task's own {@code toString()} names what it runs. */
+        @Override
+        public final String toString() {
+            return given.toString();
+        }
+    }
+
+    /** One that is run. */
+    private static final class AdaptedRunnable extends Adapted implements Runnable {
+        private final Runnable body;
+
+        AdaptedRunnable(Runnable body) {
+            super(body);
+            this.body = FutureTaskRuns.toRun(body);
+        }
+
+        @Override
+        public void run() {
+            starting();
+            try {
+                body.run();
+            } finally {
+                ended();
+            }
+        }
+    }
+
+    /** One that is called. */
+    private static final class AdaptedCallable<T> extends Adapted implements Callable<T> {
+        private final Callable<? extends T> body;
+
+        AdaptedCallable(Callable<? extends T> body) {
+            super(body);
+            this.body = body;
+        }
+
+        @Override
+        public T call() throws Exception {
+            starting();
+            try {
+                return body.call();
+            } finally {
+                ended();
+            }
+        }
+    }
+
+    /**
+     * Weaves {@code ForkJoinTask.adapt(Runnable)}: the task is followed as one of a woven class is (#2293).
+     *
+     * @param task what the task is to run
+     * @return the task
+     */
+    public static ForkJoinTask<?> adapt(Runnable task) {
+        AdaptedRunnable adapted = new AdaptedRunnable(Objects.requireNonNull(task)); // as the JDK does
+        return adapted.in(ForkJoinTask.adapt(adapted));
+    }
+
+    /**
+     * Weaves {@code ForkJoinTask.adapt(Runnable, Object)}, as {@link #adapt(Runnable)}.
+     *
+     * @param task   what the task is to run
+     * @param result its result
+     * @return the task
+     */
+    public static ForkJoinTask<Object> adapt(Runnable task, @Nullable Object result) {
+        AdaptedRunnable adapted = new AdaptedRunnable(Objects.requireNonNull(task)); // as the JDK does
+        return adapted.in(ForkJoinTask.adapt(adapted, result));
+    }
+
+    /**
+     * Weaves {@code ForkJoinTask.adapt(Callable)}, as {@link #adapt(Runnable)}.
+     *
+     * @param task what the task is to call
+     * @return the task
+     */
+    public static ForkJoinTask<Object> adapt(Callable<Object> task) {
+        AdaptedCallable<Object> adapted = new AdaptedCallable<>(Objects.requireNonNull(task));
+        return adapted.in(ForkJoinTask.adapt(adapted));
+    }
+
+    /**
+     * Weaves {@code ForkJoinTask.adaptInterruptible(Callable)}, as {@link #adapt(Runnable)}.
+     *
+     * @param task what the task is to call
+     * @return the task
+     */
+    public static ForkJoinTask<Object> adaptInterruptible(Callable<Object> task) {
+        AdaptedCallable<Object> adapted = new AdaptedCallable<>(Objects.requireNonNull(task));
+        return adapted.in(ForkJoinTask.adaptInterruptible(adapted));
     }
 
     /** {@code task} was not taken, or is over and done with: nobody will ask for its hand-over. */

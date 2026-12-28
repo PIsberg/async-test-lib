@@ -95,6 +95,8 @@ import java.util.function.IntConsumer;
 import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.ForkJoinPool;
+import java.util.concurrent.ForkJoinTask;
 import java.util.concurrent.Future;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.Semaphore;
@@ -1359,7 +1361,7 @@ final class CollectionAccessWeaver {
                     TimeUnit.class),
             Entry.call(ExecutorService.class, "isTerminated", "isTerminated"),
             Entry.call(ThreadPoolExecutor.class, "isTerminating", "isTerminating"),
-            Entry.call(java.util.concurrent.ForkJoinPool.class, "isTerminating", "isTerminating"),
+            Entry.call(ForkJoinPool.class, "isTerminating", "isTerminating"),
             Entry.call(ExecutorService.class, "close", "closeExecutor"),
             // A task of a pool that calls these waits on tasks of its own pool (#1175).
             Entry.call(ExecutorService.class, "invokeAll", "invokeAll", Collection.class),
@@ -1793,43 +1795,41 @@ final class CollectionAccessWeaver {
      * The fork/join table (#2290): what hands a {@code ForkJoinTask} over, and what finds one done.
      *
      * <p>The task cannot be wrapped as an executor's is, so the hand-over is left with it and {@link ComputeWeaver} brackets
-     * the {@code compute()} that takes it. {@code get}, {@code isDone} and {@code cancel} are the {@code Future} rows of the
+     * the {@code compute()} or {@code exec()} that takes it. An adapted task has neither in a class of the program, so what
+     * it runs is wrapped where it is made (#2293). {@code get}, {@code isDone} and {@code cancel} are the {@code Future} rows of the
      * coordination table. javac names the program's own class as the owner of most of these calls, the static
      * {@code invokeAll} included.
      */
     private static final List<Entry> FORK_JOIN_ENTRIES = List.of(
-            Entry.call(java.util.concurrent.ForkJoinTask.class, "fork", "fork"),
-            Entry.call(java.util.concurrent.ForkJoinTask.class, "join", "join"),
-            Entry.call(java.util.concurrent.ForkJoinTask.class, "quietlyJoin", "quietlyJoin"),
-            Entry.call(java.util.concurrent.ForkJoinTask.class, "quietlyJoin", "quietlyJoin", long.class, TimeUnit.class),
-            Entry.call(java.util.concurrent.ForkJoinTask.class, "quietlyJoinUninterruptibly", "quietlyJoinUninterruptibly",
+            Entry.call(ForkJoinTask.class, "fork", "fork"),
+            Entry.call(ForkJoinTask.class, "join", "join"),
+            Entry.call(ForkJoinTask.class, "quietlyJoin", "quietlyJoin"),
+            Entry.call(ForkJoinTask.class, "quietlyJoin", "quietlyJoin", long.class, TimeUnit.class),
+            Entry.call(ForkJoinTask.class, "quietlyJoinUninterruptibly", "quietlyJoinUninterruptibly",
                     long.class, TimeUnit.class),
-            Entry.call(java.util.concurrent.ForkJoinTask.class, "invoke", "invoke"),
-            Entry.call(java.util.concurrent.ForkJoinTask.class, "quietlyInvoke", "quietlyInvoke"),
-            Entry.staticCall(java.util.concurrent.ForkJoinTask.class, "invokeAll", "invokeAll",
-                    java.util.concurrent.ForkJoinTask.class, java.util.concurrent.ForkJoinTask.class),
-            Entry.staticCall(java.util.concurrent.ForkJoinTask.class, "invokeAll", "invokeAll",
-                    java.util.concurrent.ForkJoinTask[].class),
-            Entry.staticCall(java.util.concurrent.ForkJoinTask.class, "invokeAll", "invokeAll", Collection.class),
-            Entry.call(java.util.concurrent.ForkJoinTask.class, "isCompletedNormally", "isCompletedNormally"),
-            Entry.call(java.util.concurrent.ForkJoinTask.class, "isCompletedAbnormally", "isCompletedAbnormally"),
-            Entry.call(java.util.concurrent.ForkJoinTask.class, "getException", "getException"),
-            Entry.call(java.util.concurrent.ForkJoinTask.class, "complete", "complete", Object.class),
-            Entry.call(java.util.concurrent.ForkJoinTask.class, "completeExceptionally", "completeExceptionally",
-                    Throwable.class),
-            Entry.call(java.util.concurrent.ForkJoinTask.class, "quietlyComplete", "quietlyComplete"),
-            Entry.staticCall(java.util.concurrent.ForkJoinTask.class, "helpQuiesce", "helpQuiesce"),
-            Entry.call(java.util.concurrent.ForkJoinPool.class, "awaitQuiescence", "awaitQuiescence",
-                    long.class, TimeUnit.class),
-            Entry.call(java.util.concurrent.ForkJoinPool.class, "isQuiescent", "isQuiescent"),
-            Entry.call(java.util.concurrent.ForkJoinPool.class, "invoke", "poolInvoke", java.util.concurrent.ForkJoinTask.class),
-            Entry.call(java.util.concurrent.ForkJoinPool.class, "submit", "poolSubmit", java.util.concurrent.ForkJoinTask.class),
-            Entry.call(java.util.concurrent.ForkJoinPool.class, "lazySubmit", "poolLazySubmit",
-                    java.util.concurrent.ForkJoinTask.class),
-            Entry.call(java.util.concurrent.ForkJoinPool.class, "externalSubmit", "poolExternalSubmit",
-                    java.util.concurrent.ForkJoinTask.class),
-            Entry.call(java.util.concurrent.ForkJoinPool.class, "execute", "poolExecute",
-                    java.util.concurrent.ForkJoinTask.class));
+            Entry.call(ForkJoinTask.class, "invoke", "invoke"),
+            Entry.call(ForkJoinTask.class, "quietlyInvoke", "quietlyInvoke"),
+            Entry.staticCall(ForkJoinTask.class, "invokeAll", "invokeAll", ForkJoinTask.class, ForkJoinTask.class),
+            Entry.staticCall(ForkJoinTask.class, "invokeAll", "invokeAll", ForkJoinTask[].class),
+            Entry.staticCall(ForkJoinTask.class, "invokeAll", "invokeAll", Collection.class),
+            Entry.call(ForkJoinTask.class, "isCompletedNormally", "isCompletedNormally"),
+            Entry.call(ForkJoinTask.class, "isCompletedAbnormally", "isCompletedAbnormally"),
+            Entry.call(ForkJoinTask.class, "getException", "getException"),
+            Entry.call(ForkJoinTask.class, "complete", "complete", Object.class),
+            Entry.call(ForkJoinTask.class, "completeExceptionally", "completeExceptionally", Throwable.class),
+            Entry.call(ForkJoinTask.class, "quietlyComplete", "quietlyComplete"),
+            Entry.staticCall(ForkJoinTask.class, "helpQuiesce", "helpQuiesce"),
+            Entry.staticCall(ForkJoinTask.class, "adapt", "adapt", Runnable.class),
+            Entry.staticCall(ForkJoinTask.class, "adapt", "adapt", Runnable.class, Object.class),
+            Entry.staticCall(ForkJoinTask.class, "adapt", "adapt", Callable.class),
+            Entry.staticCall(ForkJoinTask.class, "adaptInterruptible", "adaptInterruptible", Callable.class),
+            Entry.call(ForkJoinPool.class, "awaitQuiescence", "awaitQuiescence", long.class, TimeUnit.class),
+            Entry.call(ForkJoinPool.class, "isQuiescent", "isQuiescent"),
+            Entry.call(ForkJoinPool.class, "invoke", "poolInvoke", ForkJoinTask.class),
+            Entry.call(ForkJoinPool.class, "submit", "poolSubmit", ForkJoinTask.class),
+            Entry.call(ForkJoinPool.class, "lazySubmit", "poolLazySubmit", ForkJoinTask.class),
+            Entry.call(ForkJoinPool.class, "externalSubmit", "poolExternalSubmit", ForkJoinTask.class),
+            Entry.call(ForkJoinPool.class, "execute", "poolExecute", ForkJoinTask.class));
 
     /**
      * The close-race table (#2180): a {@code ZipFile}'s, a {@code RandomAccessFile}'s and a {@code Scanner}'s (#2206)

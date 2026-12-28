@@ -11,7 +11,6 @@ import java.util.HashSet;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
-import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicInteger;
 
 /**
@@ -41,7 +40,7 @@ public class ExecutorDeadlockDetector extends AbstractInstanceDetector<ExecutorD
          * Open waits per thread, so a completion ends only a wait its own thread recorded. Only the
          * thread a key names ever changes its entry.
          */
-        final Map<Thread, Integer> openWaits = new ConcurrentHashMap<>();
+        final Map<Thread, Integer> openWaits = new IdentityMap<>();
         /** The most workers seen waiting at once while work was queued; 0 until the pool saturates. */
         final AtomicInteger saturatedWaiters = new AtomicInteger();
         /** The queue depth at that moment, for the report. */

@@ -7,8 +7,6 @@ import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Tag;
 import se.deversity.asynctest.AsyncFindings;
 import se.deversity.asynctest.AsyncTest;
-import se.deversity.asynctest.DetectorType;
-import se.deversity.asynctest.Preset;
 
 import java.util.List;
 
@@ -18,10 +16,8 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
 /**
- * The hooks and the ordering model ask no object of the program for its {@code hashCode} or {@code equals} (#2295): the program's
- * code would run where the program did not call it, and two threads that equal each other would be taken for one.
- *
- * <p>With the one detector the ordering model feeds, since some others key what they record by the object itself.
+ * The hooks, the ordering model and the detectors ask no object of the program for its {@code hashCode} or {@code equals} (#2295):
+ * the program's code would run where the program did not call it, and two threads that equal each other would be taken for one.
  */
 @Tag("e2e")
 class OwnHashWeavingTest {
@@ -45,38 +41,37 @@ class OwnHashWeavingTest {
         findings = AsyncFindings.collect();
     }
 
-    @AsyncTest(threads = 2, invocations = 4, preset = Preset.NONE, includes = DetectorType.ATOMICITY_VIOLATIONS,
+    @AsyncTest(threads = 2, invocations = 4, detectAll = true,
             useVirtualThreads = false, timeoutMs = 60_000)
     void threads() throws Exception {
         CODE.threads();
     }
 
-    @AsyncTest(threads = 2, invocations = 4, preset = Preset.NONE, includes = DetectorType.ATOMICITY_VIOLATIONS,
+    @AsyncTest(threads = 2, invocations = 4, detectAll = true,
             useVirtualThreads = false, timeoutMs = 60_000)
     void meetings() throws Exception {
         CODE.meetings();
     }
 
-    @AsyncTest(threads = 2, invocations = 4, preset = Preset.NONE, includes = DetectorType.ATOMICITY_VIOLATIONS,
+    @AsyncTest(threads = 2, invocations = 4, detectAll = true,
             useVirtualThreads = false, timeoutMs = 60_000)
     void locks() throws Exception {
         CODE.locks();
     }
 
-    @AsyncTest(threads = 2, invocations = 4, preset = Preset.NONE, includes = {DetectorType.ATOMICITY_VIOLATIONS,
-            DetectorType.ASYNC_CONTEXT_PROPAGATION_LOSS},
+    @AsyncTest(threads = 2, invocations = 4, detectAll = true,
             useVirtualThreads = false, timeoutMs = 60_000)
     void pools() throws Exception {
         CODE.pools();
     }
 
-    @AsyncTest(threads = 2, invocations = 4, preset = Preset.NONE, includes = DetectorType.ATOMICITY_VIOLATIONS,
+    @AsyncTest(threads = 2, invocations = 4, detectAll = true,
             useVirtualThreads = false, timeoutMs = 60_000)
     void handOffs() throws Exception {
         CODE.handOffs();
     }
 
-    @AsyncTest(threads = 1, invocations = 40, preset = Preset.NONE, includes = DetectorType.ATOMICITY_VIOLATIONS,
+    @AsyncTest(threads = 1, invocations = 40, detectAll = true,
             useVirtualThreads = false, timeoutMs = 60_000)
     void alikeThreads() throws Exception {
         CODE.alikeThreadsRace();

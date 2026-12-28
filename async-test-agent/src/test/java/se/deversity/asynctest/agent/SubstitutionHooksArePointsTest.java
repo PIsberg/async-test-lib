@@ -95,8 +95,10 @@ class SubstitutionHooksArePointsTest {
             "superTaskRun", "superThreadRun", "executorsCallable",
             // The super call inside a task's own cancel or a thread's own interrupt(), whose call was the point (#2301).
             "superTaskCancel", "superThreadInterrupt",
-            // Around a compute(), which the pool or a thread that joins calls (#2290).
-            "computeStarting", "computeEnded",
+            // Around a compute() or an exec(), which the pool or a thread that joins calls (#2290, #2293).
+            "computeStarting", "computeEnded", "execEnded",
+            // A task made of a lambda, which runs nothing (#2293).
+            "adapt", "adaptInterruptible",
             // After a poll of a fork/join queue, with what it returned (#2290).
             "polled", "collecting",
             // Called with what a take from a queue returned, after the point the take is (#2290).

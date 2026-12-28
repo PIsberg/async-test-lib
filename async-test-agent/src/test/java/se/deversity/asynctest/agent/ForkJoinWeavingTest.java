@@ -8,6 +8,7 @@ import org.junit.jupiter.api.Tag;
 import org.junit.jupiter.api.Test;
 import se.deversity.asynctest.telemetry.TelemetryRegistry;
 
+import java.io.IOException;
 import java.util.ArrayList;
 import java.util.EnumMap;
 import java.util.List;
@@ -21,6 +22,8 @@ import java.util.concurrent.atomic.AtomicInteger;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertSame;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static se.deversity.asynctest.agent.HandedOverTasksWeavingTest.await;
 import static se.deversity.asynctest.agent.HandedOverTasksWeavingTest.meet;
@@ -28,7 +31,7 @@ import static se.deversity.asynctest.agent.HandedOverTasksWeavingTest.onAWorker;
 import static se.deversity.asynctest.agent.HandedOverTasksWeavingTest.onWorkers;
 
 /**
- * A {@code RecursiveTask} or {@code RecursiveAction} of the program's own is part of the run that handed it over, comes
+ * A {@code RecursiveTask}, a {@code RecursiveAction} or another {@code ForkJoinTask} of the program's own is part of the run that handed it over, comes
  * after what that thread had done, and before whoever finds it done (#2290).
  */
 @Tag("e2e")
@@ -91,6 +94,69 @@ class ForkJoinWeavingTest {
         CyclicBarrier both = new CyclicBarrier(2);
         assertFalse(onAPool(pool -> new ForkJoinBean().updateBesideAForkedTask(pool, () -> meet(both))).isEmpty(),
                 "nothing orders a forked task and its forker before the join");
+    }
+
+    @Test
+    @DisplayName("a task with an exec() of its own, or one that ForkJoinTask adapted, is ordered on both sides (#2293)")
+    void anyOtherTaskIsOrderedOnBothSides() throws InterruptedException {
+        Map<ForkJoinBean.Kind, List<String>> reported = new EnumMap<>(ForkJoinBean.Kind.class);
+        for (ForkJoinBean.Kind kind : ForkJoinBean.Kind.values()) {
+            for (boolean invokes : new boolean[] {true, false}) {
+                List<String> findings = onAPool(pool -> new ForkJoinBean().updateOnBothSidesOf(pool, kind, invokes));
+                if (!findings.isEmpty()) {
+                    reported.put(kind, findings);
+                }
+            }
+        }
+        assertEquals(Map.of(), reported);
+    }
+
+    @Test
+    @DisplayName("a race between two such tasks is reported (#2293)")
+    void aRaceBetweenAnyOtherTasksIsReported() throws InterruptedException {
+        List<ForkJoinBean.Kind> silent = new ArrayList<>();
+        for (ForkJoinBean.Kind kind : ForkJoinBean.Kind.values()) {
+            CyclicBarrier both = new CyclicBarrier(2);
+            if (onAPool(pool -> new ForkJoinBean().updateInTwoOf(pool, kind, () -> meet(both))).isEmpty()) {
+                silent.add(kind);
+            }
+        }
+        assertEquals(List.of(), silent, "nothing orders the two");
+    }
+
+    @Test
+    @DisplayName("an exec() that says the task is not done orders nobody who finds it done later (#2293)")
+    void anUnfinishedExecOrdersNobody() throws InterruptedException {
+        CountDownLatch updated = new CountDownLatch(1);
+        assertFalse(onAPool(pool -> new ForkJoinBean().updateAfterCompletingAnUnfinishedExec(pool, updated::countDown,
+                () -> await(updated))).isEmpty(), "whoever completed it did not wait for the exec()");
+    }
+
+    @Test
+    @DisplayName("an adapted task has the name and the failure it has without the agent (#2293)")
+    void anAdaptedTaskLooksTheSame() {
+        Runnable task = new Runnable() {
+            @Override
+            public void run() {
+                // nobody runs it
+            }
+
+            @Override
+            public String toString() {
+                return "the program's";
+            }
+        };
+        assertEquals(ForkJoinTask.adapt(task).toString().replaceAll("@[0-9a-f]+", ""),
+                new ForkJoinBean().nameOfAnAdaptedTask(task));
+        IOException failure = new IOException("checked");
+        ForkJoinTask<Integer> plain = ForkJoinTask.adapt(() -> {
+            throw failure;
+        });
+        plain.quietlyInvoke();
+        Throwable woven = new ForkJoinBean().failureOfAnAdaptedTask(failure);
+        assertEquals(plain.getException().getClass(), woven.getClass());
+        assertSame(failure, woven.getCause());
+        assertThrows(NullPointerException.class, () -> new ForkJoinBean().nameOfAnAdaptedTask(null));
     }
 
     @Test
@@ -171,7 +237,7 @@ class ForkJoinWeavingTest {
             try {
                 assertEquals(List.of(), onAWorker(() -> {
                     int ran = new ForkJoinBean().updateInAnUnfollowedTask(two, forked::countDown, () -> await(forked),
-                            ForkJoinWeavingTest::waitUnseen);
+                            ForkJoinWeavingTest::waitUnseen, Unwoven::new);
                     helped.addAndGet(ran == 1 ? 1 : 0);
                     return ran;
                 }));
@@ -180,6 +246,31 @@ class ForkJoinWeavingTest {
             }
         }
         assertTrue(helped.get() > 0, "the thread that waited never ran the task");
+    }
+
+    /** Of this test, which is not woven, so nothing says where its work begins. */
+    private static final class Unwoven extends ForkJoinTask<Void> {
+        private final transient Runnable body;
+
+        Unwoven(Runnable body) {
+            this.body = body;
+        }
+
+        @Override
+        public Void getRawResult() {
+            return null;
+        }
+
+        @Override
+        protected void setRawResult(Void value) {
+            // there is none
+        }
+
+        @Override
+        protected boolean exec() {
+            body.run();
+            return true;
+        }
     }
 
     private static void waitUnseen(ForkJoinTask<?> task) {

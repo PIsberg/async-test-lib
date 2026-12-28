@@ -8,7 +8,6 @@ import java.util.List;
 import java.util.Map;
 import java.util.Queue;
 import java.util.Set;
-import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ConcurrentLinkedQueue;
 import java.util.concurrent.Future;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -156,7 +155,7 @@ public class FutureIgnoredDetector extends AbstractInstanceDetector<FutureIgnore
     private final AtomicInteger periodicCount = new AtomicInteger();
     private final LongAdder periodicDropped = new LongAdder();
     /** Periodic futures a woven get threw the failure of, by identity: a Future's equals is its own. */
-    private final Set<Future<?>> periodicRead = ConcurrentHashMap.newKeySet();
+    private final Set<Future<?>> periodicRead = IdentityMap.newKeySet();
 
     /**
      * Records the future of a periodic task, which the agent sees as a woven

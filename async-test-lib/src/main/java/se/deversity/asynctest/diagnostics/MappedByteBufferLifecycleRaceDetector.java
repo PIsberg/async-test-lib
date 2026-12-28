@@ -110,7 +110,7 @@ public final class MappedByteBufferLifecycleRaceDetector
         long truncatedTo = Long.MAX_VALUE;
         @Nullable String truncatedBy;
         /** Each thread's last woven use of the mapping or a view of it; keyed by the thread, which boxes nothing. */
-        final Map<Thread, LastUse> lastUses = new ConcurrentHashMap<>();
+        final Map<Thread, LastUse> lastUses = new IdentityMap<>();
 
         Root(String label, String file, String fileName, long position, long size, ByteBuffer buffer) {
             this.label = label;

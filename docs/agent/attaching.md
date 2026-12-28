@@ -1112,7 +1112,8 @@ a `get` or `join` of its future on any thread (#2278), as is one handed to `sche
 `completeAsync` or an `ExecutorCompletionService`, whose `take` and `poll`, and those of the queue the code gave it, order their caller after the task whose
 future they return (after every task of the service that has ended when they return it before the submit that made it is back); the
 tasks of an `invokeAll`, which its caller comes after, and of an `invokeAny`, whose caller comes after the
-one it returned the value of, not after one still running (#2290). A `RecursiveTask` or `RecursiveAction` of a woven class starts
+one it returned the value of, not after one still running (#2290). A `RecursiveTask` or `RecursiveAction` of a woven class, one with
+an `exec()` of its own there, and one that woven code made with `ForkJoinTask.adapt` or `adaptInterruptible(Callable)` (#2293) starts
 ordered after the thread that forked or invoked it or gave it to a `ForkJoinPool`, as does whoever takes it out of a queue with `pollTask`, `pollNextLocalTask`,
 `pollSubmission` or `drainTasksTo` (a `tryUnfork` orders nobody), and is ordered before whoever finds it done: a `join`,
 `get`, `invoke`, `invokeAll` or `quietlyJoin` that returned, an `isDone`, `isCompletedNormally` or `isCompletedAbnormally` that said yes, and, for every

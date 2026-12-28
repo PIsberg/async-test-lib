@@ -97,15 +97,15 @@ public class LockLeakDetector implements RoundScoped {
          * holder's name is seen even when it is virtual and no scan can list it (#855). Held for the
          * detector's lifetime, which is one run.
          */
-        final Set<Thread> threads = ConcurrentHashMap.newKeySet();
+        final Set<Thread> threads = IdentityMap.newKeySet();
         /**
          * Acquires not yet released, per thread the run handed work to and that is not one of its
          * workers (#1339). Kept out of the counts above: such a thread may outlive the run, so its
          * hold is a finding only when the lock confirms it at analysis.
          */
-        final Map<Thread, AtomicInteger> helperHolds = new ConcurrentHashMap<>();
+        final Map<Thread, AtomicInteger> helperHolds = new IdentityMap<>();
         /** Where each helper thread last acquired the lock, when the agent said (#1828). */
-        final Map<Thread, String> helperSites = new ConcurrentHashMap<>();
+        final Map<Thread, String> helperSites = new IdentityMap<>();
         /**
          * The class a lock from outside the JDK is declared in, whose {@code close()} may release
          * it (#1986), or {@code null} for a JDK lock or a top-level class.

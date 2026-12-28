@@ -67,7 +67,7 @@ public class ExchangerDetector {
     /** Name shown for an exchanger no call has named yet. */
     static final String UNREGISTERED = "<unregistered exchanger>";
 
-    private final Map<Exchanger<?>, ExchangerInfo> exchangerRegistry = new ConcurrentHashMap<>();
+    private final Map<Exchanger<?>, ExchangerInfo> exchangerRegistry = new IdentityMap<>();
     // Both parties of an exchange call recordExchangeComplete concurrently by construction, so
     // this counter is written from two threads at once. A plain int made it a lost-update race
     // in a library whose own SharedCollectionDetector exists to flag exactly that shape.

@@ -6,8 +6,6 @@ import java.time.Instant;
 import java.util.List;
 import java.util.ArrayList;
 import java.util.Collections;
-import java.util.HashMap;
-import java.util.HashSet;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
@@ -85,35 +83,35 @@ import org.jspecify.annotations.Nullable;
  */
 public class CyclicBarrierDetector {
 
-    private final Map<CyclicBarrier, BarrierInfo> barrierRegistry = new ConcurrentHashMap<>();
+    private final Map<CyclicBarrier, BarrierInfo> barrierRegistry = new IdentityMap<>();
     /** Barriers with at least one recorded timeout; context for the reuse report, never a finding. */
-    private final Set<CyclicBarrier> timedOutBarriers = ConcurrentHashMap.newKeySet();
+    private final Set<CyclicBarrier> timedOutBarriers = IdentityMap.newKeySet();
     /** Barriers with at least one recorded break; context for the reuse report, never a finding. */
-    private final Set<CyclicBarrier> brokenBarriers = ConcurrentHashMap.newKeySet();
+    private final Set<CyclicBarrier> brokenBarriers = IdentityMap.newKeySet();
     /** Barriers on which a party came back after seeing them broken, with no reset in between (#665). */
-    private final Set<CyclicBarrier> reusedBarriers = ConcurrentHashMap.newKeySet();
+    private final Set<CyclicBarrier> reusedBarriers = IdentityMap.newKeySet();
     /**
      * Per barrier, the number of resets recorded or observed; what a party saw is compared
      * against it, so a reset in between closes it (#662, #665).
      */
-    private final Map<CyclicBarrier, AtomicLong> resetEpochs = new ConcurrentHashMap<>();
+    private final Map<CyclicBarrier, AtomicLong> resetEpochs = new IdentityMap<>();
     /**
      * Barriers some arrival found broken and no later arrival has yet found whole. An arrival that
      * finds one of these whole proves a reset happened, recorded or not, and opens a new epoch.
      */
-    private final Set<CyclicBarrier> seenBroken = ConcurrentHashMap.newKeySet();
+    private final Set<CyclicBarrier> seenBroken = IdentityMap.newKeySet();
     /**
      * What each party has seen of each barrier, keyed on the barrier and the party. Created only
      * when a party sees a barrier broken, so the healthy path allocates nothing here. Each entry is
      * written only by its own party (see {@link PartyState}).
      */
     private final Map<PartyKey, PartyState> parties = new ConcurrentHashMap<>();
-    private final Map<CyclicBarrier, Integer> strandedBarriers = new ConcurrentHashMap<>();
+    private final Map<CyclicBarrier, Integer> strandedBarriers = new IdentityMap<>();
     /**
      * The barrier each recording thread last said it was about to await. Read only when a round is
      * judged; a replaced value allocates nothing, so a worker recording every round costs one entry.
      */
-    private final Map<Thread, CyclicBarrier> recordedWaiters = new ConcurrentHashMap<>();
+    private final Map<Thread, CyclicBarrier> recordedWaiters = new IdentityMap<>();
 
     private static final String UNREGISTERED = "<unregistered barrier>";
     private static final String CONDITION_OBJECT =
@@ -252,7 +250,7 @@ public class CyclicBarrierDetector {
         }
         seenBroken.add(barrier);
         PartyState state = parties.computeIfAbsent(
-            new PartyKey(barrier, currentParty()), k -> new PartyState());
+            new PartyKey(new IdentityKey(barrier), currentParty()), k -> new PartyState());
         if (await && state.arrivalOpen) {
             state.arrivalOpen = false;   // the await of the arrival already judged
             return state;
@@ -269,7 +267,7 @@ public class CyclicBarrierDetector {
     private void sawBroken(CyclicBarrier barrier) {
         long epoch = epochOf(barrier).get();
         PartyState state = parties.computeIfAbsent(
-            new PartyKey(barrier, currentParty()), k -> new PartyState());
+            new PartyKey(new IdentityKey(barrier), currentParty()), k -> new PartyState());
         state.sawBrokenIn = epoch;
         state.arrivalOpen = false;
     }
@@ -328,7 +326,7 @@ public class CyclicBarrierDetector {
      * A party of a barrier: the barrier, by identity, and who the party is. That is the recording
      * thread's id, except on a virtual thread the runner gave a worker slot, where it is the slot.
      */
-    private record PartyKey(CyclicBarrier barrier, long party) {
+    private record PartyKey(IdentityKey barrier, long party) {
     }
 
     /**
@@ -365,8 +363,8 @@ public class CyclicBarrierDetector {
      * running the barrier action, or acquiring the lock) is excused: it is not a party short.
      */
     private void collectStranded(boolean timedOut) {
-        Map<CyclicBarrier, Integer> parked = new HashMap<>();
-        Set<CyclicBarrier> excused = new HashSet<>();
+        Map<CyclicBarrier, Integer> parked = new IdentityMap<>();
+        Set<CyclicBarrier> excused = IdentityMap.newKeySet();
         for (Map.Entry<Thread, CyclicBarrier> entry : recordedWaiters.entrySet()) {
             CyclicBarrier barrier = entry.getValue();
             AwaitState state = awaitStateOf(entry.getKey());
@@ -448,11 +446,11 @@ public class CyclicBarrierDetector {
             Set<CyclicBarrier> reuseAfterBrokenBarriers,
             Map<CyclicBarrier, Integer> strandedBarriers
         ) {
-            this.barrierRegistry = Collections.unmodifiableMap(new HashMap<>(barrierRegistry));
-            this.timedOutBarriers = Collections.unmodifiableSet(new HashSet<>(timedOutBarriers));
-            this.brokenBarriers = Collections.unmodifiableSet(new HashSet<>(brokenBarriers));
-            this.reuseAfterBrokenBarriers = Collections.unmodifiableSet(new HashSet<>(reuseAfterBrokenBarriers));
-            this.strandedBarriers = Collections.unmodifiableMap(new HashMap<>(strandedBarriers));
+            this.barrierRegistry = IdentityMap.copyOf(barrierRegistry);
+            this.timedOutBarriers = IdentityMap.copyOf(timedOutBarriers);
+            this.brokenBarriers = IdentityMap.copyOf(brokenBarriers);
+            this.reuseAfterBrokenBarriers = IdentityMap.copyOf(reuseAfterBrokenBarriers);
+            this.strandedBarriers = IdentityMap.copyOf(strandedBarriers);
         }
 
         /**
@@ -502,7 +500,7 @@ public class CyclicBarrierDetector {
          * {@return the reuse after broken barriers}
          */
         public Set<CyclicBarrier> getReuseAfterBrokenBarriers() {
-            return reuseAfterBrokenBarriers;
+            return Collections.unmodifiableSet(reuseAfterBrokenBarriers);
         }
 
         /**
