@@ -15,8 +15,18 @@ with the JDK call it replaces (`AsyncTestConfigBuilderFluencyTest`, `AgentStageH
 `TelemetryRegistryHooksMatchTheJdkTest`); a new hook belongs in the matching table. With all three
 the gate measured 79% (9645 of 12216 killed, 695 with no coverage, run 37872957654, 2026-10-09).
 It is never bound to `verify`; `mutation.yml` runs it weekly
-(Sundays 02:00 UTC) and on demand from the Actions tab, and that job fails below the threshold.
+(Sundays 02:00 UTC) and on demand from the Actions tab, and that run fails below the threshold.
 Until 2026-08-15 nothing in CI ran it at all, while `CONTRIBUTING.md` said it ran on a schedule.
+
+That run is eight jobs and one that judges (#2315). One job over all the classes was cut off at its 300 minutes from
+2026-11-15 on, and a run that is cut off computes no score; GitHub ends any job on its runners after 360. Each shard
+mutates a part of the classes with all the tests, so its verdicts are those of a full run. PIT sends every test class to
+its coverage pass however few classes it mutates, so each shard pays for that pass. `.github/scripts/mutation_shards.py`
+computes the parts from the sources, adds the eight `mutations.xml` up, prints the classes with the most undetected
+mutants, and judges the sum against `pit.mutationThreshold` in `async-test-lib/pom.xml`. A shard without a report fails
+the run, whatever the others score. `MutationShardsTest` pins that wiring in the default `mvn test`. The check of the
+concurrency tests (below their floors in `.github/concurrency-kill-floors.txt`, see [test-suite.md](test-suite.md)) is a
+job of its own beside them, and takes about 5 minutes.
 
 The score covers `async-test-lib` only: `mutation.yml` runs `-pl async-test-lib`. The corpus eval's
 gate logic (`CorpusGates`, `DetectorCoverage`, `PairEvidence`, `SilentRowPremise`,
@@ -26,8 +36,8 @@ PIT has nothing to mutate, and is covered instead by the enumerated both-directi
 [corpus-eval-future-improvements.md](../analysis/corpus-eval-future-improvements.md).
 
 ```bash
-mvn org.pitest:pitest-maven:mutationCoverage                 # full run, ~2h
-mvn org.pitest:pitest-maven:mutationCoverage -DtargetClasses=se.deversity.asynctest.diagnostics.Shared*
+mvn org.pitest:pitest-maven:mutationCoverage                 # full run, more than 5 h on a 4-core runner
+mvn org.pitest:pitest-maven:mutationCoverage -DtargetClasses=se.deversity.asynctest.diagnostics.Shared* -Dpit.mutationThreshold=0
 ```
 
 Quirks: `parseSurefireArgLine=false` is required because JaCoCo's late-bound `@{argLine}` crashes

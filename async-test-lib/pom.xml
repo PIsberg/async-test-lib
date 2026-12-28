@@ -247,8 +247,10 @@
             </plugin>
             <!-- PITest mutation testing — run on demand:
                  mvn test-compile org.pitest:pitest-maven:mutationCoverage
-                 Full run ≈ 2h (the e2e engine tier is included in the measurement; a scoped
-                 run via -DtargetClasses=... takes ~1-2 min). -->
+                 A full run takes more than 5 h on a 4-core runner, which is why mutation.yml splits it
+                 (#2315); the e2e engine tier is included in the measurement. A run scoped with
+                 -DtargetClasses=... still runs every test once first, about 10 minutes; with
+                 -DtargetTests=... as well it takes one to three. -->
             <plugin>
                 <groupId>org.pitest</groupId>
                 <artifactId>pitest-maven</artifactId>
