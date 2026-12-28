@@ -8,6 +8,51 @@ Releases 1.13.2 and older are in [CHANGELOG-ARCHIVE.md](CHANGELOG-ARCHIVE.md).
 
 ## [Unreleased]
 
+## [1.17.0] - 2027-01-01
+
+### Upgrading
+
+1.17.0 is a minor release: six new detectors (163 to 169), new test-author API (`runSeed`,
+`scheduleDepth`, `AsyncTestContext.interruptInjected()`, new checks on `RunOutcomes` and
+`AsyncAssert`), and no removed API. These can turn a green build red, on a real defect:
+
+- The six new detectors: `INTRINSIC_MONITOR_ON_SYNCHRONIZER` (#2231), `DISCARDED_TASK_FUTURE` (#2232),
+  `BLOCKING_CLEANER_ACTION` (#2233), `UNREACHABLE_MAX_POOL_SIZE` (#2234), `SHARED_SERVICE_LOADER`
+  (#2235) and `FILE_CHECK_THEN_ACT` (#2034).
+- With the agent, races between tasks handed over through `invokeAll`, `invokeAny`, `schedule`,
+  `completeAsync`, a completion service or a fork/join task are seen (#2290), and so are lock-order
+  inversions, leaked threads, dropped queue elements and ABA swaps on threads the body starts
+  (#2276, #2277).
+- With the agent, `CONCURRENT_MAP_CHECK_THEN_ACT` reports an entry a `clear` may throw away (#2013) and
+  a value put back over an invalidation (#1945), and `MISSED_SIGNAL` a stop the run loop overwrote
+  (#2046, #2262).
+- With the agent, a future left pending in a collection or returned through a generic type is
+  reported (#1854, #1804), and a shared list that several threads sort counts as written (#2269).
+- `injectInterrupts` also interrupts a `Callable` or `Supplier` a worker hands to a pool (#2077).
+
+These change a result or the shape of the output:
+
+- Listeners, JSON and SARIF say `HIGH` for `ThreadLeakDetector`, `BlockingQueueDetector` and
+  `LockLeakDetector`, as the `failOn` gate already did; they said `MEDIUM`, `MEDIUM` and `CRITICAL`
+  (#1583, #1649).
+- A lock name or an exception message that holds a severity word no longer changes a finding's
+  severity, so a finding that passed or failed `failOn` because of one is judged by what it found
+  (#2259).
+- Under `controlledSchedule`, a round that raced work the schedule does not control no longer says that
+  its seed replays the interleaving (#2297, #2308).
+
+Two methods of `ABAProblemDetector.AgentSlot`, which the agent's hooks call, are deprecated and still work:
+`getStampedReference(atomic)`, in favour of `getStamped`, and the three-argument
+`compareAndSet(atomic, expected, update)`, in favour of the overload that takes the swap itself.
+
+Most Fixed entries below go the other way: correct code that hands work over through futures, pools,
+`VarHandle`s, interrupts or hand-written locks draws fewer false positives.
+
+Known limit: when a run times out because its virtual threads deadlocked, the thread dump still says
+that no circular deadlock was detected (#2312). This is not new in 1.17.0. From JDK 25 the finding
+printed below the dump names the deadlock; before that the JDK cannot see it. With
+`useVirtualThreads = false` the dump shows the cycle on every JDK.
+
 ### Added
 
 - **Every example has a README** (#2303). Examples 146 to 172 had none, so their directory on GitHub showed a list of
