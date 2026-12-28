@@ -10,7 +10,6 @@ import java.time.Instant;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
-import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
@@ -132,7 +131,7 @@ public final class SharedJsonMapperReconfigDetector extends AbstractInstanceDete
         /** The users of the round, complete once the next round has started. */
         final SelfGuard.RoundThreads.Round users;
         /** Pending mutations by mutating thread, by identity. */
-        final Map<Thread, PendingMutations> pending = new ConcurrentHashMap<>();
+        final Map<Thread, PendingMutations> pending = new IdentityMap<>();
         /** Whether a mutation was flagged in this round when it was recorded. */
         volatile boolean flagged;
 

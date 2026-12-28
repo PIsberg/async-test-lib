@@ -204,9 +204,9 @@ public class TimerDetector extends AbstractInstanceDetector<TimerDetector.TimerS
          * the thread at analysis rather than assumed at the record: a task that catches its
          * exception, records it and carries on leaves the timer running (#567).
          */
-        final Set<Thread> threadsThatRecordedAnException = ConcurrentHashMap.newKeySet();
+        final Set<Thread> threadsThatRecordedAnException = IdentityMap.newKeySet();
         /** The runs recorded on each timer thread; only timer threads are tracked. */
-        final Map<Thread, RunHistory> runsByTimerThread = new ConcurrentHashMap<>();
+        final Map<Thread, RunHistory> runsByTimerThread = new IdentityMap<>();
         /**
          * The instant each fixed-delay task was last picked, which its next execution falls due a
          * period after (#615). Written only on the timer thread that runs the task.

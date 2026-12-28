@@ -2,6 +2,7 @@ package se.deversity.asynctest.telemetry;
 
 import org.jspecify.annotations.Nullable;
 import se.deversity.asynctest.AsyncTestContext;
+import se.deversity.asynctest.diagnostics.IdentityMap;
 import se.deversity.vibetags.annotations.AICore;
 
 import java.lang.management.LockInfo;
@@ -125,7 +126,7 @@ public final class ControlledSchedule {
     }
 
     /** Threads started by a controlled round's workers, before their first point: thread to round. */
-    private static final Map<Thread, Adoption> ADOPTED = new ConcurrentHashMap<>();
+    private static final Map<Thread, Adoption> ADOPTED = new IdentityMap<>();
 
     private record Adoption(ControlledSchedule schedule, int slot) {}
 

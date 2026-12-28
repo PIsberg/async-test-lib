@@ -69,7 +69,7 @@ import org.jspecify.annotations.Nullable;
  */
 public class StampedLockDetector implements RoundScoped {
 
-    private final Map<StampedLock, LockInfo> lockRegistry = new ConcurrentHashMap<>();
+    private final Map<StampedLock, LockInfo> lockRegistry = new IdentityMap<>();
     /**
      * Optimistic reads and failed validations of the round in progress, per thread and lock
      * instance. Only the owning thread records into an entry; analysis and the round boundary
@@ -345,7 +345,7 @@ public class StampedLockDetector implements RoundScoped {
         }
         LockInfo info = infoOf(lock, lockName);
         return inFlight.computeIfAbsent(
-                new ThreadLock(Thread.currentThread().threadId(), lock),
+                new ThreadLock(Thread.currentThread().threadId(), new IdentityKey(lock)),
                 k -> new ThreadState(info));
     }
 
@@ -485,7 +485,7 @@ public class StampedLockDetector implements RoundScoped {
     }
 
     /** One recording thread's view of one lock instance; the lock itself compares by identity. */
-    private record ThreadLock(long threadId, StampedLock lock) {
+    private record ThreadLock(long threadId, IdentityKey lock) {
     }
 
     /**

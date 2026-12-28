@@ -7,10 +7,6 @@ import java.util.List;
 import java.util.ArrayList;
 import org.jspecify.annotations.Nullable;
 
-import java.util.Collections;
-import java.util.HashMap;
-import java.util.HashSet;
-import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
@@ -62,18 +58,18 @@ import java.util.concurrent.Phaser;
  */
 public class PhaserDetector {
 
-    private final Map<Phaser, PhaserInfo> phaserRegistry = new ConcurrentHashMap<>();
+    private final Map<Phaser, PhaserInfo> phaserRegistry = new IdentityMap<>();
     /** The phases a timed wait gave up on, per phaser. */
-    private final Map<Phaser, Set<Integer>> timedOutPhases = new ConcurrentHashMap<>();
+    private final Map<Phaser, Set<Integer>> timedOutPhases = new IdentityMap<>();
     /** Phasers a party arrived at, or registered with, after every registered party had left. */
-    private final Set<Phaser> lateArrivals = ConcurrentHashMap.newKeySet();
+    private final Set<Phaser> lateArrivals = IdentityMap.newKeySet();
     /** Phasers the body recorded as terminated: context for the report, never a finding. */
-    private final Set<Phaser> terminatedPhasers = ConcurrentHashMap.newKeySet();
+    private final Set<Phaser> terminatedPhasers = IdentityMap.newKeySet();
     /**
      * Waits in {@code arriveAndAwaitAdvance()} that were started and not yet recorded as returned:
      * per phaser, the waiting thread and the phase current when it started.
      */
-    private final Map<Phaser, Map<Thread, Integer>> openWaits = new ConcurrentHashMap<>();
+    private final Map<Phaser, Map<Thread, Integer>> openWaits = new IdentityMap<>();
 
     /**
      * Register a Phaser for monitoring.
@@ -152,7 +148,7 @@ public class PhaserDetector {
             return;   // terminated: the call returns at once with a negative phase
         }
         // A thread waits in one call at a time, so a new start replaces the thread's last one.
-        openWaits.computeIfAbsent(phaser, p -> new ConcurrentHashMap<>())
+        openWaits.computeIfAbsent(phaser, p -> new IdentityMap<>())
                 .put(Thread.currentThread(), phase);
     }
 
@@ -222,8 +218,8 @@ public class PhaserDetector {
      * @return the findings this detector collected during the run
      */
     public PhaserReport analyze() {
-        Map<Phaser, String> stalled = new LinkedHashMap<>();
-        Set<Phaser> advancedAfterTimeout = new HashSet<>();
+        Map<Phaser, String> stalled = IdentityMap.inOrder();
+        Set<Phaser> advancedAfterTimeout = IdentityMap.newKeySet();
         for (Map.Entry<Phaser, Set<Integer>> entry : timedOutPhases.entrySet()) {
             Phaser phaser = entry.getKey();
             int current = phaser.getPhase();
@@ -327,15 +323,15 @@ public class PhaserDetector {
             Set<Phaser> terminatedPhasers,
             Set<Phaser> advancedAfterTimeout
         ) {
-            this.phaserRegistry = Collections.unmodifiableMap(new HashMap<>(phaserRegistry));
-            this.stalledPhasers = Collections.unmodifiableMap(new LinkedHashMap<>(stalledPhasers));
-            this.lateArrivals = Collections.unmodifiableSet(new HashSet<>(lateArrivals));
-            this.terminatedPhasers = Collections.unmodifiableSet(new HashSet<>(terminatedPhasers));
-            this.advancedAfterTimeout = Collections.unmodifiableSet(new HashSet<>(advancedAfterTimeout));
+            this.phaserRegistry = IdentityMap.copyOf(phaserRegistry);
+            this.stalledPhasers = IdentityMap.copyOf(stalledPhasers);
+            this.lateArrivals = IdentityMap.copyOf(lateArrivals);
+            this.terminatedPhasers = IdentityMap.copyOf(terminatedPhasers);
+            this.advancedAfterTimeout = IdentityMap.copyOf(advancedAfterTimeout);
         }
 
         private static Map<Phaser, String> stalledWithoutDetail(Set<Phaser> phasers) {
-            Map<Phaser, String> stalled = new LinkedHashMap<>();
+            Map<Phaser, String> stalled = IdentityMap.inOrder();
             for (Phaser phaser : phasers) {
                 stalled.put(phaser, "a timed wait expired and the phase never advanced");
             }

@@ -33,7 +33,7 @@ import java.util.concurrent.atomic.AtomicInteger;
  */
 public class ForkJoinPoolDetector {
 
-    private final Map<ForkJoinPool, PoolInfo> poolRegistry = new ConcurrentHashMap<>();
+    private final Map<ForkJoinPool, PoolInfo> poolRegistry = new IdentityMap<>();
     private final Set<String> forkedWithoutJoin = ConcurrentHashMap.newKeySet();
     private final Set<String> exceptionsInTasks = ConcurrentHashMap.newKeySet();
     // Incremented from pool worker threads, so a plain int was a lost-update race.

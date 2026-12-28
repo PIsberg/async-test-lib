@@ -69,7 +69,7 @@ public final class SpuriousWakeupDetector extends AbstractInstanceDetector<Spuri
      * At most one per thread: its latest observed wakeup, kept until its back-edge, its next
      * wakeup, or the end of its round settles it. Compared by identity in {@code remove(k, v)}.
      */
-    private final Map<Thread, Woken> woken = new ConcurrentHashMap<>();
+    private final Map<Thread, Woken> woken = new IdentityMap<>();
     /** Bumped at the start of every invocation round. */
     private final AtomicLong invocationEpoch = new AtomicLong();
 

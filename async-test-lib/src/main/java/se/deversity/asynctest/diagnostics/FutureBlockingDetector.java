@@ -11,7 +11,6 @@ import java.util.HashSet;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
-import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicInteger;
 
 /**
@@ -36,7 +35,7 @@ public class FutureBlockingDetector extends AbstractInstanceDetector<FutureBlock
         /** Workers blocked on a future right now, not blocking waits ever recorded. */
         final AtomicInteger blockedNow = new AtomicInteger();
         /** Open waits per thread; only the thread a key names ever changes its entry. */
-        final Map<Thread, Integer> openWaits = new ConcurrentHashMap<>();
+        final Map<Thread, Integer> openWaits = new IdentityMap<>();
         /** The most workers seen blocked at once while tasks were queued; 0 until then. */
         final AtomicInteger saturatedBlocked = new AtomicInteger();
         /** The queue depth at that moment, for the report. */

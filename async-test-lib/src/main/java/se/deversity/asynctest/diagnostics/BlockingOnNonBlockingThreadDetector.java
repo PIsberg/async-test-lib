@@ -139,13 +139,14 @@ public final class BlockingOnNonBlockingThreadDetector {
      * @param thread the thread that entered {@code runBlocking} (null-safe)
      * @since 1.14.0
      */
+    @SuppressWarnings({"PMD.CompareObjectsWithEquals", "ReferenceEquality"}) // a thread may have an equals of its own
     public void recordRunBlocking(Thread thread) {
         if (thread == null || findings.size() >= MAX_FINDINGS) return;
         String kind = nonBlockingKind(thread);
         if (kind == null && COROUTINE_WORKER.equals(thread.getClass().getName())) {
             kind = "a Kotlin coroutine dispatcher worker, so inside a coroutine";
         }
-        if (kind == null && thread.equals(Thread.currentThread()) && insideACoroutine()) {
+        if (kind == null && thread == Thread.currentThread() && insideACoroutine()) {
             kind = "inside a coroutine (a kotlinx.coroutines frame is below the call: a runBlocking nested in "
                     + "another, or a dispatcher of its own)";
         }

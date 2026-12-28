@@ -45,6 +45,9 @@ else holds it, and the detector's test should call `AbstractInstanceDetectorTest
 so read each field of a state once and skip one that is not filled in yet;
 `DetectorAnalysisUnderConcurrentWritesTest` analyses per-instance detectors at that point, a
 factory-built state through a test-only hook in `register` (#1215).
+A `Map` or `Set` whose keys are objects of the program, a latch or a `Thread`, is an
+`IdentityMap` or its `newKeySet()`: a `ConcurrentHashMap` would call their own `hashCode()` and
+`equals()` (#2295; `DetectorStateIsKeyedByIdentityTest` and `DetectorsAskNoObjectWhoItIsTest` refuse it).
 Otherwise: per-key state in a
 `ConcurrentHashMap` with a **get-then-`computeIfAbsent`** hot path, thread-id/name sets as
 `ConcurrentHashMap.newKeySet()`, counters as `LongAdder`. Violation lists are `CopyOnWrite` or

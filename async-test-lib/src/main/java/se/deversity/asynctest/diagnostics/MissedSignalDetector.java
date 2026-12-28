@@ -9,7 +9,6 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collection;
 import java.util.HashMap;
-import java.util.HashSet;
 import java.util.Iterator;
 import java.util.List;
 import java.util.Locale;
@@ -255,7 +254,7 @@ public class MissedSignalDetector implements RoundScoped {
          * At most one per thread: the latest undeclared wait it woke from, kept only until the
          * thread's next event on this condition or the end of its round settles it.
          */
-        private final Map<Thread, PendingWait> pendingWaits = new HashMap<>();
+        private final Map<Thread, PendingWait> pendingWaits = new IdentityMap<>();
         /** Settled waits that ended without the notify they needed. */
         private int unsignalledWaits;
         private long notifies;
@@ -275,12 +274,12 @@ public class MissedSignalDetector implements RoundScoped {
         /** Whether any thread has marked a loop on this condition; its marks then decide (#669). */
         private boolean loopsMarked;
         /** How many marked loops each thread is inside; a thread leaves the map at depth zero. */
-        private final Map<Thread, Integer> openLoops = new HashMap<>();
+        private final Map<Thread, Integer> openLoops = new IdentityMap<>();
         /**
          * Threads whose recorded notify the woven {@code notify()} behind it has not reached yet,
          * so that call is not counted a second time (#694). Emptied at every round start.
          */
-        private final Set<Thread> recordedNotifies = new HashSet<>();
+        private final Set<Thread> recordedNotifies = IdentityMap.newKeySet();
 
         ConditionState(String label) {
             this.label = label;

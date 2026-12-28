@@ -30,6 +30,10 @@ Releases 1.13.2 and older are in [CHANGELOG-ARCHIVE.md](CHANGELOG-ARCHIVE.md).
   `collections=true` the agent follows both from the `fork` to the `join`, as it does a `RecursiveTask`; before, what they did counted for
   no run. Whoever finds such a task done comes after it, unless its `exec()` answered `false` and somebody else completed it. A
   `CountedCompleter` is still not followed.
+- **A detector no longer calls the `hashCode()` and `equals()` of the latches, barriers, locks, pools, factories and threads it is
+  given** (#2295). 24 detectors and the controlled schedule kept such objects as map keys. Where the program's own `hashCode()` threw,
+  the test body failed on a call the program never made. Where two of them were equal they were kept as one, so a `CountDownLatch` that
+  opened hid the timeout of another. They are told apart by reference now, as their documentation said.
 
 ## [1.17.0] - 2027-01-01
 

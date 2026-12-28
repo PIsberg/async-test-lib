@@ -5,11 +5,12 @@ import org.jspecify.annotations.Nullable;
 import java.util.Arrays;
 import java.util.Map;
 import java.util.SplittableRandom;
-import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicIntegerArray;
 import java.util.concurrent.locks.LockSupport;
+
+import se.deversity.asynctest.diagnostics.IdentityMap;
 
 /**
  * Pauses a round's worker inside a race window while the other workers run on, so a check and its
@@ -97,7 +98,7 @@ public final class Perturbation {
     private static final ThreadLocal<Pauser> CURRENT = new ThreadLocal<>();
 
     /** Threads a perturbed round started, before their first window: thread to round (#2073). */
-    private static final Map<Thread, Perturbation> ADOPTED = new ConcurrentHashMap<>();
+    private static final Map<Thread, Perturbation> ADOPTED = new IdentityMap<>();
 
     /** What {@link #taskStarting} returns for a thread that had no pauses to restore. */
     private static final Object NONE = new Object();

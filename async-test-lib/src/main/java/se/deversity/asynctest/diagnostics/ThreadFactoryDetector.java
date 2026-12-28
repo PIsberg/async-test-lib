@@ -23,7 +23,7 @@ import se.deversity.asynctest.AgentThreadHooks;
  */
 public class ThreadFactoryDetector {
 
-    private final Map<ThreadFactory, FactoryInfo> factoryRegistry = new ConcurrentHashMap<>();
+    private final Map<ThreadFactory, FactoryInfo> factoryRegistry = new IdentityMap<>();
     private final Set<String> missingExceptionHandler = ConcurrentHashMap.newKeySet();
     private final Set<String> nonDaemonThreads = ConcurrentHashMap.newKeySet();
     private final Set<String> unnamedThreads = ConcurrentHashMap.newKeySet();

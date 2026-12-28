@@ -7,10 +7,8 @@ import org.jspecify.annotations.Nullable;
 
 import java.util.ArrayList;
 import java.util.Collections;
-import java.util.HashMap;
 import java.util.HashSet;
 import java.util.IdentityHashMap;
-import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
@@ -103,11 +101,11 @@ public class ReentrantLockDetector {
     /** Labels for objects the test gave no name, numbered per kind within this detector (#860). */
     private final UnnamedLabels unnamedLabels = new UnnamedLabels();
 
-    private final Map<ReentrantLock, LockInfo> lockRegistry = new ConcurrentHashMap<>();
+    private final Map<ReentrantLock, LockInfo> lockRegistry = new IdentityMap<>();
     /** Timeouts per lock. {@code ReentrantLock} keeps {@code Object}'s equality, so keys are identities. */
-    private final Map<ReentrantLock, Integer> timeouts = new ConcurrentHashMap<>();
+    private final Map<ReentrantLock, Integer> timeouts = new IdentityMap<>();
     /** What was seen on each lock at record time: who touched it, and who was passed over. */
-    private final Map<ReentrantLock, Observed> observed = new ConcurrentHashMap<>();
+    private final Map<ReentrantLock, Observed> observed = new IdentityMap<>();
     /** Starvations the lock corroborated: the finding. */
     private final Set<String> observedStarvation = ConcurrentHashMap.newKeySet();
     /** Recorded waits nothing corroborated: context. */
@@ -153,7 +151,7 @@ public class ReentrantLockDetector {
      * The name each unregistered lock is printed under, numbered the first time one is needed.
      * {@code ReentrantLock} keeps {@code Object}'s equality, so keys are identities.
      */
-    private final Map<ReentrantLock, String> unnamed = new ConcurrentHashMap<>();
+    private final Map<ReentrantLock, String> unnamed = new IdentityMap<>();
 
     /**
      * {@return the registered name of {@code lock}, or a fallback kept for it} The fallback was
@@ -340,8 +338,8 @@ public class ReentrantLockDetector {
         known.addAll(lockRegistry.keySet());
         known.addAll(timeouts.keySet());
         // The holder is read now, while it is the evidence, not when the report is printed.
-        Map<ReentrantLock, String> held = new LinkedHashMap<>();
-        Map<ReentrantLock, String> stillWorking = new LinkedHashMap<>();
+        Map<ReentrantLock, String> held = IdentityMap.inOrder();
+        Map<ReentrantLock, String> stillWorking = IdentityMap.inOrder();
         List<String> unjudgedHolds = new ArrayList<>();
         Set<Thread> platformThreads = null;
         for (ReentrantLock lock : known) {
@@ -568,18 +566,18 @@ public class ReentrantLockDetector {
             List<String> unjudgedHolds,
             int locklessWaits
         ) {
-            this.lockRegistry = Collections.unmodifiableMap(new HashMap<>(lockRegistry));
-            this.timeouts = Collections.unmodifiableMap(new HashMap<>(timeouts));
+            this.lockRegistry = IdentityMap.copyOf(lockRegistry);
+            this.timeouts = IdentityMap.copyOf(timeouts);
             this.observedStarvation = Collections.unmodifiableSet(new HashSet<>(observedStarvation));
             this.recordedWaits = Collections.unmodifiableSet(new HashSet<>(recordedWaits));
-            this.heldLocks = Collections.unmodifiableMap(new LinkedHashMap<>(heldLocks));
-            this.stillWorking = Collections.unmodifiableMap(new LinkedHashMap<>(stillWorking));
+            this.heldLocks = IdentityMap.copyOf(heldLocks);
+            this.stillWorking = IdentityMap.copyOf(stillWorking);
             this.unjudgedHolds = List.copyOf(unjudgedHolds);
             this.locklessWaits = locklessWaits;
         }
 
         private static Map<ReentrantLock, Integer> countOnce(Set<ReentrantLock> locks) {
-            Map<ReentrantLock, Integer> counted = new HashMap<>();
+            Map<ReentrantLock, Integer> counted = new IdentityMap<>();
             for (ReentrantLock lock : locks) {
                 counted.put(lock, 1);
             }
@@ -759,7 +757,7 @@ public class ReentrantLockDetector {
      * queue publicly).
      */
     private static final class Observed {
-        final Set<Thread> threads = ConcurrentHashMap.newKeySet();
+        final Set<Thread> threads = IdentityMap.newKeySet();
         /**
          * The thread last recorded acquiring the lock while it held it, until it records giving
          * its last hold back. The lock itself names its owner only by name.

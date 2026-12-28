@@ -2,15 +2,18 @@ package se.deversity.asynctest.architecture;
 
 import java.io.IOException;
 import java.io.UncheckedIOException;
+import java.lang.reflect.Modifier;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.TreeMap;
 import java.util.TreeSet;
+import java.util.function.Function;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import java.util.stream.Stream;
@@ -45,6 +48,9 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * through the compiled classes instead: fields, helpers of any length and depth, parameters,
  * lambdas and {@code Object.hashCode()} (#803). This test stays because it also counts a hash
  * anywhere inside a key expression, including inside a JDK call that one does not follow.
+ *
+ * <p>The other way round, it refuses a map or set keyed by an object of the program through its own {@code hashCode} and
+ * {@code equals} (#2295). It goes by the declared key type, so one declared to hold {@code Object}s is not seen.
  */
 class DetectorStateIsKeyedByIdentityTest {
 
@@ -156,12 +162,77 @@ class DetectorStateIsKeyedByIdentityTest {
         assertEquals(1, hits(cast).size(), "a cast does not hide the hash");
     }
 
+    /** A map or set with what it is keyed by, group 1, and that asks a key for its {@code hashCode}. */
+    private static final Pattern KEYED_BY_EQUALS = Pattern.compile(
+            "\\b(?:Map|Set)<([A-Z]\\w*)(?:<[^<>=;]*>)?[,>][^=;{]*=\\s*(?:new\\s+(?:java\\.util\\.(?:concurrent\\.)?)?"
+                    + "(?:ConcurrentHashMap|HashMap|HashSet|LinkedHashMap|LinkedHashSet|WeakHashMap)\\b"
+                    + "|ConcurrentHashMap\\.newKeySet\\()");
+
+    /** Where the types are that a program extends or implements and hands to a detector. */
+    private static final List<String> PACKAGES =
+            List.of("java.lang.", "java.util.concurrent.", "java.util.concurrent.locks.", "java.util.");
+
+    @Test
+    @DisplayName("no map or set asks an object of the program for its hashCode (#2295)")
+    void noKeyIsAskedForItsHash() {
+        Map<String, List<String>> offenders = scan(DetectorStateIsKeyedByIdentityTest::keyedByEquals);
+        assertTrue(offenders.remove("ConcurrencyRunner.java") != null, "it keyed only threads it made itself, of the class"
+                + " Thread; now that it has no such set, it needs no exemption");
+        assertTrue(offenders.isEmpty(),
+                "these maps and sets are keyed by a type the program can give a hashCode and an equals of its own, which"
+                        + " then run where the program did not call them and make one key of two. Use IdentityMap, or its"
+                        + " newKeySet() or inOrder(): " + offenders);
+    }
+
+    @Test
+    @DisplayName("the scan for keys with a hashCode of their own finds them, and leaves values alone")
+    void theScanSeesAKeyWithAHashOfItsOwn() {
+        assertEquals(1, keyedByEquals("private final Map<Thread, Long> a = new ConcurrentHashMap<>();").size());
+        assertEquals(1, keyedByEquals("Set<Future<?>> b = ConcurrentHashMap.newKeySet();").size());
+        assertEquals(1, keyedByEquals("Map<Phaser, Map<Thread, Integer>> c = new java.util.HashMap<>();").size());
+        assertEquals(1, keyedByEquals("Set<ThreadFactory> d =\n    new HashSet<>();").size());
+        assertEquals(0, keyedByEquals("Map<Thread, Long> e = new IdentityMap<>();").size());
+        assertEquals(0, keyedByEquals("Map<Thread, Long> f = new IdentityHashMap<>();").size());
+        assertEquals(0, keyedByEquals("Map<String, Thread> g = new HashMap<>();").size(), "a String has one hashCode");
+        assertEquals(0, keyedByEquals("Map<Long, String> h; Object i = new HashMap<>();").size());
+        assertEquals(0, keyedByEquals("Set<Set<String>> j = new HashSet<>();").size(), "two equal sets are one key");
+    }
+
+    private static List<String> keyedByEquals(String source) {
+        String code = withoutComments(source);
+        List<String> found = new ArrayList<>();
+        Matcher declared = KEYED_BY_EQUALS.matcher(code);
+        while (declared.find()) {
+            if (theProgramCanExtend(declared.group(1))) {
+                found.add(snippet(code, declared.start()));
+            }
+        }
+        return found;
+    }
+
+    private static boolean theProgramCanExtend(String simpleName) {
+        for (String inPackage : PACKAGES) {
+            try {
+                Class<?> type = Class.forName(inPackage + simpleName);
+                // A collection is asked on purpose: two with the same elements are the same key.
+                return type != Object.class && !Modifier.isFinal(type.getModifiers())
+                        && !Collection.class.isAssignableFrom(type);
+            } catch (ClassNotFoundException elsewhere) { // NOPMD EmptyCatchBlock - then another has it, or it is ours
+            }
+        }
+        return false;
+    }
+
     private static Map<String, List<String>> scan() {
+        return scan(DetectorStateIsKeyedByIdentityTest::hits);
+    }
+
+    private static Map<String, List<String>> scan(Function<String, List<String>> finds) {
         Path root = Path.of("src/main/java");
         Map<String, List<String>> offenders = new TreeMap<>();
         try (Stream<Path> files = Files.walk(root)) {
             for (Path file : (Iterable<Path>) files.filter(p -> p.toString().endsWith(".java"))::iterator) {
-                List<String> found = hits(Files.readString(file, StandardCharsets.UTF_8));
+                List<String> found = finds.apply(Files.readString(file, StandardCharsets.UTF_8));
                 if (!found.isEmpty()) {
                     offenders.put(file.getFileName().toString(), found);
                 }

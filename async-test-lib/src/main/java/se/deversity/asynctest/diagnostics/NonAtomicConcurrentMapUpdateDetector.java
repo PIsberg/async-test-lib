@@ -1148,7 +1148,7 @@ public final class NonAtomicConcurrentMapUpdateDetector {
         final Site site;
         final String mapLabel;
         /** Keyed by the thread itself, not its id, which would box on every call. */
-        final Map<Thread, Mark> marks = new ConcurrentHashMap<>();
+        final Map<Thread, Mark> marks = new IdentityMap<>();
         /** Claimed by the one unlink that judges this collection. */
         final java.util.concurrent.atomic.AtomicBoolean judged = new java.util.concurrent.atomic.AtomicBoolean();
         /**
@@ -1195,7 +1195,7 @@ public final class NonAtomicConcurrentMapUpdateDetector {
          * One cell per adding thread. A pending member holds its cell itself, so a dead thread's
          * entry can leave the map when it fills without losing an add made before it died.
          */
-        final Map<Thread, java.util.concurrent.atomic.AtomicLong> last = new ConcurrentHashMap<>();
+        final Map<Thread, java.util.concurrent.atomic.AtomicLong> last = new IdentityMap<>();
         /** Set once {@link #MAX_ADDERS} live threads have a cell, so a full key is not rescanned. */
         volatile boolean full;
 
