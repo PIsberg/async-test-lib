@@ -8,6 +8,16 @@ Releases 1.13.2 and older are in [CHANGELOG-ARCHIVE.md](CHANGELOG-ARCHIVE.md).
 
 ## [Unreleased]
 
+### Fixed
+
+- **A run whose virtual threads deadlocked is no longer told that there is no deadlock** (#2312). `@AsyncTest` runs its workers on
+  virtual threads by default, and the dump of a timed-out run asked only `ThreadMXBean`, which reports none of them: it said `No circular
+  deadlocks detected` and named neither worker. From JDK 25 it now draws the cycle and lists the run's virtual threads with their state, the
+  lock each waits for, its owner and their stacks, up to 64 of them, and reads one thread dump for this and for the finding below it. On JDK 21 to 24, whose
+  thread dump does not name locks, it says that a deadlock of virtual threads cannot be ruled out, that `useVirtualThreads = false` shows
+  one on every JDK, and which log lines have the stacks. It says the same when `-Dasync-test.deadlock.virtual-scan=false` is set.
+  `DeadlockDetector.printThreadDump()`, which the finding tells the reader to call, shows virtual threads too.
+
 ## [1.17.0] - 2027-01-01
 
 ### Upgrading

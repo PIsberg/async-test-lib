@@ -90,6 +90,10 @@ remaining time, barrier awaits, completion waits — derives from that single va
 `config.timeoutMs` directly. That is what keeps the scaling from being applied twice. On exhaustion
 the runner prints `DeadlockDetector.printRunThreadDump()` and throws a timeout error. That dump calls the run deadlocked only
 for a cycle the detector would report for it; deadlocked threads an earlier test left behind are named apart (#2311).
+For virtual workers, which `ThreadMXBean` never reports, it reads the JVM's JSON thread dump through `VirtualThreadLockGraph`, one
+that `RunReporter.timeoutError` shares with the analysis after it; on a JDK whose dump names no locks (21 to 24) it says that a
+deadlock among them cannot be ruled out, never that there is none (#2312). By then the workers' tasks are cancelled, and JDK 21's
+executor forgets a cancelled worker (#1840), so there the stacks are only in the `runner.quiesce.stuck-worker` log lines.
 
 **Context lifecycle.** `AsyncTestContext.install(...)` may only be called by `ConcurrencyRunner` —
 nothing else installs contexts. `uninstall()` is idempotent (extra uninstalls are safe no-ops) and

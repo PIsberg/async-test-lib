@@ -12,6 +12,7 @@ import se.deversity.asynctest.diagnostics.DetectorTrust;
 import se.deversity.asynctest.diagnostics.GradedFindings;
 import se.deversity.asynctest.diagnostics.IssueSeverity;
 import se.deversity.asynctest.diagnostics.JfrPinningStream;
+import se.deversity.asynctest.diagnostics.ThreadDumpSweep;
 import se.deversity.asynctest.diagnostics.TrustTier;
 import se.deversity.asynctest.diagnostics.SiteCapture;
 import se.deversity.asynctest.report.Baseline;
@@ -451,13 +452,18 @@ final class RunReporter {
                                                ConcurrencyRunner.RunProgress progress,
                                                String notes) {
         AsyncTestListenerRegistry.fireTimeout(timeoutMs);
-        if (detectDeadlocks) {
-            phase2Analysis.printThreadDump();
-            DeadlockDetector.printLearningAndFix();
+        List<AssertionError> strict;
+        // The dump and the findings below it read one JSON thread dump: a cycle that is drawn is the
+        // one that is found, and it is read once (#2312).
+        try (ThreadDumpSweep oneDump = ThreadDumpSweep.open()) {
+            if (detectDeadlocks) {
+                phase2Analysis.printThreadDump();
+                DeadlockDetector.printLearningAndFix();
+            }
+            // Report-only: this is a failure/timeout path, so the failOn gate in
+            // analyzeAndGate (success-path-only) is never reached for this run.
+            strict = printPhase2Reports(phase2Analysis);
         }
-        // Report-only: this is a failure/timeout path, so the failOn gate in
-        // analyzeAndGate (success-path-only) is never reached for this run.
-        List<AssertionError> strict = printPhase2Reports(phase2Analysis);
         AssertionError error = new ConcurrencyRunner.RoundTimeoutError(progress.headline(timeoutMs) + notes
                 + findingSummary(phase2Analysis));
         if (cause != null) {

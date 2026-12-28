@@ -130,6 +130,19 @@ final class VirtualThreadLockGraph {
     }
 
     /**
+     * {@return every thread the running JVM's dump describes, whatever the dump says of each, or none
+     * when it cannot be taken}
+     *
+     * <p>For the dump a timed-out run prints (#2312), which can show where a thread stands on every
+     * JDK: a stack needs neither the state nor the locks that {@link #threadsWithState()} and
+     * {@link #scan()} ask for.
+     */
+    static List<DumpedThread> threads() {
+        String json = dumpJson();
+        return json == null ? List.of() : parse(json);
+    }
+
+    /**
      * Whether this JVM's thread dump names monitors, and so can answer the deadlock question for
      * virtual threads at all.
      *
@@ -195,13 +208,10 @@ final class VirtualThreadLockGraph {
      */
     private static List<Cycle> cyclesIn(List<DumpedThread> threads) {
         Map<String, DumpedThread> byTid = new HashMap<>();
-        Map<String, String> ownerOfMonitor = new HashMap<>();
         for (DumpedThread t : threads) {
             byTid.put(t.tid(), t);
-            for (String monitor : t.monitorsOwned()) {
-                ownerOfMonitor.put(monitor, t.tid());
-            }
         }
+        Map<String, String> ownerOfMonitor = monitorOwners(threads);
 
         List<Cycle> found = new ArrayList<>();
         Set<Set<String>> reported = new LinkedHashSet<>();
@@ -246,6 +256,17 @@ final class VirtualThreadLockGraph {
         return found;
     }
 
+    /** {@return who holds each monitor that a thread of the dump holds: its identity to the owner's tid} */
+    static Map<String, String> monitorOwners(List<DumpedThread> threads) {
+        Map<String, String> ownerOfMonitor = new HashMap<>();
+        for (DumpedThread t : threads) {
+            for (String monitor : t.monitorsOwned()) {
+                ownerOfMonitor.put(monitor, t.tid());
+            }
+        }
+        return ownerOfMonitor;
+    }
+
     /**
      * {@return what {@code thread} waits for and who holds it, or null when it waits for nobody
      * this dump can name}
@@ -279,7 +300,7 @@ final class VirtualThreadLockGraph {
      * shape is skipped rather than guessed at: a missed thread costs a false negative, and a
      * misread one would cost a false deadlock.
      */
-    private static List<DumpedThread> parse(String json) {
+    static List<DumpedThread> parse(String json) {
         List<DumpedThread> out = new ArrayList<>();
         Deque<Integer> starts = new ArrayDeque<>();
         boolean inString = false;
@@ -330,16 +351,27 @@ final class VirtualThreadLockGraph {
         }
         String name = stringField(withoutStack, "name");
         String parkBlocker = objectOf(withoutStack, "parkBlocker");
+        List<String> frames = stack == null ? List.of() : List.copyOf(quotedStringsIn(stack));
         return new DumpedThread(
                 tid,
                 name == null ? tid : name,
-                withoutStack.replace(" ", "").contains(QUOTE + "virtual" + QUOTE + ":true"),
+                withoutStack.replace(" ", "").contains(QUOTE + "virtual" + QUOTE + ":true") || runsAsVirtual(frames),
                 stringField(withoutStack, "blockedOn"),
                 locksIn(withoutStack),
                 stringField(withoutStack, "state"),
-                stack == null ? List.of() : List.copyOf(quotedStringsIn(stack)),
+                frames,
                 parkBlocker == null ? null : stringField(parkBlocker, "object"),
                 parkBlocker == null ? null : idField(parkBlocker, "owner"));
+    }
+
+    /**
+     * {@return whether this is the stack of a virtual thread: the outermost frame is its {@code run}}
+     *
+     * <p>JDK 21's dump lists virtual threads and does not say which they are (#2312). A carrier has
+     * {@code VirtualThread} frames too, but not as its outermost one.
+     */
+    private static boolean runsAsVirtual(List<String> frames) {
+        return !frames.isEmpty() && frames.get(frames.size() - 1).contains("java.lang.VirtualThread.run(");
     }
 
     /**
