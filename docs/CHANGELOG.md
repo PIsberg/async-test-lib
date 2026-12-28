@@ -8,7 +8,7 @@ Releases 1.13.2 and older are in [CHANGELOG-ARCHIVE.md](CHANGELOG-ARCHIVE.md).
 
 ## [Unreleased]
 
-## [1.17.0] - 2026-12-28
+## [1.17.0] - 2027-01-01
 
 ### Upgrading
 
