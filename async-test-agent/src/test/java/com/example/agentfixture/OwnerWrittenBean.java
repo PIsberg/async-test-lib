@@ -23,11 +23,21 @@ public class OwnerWrittenBean {
         serving = serving + 1;
     }
 
+    /** {@return one, after a while} It keeps a racy window open, or few cores can go a whole run without two threads in it. */
+    private static int oneLater() {
+        try {
+            Thread.sleep(1);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+        }
+        return 1;
+    }
+
     private volatile int hastyServing;
 
     /** Racy: whoever comes calls the next number, with no turn of its own. */
     public void noTicket() {
-        hastyServing = hastyServing + 1;
+        hastyServing = hastyServing + oneLater();
     }
 
     private volatile int turn;
@@ -91,6 +101,7 @@ public class OwnerWrittenBean {
         while (busy) {
             Thread.onSpinWait();
         }
+        oneLater();
         busy = true;
         brokenCount = brokenCount + 1;
         busy = false;
@@ -119,7 +130,7 @@ public class OwnerWrittenBean {
     /** Racy: each one who arrives moves the phase on. */
     public void barrierOfOne() {
         if (hastyPhase >= 0) {
-            hastyPhase = hastyPhase + 1;
+            hastyPhase = hastyPhase + oneLater();
         }
     }
 
