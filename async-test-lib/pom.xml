@@ -25,6 +25,13 @@
         </license>
     </licenses>
 
+    <properties>
+        <!-- The mutation score the weekly run has to reach (see the pitest configuration below). A property,
+             because a literal there beats -DmutationThreshold: a shard of mutation.yml and a run scoped to
+             one class pass 0, since their score is not the library's (#2315). -->
+        <pit.mutationThreshold>76</pit.mutationThreshold>
+    </properties>
+
     <dependencies>
         <dependency>
             <groupId>org.apiguardian</groupId>
@@ -323,7 +330,7 @@
                          agent-fed hook shims that never execute without the bytecode agent
                          attached. The gate sits 5pp below the measurement because TIMED_OUT
                          mutant counts jitter between runs. -->
-                    <mutationThreshold>76</mutationThreshold>
+                    <mutationThreshold>${pit.mutationThreshold}</mutationThreshold>
                     <outputFormats>
                         <param>HTML</param>
                         <param>XML</param>

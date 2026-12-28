@@ -116,19 +116,19 @@ def run_pit(repo_root, module, class_fqn, test_fqns):
     """Run PIT on one class (and its nested classes) with its marked tests; return (detected, total)."""
     reports = repo_root / module / "target" / "pit-concurrency" / class_fqn.rsplit(".", 1)[-1]
     shutil.rmtree(reports, ignore_errors=True)
-    # The pom's <mutationThreshold> is a literal, which beats -DmutationThreshold, and one class
-    # under one test always scores below the whole suite's threshold. So Maven's exit code says
-    # nothing here; a fresh mutations.xml is the evidence the run happened, and its score is judged
-    # against this class's own floor.
+    # One class under one test always scores below the whole suite's threshold, so that is set to 0:
+    # Maven fails only for a real reason, such as a marked test that fails without a mutation, and
+    # the score of the fresh mutations.xml is judged against this class's own floor.
     command = [shutil.which("mvn") or "mvn", "-B", "-q", "-pl", module, "test-compile",
                "org.pitest:pitest-maven:mutationCoverage",
                f"-DtargetClasses={class_fqn},{class_fqn}$*", f"-DtargetTests={','.join(test_fqns)}",
-               f"-DreportsDirectory={reports}", "-Djacoco.skip=true", "-Dlicense.mock.mode=true"]
+               f"-DreportsDirectory={reports}", "-Dpit.mutationThreshold=0", "-Djacoco.skip=true",
+               "-Dlicense.mock.mode=true"]
     print("running:", " ".join(command[4:]), flush=True)
-    subprocess.run(command, cwd=repo_root, check=False)
+    exit_code = subprocess.run(command, cwd=repo_root, check=False).returncode
     report = reports / "mutations.xml"
-    if not report.is_file():
-        raise RuntimeError(f"PIT wrote no {report}: the scoped run failed before mutating; see above")
+    if exit_code != 0 or not report.is_file():
+        raise RuntimeError(f"the scoped PIT run failed (mvn exit code {exit_code}); see above")
     return score(report)
 
 

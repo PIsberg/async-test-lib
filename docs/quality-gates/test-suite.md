@@ -131,8 +131,7 @@ ThreadLocal test never reaches. Adding `RendezvousTest` beside `AsyncTestContext
 raised `AsyncTestContext` to 21% (109/512, 78 of the kills its own). Floors sit 5 to 10 points under those numbers. Verified by
 weakening `LicenseGuardGateOnceDogfoodTest` so it no longer asserts that the provider was asked
 once: `LicenseGuard` falls to 22% and the check names it. A scoped run scores below the pom's 76%
-suite threshold by design, and that threshold is a POM literal that `-DmutationThreshold` cannot
-lower, so the script judges the fresh report rather than Maven's exit code.
+suite threshold by design, so the script passes `-Dpit.mutationThreshold=0` and judges the fresh report.
 
 ## License guard
 

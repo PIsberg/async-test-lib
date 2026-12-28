@@ -1,12 +1,16 @@
 name: Mutation Testing (PIT)
 
-# Weekly, and on demand. A full PIT run over se.deversity.asynctest.* is the longest job in
-# the repository (about 2h locally with the e2e tier included), and its score moves
-# slowly, so running it on every push would buy a number nobody reads. Weekly keeps the gate
-# real: the job fails when the mutation score drops below the threshold in
-# async-test-lib/pom.xml (76%, measured 77.5% on 2026-08-31; the margin absorbs TIMED_OUT
-# jitter). Trigger it from Actions -> Mutation Testing (PIT) -> Run workflow when test
-# strength is the actual question, for instance before a release or after a detector sweep.
+# Weekly, and on demand. Mutating the whole of se.deversity.asynctest.* is the longest work in the
+# repository, and its score moves slowly, so running it on every push would buy a number nobody
+# reads. Weekly keeps the gate real: the run fails when the mutation score drops below the threshold
+# in async-test-lib/pom.xml (pit.mutationThreshold, 76%). Trigger it from Actions -> Mutation
+# Testing (PIT) -> Run workflow when test strength is the actual question, for instance before a
+# release or after a detector sweep.
+#
+# One job was cut off at 300 minutes from 2026-11-15 on, and computed no score, and GitHub ends any
+# job on its runners after 360 (#2315). So each of several jobs mutates a part of the classes, with
+# all the tests, and the last job adds their reports up and judges the threshold.
+# .github/scripts/mutation_shards.py does both, and says why a shard's verdicts are a full run's.
 #
 # The pom's pitest configuration sets parseSurefireConfig=false and declares everything
 # explicitly, so the e2e engine tier is always part of the measurement — locally and here.
@@ -30,11 +34,20 @@ concurrency:
 permissions:
   contents: read
 
+env:
+  # How many parts. The matrix below lists them, and each shard checks that the two agree.
+  MUTATION_SHARDS: 8
+
 jobs:
-  mutation-testing:
-    name: Mutation Testing (PIT)
+  mutate:
+    name: Mutate (shard ${{ matrix.shard }})
     runs-on: ubuntu-latest
-    timeout-minutes: 300
+    timeout-minutes: 240
+    strategy:
+      # The score needs every shard, but the others still say where the undetected mutants are.
+      fail-fast: false
+      matrix:
+        shard: [ 1, 2, 3, 4, 5, 6, 7, 8 ]
 
     steps:
       - name: Harden the runner (Block unexpected outbound calls)
@@ -80,6 +93,10 @@ jobs:
       # (a bare goal in the reactor resolves siblings from the repository). Scoped to
       # async-test-lib: it is the only module with a pitest configuration, and the only one
       # whose tests are a mutation-killing suite.
+      #
+      # pit.mutationThreshold=0: one shard's score is not the library's, so any failure here is a
+      # real one, such as a test that fails without a mutation. mutationUnitSize: PIT gives a class
+      # to one of its four threads whole, and the largest hook classes hold several hundred mutants.
       # The sampler and watchdog below are what diagnosed #479, and they stay. This job had
       # never once completed: three runs, on 2026-08-16, -23 and -30, each died about 19 minutes
       # in during the coverage phase, with the runner shut down rather than the job timing out,
@@ -93,8 +110,17 @@ jobs:
       # suspected - see the pom's excludedTestClasses for the two classes that wedged six virtual
       # threads against a four-carrier pool. The load average is the field to read first: 0.00
       # through a quiet stretch means blocked, and a healthy mutation phase runs at 5-6.
-      - name: Run mutation coverage (fails below the pom's mutationThreshold)
+      - name: Mutate this shard's classes
+        env:
+          SHARD: ${{ matrix.shard }}
+          SHARDS_IN_MATRIX: ${{ strategy.job-total }}
         run: |
+          if [ "$SHARDS_IN_MATRIX" != "$MUTATION_SHARDS" ]; then
+            echo "::error::the matrix has $SHARDS_IN_MATRIX shards and MUTATION_SHARDS says $MUTATION_SHARDS"
+            exit 1
+          fi
+          TARGETS="$(python3 .github/scripts/mutation_shards.py . targets "$SHARD" "$MUTATION_SHARDS")"
+
           # The sampler, and a watchdog beside it.
           #
           # What the first instrumented run (33778474051) established, and what it ruled out:
@@ -160,26 +186,111 @@ jobs:
           # tee so the watchdog can measure silence by the log's mtime. pipefail because a pipe
           # otherwise reports tee's status and would turn a failed mutation run green.
           set -o pipefail
-          mvn -B -pl async-test-lib -am test-compile org.pitest:pitest-maven:mutationCoverage -Djacoco.skip=true 2>&1 | tee "$LOG"
+          mvn -B -pl async-test-lib -am test-compile org.pitest:pitest-maven:mutationCoverage "-DtargetClasses=$TARGETS" -Dpit.mutationThreshold=0 -DmutationUnitSize=50 -Djacoco.skip=true 2>&1 | tee "$LOG"
+
+      - name: Upload this shard's report
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: pit-shard-${{ matrix.shard }}
+          path: async-test-lib/target/pit-reports/**
+          if-no-files-found: warn
+          retention-days: 90
+
+  mutation-testing:
+    name: Mutation Testing (PIT)
+    needs: mutate
+    # Also when a shard failed: it says which one is missing, and what the others found.
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+
+    steps:
+      - name: Harden the runner (Block unexpected outbound calls)
+        uses: step-security/harden-runner@2729a7c62761011636927c1fdd6ae297c79cf96c # v2.24.1
+        with:
+          egress-policy: block
+          allowed-endpoints: >
+            agent.api.stepsecurity.io:443
+            api.github.com:443
+            github.com:443
+            objects.githubusercontent.com:443
+            results-receiver.actions.githubusercontent.com:443
+
+      - name: Checkout code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Download the shards' reports
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: pit-shard-*
+          path: pit-shards
+
+      - name: Add up the shards and judge the score (fails below the pom's pit.mutationThreshold)
+        run: |
+          python3 .github/scripts/mutation_shards.py . --self-test
+          python3 .github/scripts/mutation_shards.py . score pit-shards "$MUTATION_SHARDS"
+
+  concurrency-tests:
+    name: Concurrency tests kill their class's mutants
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+
+    steps:
+      - name: Harden the runner (Block unexpected outbound calls)
+        uses: step-security/harden-runner@2729a7c62761011636927c1fdd6ae297c79cf96c # v2.24.1
+        with:
+          egress-policy: block
+          allowed-endpoints: >
+            agent.api.stepsecurity.io:443
+            api.adoptium.net:443
+            api.github.com:443
+            github.com:443
+            objects.githubusercontent.com:443
+            repo.maven.apache.org:443
+            repo1.maven.org:443
+            results-receiver.actions.githubusercontent.com:443
+
+      - name: Checkout code
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Set up Java
+        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          java-version: '21'
+          distribution: 'temurin'
+      # The maven-<os>-shared- entry, one per OS, which the jobs without a dependency set of their own
+      # read, saved from main only: setup-java's cache: maven saved from any pom-changing pull request
+      # (#2128).
+      - name: Restore the shared Maven dependencies
+        id: maven-cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.m2/repository
+            !~/.m2/repository/se/deversity
+          key: maven-${{ runner.os }}-shared-${{ hashFiles('**/pom.xml') }}
+          restore-keys: |
+            maven-${{ runner.os }}-shared-
+      - name: "Drop locally built versions of this library from the restored cache (#890, #2151)"
+        shell: bash
+        run: bash .github/scripts/drop-restored-library.sh
 
       # The full run cannot say whether a @ConcurrencyTestFor test kills its class's mutants: without
       # the full mutation matrix, mutations.xml names only the first killer, and the slow @AsyncTest
       # tests are rarely first. One scoped PIT run per pair asks it directly and checks the floors in
-      # .github/concurrency-kill-floors.txt (#909). Runs even when the full run missed its threshold.
+      # .github/concurrency-kill-floors.txt (#909).
       - name: Check each concurrency test kills its class's mutants
-        if: success() || failure()
         run: |
           python3 .github/scripts/concurrency_test_kills.py . --self-test
           python3 .github/scripts/concurrency_test_kills.py .
 
-      - name: Upload PIT mutation report
+      - name: Upload the reports of the scoped runs
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: pitest-report-${{ github.run_id }}
-          path: |
-            async-test-lib/target/pit-reports/**
-            async-test-lib/target/pit-concurrency/**
+          name: pit-concurrency
+          path: async-test-lib/target/pit-concurrency/**
           if-no-files-found: warn
           retention-days: 90
 
