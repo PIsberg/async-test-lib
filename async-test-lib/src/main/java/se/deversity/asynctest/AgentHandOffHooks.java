@@ -58,6 +58,18 @@ final class AgentHandOffHooks {
     private AgentHandOffHooks() {
     }
 
+    /**
+     * {@return a short name for a callback or task in a report}: the declaring class for a lambda
+     * or method reference, whose own class name is a generated one, else the simple class name.
+     */
+    private static String callbackLabel(Object function) {
+        String name = function.getClass().getName();
+        int lambda = name.indexOf("$$Lambda");
+        String owner = lambda >= 0 ? name.substring(0, lambda) : name;
+        owner = owner.substring(owner.lastIndexOf('.') + 1);
+        return lambda >= 0 ? "lambda in " + owner : owner;
+    }
+
     /** {@return the pool that may cancel a task given to {@code scheduler}: the one behind a wrapper, which the program may drop} */
     private static WeakReference<ExecutorService> stops(ExecutorService scheduler) {
         return new WeakReference<>(EndedPools.endedInto(scheduler) instanceof ExecutorService behind ? behind : scheduler);
@@ -447,7 +459,7 @@ final class AgentHandOffHooks {
             CompletableFutureCommonPoolBlockingDetector pool =
                     AsyncTestContext.currentCfCommonPoolBlockingDetector();
             if (pool != null) {
-                pool.recordCommonPoolSubmission(this, Thread.currentThread(), AgentConcurrencyUtilHooks.callbackLabel(given()));
+                pool.recordCommonPoolSubmission(this, Thread.currentThread(), callbackLabel(given()));
                 commonPool = true;
             }
             return this;
@@ -712,7 +724,7 @@ final class AgentHandOffHooks {
             CompletableFutureBlockingCallbackDetector callbacks =
                     AsyncTestContext.currentCfBlockingCallbackDetector();
             if (callbacks != null) {
-                callbacks.recordEnterCallback(AgentConcurrencyUtilHooks.callbackLabel(callback()), Thread.currentThread());
+                callbacks.recordEnterCallback(callbackLabel(callback()), Thread.currentThread());
             }
             return lentBefore;
         }

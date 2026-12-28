@@ -24,11 +24,16 @@ import java.io.PrintStream;
 import java.nio.charset.StandardCharsets;
 import java.util.List;
 import java.util.Timer;
+import java.util.concurrent.AbstractExecutorService;
+import java.util.concurrent.BlockingQueue;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ForkJoinPool;
+import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.ScheduledExecutorService;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -190,6 +195,139 @@ class ControlledScheduleOutsideWorkWeavingTest {
         List<String> rounds = rounds();
         assertEquals(2, rounds.size(), rounds.toString());
         assertTrue(rounds.get(0).endsWith("outside=0") && rounds.get(1).endsWith("outside=1"), rounds.toString());
+    }
+
+    /** An executor of a library: the hooks hand it the task as it is, since it may look at it (#2313). */
+    @Test
+    void aTaskOfALibrarysEventLoopIsCounted() throws Throwable {
+        try (EventLoop loop = new EventLoop()) {
+            run(() -> new OutsideWorkBean().racesAnEventLoop(loop));
+        }
+        assertOutside(1);
+    }
+
+    @Test
+    void aTaskSubmittedToALibrarysEventLoopIsCounted() throws Throwable {
+        try (EventLoop loop = new EventLoop()) {
+            run(() -> new OutsideWorkBean().racesASubmittedTask(loop));
+        }
+        assertOutside(1);
+    }
+
+    /** As {@link #aTaskLeftOverFromTheRoundBeforeIsCounted}, on a library's executor. */
+    @Test
+    void aTaskAnEventLoopHasLeftOverIsCounted() throws Throwable {
+        CountDownLatch begun = new CountDownLatch(1);
+        CountDownLatch secondRound = new CountDownLatch(1);
+        AtomicInteger round = new AtomicInteger();
+        OutsideWorkBean bean = new OutsideWorkBean();
+        try (EventLoop loop = new EventLoop()) {
+            AsyncTestRunner.run(config(2), () -> {
+                if (round.incrementAndGet() == 1) {
+                    bean.leavesATaskBehind(loop, () -> {
+                        begun.countDown();
+                        await(secondRound);
+                    });
+                    await(begun);
+                } else {
+                    secondRound.countDown();
+                    bean.meetsWhatWasLeftBehind();
+                }
+            });
+        } finally {
+            secondRound.countDown();
+        }
+        List<String> rounds = rounds();
+        assertEquals(2, rounds.size(), rounds.toString());
+        assertTrue(rounds.get(1).endsWith("outside=1"), rounds.toString());
+    }
+
+    @Test
+    void aTaskThatTheExecutorRunsOnTheWorkerIsPartOfItsTurn() throws Throwable {
+        run(() -> new OutsideWorkBean().racesAnEventLoop(Runnable::run));
+        assertOutside(0);
+    }
+
+    /** A thread the run has nothing to do with looks at a woven field all the while. */
+    @Test
+    void anotherThreadOfTheProgramCostsTheRoundNothing() throws Throwable {
+        OutsideWorkBean other = new OutsideWorkBean();
+        AtomicInteger looks = new AtomicInteger();
+        AtomicBoolean over = new AtomicBoolean();
+        Thread beside = new Thread(() -> {
+            while (!over.get()) {
+                looks.addAndGet(1 + other.looks());
+            }
+        }, "beside");
+        beside.start();
+        try {
+            run(() -> {
+                new OutsideWorkBean().handsOver(task -> { });
+                int before = looks.get();
+                while (looks.get() < before + 2) {
+                    Thread.onSpinWait();
+                }
+            });
+        } finally {
+            over.set(true);
+            beside.join();
+        }
+        assertOutside(0);
+    }
+
+    /** A thread and a queue of its own, as a network library has: nothing of it is woven. */
+    private static final class EventLoop extends AbstractExecutorService {
+
+        private final BlockingQueue<Runnable> tasks = new LinkedBlockingQueue<>();
+        private final Thread thread = new Thread(this::loop, "event-loop");
+        private volatile boolean closed;
+
+        EventLoop() {
+            thread.setDaemon(true);
+            thread.start();
+        }
+
+        private void loop() {
+            try {
+                while (!closed) {
+                    tasks.take().run();
+                }
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+            }
+        }
+
+        @Override
+        public void execute(Runnable task) {
+            tasks.add(task);
+        }
+
+        @Override
+        public void shutdown() {
+            closed = true;
+            thread.interrupt();
+        }
+
+        @Override
+        public List<Runnable> shutdownNow() {
+            shutdown();
+            return List.of();
+        }
+
+        @Override
+        public boolean isShutdown() {
+            return closed;
+        }
+
+        @Override
+        public boolean isTerminated() {
+            return closed && !thread.isAlive();
+        }
+
+        @Override
+        public boolean awaitTermination(long timeout, TimeUnit unit) throws InterruptedException {
+            return thread.join(java.time.Duration.of(timeout, unit.toChronoUnit()));
+        }
     }
 
     private static void await(CountDownLatch latch) {

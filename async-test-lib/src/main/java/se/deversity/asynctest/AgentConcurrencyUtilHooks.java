@@ -150,6 +150,7 @@ import se.deversity.asynctest.diagnostics.UnreachableMaxPoolSizeDetector;
 import se.deversity.asynctest.diagnostics.WeakInstances;
 import se.deversity.asynctest.telemetry.TelemetryRegistry;
 import se.deversity.asynctest.telemetry.ControlledSchedule;
+import se.deversity.asynctest.telemetry.UnwrappedTasks;
 import se.deversity.vibetags.annotations.AIContract;
 import se.deversity.asynctest.AgentHandOffHooks.Handed;
 import se.deversity.asynctest.AgentHandOffHooks.HandedAll;
@@ -5200,18 +5201,6 @@ public final class AgentConcurrencyUtilHooks {
     }
 
     /**
-     * {@return a short name for a callback or task in a report}: the declaring class for a lambda
-     * or method reference, whose own class name is a generated one, else the simple class name.
-     */
-    static String callbackLabel(Object function) {
-        String name = function.getClass().getName();
-        int lambda = name.indexOf("$$Lambda");
-        String owner = lambda >= 0 ? name.substring(0, lambda) : name;
-        owner = owner.substring(owner.lastIndexOf('.') + 1);
-        return lambda >= 0 ? "lambda in " + owner : owner;
-    }
-
-    /**
      * Weaves {@code ExecutorService.submit(Callable)}: submitted to a {@code java.util.concurrent}
      * executor, the task runs as a {@link HandedTask}, so it starts ordered after this call and a
      * get on this thread is ordered after it finished (#741).
@@ -5235,7 +5224,7 @@ public final class AgentConcurrencyUtilHooks {
         MissedSignalDetector.agentScheduleCalling();
         try {
             if (!wrapsInvisibly(receiver, task)) {
-                return followed(receiver, answered(receiver.submit(task))); // a Callable is no drain (#2105)
+                return followed(receiver, answered(receiver.submit(UnwrappedTasks.handing(task)))); // a Callable is no drain (#2105)
             }
             handed = new HandedTask(task).onExecutor(receiver);
             return followed(receiver, answered(Submissions.remember(receiver.submit((Callable<Object>) handed), handed)));
@@ -5276,7 +5265,7 @@ public final class AgentConcurrencyUtilHooks {
         try {
             if (!wrapsInvisibly(receiver, task)) {
                 MissedSignalDetector.agentPassUnseen(gated != null ? gated : carried(task));
-                return followed(receiver, receiver.submit(task));
+                return followed(receiver, receiver.submit(UnwrappedTasks.handing(task)));
             }
             handed = new HandedTask(task).onExecutor(receiver).drains(gated != null ? gated : carried(task));
             return followed(receiver, Submissions.remember(receiver.submit((Runnable) handed), handed));
@@ -5318,7 +5307,7 @@ public final class AgentConcurrencyUtilHooks {
         try {
             if (!wrapsInvisibly(receiver, task)) {
                 MissedSignalDetector.agentPassUnseen(gated != null ? gated : carried(task));
-                return followed(receiver, receiver.submit(task, result));
+                return followed(receiver, receiver.submit(UnwrappedTasks.handing(task), result));
             }
             handed = new HandedTask(task).onExecutor(receiver).drains(gated != null ? gated : carried(task));
             return followed(receiver, Submissions.remember(receiver.submit((Runnable) handed, result), handed));
@@ -5420,7 +5409,7 @@ public final class AgentConcurrencyUtilHooks {
         }
         ScheduledFuture<?> future;
         try {
-            future = handed == null ? receiver.schedule(task, delay, unit)
+            future = handed == null ? receiver.schedule(UnwrappedTasks.handing(task), delay, unit)
                     : Submissions.remember(receiver.schedule((Runnable) handed, delay, unit), handed);
         } catch (RuntimeException | Error e) {
             if (delay > 0) {
@@ -5455,7 +5444,7 @@ public final class AgentConcurrencyUtilHooks {
         MissedSignalDetector.agentScheduleCalling();
         HandedTask handed = scheduled(receiver, task);
         try {
-            return answered(handed == null ? receiver.schedule(task, delay, unit) // a Callable is no drain (#2105)
+            return answered(handed == null ? receiver.schedule(UnwrappedTasks.handing(task), delay, unit) // a Callable is no drain (#2105)
                     : Submissions.remember(receiver.schedule((Callable<Object>) handed, delay, unit), handed));
         } catch (RuntimeException | Error e) {
             MissedSignalDetector.agentScheduleThrew();
@@ -5528,7 +5517,7 @@ public final class AgentConcurrencyUtilHooks {
         ScheduledFuture<?> future;
         try {
             RepeatedTask repeated = repeated(receiver, task);
-            future = repeated == null ? receiver.scheduleAtFixedRate(task, initialDelay, period, unit)
+            future = repeated == null ? receiver.scheduleAtFixedRate(UnwrappedTasks.handing(task), initialDelay, period, unit)
                     : repeated.isBehind(receiver.scheduleAtFixedRate(repeated, initialDelay, period, unit));
         } catch (RuntimeException | Error e) {
             MissedSignalDetector.agentScheduleThrew();
@@ -5577,7 +5566,7 @@ public final class AgentConcurrencyUtilHooks {
         ScheduledFuture<?> future;
         try {
             RepeatedTask repeated = repeated(receiver, task);
-            future = repeated == null ? receiver.scheduleWithFixedDelay(task, initialDelay, delay, unit)
+            future = repeated == null ? receiver.scheduleWithFixedDelay(UnwrappedTasks.handing(task), initialDelay, delay, unit)
                     : repeated.isBehind(receiver.scheduleWithFixedDelay(repeated, initialDelay, delay, unit));
         } catch (RuntimeException | Error e) {
             MissedSignalDetector.agentScheduleThrew();
@@ -5940,7 +5929,7 @@ public final class AgentConcurrencyUtilHooks {
                 return;
             }
             MissedSignalDetector.agentPassUnseen(gated != null ? gated : carried(command));
-            receiver.execute(command);
+            receiver.execute(UnwrappedTasks.handing(command));
             taskTaken(receiver);
         } catch (RejectedExecutionException e) {
             if (handed != null) {
@@ -10245,7 +10234,7 @@ public final class AgentConcurrencyUtilHooks {
         HandedTask handed = collected(receiver, task);
         MissedSignalDetector.agentScheduleCalling(); // a Callable is no drain (#2105)
         try {
-            return answered(handed == null ? receiver.submit(task)
+            return answered(handed == null ? receiver.submit(UnwrappedTasks.handing(task))
                     : Submissions.rememberWeakly(receiver.submit((Callable<Object>) handed), handed));
         } catch (RuntimeException | Error e) {
             MissedSignalDetector.agentScheduleThrew();
@@ -10271,7 +10260,7 @@ public final class AgentConcurrencyUtilHooks {
         HandedTask handed = collected(receiver, task);
         MissedSignalDetector.agentScheduleCalling();
         try {
-            return answered(handed == null ? receiver.submit(task, result)
+            return answered(handed == null ? receiver.submit(UnwrappedTasks.handing(task), result)
                     : Submissions.rememberWeakly(receiver.submit((Runnable) handed, result), handed));
         } catch (RuntimeException | Error e) {
             MissedSignalDetector.agentScheduleThrew();

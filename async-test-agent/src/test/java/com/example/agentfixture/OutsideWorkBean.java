@@ -2,6 +2,7 @@ package com.example.agentfixture;
 
 import java.util.Timer;
 import java.util.TimerTask;
+import java.util.concurrent.Executor;
 import java.util.concurrent.ExecutorCompletionService;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.ForkJoinPool;
@@ -67,6 +68,28 @@ public final class OutsideWorkBean {
             held.run();
             write();
         });
+    }
+
+    /** As {@link #readsWhatAScheduledTaskWrote}, for an executor of a library, such as an event loop. */
+    public void racesAnEventLoop(Executor loop) {
+        loop.execute(this::write);
+        awaitWrite();
+    }
+
+    /** As {@link #racesAnEventLoop}, for a task whose future is wanted. */
+    public void racesASubmittedTask(ExecutorService loop) {
+        loop.submit(this::write);
+        awaitWrite();
+    }
+
+    /** Hands over a task and does not look whether it ran. */
+    public void handsOver(Executor executor) {
+        executor.execute(this::write);
+    }
+
+    /** One look at the field, by whoever asks. */
+    public int looks() {
+        return written;
     }
 
     /** Waits for what {@link #leavesATaskBehind} left. */

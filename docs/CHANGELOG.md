@@ -17,6 +17,10 @@ Releases 1.13.2 and older are in [CHANGELOG-ARCHIVE.md](CHANGELOG-ARCHIVE.md).
   thread dump does not name locks, it says that a deadlock of virtual threads cannot be ruled out, that `useVirtualThreads = false` shows
   one on every JDK, and which log lines have the stacks. It says the same when `-Dasync-test.deadlock.virtual-scan=false` is set.
   `DeadlockDetector.printThreadDump()`, which the finding tells the reader to call, shows virtual threads too.
+- **A controlled round that raced a task on a library's own executor no longer offers its seed as one that replays** (#2313). Under
+  `controlledSchedule = true`, a task a worker handed to an executor outside `java.util.concurrent`, such as the event loop of a network
+  library, was not counted as work outside the schedule: the failure line said `to replay this interleaving`, and the seed need not. It is
+  counted now, as `outside=` in `runner.schedule.round`, once it reaches a call the agent wove.
 
 ## [1.17.0] - 2027-01-01
 

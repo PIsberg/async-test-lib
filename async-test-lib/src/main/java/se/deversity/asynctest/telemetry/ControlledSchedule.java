@@ -14,6 +14,7 @@ import java.util.IdentityHashMap;
 import java.util.Iterator;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.SplittableRandom;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.TimeUnit;
@@ -171,8 +172,9 @@ public final class ControlledSchedule {
      *                 or the body deadlocked
      * @param outside  times work of the run was seen on a thread this round does not control while it
      *                 was open: a scheduled, batch, completion-service or fork/join task or a stage of
-     *                 a future that started (#2297), or work an earlier round left over that reached a
-     *                 woven call (#2308). Not zero, the seed need not replay the round either
+     *                 a future that started (#2297), work an earlier round left over that reached a
+     *                 woven call (#2308), or a task of an executor the agent does not know that did
+     *                 (#2313). Not zero, the seed need not replay the round either
      */
     public record Summary(long seed, long steps, int switches, int escapes, int fallbacks, int outside) {
 
@@ -263,6 +265,8 @@ public final class ControlledSchedule {
     private final long number = NUMBERS.incrementAndGet();
     /** The run this is a round of, as {@link #open(int, long, int, Object)} was told, or {@code null}. */
     private @Nullable Object run;
+    /** What {@link UnwrappedTasks} has for this round's run; empty for a round of no run. */
+    private Set<Class<?>> unwrapped = Set.of();
     /** Volatile: {@link #current} reads it outside the lock, on any thread. */
     private volatile boolean closed;
     /**
@@ -358,6 +362,7 @@ public final class ControlledSchedule {
     public static ControlledSchedule open(int workers, long seed, int depth, Object run) {
         ControlledSchedule schedule = open(workers, seed, depth);
         schedule.run = run;
+        schedule.unwrapped = UnwrappedTasks.of(run);
         ROUNDS.put(run, schedule);
         return schedule;
     }
@@ -406,13 +411,46 @@ public final class ControlledSchedule {
      */
     private static void countLeftOver() {
         Object run = AsyncTestContext.runWorkedFor();
-        ControlledSchedule round = run == null ? null : ROUNDS.get(run);
-        if (round == null) {
+        if (run == null) {
+            countUnwrapped();
             return;
         }
-        Long counted = COUNTED_IN.get();
-        if (counted == null || counted != round.number) {
+        ControlledSchedule round = ROUNDS.get(run);
+        if (round != null && !round.hasCountedThisThread()) {
             round.countOutside();
+        }
+    }
+
+    /** {@return the run whose open round the calling thread is a worker of, {@code null} for none} */
+    static @Nullable Object runOfTheCallingWorker() {
+        Worker worker = OPEN.get() == 0 ? null : current();
+        return worker == null ? null : worker.schedule.run;
+    }
+
+    private boolean hasCountedThisThread() {
+        Long counted = COUNTED_IN.get();
+        return counted != null && counted == number;
+    }
+
+    /**
+     * Counts a task of {@link UnwrappedTasks}, once a round, at a woven call of the thread that runs it, which
+     * nobody knows (#2313). The stack is read only while a round is open whose run handed over such a task, and
+     * not at each point. Any other thread of the program costs the round nothing.
+     */
+    private static void countUnwrapped() {
+        boolean looking = false;
+        for (ControlledSchedule round : ROUNDS.values()) {
+            if (round.unwrapped.isEmpty() || round.hasCountedThisThread()) {
+                continue;
+            }
+            if (!looking && !UnwrappedTasks.looksNow(NUMBERS.get())) {
+                return;
+            }
+            looking = true;
+            if (UnwrappedTasks.runsOneOf(round.unwrapped)) {
+                round.countOutside();
+                return;
+            }
         }
     }
 
