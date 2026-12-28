@@ -3,9 +3,18 @@ package se.deversity.asynctest.telemetry;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
 
-import static org.junit.jupiter.api.Assertions.assertEquals;
+import java.util.concurrent.CyclicBarrier;
+import java.util.concurrent.FutureTask;
+import java.util.concurrent.TimeUnit;
 
-/** Which round, and which threads, {@link ControlledSchedule#workStarting} counts for (#2297). */
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+/**
+ * Which round, and which threads, {@link ControlledSchedule#workStarting} (#2297) and
+ * {@link UnwrappedTasks} (#2313) count for.
+ */
 @Timeout(60)
 class ControlledScheduleOutsideWorkTest {
 
@@ -52,5 +61,157 @@ class ControlledScheduleOutsideWorkTest {
         } finally {
             round.close();
         }
+    }
+
+    /** Nothing says that such a task starts: it is known by its class at its first point, and counted once. */
+    @Test
+    void aTaskHandedOverAsItIsCountsAtItsFirstPoint() throws InterruptedException {
+        Object run = new Object();
+        ControlledSchedule round = ControlledSchedule.open(1, 1L, 3, run);
+        try {
+            round.enter(0);
+            Runnable lambda = () -> {
+                ControlledSchedule.point();
+                ControlledSchedule.point();
+            };
+            elsewhere(lambda);
+            assertEquals(0, round.summary().outside(), "no worker handed it over yet, so it is anybody's");
+            UnwrappedTasks.handing(lambda);
+            elsewhere(ControlledSchedule::point);
+            assertEquals(0, round.summary().outside(), "another task of the program");
+            elsewhere(lambda);
+            assertEquals(1, round.summary().outside());
+            UnwrappedTasks.handing(new Inheriting());
+            elsewhere(new Inheriting());
+            assertEquals(2, round.summary().outside(), "its run() is its superclass's");
+            lambda.run();
+            round.leave();
+            assertEquals(2, round.summary().outside(), "run by the worker, it is part of the worker's turn");
+        } finally {
+            round.close();
+        }
+    }
+
+    /** A task handed over in one round may run in the next one of the same run, and in no other run's. */
+    @Test
+    void aTaskHandedOverAsItIsStaysTheRuns() throws InterruptedException {
+        Object run = new Object();
+        Runnable task = ControlledSchedule::point;
+        ControlledSchedule first = ControlledSchedule.open(1, 1L, 3, run);
+        try {
+            first.enter(0);
+            UnwrappedTasks.handing(task);
+            first.leave();
+        } finally {
+            first.close();
+        }
+        ControlledSchedule others = ControlledSchedule.open(1, 1L, 3, new Object());
+        try {
+            elsewhere(task);
+            assertEquals(0, others.summary().outside());
+            ControlledSchedule next = ControlledSchedule.open(1, 2L, 3, run);
+            try {
+                elsewhere(task);
+                assertEquals(1, next.summary().outside());
+                assertEquals(0, others.summary().outside());
+            } finally {
+                next.close();
+            }
+        } finally {
+            others.close();
+        }
+    }
+
+    /** A thread that is at work in woven code all the while reads its stack a few times and not at each point. */
+    @Test
+    void aBusyThreadLooksLessAndLessOftenUntilThereIsNews() {
+        ControlledSchedule round = ControlledSchedule.open(1, 1L, 3, new Object());
+        try {
+            round.enter(0);
+            int looks = 0;
+            for (int i = 0; i < 1_000; i++) {
+                looks += UnwrappedTasks.looksNow(7) ? 1 : 0;
+            }
+            assertEquals(10, looks, "at points 1, 2, 4 ... 512");
+            assertTrue(UnwrappedTasks.looksNow(8), "a round was opened, which a left-over may meet");
+            UnwrappedTasks.looksNow(8);
+            assertFalse(UnwrappedTasks.looksNow(8), "the third point");
+            UnwrappedTasks.handing((Runnable) ControlledSchedule::point);
+            assertTrue(UnwrappedTasks.looksNow(8), "a task was handed over");
+            round.leave();
+        } finally {
+            round.close();
+        }
+    }
+
+    @Test
+    void aTaskIsSeenOnAThreadThatWasBusyBefore() throws InterruptedException {
+        ControlledSchedule round = ControlledSchedule.open(1, 1L, 3, new Object());
+        try {
+            round.enter(0);
+            Runnable task = UnwrappedTasks.handing(ControlledSchedule::point);
+            CyclicBarrier turn = new CyclicBarrier(2);
+            Thread loop = new Thread(() -> {
+                for (int i = 0; i < 1_000; i++) {
+                    ControlledSchedule.point();
+                }
+                meet(turn);
+                meet(turn);
+                task.run();
+            }, "loop");
+            loop.start();
+            meet(turn);
+            assertEquals(0, round.summary().outside());
+            UnwrappedTasks.handing(task);
+            meet(turn);
+            loop.join();
+            round.leave();
+            assertEquals(1, round.summary().outside());
+        } finally {
+            round.close();
+        }
+    }
+
+    private static void meet(CyclicBarrier turn) {
+        try {
+            turn.await(30, TimeUnit.SECONDS);
+        } catch (Exception e) {
+            throw new IllegalStateException(e);
+        }
+    }
+
+    /** Every pool of the program runs a {@code FutureTask}, so its class does not tell whose it is. */
+    @Test
+    void aTaskOfTheJdksOwnClassIsNobodys() throws InterruptedException {
+        ControlledSchedule round = ControlledSchedule.open(1, 1L, 3, new Object());
+        try {
+            round.enter(0);
+            UnwrappedTasks.handing(new FutureTask<>(() -> null));
+            UnwrappedTasks.handing(null);
+            elsewhere(new FutureTask<>(() -> {
+                ControlledSchedule.point();
+                return null;
+            }));
+            round.leave();
+            assertEquals(0, round.summary().outside());
+        } finally {
+            round.close();
+        }
+    }
+
+    private static void elsewhere(Runnable task) throws InterruptedException {
+        Thread thread = new Thread(() -> task.run(), "elsewhere");
+        thread.start();
+        thread.join();
+    }
+
+    private static class PointsWhenRun implements Runnable {
+        @Override
+        public void run() {
+            ControlledSchedule.point();
+        }
+    }
+
+    private static final class Inheriting extends PointsWhenRun {
     }
 }

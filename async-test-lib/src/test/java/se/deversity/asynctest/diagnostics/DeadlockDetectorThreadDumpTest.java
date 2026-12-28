@@ -6,11 +6,14 @@ import org.junit.jupiter.api.Test;
 import java.io.ByteArrayOutputStream;
 import java.io.PrintStream;
 import java.nio.charset.StandardCharsets;
+import java.util.List;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.CyclicBarrier;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.locks.ReentrantLock;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
@@ -133,6 +136,171 @@ class DeadlockDetectorThreadDumpTest {
         }
     }
 
+    /**
+     * #2312. `@AsyncTest` runs its workers on virtual threads unless told otherwise, and
+     * {@code ThreadMXBean} reports none of them: the dump said that there was no deadlock. Where the
+     * JDK's own dump names the locks (25 and later) the cycle is drawn, and where it does not (21 to
+     * 24) the dump says that nobody could tell. Both name the two threads and where they stand.
+     */
+    @Test
+    @DisplayName("a deadlock of the run's virtual threads is drawn, or said to be out of this JDK's sight")
+    void aDeadlockOfVirtualThreadsIsNotDenied() throws Exception {
+        DeadlockDetector run = new DeadlockDetector();
+        run.enableVirtualThreadScan();
+        try (Deadlock own = new Deadlock(Thread.ofVirtual(), "virtual-a", "virtual-b")) {
+            run.attributeTo(own::has, () -> true);
+            String dump = dump(run::printRunThreadDump);
+
+            assertFalse(dump.contains("No circular deadlocks detected"), "there is one: " + dump);
+            String stacks = between(dump, "--- Virtual Threads ---", "=== LOCK ANALYSIS ===");
+            assertTrue(stacks.contains("\"virtual-a\" virtual Id=") && stacks.contains("\"virtual-b\" virtual Id="), dump);
+            assertTrue(stacks.contains("DeadlockDetectorThreadDumpTest"), "with the line each one stands on: " + dump);
+            if (DeadlockDetector.canSeeVirtualThreadDeadlocks()) {
+                assertTrue(dump.contains("Application threads are deadlocked"), dump);
+                assertTrue(dump.contains("*** CIRCULAR DEADLOCK DETECTED ***"), dump);
+                String drawn = between(dump, "CIRCULAR DEADLOCK GRAPH", "=== DETAILED");
+                assertTrue(drawn.contains("Cycle #1:") && drawn.contains("(CYCLE START)"), dump);
+                assertTrue(drawn.contains("\"virtual-a\"") && drawn.contains("\"virtual-b\""), dump);
+                assertTrue(drawn.contains("waiting for lock: java.util.concurrent.locks.ReentrantLock"), dump);
+            } else {
+                assertFalse(dump.contains("Application threads are deadlocked"), dump);
+                assertTrue(dump.contains("No circular deadlock among platform threads"), dump);
+                assertTrue(dump.contains("cannot be ruled out"), dump);
+                assertTrue(dump.contains("useVirtualThreads = false"), "and says how to find out: " + dump);
+            }
+        }
+    }
+
+    @Test
+    @DisplayName("a deadlock of virtual threads that is not this run's is named, and not drawn as its own")
+    void aDeadlockOfOtherVirtualThreadsIsNotTheRuns() throws Exception {
+        DeadlockDetector run = new DeadlockDetector();
+        run.enableVirtualThreadScan();
+        run.attributeTo(id -> false, () -> true);
+        try (Deadlock ignored = new Deadlock(Thread.ofVirtual(), "beside-v-a", "beside-v-b")) {
+            String dump = dump(run::printRunThreadDump);
+
+            assertFalse(dump.contains("*** CIRCULAR DEADLOCK DETECTED ***"), dump);
+            assertFalse(between(dump, "=== RAW", "=== LOCK ANALYSIS ===").contains("beside-v-a"),
+                    "another run's threads are not this run's to list: " + dump);
+            assertEquals(DeadlockDetector.canSeeVirtualThreadDeadlocks(), dump.contains("  \"beside-v-a\" (Thread-"),
+                    "this run may wait for a lock that one of them holds: " + dump);
+        }
+    }
+
+    @Test
+    @DisplayName("a run on virtual threads that did not deadlock lists the ones that wait")
+    void aWaitingVirtualThreadIsListed() throws Exception {
+        DeadlockDetector run = new DeadlockDetector();
+        run.enableVirtualThreadScan();
+        CountDownLatch never = new CountDownLatch(1);
+        Thread waiter = Thread.ofVirtual().name("virtual-waiter").start(() -> {
+            try {
+                never.await();
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+            }
+        });
+        run.attributeTo(id -> id == waiter.threadId(), () -> true);
+        try {
+            while (waiter.getState() != Thread.State.WAITING) {
+                Thread.onSpinWait();
+            }
+            String dump = dump(run::printRunThreadDump);
+
+            assertTrue(dump.contains("\"virtual-waiter\" virtual Id=" + waiter.threadId()), dump);
+            assertEquals(DeadlockDetector.canSeeVirtualThreadDeadlocks(),
+                    dump.contains("No circular deadlocks detected, but test timed out."),
+                    "said only where somebody looked at virtual threads: " + dump);
+            assertEquals(DeadlockDetector.canSeeVirtualThreadDeadlocks(), dump.contains("virtual-waiter (WAITING)"), dump);
+        } finally {
+            waiter.interrupt();
+            waiter.join(5_000);
+        }
+    }
+
+    @Test
+    @DisplayName("a dump that was told not to look at virtual threads does not speak for them")
+    void aScanThatIsSwitchedOffIsSaid() {
+        String before = System.getProperty(DeadlockDetector.VIRTUAL_SCAN_PROPERTY);
+        System.setProperty(DeadlockDetector.VIRTUAL_SCAN_PROPERTY, "false");
+        try {
+            DeadlockDetector run = new DeadlockDetector();
+            run.enableVirtualThreadScan();
+            String dump = dump(run::printRunThreadDump);
+
+            assertTrue(dump.contains("No circular deadlock among platform threads"), dump);
+            assertTrue(dump.contains("-D" + DeadlockDetector.VIRTUAL_SCAN_PROPERTY + "=false"), dump);
+            assertFalse(dump.contains("--- Virtual Threads ---"), dump);
+        } finally {
+            if (before == null) {
+                System.clearProperty(DeadlockDetector.VIRTUAL_SCAN_PROPERTY);
+            } else {
+                System.setProperty(DeadlockDetector.VIRTUAL_SCAN_PROPERTY, before);
+            }
+        }
+    }
+
+    /** What the finding tells the reader to call has to show the deadlock that the finding is about. */
+    @Test
+    @DisplayName("the whole JVM's dump draws a deadlock of virtual threads where the JDK shows one")
+    void theWholeDumpShowsVirtualThreadsToo() throws Exception {
+        try (Deadlock ignored = new Deadlock(Thread.ofVirtual(), "whole-a", "whole-b")) {
+            String dump = dump(DeadlockDetector::printThreadDump);
+
+            assertTrue(dump.contains("\"whole-a\" virtual Id=") && dump.contains("\"whole-b\" virtual Id="), dump);
+            assertEquals(DeadlockDetector.canSeeVirtualThreadDeadlocks(),
+                    dump.contains("  [Thread-") && dump.contains(" \"whole-a\"]"), dump);
+        }
+    }
+
+    /** The drawing on a JDK that cannot see the cycle itself, from a dump that JDK 27 wrote. */
+    @Test
+    @DisplayName("a captured JDK 27 dump is drawn with each thread, its lock and the holder")
+    void aCapturedDumpIsDrawn() {
+        String json = VirtualThreadLockGraphTest.fixture("virtual-thread-deadlock-jdk27.json");
+        List<VirtualThreadLockGraph.Cycle> cycles = VirtualThreadLockGraph.scanDump(json).orElseThrow();
+        VirtualThreadLockGraph.Cycle cycle = cycles.get(0);
+        VirtualThreadDump virtual = VirtualThreadDump.of(VirtualThreadLockGraph.parse(json), id -> true, cycles, List.of());
+
+        String dump = dump(() -> DeadlockDetector.printThreadDump(ids -> new long[0], virtual));
+
+        String drawn = between(dump, "CIRCULAR DEADLOCK GRAPH", "=== DETAILED");
+        assertTrue(drawn.contains("  [Thread-" + cycle.threadIds().get(0) + " \"" + cycle.threadNames().get(0) + "\"]\n"
+                + "     │   waiting for lock: " + cycle.monitors().get(0) + "\n"
+                + "     ▼   held by lock owner: Thread-" + cycle.threadIds().get(1) + "\n"), dump);
+        assertTrue(drawn.contains("Cycle #" + cycles.size() + ":"), "every cycle of the dump, numbered: " + dump);
+        assertFalse(dump.contains("No circular deadlock"), dump);
+    }
+
+    @Test
+    @DisplayName("a run with very many virtual threads lists some of them, those in a cycle first")
+    void aStressRunsDumpStaysReadable() {
+        List<VirtualThreadLockGraph.DumpedThread> many = new java.util.ArrayList<>();
+        for (int i = 0; i < 1_000; i++) {
+            many.add(new VirtualThreadLockGraph.DumpedThread(String.valueOf(100 + i), "many-" + i, true, null,
+                    List.of(), "WAITING", List.of("Some.frame(Some.java:1)"), null, null));
+        }
+        VirtualThreadLockGraph.Cycle cycle = new VirtualThreadLockGraph.Cycle(
+                List.of("many-998", "many-999"), List.of("1098", "1099"), List.of("x", "y"));
+        VirtualThreadDump virtual = VirtualThreadDump.of(many, id -> true, List.of(cycle), List.of());
+
+        String raw = between(dump(() -> DeadlockDetector.printThreadDump(ids -> new long[0], virtual)),
+                "--- Virtual Threads ---", "=== LOCK ANALYSIS ===");
+
+        assertTrue(raw.contains("\"many-998\"") && raw.contains("\"many-999\""), "the deadlocked ones: " + raw);
+        assertEquals(VirtualThreadDump.LISTED, raw.split(" virtual Id=", -1).length - 1);
+        assertTrue(raw.contains("and " + (1_000 - VirtualThreadDump.LISTED) + " more"), raw);
+        assertTrue(raw.contains("Thread.dump_to_file"), "and how to get them all: " + raw);
+    }
+
+    private static String between(String dump, String from, String to) {
+        int start = dump.indexOf(from);
+        int end = dump.indexOf(to, Math.max(start, 0));
+        assertTrue(start >= 0 && end > start, "expected '" + from + "' and then '" + to + "' in: " + dump);
+        return dump.substring(start, end).replace(System.lineSeparator(), "\n");
+    }
+
     /** Two threads that wait for each other's lock from the constructor's return until {@link #close}. */
     private static final class Deadlock implements AutoCloseable {
 
@@ -140,11 +308,15 @@ class DeadlockDetectorThreadDumpTest {
         private final Thread other;
 
         Deadlock(String oneName, String otherName) {
+            this(Thread.ofPlatform().daemon(), oneName, otherName);
+        }
+
+        Deadlock(Thread.Builder threads, String oneName, String otherName) {
             ReentrantLock first = new ReentrantLock();
             ReentrantLock second = new ReentrantLock();
             CyclicBarrier bothHold = new CyclicBarrier(2);
-            one = deadlocker(oneName, first, second, bothHold);
-            other = deadlocker(otherName, second, first, bothHold);
+            one = threads.name(oneName).unstarted(deadlocker(first, second, bothHold));
+            other = threads.name(otherName).unstarted(deadlocker(second, first, bothHold));
             one.start();
             other.start();
             long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10);
@@ -152,6 +324,10 @@ class DeadlockDetectorThreadDumpTest {
                 assertTrue(System.nanoTime() < deadline, "the two threads never deadlocked");
                 Thread.onSpinWait();
             }
+        }
+
+        boolean has(long threadId) {
+            return one.threadId() == threadId || other.threadId() == threadId;
         }
 
         @Override
@@ -163,8 +339,8 @@ class DeadlockDetectorThreadDumpTest {
         }
     }
 
-    private static Thread deadlocker(String name, ReentrantLock mine, ReentrantLock theirs, CyclicBarrier bothHold) {
-        Thread thread = new Thread(() -> {
+    private static Runnable deadlocker(ReentrantLock mine, ReentrantLock theirs, CyclicBarrier bothHold) {
+        return () -> {
             try {
                 mine.lockInterruptibly();
                 try {
@@ -177,8 +353,6 @@ class DeadlockDetectorThreadDumpTest {
             } catch (Exception e) {
                 Thread.currentThread().interrupt();
             }
-        }, name);
-        thread.setDaemon(true);
-        return thread;
+        };
     }
 }

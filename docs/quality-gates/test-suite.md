@@ -128,11 +128,13 @@ full mutation matrix `mutations.xml` names only the first test to kill a mutant,
 `LicenseGuard`'s mutants, 42% of `LicenseValidationCache`'s, 38% of `ConcurrencyRunner`'s and 6% of
 `AsyncTestContext`'s and `DetectorRegistry`'s, whose mutants sit mostly in per-detector accessors a
 ThreadLocal test never reaches. Adding `RendezvousTest` beside `AsyncTestContextTest` on 2026-10-06
-raised `AsyncTestContext` to 21% (109/512, 78 of the kills its own). Floors sit 5 to 10 points under those numbers. Verified by
+raised `AsyncTestContext` to 21% (109/512, 78 of the kills its own). `LicenseValidationCache` then grew a
+retry that its test never reached, and fell to 28% (12/42) under a floor of 32%;
+`LicenseValidationCacheWaitingReadersDogfoodTest`, whose readers ask before anyone has written, brought it to
+64% (27/42, 2026-12-28, #2316). Floors sit 5 to 10 points under those numbers. Verified by
 weakening `LicenseGuardGateOnceDogfoodTest` so it no longer asserts that the provider was asked
 once: `LicenseGuard` falls to 22% and the check names it. A scoped run scores below the pom's 76%
-suite threshold by design, and that threshold is a POM literal that `-DmutationThreshold` cannot
-lower, so the script judges the fresh report rather than Maven's exit code.
+suite threshold by design, so the script passes `-Dpit.mutationThreshold=0` and judges the fresh report.
 
 ## License guard
 

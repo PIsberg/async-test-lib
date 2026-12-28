@@ -127,11 +127,15 @@ public class AtomicityValidator implements RoundScoped {
          */
         final int @Nullable [] ownerLocks;
 
+        /** Whether this is a read whose answer only decides whether to look again (#2292). */
+        final boolean waiting;
+
         FieldAccessRecord(long threadId, boolean write, long epoch, boolean ownerKnown,
                           int identity, long fingerprint, int ownMonitor, int methodMonitor,
                           boolean exclusivePhase, int storedIdentity, int generation,
                           int instance, HappensBefore.@Nullable Stamp stamp,
-                          int @Nullable [] ownerLocks) {
+                          int @Nullable [] ownerLocks, boolean waiting) {
+            this.waiting = waiting;
             this.threadId = threadId;
             this.write = write;
             this.epoch = epoch;
@@ -722,8 +726,8 @@ public class AtomicityValidator implements RoundScoped {
      * {@code lockCoveredTheRound}, {@code safePublication} and {@code oneConstant}, the lockset's
      * own answers; {@code sameComputedValue}, a single-check cache whose stores agreed (#1252); {@code postShareLock}, {@code hintReadsConfirmed}, {@code settledCache} and
      * {@code ownershipGenerationsAgree}, the per-instance excuses; {@code happensBefore} and
-     * {@code orderedOrLocked}, the ordering rules; {@code volatileSingleWriter}; and {@code volatileBlindWrites}, a
-     * volatile field the round only wrote (#1296). One key counts
+     * {@code orderedOrLocked}, the ordering rules; {@code volatileSingleWriter}; {@code volatileBlindWrites}, a
+     * volatile field the round only wrote (#1296); and {@code volatileTurns}, one each thread wrote after it waited (#2292). One key counts
      * accesses rather than groups: {@code constructionDropped}, the accesses of an object built
      * before a corroborated hand-off, which leave the analysis before grouping.
      *
@@ -812,6 +816,9 @@ public class AtomicityValidator implements RoundScoped {
      * {@code FieldAccessWeaver.SINGLE_CHECK_CACHE}.
      */
     private static final int SINGLE_CHECK_CACHE = Integer.MIN_VALUE + 1;
+
+    /** Tag of a volatile read that only waits, in a loop that does nothing but look (#2292). The agent's {@code FieldAccessWeaver.WAITING_READ}. */
+    private static final int WAITING_READ = Integer.MIN_VALUE + 2;
 
     /** No store has cached a value yet. Outside the range of an {@code int}, like {@link #NOT_A_CACHE}. */
     private static final long NO_CACHED_VALUE_YET = Long.MIN_VALUE;
@@ -1299,7 +1306,7 @@ public class AtomicityValidator implements RoundScoped {
         record(fieldName, value, isWrite, threadId, null, false, lockFingerprint, identity,
                 ownMonitor, methodMonitor, exclusive,
                 constantTag == SINGLE_CHECK_CACHE ? 0 : storedIdentity, generation, instance,
-                stamp != null ? stamp : stampIfOwn(threadId), epochOf(round));
+                stamp != null ? stamp : stampIfOwn(threadId), epochOf(round), !isWrite && constantTag == WAITING_READ);
     }
 
     /** How far back {@link #coalescedIntoARun} looks in a field's history. */
@@ -1368,6 +1375,7 @@ public class AtomicityValidator implements RoundScoped {
                 && one.fingerprint == other.fingerprint && one.ownMonitor == other.ownMonitor
                 && one.methodMonitor == other.methodMonitor && one.exclusivePhase == other.exclusivePhase
                 && one.generation == other.generation && one.storedIdentity == other.storedIdentity
+                && one.waiting == other.waiting
                 && java.util.Arrays.equals(one.ownerLocks, other.ownerLocks);
     }
 
@@ -1393,14 +1401,14 @@ public class AtomicityValidator implements RoundScoped {
         // agent-fed path so the two models intersect when mixed on the same receiver.
         int identity = owner != null ? System.identityHashCode(owner) : 0;
         record(fieldName, value, isWrite, threadId, owner, ownerKnown, lockFingerprint, identity,
-                0, 0, false, 0, 0, instanceOf(owner), stampIfOwn(threadId), invocationEpoch.get());
+                0, 0, false, 0, 0, instanceOf(owner), stampIfOwn(threadId), invocationEpoch.get(), false);
     }
 
     private void record(String fieldName, @Nullable Object value, boolean isWrite, long threadId,
                         @Nullable Object owner, boolean ownerKnown, long lockFingerprint,
                         int identity, int ownMonitor, int methodMonitor, boolean exclusivePhase,
                         int storedIdentity, int generation, int instance,
-                        HappensBefore.@Nullable Stamp stamp, long epoch) {
+                        HappensBefore.@Nullable Stamp stamp, long epoch, boolean waiting) {
         if (!enabled || fieldName == null || fieldName.isBlank()) {
             return;
         }
@@ -1430,7 +1438,7 @@ public class AtomicityValidator implements RoundScoped {
             FieldAccessRecord access = new FieldAccessRecord(threadId, isWrite, epoch,
                     ownerKnown, identity, lockFingerprint, ownMonitor, methodMonitor,
                     exclusivePhase, isWrite ? storedIdentity : 0, generation, instance, stamp,
-                    ownerLocks);
+                    ownerLocks, waiting);
             if (isWrite || !coalescedIntoARun(history, access)) {
                 if (storedRecords.get() >= recordCap) {
                     // Past the bound a record is dropped and counted, not kept: a shared object that
@@ -1798,7 +1806,7 @@ public class AtomicityValidator implements RoundScoped {
                 judged.add(new FieldAccessRecord(access.threadId, access.write, access.epoch,
                         access.ownerKnown, access.identity, access.fingerprint, access.ownMonitor,
                         access.methodMonitor, false, access.storedIdentity, access.generation,
-                        access.instance, access.stamp, access.ownerLocks));
+                        access.instance, access.stamp, access.ownerLocks, access.waiting));
             } else {
                 judged.add(access);
             }
@@ -2163,6 +2171,11 @@ public class AtomicityValidator implements RoundScoped {
          * is no window for another thread to change the state in, and nothing to lose but the
          * order of the stores, which a volatile defines. A plain field keeps its finding: its writes
          * are unordered, whatever the line is called.
+         *
+         * <p>A volatile field several threads wrote, each when its turn had come (#2292): the ticket a lock serves, the
+         * phase of a barrier, a flag that one thread sets and another clears. Whoever waited found old values on the way,
+         * and stored nothing for them. Without the reads that only waited, every store comes after the one before it. Two
+         * threads that end their wait at the same value and both store keep the finding: nothing orders the two stores.
          */
         private @Nullable String volatileExcuse(@Nullable FieldGuard locks, List<FieldAccessRecord> round,
                                                 RoundShape shape) {
@@ -2174,6 +2187,10 @@ public class AtomicityValidator implements RoundScoped {
             }
             if (!shape.hasRead()) {
                 return "volatileBlindWrites";
+            }
+            List<FieldAccessRecord> decisive = round.stream().filter(access -> !access.waiting).toList();
+            if (decisive.size() < round.size() && HappensBefore.everyConflictOrdered(decisive, true)) {
+                return "volatileTurns";
             }
             return null;
         }

@@ -17,6 +17,7 @@ import java.util.function.BooleanSupplier;
 import java.util.function.LongPredicate;
 import java.util.function.UnaryOperator;
 import java.util.stream.Collectors;
+import java.util.stream.LongStream;
 
 import org.jspecify.annotations.Nullable;
 
@@ -92,6 +93,13 @@ public class DeadlockDetector {
      */
     private volatile boolean virtualScanEnabled;
 
+    /**
+     * Why nobody can look for a deadlock of the run's virtual threads, as a sentence, or null when
+     * somebody can or the run has none. The dump of a timed-out run says it instead of "no deadlock"
+     * (#2312).
+     */
+    private volatile @Nullable String virtualThreadsUnseen;
+
     /** Whether a thread id is one of the run's threads; null reports every new cycle (#1385). */
     private volatile @Nullable LongPredicate runThreads;
 
@@ -153,10 +161,12 @@ public class DeadlockDetector {
      */
     public void enableVirtualThreadScan() {
         if (!Boolean.parseBoolean(System.getProperty(VIRTUAL_SCAN_PROPERTY, "true"))) {
+            virtualThreadsUnseen = "-D" + VIRTUAL_SCAN_PROPERTY + "=false switched off the look at them.";
             return;
         }
         firstNewThreadId = Thread.ofVirtual().unstarted(() -> { }).threadId();
         virtualScanEnabled = VirtualThreadLockGraph.canSeeMonitors();
+        virtualThreadsUnseen = virtualScanEnabled ? null : VirtualThreadDump.thisJdkCannotTell();
     }
 
     /**
@@ -197,9 +207,13 @@ public class DeadlockDetector {
      * Prints every thread's stack, then a lock analysis that draws each deadlock cycle the JVM
      * reports and, when it reports none, lists the threads that were blocked or waiting. The whole
      * JVM's, whoever deadlocked; a run that timed out prints {@link #printRunThreadDump()}.
+     *
+     * <p>Virtual threads are part of it: up to {@value VirtualThreadDump#LISTED} are listed, and a
+     * cycle among them is drawn where {@link #canSeeVirtualThreadDeadlocks()}. Where not, the dump
+     * says that it cannot tell (#2312).
      */
     public static void printThreadDump() {
-        printThreadDump(ids -> ids);
+        printThreadDump(ids -> ids, VirtualThreadDump.ofTheJvm());
     }
 
     /**
@@ -210,14 +224,48 @@ public class DeadlockDetector {
      * earlier test left behind or a run beside this one caused, are named at the end instead: they
      * are not why this run timed out, unless it waits for a lock one of them holds.
      *
+     * <p>For a run on virtual threads it lists those of the run and draws their cycles too, or says
+     * that this JDK cannot tell (#2312).
+     *
      * @since 1.17.0
      */
     public void printRunThreadDump() {
-        printThreadDump(this::reportable);
+        printThreadDump(this::reportable, virtualThreadsOfTheRun());
     }
 
-    /** Prints the dump; {@code own} picks, of the deadlocked thread ids, those the verdict is about. */
-    private static void printThreadDump(UnaryOperator<long[]> own) {
+    /**
+     * {@return the run's virtual threads and their cycles, or none when the scan was never asked for,
+     * as on a run whose workers are platform threads}
+     */
+    private VirtualThreadDump virtualThreadsOfTheRun() {
+        String unseen = virtualThreadsUnseen;
+        if (firstNewThreadId == Long.MAX_VALUE) {
+            return unseen == null ? VirtualThreadDump.NONE : VirtualThreadDump.unseen(List.of(), id -> false, unseen);
+        }
+        LongPredicate owns = runThreads;
+        boolean aloneInTheJvm = !otherRunsOverlapped.getAsBoolean();
+        LongPredicate ofTheRun = id -> (owns != null && owns.test(id)) || (aloneInTheJvm && id >= firstNewThreadId);
+        try (ThreadDumpSweep ignored = ThreadDumpSweep.open()) {
+            List<VirtualThreadLockGraph.DumpedThread> all = VirtualThreadLockGraph.threads();
+            if (unseen != null) {
+                return VirtualThreadDump.unseen(all, ofTheRun, unseen);
+            }
+            List<VirtualThreadLockGraph.Cycle> own = new ArrayList<>();
+            List<VirtualThreadLockGraph.Cycle> elsewhere = new ArrayList<>();
+            for (VirtualThreadLockGraph.Cycle cycle : VirtualThreadLockGraph.scan().orElse(List.of())) {
+                (reportable(cycle) ? own : elsewhere).add(cycle);
+            }
+            return VirtualThreadDump.of(all, ofTheRun, own, elsewhere);
+        }
+    }
+
+    /**
+     * Prints the dump.
+     *
+     * @param own     picks, of the deadlocked platform thread ids, those the verdict is about
+     * @param virtual the virtual threads, and the cycles among them the verdict is about
+     */
+    static void printThreadDump(UnaryOperator<long[]> own, VirtualThreadDump virtual) {
         ThreadMXBean threadMXBean = ManagementFactory.getThreadMXBean();
 
         System.err.println("\n=======================================================");
@@ -229,7 +277,7 @@ public class DeadlockDetector {
         long[] found = threadMXBean.findDeadlockedThreads();
         long[] everyDeadlocked = found == null ? NO_THREADS : found;
         long[] deadlockedThreads = own.apply(everyDeadlocked);
-        boolean deadlocked = deadlockedThreads.length > 0;
+        boolean deadlocked = deadlockedThreads.length > 0 || !virtual.cycles().isEmpty();
 
         // Only a cycle the JVM reports is a deadlock. Said before asking, the CRITICAL line opened
         // every timeout's dump, a slow but correct body included, and contradicted both the
@@ -244,24 +292,24 @@ public class DeadlockDetector {
         for (ThreadInfo threadInfo : threadInfos) {
             System.err.println(threadInfo.toString());
         }
+        virtual.printStacks();
 
         System.err.println("\n=== LOCK ANALYSIS ===\n");
         if (deadlocked) {
-            printDeadlock(deadlockedThreads, threadInfos);
+            printDeadlock(deadlockedThreads, threadInfos, virtual);
         } else {
-            printTimeoutWithoutDeadlock(threadInfos);
+            printTimeoutWithoutDeadlock(threadInfos, virtual);
         }
-        if (deadlockedThreads.length < everyDeadlocked.length) {
-            printDeadlockedElsewhere(everyDeadlocked, deadlockedThreads, threadInfos);
-        }
+        printDeadlockedElsewhere(everyDeadlocked, deadlockedThreads, threadInfos, virtual);
 
         System.err.println("\n=======================================================\n");
     }
 
     /** Draws each cycle among {@code deadlockedThreads}, then every deadlocked thread's lock chain. */
-    private static void printDeadlock(long[] deadlockedThreads, ThreadInfo[] threadInfos) {
+    private static void printDeadlock(long[] deadlockedThreads, ThreadInfo[] threadInfos, VirtualThreadDump virtual) {
         System.err.println("*** CIRCULAR DEADLOCK DETECTED ***");
-        System.err.println("Deadlocked threads: " + Arrays.toString(deadlockedThreads));
+        System.err.println("Deadlocked threads: " + Arrays.toString(LongStream.concat(Arrays.stream(deadlockedThreads),
+                virtual.cycles().stream().flatMapToLong(cycle -> Arrays.stream(idsOf(cycle.threadIds())))).toArray()));
         System.err.println();
 
         Map<Long, ThreadInfo> threadMap = new HashMap<>();
@@ -289,6 +337,7 @@ public class DeadlockDetector {
             printCycle(cycleNum, cycle);
             cycleNum++;
         }
+        virtual.printCycles(cycleNum);
 
         System.err.println("=== DETAILED DEADLOCKED THREAD INFOS ===\n");
         for (long threadId : deadlockedThreads) {
@@ -296,6 +345,9 @@ public class DeadlockDetector {
             if (ti != null) {
                 printLockChain(ti, threadMap);
             }
+        }
+        if (!virtual.cycles().isEmpty()) {
+            System.err.println("The stacks of the deadlocked virtual threads are above, first under 'Virtual Threads'.");
         }
     }
 
@@ -343,9 +395,17 @@ public class DeadlockDetector {
     }
 
     /** Lists the threads that were blocked or waiting when a run timed out with no deadlock to draw. */
-    private static void printTimeoutWithoutDeadlock(ThreadInfo[] threadInfos) {
-        System.err.println("No circular deadlocks detected, but test timed out.");
-        System.err.println("Possible causes: Thread starvation, livelock, or infinite loops.\n");
+    private static void printTimeoutWithoutDeadlock(ThreadInfo[] threadInfos, VirtualThreadDump virtual) {
+        if (virtual.unseen() == null) {
+            System.err.println("No circular deadlocks detected, but test timed out.");
+            System.err.println("Possible causes: Thread starvation, livelock, or infinite loops.\n");
+        } else {
+            System.err.println("No circular deadlock among platform threads, but test timed out.");
+            System.err.println("A deadlock of virtual threads cannot be ruled out. " + virtual.unseen());
+            System.err.println("With @AsyncTest(useVirtualThreads = false) such a deadlock is drawn here on every JDK.");
+            System.err.println("The log has the stack of each worker that is still stuck, as runner.quiesce.stuck-worker.");
+            System.err.println("Possible causes: Deadlocked virtual threads, thread starvation, livelock, or infinite loops.\n");
+        }
 
         System.err.println("--- Blocked/Waiting Threads ---");
         for (ThreadInfo ti : threadInfos) {
@@ -361,20 +421,31 @@ public class DeadlockDetector {
                 }
             }
         }
+        virtual.printWaiting();
     }
 
-    /** Names the threads of {@code every} that are not in {@code own}: deadlocked, and not by this run. */
-    private static void printDeadlockedElsewhere(long[] every, long[] own, ThreadInfo[] threadInfos) {
-        System.err.println();
-        System.err.println((every.length - own.length) + " deadlocked thread(s) in this JVM are not this run's:"
-                + " an earlier test left them behind, or a run beside this one deadlocked them.");
-        System.err.println("They never release the locks they hold, so whatever waits for one of those waits forever.");
+    /**
+     * Names the threads of {@code every} that are not in {@code own}, and the virtual ones of a cycle
+     * that is not this run's: deadlocked, and not by this run. Prints nothing when there are none.
+     */
+    private static void printDeadlockedElsewhere(long[] every, long[] own, ThreadInfo[] threadInfos,
+                                                 VirtualThreadDump virtual) {
+        List<String> others = new ArrayList<>();
         for (ThreadInfo ti : threadInfos) {
             long id = ti.getThreadId();
             if (contains(every, id) && !contains(own, id)) {
-                System.err.println("  \"" + ti.getThreadName() + "\" (Thread-" + id + ") waiting for " + ti.getLockName());
+                others.add("  \"" + ti.getThreadName() + "\" (Thread-" + id + ") waiting for " + ti.getLockName());
             }
         }
+        others.addAll(virtual.deadlockedElsewhere());
+        if (others.isEmpty()) {
+            return;
+        }
+        System.err.println();
+        System.err.println(others.size() + " deadlocked thread(s) in this JVM are not this run's:"
+                + " an earlier test left them behind, or a run beside this one deadlocked them.");
+        System.err.println("They never release the locks they hold, so whatever waits for one of those waits forever.");
+        others.forEach(System.err::println);
     }
 
     private static boolean contains(long[] ids, long id) {
@@ -416,7 +487,8 @@ public class DeadlockDetector {
      * Returns true if a deadlock is detected.
      *
      * <p>This is a JVM-wide snapshot: unlike {@link #analyze()}, it also reports deadlocks
-     * that predate any particular detector instance.
+     * that predate any particular detector instance. Platform threads only: a cycle with a virtual
+     * thread in it is not seen here on any JDK, and {@link #printThreadDump()} draws it.
      *
      * @return {@code true} when a lock-order cycle was observed
      */
@@ -548,19 +620,26 @@ public class DeadlockDetector {
         }
         List<VirtualThreadLockGraph.Cycle> reportable = new ArrayList<>();
         for (VirtualThreadLockGraph.Cycle cycle : scan.get()) {
-            if (formedAfter(cycle, firstNewThreadId) && belongsToThisRun(idsOf(cycle.threadIds()))) {
+            if (reportable(cycle)) {
                 reportable.add(cycle);
             }
         }
         return reportable;
     }
 
+    /** {@return whether this run introduced a cycle and owns it} */
+    private boolean reportable(VirtualThreadLockGraph.Cycle cycle) {
+        return formedAfter(cycle, firstNewThreadId) && belongsToThisRun(idsOf(cycle.threadIds()));
+    }
+
     /** {@return the dump's tids as thread ids, any that is not a number left out} */
     private static long[] idsOf(List<String> tids) {
-        return tids.stream()
-                .filter(tid -> !tid.isEmpty() && tid.chars().allMatch(Character::isDigit))
-                .mapToLong(Long::parseLong)
-                .toArray();
+        return tids.stream().mapToLong(DeadlockDetector::idOf).filter(id -> id >= 0).toArray();
+    }
+
+    /** {@return the dump's tid as a thread id, or -1 when it is not a number} */
+    static long idOf(String tid) {
+        return !tid.isEmpty() && tid.chars().allMatch(Character::isDigit) ? Long.parseLong(tid) : -1;
     }
 
     public static class DeadlockReport {

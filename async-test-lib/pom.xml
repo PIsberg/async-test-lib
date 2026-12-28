@@ -25,6 +25,13 @@
         </license>
     </licenses>
 
+    <properties>
+        <!-- The mutation score the weekly run has to reach (see the pitest configuration below). A property,
+             because a literal there beats -DmutationThreshold: a shard of mutation.yml and a run scoped to
+             one class pass 0, since their score is not the library's (#2315). -->
+        <pit.mutationThreshold>76</pit.mutationThreshold>
+    </properties>
+
     <dependencies>
         <dependency>
             <groupId>org.apiguardian</groupId>
@@ -240,8 +247,10 @@
             </plugin>
             <!-- PITest mutation testing — run on demand:
                  mvn test-compile org.pitest:pitest-maven:mutationCoverage
-                 Full run ≈ 2h (the e2e engine tier is included in the measurement; a scoped
-                 run via -DtargetClasses=... takes ~1-2 min). -->
+                 A full run takes more than 5 h on a 4-core runner, which is why mutation.yml splits it
+                 (#2315); the e2e engine tier is included in the measurement. A run scoped with
+                 -DtargetClasses=... still runs every test once first, about 10 minutes; with
+                 -DtargetTests=... as well it takes one to three. -->
             <plugin>
                 <groupId>org.pitest</groupId>
                 <artifactId>pitest-maven</artifactId>
@@ -323,7 +332,7 @@
                          agent-fed hook shims that never execute without the bytecode agent
                          attached. The gate sits 5pp below the measurement because TIMED_OUT
                          mutant counts jitter between runs. -->
-                    <mutationThreshold>76</mutationThreshold>
+                    <mutationThreshold>${pit.mutationThreshold}</mutationThreshold>
                     <outputFormats>
                         <param>HTML</param>
                         <param>XML</param>

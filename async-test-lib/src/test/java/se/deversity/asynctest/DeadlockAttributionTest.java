@@ -3,6 +3,9 @@ package se.deversity.asynctest;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.condition.EnabledIf;
 
+import java.io.ByteArrayOutputStream;
+import java.io.PrintStream;
+import java.nio.charset.StandardCharsets;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
@@ -11,6 +14,7 @@ import java.util.concurrent.locks.Lock;
 import java.util.concurrent.locks.ReentrantLock;
 
 import static org.junit.jupiter.api.Assertions.assertDoesNotThrow;
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
@@ -79,6 +83,43 @@ class DeadlockAttributionTest {
 
         assertTrue(timeout.getMessage().contains("DeadlockDetector"),
                 "the two virtual workers are parked on each other's lock: " + timeout.getMessage());
+    }
+
+    /**
+     * #2312. Fails if the dump of a run whose virtual workers deadlocked says that there is no
+     * deadlock, as it did on every JDK. Where the JDK's dump names lock owners (25 and later) it draws
+     * the cycle, as the finding below it does, and lists the two workers with their stacks. Where not,
+     * it says that it cannot tell, and which log lines have the stacks: JDK 21's executor forgets a
+     * worker whose task was cancelled (#1840), so its dump does not have these two at all.
+     */
+    @Test
+    void theDumpOfADeadlockedVirtualRunDoesNotDenyIt() throws Exception {
+        PrintStream stderr = System.err;
+        ByteArrayOutputStream printed = new ByteArrayOutputStream();
+        System.setErr(new PrintStream(printed, true, StandardCharsets.UTF_8));
+        Throwable timeout;
+        try {
+            timeout = runOnItsOwnThread(() -> AsyncTestRunner.run(
+                    deadlockOnly().threads(2).invocations(1).timeoutMs(3_000).build(), invertedLocks())).join();
+        } finally {
+            System.setErr(stderr);
+        }
+        assertInstanceOf(AssertionError.class, timeout);
+        String dump = printed.toString(StandardCharsets.UTF_8);
+
+        assertFalse(dump.contains("No circular deadlocks detected"), "the two workers deadlocked: " + dump);
+        if (!dumpNamesLockOwners()) {
+            assertTrue(dump.contains("No circular deadlock among platform threads"), dump);
+            assertTrue(dump.contains("runner.quiesce.stuck-worker"), "and where the stacks are: " + dump);
+            return;
+        }
+        assertTrue(dump.contains("*** CIRCULAR DEADLOCK DETECTED ***"), dump);
+        int raw = dump.indexOf("--- Virtual Threads ---");
+        int analysis = dump.indexOf("=== LOCK ANALYSIS ===");
+        assertTrue(raw >= 0 && raw < analysis, dump);
+        assertEquals(2, dump.substring(raw, analysis).split("\" virtual Id=", -1).length - 1,
+                "this run's two workers and nobody else's virtual threads: " + dump);
+        assertTrue(dump.substring(raw, analysis).contains("DeadlockAttributionTest"), "where they stand: " + dump);
     }
 
     /** The twin: the same locks taken in one order. Fails if consistent ordering is reported. */
