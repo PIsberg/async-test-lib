@@ -455,7 +455,7 @@ final class RunReporter {
         List<AssertionError> strict;
         // The dump and the findings below it read one JSON thread dump: a cycle that is drawn is the
         // one that is found, and it is read once (#2312).
-        try (ThreadDumpSweep oneDump = ThreadDumpSweep.open()) {
+        try (ThreadDumpSweep ignored = ThreadDumpSweep.open()) {
             if (detectDeadlocks) {
                 phase2Analysis.printThreadDump();
                 DeadlockDetector.printLearningAndFix();

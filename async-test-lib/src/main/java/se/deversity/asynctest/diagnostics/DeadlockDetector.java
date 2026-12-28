@@ -245,7 +245,7 @@ public class DeadlockDetector {
         LongPredicate owns = runThreads;
         boolean aloneInTheJvm = !otherRunsOverlapped.getAsBoolean();
         LongPredicate ofTheRun = id -> (owns != null && owns.test(id)) || (aloneInTheJvm && id >= firstNewThreadId);
-        try (ThreadDumpSweep oneDump = ThreadDumpSweep.open()) {
+        try (ThreadDumpSweep ignored = ThreadDumpSweep.open()) {
             List<VirtualThreadLockGraph.DumpedThread> all = VirtualThreadLockGraph.threads();
             if (unseen != null) {
                 return VirtualThreadDump.unseen(all, ofTheRun, unseen);

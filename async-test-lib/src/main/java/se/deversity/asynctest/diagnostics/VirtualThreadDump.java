@@ -66,7 +66,7 @@ record VirtualThreadDump(List<VirtualThreadLockGraph.DumpedThread> threads,
 
     /** {@return the whole JVM's virtual threads and every cycle among them} */
     static VirtualThreadDump ofTheJvm() {
-        try (ThreadDumpSweep oneDump = ThreadDumpSweep.open()) {
+        try (ThreadDumpSweep ignored = ThreadDumpSweep.open()) {
             List<VirtualThreadLockGraph.DumpedThread> all = VirtualThreadLockGraph.threads();
             if (VirtualThreadLockGraph.canSeeMonitors()) {
                 return of(all, id -> true, VirtualThreadLockGraph.scan().orElse(List.of()), List.of());
