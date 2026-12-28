@@ -14,6 +14,10 @@ by this module's tests, a larger share. Three tests now call those hooks directl
 with the JDK call it replaces (`AsyncTestConfigBuilderFluencyTest`, `AgentStageHooksMatchTheJdkTest`,
 `TelemetryRegistryHooksMatchTheJdkTest`); a new hook belongs in the matching table. With all three
 the gate measured 79% (9645 of 12216 killed, 695 with no coverage, run 37872957654, 2026-10-09).
+The next complete run, 52266684513 of 2026-12-28, measured 75% (23012 of 30494 killed, 1756 with no coverage), below the
+threshold: every hook takes a step of a controlled round, and removing `ControlledSchedule.point()` from one failed no test
+of this module. `EveryHookTakesAStepTest` and `TelemetryRegistryHooksMatchTheJdkTest` call each hook in a round now, and
+fail for one that takes no step.
 It is never bound to `verify`; `mutation.yml` runs it weekly
 (Sundays 02:00 UTC) and on demand from the Actions tab, and that run fails below the threshold.
 Until 2026-08-15 nothing in CI ran it at all, while `CONTRIBUTING.md` said it ran on a schedule.

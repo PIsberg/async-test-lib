@@ -131,7 +131,33 @@ class TelemetryRegistryHooksMatchTheJdkTest {
         }
     }
 
-    private void assertEveryCaseMatches() {
+    /** Each hook records and delegates without its scheduling point too, and a seed could then not split a round there (#2315). */
+    @Test
+    @DisplayName("every hook takes a step of a controlled round")
+    void everyHookTakesAStepOfAControlledRound() {
+        registerCases();
+        List<String> without = new ArrayList<>();
+        ControlledSchedule round = ControlledSchedule.open(1, 1L);
+        round.enter(0);
+        try {
+            for (Case c : cases) {
+                Object subject = c.fresh().get();
+                long before = round.summary().steps();
+                c.hook().apply(subject);
+                if (round.summary().steps() == before) {
+                    without.add(c.name());
+                }
+                resetSpinLocks();
+            }
+        } finally {
+            round.leave();
+            round.close();
+        }
+        assertTrue(cases.size() > 150, "the table shrank to " + cases.size() + " cases");
+        assertTrue(without.isEmpty(), "no seed can change hands at " + without);
+    }
+
+    private void registerCases() {
         varHandleIntCases();
         intUpdaterCases();
         atomicIntegerCases();
@@ -146,7 +172,10 @@ class TelemetryRegistryHooksMatchTheJdkTest {
         arrayReferenceHandleCases();
         stampedReferenceCases();
         markableReferenceCases();
+    }
 
+    private void assertEveryCaseMatches() {
+        registerCases();
         List<String> mismatches = new ArrayList<>();
         for (Case c : cases) {
             Object hooked = c.fresh().get();
