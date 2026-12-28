@@ -21,6 +21,11 @@ Releases 1.13.2 and older are in [CHANGELOG-ARCHIVE.md](CHANGELOG-ARCHIVE.md).
   `controlledSchedule = true`, a task a worker handed to an executor outside `java.util.concurrent`, such as the event loop of a network
   library, was not counted as work outside the schedule: the failure line said `to replay this interleaving`, and the seed need not. It is
   counted now, as `outside=` in `runner.schedule.round`, once it reaches a call the agent wove.
+- **A volatile field that threads write in turns is no longer reported with `fields=true`** (#2292). In a ticket lock's
+  `while (serving != ticket) Thread.onSpinWait();`, in two threads that hand a `turn` to each other, or with a flag one sets and
+  the other clears, whoever waits reads old values on the way, and `AtomicityValidator` took each for a check that another store had
+  overtaken: `mixed read/write compound access`, in every run. The agent marks a volatile read in a loop that only looks, and the
+  validator judges the stores without them. A flag that two threads find down and both raise is still reported.
 
 ## [1.17.0] - 2027-01-01
 

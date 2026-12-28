@@ -1253,6 +1253,16 @@ Three limits worth knowing before switching it on:
   reassigns is reported with no recording call, and a non-final lock per instance stays silent.
   This one entry is woven in every mode, the default mode included (#1976): there the field is named
   by the class the instruction names, which for an inherited field may be the subclass.
+- **Waiting for a volatile field is not a check (with `fields=true`).** A ticket lock's
+  `while (serving != ticket) Thread.onSpinWait();` reads old values on the way to its turn, and builds
+  nothing on them. The weaver marks a volatile read in a loop that only looks (`WaitingReadAnalysis`:
+  no store to a field or an array, no monitor, no call but `onSpinWait`, `yield`, `sleep`, `park`, the
+  clock and the caller's own interrupt), and such reads do not make the later `serving = serving + 1` an
+  unsafe compound access. So a ticket, a `turn` two threads hand each other and a flag one sets and the
+  other clears are silent when each store comes after the one before it (#2292). Two threads that end
+  their wait at the same value and both store, `while (busy); busy = true;`, are reported in the rounds
+  where they do. A wait through a getter, or in a loop that also calls the program, is not marked, and
+  such a field is still reported.
 - **Spinlocks and hand-offs are exclusion too (with `fields=true`).** A won
   `VarHandle.compareAndSet(this, 0, 1)` on an `int` field is a spinlock: the weaver replaces the
   call with a hook that performs it and declares a lock on that receiver's flag, released by a
