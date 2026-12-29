@@ -1112,12 +1112,15 @@ a `get` or `join` of its future on any thread (#2278), as is one handed to `sche
 `completeAsync` or an `ExecutorCompletionService`, whose `take` and `poll`, and those of the queue the code gave it, order their caller after the task whose
 future they return (after every task of the service that has ended when they return it before the submit that made it is back); the
 tasks of an `invokeAll`, which its caller comes after, and of an `invokeAny`, whose caller comes after the
-one it returned the value of, not after one still running (#2290). A `RecursiveTask` or `RecursiveAction` of a woven class, one with
-an `exec()` of its own there, and one that woven code made with `ForkJoinTask.adapt` or `adaptInterruptible(Callable)` (#2293) starts
+one it returned the value of, not after one still running (#2290). A `RecursiveTask`, `RecursiveAction` or `CountedCompleter` of a woven class, one with
+an `exec()` of its own there, and one that woven code made with `ForkJoinTask.adapt` or `adaptInterruptible` (#2293) starts
 ordered after the thread that forked or invoked it or gave it to a `ForkJoinPool`, as does whoever takes it out of a queue with `pollTask`, `pollNextLocalTask`,
 `pollSubmission` or `drainTasksTo` (a `tryUnfork` orders nobody), and is ordered before whoever finds it done: a `join`,
 `get`, `invoke`, `invokeAll` or `quietlyJoin` that returned, an `isDone`, `isCompletedNormally` or `isCompletedAbnormally` that said yes, and, for every
-task of a pool that one of its threads ran, a `helpQuiesce` or an `awaitQuiescence` or `isQuiescent` that said yes. A pool counts its own
+task of a pool that one of its threads ran, a `helpQuiesce` or an `awaitQuiescence` or `isQuiescent` that said yes. A `CountedCompleter` is done when nothing is
+pending, and not when its `compute()` returns: whoever counts one down (`tryComplete`, `propagateCompletion`, `firstComplete`, `nextComplete`,
+`complete` or a lowered pending count) comes before the `onCompletion` that finds nothing pending and before whoever finds the topmost task done, and a
+part that the count leaves out, or that is still at it after a `quietlyCompleteRoot`, before nobody (#2293). A pool counts its own
 threads only: a task that a thread from outside ran, as it helped the common pool or in an `invokeAll`, may still be under way, so two test
 threads that both fork into the common pool and wait for it to be quiescent can race. One that was cancelled while it ran orders nobody, and a `complete` orders the
 reader after the thread that called it (#2290). Each run of a `scheduleAtFixedRate` or `scheduleWithFixedDelay` task

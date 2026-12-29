@@ -10,7 +10,11 @@ import se.deversity.asynctest.telemetry.ControlledSchedule;
 import se.deversity.asynctest.telemetry.Perturbation;
 import se.deversity.asynctest.telemetry.TelemetryRegistry;
 
+import java.lang.invoke.MethodHandle;
+import java.lang.invoke.MethodHandles;
+import java.lang.invoke.MethodType;
 import java.lang.ref.WeakReference;
+import java.lang.reflect.UndeclaredThrowableException;
 import java.util.AbstractCollection;
 import java.util.Collection;
 import java.util.Iterator;
@@ -25,14 +29,17 @@ import java.util.concurrent.TimeUnit;
 
 /**
  * What a woven {@code fork}, {@code join} or {@code invoke} of a {@code ForkJoinTask} does beside the call itself, and
- * what a {@code RecursiveTask} or {@code RecursiveAction} does around its {@code compute()} (#2290), and another
- * {@code ForkJoinTask} around its {@code exec()} (#2293).
+ * what a {@code RecursiveTask} or {@code RecursiveAction} does around its {@code compute()} (#2290), and a
+ * {@code CountedCompleter} there, or another {@code ForkJoinTask} around its {@code exec()} (#2293).
  *
  * <p>The task cannot be wrapped as an executor's is: who joins it looks for that very object in its own queue, and
  * runs it itself if it is still there. So the hand-over is remembered by the task, and the woven {@code compute()}
  * asks for it: the thread then comes after whoever handed the task over, and works for that run until it returns or
  * throws. A task that calls another's {@code compute()} itself has handed nothing over. One of {@code ForkJoinTask.adapt}
- * has neither method in a woven class, so what it runs is wrapped where it is made. A {@code CountedCompleter} is not followed.
+ * has neither method in a woven class, so what it runs is wrapped where it is made.
+ *
+ * <p>A {@code CountedCompleter} is not done when its {@code compute()} returns. Whoever counts one down comes before the one
+ * that finds nothing pending and completes it, and that one before whoever finds the topmost done.
  *
  * <p>A task that {@code ForkJoinPool.submit} made of a lambda is followed by the submit; what is here orders whoever
  * joins it.
@@ -53,6 +60,9 @@ public final class AgentForkJoinHooks {
      * and a thread that takes it out of one has not found it done (#2298).
      */
     private static final String DONE = "#done";
+
+    /** Names what the threads that counted a {@code CountedCompleter} down released into it, for the one that completes it (#2293). */
+    private static final String PENDING = "#pending";
 
     private AgentForkJoinHooks() {
     }
@@ -105,6 +115,7 @@ public final class AgentForkJoinHooks {
         private void ends(ForkJoinTask<?> ended, boolean done) {
             if (done) { // before the JDK does so, and whoever finds it done finds this
                 HappensBefore.releaseVolatile(ended, DONE);
+                failingAbove(ended); // a CountedCompleter is done here only when it threw
             }
             endsInItsPool();
             HappensBefore.taskEnding(outerLaunch);
@@ -203,9 +214,276 @@ public final class AgentForkJoinHooks {
         }
     }
 
+    /** The end of the {@code compute()} of a {@code CountedCompleter}, by a return: it is done once nothing is pending. */
+    public static void partEnded() {
+        execEnded(false);
+    }
+
+    /** Whether a {@code CountedCompleter} of the class does something of its own once nothing is pending. */
+    private static final ClassValue<Boolean> COMPLETES = new ClassValue<>() {
+        @Override
+        protected Boolean computeValue(Class<?> type) {
+            try {
+                return type.getMethod("onCompletion", CountedCompleter.class).getDeclaringClass() != CountedCompleter.class;
+            } catch (NoSuchMethodException | LinkageError unreadable) {
+                return true;
+            }
+        }
+    };
+
+    /**
+     * Called before the calling thread counts {@code task} down: whoever completes it comes after that. When its class has no
+     * {@code onCompletion} of its own, nothing says when the JDK completes it on the way to the one above, so that one
+     * is told as well.
+     */
+    private static void countingDown(@Nullable CountedCompleter<?> task) {
+        for (CountedCompleter<?> at = task; at != null; at = at.getCompleter()) {
+            HappensBefore.releaseVolatile(at, PENDING);
+            if (COMPLETES.get(at.getClass())) {
+                return;
+            }
+            if (at.getCompleter() == null) {
+                completing(at);
+            }
+        }
+    }
+
+    /**
+     * Counts {@code task} down as the JDK does, unless nothing is pending.
+     *
+     * @param task the one whose pending count goes down by one
+     * @return what was pending; when that is 0 the calling thread comes after all that counted the task down
+     */
+    private static int countDown(CountedCompleter<?> task) {
+        while (true) {
+            int pending = task.getPendingCount();
+            if (pending == 0) {
+                HappensBefore.acquireVolatile(task, PENDING);
+                return 0;
+            }
+            countingDown(task);
+            if (task.compareAndSetPendingCount(pending, pending - 1)) {
+                return pending;
+            }
+        }
+    }
+
+    /**
+     * Weaves {@code CountedCompleter.tryComplete()}, going up the completers as the JDK does: each {@code onCompletion}
+     * comes after all that counted its task down.
+     *
+     * @param receiver the task
+     */
+    public static void tryComplete(CountedCompleter<?> receiver) {
+        ControlledSchedule.point();
+        CountedCompleter<?> caller = receiver;
+        for (CountedCompleter<?> at = receiver; countDown(at) == 0; at = at.getCompleter()) {
+            at.onCompletion(caller);
+            caller = at;
+            if (at.getCompleter() == null) {
+                completing(at);
+                at.quietlyComplete();
+                return;
+            }
+        }
+    }
+
+    /**
+     * Weaves {@code CountedCompleter.propagateCompletion()}, as {@link #tryComplete} without any {@code onCompletion}.
+     *
+     * @param receiver the task
+     */
+    public static void propagateCompletion(CountedCompleter<?> receiver) {
+        ControlledSchedule.point();
+        for (CountedCompleter<?> at = receiver; countDown(at) == 0; at = at.getCompleter()) {
+            if (at.getCompleter() == null) {
+                completing(at);
+                at.quietlyComplete();
+                return;
+            }
+        }
+    }
+
+    /**
+     * Weaves {@code CountedCompleter.firstComplete()}, as {@link #tryComplete} for the one task.
+     *
+     * @param receiver the task
+     * @return the task when nothing was pending, else {@code null}
+     */
+    public static @Nullable CountedCompleter<?> firstComplete(CountedCompleter<?> receiver) {
+        ControlledSchedule.point();
+        return countDown(receiver) == 0 ? receiver : null;
+    }
+
+    /**
+     * Weaves {@code CountedCompleter.nextComplete()}: {@link #firstComplete} of the one above, or the end of the topmost.
+     *
+     * @param receiver the task
+     * @return the task above when nothing was pending there, else {@code null}
+     */
+    public static @Nullable CountedCompleter<?> nextComplete(CountedCompleter<?> receiver) {
+        ControlledSchedule.point();
+        CountedCompleter<?> above = receiver.getCompleter();
+        if (above == null) {
+            completing(receiver);
+            receiver.quietlyComplete();
+            return null;
+        }
+        return countDown(above) == 0 ? above : null;
+    }
+
+    /**
+     * Weaves {@code CountedCompleter.quietlyCompleteRoot()}: whoever finds the topmost task done comes after the calling thread,
+     * and not after the parts that are still at it.
+     *
+     * @param receiver the task
+     */
+    public static void quietlyCompleteRoot(CountedCompleter<?> receiver) {
+        ControlledSchedule.point();
+        completing(receiver.getRoot());
+        receiver.quietlyCompleteRoot();
+    }
+
+    /**
+     * Weaves {@code CountedCompleter.getPendingCount()}: a 0 orders the calling thread after all that counted the task down.
+     *
+     * @param receiver the task
+     * @return its count
+     */
+    public static int getPendingCount(CountedCompleter<?> receiver) {
+        ControlledSchedule.point();
+        int pending = receiver.getPendingCount();
+        if (pending == 0) {
+            HappensBefore.acquireVolatile(receiver, PENDING);
+        }
+        return pending;
+    }
+
+    /**
+     * Weaves {@code CountedCompleter.decrementPendingCountUnlessZero()}, as {@link #firstComplete}.
+     *
+     * @param receiver the task
+     * @return what its count was
+     */
+    public static int decrementPendingCountUnlessZero(CountedCompleter<?> receiver) {
+        ControlledSchedule.point();
+        return countDown(receiver);
+    }
+
+    /**
+     * Weaves {@code CountedCompleter.addToPendingCount(int)}: one that lowers the count comes before who completes the task.
+     *
+     * @param receiver the task
+     * @param delta    what to add
+     */
+    public static void addToPendingCount(CountedCompleter<?> receiver, int delta) {
+        ControlledSchedule.point();
+        if (delta < 0) {
+            countingDown(receiver);
+        }
+        receiver.addToPendingCount(delta);
+    }
+
+    /**
+     * Weaves {@code CountedCompleter.compareAndSetPendingCount(int, int)}, as {@link #addToPendingCount}.
+     *
+     * @param receiver the task
+     * @param expected what the count has to be
+     * @param count    what it is to be
+     * @return whether it was
+     */
+    public static boolean compareAndSetPendingCount(CountedCompleter<?> receiver, int expected, int count) {
+        ControlledSchedule.point();
+        if (count < expected) {
+            countingDown(receiver);
+        }
+        return receiver.compareAndSetPendingCount(expected, count);
+    }
+
+    /**
+     * Weaves {@code CountedCompleter.helpComplete(int)}: the calling thread may run other tasks, as in {@link #helpQuiesce}.
+     *
+     * @param receiver the task
+     * @param maxTasks how many
+     */
+    public static void helpComplete(CountedCompleter<?> receiver, int maxTasks) {
+        ControlledSchedule.point();
+        Object aside = waitStarting(false);
+        try {
+            receiver.helpComplete(maxTasks);
+        } finally {
+            waitEnded(aside);
+        }
+    }
+
+    /** An {@code onCompletion} or a {@code setRawResult} the calling thread is in, one inside another. */
+    private record Settling(@Nullable Settling outer, ForkJoinTask<?> task) {
+    }
+
+    private static final ThreadLocal<@Nullable Settling> SETTLING = new ThreadLocal<>();
+
+    /**
+     * The start of the {@code onCompletion} of a woven class. The JDK calls it too, from {@code complete}, and where it goes on
+     * from there no hook sees.
+     *
+     * @param task the task, with nothing pending
+     */
+    public static void completionStarting(CountedCompleter<?> task) {
+        HappensBefore.acquireVolatile(task, PENDING);
+        resultStarting(task);
+    }
+
+    /**
+     * The start of the {@code setRawResult} of a woven class, which {@code complete} calls before it makes the task done.
+     * It and {@link #completionStarting} are each followed by one {@link #settled}, however they end.
+     *
+     * @param task the one about to get its result, not done yet
+     */
+    public static void resultStarting(ForkJoinTask<?> task) {
+        SETTLING.set(new Settling(SETTLING.get(), task));
+    }
+
+    /**
+     * The start of the {@code getRawResult} of a woven class. A {@code join} calls it before it returns, so whoever reads the
+     * result there comes after the task already.
+     *
+     * @param task the one being asked, done or still running
+     */
+    public static void resultAsked(ForkJoinTask<?> task) {
+        if (task.isDone()) {
+            observed(task);
+        }
+    }
+
+    /** The end of what {@link #completionStarting} or {@link #resultStarting} began last: the JDK may complete the task next, and count the one above down. */
+    public static void settled() {
+        Settling settling = SETTLING.get();
+        if (settling == null) {
+            return; // its start did not get as far as this
+        }
+        if (settling.outer == null) {
+            SETTLING.remove();
+        } else {
+            SETTLING.set(settling.outer);
+        }
+        completing(settling.task);
+        if (settling.task instanceof CountedCompleter<?> part) {
+            countingDown(part.getCompleter());
+        }
+    }
+
+    /** Called before {@code task} fails, which makes the ones above a {@code CountedCompleter} fail too. */
+    private static void failingAbove(ForkJoinTask<?> task) {
+        if (task instanceof CountedCompleter<?> part) {
+            for (CountedCompleter<?> at = part.getCompleter(); at != null; at = at.getCompleter()) {
+                completing(at);
+            }
+        }
+    }
+
     /** Called before {@code task} is handed over: another thread may run it before the call returns. */
     private static void handing(@Nullable ForkJoinTask<?> task) {
-        if (task != null && !(task instanceof CountedCompleter)) {
+        if (task != null) {
             HandOver handOver = new HandOver();
             HANDED_OVER.put(task, handOver);
             TelemetryRegistry.taskSubmitted(handOver.token);
@@ -413,6 +691,55 @@ public final class AgentForkJoinHooks {
     public static ForkJoinTask<Object> adaptInterruptible(Callable<Object> task) {
         AdaptedCallable<Object> adapted = new AdaptedCallable<>(Objects.requireNonNull(task));
         return adapted.in(ForkJoinTask.adaptInterruptible(adapted));
+    }
+
+    /**
+     * Weaves {@code ForkJoinTask.adaptInterruptible(Runnable)}, as {@link #adapt(Runnable)}. JDK 22 added it and the library compiles
+     * for 21, so it is called through a handle; on an older JDK no call site has this descriptor.
+     *
+     * @param task what the task is to run
+     * @return the task
+     * @since 1.18.0
+     */
+    public static ForkJoinTask<?> adaptInterruptible(Runnable task) {
+        return adaptInterruptible(task, null); // which is what the JDK makes of it
+    }
+
+    /**
+     * Weaves {@code ForkJoinTask.adaptInterruptible(Runnable, Object)}, as {@link #adaptInterruptible(Runnable)}.
+     *
+     * @param task   what the task is to run
+     * @param result its result
+     * @return the task
+     * @since 1.18.0
+     */
+    public static ForkJoinTask<Object> adaptInterruptible(Runnable task, @Nullable Object result) {
+        MethodHandle adapt = ADAPT_INTERRUPTIBLE;
+        if (adapt == null) {
+            throw new UnsupportedOperationException("ForkJoinTask.adaptInterruptible(Runnable) needs JDK 22");
+        }
+        AdaptedRunnable adapted = new AdaptedRunnable(Objects.requireNonNull(task)); // as the JDK does
+        try {
+            @SuppressWarnings("unchecked")
+            ForkJoinTask<Object> made = (ForkJoinTask<Object>) adapt.invokeExact((Runnable) adapted, result);
+            return adapted.in(made);
+        } catch (RuntimeException | Error e) {
+            throw e;
+        } catch (Throwable t) { // NOPMD AvoidCatchingThrowable - a handle declares it, the method throws nothing checked
+            throw new UndeclaredThrowableException(t);
+        }
+    }
+
+    /** {@code ForkJoinTask.adaptInterruptible(Runnable, Object)}, or {@code null} before JDK 22. */
+    private static final @Nullable MethodHandle ADAPT_INTERRUPTIBLE = interruptibleAdapter();
+
+    private static @Nullable MethodHandle interruptibleAdapter() {
+        try {
+            return MethodHandles.publicLookup().findStatic(ForkJoinTask.class, "adaptInterruptible",
+                    MethodType.methodType(ForkJoinTask.class, Runnable.class, Object.class));
+        } catch (NoSuchMethodException | IllegalAccessException beforeJdk22) {
+            return null;
+        }
     }
 
     /** {@code task} was not taken, or is over and done with: nobody will ask for its hand-over. */
@@ -672,6 +999,9 @@ public final class AgentForkJoinHooks {
     public static void complete(ForkJoinTask<Object> receiver, @Nullable Object value) {
         ControlledSchedule.point();
         completing(receiver);
+        if (receiver instanceof CountedCompleter<?> part) {
+            countingDown(part.getCompleter());
+        }
         receiver.complete(value);
     }
 
@@ -684,6 +1014,7 @@ public final class AgentForkJoinHooks {
     public static void completeExceptionally(ForkJoinTask<?> receiver, Throwable failure) {
         ControlledSchedule.point();
         completing(receiver);
+        failingAbove(receiver);
         receiver.completeExceptionally(failure);
     }
 

@@ -85,6 +85,11 @@ class HandedOverTasksWeavingTest {
 
     /** Runs each of {@code calls} on a worker of its own, all in one round of a fresh bridge. */
     static List<String> onWorkers(Call... calls) throws InterruptedException {
+        return onWorkers("Box.value", calls);
+    }
+
+    /** The same, answering what is found of {@code field}. */
+    static List<String> onWorkers(String field, Call... calls) throws InterruptedException {
         AtomicityValidator validator = new AtomicityValidator();
         Set<Long> workers = ConcurrentHashMap.newKeySet();
         AtomicReference<Throwable> failed = new AtomicReference<>();
@@ -112,7 +117,7 @@ class HandedOverTasksWeavingTest {
             throw new AssertionError("the worker failed, so nothing was measured", failed.get());
         }
         return validator.analyzeAtomicity().unsafeFieldAccesses.stream()
-                .filter(finding -> finding.contains("Box.value")).toList();
+                .filter(finding -> finding.contains(field)).toList();
     }
 
     /** A fixture call on a pool of its own. */

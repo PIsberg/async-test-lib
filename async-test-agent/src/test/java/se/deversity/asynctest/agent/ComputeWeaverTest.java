@@ -18,6 +18,7 @@ import org.objectweb.asm.ClassWriter;
 import org.objectweb.asm.Label;
 import org.objectweb.asm.MethodVisitor;
 import org.objectweb.asm.Opcodes;
+import org.objectweb.asm.Type;
 
 import java.util.ArrayList;
 import java.util.Collection;
@@ -25,6 +26,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Queue;
 import java.util.concurrent.ConcurrentLinkedQueue;
+import java.util.concurrent.CountedCompleter;
 import java.util.concurrent.ForkJoinPool;
 import java.util.concurrent.ForkJoinTask;
 import java.util.concurrent.RecursiveAction;
@@ -59,6 +61,26 @@ class ComputeWeaverTest {
             CALLED.add(done ? "done" : "not done");
         }
 
+        public static void partEnded() {
+            CALLED.add("part");
+        }
+
+        public static void completionStarting(CountedCompleter<?> task) {
+            CALLED.add("completion");
+        }
+
+        public static void resultStarting(ForkJoinTask<?> task) {
+            CALLED.add("result");
+        }
+
+        public static void settled() {
+            CALLED.add("settled");
+        }
+
+        public static void resultAsked(ForkJoinTask<?> task) {
+            CALLED.add("asked");
+        }
+
         public static void polled(ForkJoinTask<?> task) {
             CALLED.add(task == null ? "polled nothing" : "polled");
         }
@@ -71,6 +93,50 @@ class ComputeWeaverTest {
         public static Collection<Object> collecting(Object pool, Collection<Object> tasks) {
             CALLED.add("collecting " + tasks + " of " + pool.getClass().getName().replaceAll(".*\\$", ""));
             return tasks;
+        }
+    }
+
+    /** Completes itself with its way, 2 for a failure of its {@code compute()} and 3 for one of its {@code onCompletion}. */
+    public static class Completer extends CountedCompleter<Integer> {
+        private final int way;
+        private int result;
+
+        public Completer(Integer way) {
+            super();
+            this.way = way;
+        }
+
+        @Override
+        public void compute() {
+            if (way == 2) {
+                throw new IllegalArgumentException("compute");
+            }
+            complete(way);
+        }
+
+        public void compute(int other) {
+            result = other;
+        }
+
+        @Override
+        public void onCompletion(CountedCompleter<?> last) {
+            if (way == 3) {
+                throw new IllegalArgumentException("onCompletion");
+            }
+        }
+
+        public void onCompletion(Object other) {
+            result = other.hashCode();
+        }
+
+        @Override
+        protected void setRawResult(Integer value) {
+            result = value;
+        }
+
+        @Override
+        public Integer getRawResult() {
+            return result;
         }
     }
 
@@ -261,7 +327,7 @@ class ComputeWeaverTest {
                 Map.of(Shapes.class.getName(), woven(Shapes.class), Above.class.getName(), woven(Above.class),
                         Empty.class.getName(), woven(Empty.class), Taking.class.getName(), woven(Taking.class),
                         HandingOut.class.getName(), woven(HandingOut.class), HandingOn.class.getName(), woven(HandingOn.class),
-                        Own.class.getName(), woven(Own.class), Helped.class.getName(), woven(Helped.class), Tank.class.getName(), woven(Tank.class)),
+                        Own.class.getName(), woven(Own.class), Completer.class.getName(), woven(Completer.class), Helped.class.getName(), woven(Helped.class), Tank.class.getName(), woven(Tank.class)),
                 ByteArrayClassLoader.PersistenceHandler.MANIFEST);
         return loader.loadClass(type.getName()).getConstructor(Integer.class).newInstance(way);
     }
@@ -286,7 +352,7 @@ class ComputeWeaverTest {
     void anExecSaysWhetherTheTaskIsDone() throws Exception {
         CALLED.clear();
         assertEquals(0, ((ForkJoinTask<?>) made(Own.class, 0)).invoke());
-        assertEquals(List.of("start", "done"), List.copyOf(CALLED));
+        assertEquals(List.of("start", "done", "asked"), List.copyOf(CALLED));
         CALLED.clear();
         ForkJoinTask<?> unfinished = (ForkJoinTask<?>) made(Own.class, 1);
         ForkJoinPool one = new ForkJoinPool(1);
@@ -302,6 +368,25 @@ class ComputeWeaverTest {
         ForkJoinTask<?> failing = (ForkJoinTask<?>) made(Own.class, 2);
         assertThrows(IllegalArgumentException.class, failing::invoke);
         assertEquals(List.of("start", "end"), List.copyOf(CALLED));
+    }
+
+    @Test
+    @DisplayName("a CountedCompleter says when its compute() ends, and when it is given its result and completed")
+    void aCompleterSaysWhenItIsCompleted() throws Exception {
+        CALLED.clear();
+        assertEquals(1, ((ForkJoinTask<?>) made(Completer.class, 1)).invoke());
+        assertEquals(List.of("start", "result", "settled", "completion", "settled", "part", "asked"), List.copyOf(CALLED));
+        CALLED.clear();
+        ForkJoinTask<?> failing = (ForkJoinTask<?>) made(Completer.class, 2);
+        assertThrows(IllegalArgumentException.class, failing::invoke);
+        assertEquals(List.of("start", "end"), List.copyOf(CALLED));
+        CALLED.clear();
+        ForkJoinTask<?> notCompleted = (ForkJoinTask<?>) made(Completer.class, 3);
+        assertThrows(IllegalArgumentException.class, notCompleted::invoke);
+        assertEquals(List.of("start", "result", "settled", "completion", "settled", "end"), List.copyOf(CALLED));
+        assertEquals(List.of(), hooksIn(woven(Completer.class), "compute", "(I)V"));
+        assertEquals(List.of(), hooksIn(woven(Completer.class), "onCompletion", "(Ljava/lang/Object;)V"));
+        assertEquals(List.of(), hooksIn(woven(Completer.class), "setRawResult", "(Ljava/lang/Object;)V"), "the bridge");
     }
 
     @Test
@@ -379,8 +464,7 @@ class ComputeWeaverTest {
                 return new MethodVisitor(Opcodes.ASM9) {
                     @Override
                     public void visitMethodInsn(int opcode, String owner, String hook, String desc, boolean isInterface) {
-                        if (hook.startsWith("computeStarting") || hook.startsWith("computeEnded") || hook.equals("execEnded")
-                                || hook.equals("polled")) {
+                        if (owner.equals(Type.getInternalName(Hooks.class))) {
                             calls.add(hook);
                         }
                     }

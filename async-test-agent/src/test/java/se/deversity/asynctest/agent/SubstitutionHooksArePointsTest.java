@@ -96,7 +96,9 @@ class SubstitutionHooksArePointsTest {
             // The super call inside a task's own cancel or a thread's own interrupt(), whose call was the point (#2301).
             "superTaskCancel", "superThreadInterrupt",
             // Around a compute() or an exec(), which the pool or a thread that joins calls (#2290, #2293).
-            "computeStarting", "computeEnded", "execEnded",
+            "computeStarting", "computeEnded", "execEnded", "partEnded",
+            // Around what the JDK calls to complete a task or to ask it for its result (#2293).
+            "completionStarting", "resultStarting", "settled", "resultAsked",
             // A task made of a lambda, which runs nothing (#2293).
             "adapt", "adaptInterruptible",
             // After a poll of a fork/join queue, with what it returned (#2290).

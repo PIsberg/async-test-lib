@@ -36,6 +36,7 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /** Whom a fork/join task orders, and whose work a thread does while it runs one, or waits for one (#2290). */
@@ -527,6 +528,52 @@ class AgentForkJoinHooksTest {
             List<Object> own = List.of(run, "locks");
             assertEquals(number == 6 ? List.of(own, own) : List.of(own), seen, "way " + number);
         }
+    }
+
+    @Test
+    @DisplayName("a Runnable adapted as JDK 22 does is followed from whoever forks it to whoever joins it (#2293)")
+    void anInterruptibleRunnableIsFollowed() throws InterruptedException {
+        if (Runtime.version().feature() < 22) {
+            assertThrows(UnsupportedOperationException.class, () -> AgentForkJoinHooks.adaptInterruptible(() -> { }));
+            return;
+        }
+        for (boolean withResult : List.of(true, false)) {
+            box.value = 0;
+            Runnable body = () -> update(withResult ? "result" : "none");
+            ForkJoinTask<Object> task = withResult ? AgentForkJoinHooks.adaptInterruptible(body, "done")
+                    : erased(AgentForkJoinHooks.adaptInterruptible(body));
+            body.run(); // before the task is handed over
+            ForkJoinPool pool = new ForkJoinPool(1);
+            try {
+                AgentForkJoinHooks.poolExecute(pool, task);
+                assertEquals(withResult ? "done" : null, AgentForkJoinHooks.join(task));
+            } finally {
+                pool.shutdownNow();
+            }
+            body.run();
+            assertEquals(3, box.value);
+        }
+        assertFalse(racy(), "the pool's thread came between two updates of this one");
+        assertThrows(NullPointerException.class, () -> AgentForkJoinHooks.adaptInterruptible((Runnable) null));
+    }
+
+    @Test
+    @DisplayName("nothing orders what such a task does with what its forker does meanwhile (#2293)")
+    void anInterruptibleRunnableRacesWithItsForker() throws InterruptedException {
+        if (Runtime.version().feature() < 22) {
+            assertThrows(UnsupportedOperationException.class, () -> AgentForkJoinHooks.adaptInterruptible(() -> { }, "done"));
+            return;
+        }
+        ForkJoinTask<?> task = AgentForkJoinHooks.adaptInterruptible(() -> update("shared"));
+        ForkJoinPool pool = new ForkJoinPool(1);
+        try {
+            AgentForkJoinHooks.poolExecute(pool, task);
+            waitUnseen(task);
+            update("shared");
+        } finally {
+            pool.shutdownNow();
+        }
+        assertTrue(racy(), "whoever forked it did not wait for it");
     }
 
     /** A future that makes its value when it is asked for it, in whichever way. */

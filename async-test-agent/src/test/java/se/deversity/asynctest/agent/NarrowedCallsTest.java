@@ -85,8 +85,8 @@ class NarrowedCallsTest {
     void everyNarrowerOverrideIsWovenOrExcused() throws IOException {
         Map<String, List<Method>> rows = new LinkedHashMap<>();
         for (String site : CollectionAccessWeaver.wovenCallSites()) {
-            if (Runtime.version().feature() < 24 && site.equals("java.lang.Process#waitFor(java.time.Duration)")) {
-                continue; // came with JDK 24
+            if (cameLaterThanThisJdk(site)) {
+                continue;
             }
             Method woven = methodAt(site);
             if (!Modifier.isStatic(woven.getModifiers())) {
@@ -113,6 +113,12 @@ class NarrowedCallsTest {
         assertEquals(Set.of(), missed, "a call on a variable of this type is not followed. Add the type to"
                 + " NarrowingTypes, or an excuse with its reason here");
         assertEquals(List.of(), unused, "excuses nothing");
+    }
+
+    private static boolean cameLaterThanThisJdk(String site) {
+        int jdk = Runtime.version().feature();
+        return jdk < 24 && site.equals("java.lang.Process#waitFor(java.time.Duration)")
+                || jdk < 22 && site.startsWith("java.util.concurrent.ForkJoinTask#adaptInterruptible(java.lang.Runnable");
     }
 
     private static boolean overrides(Method override, Method row) {

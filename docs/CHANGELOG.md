@@ -26,10 +26,15 @@ Releases 1.13.2 and older are in [CHANGELOG-ARCHIVE.md](CHANGELOG-ARCHIVE.md).
   the other clears, whoever waits reads old values on the way, and `AtomicityValidator` took each for a check that another store had
   overtaken: `mixed read/write compound access`, in every run. The agent marks a volatile read in a loop that only looks, and the
   validator judges the stores without them. A flag that two threads find down and both raise is still reported.
-- **A race in a `ForkJoinTask` with an `exec()` of its own, or in one made with `ForkJoinTask.adapt`, is reported** (#2293). With
+- **A race in a `ForkJoinTask` with an `exec()` of its own, or in one made with `ForkJoinTask.adapt` or `adaptInterruptible`, is reported** (#2293). With
   `collections=true` the agent follows both from the `fork` to the `join`, as it does a `RecursiveTask`; before, what they did counted for
-  no run. Whoever finds such a task done comes after it, unless its `exec()` answered `false` and somebody else completed it. A
-  `CountedCompleter` is still not followed.
+  no run. Whoever finds such a task done comes after it, unless its `exec()` answered `false` and somebody else completed it.
+- **A race between the parts of a `CountedCompleter` is reported** (#2293). With `collections=true` its `compute()` counts for the run
+  that forked it. Whoever counts a task down comes before the `onCompletion` of the one above and before whoever finds the topmost
+  done, so a sum that is added up by the last part to finish stays quiet, and a part that the pending count leaves out is reported.
+- **A task that keeps its result in a field is no longer reported when it is joined** (#2293). A `join()` calls the task's own
+  `getRawResult()` before it returns, and with `fields=true` what that read was taken for unordered: `mixed read/write compound access`
+  on the result of every `ForkJoinTask` subclass that is no `RecursiveTask`, and of one completed by hand through `complete(value)`.
 - **A detector no longer calls the `hashCode()` and `equals()` of the latches, barriers, locks, pools, factories and threads it is
   given** (#2295). 24 detectors and the controlled schedule kept such objects as map keys. Where the program's own `hashCode()` threw,
   the test body failed on a call the program never made. Where two of them were equal they were kept as one, so a `CountDownLatch` that
