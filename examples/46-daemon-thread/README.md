@@ -13,7 +13,7 @@ still alive.
 A plain `@Test` starts and finishes quickly and does not notice the orphaned
 thread.
 
-## Two things this example has to get right, and used to get wrong
+## Three things this example has to get right, and used to get wrong
 
 **The thread has to still be running.** `DaemonThreadHygieneDetector` reports a non-daemon
 thread that is *alive when the run is analysed*, and it is right to: a thread that has already
@@ -22,6 +22,12 @@ this example started a thread that did a thousand additions and exited in micros
 expected a report about it. The demonstration now starts pollers, which keep running until
 `shutdown()` asks them to stop, because a poller is what a background worker usually is and the
 only shape in which a missing daemon flag costs anything.
+
+**Nothing may stop it, the test's own teardown included.** The detector judges a thread once the
+test's `@AfterEach` methods have run, since a thread they stop holds up no exit. This example
+stopped its pollers there, and from 1.15.0 on, when the library began to wait for teardown, the
+demonstration passed silently. It now starts them on a worker that the teardown leaves alone;
+they give up by themselves after 30 seconds.
 
 **The flag has to be the service's decision, not the runner's.** A thread inherits the daemon
 flag of the thread that created it, and every worker `@AsyncTest` hands a body to is a daemon
@@ -75,9 +81,8 @@ DAEMON THREAD HYGIENE DETECTED (🟡 MEDIUM):
 
 One line per body execution: 40 of them for `threads = 8, invocations = 5`.
 
-`failOn = FailOn.LOW` is what turns that report into a failed run. `@AfterEach` then calls
-`shutdown()`, without which the pollers would keep the JVM alive - the bug working as
-advertised, and no way to run a build.
+`failOn = FailOn.LOW` is what turns that report into a failed run. The pollers would keep the
+JVM alive for their 30 seconds; Maven and Gradle end the test JVM themselves.
 
 ## The Fix
 

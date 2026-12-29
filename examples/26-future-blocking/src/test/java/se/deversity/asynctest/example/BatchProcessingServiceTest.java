@@ -12,6 +12,7 @@ import org.junit.jupiter.api.Disabled;
 import org.junit.jupiter.api.Test;
 
 import java.util.List;
+import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -60,6 +61,9 @@ import static org.junit.jupiter.api.Assertions.*;
 class BatchProcessingServiceTest {
 
     private BatchProcessingService service;
+
+    /** Opens once all four callers are on the pool, so that none finishes before the next one arrives. */
+    private final CountDownLatch allOnThePool = new CountDownLatch(4);
 
     @BeforeEach
     void setUp() {
@@ -144,6 +148,8 @@ class BatchProcessingServiceTest {
         detector.recordTaskSubmitted(pool);
         Future<List<String>> outer = pool.submit(() -> {
             detector.recordTaskStarted(pool);
+            allOnThePool.countDown();
+            allOnThePool.await();                 // as busy as a loaded service: no worker is free
             detector.recordTaskSubmitted(pool);   // the subtask processBatch enqueues
             detector.recordBlockingWait(pool);    // and then blocks on, holding a pool thread
             try {

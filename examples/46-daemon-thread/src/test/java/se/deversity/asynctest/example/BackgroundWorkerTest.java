@@ -47,7 +47,9 @@ import static org.junit.jupiter.api.Assertions.*;
  * So the demonstration starts pollers instead: background threads that keep
  * running until they are told to stop, which is what a background worker
  * usually is and the only shape in which a missing daemon flag costs anything.
- * @AfterEach stops them.
+ * Nothing stops them: the detector judges after the test's @AfterEach methods have
+ * run, and a poller that those stop holds up no exit. So the demonstration has a
+ * worker of its own, which the @AfterEach here leaves alone.
  *
  * WHY THE SERVICE BUILDS ITS POLLER WITH A ThreadFactory:
  * A thread inherits the daemon flag of the thread that created it, and @AsyncTest
@@ -69,14 +71,17 @@ class BackgroundWorkerTest {
 
     private BackgroundWorker worker;
 
+    /** The worker of the disabled test. BUG: nobody stops its pollers, which give up by themselves after 30 seconds. */
+    private final BackgroundWorker neverStopped = new BackgroundWorker();
+
     @BeforeEach
     void setUp() {
         worker = new BackgroundWorker();
     }
 
     /**
-     * Stops every poller this test started. Without it the non-daemon threads would keep the
-     * JVM alive, which is the bug working as advertised and no way to run a build.
+     * Stops every poller the passing tests started. Without it the non-daemon threads would keep the
+     * JVM alive, which is the bug working as advertised. The demonstration's own worker is not stopped.
      */
     @AfterEach
     void stopPollers() {
@@ -194,7 +199,7 @@ class BackgroundWorkerTest {
     void testStart_concurrent_detectsNonDaemonThread() {
         // A poller, not a thousand additions. The detector reports non-daemon threads that are
         // still alive when the run is analysed, and the old task was over in microseconds.
-        Thread poller = worker.startPoller("async-" + Thread.currentThread().threadId());
+        Thread poller = neverStopped.startPoller("async-" + Thread.currentThread().threadId());
 
         AsyncTestContext.daemonThreadHygieneDetector()
                 .recordThread(poller, "background-poller");
