@@ -2,8 +2,11 @@ package se.deversity.asynctest.diagnostics;
 
 import org.junit.jupiter.api.Test;
 
+import se.deversity.asynctest.IsolatedJvm;
+
 import static org.junit.jupiter.api.Assertions.*;
 
+@IsolatedJvm("measures allocation or used heap, which the classes that ran before it change")
 class SharedJsonMapperReconfigDetectorTest {
 
     /** Stand-in for a mapper/serializer instance (e.g. an ObjectMapper or Gson). */

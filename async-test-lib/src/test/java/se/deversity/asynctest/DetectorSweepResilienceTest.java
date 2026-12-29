@@ -47,9 +47,16 @@ class DetectorSweepResilienceTest {
         }
     }
 
+    private final String strictBefore = System.getProperty(DetectorFailurePolicy.STRICT_PROPERTY);
+
+    /** An IDE or pitest runs without the property, so "true" is not always what was there. */
     @AfterEach
     void restoreStrictMode() {
-        System.setProperty(DetectorFailurePolicy.STRICT_PROPERTY, "true");
+        if (strictBefore == null) {
+            System.clearProperty(DetectorFailurePolicy.STRICT_PROPERTY);
+        } else {
+            System.setProperty(DetectorFailurePolicy.STRICT_PROPERTY, strictBefore);
+        }
     }
 
     @Test

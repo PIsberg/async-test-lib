@@ -121,7 +121,9 @@ now pinned to 7.28.0 (7.26.0 was the first to report 0 `LooseCoupling` violation
 test suite runs on 26 and 27 in `tests.yml`, the e2e consumer fixture and the corpus. See
 [docs/quality-gates/platforms.md](quality-gates/platforms.md#build-with-jdk-21-25-26-or-27) for what was measured.
 
-`forkEvery = 1` means each test class gets its own JVM. Nested classes matching `*$*` are excluded
+A test class tagged `@IsolatedJvm` gets its own JVM, and so does every class of `async-test-agent`;
+the other classes of `async-test-lib` share theirs ([test-suite.md](quality-gates/test-suite.md#one-jvm-or-many)).
+Nested classes matching `*$*` are excluded
 from direct discovery — they run only via JUnit's `EngineTestKit` in meta-tests such as
 `AsyncTestLibraryMetaTest`. Those meta-tests carry `@E2E` (= `@Tag("e2e")`) and are excluded from
 the default local run; the `e2e` profile (automatic in CI via the `CI` env var) runs them and
@@ -236,7 +238,9 @@ check, because a partial run cannot meet the whole suite's 70%/65% ratios. Fails
 read the suite's includes, and without that it ran once per suite. Gradle's `core` drops the two
 packages with the test task's `exclude(...)`, which applies while Gradle scans for test classes; a
 `filter { excludeTestsMatching }` applies inside the worker, and under `forkEvery = 1` each of the
-about 300 excluded classes still started a JVM, about 390 s of CI's Gradle core shard. A misspelt suite fails
+about 300 excluded classes still started a JVM, about 390 s of CI's Gradle core shard. The nested
+classes and the fixtures are left out the same way since #2336: the `detectors` suite started 521
+JVMs for 271 test classes. A misspelt suite fails
 the build: Maven's `suite-unknown` profile selects nothing and fails with "No tests were
 executed!", and Gradle names the four suites.
 
@@ -258,23 +262,25 @@ one, either of which would let a suite stop running in CI with every check green
 
 #### Local test runtime
 
-`forkEvery`-style isolation is not free. `reuseForks=false` gives every test class its own JVM,
-so the local tier launches about 190 of them, and the JaCoCo agent re-instruments in each one
-while all of them append to a single `jacoco.exec`. Coverage, not the tests, is the bulk of the
-wall clock: the 190 classes only spend 78s inside test methods.
+A JVM costs about 0.75 s before its first test, and until #2336 every test class had one of its
+own. Now the classes of `async-test-lib` share a JVM per fork, and only those tagged `@IsolatedJvm`
+get their own ([test-suite.md](quality-gates/test-suite.md#one-jvm-or-many) says which and why).
+Measured on 2026-12-29 on a 16-core Windows box, JDK 21, the library module alone, already compiled:
 
-Measured on a 16-core Windows box, full local tier, all 190 classes green in every cell:
-
-| `surefire.forkCount` | JaCoCo on | JaCoCo off |
+| Command | A JVM per class | Shared |
 |---|---|---|
-| `1` (default) | 504s | 258s |
-| `0.5C` (`-P fast`) | 426s | **164s** |
-| `1C` | 438s | — |
+| `mvn test -P fast`, 570 classes | 323 s | **109 s** |
+| `./gradlew test -Psuite=detectors -Pe2e`, 271 classes | 490 s, 521 JVMs | **121 s, 30 JVMs** |
 
-`-P fast` takes the bottom-right cell. It changes no test semantics: `reuseForks=false` still
-gives each class its own JVM, so concurrent forks share no static state and isolation is
-identical to a serial run. Past `0.5C` it gets slower again, which is why `-P fast` stops at
-half the cores — the same default `build.gradle.kts` has always used for `maxParallelForks`.
+`-P fast` turns the JaCoCo agent off and runs forks on half the cores. Coverage used to be the
+bulk of the wall clock, because the agent instruments afresh in every JVM and they all append to one
+`jacoco.exec`. Past `0.5C` it gets slower again, which is why `-P fast` stops at half the cores,
+the default `build.gradle.kts` uses for `maxParallelForks`.
+
+`-Dtest=X`, `-Dgroups=X` and Gradle's `--tests X` name what to run, so they run it in one go with a
+JVM per class, whatever X is tagged. Spell the class name out for Gradle: `--tests "*.HappensBeforeTest"`
+starts 1 JVM, and it started 633 in 390 s while Gradle still ruled the other classes out inside the
+workers, which is what `--tests "*HappensBefore*"` still costs.
 
 The JaCoCo agent instruments only `se.deversity.*`, the classes the report covers (#897); before,
 each forked JVM also instrumented JUnit, Byte Buddy and ASM. With JaCoCo on, the library's

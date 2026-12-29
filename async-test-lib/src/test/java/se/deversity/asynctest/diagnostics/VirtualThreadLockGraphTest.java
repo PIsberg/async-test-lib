@@ -12,6 +12,8 @@ import java.util.Optional;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 
+import se.deversity.asynctest.IsolatedJvm;
+
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
@@ -32,6 +34,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * produce, and because a parser that silently stops matching is exactly the failure this class
  * would otherwise hide.
  */
+@IsolatedJvm("leaves two virtual threads deadlocked, pinning their carriers before JDK 24")
 class VirtualThreadLockGraphTest {
 
     @Test
@@ -192,8 +195,8 @@ class VirtualThreadLockGraphTest {
     @DisplayName("on this JVM, a live virtual-thread deadlock is either found or declared unseeable")
 
     void liveDeadlockIsFoundWhereverTheJvmCanSaySo() throws Exception {
-        // Both directions in one method, in this order, on purpose. Surefire runs with
-        // reuseForks=false so the deadlock below dies with this class's JVM and cannot reach
+        // Both directions in one method, in this order, on purpose. @IsolatedJvm gives
+        // this class its own JVM, so the deadlock below dies with it and cannot reach
         // another test class, but it outlives every later test in this one: a monitor deadlock
         // cannot be broken, and virtual threads cannot be killed. An earlier draft asserted the
         // healthy case in a separate method and that method failed, because it ran second and

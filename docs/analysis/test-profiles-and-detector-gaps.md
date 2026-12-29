@@ -22,7 +22,9 @@ implemented on this branch; candidates 2-6 and the item 0 recording enrichment r
 `docs/QUALITY_GATES.md` puts the wall time of `mvn test` at about 5 minutes. The gap between
 143 s in-test and ~300 s wall is fork startup: `reuseForks=false` gives every class its own
 JVM, roughly 0.75 s each across 210 classes. That isolation is deliberate (it stops cross-test
-contamination, QUALITY_GATES.md) and this investigation does not propose touching it.
+contamination, QUALITY_GATES.md) and this investigation does not propose touching it. (Since
+#2336 only the classes that need it keep a JVM of their own; see
+[test-suite.md](../quality-gates/test-suite.md#one-jvm-or-many).)
 
 The skew that makes a split worthwhile: 22 classes drive the whole engine through JUnit
 `EngineTestKit` (spinning up the JUnit Platform against nested `@AsyncTest` dummy classes, so

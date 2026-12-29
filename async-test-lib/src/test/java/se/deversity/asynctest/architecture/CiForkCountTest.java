@@ -13,12 +13,11 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
- * Tests & Build runs two per-class test JVMs at a time on Ubuntu (#898).
+ * Tests & Build runs two test JVMs at a time on Ubuntu (#898).
  *
- * <p>{@code reuseForks=false} gives every test class its own JVM, and with {@code forkCount=1}
- * about 440 of them started and finished one after another, so most of the test step was JVM
- * start-up paid serially. Two forks share no static state, since each class still gets its own
- * JVM. Ubuntu only: Windows already runs the timing-sensitive e2e tier with a tripled
+ * <p>With {@code forkCount=1} the classes ran one after another, and those with a JVM of their own
+ * (all of async-test-agent, and async-test-lib's {@code @IsolatedJvm} classes) paid each start-up
+ * serially. Two forks share no static state. Ubuntu only: Windows already runs the timing-sensitive e2e tier with a tripled
  * timeout multiplier, and the soak that justified two forks ran on Ubuntu. The value goes through
  * the {@code surefire.forkCount} property, because a {@code <forkCount>} literal in the pom would
  * accept {@code -DforkCount} and ignore it.

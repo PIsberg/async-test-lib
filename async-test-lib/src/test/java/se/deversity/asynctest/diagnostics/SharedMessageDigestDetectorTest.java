@@ -8,9 +8,11 @@ import javax.crypto.Mac;
 import java.security.Signature;
 import se.deversity.asynctest.AsyncTestConfig;
 import se.deversity.asynctest.AsyncTestContext;
+import se.deversity.asynctest.IsolatedJvm;
 
 import static org.junit.jupiter.api.Assertions.*;
 
+@IsolatedJvm("measures allocation or used heap, which the classes that ran before it change")
 public class SharedMessageDigestDetectorTest {
 
     private static MessageDigest sha256() {

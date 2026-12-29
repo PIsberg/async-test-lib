@@ -5,8 +5,11 @@ import org.junit.jupiter.api.Test;
 import java.util.zip.Deflater;
 import java.util.zip.Inflater;
 
+import se.deversity.asynctest.IsolatedJvm;
+
 import static org.junit.jupiter.api.Assertions.*;
 
+@IsolatedJvm("measures allocation or used heap, which the classes that ran before it change")
 class SharedDeflaterDetectorTest {
 
     @Test

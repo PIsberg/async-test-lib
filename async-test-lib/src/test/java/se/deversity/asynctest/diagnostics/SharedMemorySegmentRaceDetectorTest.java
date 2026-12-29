@@ -5,6 +5,8 @@ import org.junit.jupiter.api.Test;
 
 import java.util.List;
 
+import se.deversity.asynctest.IsolatedJvm;
+
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -17,6 +19,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * tests are the interesting ones: they are what separates this detector's HIGH findings from the
  * "two threads touched it" prompts that the older access-pattern detectors are limited to.
  */
+@IsolatedJvm("measures allocation or used heap, which the classes that ran before it change")
 class SharedMemorySegmentRaceDetectorTest {
 
     /** Stand-in for a MemorySegment; the detector only uses its identity. */

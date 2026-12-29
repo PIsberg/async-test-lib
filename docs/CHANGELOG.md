@@ -8,6 +8,13 @@ Releases 1.13.2 and older are in [CHANGELOG-ARCHIVE.md](CHANGELOG-ARCHIVE.md).
 
 ## [Unreleased]
 
+### Changed
+
+- **The library's test classes share their JVMs** (#2336). Surefire and Gradle started one per class, about 0.75 s each, and Gradle one
+  for every nested class as well. `mvn test -P fast` for the library went from 323 to 109 s on 16 cores. A class that needs a JVM of its own
+  says why with `@IsolatedJvm`, and `SharedJvmGuard` fails a class that leaves a shared one changed; it found two that did. Three
+  `@Nested` groups that Gradle had been leaving out run there again. Nothing in the published jars changes.
+
 ### Fixed
 
 - **A run whose virtual threads deadlocked is no longer told that there is no deadlock** (#2312). `@AsyncTest` runs its workers on

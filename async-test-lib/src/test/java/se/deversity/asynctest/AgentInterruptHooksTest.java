@@ -24,6 +24,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * {@code INTERRUPT_SWALLOWING} is not, so both hear it; each reports a location once however often
  * the method runs.
  */
+@IsolatedJvm("measures allocation or used heap, which the classes that ran before it change")
 class AgentInterruptHooksTest {
 
     /**

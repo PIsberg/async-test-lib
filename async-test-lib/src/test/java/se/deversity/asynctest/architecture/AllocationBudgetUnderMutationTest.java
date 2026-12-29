@@ -21,7 +21,8 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
- * Allocation budgets are measured in surefire's per-class JVMs, never in PIT's shared one (#951).
+ * Allocation budgets are measured in a JVM of their own, never in PIT's shared one (#951).
+ * Under Surefire and Gradle {@code @IsolatedJvm} gives them that; {@link IsolatedJvmTagGuardTest} requires it.
  *
  * <p>The weekly mutation gate of 2026-10-04 computed no score: its coverage pass runs every test
  * class in one JVM, where {@code SharedStatefulCryptoDetectorTest}'s record-path budget failed,

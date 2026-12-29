@@ -34,6 +34,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * instant between the swap and its release found nothing to take, and the reader's use of the
  * object read as racing the writer's initialisation of it.
  */
+@IsolatedJvm("measures allocation or used heap, which the classes that ran before it change")
 class SwapPublicationWindowTest {
 
     static final class Box {

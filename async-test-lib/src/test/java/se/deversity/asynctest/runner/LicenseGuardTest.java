@@ -371,7 +371,7 @@ class LicenseGuardTest {
 
     /**
      * Runs {@code body} with {@code System.err} redirected and returns what it wrote. Safe here
-     * because Surefire gives this class its own JVM and JUnit runs it single-threaded.
+     * because one test JVM runs one class at a time, single-threaded.
      */
     static String captureStdErr(Runnable body) {
         java.io.PrintStream previous = System.err;

@@ -13,6 +13,8 @@ import org.jspecify.annotations.Nullable;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 
+import se.deversity.asynctest.IsolatedJvm;
+
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertSame;
@@ -27,6 +29,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * has a twin that differs by the one call the edge comes from, since an ordering model that says
  * "ordered" too readily hides races, which is worse than having none.
  */
+@IsolatedJvm("measures allocation or used heap, which the classes that ran before it change")
 class HappensBeforeTest {
 
     /** One stamped access, as a detector would hold it. */

@@ -18,11 +18,39 @@ skip) unless the `e2e` profile runs. A skipped gate is not a passed gate; CI alw
 `-Dtest=<Class>` does filter normally — add `-DfailIfNoSpecifiedTests=false` when scoping to a
 module that has no match, and `-P e2e` when the class is tagged `@E2E`.
 
-Surefire forks a fresh JVM per class (`reuseForks=false`), which masks cross-test JVM contamination;
-pitest's shared JVM surfaces it, so tests must not assume a pristine JVM (see
-[JVM-global vs instance state](mutation-fuzzing-benchmarks.md#jvm-global-vs-instance-state)). Integration tests drive the engine
+Integration tests drive the engine
 with JUnit `EngineTestKit` against nested dummy classes annotated with `@AsyncTest` — the pattern
 throughout `src/test/java`.
+
+### One JVM or many
+
+The test classes of `async-test-lib` share JVMs: Surefire's `default-test` execution reuses its
+forks, and so does Gradle's `test` task. A class that cannot share is tagged
+`@IsolatedJvm("why")` and runs in the `isolated-jvm` execution, or in Gradle's `isolatedTest` task,
+in a JVM of its own. `@E2E` implies the tag. Three things call for it:
+
+- it leaves the JVM changed for good: threads deadlocked on purpose, a virtual thread that pins its
+  carrier before JDK 24;
+- it asserts something only a fresh JVM shows, such as "no thread is deadlocked". In a shared one
+  that assertion skips itself, which reads as a pass;
+- it measures allocation or used heap. With all classes in one JVM in random order, three of these
+  budgets failed: the JIT and the heap keep what earlier classes left.
+
+Anything else a class changes it puts back, in `@AfterEach`, `@AfterAll` or a `finally`.
+`SharedJvmGuard` compares the state before and after every class that shares its JVM and fails the
+class that left it changed: system properties, the default uncaught exception handler, `System.out`,
+`err` and `in`, locale and time zone, the test thread's context class loader, interrupt flag and
+held locks, logger levels and appenders, registered listeners, a running `TelemetryRegistry`.
+Without it the failure lands in whichever class runs next: `MissedSignalDrainTest` left a lock
+held on the test thread, and every detector test after it took its accesses for guarded, which
+failed six tests of `VarHandleNonAtomicUpdateDetectorTest` in one Gradle order and none in Maven's.
+It does not see the library's static maps, a thread left running or a pinned carrier.
+`SharedJvmGuardTest` proves that it is registered and that it fails; `IsolatedJvmTagGuardTest` pins
+the tag set and that both builds read it. pitest still runs every class it does not exclude in one JVM (see
+[JVM-global vs instance state](mutation-fuzzing-benchmarks.md#jvm-global-vs-instance-state)).
+
+`async-test-agent` keeps a JVM per class. An agent attaches to a JVM once, with one set of options,
+and nearly every class there attaches its own.
 
 **There is deliberately no flaky-test rerun.** The parent POM omits `<rerunFailingTestsCount>` on
 purpose: in this library a test that fails intermittently is reporting a real detector finding, not

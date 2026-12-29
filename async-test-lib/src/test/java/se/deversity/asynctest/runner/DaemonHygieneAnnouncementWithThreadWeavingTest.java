@@ -24,7 +24,7 @@ import static org.junit.platform.engine.discovery.DiscoverySelectors.selectClass
  * false. {@link ConcurrencyRunnerLogContractTest} pins the announcement without the agent.
  *
  * <p>A class of its own because {@link AgentThreadHooks#threadWeavingInstalled()} is JVM-wide and
- * one-way; Maven and Gradle both give every test class its own JVM, so no other test sees it.
+ * one-way; {@code @E2E} gives this class its own JVM in Maven and Gradle, so no other test sees it.
  */
 @DisplayName("runner.detector.inert with thread weaving installed")
 @E2E

@@ -24,6 +24,7 @@ import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import se.deversity.asynctest.AgentConcurrencyUtilHooks;
 import se.deversity.asynctest.telemetry.TelemetryRegistry;
@@ -39,6 +40,12 @@ import se.deversity.asynctest.telemetry.TelemetryRegistry;
  * rescheduled it only while resends remained, so every later publish waited forever.
  */
 class MissedSignalDrainTest {
+
+    /** An add that finds the counter at 0 takes the drain over, a hold the test's own thread never gives back. */
+    @AfterEach
+    void forgetWhatThisThreadTookOver() {
+        HeldLocks.clear();
+    }
 
     /** An executor that queues nothing: what the tests judge is the counter, not the task. */
     static final class Loop implements Executor {

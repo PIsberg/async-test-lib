@@ -3270,7 +3270,7 @@ class AgentHappensBeforeFeedTest {
      * any JVM where it had run once, every later hand-off went unrecorded and read as a race. That
      * is what kept the weekly mutation gate red from 2026-09-27: pitest runs every test class in
      * one JVM, and a test that stopped the registry ran before this class, whose woven cases then
-     * all failed. Surefire gives each class its own JVM and never saw it.
+     * all failed. Surefire gave each class its own JVM until #2336 and never saw it.
      */
     @Test
     @DisplayName("a stopped telemetry registry does not switch off the happens-before feed")
