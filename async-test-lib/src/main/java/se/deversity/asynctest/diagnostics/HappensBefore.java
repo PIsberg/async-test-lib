@@ -617,6 +617,26 @@ public final class HappensBefore {
     }
 
     /**
+     * {@link #raising} for a compare-and-set, which stores a number the caller chose: one from 0 to 2 or more arms a countdown
+     * for its next round ({@code if (pending.compareAndSet(0, parties))}), and is no raise (#2266). A gauge that swaps raise is
+     * one from the first of them that finds something in it, and until then is taken for a countdown.
+     *
+     * @param owner    the object the field belongs to; {@code null} is ignored
+     * @param field    the field's name, as its releases name it; {@code null} is ignored
+     * @param expected the value the swap expects
+     * @param update   the value it stores
+     * @since 1.18.0
+     */
+    @API(status = Status.INTERNAL)
+    public static void swapping(@Nullable Object owner, @Nullable String field, long expected, long update) {
+        if (expected == 0L && update > 1L) {
+            CLOCKS.get().lastCount.forget();
+        } else {
+            raising(owner, field, expected, update);
+        }
+    }
+
+    /**
      * A counter kept in {@code field} moved from {@code seen} to {@code next}, called after that store
      * and its {@link #releaseVolatile(Object, String, long)}. The step that brings a countdown to zero
      * acquires what every earlier step released (#1445): whoever takes the last of N comes after the

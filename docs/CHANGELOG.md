@@ -26,6 +26,9 @@ Releases 1.13.2 and older are in [CHANGELOG-ARCHIVE.md](CHANGELOG-ARCHIVE.md).
   the other clears, whoever waits reads old values on the way, and `AtomicityValidator` took each for a check that another store had
   overtaken: `mixed read/write compound access`, in every run. The agent marks a volatile read in a loop that only looks, and the
   validator judges the stores without them. A flag that two threads find down and both raise is still reported.
+- **A countdown that a swap arms is ordered at its last step, with `fields=true`** (#2266). `if (pending.compareAndSet(0, parties))`
+  counted as a raise, so the counter was a gauge for good, and what the last party read of the others was reported. A swap from 0 to
+  2 or more now arms the next round.
 - **A permit kept in an atomic counter is no longer reported with `fields=true`** (#2292). `if (permits.decrementAndGet() >= 0) { ...
   permits.incrementAndGet(); }` with one permit is a lock, and what it guards was reported in every run. Whoever gets a permit comes
   after whoever gave one back, as with a `Semaphore`. A field that two permits let two threads write is still reported, and so is one

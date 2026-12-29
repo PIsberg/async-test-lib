@@ -126,7 +126,7 @@ final class NumberSwaps {
                 PublishingUpdates.giveUpSlot(owner, field, expected, update);
             }
             if (this != ATOMIC) {
-                HappensBefore.raising(owner, field, expected, update);
+                HappensBefore.swapping(owner, field, expected, update);
             }
         }
 
