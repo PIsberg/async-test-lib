@@ -1,6 +1,7 @@
 package se.deversity.asynctest;
 
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.function.Executable;
 
 import java.util.concurrent.atomic.AtomicInteger;
 
@@ -68,6 +69,38 @@ class LinearizabilityEnumerationTest {
         IllegalArgumentException e = assertThrows(IllegalArgumentException.class,
                 () -> history.assertLinearizableForAllScenarios(COUNTER, 4, 6));
         assertTrue(e.getMessage().contains("scenarios"), e.getMessage());
+    }
+
+    @Test
+    void aSearchThatWouldRunNothingIsRefused() {
+        OperationHistory<AtomicInteger> none = OperationHistory.of(AtomicInteger::new);
+        OperationHistory<AtomicInteger> history = OperationHistory.of(AtomicInteger::new)
+                .operation("get", random -> null, (counter, arg) -> counter.get());
+
+        assertRefused("operations must not be negative, was -1", () -> history.generate(-1));
+        assertRefused("must be at least 1, were 0 and 2", () -> history.assertLinearizableForAllScenarios(COUNTER, 0, 2));
+        assertRefused("must be at least 1, were 2 and 0", () -> history.assertLinearizableForAllScenarios(COUNTER, 2, 0));
+        assertRefused("argumentDrawsPerScenario must be at least 1, was 0",
+                () -> history.assertLinearizableForAllScenarios(COUNTER, 2, 2, 0));
+        IllegalStateException undeclared = assertThrows(IllegalStateException.class,
+                () -> none.assertLinearizableForAllScenarios(COUNTER, 2, 2));
+        assertTrue(undeclared.getMessage().contains("none were declared"), undeclared.getMessage());
+    }
+
+    @Test
+    void aSpaceTooLargeToCountIsRefusedToo() {
+        OperationHistory<AtomicInteger> history = OperationHistory.of(AtomicInteger::new)
+                .operation("get", random -> null, (counter, arg) -> counter.get())
+                .operation("increment", random -> null, (counter, arg) -> counter.incrementAndGet());
+
+        assertRefused("is too many scenarios", () -> history.assertLinearizableForAllScenarios(COUNTER, 40, 2));
+        assertRefused("is 49 scenarios",
+                () -> history.assertLinearizableForAllScenarios(COUNTER, 2, 2, Integer.MAX_VALUE));
+    }
+
+    private static void assertRefused(String because, Executable call) {
+        IllegalArgumentException refused = assertThrows(IllegalArgumentException.class, call);
+        assertTrue(refused.getMessage().contains(because), refused.getMessage());
     }
 
     @Test
