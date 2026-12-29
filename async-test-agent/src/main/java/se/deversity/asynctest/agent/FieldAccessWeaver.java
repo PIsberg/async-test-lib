@@ -152,6 +152,12 @@ final class FieldAccessWeaver {
      */
     static final int WAITING_READ = Integer.MIN_VALUE + 2;
 
+    /**
+     * The tag of a read that only asks whether a {@code Thread} field names the current thread
+     * ({@link WaitingReadAnalysis}, #2292). {@code TelemetryRegistry} reads the same number.
+     */
+    static final int ASKS_FOR_ITSELF = Integer.MIN_VALUE + 3;
+
     private FieldAccessWeaver() {}
 
     /**
@@ -215,7 +221,7 @@ final class FieldAccessWeaver {
 
         private static final FlagTakeAnalysis.Takes NO_TAKES = new FlagTakeAnalysis.Takes();
         private static final BitSet NONE_DROPPED = new BitSet();
-        private static final BitSet NONE_WAITING = new BitSet();
+        private static final WaitingReadAnalysis.Reads NONE_MARKED = new WaitingReadAnalysis.Reads();
 
         @Override
         public int mergeWriter(int flags) {
@@ -263,7 +269,7 @@ final class FieldAccessWeaver {
                                     scanLocalZero ? methodsOverwritingThis(bytes) : Set.of(),
                                     scanCaches ? singleCheckCaches(bytes) : Map.of(),
                                     weaveFieldInstructions ? flagTakes(bytes) : Map.of(),
-                                    weaveFieldInstructions ? waitingReads(bytes) : Map.of(),
+                                    weaveFieldInstructions ? markedReads(bytes) : Map.of(),
                                     weaveFieldInstructions ? droppedAnswers(bytes) : Map.of()),
                             readerFlags);
                 }
@@ -303,8 +309,8 @@ final class FieldAccessWeaver {
             }
         }
 
-        /** {@return per method, the field reads that only wait (#2292); empty when the analysis fails} */
-        private static Map<String, BitSet> waitingReads(byte[] bytes) {
+        /** {@return per method, the field reads that only wait or ask for the caller (#2292); empty when the analysis fails} */
+        private static Map<String, WaitingReadAnalysis.Reads> markedReads(byte[] bytes) {
             try {
                 return WaitingReadAnalysis.readsByMethod(bytes);
             } catch (RuntimeException | LinkageError e) {
@@ -360,7 +366,7 @@ final class FieldAccessWeaver {
                                      Map<String, List<Boolean>> storeVerdicts,
                                      Set<String> overwriteThis, Map<String, Set<String>> caches,
                                      Map<String, FlagTakeAnalysis.Takes> flagTakes,
-                                     Map<String, BitSet> waitingReads,
+                                     Map<String, WaitingReadAnalysis.Reads> markedReads,
                                      Map<String, BitSet> droppedAnswers) {
             return new ClassVisitor(Opcodes.ASM9, classVisitor) {
 
@@ -413,7 +419,7 @@ final class FieldAccessWeaver {
                             internalName, classVersion, verdicts,
                             caches.getOrDefault(name + descriptor, Set.of()),
                             flagTakes.getOrDefault(name + descriptor, NO_TAKES),
-                            waitingReads.getOrDefault(name + descriptor, NONE_WAITING),
+                            markedReads.getOrDefault(name + descriptor, NONE_MARKED),
                             droppedAnswers.getOrDefault(name + descriptor, NONE_DROPPED));
                     return weaveInstructions ? new CountedUpWeaver(accesses) : accesses; // (#2266)
                 }
@@ -541,7 +547,7 @@ final class FieldAccessWeaver {
         private final FlagTakeAnalysis.Takes flagTakes;
 
         /** Which field reads of this method only wait, by their place in the method (#2292). */
-        private final BitSet waitingReads;
+        private final WaitingReadAnalysis.Reads markedReads;
 
         /** How many field reads have been visited. */
         private int fieldReads;
@@ -673,13 +679,13 @@ final class FieldAccessWeaver {
                                  boolean methodSynchronized, boolean methodStatic,
                                  String classInternalName, int classVersion,
                                  List<Boolean> storeVerdicts, Set<String> singleCheckCaches,
-                                 FlagTakeAnalysis.Takes flagTakes, BitSet waitingReads,
+                                 FlagTakeAnalysis.Takes flagTakes, WaitingReadAnalysis.Reads markedReads,
                                  BitSet droppedAnswers) {
             super(Opcodes.ASM9, delegate);
             this.droppedAnswers = droppedAnswers;
             this.storeVerdicts = storeVerdicts;
             this.flagTakes = flagTakes;
-            this.waitingReads = waitingReads;
+            this.markedReads = markedReads;
             this.singleCheckCaches = singleCheckCaches;
             this.weaveFieldInstructions = weaveFieldInstructions;
             this.typePool = typePool;
@@ -1843,8 +1849,10 @@ final class FieldAccessWeaver {
             int tag = constantTag(write, identifier);
             if (!write) {
                 fieldsReadInThisMethod.add(identifier);
-                if (waitingReads.get(fieldReads) && isVolatile(owner, name)) {
+                if (markedReads.waiting().get(fieldReads) && isVolatile(owner, name)) {
                     tag = WAITING_READ;
+                } else if (markedReads.ofItself().get(fieldReads)) {
+                    tag = ASKS_FOR_ITSELF;
                 }
                 fieldReads++;
             }

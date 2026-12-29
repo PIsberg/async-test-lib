@@ -94,6 +94,8 @@ public class AtomicityValidator implements RoundScoped {
          * <p>The only value evidence in an otherwise value-free stream, and it exists for one
          * question: did the thing that was published then go quiet. A 0 means "not known", never
          * "not immutable" - see {@link #settledSingleCheckCache}.
+         *
+         * <p>On a read, the thread it asks for when it only asks whether the field names the current one (#2292), else 0.
          */
         final int storedIdentity;
 
@@ -153,6 +155,11 @@ public class AtomicityValidator implements RoundScoped {
                     : identity & 0xFFFF_FFFFL;
             this.stamp = stamp;
             this.ownerLocks = ownerLocks;
+        }
+
+        /** {@return whether this is a read that only asks whether the field names the reading thread (#2292)} */
+        boolean asksForItself() {
+            return !write && storedIdentity != 0;
         }
 
         @Override
@@ -727,7 +734,8 @@ public class AtomicityValidator implements RoundScoped {
      * own answers; {@code sameComputedValue}, a single-check cache whose stores agreed (#1252); {@code postShareLock}, {@code hintReadsConfirmed}, {@code settledCache} and
      * {@code ownershipGenerationsAgree}, the per-instance excuses; {@code happensBefore} and
      * {@code orderedOrLocked}, the ordering rules; {@code volatileSingleWriter}; {@code volatileBlindWrites}, a
-     * volatile field the round only wrote (#1296); and {@code volatileTurns}, one each thread wrote after it waited (#2292). One key counts
+     * volatile field the round only wrote (#1296); {@code volatileTurns}, one each thread wrote after it waited (#2292); and
+     * {@code ownerAsked}, a thread field whose other readers only asked whether it names them (#2292). One key counts
      * accesses rather than groups: {@code constructionDropped}, the accesses of an object built
      * before a corroborated hand-off, which leave the analysis before grouping.
      *
@@ -819,6 +827,12 @@ public class AtomicityValidator implements RoundScoped {
 
     /** Tag of a volatile read that only waits, in a loop that does nothing but look (#2292). The agent's {@code FieldAccessWeaver.WAITING_READ}. */
     private static final int WAITING_READ = Integer.MIN_VALUE + 2;
+
+    /**
+     * Tag of a read that only asks whether a {@code Thread} field names the current thread, whose identity hash travels where a
+     * stored reference's would (#2292). The agent's {@code FieldAccessWeaver.ASKS_FOR_ITSELF}.
+     */
+    private static final int ASKS_FOR_ITSELF = Integer.MIN_VALUE + 3;
 
     /** No store has cached a value yet. Outside the range of an {@code int}, like {@link #NOT_A_CACHE}. */
     private static final long NO_CACHED_VALUE_YET = Long.MIN_VALUE;
@@ -1304,7 +1318,8 @@ public class AtomicityValidator implements RoundScoped {
                 constantTag, identity, storedIdentity);
         record(fieldName, value, isWrite, threadId, null, false, lockFingerprint, identity,
                 ownMonitor, methodMonitor, exclusive,
-                constantTag == SINGLE_CHECK_CACHE ? 0 : storedIdentity, generation, instance,
+                constantTag == SINGLE_CHECK_CACHE || (!isWrite && constantTag != ASKS_FOR_ITSELF) ? 0 : storedIdentity,
+                generation, instance,
                 stamp != null ? stamp : stampIfOwn(threadId), epochOf(round), !isWrite && constantTag == WAITING_READ);
     }
 
@@ -1436,7 +1451,7 @@ public class AtomicityValidator implements RoundScoped {
         synchronized (history) {
             FieldAccessRecord access = new FieldAccessRecord(threadId, isWrite, epoch,
                     ownerKnown, identity, lockFingerprint, ownMonitor, methodMonitor,
-                    exclusivePhase, isWrite ? storedIdentity : 0, generation, instance, stamp,
+                    exclusivePhase, storedIdentity, generation, instance, stamp,
                     ownerLocks, waiting);
             if (isWrite || !coalescedIntoARun(history, access)) {
                 if (storedRecords.get() >= recordCap) {
@@ -2155,6 +2170,11 @@ public class AtomicityValidator implements RoundScoped {
             if (everyConflictOrderedOrLocked(round)) {
                 return "orderedOrLocked";
             }
+            List<FieldAccessRecord> decisive = withoutQuestionsOfItself(round);
+            if (decisive.size() < round.size()
+                    && (HappensBefore.everyConflictOrdered(decisive, true) || everyConflictOrderedOrLocked(decisive))) {
+                return "ownerAsked";
+            }
             return null;
         }
 
@@ -2187,7 +2207,8 @@ public class AtomicityValidator implements RoundScoped {
             if (!shape.hasRead()) {
                 return "volatileBlindWrites";
             }
-            List<FieldAccessRecord> decisive = round.stream().filter(access -> !access.waiting).toList();
+            List<FieldAccessRecord> decisive =
+                    withoutQuestionsOfItself(round).stream().filter(access -> !access.waiting).toList();
             if (decisive.size() < round.size() && HappensBefore.everyConflictOrdered(decisive, true)) {
                 return "volatileTurns";
             }
@@ -2239,6 +2260,35 @@ public class AtomicityValidator implements RoundScoped {
                 ));
             }
         }
+    }
+
+    /**
+     * {@return the round without the reads that only asked whether the field names their own thread, where the answer is
+     * right whatever they overlap (#2292)}
+     *
+     * <p>{@code owner == Thread.currentThread()} is how a reentrant lock that keeps its owner in a plain field, as
+     * {@code AbstractQueuedSynchronizer} does, finds out that a thread has it already. No store of another thread's
+     * reference or of {@code null} makes the answer yes, and the reader's own stores come in its own order. A store by
+     * another thread that names the reader does decide the answer, so then its question stays in the round.
+     */
+    private static List<FieldAccessRecord> withoutQuestionsOfItself(List<FieldAccessRecord> round) {
+        if (round.stream().noneMatch(FieldAccessRecord::asksForItself)) {
+            return round;
+        }
+        Map<Integer, Set<Long>> storedBy = new HashMap<>();
+        for (FieldAccessRecord access : round) {
+            if (access.write && access.storedIdentity != 0) {
+                storedBy.computeIfAbsent(access.storedIdentity, thread -> new HashSet<>()).add(access.threadId);
+            }
+        }
+        List<FieldAccessRecord> kept = new ArrayList<>(round.size());
+        for (FieldAccessRecord access : round) {
+            if (!access.asksForItself()
+                    || !Set.of(access.threadId).containsAll(storedBy.getOrDefault(access.storedIdentity, Set.of()))) {
+                kept.add(access);
+            }
+        }
+        return kept;
     }
 
     /** {@return whether some thread in the round read the field and never wrote it} */

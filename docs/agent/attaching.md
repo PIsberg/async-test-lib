@@ -1267,6 +1267,14 @@ Three limits worth knowing before switching it on:
   their wait at the same value and both store, `while (busy); busy = true;`, are reported in the rounds
   where they do. A wait through a getter, or in a loop that also calls the program, is not marked, and
   such a field is still reported.
+- **Asking whether a lock is one's own is not a check either (with `fields=true`).** A reentrant lock that
+  keeps its owner in a plain field, as `AbstractQueuedSynchronizer` does, reads it without the lock:
+  `if (owner == Thread.currentThread())`. Nothing another thread stores there makes that true, so the read
+  may overlap any store, and the weaver marks it (#2292). It has to be a comparison with the call, or with a
+  local that is given nothing but its answer. The stores among themselves still have to be ordered: two
+  threads that both find the owner is somebody else and both store themselves are reported. So is the
+  question when another thread stores the one who asks, as a lock that is handed on does without order. A
+  comparison with a parameter, with a thread id, or of a value kept in a local first is not marked.
 - **Spinlocks and hand-offs are exclusion too (with `fields=true`).** A won
   `VarHandle.compareAndSet(this, 0, 1)` on an `int` field is a spinlock: the weaver replaces the
   call with a hook that performs it and declares a lock on that receiver's flag, released by a

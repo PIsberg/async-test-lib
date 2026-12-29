@@ -26,6 +26,10 @@ Releases 1.13.2 and older are in [CHANGELOG-ARCHIVE.md](CHANGELOG-ARCHIVE.md).
   the other clears, whoever waits reads old values on the way, and `AtomicityValidator` took each for a check that another store had
   overtaken: `mixed read/write compound access`, in every run. The agent marks a volatile read in a loop that only looks, and the
   validator judges the stores without them. A flag that two threads find down and both raise is still reported.
+- **The plain owner field of a hand-written reentrant lock is no longer reported with `fields=true`** (#2292). The lock asks
+  `owner == Thread.currentThread()` before it has the lock, as `AbstractQueuedSynchronizer` does, and `AtomicityValidator` reported a
+  `mixed read/write compound access` on `owner` in every run. No store by another thread can make that answer wrong, unless it stores
+  the one who asks, which is still reported, as are two threads that both become the owner with nothing between them.
 - **A countdown that a swap arms is ordered at its last step, with `fields=true`** (#2266). `if (pending.compareAndSet(0, parties))`
   counted as a raise, so the counter was a gauge for good, and what the last party read of the others was reported. A swap from 0 to
   2 or more now arms the next round.

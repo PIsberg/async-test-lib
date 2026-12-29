@@ -3,7 +3,10 @@ package com.example.agentfixture;
 import java.util.concurrent.TimeoutException;
 import java.util.concurrent.locks.LockSupport;
 
-/** Loops that only look at a field, {@code waits...}, and loops that may act on what they found, {@code not...} (#2292). */
+/**
+ * Loops that only look at a field, {@code waits...}, reads that only ask whether a field names the current thread,
+ * {@code asks...}, and neither, {@code not...} (#2292).
+ */
 public class WaitingShapes {
 
     private volatile int turn;
@@ -137,6 +140,75 @@ public class WaitingShapes {
         while (!ready) {
             LockSupport.unpark(owner);
         }
+    }
+
+    private Thread holder;
+    private static Thread keeper;
+    private WaitingShapes other;
+
+    boolean asksWithTheCall() {
+        return holder == Thread.currentThread();
+    }
+
+    boolean asksTheOtherWayRound() {
+        return Thread.currentThread() != holder;
+    }
+
+    int asksWithALocal() {
+        Thread me = Thread.currentThread();
+        if (holder == me) {
+            return 1;
+        }
+        return me == holder ? 2 : 3;
+    }
+
+    static boolean asksAStaticInAStaticMethod() {
+        Thread me = Thread.currentThread();
+        return me == keeper;
+    }
+
+    boolean asksThroughAnotherObject() {
+        return Thread.currentThread() == other.other.holder;
+    }
+
+    boolean asksAVolatile() {
+        return owner == Thread.currentThread();
+    }
+
+    boolean notOfAParameter(Thread asked) {
+        return holder == asked;
+    }
+
+    boolean notOfAParameterGivenTheCaller(Thread asked) {
+        if (asked == null) {
+            asked = Thread.currentThread();
+        }
+        return holder == asked;
+    }
+
+    boolean notOfALocalThatMayBeAnother(boolean mine) {
+        Thread asked = Thread.currentThread();
+        if (!mine) {
+            asked = keeper;
+        }
+        return holder == asked;
+    }
+
+    boolean notOfOneOfTwo(boolean mine, Thread asked) {
+        return (mine ? asked : Thread.currentThread()) == holder;
+    }
+
+    boolean notWhereTheThreadIsKept() {
+        Thread found = holder;
+        return found == Thread.currentThread() || found == null;
+    }
+
+    boolean notWhetherThereIsOne() {
+        return holder != null;
+    }
+
+    boolean notOfTwoFields() {
+        return holder == owner;
     }
 
     private boolean isReady() {

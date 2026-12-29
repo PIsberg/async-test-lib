@@ -174,6 +174,100 @@ public class OwnerWrittenBean {
         }
     }
 
+    private final AtomicInteger state = new AtomicInteger();
+    private Thread holder;
+    private int holderCount;
+
+    /**
+     * A reentrant lock with a plain owner, as {@code AbstractQueuedSynchronizer} keeps it: whoever finds the lock taken asks
+     * whether it is its own, and no answer another thread's store could give is its own.
+     */
+    public void plainOwnerLock() {
+        takeState();
+        try {
+            takeState();
+            try {
+                holderCount = holderCount + oneLater();
+            } finally {
+                giveBackState();
+            }
+        } finally {
+            giveBackState();
+        }
+    }
+
+    private void takeState() {
+        Thread me = Thread.currentThread();
+        while (true) {
+            int found = state.get();
+            if (found == 0) {
+                if (state.compareAndSet(0, 1)) {
+                    holder = me;
+                    return;
+                }
+            } else if (holder == me) {
+                state.set(found + 1);
+                return;
+            }
+            Thread.onSpinWait();
+        }
+    }
+
+    private void giveBackState() {
+        if (Thread.currentThread() != holder) {
+            throw new IllegalMonitorStateException();
+        }
+        int left = state.get() - 1;
+        if (left == 0) {
+            holder = null;
+        }
+        state.set(left);
+    }
+
+    private Thread claimant;
+
+    /** Racy: whoever is not the claimant becomes it, and two may think they are. */
+    public void claimUnlessMine() {
+        if (claimant != Thread.currentThread()) {
+            oneLater();
+            claimant = Thread.currentThread();
+        }
+    }
+
+    private Thread firstComer;
+
+    /** Racy: two find that nobody was here. */
+    public void claimWhenNobodys() {
+        if (firstComer == null) {
+            oneLater();
+            firstComer = Thread.currentThread();
+        }
+        oneLater();
+        firstComer = null;
+    }
+
+    private volatile Thread listener;
+    private Thread appointed;
+    private boolean heard;
+
+    /** Racy: one names the other the owner with a plain store, and the other asks whether it is, which nothing orders. */
+    public void appoint(boolean listens) {
+        if (listens) {
+            listener = Thread.currentThread();
+            for (int i = 0; i < 20 && !heard; i++) {
+                heard = appointed == Thread.currentThread();
+                oneLater();
+            }
+            heard = false;
+        } else {
+            Thread other = listener;
+            for (int i = 0; i < 5; i++) {
+                oneLater();
+                appointed = other;
+            }
+        }
+    }
+
     /** One who waits in the queue of {@link #queueLock}. */
     private static final class Node {
         private volatile boolean locked = true;

@@ -318,6 +318,12 @@ public final class TelemetryRegistry {
         }
     }
 
+    /**
+     * Tag of a read that only asks whether a {@code Thread} field names the current thread (#2292). The agent's
+     * {@code FieldAccessWeaver.ASKS_FOR_ITSELF}.
+     */
+    private static final int ASKS_FOR_ITSELF = Integer.MIN_VALUE + 3;
+
     /** Publishes a field access, unless it is a read that says nothing new ({@link RepeatedReads}). */
     private static void publishField(@Nullable Object receiver, int identity, long threadId,
                                      String qualifiedName, boolean isWrite, boolean volatileField,
@@ -328,19 +334,24 @@ public final class TelemetryRegistry {
         if (ClassInitHooks.inside()) {
             return;
         }
+        int carried = storedIdentity;
+        if (constantTag == ASKS_FOR_ITSELF && !isWrite) {
+            // Whom it asks for: only a store of this thread by another one could spoil the answer (#2292).
+            carried = System.identityHashCode(Thread.currentThread());
+        }
         RepeatedReads reads = RepeatedReads.mine(); // one lookup of the thread for all three (#1798)
         long locks = reads.held().lockFingerprint(isWrite);
         HappensBefore.Stamp stamp = reads.stamp();
         long round = HappensBefore.round();
         if (identity == 0) {
             BUFFER.publish(threadId, qualifiedName, isWrite, locks, volatileField, constantTag, 0,
-                    afterVolatileRead, ownMonitor, methodMonitor, storedIdentity, null, stamp, round);
+                    afterVolatileRead, ownMonitor, methodMonitor, carried, null, stamp, round);
             return;
         }
         if (reads.starts(identity, qualifiedName, isWrite, volatileField, constantTag, afterVolatileRead,
                 locks, ownMonitor, methodMonitor, stamp, round)) {
             BUFFER.publish(threadId, qualifiedName, isWrite, locks, volatileField, constantTag, identity,
-                    afterVolatileRead, ownMonitor, methodMonitor, storedIdentity, receiver, stamp, round);
+                    afterVolatileRead, ownMonitor, methodMonitor, carried, receiver, stamp, round);
             reads.published();
         }
     }
