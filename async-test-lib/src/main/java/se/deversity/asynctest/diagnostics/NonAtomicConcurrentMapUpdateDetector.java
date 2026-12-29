@@ -921,7 +921,7 @@ public final class NonAtomicConcurrentMapUpdateDetector {
         int round = pending.round;
         pending.clear();
         if (checkedMap != map // NOPMD CompareObjectsWithEquals - one map, by identity
-                || !Objects.equals(checkedKey, key)
+                || !StaleWriteBack.same(checkedKey, key)
                 || round != SelfGuard.RoundThreads.roundNow()) {
             return;
         }
@@ -960,7 +960,7 @@ public final class NonAtomicConcurrentMapUpdateDetector {
                                  @Nullable Object present) {
         PendingCheck pending = pendingChecks.get();
         if (pending.map != map // NOPMD CompareObjectsWithEquals - one map, by identity
-                || !pending.absent || !Objects.equals(pending.key, key)
+                || !pending.absent || !StaleWriteBack.same(pending.key, key)
                 || pending.round != SelfGuard.RoundThreads.roundNow()) {
             return;
         }
@@ -1086,15 +1086,20 @@ public final class NonAtomicConcurrentMapUpdateDetector {
                         @Nullable Object filled) {
         if (map == null || thread == null) return;
         Site site = new Site(new IdentityKey(map), key);
-        State s = sites.get(site);
-        if (s == null) {
-            final String label = unnamedLabels.ofType(map);
-            final String keyText = unnamedLabels.textOf(key);
-            final String op = (operation != null) ? operation : "check-then-act";
-            final String firstUse = SiteCapture.capture()
-                    .map(at -> " (first used at " + at.render() + ")").orElse("");
-            s = sites.computeIfAbsent(site, k -> new State(label, keyText, op, firstUse));
-            checkSites.putIfAbsent(site.map(), "");
+        State s;
+        try {
+            s = sites.get(site);
+            if (s == null) {
+                final String label = unnamedLabels.ofType(map);
+                final String keyText = unnamedLabels.textOf(key);
+                final String op = (operation != null) ? operation : "check-then-act";
+                final String firstUse = SiteCapture.capture()
+                        .map(at -> " (first used at " + at.render() + ")").orElse("");
+                s = sites.computeIfAbsent(site, k -> new State(label, keyText, op, firstUse));
+                checkSites.putIfAbsent(site.map(), "");
+            }
+        } catch (RuntimeException | StackOverflowError unhashable) { // NOPMD AvoidCatchingGenericException - the key's own hashCode, which a sorted map never calls
+            return;
         }
         RoundState round = s.roundFor(SelfGuard.RoundThreads.roundNow());
         // Probed on the calling thread while it is still inside the compound operation; the
@@ -1177,11 +1182,7 @@ public final class NonAtomicConcurrentMapUpdateDetector {
         @SuppressWarnings("ReferenceEquality") // the map by identity, as Site keys it
         boolean at(Map<?, ?> map, @Nullable Object key) {
             if (site.map().referent() != map) return false; // NOPMD CompareObjectsWithEquals - the map by identity
-            try {
-                return Objects.equals(site.key(), key);
-            } catch (RuntimeException unreadable) {
-                return false;
-            }
+            return StaleWriteBack.same(site.key(), key);
         }
     }
 
@@ -1452,7 +1453,7 @@ public final class NonAtomicConcurrentMapUpdateDetector {
     @SuppressWarnings("ReferenceEquality") // one map, by identity
     public void agentCheckSettled(Map<?, ?> map, @Nullable Object key) {
         PendingCheck pending = pendingChecks.get();
-        if (pending.map == map && Objects.equals(pending.key, key)) { // NOPMD CompareObjectsWithEquals - one map, by identity
+        if (pending.map == map && StaleWriteBack.same(pending.key, key)) { // NOPMD CompareObjectsWithEquals - one map, by identity
             pending.clear();
         }
     }

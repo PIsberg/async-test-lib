@@ -23,6 +23,9 @@ Releases 1.13.2 and older are in [CHANGELOG-ARCHIVE.md](CHANGELOG-ARCHIVE.md).
 
 ### Fixed
 
+- **A key that cannot be hashed no longer fails the put it is in.** A `ConcurrentSkipListMap` compares its keys and never hashes them, but
+  with the agent attached the check-then-act detector did. For a key whose `hashCode` throws, `if (!map.containsKey(k)) map.put(k, v)`
+  threw that exception, and passed without the agent. The same went for a key whose `equals` throws. The detector now leaves such a key out.
 - **A run whose virtual threads deadlocked is no longer told that there is no deadlock** (#2312). `@AsyncTest` runs its workers on
   virtual threads by default, and the dump of a timed-out run asked only `ThreadMXBean`, which reports none of them: it said `No circular
   deadlocks detected` and named neither worker. From JDK 25 it now draws the cycle and lists the run's virtual threads with their state, the
