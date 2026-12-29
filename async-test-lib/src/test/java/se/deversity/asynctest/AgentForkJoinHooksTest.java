@@ -134,6 +134,17 @@ class AgentForkJoinHooksTest {
         }
     }
 
+    /**
+     * As {@link #waitUnseen(ForkJoinTask)}, for a task that only a free thread of {@code pool} can run. On JDK 21 a thread that goes
+     * idle while the task is forked can miss it, and stays parked until something else wakes it (#2319).
+     */
+    private static void waitUnseen(ForkJoinTask<?> task, ForkJoinPool pool) throws InterruptedException {
+        while (!task.isDone()) {
+            pool.execute(() -> { });
+            Thread.sleep(1);
+        }
+    }
+
     private interface HandOver {
         void of(ForkJoinPool pool, ForkJoinTask<Object> task);
     }
@@ -636,7 +647,7 @@ class AgentForkJoinHooksTest {
                     // forked by code the agent does not weave, and left to whichever thread is free
                     ForkJoinTask<?> other = ForkJoinTask.adapt(() -> unseen.add(workingFor())).fork();
                     forked.countDown();
-                    waitUnseen(other);
+                    waitUnseen(other, two);
                     return "forked";
                 }, () -> {
                     if (Thread.currentThread() == here) {
