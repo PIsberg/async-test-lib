@@ -76,14 +76,14 @@ class DetectorCatalogCoverageTest {
      *
      * <p>These are what an agent reads before it reads anything else, and until 2026-08-15 they
      * were the only place a stale count survived: {@code docs/} said 135, the detectors rule file
-     * said 127 and {@code .claude/SKILL.md} said 124, because this gate only looked at the files a
+     * said 127 and the usage skill said 124, because this gate only looked at the files a
      * human reads. A wrong number in an instruction file is worse than one in a guide, since the
      * reader acts on it without checking. Directories are walked for {@code *.md}; missing entries
      * are skipped, so a module that has no rules directory does not fail the build.
      */
     private static final List<String> AGENT_FACING = List.of(
             "CLAUDE.md", "AGENTS.md", "GEMINI.md", "CONTRIBUTING.md",
-            ".claude", ".gemini",
+            ".claude", ".gemini", "skills",
             "async-test-lib/CLAUDE.md", "async-test-lib/.claude",
             "async-test-agent/CLAUDE.md", "async-test-agent/.claude",
             "async-test-analysis/CLAUDE.md", "async-test-analysis/.claude");
