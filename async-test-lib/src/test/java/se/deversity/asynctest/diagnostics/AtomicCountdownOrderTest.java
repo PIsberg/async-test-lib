@@ -367,6 +367,68 @@ class AtomicCountdownOrderTest {
     }
 
     @Test
+    @DisplayName("whoever takes a permit comes after the one that gave it back, and one that found none after nobody (#2292)")
+    void aPermitOrdersItsNextTaker() throws InterruptedException {
+        AtomicInteger permits = new AtomicInteger(1);
+        Party first = after(() -> {
+            taken(permits, 7);
+            TelemetryRegistry.permitAsked(7);
+        });
+        Party none = after(() -> {
+            assertEquals(-1, taken(permits, 7));
+            TelemetryRegistry.permitAsked(7);
+            TelemetryRegistry.incrementAndGetAtomicInteger(permits);
+        });
+        Party holder = after(() -> TelemetryRegistry.incrementAndGetAtomicInteger(permits)); // the first one's, given back
+        Party elsewhere = after(() -> {
+            assertEquals(0, taken(permits, 7));
+            TelemetryRegistry.permitAsked(8);
+            TelemetryRegistry.incrementAndGetAtomicInteger(permits);
+        });
+        Party unasked = after(() -> {
+            taken(permits, 7);
+            TelemetryRegistry.incrementAndGetAtomicInteger(permits);
+        });
+        Party late = after(() -> {
+            taken(permits, 7);
+            TelemetryRegistry.incrementAndGetAtomicInteger(permits);
+            TelemetryRegistry.permitAsked(7);
+        });
+        Party next = after(() -> {
+            assertEquals(0, taken(permits, 7));
+            TelemetryRegistry.permitAsked(7);
+        });
+
+        assertFalse(knows(none, first), "there was no permit");
+        assertFalse(knows(elsewhere, holder), "the jump was about another step");
+        assertFalse(knows(unasked, holder), "nobody asked");
+        assertFalse(knows(late, holder), "it had given the permit back before it asked");
+        assertTrue(knows(next, holder), "it was given back before it was taken again");
+    }
+
+    @Test
+    @DisplayName("a budget that nobody gives back lets its callers in without an order (#2292)")
+    void aBudgetOrdersNobody() throws InterruptedException {
+        AtomicInteger budget = new AtomicInteger(5);
+        Party first = after(() -> {
+            taken(budget, 7);
+            TelemetryRegistry.permitAsked(7);
+        });
+        Party second = after(() -> {
+            taken(budget, 7);
+            TelemetryRegistry.permitAsked(7);
+        });
+
+        assertFalse(knows(second, first), "both were let in at once");
+    }
+
+    private static int taken(AtomicInteger permits, int site) {
+        int left = TelemetryRegistry.decrementAndGetAtomicInteger(permits);
+        TelemetryRegistry.countMade(site, false);
+        return left;
+    }
+
+    @Test
     @DisplayName("a step that counts nothing up leaves no earlier count to be compared (#2266)")
     void aStepThatCountsNothingIsForgotten() throws InterruptedException {
         AtomicIntegerFieldUpdater<Pending> unnamed = AtomicIntegerFieldUpdater.newUpdater(Pending.class, "left");

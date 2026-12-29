@@ -697,8 +697,23 @@ public final class HappensBefore {
     }
 
     /**
-     * This thread's last raise of a counter was the one the woven code calls {@code site}, so a later
-     * {@link #countReached} can say which count it compared (#2266). Another counter that the thread
+     * This thread lowered a counter and asks whether that left it below zero, as one that takes a permit does: {@code if
+     * (permits.decrementAndGet() >= 0)} (#2292). When it did not, the thread has one, and comes after whoever had given one back
+     * before, as after the {@code release} of a semaphore. A counter that nobody ever raised gives none back: a budget of so many
+     * calls lets its callers in by the luck of one schedule and orders nobody.
+     *
+     * @param site the step the number came from ({@link #countMade}); any but the thread's last is ignored
+     * @since 1.18.0
+     */
+    @API(status = Status.INTERNAL)
+    public static void permitAsked(int site) {
+        ThreadClock me = CLOCKS.get();
+        acquireStamp(me, me.lastCount.permitted(site));
+    }
+
+    /**
+     * This thread's last step of a counter was the one the woven code calls {@code site}, so a later
+     * {@link #countReached} or {@link #permitAsked} can say which count it compared (#2266). Another counter that the thread
      * raises in between, in a callback or further down in a loop, takes that name away, unless the same
      * instruction raises it, in a method that calls itself.
      *
@@ -2562,6 +2577,7 @@ public final class HappensBefore {
         }
 
         /** {@return everything the field's writes published, {@code null} before the first} */
+        @Override
         @Nullable Stamp published() {
             FieldRelease release = latest;
             return release == null ? null : release.stamp;

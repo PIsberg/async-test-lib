@@ -3071,10 +3071,21 @@ public final class TelemetryRegistry {
     }
 
     /**
-     * Weaves what follows an increment of an atomic counter whose value the method may compare
+     * Weaves a jump on the sign of what a decrement returned, in the forms whoever takes a permit writes (#2292): see {@link
+     * HappensBefore#permitAsked}.
+     *
+     * @param site the number of the decrement, as {@link #countMade} was given it
+     * @since 1.18.0
+     */
+    public static void permitAsked(int site) {
+        HappensBefore.permitAsked(site);
+    }
+
+    /**
+     * Weaves what follows an increment or a decrement of an atomic counter whose value the method may compare
      * (#2266): see {@link HappensBefore#countMade}.
      *
-     * @param site the number of the increment in the woven code, never 0
+     * @param site the number of the step in the woven code, never 0
      * @param before whether it returned what the counter held before it
      * @since 1.17.0
      */
