@@ -164,6 +164,8 @@ races of [limitations.md](../agent/limitations.md):
 - These rounds run while no other `@AsyncTest` does, because the classes belong to the whole JVM. With JUnit's parallel
   execution the other classes wait. When a run in progress does not end within `timeoutMs`, the rounds are left out
   and `runner.uninstrumented.skipped` says so at WARN.
+- Nobody sees a lock released during these rounds. A thread that outlives the run is therefore asked afterwards which of its
+  locks it still holds, and one whose lock cannot be asked, such as a `StampedLock`, counts as holding it no longer (#2348).
 - Taking the code out and putting it back took 0.2 s and 3.8 s for the 414 classes of the
   `MemoryStore` run, and 0.2 s and 0.3 s once each class had been put back before.
 

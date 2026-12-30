@@ -6,8 +6,11 @@ import org.junit.jupiter.api.Test;
 
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.locks.ReentrantLock;
+import java.util.concurrent.locks.ReentrantReadWriteLock;
+import java.util.concurrent.locks.StampedLock;
 
 import se.deversity.asynctest.IsolatedJvm;
+import se.deversity.asynctest.telemetry.WovenCode;
 
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -46,6 +49,79 @@ class HeldLocksTest {
         assertTrue(kept.cleared(), "whoever kept it has to ask again");
         assertEquals(0L, kept.lockFingerprint(false), "a leaked lock must not guard the next round, nor stay reachable");
         assertFalse(HeldLocks.ofThread().cleared());
+    }
+
+    /** Takes the agent's code out and puts it back, as the runner does around uninstrumentedRounds. */
+    private static void whileTheCodeIsOut(Runnable unseen) {
+        WovenCode.switchedBy(out -> 1);
+        try {
+            WovenCode.takeOut();
+            unseen.run();
+            WovenCode.putBack();
+        } finally {
+            WovenCode.switchedBy(null);
+        }
+    }
+
+    @Test
+    @DisplayName("a lock released while the agent's code was out has left the set (#2348)")
+    void aReleaseNobodySawEndsTheHold() {
+        ReentrantLock released = new ReentrantLock();
+        ReentrantReadWriteLock readReleased = new ReentrantReadWriteLock();
+        Object leftMonitor = new Object();
+        StampedLock cannotSay = new StampedLock();
+        released.lock();
+        readReleased.readLock().lock();
+        HeldLocks.acquired(released);
+        HeldLocks.acquired(readReleased, true);
+        HeldLocks.acquired(leftMonitor);
+        HeldLocks.acquired(cannotSay);
+
+        whileTheCodeIsOut(() -> {
+            released.unlock();
+            readReleased.readLock().unlock();
+        });
+
+        assertFalse(HeldLocks.anyHeld(), "each would guard what this thread does in the next run");
+        assertEquals(0L, HeldLocks.lockFingerprint(true));
+    }
+
+    @Test
+    @DisplayName("a lock the thread still holds after the agent's code was out stays in the set (#2348)")
+    void aHoldThatWentOnStays() {
+        ReentrantLock held = new ReentrantLock();
+        ReentrantReadWriteLock written = new ReentrantReadWriteLock();
+        Object monitor = new Object();
+        held.lock();
+        written.writeLock().lock();
+        try {
+            synchronized (monitor) {
+                HeldLocks.acquired(held);
+                HeldLocks.acquired(written);
+                HeldLocks.acquired(monitor);
+
+                whileTheCodeIsOut(() -> { });
+
+                assertTrue(HeldLocks.holds(held) && HeldLocks.holds(written) && HeldLocks.holds(monitor));
+            }
+        } finally {
+            written.writeLock().unlock();
+            held.unlock();
+        }
+    }
+
+    @Test
+    @DisplayName("a lock taken since the agent's code is back is not asked, though the thread's set is older (#2348)")
+    void aLockTakenAfterwardsIsKept() {
+        StampedLock before = new StampedLock();
+        StampedLock after = new StampedLock();
+        HeldLocks.acquired(before);
+
+        whileTheCodeIsOut(() -> { });
+        HeldLocks.acquired(after);
+
+        assertFalse(HeldLocks.holds(before));
+        assertTrue(HeldLocks.holds(after), "its acquisition was seen, so nothing has to be asked");
     }
 
     @Test

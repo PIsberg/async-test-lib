@@ -22,7 +22,8 @@ Releases 1.13.2 and older are in [CHANGELOG-ARCHIVE.md](CHANGELOG-ARCHIVE.md).
   and with `fields=true` a race that the test's own assertions catch without the agent can stop happening, with nothing to say so. The
   option adds N rounds after the others for which the agent gives the loaded classes their own bytes back.
   On Eclipse RDF4J 6.1.0 they caught a claim race in 38 to 57 of 100 names, where the watched rounds before them caught 0 to 3.
-  No detector judges these rounds, and they run while no other `@AsyncTest` does. `-Dasync-test.uninstrumentedRounds=N` sets it for a
+  No detector judges these rounds, and they run while no other `@AsyncTest` does. A pool thread that let go of a lock during them no
+  longer counts as holding it in the next run (#2348). `-Dasync-test.uninstrumentedRounds=N` sets it for a
   whole build. A clean run with `fields=true` names the option, once per JVM.
 - **Presets for a build gate and for a domain, and several at once** (#2335). `Preset.CI_GATE` holds the detectors of tier `VERDICT`, for
   `failOn`. `VIRTUAL_THREADS`, `IO_AND_RESOURCES`, `CRYPTO_AND_SECURITY` and `KOTLIN` hold one domain each. `@AsyncTest(presets =

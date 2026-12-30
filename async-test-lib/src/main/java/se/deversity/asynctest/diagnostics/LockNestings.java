@@ -312,7 +312,7 @@ final class LockNestings {
         }
 
         /** {@return whether the calling thread holds {@code lock}, asked the way its type answers} */
-        private static boolean heldByCurrentThread(Object lock) {
+        static boolean heldByCurrentThread(Object lock) {
             if (lock instanceof ReentrantLock reentrant) {
                 return reentrant.isHeldByCurrentThread();
             }
