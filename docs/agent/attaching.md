@@ -1160,7 +1160,7 @@ asked how it came to be done, and orders its reader after the task either way; a
 copied, as does one of what `toCompletableFuture()` makes of a minimal stage and a stage registered on a
 `minimalCompletionStage()`, and a `join` of an `anyOf` observes the children that are done when it returns. The submitted task runs wrapped, which only
 the JDK's own executors get, also behind an `Executors.unconfigurable*` wrapper, since only there nothing a caller can reach returns the task. A get on
-a thread that did not submit it finds the same, unless a later future took its place in a table of 4,096, and
+a thread that did not submit it finds the same, unless eight later ones that are still in use took its place in a table of 4,096 times eight, and
 except for what a `complete` released to a future behind it that nobody holds any more.
 A function registered on a `CompletableFuture` with `thenApply`, `thenAccept`, `thenRun`,
 `thenCombine`, `thenAcceptBoth`, `runAfterBoth`, `thenCompose`, `whenComplete`, `handle`,

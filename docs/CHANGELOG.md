@@ -112,6 +112,9 @@ Releases 1.13.2 and older are in [CHANGELOG-ARCHIVE.md](CHANGELOG-ARCHIVE.md).
 
 ### Fixed
 
+- **A race is no longer reported now and then although the reader had waited for the `Future`** (#2356). The library keeps the futures that
+  order a thread in a table, and each later future had a chance of 1 in 4,096 to push out the one the thread reads next. A test of the
+  library's own failed for it 15 times in 78,450 runs. It now takes eight that are still in use.
 - **An event on a thread the test body started allocates nothing to find its run** (#2350). The run was looked up by a thread id boxed
   for each lookup: once per hook, and twice more per access of a shared instance, 24 bytes each on JDK 25. The id is now boxed once per
   thread.

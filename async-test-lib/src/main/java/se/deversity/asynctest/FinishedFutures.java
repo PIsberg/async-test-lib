@@ -31,13 +31,19 @@ import se.deversity.asynctest.diagnostics.WeakInstances;
  * handed the work over remembers its own futures ({@link Submissions}); any other finds them here.
  *
  * <p>Each future is in the one slot its identity hash names: a table of a fixed size, so a submission costs
- * two small objects and no map entry. A later future in the same slot replaces the earlier one, whose get on
- * another thread then orders nothing. A slot is read only for the very future in it, so two that share a hash
- * are never taken for one another.
+ * three small objects and no map entry. A slot keeps the {@value #KEPT_PER_SLOT} newest futures that were not
+ * collected. One that more of them pushed out orders nobody on another thread any more, and what such a thread
+ * reads of its work looks like a race; with one place in each slot, any later future had a chance of 1 in 4,096
+ * to do that (#2356). A slot is read only for the very future asked about, so two that share a hash are never
+ * taken for one another.
  */
 final class FinishedFutures {
 
-    private static final AtomicReferenceArray<Outcome> TABLE = new AtomicReferenceArray<>(4096);
+    /** How many futures one slot of the table keeps. */
+    static final int KEPT_PER_SLOT = 8;
+
+    /** The newest first in each slot. An array here is never changed but replaced. */
+    private static final AtomicReferenceArray<Outcome @Nullable []> TABLE = new AtomicReferenceArray<>(4096);
 
     private FinishedFutures() { }
 
@@ -87,12 +93,43 @@ final class FinishedFutures {
     /** Keeps {@code outcome} for whoever finds {@code future} done. */
     static void remember(Object future, Outcome outcome) {
         outcome.future = new WeakReference<>(future);
-        TABLE.set(slotOf(future), outcome);
+        int slot = slotOf(future);
+        Outcome[] there;
+        do {
+            there = TABLE.get(slot);
+        } while (!TABLE.compareAndSet(slot, there, withFirst(outcome, future, there)));
+    }
+
+    /** {@return {@code outcome}, then the others whose future somebody may still ask about} */
+    private static Outcome[] withFirst(Outcome outcome, Object future, Outcome @Nullable [] others) {
+        if (others == null) {
+            return new Outcome[] {outcome};
+        }
+        Outcome[] kept = new Outcome[Math.min(others.length + 1, KEPT_PER_SLOT)];
+        kept[0] = outcome;
+        int count = 1;
+        for (Outcome other : others) {
+            if (count < kept.length && !other.isOf(future) && !other.isOf(null)) {
+                kept[count] = other;
+                count++;
+            }
+        }
+        return count == kept.length ? kept : Arrays.copyOf(kept, count);
     }
 
     private static @Nullable Outcome outcomeOf(Object future) {
-        Outcome outcome = TABLE.get(slotOf(future));
-        return outcome != null && outcome.isOf(future) ? outcome : null;
+        return in(TABLE.get(slotOf(future)), future);
+    }
+
+    private static @Nullable Outcome in(Outcome @Nullable [] slot, Object future) {
+        if (slot != null) {
+            for (Outcome outcome : slot) {
+                if (outcome.isOf(future)) {
+                    return outcome;
+                }
+            }
+        }
+        return null;
     }
 
     /**
@@ -204,7 +241,8 @@ final class FinishedFutures {
             return known == null ? null : known.get();
         }
 
-        private boolean isOf(Object asked) {
+        /** {@return whether {@code asked} is the future, or whether that was collected, for {@code null}} */
+        private boolean isOf(@Nullable Object asked) {
             WeakReference<Object> known = future;
             return known != null && known.refersTo(asked);
         }
@@ -489,11 +527,12 @@ final class FinishedFutures {
         outcome.future = new WeakReference<>(future);
         int slot = slotOf(future);
         for (;;) {
-            Outcome there = TABLE.get(slot);
-            if (there != null && there.isOf(future)) {
-                return there;
+            Outcome[] there = TABLE.get(slot);
+            Outcome known = in(there, future);
+            if (known != null) {
+                return known;
             }
-            if (TABLE.compareAndSet(slot, there, outcome)) {
+            if (TABLE.compareAndSet(slot, there, withFirst(outcome, future, there))) {
                 return outcome;
             }
         }
