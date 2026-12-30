@@ -182,6 +182,11 @@ subprojects {
         // Permit AsyncTestAgent.selfAttach() to attach to the forked test JVM
         // (self-attach is disabled by default since JDK 9). Mirrors the Maven surefire argLine.
         jvmArgs("-Djdk.attach.allowAttachSelf=true")
+        // Gradle gives a test JVM 512 MB whatever the machine has; Surefire leaves the JVM's own default, a
+        // quarter of the memory. Test classes share a JVM (#2336), and the test thread's clock keeps an entry for
+        // every thread earlier classes started, 12 bytes each in every stamp built. FinishedFuturesTest holds
+        // 14 MB alone and 683 MB behind enough other classes.
+        maxHeapSize = "2g"
         // Print the assertion message, not just the exception class and line: a flaky failure on
         // one CI leg is otherwise reported without the state its message carries (#997).
         testLogging {

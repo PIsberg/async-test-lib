@@ -111,6 +111,15 @@ class IsolatedJvmTagGuardTest {
     }
 
     @Test
+    @DisplayName("Gradle gives a shared JVM more than its default of 512 MB")
+    void gradleRaisesTheHeap() {
+        Matcher heap = Pattern.compile("^\\s*maxHeapSize = \"(\\d+)g\"", Pattern.MULTILINE)
+                .matcher(read(repoRoot().resolve("build.gradle.kts")));
+        assertTrue(heap.find() && Integer.parseInt(heap.group(1)) >= 2,
+                "FinishedFuturesTest ran out of 512 MB behind the classes it shares a JVM with");
+    }
+
+    @Test
     @DisplayName("the pattern Gradle finds the tagged sources with agrees with the annotations")
     void gradleFindsTheSameClasses() {
         String gradle = read(repoRoot().resolve("build.gradle.kts"));

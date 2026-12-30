@@ -36,6 +36,12 @@ in a JVM of its own. `@E2E` implies the tag. Three things call for it:
 - it measures allocation or used heap. With all classes in one JVM in random order, three of these
   budgets failed: the JIT and the heap keep what earlier classes left.
 
+A shared JVM also needs more heap than a class would alone. The test thread's happens-before clock keeps an
+entry for every thread earlier classes started, and every stamp built carries them all:
+`FinishedFuturesTest` holds 14 MB alone and held 683 MB behind the classes before it. So
+`build.gradle.kts` sets `maxHeapSize` to 2 GB, where Gradle's default is 512 MB; Surefire leaves the
+JVM's own default, a quarter of the machine's memory.
+
 Anything else a class changes it puts back, in `@AfterEach`, `@AfterAll` or a `finally`.
 `SharedJvmGuard` compares the state before and after every class that shares its JVM and fails the
 class that left it changed: system properties, the default uncaught exception handler, `System.out`,
