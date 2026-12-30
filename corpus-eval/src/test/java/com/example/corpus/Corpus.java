@@ -2112,6 +2112,20 @@ final class Corpus {
                     RecordingSubject.Expectation.MUST_STAY_SILENT,
                     "the same complete and the same thenAccept, after the block"),
 
+            new RecordingSubject("agent_unmodifiableList_readWhileItsListChanges", JDK,
+                    "java.util.Collections$UnmodifiableRandomAccessList",
+                    DetectorType.UNMODIFIABLE_VIEW_BACKING_MUTATION, Contract.NOT_THREAD_SAFE,
+                    RecordingSubject.Expectation.MUST_FIRE,
+                    "a get through Collections.unmodifiableList and a set on the ArrayList behind it, with "
+                            + "no lock. Nothing is recorded: the woven calls are the feed (#2323)",
+                    IssueSeverity.HIGH),
+
+            new RecordingSubject("agent_unmodifiableList_readUnderTheListsLock", JDK,
+                    "java.util.Collections$UnmodifiableRandomAccessList",
+                    DetectorType.UNMODIFIABLE_VIEW_BACKING_MUTATION, Contract.NOT_THREAD_SAFE,
+                    RecordingSubject.Expectation.MUST_STAY_SILENT,
+                    "the same get and the same set, both with the list's monitor held"),
+
             new RecordingSubject("agent_zipFile_readAfterAnotherWorkerClosedIt", JDK, "java.util.zip.ZipFile",
                     DetectorType.CONCURRENT_CLOSE_RACE, Contract.THREAD_SAFE,
                     RecordingSubject.Expectation.MUST_FIRE,
@@ -3991,6 +4005,19 @@ final class Corpus {
                     RecordingSubject.Expectation.MUST_STAY_SILENT,
                     "the same records, after the block. The pair separates on whether the thread holds "
                             + "the lock it names"),
+
+            new RecordingSubject("recorded_unmodifiableMap_readWhileItsMapChanges", JDK,
+                    "java.util.Collections$UnmodifiableMap",
+                    DetectorType.UNMODIFIABLE_VIEW_BACKING_MUTATION, Contract.NOT_THREAD_SAFE,
+                    RecordingSubject.Expectation.MUST_FIRE,
+                    "every worker records a write of the HashMap and a read of the unmodifiable view of it",
+                    IssueSeverity.HIGH),
+
+            new RecordingSubject("recorded_unmodifiableMap_readUnderTheMapsLock", JDK,
+                    "java.util.Collections$UnmodifiableMap",
+                    DetectorType.UNMODIFIABLE_VIEW_BACKING_MUTATION, Contract.NOT_THREAD_SAFE,
+                    RecordingSubject.Expectation.MUST_STAY_SILENT,
+                    "the same records with the map's monitor held, which the detector asks for itself"),
 
             // --- AtomicNonAtomicUpdate: each operation is atomic and the pair is not, which is
             //     the same shape as the ConcurrentMap check-then-act row one type down.

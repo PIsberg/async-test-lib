@@ -86,7 +86,8 @@ class DetectorCoverageTest {
         Phase28BlockingCleanerActionFixtureTest.class,
         Phase28FileCheckThenActFixtureTest.class,
         Phase28ConcurrentMapBlockingComputeFixtureTest.class,
-        Phase28CompletableFutureCompleteUnderLockFixtureTest.class);
+        Phase28CompletableFutureCompleteUnderLockFixtureTest.class,
+        Phase28UnmodifiableViewBackingMutationFixtureTest.class);
 
     /** detector -> the fixture methods that enable it, as {@code Class#method}. */
     private static Map<DetectorType, List<String>> collectCoverage() {

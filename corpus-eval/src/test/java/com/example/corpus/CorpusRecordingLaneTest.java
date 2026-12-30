@@ -3016,6 +3016,38 @@ class CorpusRecordingLaneTest {
         complete(mailedConfirmation());
     }
 
+    // --- UnmodifiableViewBackingMutation (#2323) ------------------------------------------------
+
+    private static final java.util.Map<String, Integer> PRICES = new java.util.HashMap<>(java.util.Map.of("tea", 1));
+    private static final java.util.Map<String, Integer> PRICE_LIST = java.util.Collections.unmodifiableMap(PRICES);
+    private static final java.util.Map<String, Integer> LOCKED_PRICES = new java.util.HashMap<>(java.util.Map.of("tea", 1));
+    private static final java.util.Map<String, Integer> LOCKED_PRICE_LIST =
+            java.util.Collections.unmodifiableMap(LOCKED_PRICES);
+
+    private static void changeAndRead(java.util.Map<String, Integer> prices, java.util.Map<String, Integer> view) {
+        var detector = AsyncTestContext.unmodifiableViewBackingMutationDetector();
+        detector.recordBackingWrite(prices);
+        prices.put("tea", 2);
+        detector.recordViewRead(view, prices);
+        java.util.Objects.requireNonNull(view.get("tea"));
+    }
+
+    /** The price list is read while another worker changes a price. */
+    @AsyncTest(threads = THREADS, invocations = INVOCATIONS, detectAll = true)
+    void recorded_unmodifiableMap_readWhileItsMapChanges() {
+        CorpusRecorder.countBodyExecution();
+        changeAndRead(PRICES, PRICE_LIST);
+    }
+
+    /** The same, one worker at a time. */
+    @AsyncTest(threads = THREADS, invocations = INVOCATIONS, detectAll = true)
+    void recorded_unmodifiableMap_readUnderTheMapsLock() {
+        CorpusRecorder.countBodyExecution();
+        synchronized (LOCKED_PRICES) {
+            changeAndRead(LOCKED_PRICES, LOCKED_PRICE_LIST);
+        }
+    }
+
     // --- FileCheckThenAct (#2034) ---------------------------------------------------------------
 
     /** Two threads each write one file if they find it missing: in step, or one after the other. */

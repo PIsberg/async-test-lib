@@ -10,6 +10,11 @@ Releases 1.13.2 and older are in [CHANGELOG-ARCHIVE.md](CHANGELOG-ARCHIVE.md).
 
 ### Added
 
+- **`UNMODIFIABLE_VIEW_BACKING_MUTATION`: a live view of a collection used by one thread while another changes the collection behind it** (#2323).
+  `Collections.unmodifiableList`, `subList` and `keySet` copy nothing, and `SHARED_COLLECTIONS` tells collections apart by identity,
+  so a list one thread grows and a view another thread reads were two objects with nothing wrong. `UnmodifiableViewBackingMutationDetector`
+  resolves the view to its collection and reports two uses in one round with no common lock and no order between them, at HIGH. The agent
+  feeds it with `collections=true`. VERDICT on `CONTEXTUAL`. Catalog entry 172.
 - **`COMPLETABLE_FUTURE_COMPLETE_UNDER_LOCK`: a `CompletableFuture` completed with a lock held, whose dependents then ran under it** (#2327).
   `complete`, `completeExceptionally`, `cancel` and the `obtrude` methods run every synchronous dependent before they return, so the
   completing code lends its lock to functions it cannot see. `CompletableFutureCompleteUnderLockDetector` reports a dependent that takes

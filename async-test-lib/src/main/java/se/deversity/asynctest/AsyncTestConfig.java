@@ -497,6 +497,8 @@ public final class AsyncTestConfig {
     public final boolean detectConcurrentMapBlockingCompute;
     /** Whether {@link DetectorType#COMPLETABLE_FUTURE_COMPLETE_UNDER_LOCK} is enabled for this run. */
     public final boolean detectCompletableFutureCompleteUnderLock;
+    /** Whether {@link DetectorType#UNMODIFIABLE_VIEW_BACKING_MUTATION} is enabled for this run. */
+    public final boolean detectUnmodifiableViewBackingMutation;
 
     // ---- Benchmarking ----
     /** Resolved value of {@link AsyncTest#enableBenchmarking()} for this run. */
@@ -716,6 +718,7 @@ public final class AsyncTestConfig {
         detectFileCheckThenAct = enabled.contains(DetectorType.FILE_CHECK_THEN_ACT);
         detectConcurrentMapBlockingCompute = enabled.contains(DetectorType.CONCURRENT_MAP_BLOCKING_COMPUTE);
         detectCompletableFutureCompleteUnderLock = enabled.contains(DetectorType.COMPLETABLE_FUTURE_COMPLETE_UNDER_LOCK);
+        detectUnmodifiableViewBackingMutation = enabled.contains(DetectorType.UNMODIFIABLE_VIEW_BACKING_MUTATION);
         enableBenchmarking             = b.enableBenchmarking;
         benchmarkRegressionThreshold   = b.benchmarkRegressionThreshold;
         failOnBenchmarkRegression      = b.failOnBenchmarkRegression;
@@ -2076,6 +2079,13 @@ public final class AsyncTestConfig {
          * @since 1.18.0
          */
         public Builder detectCompletableFutureCompleteUnderLock(boolean v) { return flag(DetectorType.COMPLETABLE_FUTURE_COMPLETE_UNDER_LOCK, v); }
+        /**
+         * Sets {@link AsyncTestConfig#detectUnmodifiableViewBackingMutation}.
+         * @param v the value to use
+         * @return this builder
+         * @since 1.18.0
+         */
+        public Builder detectUnmodifiableViewBackingMutation(boolean v) { return flag(DetectorType.UNMODIFIABLE_VIEW_BACKING_MUTATION, v); }
         /**
          * Sets {@link AsyncTestConfig#enableBenchmarking}.
          * @param v the value to use

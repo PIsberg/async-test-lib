@@ -3051,6 +3051,29 @@ class CorpusAgentPairLaneTest {
         confirmation.complete("ok");
     }
 
+    // --- UnmodifiableViewBackingMutation (#2323) ------------------------------------------------
+
+    private static final List<String> SHELF = new ArrayList<>(List.of("tea"));
+    private static final List<String> LISTED = java.util.Collections.unmodifiableList(SHELF);
+    private static final List<String> LOCKED_SHELF = new ArrayList<>(List.of("tea"));
+    private static final List<String> LISTED_LOCKED = java.util.Collections.unmodifiableList(LOCKED_SHELF);
+
+    /** The view shows the element another worker is replacing. */
+    @AsyncTest(threads = THREADS, invocations = INVOCATIONS, timeoutMs = 20_000, detectAll = true)
+    void agent_unmodifiableList_readWhileItsListChanges() {
+        SHELF.set(0, "milk");
+        java.util.Objects.requireNonNull(LISTED.get(0));
+    }
+
+    /** The same, one worker at a time. */
+    @AsyncTest(threads = THREADS, invocations = INVOCATIONS, timeoutMs = 20_000, detectAll = true)
+    void agent_unmodifiableList_readUnderTheListsLock() {
+        synchronized (LOCKED_SHELF) {
+            LOCKED_SHELF.set(0, "milk");
+            java.util.Objects.requireNonNull(LISTED_LOCKED.get(0));
+        }
+    }
+
     // --- FileCheckThenAct (#2034) ---------------------------------------------------------------
 
     /** Two threads each write one file if they find it missing: in step, or one after the other. */

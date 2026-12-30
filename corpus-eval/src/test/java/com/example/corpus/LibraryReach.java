@@ -163,6 +163,10 @@ final class LibraryReach {
                 "agent-fed since #2327 through the woven complete, completeExceptionally, cancel and obtrude "
                         + "calls; a firing library row needs a library that completes a future with a "
                         + "lock held, and none in the corpus was seen to");
+        unreached(DetectorType.UNMODIFIABLE_VIEW_BACKING_MUTATION,
+                "agent-fed since #2323 through every woven call on a collection; a firing library row "
+                        + "needs a library that hands out a view of a collection it goes on changing "
+                        + "without a lock, and none in the corpus was seen to");
         unreached(DetectorType.CONCURRENT_CLOSE_RACE,
                 "agent-fed since #2180 through the woven ZipFile operations and close(), and since #2200 "
                         + "a Deflater's or Inflater's; a firing "

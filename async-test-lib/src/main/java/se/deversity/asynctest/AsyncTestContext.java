@@ -180,6 +180,7 @@ import se.deversity.asynctest.diagnostics.UnreachableMaxPoolSizeDetector;
 import se.deversity.asynctest.diagnostics.BlockingCleanerActionDetector;
 import se.deversity.asynctest.diagnostics.ConcurrentMapBlockingComputeDetector;
 import se.deversity.asynctest.diagnostics.CompletableFutureCompleteUnderLockDetector;
+import se.deversity.asynctest.diagnostics.UnmodifiableViewBackingMutationDetector;
 import se.deversity.asynctest.diagnostics.FileCheckThenActDetector;
 import se.deversity.vibetags.annotations.AIAudit;
 import se.deversity.vibetags.annotations.AICallersOnly;
@@ -539,6 +540,7 @@ public final class AsyncTestContext {
     final @Nullable FileCheckThenActDetector fileCheckThenActDetector;
     final @Nullable ConcurrentMapBlockingComputeDetector concurrentMapBlockingComputeDetector;
     final @Nullable CompletableFutureCompleteUnderLockDetector completableFutureCompleteUnderLockDetector;
+    final @Nullable UnmodifiableViewBackingMutationDetector unmodifiableViewBackingMutationDetector;
 
     // ---- Agent-telemetry bridge target (1.7.0+) ----
     // Exposed via atomicityValidator() so se.deversity.asynctest.telemetry.TelemetryBridge
@@ -729,6 +731,7 @@ public final class AsyncTestContext {
         fileCheckThenActDetector = registry.fileCheckThenActDetector;
         concurrentMapBlockingComputeDetector = registry.concurrentMapBlockingComputeDetector;
         completableFutureCompleteUnderLockDetector = registry.completableFutureCompleteUnderLockDetector;
+        unmodifiableViewBackingMutationDetector = registry.unmodifiableViewBackingMutationDetector;
         // Agent-telemetry bridge target
         atomicityValidator                     = registry.atomicityValidator;
 
@@ -4798,6 +4801,30 @@ public final class AsyncTestContext {
     static @Nullable BlockingCleanerActionDetector currentBlockingCleanerActionDetector() {
         AsyncTestContext context = agentContext();
         return context == null ? null : context.blockingCleanerActionDetector;
+    }
+
+    /**
+     * Returns the {@link UnmodifiableViewBackingMutationDetector} for the current test.
+     *
+     * @throws IllegalStateException if not inside {@code @AsyncTest} or {@link DetectorType#UNMODIFIABLE_VIEW_BACKING_MUTATION} is not enabled
+     * @since 1.18.0
+     *
+     * @return the {@link UnmodifiableViewBackingMutationDetector} for the active {@code @AsyncTest} context
+     */
+    public static UnmodifiableViewBackingMutationDetector unmodifiableViewBackingMutationDetector() {
+        return require(DetectorType.UNMODIFIABLE_VIEW_BACKING_MUTATION, c -> c.unmodifiableViewBackingMutationDetector);
+    }
+
+    /**
+     * {@return the {@link UnmodifiableViewBackingMutationDetector} of the run the calling thread works for, or {@code null}}
+     *
+     * <p>Same null-returning contract as {@link #currentSharedCollectionDetector()}, for woven calls
+     * that do not know a test is in progress; it follows a handed task and a started thread
+     * ({@link #agentContext}) (#2323).
+     */
+    static @Nullable UnmodifiableViewBackingMutationDetector currentUnmodifiableViewBackingMutationDetector() {
+        AsyncTestContext context = agentContext();
+        return context == null ? null : context.unmodifiableViewBackingMutationDetector;
     }
 
     /**

@@ -189,5 +189,6 @@
         <module>172-file-check-then-act</module>
         <module>173-blocking-map-compute</module>
         <module>174-complete-under-lock</module>
+        <module>175-live-view</module>
     </modules>
 </project>

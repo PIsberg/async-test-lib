@@ -171,6 +171,7 @@ import se.deversity.asynctest.diagnostics.UnreachableMaxPoolSizeDetector;
 import se.deversity.asynctest.diagnostics.BlockingCleanerActionDetector;
 import se.deversity.asynctest.diagnostics.ConcurrentMapBlockingComputeDetector;
 import se.deversity.asynctest.diagnostics.CompletableFutureCompleteUnderLockDetector;
+import se.deversity.asynctest.diagnostics.UnmodifiableViewBackingMutationDetector;
 import se.deversity.asynctest.diagnostics.FileCheckThenActDetector;
 import se.deversity.vibetags.annotations.AIContext;
 import se.deversity.vibetags.annotations.AIThreadSafe;
@@ -418,6 +419,7 @@ final class DetectorRegistry {
     final @Nullable FileCheckThenActDetector fileCheckThenActDetector;
     final @Nullable ConcurrentMapBlockingComputeDetector concurrentMapBlockingComputeDetector;
     final @Nullable CompletableFutureCompleteUnderLockDetector completableFutureCompleteUnderLockDetector;
+    final @Nullable UnmodifiableViewBackingMutationDetector unmodifiableViewBackingMutationDetector;
 
     /** The run's selection, read by {@link #create} while the constructor runs. */
     private final Set<DetectorType> enabled;
@@ -677,6 +679,7 @@ final class DetectorRegistry {
         fileCheckThenActDetector = create(DetectorType.FILE_CHECK_THEN_ACT, FileCheckThenActDetector::new);
         concurrentMapBlockingComputeDetector = create(DetectorType.CONCURRENT_MAP_BLOCKING_COMPUTE, ConcurrentMapBlockingComputeDetector::new);
         completableFutureCompleteUnderLockDetector = create(DetectorType.COMPLETABLE_FUTURE_COMPLETE_UNDER_LOCK, CompletableFutureCompleteUnderLockDetector::new);
+        unmodifiableViewBackingMutationDetector = create(DetectorType.UNMODIFIABLE_VIEW_BACKING_MUTATION, UnmodifiableViewBackingMutationDetector::new);
     }
 
     /**
@@ -1320,6 +1323,9 @@ final class DetectorRegistry {
         ifIssue(completableFutureCompleteUnderLockDetector,
                 CompletableFutureCompleteUnderLockDetector::analyze,
                 CompletableFutureCompleteUnderLockDetector.Report::hasIssues, out);
+        ifIssue(unmodifiableViewBackingMutationDetector,
+                UnmodifiableViewBackingMutationDetector::analyze,
+                UnmodifiableViewBackingMutationDetector.Report::hasIssues, out);
 
         lastGrades = out.grades();
         lastSeverities = out.severities();

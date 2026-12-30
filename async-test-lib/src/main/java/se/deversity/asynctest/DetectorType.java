@@ -422,5 +422,7 @@ public enum DetectorType {
     /** a blocking call inside the function of ConcurrentHashMap.compute, computeIfAbsent, computeIfPresent or merge (#2325). */
     CONCURRENT_MAP_BLOCKING_COMPUTE,
     /** a CompletableFuture completed under a lock, whose dependents then ran with it held (#2327). */
-    COMPLETABLE_FUTURE_COMPLETE_UNDER_LOCK
+    COMPLETABLE_FUTURE_COMPLETE_UNDER_LOCK,
+    /** a live view of a collection used by one thread while another changes the collection behind it (#2323). */
+    UNMODIFIABLE_VIEW_BACKING_MUTATION
 }

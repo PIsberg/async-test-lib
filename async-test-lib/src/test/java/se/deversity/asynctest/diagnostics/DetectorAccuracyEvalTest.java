@@ -5668,4 +5668,50 @@ class DetectorAccuracyEvalTest {
 
         assertFalse(report.hasIssues(), "nothing was held: " + report);
     }
+
+    /** One thread changes a list, another reads it through a view, with or without the list's monitor held. */
+    private static UnmodifiableViewBackingMutationDetector changeAndReadThroughAView(boolean locked)
+            throws InterruptedException {
+        var detector = new UnmodifiableViewBackingMutationDetector();
+        var items = new java.util.ArrayList<>(java.util.List.of("tea"));
+        var view = java.util.Collections.unmodifiableList(items);
+        Runnable change = () -> {
+            detector.recordBackingWrite(items);
+            items.set(0, "milk");
+        };
+        Runnable read = () -> {
+            detector.recordViewRead(view, items);
+            assertEquals(1, view.size());
+        };
+        for (Runnable work : java.util.List.of(change, read)) {
+            Thread worker = new Thread(() -> {
+                if (locked) {
+                    synchronized (items) {
+                        work.run();
+                    }
+                } else {
+                    work.run();
+                }
+            });
+            worker.start();
+            worker.join();
+        }
+        return detector;
+    }
+
+    @Test
+    @DisplayName("unmodifiable view: read while another thread changes its list (true positive)")
+    void unmodifiableViewBackingMutationFiresWithoutALock() throws InterruptedException {
+        var report = changeAndReadThroughAView(false).analyze();
+
+        assertTrue(report.hasIssues(), "nothing ordered the read after the change: " + report);
+    }
+
+    @Test
+    @DisplayName("unmodifiable view: both under the list's monitor (true negative)")
+    void unmodifiableViewBackingMutationStaysSilentUnderOneLock() throws InterruptedException {
+        var report = changeAndReadThroughAView(true).analyze();
+
+        assertFalse(report.hasIssues(), "one lock guards both: " + report);
+    }
 }

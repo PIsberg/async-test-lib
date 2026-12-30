@@ -479,6 +479,19 @@ class StructuredViolationCoverageTest {
                 }
                 return d.analyze();
             }),
+            new Path("UnmodifiableViewBackingMutationDetector", "a view read while its list changes", () -> {
+                var d = new UnmodifiableViewBackingMutationDetector();
+                var items = new ArrayList<String>();
+                d.recordBackingWrite(items);
+                Thread other = new Thread(() -> d.recordViewRead(items.subList(0, 0), items));
+                other.start();
+                try {
+                    other.join();
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                }
+                return d.analyze();
+            }),
             new Path("UnreachableMaxPoolSizeDetector", "a backlog on an unbounded queue", () -> {
                 var d = new UnreachableMaxPoolSizeDetector();
                 var gate = new java.util.concurrent.CountDownLatch(1);

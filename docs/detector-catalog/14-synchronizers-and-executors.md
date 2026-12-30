@@ -186,3 +186,25 @@ buggy shape fires, the correct twin stays silent.
   confirmed.thenAccept(order -> { detector.enterDependent("audit"); detector.recordBlocking("HttpClient.send"); detector.exitDependent(); });
   synchronized (desk) { detector.enterComplete(desk); confirmed.complete("ok"); detector.exitComplete(); }
   ```
+
+### 172. Unmodifiable View Backing Mutation
+* **Severity**: `HIGH`
+* **Trust tier**: **verdict**: two uses of one collection by two threads in one round, one of them a change, with no common lock and no happens-before edge the library knows of, so the evidence class is `CONTEXTUAL`. An order the library cannot see, such as one made in code nobody wove, is the way it can be wrong.
+* **Description**: Detects a live view of a collection that is used by one thread while another changes the collection behind it (#2323). `Collections.unmodifiableList(list)`, `list.subList(...)` and `map.keySet()` copy nothing. "Unmodifiable" says that the holder cannot change it, not that nobody does. `SHARED_COLLECTIONS` tells collections apart by identity, so it sees a view that is only read and a list that one thread uses, and reports neither.
+* **Not reported**: a copy (`List.copyOf`, `Set.copyOf`, `Map.copyOf`); a view of a collection that is safe by itself (`ConcurrentHashMap`, `CopyOnWriteArrayList`, a `Collections.synchronized*` wrapper) or of a class of your own; uses under one lock, or a use that comes after the last change; two uses of the collection itself, which are `SHARED_COLLECTIONS`' to judge.
+* **With the agent**: nothing needs recording. Each woven call on a collection or map is resolved to the collection behind it by the field the JDK's view class keeps it in, so a view made before the run is known as well.
+* **Buggy Code**:
+  ```java
+  private final List<String> items = new ArrayList<>();
+  List<String> items() { return Collections.unmodifiableList(items); }   // the caller iterates while add() runs
+  ```
+* **Fixed Code**:
+  ```java
+  List<String> items() { synchronized (lock) { return List.copyOf(items); } }   // add() takes the same lock
+  ```
+* **Detect** (without the agent):
+  ```java
+  var detector = AsyncTestContext.unmodifiableViewBackingMutationDetector();
+  detector.recordBackingWrite(items);        // before items.add(...)
+  detector.recordViewRead(view, items);      // before a read of the view
+  ```
