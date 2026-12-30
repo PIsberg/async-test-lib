@@ -103,8 +103,18 @@ class GateTest {
     @Test
     void awaitDeafly_isReported() {
         var detector = new LockSupportMisuseDetector();
+        Gate.Parking parking = watched(detector);
+        AtomicInteger parks = new AtomicInteger();
+        Gate[] gate = new Gate[1];
+        gate[0] = new Gate((blocker, nanos) -> {
+            parking.parkNanos(blocker, nanos);
+            if (parks.incrementAndGet() == 5) {
+                gate[0].open(); // so the visit ends after five parks, however slow the machine is
+            }
+        });
+
         Thread.currentThread().interrupt();
-        new Gate(watched(detector)).awaitDeafly(20);
+        assertTrue(gate[0].awaitDeafly(60_000));
         assertTrue(Thread.interrupted());
 
         var v = detector.analyze().structuredViolations.get(0);
