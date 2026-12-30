@@ -103,14 +103,18 @@ The three ways below are the explicit forms.
 Routes through `AsyncTestAgent.premain(String, Instrumentation)` before `main()` runs. Every
 class loaded afterwards is woven at load time. `premain` retransforms nothing at install, since
 nothing of yours has loaded yet; a class can still be woven again later, which is how a caller
-learns that its wait helper turned up after it (#715). It decorates each class rather than rebasing it: every
-weaver is an ASM visitor and none intercepts or adds a method, and a rebase first describes every
+learns that its wait helper turned up after it (#715).
+
+In both modes the agent decorates each class rather than rebasing or redefining it: every
+weaver is an ASM visitor and none intercepts or adds a method, so what the visitors leave alone
+stays as the compiler wrote it. A rebase first describes every
 method generically, which fails on the static `-impl` methods kotlinc gives a generic value class
 (their signatures name the class's type variable). kotlinx.coroutines'
 `internal.SegmentOrClosed` was left unwoven that way, with
 `Failed to instrument ... Cannot resolve S`, before 1.15.0
-([#1467](https://github.com/PIsberg/async-test-lib/issues/1467)). A dynamic attach redefines
-classes and never had the failure.
+([#1467](https://github.com/PIsberg/async-test-lib/issues/1467)). A redefinition writes the class
+again from a description of it, and a local class or a Groovy closure described from its bytes comes
+out as an anonymous class.
 
 In both modes the agent describes only the methods a class declares, not the ones it inherits: no
 weaver overrides or implements a method, so the inherited-method graph was never read, and building
