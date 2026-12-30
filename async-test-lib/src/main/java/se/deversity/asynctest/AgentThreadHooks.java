@@ -689,7 +689,8 @@ public final class AgentThreadHooks {
 
     /**
      * Weaves {@link Thread#setContextClassLoader(ClassLoader)}: where a task changes the class loader of the thread it
-     * runs on is what the report names when the task leaves it so (#2326). One set on another thread is only made.
+     * runs on is what the report names when the task leaves it so (#2326), and one set on another thread that is running is
+     * what it names when a later task there begins with it (#2346).
      *
      * @param receiver the thread
      * @param loader   its new context class loader
@@ -697,8 +698,15 @@ public final class AgentThreadHooks {
      */
     @SuppressWarnings("ReferenceEquality") // this very thread
     public static void threadSetContextClassLoader(Thread receiver, @Nullable ClassLoader loader) {
+        boolean own = receiver == Thread.currentThread(); // NOPMD CompareObjectsWithEquals - identity
+        if (!own && receiver.isAlive()) {
+            ThreadContextClassLoaderLeakDetector detector = AsyncTestContext.currentThreadContextClassLoaderLeakDetector();
+            if (detector != null) {
+                detector.loaderSetOn(receiver, loader); // before the call: the task it falls into may end right after it
+            }
+        }
         receiver.setContextClassLoader(loader);
-        if (receiver == Thread.currentThread()) { // NOPMD CompareObjectsWithEquals - identity
+        if (own) {
             ThreadContextClassLoaderLeakDetector.loaderSet();
         }
     }
