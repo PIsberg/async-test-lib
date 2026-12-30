@@ -646,7 +646,7 @@ public class ConcurrencyRunner {
                     // First, so a worker of a timed-out round still waiting for a turn is released
                     // before the quiesce below waits for it to stop.
                     if (schedule != null) {
-                        lastSchedule = closeSchedule(schedule, testName, i, currentSeed);
+                        lastSchedule = phase2Context.closeScheduleOfRound(closeSchedule(schedule, testName, i, currentSeed));
                         unscheduled = unscheduled.plus(lastSchedule);
                         if (lastSchedule.steps() == 0 && !unpointedLogged) {
                             unpointedLogged = true;
