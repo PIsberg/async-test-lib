@@ -488,7 +488,7 @@ classes were silent for exactly this reason ([corpus eval](../analysis/corpus-ev
 -javaagent:async-test-agent-<version>.jar=includes=com.myapp,collections=true
 ```
 
-What is rewritten is an explicit table in `CollectionAccessWeaver`: `Map.put/get/remove/containsKey`,
+What is rewritten is an explicit list of rows, the `*SubstitutionTable` classes of the agent: `Map.put/get/remove/containsKey`,
 `Map.size/isEmpty/clear`, `Map.compute/computeIfPresent/computeIfAbsent/merge`, `Map.replace/putAll/replaceAll`, `List.sort/replaceAll`, `Collections.sort` and
 `Properties.getProperty/setProperty` (#2095),
 `Collection.add/addAll/remove/removeIf/contains/clear`, `List.get/set`,

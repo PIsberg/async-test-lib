@@ -72,7 +72,7 @@ class StatefulJdkWeavingTest {
                         "Four threads used one shared " + detector + " through a woven call site "
                                 + "and nothing was reported. The substitution is what makes this "
                                 + "visible without a record call, so check that "
-                                + "CollectionAccessWeaver's SHARED_INSTANCE_ENTRIES still matches "
+                                + "SharedInstanceSubstitutionTable's SHARED_INSTANCE_ENTRIES still matches "
                                 + "the call, that AgentSharedInstanceHooks resolves the detector "
                                 + "from AsyncTestContext, and that the agent adds "
                                 + "sharedInstanceSubstitutions. Findings were: "

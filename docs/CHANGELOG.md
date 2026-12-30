@@ -83,6 +83,10 @@ Releases 1.13.2 and older are in [CHANGELOG-ARCHIVE.md](CHANGELOG-ARCHIVE.md).
   says why with `@IsolatedJvm`, and `SharedJvmGuard` fails a class that leaves a shared one changed; it found two that did. Three
   `@Nested` groups that Gradle had been leaving out run there again. Nothing in the published jars changes.
 
+- **The agent's call weaver is fourteen classes instead of one of 5,015 lines** (#2333). The rows of `CollectionAccessWeaver` are in
+  five tables by family, and resolving them, learning which methods wait and rewriting a method have a class each. Every row, every
+  resolved hook and the bytes of 652 woven classes are the same before and after.
+
 - **A long suite no longer carries every earlier run's threads along** (#2342). The happens-before clocks kept an entry for each thread of
   the runs before, wherever the next run met them again, through a lock that all tests share for example: 8 entries per run of 8 threads, 48
   with a helper thread per body, up to 4,096. Every stamp built copies them, 12 bytes each, so a test cost more time and memory at the end of

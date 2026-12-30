@@ -62,7 +62,7 @@ class SharedInstanceWeavingTest {
                     "Four threads formatted through one cached SimpleDateFormat via a woven call "
                             + "site, and nothing was reported. The substitution is what makes this "
                             + "visible without a record call, so check that "
-                            + "CollectionAccessWeaver's SHARED_INSTANCE_ENTRIES still matches "
+                            + "SharedInstanceSubstitutionTable's SHARED_INSTANCE_ENTRIES still matches "
                             + "SimpleDateFormat.format(Date), that AgentSharedInstanceHooks "
                             + "resolves AsyncTestContext.currentSimpleDateFormatDetector(), and "
                             + "that the agent adds sharedInstanceSubstitutions when collections "

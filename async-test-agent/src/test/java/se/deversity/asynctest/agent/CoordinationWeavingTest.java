@@ -62,7 +62,7 @@ class CoordinationWeavingTest {
                     "Four threads leaked semaphore permits and dropped offers on a queue of "
                             + "capacity two, through woven call sites, and nothing was reported. "
                             + "The substitution is what makes this visible without a record call, "
-                            + "so check that CollectionAccessWeaver's CONCURRENCY_ENTRIES still "
+                            + "so check that ConcurrencyUtilSubstitutionTable's CONCURRENCY_ENTRIES still "
                             + "matches Semaphore.acquire and BlockingQueue.offer, that "
                             + "AgentConcurrencyUtilHooks resolves its detectors from "
                             + "AsyncTestContext, and that the agent adds "

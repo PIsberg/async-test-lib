@@ -16,7 +16,7 @@ import java.util.concurrent.atomic.AtomicBoolean;
  *
  * <h2>The ordering this exists for</h2>
  *
- * <p>{@code CollectionAccessWeaver} records a class's waiting methods when that class is woven and
+ * <p>{@link WaitingMethods} records a class's waiting methods when that class is woven and
  * reads them when a caller is woven, so a loop around a cross-class wait is marked only if the
  * helper's class went through the weaver first. Load-time weaving delivers the other order almost
  * every time: a class named only inside a method body is resolved lazily, on first execution of

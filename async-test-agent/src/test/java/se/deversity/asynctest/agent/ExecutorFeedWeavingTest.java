@@ -78,7 +78,7 @@ class ExecutorFeedWeavingTest {
                     "ExecutorUsingBean.leakPool makes a pool through Executors on a run thread and "
                             + "leaves it running. Nothing was reported, so the woven factory did "
                             + "not declare it: check the Executors rows in "
-                            + "CollectionAccessWeaver.CONCURRENCY_ENTRIES and "
+                            + "ConcurrencyUtilSubstitutionTable.CONCURRENCY_ENTRIES and "
                             + "AgentConcurrencyUtilHooks.created. Findings were: "
                             + findings.violations());
             assertTrue(findings.violationsFrom("ExecutorShutdown").stream()

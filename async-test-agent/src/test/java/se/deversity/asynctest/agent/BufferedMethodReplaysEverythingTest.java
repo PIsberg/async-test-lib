@@ -31,9 +31,8 @@ class BufferedMethodReplaysEverythingTest {
 
     @Test
     @DisplayName("every visit method MethodVisitor declares is buffered for replay")
-    void everyVisitMethodIsBuffered() throws ClassNotFoundException {
-        Class<?> buffer = Class.forName(
-                "se.deversity.asynctest.agent.CollectionAccessWeaver$BufferedMethod");
+    void everyVisitMethodIsBuffered() {
+        Class<?> buffer = BufferedMethod.class;
 
         List<String> missing = new ArrayList<>();
         int checked = 0;

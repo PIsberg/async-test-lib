@@ -12,19 +12,19 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
  * own, which a row would replace with {@code end()} (#2250 review). Both branches run here, whatever
  * the JDK the suite runs on.
  */
-class CollectionAccessWeaverAppendedWhenTest {
+class SubstitutionTableAppendedWhenTest {
 
     @Test
     void theRowsJoinWhereTheJdkDeclaresClose() {
         assertEquals(List.of("put", "deflaterClose", "inflaterClose"),
-                CollectionAccessWeaver.appendedWhen(true, List.of("put"),
+                SubstitutionTable.appendedWhen(true, List.of("put"),
                         List.of("deflaterClose", "inflaterClose")));
     }
 
     @Test
     void theTableStaysAsItIsWhereItDoesNot() {
         assertEquals(List.of("put"),
-                CollectionAccessWeaver.appendedWhen(false, List.of("put"),
+                SubstitutionTable.appendedWhen(false, List.of("put"),
                         List.of("deflaterClose", "inflaterClose")));
     }
 }

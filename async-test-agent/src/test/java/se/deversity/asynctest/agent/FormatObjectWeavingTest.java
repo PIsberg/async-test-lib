@@ -119,7 +119,7 @@ class FormatObjectWeavingTest {
             assertTrue(missed.isEmpty(),
                     "Four threads shared one format through a call java.text.Format declares and "
                             + "nothing was reported for: " + missed + ". Check that "
-                            + "CollectionAccessWeaver's SHARED_INSTANCE_ENTRIES lists the Format "
+                            + "SharedInstanceSubstitutionTable's SHARED_INSTANCE_ENTRIES lists the Format "
                             + "entries and that the hook records by the receiver's runtime type. "
                             + "Findings by test were: " + BY_TEST);
         } finally {

@@ -16,18 +16,18 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
  * itself (#1616). FreeMarker fills a plain {@code HashMap} through {@code putBI}, which only its
  * static initializer calls, and the woven {@code put} inside it read as a shared write.
  */
-class CollectionAccessWeaverInitializerHelpersTest {
+class InitializerHelpersTest {
 
     @Test
     void aHelperOnlyTheInitializerCallsIsSpared() throws IOException {
         assertEquals(Set.of("put(Ljava/lang/String;I)V"),
-                CollectionAccessWeaver.initializerOnlyHelpers(bytesOf(ClinitTableHolder.class)));
+                InitializerHelpers.initializerOnlyHelpers(bytesOf(ClinitTableHolder.class)));
     }
 
     @Test
     void onlyWhatNothingElseCanReachIsSpared() throws IOException {
         assertEquals(Set.of("fill(I)V", "add(Ljava/lang/String;)V"),
-                CollectionAccessWeaver.initializerOnlyHelpers(bytesOf(InitializerHelperShapes.class)),
+                InitializerHelpers.initializerOnlyHelpers(bytesOf(InitializerHelperShapes.class)),
                 "fill and add only run inside the initializer; alsoAtRunTime is called by a public "
                         + "method, handedOut escapes as a method reference, unused is not reached");
     }
@@ -35,7 +35,7 @@ class CollectionAccessWeaverInitializerHelpersTest {
     @Test
     void aNestHostSparesNothing() throws IOException {
         assertEquals(Set.of(),
-                CollectionAccessWeaver.initializerOnlyHelpers(bytesOf(InitializerHelperNestHost.class)),
+                InitializerHelpers.initializerOnlyHelpers(bytesOf(InitializerHelperNestHost.class)),
                 "its nested class calls put directly at run time, from code this analysis never reads");
     }
 
