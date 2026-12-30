@@ -1,10 +1,15 @@
 package se.deversity.asynctest.diagnostics;
 
 import org.jspecify.annotations.Nullable;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.DynamicTest;
 import org.junit.jupiter.api.TestFactory;
 
+import se.deversity.asynctest.telemetry.TelemetryRegistry;
+
+import java.lang.invoke.VarHandle;
 import java.lang.reflect.InvocationTargetException;
 import java.lang.reflect.Method;
 import java.lang.reflect.Modifier;
@@ -37,8 +42,12 @@ class NullArgumentsAreAcceptedTest {
             return 1;
         } else if (type == long.class) {
             return 1L;
+        } else if (type == float.class) {
+            return 1f;
+        } else if (type == double.class) {
+            return 1d;
         } else if (type == String.class) {
-            return "com.example.Box.value";
+            return "com.example.NullArgumentsAreAccepted.value"; // a field no other test names, as some calls remember it
         } else if (type == Thread.class) {
             return new Thread(() -> { });
         } else if (type == HappensBefore.Stamp.class) {
@@ -52,6 +61,16 @@ class NullArgumentsAreAcceptedTest {
         }
         assertEquals(Object.class, type, "a parameter type this test has no value for: add one");
         return new Object();
+    }
+
+    /**
+     * {@return whether {@code method} is asked here} Not the hooks for the JDK's atomics and handles, for which a {@code null} is a
+     * value and {@code HooksOnOddArgumentsMatchTheJdkTest} compares the outcome, nor the three that set up the agent for the JVM.
+     */
+    private static boolean isAsked(Method method) {
+        return !List.of("agentAttachedWith", "setCallback", "clearCallbackIf").contains(method.getName())
+                && Arrays.stream(method.getParameterTypes()).noneMatch(type -> type == VarHandle.class
+                        || type.getPackageName().equals("java.util.concurrent.atomic"));
     }
 
     private static boolean takesNull(Parameter parameter) {
@@ -76,10 +95,21 @@ class NullArgumentsAreAcceptedTest {
         caller.join();
     }
 
+    @BeforeEach
+    void drainWhatIsRecorded() {
+        TelemetryRegistry.start();
+    }
+
+    @AfterEach
+    void stopDraining() {
+        TelemetryRegistry.stop();
+    }
+
     @TestFactory
     @DisplayName("each parameter marked @Nullable takes null, alone and together with the others")
     Stream<DynamicTest> everyNullableParameterTakesNull() {
-        return Stream.of(HappensBefore.class, HeldLocks.class, AtomicityValidator.class, NonAtomicConcurrentMapUpdateDetector.class)
+        return Stream.of(HappensBefore.class, HeldLocks.class, AtomicityValidator.class, NonAtomicConcurrentMapUpdateDetector.class,
+                        TelemetryRegistry.class)
                 .map(type -> DynamicTest.dynamicTest(type.getSimpleName(), () -> takesNullWhereItSays(type)));
     }
 
@@ -87,7 +117,7 @@ class NullArgumentsAreAcceptedTest {
         List<String> thrown = new ArrayList<>(); // each caller is joined before the next starts
         int calls = 0;
         for (Method method : type.getMethods()) {
-            if (method.getDeclaringClass() != type) {
+            if (method.getDeclaringClass() != type || !isAsked(method)) {
                 continue;
             }
             Parameter[] parameters = method.getParameters();
