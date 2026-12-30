@@ -51,12 +51,12 @@ class EveryHookTakesAStepTest {
      */
     private static final Set<String> NO_OPERATION = Set.of(
             "adapt", "adaptInterruptible", "atomicIncremented", "atomicObserved", "atomicPublished", "atomicRead", "atomicReferenceStored",
-            "atomicReplaced", "atomicStored", "atomicSwapped", "awaitResultTested", "collecting", "computeEnded",
+            "atomicReplaced", "atomicStored", "atomicSwapped", "awaitResultTested", "collecting", "completionStarting", "computeEnded",
             "computeStarting", "counterAdded", "counterSwapped", "execEnded", "executorsCallable", "fieldCounterAdded",
             "fieldCounterSwapped", "flagLoaded", "flagStored", "futureTaskDone", "longCounterAdded",
             "longCounterSwapped", "longFieldCounterAdded", "longFieldCounterSwapped", "offerResultDiscarded",
-            "polled", "poolSuperCallsWoven", "poolTask", "poolTaskOverrideWoven", "poolTerminating",
-            "queueBehindView", "refusing", "rejectionHandlerMade", "superClose", "superExecute", "superQueueOffer",
+            "partEnded", "polled", "poolSuperCallsWoven", "poolTask", "poolTaskOverrideWoven", "poolTerminating",
+            "queueBehindView", "refusing", "rejectionHandlerMade", "resultAsked", "resultStarting", "settled", "superClose", "superExecute", "superQueueOffer",
             "superQueuePut", "superRemove", "superShutdown", "superShutdownNow", "superTaskCancel", "superTaskRun",
             "superThreadInterrupt", "superThreadRun", "timerTaskEnded", "timerTaskStarting", "tookFrom",
             "updaterIncremented", "updaterRead", "updaterStored", "updaterSwapped");

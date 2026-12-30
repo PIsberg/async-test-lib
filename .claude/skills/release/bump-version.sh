@@ -83,7 +83,7 @@ ALLOWLIST=(
   docs/USAGE.md
   docs/QUICK_REFERENCE.md
   docs/DISTRIBUTION.md
-  .claude/SKILL.md
+  skills/async-test-lib/SKILL.md
   # corpus-eval's own <version>. The library version it measures comes from versions/pom.xml
   # above; before that moved there, a pin left behind here would have measured the last release
   # while reporting on this one.
@@ -94,7 +94,7 @@ ALLOWLIST=(
 # under a coordinate Central already serves. The files a user copies from keep naming the last
 # release meanwhile: a -SNAPSHOT target leaves them alone, and a release made from a -SNAPSHOT
 # moves them from the release README's install snippet names rather than from the reactor version.
-USER_FACING=(README.md docs/USAGE.md docs/QUICK_REFERENCE.md docs/DISTRIBUTION.md .claude/SKILL.md)
+USER_FACING=(README.md docs/USAGE.md docs/QUICK_REFERENCE.md docs/DISTRIBUTION.md skills/async-test-lib/SKILL.md)
 LAST_RELEASE=""
 if [[ "$CURRENT" == *-SNAPSHOT && "$NEW" != *-SNAPSHOT ]]; then
   # What README's install snippet names, not the newest local tag: a clone missing the latest tag

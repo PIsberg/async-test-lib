@@ -657,6 +657,61 @@ class NonAtomicConcurrentMapUpdateDetectorTest {
         assertEquals(TrustTier.VERDICT, tierOf(d.analyze()), "unreadable equality keeps the verdict");
     }
 
+    /** Kept in a map that only compares its keys, as a {@code ConcurrentSkipListMap} does. */
+    private record ComparedOnly(int id) implements Comparable<ComparedOnly> {
+        @Override
+        public int compareTo(ComparedOnly other) {
+            return Integer.compare(id, other.id);
+        }
+
+        @Override
+        public int hashCode() {
+            throw new UnsupportedOperationException("compare it, do not hash it");
+        }
+    }
+
+    @Test
+    void aKeyThatCannotBeHashedNeverFailsThePut() throws Exception {
+        var d = new NonAtomicConcurrentMapUpdateDetector();
+        ConcurrentMap<ComparedOnly, String> sorted = new java.util.concurrent.ConcurrentSkipListMap<>();
+        ComparedOnly key = new ComparedOnly(1);
+        sorted.put(key, "the map itself never hashes it");
+
+        on("putter", () -> {
+            d.agentCheck(sorted, key, true, true);
+            d.agentAct(sorted, key, "value", false);
+            d.recordCheckThenAct(sorted, key, "get-then-put", Thread.currentThread());
+        });
+
+        assertFalse(d.analyze().hasIssues(), "it cannot tell the updates of one key together");
+    }
+
+    @Test
+    void aKeyWhoseEqualsThrowsNeverFailsThePut() throws Exception {
+        var d = new NonAtomicConcurrentMapUpdateDetector();
+        ConcurrentMap<Object, String> map = new java.util.concurrent.ConcurrentHashMap<>();
+        Object key = new Object() {
+            @Override
+            public boolean equals(Object other) {
+                throw new UnsupportedOperationException("no equals");
+            }
+
+            @Override
+            public int hashCode() {
+                return 1;
+            }
+        };
+
+        on("putter", () -> {
+            d.agentCheck(map, key, true, true);
+            d.agentCheckSettled(map, "another");
+            d.agentPutIfAbsent(map, "another", "mine", "theirs");
+            d.agentAct(map, "another", "value", false);
+        });
+
+        assertFalse(d.analyze().hasIssues(), "no check of that key was seen");
+    }
+
     @Test
     void aWovenMissFillOfAFreshCounterStaysAVerdict() throws Exception {
         // get, on a miss put(new AtomicInteger()), then increment: the loser counts into a counter

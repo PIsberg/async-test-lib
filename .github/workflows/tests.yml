@@ -137,7 +137,7 @@ jobs:
 
       - name: Run the suite
         id: run-suite
-        # Two per-class JVMs at a time (#898); every class still gets its own JVM. verify, not test,
+        # Two test JVMs at a time (#898). verify, not test,
         # so the agent shard also attaches the shaded jar (AgentJarPremainIT, failsafe).
         timeout-minutes: 60
         shell: bash

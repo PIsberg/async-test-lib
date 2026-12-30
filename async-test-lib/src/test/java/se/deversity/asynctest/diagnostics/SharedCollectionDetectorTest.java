@@ -6,11 +6,14 @@ import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 
+import se.deversity.asynctest.IsolatedJvm;
+
 import static org.junit.jupiter.api.Assertions.*;
 
 /**
  * Unit tests for {@link SharedCollectionDetector}.
  */
+@IsolatedJvm("measures allocation or used heap, which the classes that ran before it change")
 public class SharedCollectionDetectorTest {
 
     @Test

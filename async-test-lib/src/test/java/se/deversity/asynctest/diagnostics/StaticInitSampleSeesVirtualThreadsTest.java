@@ -8,6 +8,8 @@ import java.util.Optional;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 
+import se.deversity.asynctest.IsolatedJvm;
+
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -28,6 +30,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * would be a false positive on a class that is merely initializing. The sample takes virtual
  * threads only where the state is there to filter on.
  */
+@IsolatedJvm("leaves two virtual threads wedged in class initializers, pinning their carriers before JDK 24")
 class StaticInitSampleSeesVirtualThreadsTest {
 
     @Test
@@ -99,8 +102,8 @@ class StaticInitSampleSeesVirtualThreadsTest {
      * the shape the detector exists for. {@code ThreadMXBean.findDeadlockedThreads()} cannot see
      * it, and neither could the sample, because both walk platform threads only.
      *
-     * <p>The two initializers deadlock for the life of the JVM and cannot be broken; surefire runs
-     * with {@code reuseForks=false}, so they die with this class's JVM and cannot reach another
+     * <p>The two initializers deadlock for the life of the JVM and cannot be broken; {@code @IsolatedJvm}
+     * gives this class its own, so they die with it and cannot reach another
      * test class. This test runs last in the file for the same reason the deadlock probe in
      * {@code VirtualThreadLockGraphTest} does.
      */

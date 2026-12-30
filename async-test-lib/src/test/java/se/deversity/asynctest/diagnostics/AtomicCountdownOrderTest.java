@@ -175,6 +175,76 @@ class AtomicCountdownOrderTest {
         }
     }
 
+    /** Every compare-and-set of a counter, as one that takes it from zero to three, with the plain decrement of the same counter. */
+    private static Stream<Named<List<Consumer<Pending>>>> armings() {
+        Consumer<Pending> count = p -> TelemetryRegistry.decrementAndGetAtomicInteger(p.count);
+        Consumer<Pending> total = p -> TelemetryRegistry.decrementAndGetAtomicLong(p.total);
+        return Stream.of(
+                Named.of("AtomicInteger.compareAndSet", List.of(
+                        p -> assertTrue(TelemetryRegistry.compareAndSetAtomicInteger(p.count, 0, 3)), count)),
+                Named.of("AtomicInteger.weakCompareAndSetAcquire", List.of(p -> {
+                    while (!TelemetryRegistry.weakCompareAndSetAcquireAtomicInteger(p.count, 0, 3)) {
+                        Thread.onSpinWait(); // a weak swap may fail for no reason
+                    }
+                }, count)),
+                Named.of("AtomicLong.compareAndSet", List.of(
+                        p -> assertTrue(TelemetryRegistry.compareAndSetAtomicLong(p.total, 0L, 3L)), total)),
+                Named.of("AtomicIntegerFieldUpdater.compareAndSet", List.of(
+                        p -> assertTrue(TelemetryRegistry.compareAndSetIntUpdater(Pending.LEFT, p, 0, 3)),
+                        p -> TelemetryRegistry.decrementAndGetIntUpdater(Pending.LEFT, p))),
+                Named.of("int VarHandle.compareAndSet", List.of(
+                        p -> assertTrue(TelemetryRegistry.compareAndSetInt(Pending.HELD, p, 0, 3)),
+                        p -> TelemetryRegistry.getAndAddInt(Pending.HELD, p, -1))));
+    }
+
+    @TestFactory
+    @DisplayName("a countdown that a swap arms, round after round, is one (#2266)")
+    Stream<DynamicTest> aCountdownArmedBySwap() {
+        return DynamicTest.stream(armings(), forms -> {
+            Consumer<Pending> arm = forms.get(0);
+            Consumer<Pending> countDown = forms.get(1);
+            Pending pending = new Pending();
+            pending.count.set(0);
+            pending.total.set(0L);
+            pending.left = 0;
+            pending.held = 0;
+            for (int round = 0; round < 2; round++) {
+                after(() -> arm.accept(pending));
+                Party first = after(() -> countDown.accept(pending));
+                Party second = after(() -> countDown.accept(pending));
+                Party last = after(() -> countDown.accept(pending));
+
+                assertFalse(knows(second, first), "who came first was luck");
+                assertTrue(knows(last, first), "the first was counted down before zero was reached");
+                assertTrue(knows(last, second), "so was the second");
+            }
+        });
+    }
+
+    @Test
+    @DisplayName("a gauge that swaps raise is no countdown, though one of them found it at zero (#2266)")
+    void aGaugeRaisedBySwapsOrdersNobody() throws InterruptedException {
+        AtomicInteger bytes = new AtomicInteger();
+        assertTrue(TelemetryRegistry.compareAndSetAtomicInteger(bytes, 0, 3));
+        assertTrue(TelemetryRegistry.compareAndSetAtomicInteger(bytes, 3, 5));
+        Party first = after(() -> TelemetryRegistry.addAndGetAtomicInteger(bytes, -3));
+        Party last = after(() -> TelemetryRegistry.addAndGetAtomicInteger(bytes, -2));
+
+        assertEquals(0, bytes.get());
+        assertFalse(knows(last, first), "the other order was just as likely");
+    }
+
+    @Test
+    @DisplayName("nor is one that an add raises from zero (#2266)")
+    void aGaugeRaisedByAnAddOrdersNobody() throws InterruptedException {
+        AtomicInteger bytes = new AtomicInteger();
+        TelemetryRegistry.addAndGetAtomicInteger(bytes, 5);
+        Party first = after(() -> TelemetryRegistry.addAndGetAtomicInteger(bytes, -3));
+        Party last = after(() -> TelemetryRegistry.addAndGetAtomicInteger(bytes, -2));
+
+        assertFalse(knows(last, first), "more may have been added in between");
+    }
+
     /** {@return a reference count of one, kept in {@code count} and in {@code left}} */
     private static Pending oneReference() {
         Pending buffer = new Pending();
@@ -364,6 +434,68 @@ class AtomicCountdownOrderTest {
         assertFalse(knows(elsewhere, first), "the comparison was about another count");
         assertTrue(knows(last, first), "all five had arrived");
         assertFalse(knows(stranger, first), "a thread that counted nothing knows nothing");
+    }
+
+    @Test
+    @DisplayName("whoever takes a permit comes after the one that gave it back, and one that found none after nobody (#2292)")
+    void aPermitOrdersItsNextTaker() throws InterruptedException {
+        AtomicInteger permits = new AtomicInteger(1);
+        Party first = after(() -> {
+            taken(permits, 7);
+            TelemetryRegistry.permitAsked(7);
+        });
+        Party none = after(() -> {
+            assertEquals(-1, taken(permits, 7));
+            TelemetryRegistry.permitAsked(7);
+            TelemetryRegistry.incrementAndGetAtomicInteger(permits);
+        });
+        Party holder = after(() -> TelemetryRegistry.incrementAndGetAtomicInteger(permits)); // the first one's, given back
+        Party elsewhere = after(() -> {
+            assertEquals(0, taken(permits, 7));
+            TelemetryRegistry.permitAsked(8);
+            TelemetryRegistry.incrementAndGetAtomicInteger(permits);
+        });
+        Party unasked = after(() -> {
+            taken(permits, 7);
+            TelemetryRegistry.incrementAndGetAtomicInteger(permits);
+        });
+        Party late = after(() -> {
+            taken(permits, 7);
+            TelemetryRegistry.incrementAndGetAtomicInteger(permits);
+            TelemetryRegistry.permitAsked(7);
+        });
+        Party next = after(() -> {
+            assertEquals(0, taken(permits, 7));
+            TelemetryRegistry.permitAsked(7);
+        });
+
+        assertFalse(knows(none, first), "there was no permit");
+        assertFalse(knows(elsewhere, holder), "the jump was about another step");
+        assertFalse(knows(unasked, holder), "nobody asked");
+        assertFalse(knows(late, holder), "it had given the permit back before it asked");
+        assertTrue(knows(next, holder), "it was given back before it was taken again");
+    }
+
+    @Test
+    @DisplayName("a budget that nobody gives back lets its callers in without an order (#2292)")
+    void aBudgetOrdersNobody() throws InterruptedException {
+        AtomicInteger budget = new AtomicInteger(5);
+        Party first = after(() -> {
+            taken(budget, 7);
+            TelemetryRegistry.permitAsked(7);
+        });
+        Party second = after(() -> {
+            taken(budget, 7);
+            TelemetryRegistry.permitAsked(7);
+        });
+
+        assertFalse(knows(second, first), "both were let in at once");
+    }
+
+    private static int taken(AtomicInteger permits, int site) {
+        int left = TelemetryRegistry.decrementAndGetAtomicInteger(permits);
+        TelemetryRegistry.countMade(site, false);
+        return left;
     }
 
     @Test

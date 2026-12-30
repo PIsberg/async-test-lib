@@ -75,10 +75,9 @@
         <suite.excludes>**/*$*</suite.excludes>
         <!-- Set to true only by the suite-unknown profile; see there. -->
         <suite.failIfNoTests>false</suite.failIfNoTests>
-        <!-- Concurrent test JVMs. reuseForks=false already gives every class its own JVM, so
-             raising this changes wall-clock only: concurrent forks share no static state
-             (ThreadLocal contexts, static registries, per-JVM license and benchmark state), and
-             isolation stays identical to a serial run. Mirrors build.gradle.kts's
+        <!-- Concurrent test JVMs. Raising this changes wall-clock only: concurrent forks share no
+             static state (ThreadLocal contexts, static registries, per-JVM license and benchmark
+             state). Mirrors build.gradle.kts's
              maxParallelForks, which has always defaulted to half the available processors. The
              Maven side sat at 1 with no way to override it: <forkCount> was a literal, and a
              literal beats -DforkCount, so the flag was accepted and ignored (under -X Surefire
@@ -345,6 +344,7 @@
                 <version>${maven-surefire-plugin.version}</version>
                 <configuration>
                     <forkCount>${surefire.forkCount}</forkCount>
+                    <!-- A JVM per class. async-test-lib overrides it for the classes that can share one (#2336). -->
                     <reuseForks>false</reuseForks>
                     <!-- Local default skips the @Tag("e2e") engine tier; the e2e profile
                          (auto-active in CI) clears this. E2eTagGuardTest pins the tag set. -->
@@ -713,14 +713,11 @@
                 <jacoco.check.skip>false</jacoco.check.skip>
             </properties>
         </profile>
-        <!-- Fast local loop: same 190 test classes, no coverage instrumentation.
-             JaCoCo costs more than everything else in `mvn test` combined, because the agent
-             instruments afresh in each of the ~190 short-lived per-class JVMs and they all
-             append to one exec file, which also throttles the parallel forks. Measured on a
-             16-core Windows box, full local tier, all 190 classes green in every cell:
-
-                 forkCount=1     jacoco on   504s     off   258s
-                 forkCount=0.5C  jacoco on   426s     off   164s
+        <!-- Fast local loop: the same test classes, no coverage instrumentation.
+             The JaCoCo agent instruments afresh in every test JVM, and they all append to one
+             exec file, which throttles the parallel forks. Before async-test-lib's classes shared
+             their JVMs (#2336) it cost more than everything else in `mvn test` combined.
+             docs/BUILDING.md#local-test-runtime has the times.
 
              Nothing is gated on the coverage this run produces: jacoco-check binds to verify,
              which `mvn test` never reaches, and jacoco.check.skip is true outside -P e2e. Use

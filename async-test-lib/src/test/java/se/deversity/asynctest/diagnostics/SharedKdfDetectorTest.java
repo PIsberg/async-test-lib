@@ -3,11 +3,14 @@ package se.deversity.asynctest.diagnostics;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
+import se.deversity.asynctest.IsolatedJvm;
+
 import static org.junit.jupiter.api.Assertions.*;
 
 /**
  * Unit tests for {@link SharedKdfDetector}.
  */
+@IsolatedJvm("measures allocation or used heap, which the classes that ran before it change")
 class SharedKdfDetectorTest {
 
     /** Stands in for a javax.crypto.KDF instance (JDK 24+ type, library targets 21). */

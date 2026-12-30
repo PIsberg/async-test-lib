@@ -11,6 +11,8 @@ import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicLong;
 
+import se.deversity.asynctest.IsolatedJvm;
+
 import static org.junit.jupiter.api.Assertions.*;
 import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
@@ -18,11 +20,13 @@ import static org.junit.jupiter.api.Assumptions.assumeTrue;
  * Unit tests for DeadlockDetector.
  *
  * <p>Ordered: the pristine-JVM assertions run first because the baseline tests at the
- * end intentionally leak permanently deadlocked (daemon) threads. In a shared JVM
- * (pitest runs all test classes in one process) another class may have leaked a
- * deadlock already — JVM-wide assertions are therefore assumption-guarded.
+ * end intentionally leak permanently deadlocked (daemon) threads. {@link IsolatedJvm}
+ * gives this class its own JVM under Maven and Gradle; pitest runs all test classes in one
+ * process, where another class may have leaked a deadlock already, so JVM-wide assertions are
+ * assumption-guarded.
  */
 @TestMethodOrder(MethodOrderer.OrderAnnotation.class)
+@IsolatedJvm("asserts that a JVM without a deadlock reports none, then leaves threads deadlocked for good")
 public class DeadlockDetectorTest {
 
     @Test

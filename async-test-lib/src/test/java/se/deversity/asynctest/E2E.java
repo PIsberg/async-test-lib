@@ -16,9 +16,13 @@ import org.junit.jupiter.api.Tag;
  * <p>A meta-annotation rather than a raw {@code @Tag("e2e")} so a typo cannot silently
  * reclassify a class; {@code E2eTagGuardTest} pins the tag id and the tag set. Background:
  * docs/analysis/test-profiles-and-detector-gaps.md.
+ *
+ * <p>Such a class gets a JVM of its own ({@link IsolatedJvm}): the engine it drives reads and sets
+ * JVM-wide state, from the uncaught exception handler to the licence gate's once-per-JVM check.
  */
 @Target(ElementType.TYPE)
 @Retention(RetentionPolicy.RUNTIME)
 @Tag("e2e")
+@IsolatedJvm("drives the whole engine, which sets JVM-wide state")
 public @interface E2E {
 }

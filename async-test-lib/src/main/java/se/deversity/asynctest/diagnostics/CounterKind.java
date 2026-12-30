@@ -22,6 +22,9 @@ abstract class CounterKind {
     /** Whether the first step of the counter raised it from 1, a retain (#2266). */
     private volatile boolean references;
 
+    /** {@return what every step so far released} */
+    abstract HappensBefore.@Nullable Stamp published();
+
     /** The counter is about to move from {@code seen} to {@code next}, which differ. */
     final void moving(long seen, long next) {
         if (next < seen && !fell) {
@@ -57,8 +60,11 @@ abstract class CounterKind {
      */
     static final class LastStep {
 
-        /** The counter, or {@code null} when the step lowered it or the count was compared. */
+        /** The counter, or {@code null} once the count was compared. */
         private @Nullable CounterKind counter;
+
+        /** Whether the step raised it. */
+        private boolean up;
 
         /** What the step released, with what every earlier step had. */
         private HappensBefore.@Nullable Stamp released;
@@ -77,15 +83,16 @@ abstract class CounterKind {
         private boolean met;
 
         void moving(CounterKind moved, HappensBefore.@Nullable Stamp release, long seen, long next) {
-            counter = next > seen ? moved : null;
-            released = next > seen ? release : null;
+            counter = moved;
+            released = release;
+            up = next > seen;
             from = seen;
             to = next;
             site = 0;
             met = false;
         }
 
-        /** The thread's last step was none that counts anything up. */
+        /** The thread's last step was none that counts anything. */
         void forget() {
             counter = null;
             released = null;
@@ -122,12 +129,27 @@ abstract class CounterKind {
          */
         HappensBefore.@Nullable Stamp completed(long value, int comparedAt) {
             CounterKind counted = counter;
-            if (counted == null || site != comparedAt || value != returned) {
+            if (counted == null || !up || site != comparedAt || value != returned) {
                 return null;
             }
             HappensBefore.Stamp all = from == 0L ? null : released;
             forget();
             return counted.onlyWentUp() ? all : null;
+        }
+
+        /**
+         * {@return what whoever took a permit by the step {@code testedAt} comes after, or {@code null} when that was not the
+         * thread's last step, when it took none, or when nobody ever gave one back}
+         *
+         * @param testedAt the step whose sign was tested, as {@link #made} was given it
+         */
+        HappensBefore.@Nullable Stamp permitted(int testedAt) {
+            CounterKind counted = counter;
+            if (counted == null || up || site != testedAt || to < 0L || !counted.isGauge()) {
+                return null;
+            }
+            forget();
+            return counted.published();
         }
     }
 }

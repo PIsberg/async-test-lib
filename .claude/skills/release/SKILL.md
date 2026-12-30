@@ -64,7 +64,7 @@ bash .claude/skills/release/bump-version.sh <new-version>
 The script rewrites the version where it is a pin, in an allowlist: `pom.xml` and the three module
 poms, `versions/pom.xml`, the fixtures' and the corpus's own `<version>` and the language modules'
 `<parent><version>` move from the current version; `README.md`, `docs/USAGE.md`,
-`docs/QUICK_REFERENCE.md`, `docs/DISTRIBUTION.md` and `.claude/SKILL.md` move from the release
+`docs/QUICK_REFERENCE.md`, `docs/DISTRIBUTION.md` and `skills/async-test-lib/SKILL.md` move from the release
 README's install snippet names when the current version is a `-SNAPSHOT`, and stay where they are
 on a bump to a `-SNAPSHOT` (#2130).
 
@@ -229,7 +229,7 @@ serves for every consumer on the machine: during the 1.15.2 release a local buil
 conclusion from local 1.6.0 to 1.7.3 jars. A `-SNAPSHOT` coordinate is never on Central.
 
 A `-SNAPSHOT` target leaves `README.md`, `docs/USAGE.md`, `docs/QUICK_REFERENCE.md`,
-`docs/DISTRIBUTION.md` and `.claude/SKILL.md` on the last release, since users copy from them;
+`docs/DISTRIBUTION.md` and `skills/async-test-lib/SKILL.md` on the last release, since users copy from them;
 the release bump in step 3 moves them from the release README's install snippet names. `publish.yml` refuses a tag
 whose version is not the poms' version, and a `-SNAPSHOT` pom, before it signs or deploys anything.
 

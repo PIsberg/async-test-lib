@@ -28,6 +28,10 @@ import org.jspecify.annotations.Nullable;
  * remembers whether the count was met, and {@code countFound} is put before the jump, where the form of the
  * comparison is known.
  *
+ * <p>A thread that takes a permit asks for the sign of what a decrement gave it (#2292): {@code if (permits.decrementAndGet() >=
+ * 0)}, or {@code getAndDecrement() > 0}. Before the jump on it stands {@code permitAsked}; which sign means a permit the library
+ * knows from the step itself, so both branches of the test look alike here.
+ *
  * <p>Insert-only and branch-free: {@code DUP2}, a constant and a {@code void} call, or a call in the place of
  * {@code LCMP} that takes and leaves what it does, so the frames stay
  * valid and only {@code maxStack} grows. Where the count is on the stack is followed through one straight
@@ -54,6 +58,8 @@ final class CountedUpWeaver extends MethodVisitor {
 
     private static final Set<String> COUNTS =
             Set.of("incrementAndGet", "getAndIncrement", "addAndGet", "getAndAdd");
+
+    private static final Set<String> TAKES = Set.of("decrementAndGet", "getAndDecrement");
 
     /** Neither on the stack nor in a local. */
     private static final int NOWHERE = -1;
@@ -85,6 +91,15 @@ final class CountedUpWeaver extends MethodVisitor {
     /** Whether the count is what the counter held before the caller's own step. */
     private boolean before;
 
+    /** Whether that step lowered the counter: the sign of the count is what is followed then, and not a number it is equal to. */
+    private boolean lowered;
+
+    /** Whether the two slots above a {@code long} count are a zero. */
+    private boolean zeroAbove;
+
+    /** Whether the instruction just written compared a {@code long} count that was lowered with zero. */
+    private boolean signLeft;
+
     /** The number of the count that is followed, unique among all woven classes. */
     private int site;
 
@@ -97,12 +112,16 @@ final class CountedUpWeaver extends MethodVisitor {
         above = above >= taken ? above - taken + left : NOWHERE;
         copied = false;
         comparedUnder = NOWHERE;
+        zeroAbove = false;
+        signLeft = false;
     }
 
     private void lost() {
         above = NOWHERE;
         copied = false;
         comparedUnder = NOWHERE;
+        zeroAbove = false;
+        signLeft = false;
     }
 
     @Override
@@ -110,7 +129,9 @@ final class CountedUpWeaver extends MethodVisitor {
         super.visitMethodInsn(opcode, owner, name, descriptor, isInterface);
         int sizes = Type.getArgumentsAndReturnSizes(descriptor);
         moved((sizes >> 2) - (opcode == Opcodes.INVOKESTATIC ? 1 : 0), sizes & 3);
-        if (opcode == Opcodes.INVOKEVIRTUAL && OWNERS.contains(owner) && COUNTS.contains(name)) {
+        boolean takes = TAKES.contains(name);
+        if (opcode == Opcodes.INVOKEVIRTUAL && OWNERS.contains(owner) && (takes || COUNTS.contains(name))) {
+            lowered = takes;
             above = 0;
             wide = (sizes & 3) == 2;
             reloaded = false;
@@ -125,6 +146,20 @@ final class CountedUpWeaver extends MethodVisitor {
 
     @Override
     public void visitJumpInsn(int opcode, Label label) {
+        if (lowered) {
+            boolean asks = switch (opcode) {
+                case Opcodes.IFLT, Opcodes.IFGE -> !before;
+                case Opcodes.IFGT, Opcodes.IFLE -> before;
+                default -> false;
+            };
+            if (asks && (wide ? signLeft : above == 0)) {
+                super.visitLdcInsn(site);
+                super.visitMethodInsn(Opcodes.INVOKESTATIC, REGISTRY, "permitAsked", "(I)V", false);
+            }
+            lost();
+            super.visitJumpInsn(opcode, label);
+            return;
+        }
         boolean complete = switch (opcode) {
             case Opcodes.IF_ICMPEQ, Opcodes.IF_ICMPNE -> above == 0 || above == 1;
             case Opcodes.IF_ICMPLT, Opcodes.IF_ICMPGE -> above == 1 && !before; // count >= n, count < n
@@ -154,11 +189,19 @@ final class CountedUpWeaver extends MethodVisitor {
     @Override
     public void visitLabel(Label label) {
         comparedUnder = NOWHERE;
+        signLeft = false;
         super.visitLabel(label);
     }
 
     @Override
     public void visitInsn(int opcode) {
+        if (opcode == Opcodes.LCMP && lowered) {
+            boolean withZero = wide && above == 2 && zeroAbove;
+            lost();
+            signLeft = withZero;
+            super.visitInsn(opcode);
+            return;
+        }
         if (opcode == Opcodes.LCMP && wide && (above == 0 || above == 2)) {
             int under = above;
             super.visitLdcInsn(site);
@@ -170,7 +213,9 @@ final class CountedUpWeaver extends MethodVisitor {
         if (opcode >= Opcodes.ICONST_M1 && opcode <= Opcodes.ICONST_5) {
             moved(0, 1);
         } else if (opcode == Opcodes.LCONST_0 || opcode == Opcodes.LCONST_1) {
+            boolean next = above == 0;
             moved(0, 2);
+            zeroAbove = next && opcode == Opcodes.LCONST_0;
         } else if (opcode == Opcodes.I2L) {
             if (above == 0) {
                 wide = true; // the count itself, about to meet a long

@@ -7,8 +7,11 @@ import java.util.Set;
 import java.util.zip.Adler32;
 import java.util.zip.CRC32;
 
+import se.deversity.asynctest.IsolatedJvm;
+
 import static org.junit.jupiter.api.Assertions.*;
 
+@IsolatedJvm("measures allocation or used heap, which the classes that ran before it change")
 class SharedChecksumDetectorTest {
 
     @Test

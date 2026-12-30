@@ -20,8 +20,8 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * platform threads created by {@code Executors.defaultThreadFactory()} they were also non-daemon,
  * which meant the deadlock did not merely fail one test: it held the whole JVM open.
  *
- * <p>Surefire hides that completely, because {@code reuseForks=false} gives every test class its
- * own fork and kills it. PIT does not: it runs every class in one JVM and waits for that JVM to
+ * <p>Surefire hides that completely, because it kills a fork once its last test class is
+ * done. PIT does not: it runs every class in one JVM and waits for that JVM to
  * exit, so the same two deadlocked workers stopped a mutation run dead. The evidence is in #479 -
  * a run whose last output was at 16:31:39, then three hours at zero load with 2.3 GB of a 16 GB
  * machine used, ending with the runner reporting orphaned java processes. A thread dump of the

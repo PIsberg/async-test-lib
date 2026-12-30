@@ -8,8 +8,24 @@ Releases 1.13.2 and older are in [CHANGELOG-ARCHIVE.md](CHANGELOG-ARCHIVE.md).
 
 ## [Unreleased]
 
+### Added
+
+- **A skill a coding agent can load** (#2339). `skills/async-test-lib/SKILL.md` tells an agent how to set the library up, write a test and
+  read the result, in 170 lines. It replaces `.claude/SKILL.md`, which sat where no agent looks, had no frontmatter, named 115 of the 169
+  detectors and still called every detector the default. `UsageSkillTest` compiles its examples and looks its links and options up.
+
+### Changed
+
+- **The library's test classes share their JVMs** (#2336). Surefire and Gradle started one per class, about 0.75 s each, and Gradle one
+  for every nested class as well. `mvn test -P fast` for the library went from 323 to 109 s on 16 cores. A class that needs a JVM of its own
+  says why with `@IsolatedJvm`, and `SharedJvmGuard` fails a class that leaves a shared one changed; it found two that did. Three
+  `@Nested` groups that Gradle had been leaving out run there again. Nothing in the published jars changes.
+
 ### Fixed
 
+- **A key that cannot be hashed no longer fails the put it is in.** A `ConcurrentSkipListMap` compares its keys and never hashes them, but
+  with the agent attached the check-then-act detector did. For a key whose `hashCode` throws, `if (!map.containsKey(k)) map.put(k, v)`
+  threw that exception, and passed without the agent. The same went for a key whose `equals` throws. The detector now leaves such a key out.
 - **A run whose virtual threads deadlocked is no longer told that there is no deadlock** (#2312). `@AsyncTest` runs its workers on
   virtual threads by default, and the dump of a timed-out run asked only `ThreadMXBean`, which reports none of them: it said `No circular
   deadlocks detected` and named neither worker. From JDK 25 it now draws the cycle and lists the run's virtual threads with their state, the
@@ -26,10 +42,30 @@ Releases 1.13.2 and older are in [CHANGELOG-ARCHIVE.md](CHANGELOG-ARCHIVE.md).
   the other clears, whoever waits reads old values on the way, and `AtomicityValidator` took each for a check that another store had
   overtaken: `mixed read/write compound access`, in every run. The agent marks a volatile read in a loop that only looks, and the
   validator judges the stores without them. A flag that two threads find down and both raise is still reported.
-- **A race in a `ForkJoinTask` with an `exec()` of its own, or in one made with `ForkJoinTask.adapt`, is reported** (#2293). With
+- **Three example demonstrations show their finding again.** `46-daemon-thread` and `84-thread-leak` stopped their threads in
+  `@AfterEach`, which the library waits for since 1.15.0 before it calls a thread leaked, so with `@Disabled` removed they passed.
+  `06-deadlock` transferred twice per body and got through 50 rounds on four cores without a deadlock; it now deadlocks in the first
+  round on two. `26-future-blocking`, which passed in 2 of 12 runs of the weekly audit in December, no longer depends on timing.
+- **The plain owner field of a hand-written reentrant lock is no longer reported with `fields=true`** (#2292). The lock asks
+  `owner == Thread.currentThread()` before it has the lock, as `AbstractQueuedSynchronizer` does, and `AtomicityValidator` reported a
+  `mixed read/write compound access` on `owner` in every run. No store by another thread can make that answer wrong, unless it stores
+  the one who asks, which is still reported, as are two threads that both become the owner with nothing between them.
+- **A countdown that a swap arms is ordered at its last step, with `fields=true`** (#2266). `if (pending.compareAndSet(0, parties))`
+  counted as a raise, so the counter was a gauge for good, and what the last party read of the others was reported. A swap from 0 to
+  2 or more now arms the next round.
+- **A permit kept in an atomic counter is no longer reported with `fields=true`** (#2292). `if (permits.decrementAndGet() >= 0) { ...
+  permits.incrementAndGet(); }` with one permit is a lock, and what it guards was reported in every run. Whoever gets a permit comes
+  after whoever gave one back, as with a `Semaphore`. A field that two permits let two threads write is still reported, and so is one
+  behind a budget that nobody gives back.
+- **A race in a `ForkJoinTask` with an `exec()` of its own, or in one made with `ForkJoinTask.adapt` or `adaptInterruptible`, is reported** (#2293). With
   `collections=true` the agent follows both from the `fork` to the `join`, as it does a `RecursiveTask`; before, what they did counted for
-  no run. Whoever finds such a task done comes after it, unless its `exec()` answered `false` and somebody else completed it. A
-  `CountedCompleter` is still not followed.
+  no run. Whoever finds such a task done comes after it, unless its `exec()` answered `false` and somebody else completed it.
+- **A race between the parts of a `CountedCompleter` is reported** (#2293). With `collections=true` its `compute()` counts for the run
+  that forked it. Whoever counts a task down comes before the `onCompletion` of the one above and before whoever finds the topmost
+  done, so a sum that is added up by the last part to finish stays quiet, and a part that the pending count leaves out is reported.
+- **A task that keeps its result in a field is no longer reported when it is joined** (#2293). A `join()` calls the task's own
+  `getRawResult()` before it returns, and with `fields=true` what that read was taken for unordered: `mixed read/write compound access`
+  on the result of every `ForkJoinTask` subclass that is no `RecursiveTask`, and of one completed by hand through `complete(value)`.
 - **A detector no longer calls the `hashCode()` and `equals()` of the latches, barriers, locks, pools, factories and threads it is
   given** (#2295). 24 detectors and the controlled schedule kept such objects as map keys. Where the program's own `hashCode()` threw,
   the test body failed on a call the program never made. Where two of them were equal they were kept as one, so a `CountDownLatch` that

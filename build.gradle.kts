@@ -157,7 +157,8 @@ subprojects {
         options.errorprone.option("NullAway:AnnotatedPackages", "se.deversity.asynctest")
     }
 
-    tasks.named<Test>("test") {
+    // What the test tasks of a module share: `test` everywhere, and async-test-lib's `isolatedTest`.
+    fun Test.runTheSuites() {
         useJUnitPlatform {
             // Mirrors Maven's surefire.excludedGroups default: local runs skip the
             // @Tag("e2e") engine tier. CI (Actions always sets the CI env var) and
@@ -166,14 +167,9 @@ subprojects {
                 excludeTags("e2e")
             }
         }
-        // Match Maven surefire forkCount=1, reuseForks=false: new JVM for each test class
-        forkEvery = 1
-        // Run multiple test JVMs in parallel. forkEvery=1 already gives each class its own
-        // JVM, so concurrent forks share no static state (ThreadLocal contexts, static
-        // registries, per-JVM license/benchmark state) — isolation is identical to serial
-        // execution, only wall-clock time drops. Overridable with -PtestForks=N; defaults to
-        // half the available processors (min 1) to leave headroom for the heavily-threaded
-        // ConcurrencyRunner stress phases inside each fork.
+        // Run several test JVMs in parallel. What two of them could share is on disk, never static
+        // state. Overridable with -PtestForks=N; defaults to half the available processors (min 1)
+        // to leave headroom for the heavily-threaded ConcurrencyRunner stress phases inside each fork.
         val requestedForks = (project.findProperty("testForks") as String?)?.toIntOrNull()
         maxParallelForks = requestedForks
             ?: (Runtime.getRuntime().availableProcessors() / 2).coerceAtLeast(1)
@@ -186,6 +182,11 @@ subprojects {
         // Permit AsyncTestAgent.selfAttach() to attach to the forked test JVM
         // (self-attach is disabled by default since JDK 9). Mirrors the Maven surefire argLine.
         jvmArgs("-Djdk.attach.allowAttachSelf=true")
+        // Gradle gives a test JVM 512 MB whatever the machine has; Surefire leaves the JVM's own default, a
+        // quarter of the memory. Test classes share a JVM (#2336), and the test thread's clock keeps an entry for
+        // every thread earlier classes started, 12 bytes each in every stamp built. FinishedFuturesTest holds
+        // 14 MB alone and 683 MB behind enough other classes.
+        maxHeapSize = "2g"
         // Print the assertion message, not just the exception class and line: a flaky failure on
         // one CI leg is otherwise reported without the state its message carries (#997).
         testLogging {
@@ -202,12 +203,10 @@ subprojects {
 
         finalizedBy(tasks.named("jacocoTestReport"))
 
-        // Exclude inner/static nested classes from direct test discovery.
-        // Maven Surefire discovers tests by filename (*.java), so inner classes are never run
-        // directly — only via EngineTestKit. Gradle's JUnit Platform discovery finds them too
-        // and would run intentionally-buggy "Dummy" fixtures directly, causing failures.
+        // Exclude inner/static nested classes from direct test discovery: Surefire never picks one,
+        // and Gradle would run the intentionally-buggy "Dummy" subjects of the EngineTestKit tests.
+        exclude("**/*\$*")
         filter {
-            excludeTestsMatching("*\$*")
             // Failsafe integration tests (*IT) verify the packaged artifact, which for the
             // agent is the shaded jar. They are excluded here because `test` runs against
             // classes dirs, not the packaged jar; async-test-agent runs them in its own
@@ -240,6 +239,69 @@ subprojects {
             "agent" -> if (project.name != "async-test-agent") enabled = false
             else -> throw GradleException(
                 "Unknown -Psuite=$suite: use core, detectors, agent or governance (docs/BUILDING.md#test-suites)")
+        }
+    }
+
+    // The names Surefire looks for by default, as class files. Gradle takes every class file for a
+    // possible test, and under forkEvery = 1 starts a JVM to find that a fixture holds none (#2336).
+    val testClassFiles = listOf("**/Test*.class", "**/*Test.class", "**/*Tests.class", "**/*TestCase.class")
+
+    // As Maven does (#2336): async-test-lib's classes share JVMs, except those tagged @IsolatedJvm,
+    // which @E2E implies. They run in `isolatedTest`, a JVM each. The other modules keep a JVM per
+    // class, because an agent attaches to a JVM once. A class is picked by its source text, since a
+    // tag is read inside the worker, when the JVM has already been started. IsolatedJvmTagGuardTest
+    // checks that this finds the same classes as the annotation.
+    val isolatedJvmTag = Regex("""^@(IsolatedJvm|E2E)\b""", RegexOption.MULTILINE)
+    val testSources = layout.projectDirectory.dir("src/test/java").asFile
+    // --tests names a class, whatever its tag, so then `test` runs everything it is given, isolated.
+    val testsArguments = gradle.startParameter.taskRequests.flatMap { request ->
+        request.args.zip(request.args.drop(1) + "").mapNotNull { (arg, next) ->
+            if (arg == "--tests") next else if (arg.startsWith("--tests=")) arg.removePrefix("--tests=") else null
+        }
+    }
+    if (project.name == "async-test-lib" && testsArguments.isEmpty()) {
+        val tests = the<SourceSetContainer>()["test"]
+        val isolatedClassFiles = testSources.walkTopDown()
+            .filter { it.name.endsWith("Test.java") && isolatedJvmTag.containsMatchIn(it.readText()) }
+            .map { it.relativeTo(testSources).invariantSeparatorsPath.removeSuffix(".java") + ".class" }
+            .toList()
+        val isolatedTest = tasks.register<Test>("isolatedTest") {
+            group = "verification"
+            description = "Runs the test classes tagged @IsolatedJvm, each in a JVM of its own."
+            testClassesDirs = tests.output.classesDirs
+            classpath = tests.runtimeClasspath
+            runTheSuites()
+            forkEvery = 1
+            include(isolatedClassFiles)
+            // The governance suite has no isolated class; `test` still fails a suite that has none at all.
+            filter { isFailOnNoMatchingTests = false }
+        }
+        tasks.named<Test>("test") {
+            runTheSuites()
+            include(testClassFiles)
+            exclude(isolatedClassFiles)
+            finalizedBy(isolatedTest)
+        }
+        tasks.named<JacocoReport>("jacocoTestReport") {
+            dependsOn(isolatedTest)
+            executionData(isolatedTest.get())
+        }
+    } else {
+        // Gradle applies --tests inside the worker too: one class by name cost 633 JVMs and 390 s.
+        // A pattern with a whole class name between its dots needs that class file alone. A name no
+        // source file has is left to the filter, which fails the run (an empty include would pass it)
+        // and does so without a JVM for each class it rules out.
+        val classNames = testsArguments.map { pattern -> pattern.split('.').filter { it.endsWith("Test") && '*' !in it } }
+        val sourceNames = if (testsArguments.isEmpty()) emptySet() else testSources.walkTopDown().map { it.nameWithoutExtension }.toSet()
+        val misspelt = classNames.flatten().any { it !in sourceNames }
+        tasks.named<Test>("test") {
+            runTheSuites()
+            if (classNames.isNotEmpty() && classNames.all { it.isNotEmpty() } && !misspelt) {
+                include(classNames.flatten().map { "**/$it.class" })
+            } else {
+                include(testClassFiles)
+            }
+            forkEvery = if (misspelt) 0 else 1
         }
     }
 

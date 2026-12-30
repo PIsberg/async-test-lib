@@ -31,6 +31,7 @@ class OwnerWrittenWeavingTest {
     private static final AtomicInteger TURNS = new AtomicInteger();
     private static final AtomicInteger HAND_OVERS = new AtomicInteger();
     private static final AtomicInteger HANDSHAKES = new AtomicInteger();
+    private static final AtomicInteger APPOINTMENTS = new AtomicInteger();
 
     @BeforeAll
     static void attach() {
@@ -98,6 +99,26 @@ class OwnerWrittenWeavingTest {
         CODE.queueLock();
     }
 
+    @AsyncTest(threads = 8, invocations = ROUNDS, detectAll = true, useVirtualThreads = false, timeoutMs = 60_000)
+    void aPlainOwner() {
+        CODE.plainOwnerLock();
+    }
+
+    @AsyncTest(threads = 8, invocations = ROUNDS, detectAll = true, useVirtualThreads = false, timeoutMs = 60_000)
+    void aClaimOfWhatIsNotMine() {
+        CODE.claimUnlessMine();
+    }
+
+    @AsyncTest(threads = 8, invocations = ROUNDS, detectAll = true, useVirtualThreads = false, timeoutMs = 60_000)
+    void aClaimOfWhatIsNobodys() {
+        CODE.claimWhenNobodys();
+    }
+
+    @AsyncTest(threads = 2, invocations = ROUNDS, detectAll = true, useVirtualThreads = false, timeoutMs = 60_000)
+    void anOwnerNamedByAnother() {
+        CODE.appoint(APPOINTMENTS.getAndIncrement() % 2 == 0);
+    }
+
     @AfterAll
     static void verdict() {
         try {
@@ -105,10 +126,11 @@ class OwnerWrittenWeavingTest {
             List<Executable> checks = new ArrayList<>();
             for (String owned : List.of(".serving", ".ticketCount", ".turn", ".turnCount", ".full", ".slot", ".offered", ".parcel",
                     ".phase", ".phaseCount", ".owner", ".depth",
-                    ".reentrantCount", ".locked", ".queueCount")) {
+                    ".reentrantCount", ".locked", ".queueCount", ".holder", ".holderCount")) {
                 checks.add(() -> assertFalse(found.contains(owned), owned + " has one writer at a time: " + found));
             }
-            for (String shared : List.of(".hastyServing", ".hastyPhase", ".busy", ".brokenCount")) {
+            for (String shared : List.of(".hastyServing", ".hastyPhase", ".busy", ".brokenCount", ".claimant", ".firstComer",
+                    ".appointed")) {
                 checks.add(() -> assertTrue(found.contains(shared), shared + " has several writers at a time: " + found));
             }
             assertAll(checks);

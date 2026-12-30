@@ -1,5 +1,6 @@
 package se.deversity.asynctest.telemetry;
 
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import se.deversity.asynctest.diagnostics.AtomicityValidator;
@@ -21,6 +22,12 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * from agent data at all, so it is worth pinning rather than leaving to the one end-to-end test.
  */
 class TelemetryBridgeFieldIdentifierTest {
+
+    /** Activating a bridge starts the registry, and closing the bridge leaves it running, as the agent needs. */
+    @AfterEach
+    void stopTheRegistry() {
+        TelemetryRegistry.stop();
+    }
 
     @Test
     @DisplayName("a getter and its setter map to the same field identifier")

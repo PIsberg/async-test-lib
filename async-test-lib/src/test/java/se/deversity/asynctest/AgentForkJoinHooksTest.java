@@ -36,6 +36,7 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /** Whom a fork/join task orders, and whose work a thread does while it runs one, or waits for one (#2290). */
@@ -129,6 +130,17 @@ class AgentForkJoinHooksTest {
     /** Waits for a task as unwoven code does: nothing is ordered. */
     private static void waitUnseen(ForkJoinTask<?> task) throws InterruptedException {
         while (!task.isDone()) {
+            Thread.sleep(1);
+        }
+    }
+
+    /**
+     * As {@link #waitUnseen(ForkJoinTask)}, for a task that only a free thread of {@code pool} can run. On JDK 21 a thread that goes
+     * idle while the task is forked can miss it, and stays parked until something else wakes it (#2319).
+     */
+    private static void waitUnseen(ForkJoinTask<?> task, ForkJoinPool pool) throws InterruptedException {
+        while (!task.isDone()) {
+            pool.execute(() -> { });
             Thread.sleep(1);
         }
     }
@@ -529,6 +541,52 @@ class AgentForkJoinHooksTest {
         }
     }
 
+    @Test
+    @DisplayName("a Runnable adapted as JDK 22 does is followed from whoever forks it to whoever joins it (#2293)")
+    void anInterruptibleRunnableIsFollowed() throws InterruptedException {
+        if (Runtime.version().feature() < 22) {
+            assertThrows(UnsupportedOperationException.class, () -> AgentForkJoinHooks.adaptInterruptible(() -> { }));
+            return;
+        }
+        for (boolean withResult : List.of(true, false)) {
+            box.value = 0;
+            Runnable body = () -> update(withResult ? "result" : "none");
+            ForkJoinTask<Object> task = withResult ? AgentForkJoinHooks.adaptInterruptible(body, "done")
+                    : erased(AgentForkJoinHooks.adaptInterruptible(body));
+            body.run(); // before the task is handed over
+            ForkJoinPool pool = new ForkJoinPool(1);
+            try {
+                AgentForkJoinHooks.poolExecute(pool, task);
+                assertEquals(withResult ? "done" : null, AgentForkJoinHooks.join(task));
+            } finally {
+                pool.shutdownNow();
+            }
+            body.run();
+            assertEquals(3, box.value);
+        }
+        assertFalse(racy(), "the pool's thread came between two updates of this one");
+        assertThrows(NullPointerException.class, () -> AgentForkJoinHooks.adaptInterruptible((Runnable) null));
+    }
+
+    @Test
+    @DisplayName("nothing orders what such a task does with what its forker does meanwhile (#2293)")
+    void anInterruptibleRunnableRacesWithItsForker() throws InterruptedException {
+        if (Runtime.version().feature() < 22) {
+            assertThrows(UnsupportedOperationException.class, () -> AgentForkJoinHooks.adaptInterruptible(() -> { }, "done"));
+            return;
+        }
+        ForkJoinTask<?> task = AgentForkJoinHooks.adaptInterruptible(() -> update("shared"));
+        ForkJoinPool pool = new ForkJoinPool(1);
+        try {
+            AgentForkJoinHooks.poolExecute(pool, task);
+            waitUnseen(task);
+            update("shared");
+        } finally {
+            pool.shutdownNow();
+        }
+        assertTrue(racy(), "whoever forked it did not wait for it");
+    }
+
     /** A future that makes its value when it is asked for it, in whichever way. */
     private static final class Lazy extends CompletableFuture<Object> {
         @Override
@@ -589,7 +647,7 @@ class AgentForkJoinHooksTest {
                     // forked by code the agent does not weave, and left to whichever thread is free
                     ForkJoinTask<?> other = ForkJoinTask.adapt(() -> unseen.add(workingFor())).fork();
                     forked.countDown();
-                    waitUnseen(other);
+                    waitUnseen(other, two);
                     return "forked";
                 }, () -> {
                     if (Thread.currentThread() == here) {

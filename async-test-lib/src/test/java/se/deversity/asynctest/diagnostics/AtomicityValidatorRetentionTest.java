@@ -1,6 +1,7 @@
 package se.deversity.asynctest.diagnostics;
 
 import se.deversity.asynctest.AllocationBudgets;
+import se.deversity.asynctest.IsolatedJvm;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 
@@ -22,6 +23,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * threads on cannot be part of a finding, so its records go at the next round's start; a raced one
  * keeps them, and its finding survives it.
  */
+@IsolatedJvm("measures allocation or used heap, which the classes that ran before it change")
 class AtomicityValidatorRetentionTest {
 
     private static final String FIELD = "com.example.Holder.value";

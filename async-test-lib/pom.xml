@@ -30,6 +30,12 @@
              because a literal there beats -DmutationThreshold: a shard of mutation.yml and a run scoped to
              one class pass 0, since their score is not the library's (#2315). -->
         <pit.mutationThreshold>76</pit.mutationThreshold>
+        <!-- Two Surefire runs (#2336): default-test shares its JVMs between classes, and isolated-jvm
+             gives each class tagged @IsolatedJvm one of its own. The two profiles at the end of this
+             file put it all back into one run, a JVM per class, when the caller names what to run. -->
+        <surefire.sharedJvms>true</surefire.sharedJvms>
+        <surefire.notShared>isolated-jvm</surefire.notShared>
+        <surefire.isolatedPhase>test</surefire.isolatedPhase>
     </properties>
 
     <dependencies>
@@ -111,6 +117,36 @@
                             <sources>
                                 <source>src/fuzz/java</source>
                             </sources>
+                        </configuration>
+                    </execution>
+                </executions>
+            </plugin>
+            <!-- A JVM costs about 0.75 s before the first test, and one per class was most of the local
+                 test time: 323 s against 131 s for 569 classes with 8 forks (#2336). So a class shares
+                 its JVM unless it is tagged @IsolatedJvm, which @E2E implies. SharedJvmGuard fails a
+                 class that leaves the shared JVM changed, and IsolatedJvmTagGuardTest pins this split.
+                 Only this module has it: in async-test-agent nearly every class attaches the agent,
+                 which a JVM can do once. -->
+            <plugin>
+                <groupId>org.apache.maven.plugins</groupId>
+                <artifactId>maven-surefire-plugin</artifactId>
+                <version>${maven-surefire-plugin.version}</version>
+                <executions>
+                    <execution>
+                        <id>default-test</id>
+                        <configuration>
+                            <reuseForks>${surefire.sharedJvms}</reuseForks>
+                            <excludedGroups>${surefire.excludedGroups},${surefire.notShared}</excludedGroups>
+                        </configuration>
+                    </execution>
+                    <execution>
+                        <id>isolated-jvm</id>
+                        <phase>${surefire.isolatedPhase}</phase>
+                        <goals>
+                            <goal>test</goal>
+                        </goals>
+                        <configuration>
+                            <groups>isolated-jvm</groups>
                         </configuration>
                     </execution>
                 </executions>
@@ -274,6 +310,8 @@
                              and are expensive under repeated forked execution -->
                         <param>se.deversity.asynctest.fuzz.*</param>
                         <param>se.deversity.asynctest.architecture.*</param>
+                        <!-- Requires a guard over the suite to fail, and the guard is off here -->
+                        <param>se.deversity.asynctest.SharedJvmGuardTest</param>
                         <!-- These two wedge virtual threads permanently, on purpose: one parks
                              them inside a class initializer, the other deadlocks a pair of them,
                              and each is testing exactly that. Before JEP 491 (JDK 24) such a
@@ -284,8 +322,8 @@
                              test that started a virtual thread and joined it waited forever.
                              That is what kept the weekly gate from ever completing (#479).
 
-                             Surefire never sees this because reuseForks=false gives each class
-                             its own JVM and the pinned carriers die with the fork; pitest runs
+                             Surefire never sees this because both are tagged @IsolatedJvm, so
+                             each has its own JVM and the pinned carriers die with it; pitest runs
                              all of them in one. They cannot move to platform threads either -
                              a virtual thread is the subject. Excluding them costs their
                              mutation-killing contribution, which is the price of the gate
@@ -354,6 +392,37 @@
             </activation>
             <properties>
                 <skipTests>true</skipTests>
+            </properties>
+        </profile>
+        <!-- -Dtest=X and -Dgroups=X name what to run, and X may be tagged @IsolatedJvm or not. Split in
+             two, the run without X would fail with "No tests were executed", and isolated-jvm's own
+             <groups> would win over -Dgroups. So either one gives a single run, a JVM per class. The
+             placeholder tag is there because CI empties surefire.excludedGroups, and JUnit refuses an
+             exclusion list that is only the comma between two empty ones. -->
+        <profile>
+            <id>named-tests-run-once</id>
+            <activation>
+                <property>
+                    <name>test</name>
+                </property>
+            </activation>
+            <properties>
+                <surefire.sharedJvms>false</surefire.sharedJvms>
+                <surefire.notShared>a-tag-no-class-has</surefire.notShared>
+                <surefire.isolatedPhase>none</surefire.isolatedPhase>
+            </properties>
+        </profile>
+        <profile>
+            <id>named-groups-run-once</id>
+            <activation>
+                <property>
+                    <name>groups</name>
+                </property>
+            </activation>
+            <properties>
+                <surefire.sharedJvms>false</surefire.sharedJvms>
+                <surefire.notShared>a-tag-no-class-has</surefire.notShared>
+                <surefire.isolatedPhase>none</surefire.isolatedPhase>
             </properties>
         </profile>
     </profiles>

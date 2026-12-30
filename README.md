@@ -404,6 +404,10 @@ one sweep exercised eleven new detectors and the whole agent lockset overhaul at
 
 </details>
 
+**Using a coding agent?** [`skills/async-test-lib`](skills/async-test-lib/SKILL.md) is an
+[Agent Skill](https://agentskills.io) that tells it how to set the library up, write a test and read the
+result. Copy that directory into your project's `.claude/skills/`, or wherever your agent looks for skills.
+
 ---
 
 ## Table of Contents
@@ -875,6 +879,7 @@ async-test-gradle-plugin/
 async-test-maven-plugin/ Build plugins that attach the agent at startup in one block,
                          published with each release from 1.14.0 on (#1099).
 tools/                   Release and licensing utilities, and the demo.
+skills/                  The skill that tells a coding agent how to use the library.
 docs/                    All documentation, routed from docs/INDEX.md.
 ```
 

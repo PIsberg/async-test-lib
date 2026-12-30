@@ -617,6 +617,26 @@ public final class HappensBefore {
     }
 
     /**
+     * {@link #raising} for a compare-and-set, which stores a number the caller chose: one from 0 to 2 or more arms a countdown
+     * for its next round ({@code if (pending.compareAndSet(0, parties))}), and is no raise (#2266). A gauge that swaps raise is
+     * one from the first of them that finds something in it, and until then is taken for a countdown.
+     *
+     * @param owner    the object the field belongs to; {@code null} is ignored
+     * @param field    the field's name, as its releases name it; {@code null} is ignored
+     * @param expected the value the swap expects
+     * @param update   the value it stores
+     * @since 1.18.0
+     */
+    @API(status = Status.INTERNAL)
+    public static void swapping(@Nullable Object owner, @Nullable String field, long expected, long update) {
+        if (expected == 0L && update > 1L) {
+            CLOCKS.get().lastCount.forget();
+        } else {
+            raising(owner, field, expected, update);
+        }
+    }
+
+    /**
      * A counter kept in {@code field} moved from {@code seen} to {@code next}, called after that store
      * and its {@link #releaseVolatile(Object, String, long)}. The step that brings a countdown to zero
      * acquires what every earlier step released (#1445): whoever takes the last of N comes after the
@@ -697,8 +717,23 @@ public final class HappensBefore {
     }
 
     /**
-     * This thread's last raise of a counter was the one the woven code calls {@code site}, so a later
-     * {@link #countReached} can say which count it compared (#2266). Another counter that the thread
+     * This thread lowered a counter and asks whether that left it below zero, as one that takes a permit does: {@code if
+     * (permits.decrementAndGet() >= 0)} (#2292). When it did not, the thread has one, and comes after whoever had given one back
+     * before, as after the {@code release} of a semaphore. A counter that nobody ever raised gives none back: a budget of so many
+     * calls lets its callers in by the luck of one schedule and orders nobody.
+     *
+     * @param site the step the number came from ({@link #countMade}); any but the thread's last is ignored
+     * @since 1.18.0
+     */
+    @API(status = Status.INTERNAL)
+    public static void permitAsked(int site) {
+        ThreadClock me = CLOCKS.get();
+        acquireStamp(me, me.lastCount.permitted(site));
+    }
+
+    /**
+     * This thread's last step of a counter was the one the woven code calls {@code site}, so a later
+     * {@link #countReached} or {@link #permitAsked} can say which count it compared (#2266). Another counter that the thread
      * raises in between, in a callback or further down in a loop, takes that name away, unless the same
      * instruction raises it, in a method that calls itself.
      *
@@ -2562,6 +2597,7 @@ public final class HappensBefore {
         }
 
         /** {@return everything the field's writes published, {@code null} before the first} */
+        @Override
         @Nullable Stamp published() {
             FieldRelease release = latest;
             return release == null ? null : release.stamp;

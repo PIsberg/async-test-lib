@@ -318,6 +318,12 @@ public final class TelemetryRegistry {
         }
     }
 
+    /**
+     * Tag of a read that only asks whether a {@code Thread} field names the current thread (#2292). The agent's
+     * {@code FieldAccessWeaver.ASKS_FOR_ITSELF}.
+     */
+    private static final int ASKS_FOR_ITSELF = Integer.MIN_VALUE + 3;
+
     /** Publishes a field access, unless it is a read that says nothing new ({@link RepeatedReads}). */
     private static void publishField(@Nullable Object receiver, int identity, long threadId,
                                      String qualifiedName, boolean isWrite, boolean volatileField,
@@ -328,19 +334,24 @@ public final class TelemetryRegistry {
         if (ClassInitHooks.inside()) {
             return;
         }
+        int carried = storedIdentity;
+        if (constantTag == ASKS_FOR_ITSELF && !isWrite) {
+            // Whom it asks for: only a store of this thread by another one could spoil the answer (#2292).
+            carried = System.identityHashCode(Thread.currentThread());
+        }
         RepeatedReads reads = RepeatedReads.mine(); // one lookup of the thread for all three (#1798)
         long locks = reads.held().lockFingerprint(isWrite);
         HappensBefore.Stamp stamp = reads.stamp();
         long round = HappensBefore.round();
         if (identity == 0) {
             BUFFER.publish(threadId, qualifiedName, isWrite, locks, volatileField, constantTag, 0,
-                    afterVolatileRead, ownMonitor, methodMonitor, storedIdentity, null, stamp, round);
+                    afterVolatileRead, ownMonitor, methodMonitor, carried, null, stamp, round);
             return;
         }
         if (reads.starts(identity, qualifiedName, isWrite, volatileField, constantTag, afterVolatileRead,
                 locks, ownMonitor, methodMonitor, stamp, round)) {
             BUFFER.publish(threadId, qualifiedName, isWrite, locks, volatileField, constantTag, identity,
-                    afterVolatileRead, ownMonitor, methodMonitor, storedIdentity, receiver, stamp, round);
+                    afterVolatileRead, ownMonitor, methodMonitor, carried, receiver, stamp, round);
             reads.published();
         }
     }
@@ -1397,7 +1408,7 @@ public final class TelemetryRegistry {
         AgentConcurrencyUtilHooks.updaterSwapped(receiver, SpinLocks.longFieldOf(updater));
         ControlledSchedule.point();
         if (erasedLong(updater).get(receiver) == expected) {
-            HappensBefore.raising(receiver, SpinLocks.longFieldOf(updater), expected, update);
+            HappensBefore.swapping(receiver, SpinLocks.longFieldOf(updater), expected, update);
         }
         boolean won = erasedLong(updater).weakCompareAndSet(receiver, expected, update);
         if (won) {
@@ -3071,10 +3082,21 @@ public final class TelemetryRegistry {
     }
 
     /**
-     * Weaves what follows an increment of an atomic counter whose value the method may compare
+     * Weaves a jump on the sign of what a decrement returned, in the forms whoever takes a permit writes (#2292): see {@link
+     * HappensBefore#permitAsked}.
+     *
+     * @param site the number of the decrement, as {@link #countMade} was given it
+     * @since 1.18.0
+     */
+    public static void permitAsked(int site) {
+        HappensBefore.permitAsked(site);
+    }
+
+    /**
+     * Weaves what follows an increment or a decrement of an atomic counter whose value the method may compare
      * (#2266): see {@link HappensBefore#countMade}.
      *
-     * @param site the number of the increment in the woven code, never 0
+     * @param site the number of the step in the woven code, never 0
      * @param before whether it returned what the counter held before it
      * @since 1.17.0
      */
@@ -3663,7 +3685,7 @@ public final class TelemetryRegistry {
         ControlledSchedule.point();
         AgentConcurrencyUtilHooks.atomicSwapped(count);
         if (count.get() == expected) {
-            HappensBefore.raising(count, SLOT_VALUE, expected, update);
+            HappensBefore.swapping(count, SLOT_VALUE, expected, update);
         }
         long witness = count.compareAndExchangeAcquire(expected, update);
         HappensBefore.acquireVolatile(count, SLOT_VALUE, witness);
@@ -3708,7 +3730,7 @@ public final class TelemetryRegistry {
         ControlledSchedule.point();
         AgentConcurrencyUtilHooks.atomicSwapped(count);
         if (count.get() == expected) {
-            HappensBefore.raising(count, SLOT_VALUE, expected, update);
+            HappensBefore.swapping(count, SLOT_VALUE, expected, update);
         }
         boolean won = count.weakCompareAndSetAcquire(expected, update);
         if (won) {
@@ -3831,7 +3853,7 @@ public final class TelemetryRegistry {
         ControlledSchedule.point();
         AgentConcurrencyUtilHooks.atomicSwapped(count);
         if (count.get() == expected) {
-            HappensBefore.raising(count, SLOT_VALUE, expected, update);
+            HappensBefore.swapping(count, SLOT_VALUE, expected, update);
         }
         boolean won = count.weakCompareAndSetPlain(expected, update);
         if (won) {
@@ -3855,7 +3877,7 @@ public final class TelemetryRegistry {
         ControlledSchedule.point();
         AgentConcurrencyUtilHooks.atomicSwapped(count);
         if (count.get() == expected) {
-            HappensBefore.raising(count, SLOT_VALUE, expected, update);
+            HappensBefore.swapping(count, SLOT_VALUE, expected, update);
         }
         boolean won = count.weakCompareAndSet(expected, update);
         if (won) {
@@ -4702,7 +4724,7 @@ public final class TelemetryRegistry {
         AgentConcurrencyUtilHooks.updaterSwapped(receiver, SpinLocks.fieldOf(updater));
         ControlledSchedule.point();
         if (erased(updater).get(receiver) == expected) {
-            HappensBefore.raising(receiver, SpinLocks.fieldOf(updater), expected, update);
+            HappensBefore.swapping(receiver, SpinLocks.fieldOf(updater), expected, update);
         }
         boolean won = erased(updater).weakCompareAndSet(receiver, expected, update);
         if (won) {
@@ -4847,7 +4869,7 @@ public final class TelemetryRegistry {
         AgentConcurrencyUtilHooks.atomicSwapped(count);
         ControlledSchedule.point();
         if (count.get() == expected) {
-            HappensBefore.raising(count, SLOT_VALUE, expected, update);
+            HappensBefore.swapping(count, SLOT_VALUE, expected, update);
         }
         boolean won = count.weakCompareAndSetPlain(expected, update);
         if (won) {
@@ -5482,7 +5504,7 @@ public final class TelemetryRegistry {
         AgentConcurrencyUtilHooks.atomicSwapped(count);
         ControlledSchedule.point();
         if (count.get() == expected) {
-            HappensBefore.raising(count, SLOT_VALUE, expected, update);
+            HappensBefore.swapping(count, SLOT_VALUE, expected, update);
         }
         boolean won = count.weakCompareAndSet(expected, update);
         if (won) {
@@ -5508,7 +5530,7 @@ public final class TelemetryRegistry {
         AgentConcurrencyUtilHooks.atomicSwapped(count);
         ControlledSchedule.point();
         if (count.get() == expected) {
-            HappensBefore.raising(count, SLOT_VALUE, expected, update);
+            HappensBefore.swapping(count, SLOT_VALUE, expected, update);
         }
         boolean won = count.weakCompareAndSetAcquire(expected, update);
         if (won) {
@@ -5559,7 +5581,7 @@ public final class TelemetryRegistry {
         AgentConcurrencyUtilHooks.atomicSwapped(count);
         ControlledSchedule.point();
         if (count.get() == expected) {
-            HappensBefore.raising(count, SLOT_VALUE, expected, update);
+            HappensBefore.swapping(count, SLOT_VALUE, expected, update);
         }
         int witness = count.compareAndExchangeAcquire(expected, update);
         HappensBefore.acquireVolatile(count, SLOT_VALUE, witness);

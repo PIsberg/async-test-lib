@@ -7,6 +7,8 @@ import org.junit.jupiter.api.Test;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.locks.ReentrantLock;
 
+import se.deversity.asynctest.IsolatedJvm;
+
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -22,6 +24,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * invocations does both in ways that depend on scheduling.
  */
 @DisplayName("HeldLocks: the per-thread set detectors ask about")
+@IsolatedJvm("measures allocation or used heap, which the classes that ran before it change")
 class HeldLocksTest {
 
     @AfterEach

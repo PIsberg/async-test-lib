@@ -3,6 +3,8 @@ package se.deversity.asynctest.diagnostics;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
+import se.deversity.asynctest.IsolatedJvm;
+
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -16,6 +18,7 @@ import static org.junit.jupiter.api.Assumptions.assumeFalse;
  * class-initialization deadlock cannot be unwedged, so the scenario that would produce one is
  * modelled by the records it would emit rather than by actually creating it.
  */
+@IsolatedJvm("asserts that a JVM without a deadlock reports none")
 class StaticInitDeadlockDetectorTest {
 
     /** Two classes whose initializers would reference each other in the deadlocking scenario. */
@@ -185,9 +188,9 @@ class StaticInitDeadlockDetectorTest {
     }
 
     /**
-     * Whether the JVM already held a monitor deadlock when this class loaded. Under surefire
-     * ({@code reuseForks=false}) this is always false; in a shared-JVM run such as pitest's
-     * coverage stage, deadlock demonstrations in other classes leak permanently deadlocked
+     * Whether the JVM already held a monitor deadlock when this class loaded. Under Surefire and
+     * Gradle this is always false, since {@code @IsolatedJvm} gives the class a JVM of its own; in
+     * a shared-JVM run such as pitest's coverage stage, deadlock demonstrations in other classes leak permanently deadlocked
      * threads, and the premise below is then unobservable rather than false.
      */
     private static final boolean DEADLOCKED_BEFORE_THIS_CLASS =

@@ -22,11 +22,14 @@ class AtomicityWaitingReadTest {
 
     /** What the agent sends for a volatile read in a loop that only looks, and for any other access. */
     private static final int WAITING_READ = Integer.MIN_VALUE + 2;
+    /** What it sends for a read of a thread field that is only compared with the current thread. */
+    private static final int ASKS_FOR_ITSELF = Integer.MIN_VALUE + 3;
     private static final int NO_TAG = Integer.MIN_VALUE;
     private static final String FIELD = "Lock.serving";
 
     private final AtomicityValidator validator = new AtomicityValidator();
     private final Object owner = new Object();
+    private final Object lock = new Object();
     private final ExecutorService first = Executors.newSingleThreadExecutor();
     private final ExecutorService second = Executors.newSingleThreadExecutor();
     private volatile int serving;
@@ -43,8 +46,31 @@ class AtomicityWaitingReadTest {
     }
 
     private void access(boolean write, int tag) {
-        validator.recordFieldAccessUnderLocks(FIELD, null, write, Thread.currentThread().threadId(), 0L, 0, 0, true, tag,
-                System.identityHashCode(owner), 0, owner, HappensBefore.current(), 0L);
+        access(write, tag, true, 0);
+    }
+
+    private void access(boolean write, int tag, boolean volatileField, int stored) {
+        validator.recordFieldAccessUnderLocks(FIELD, null, write, Thread.currentThread().threadId(), 0L, 0, 0, volatileField, tag,
+                System.identityHashCode(owner), stored, owner, HappensBefore.current(), 0L);
+    }
+
+    /** {@code holder == Thread.currentThread()} on a plain field. */
+    private void asks(ExecutorService thread) throws Exception {
+        thread.submit(() -> access(false, ASKS_FOR_ITSELF, false, System.identityHashCode(Thread.currentThread())))
+                .get(10, TimeUnit.SECONDS);
+    }
+
+    /** {@code holder = stored} on a plain field, after whoever let go of the lock last, and the lock let go of after it. */
+    private void names(ExecutorService thread, Object stored) throws Exception {
+        thread.submit(() -> {
+            HappensBefore.acquire(lock);
+            access(true, NO_TAG, false, System.identityHashCode(stored));
+            HappensBefore.release(lock);
+        }).get(10, TimeUnit.SECONDS);
+    }
+
+    private static Thread threadOf(ExecutorService executor) throws Exception {
+        return executor.submit(Thread::currentThread).get(10, TimeUnit.SECONDS);
     }
 
     /** A woven volatile read: recorded, made, and then ordered after the store it saw. */
@@ -99,6 +125,44 @@ class AtomicityWaitingReadTest {
         write(second, 1);
 
         assertTrue(validator.analyzeAtomicity().hasIssues(), "nothing orders the two stores");
+    }
+
+    @Test
+    @DisplayName("whoever asks whether a lock's plain owner is itself gets the right answer whatever the owner stores")
+    void aQuestionOfItselfIsSilent() throws Exception {
+        asks(second);
+        names(first, threadOf(first));
+        asks(second);
+        names(first, null);
+        names(second, threadOf(second));
+        asks(first);
+        names(second, null);
+
+        assertFalse(validator.analyzeAtomicity().hasIssues(), "no store of the other's could name the one who asks");
+        assertEquals(Map.of("ownerAsked", 1), validator.verdictCounts(FIELD));
+    }
+
+    @Test
+    @DisplayName("a store by another thread that names the one who asks decides the answer")
+    void aQuestionAnotherThreadAnswersIsReported() throws Exception {
+        asks(second);
+        names(first, threadOf(first));
+        names(first, threadOf(second));
+
+        assertTrue(validator.analyzeAtomicity().hasIssues(), "the plain store of the first tells the second it is the owner");
+    }
+
+    @Test
+    @DisplayName("two owners that nothing orders are reported, whatever they asked before")
+    void twoOwnersAreReported() throws Exception {
+        asks(first);
+        asks(second);
+        for (ExecutorService thread : java.util.List.of(first, second)) {
+            thread.submit(() -> access(true, NO_TAG, false, System.identityHashCode(Thread.currentThread())))
+                    .get(10, TimeUnit.SECONDS);
+        }
+
+        assertTrue(validator.analyzeAtomicity().hasIssues(), "each found it was not the owner and became it");
     }
 
     @Test

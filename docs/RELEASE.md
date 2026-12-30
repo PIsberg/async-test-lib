@@ -110,7 +110,7 @@ measurement — run it before calling a release safe to upgrade to.
 
 `pom.xml` is **canonical**. The Gradle build reads the version out of it at configuration
 time, so `gradle.properties` is not in this list and does not need bumping. These move together on a release; on a bump to the next `-SNAPSHOT` the five user-facing rows
-(`README.md` to `.claude/SKILL.md`) stay on the release, as the paragraph after the table says:
+(`README.md` to `skills/async-test-lib/SKILL.md`) stay on the release, as the paragraph after the table says:
 
 | File | What |
 | --- | --- |
@@ -121,7 +121,7 @@ time, so `gradle.properties` is not in this list and does not need bumping. Thes
 | `consumer-fixture-langs/pom.xml` and `consumer-fixture-langs/{kotlin,kotlin-modulepath,groovy,scala,clojure,quickstart,quickstart-plugin}/pom.xml` | own `<version>`, and each module's `<parent><version>` |
 | `README.md` | Maven + Gradle install snippets |
 | `docs/USAGE.md`, `docs/QUICK_REFERENCE.md`, `docs/DISTRIBUTION.md` | The same install snippets; allowlisted since 1.9.1 after all three drifted to 1.6.0 |
-| `.claude/SKILL.md` | Maven + Gradle install snippets |
+| `skills/async-test-lib/SKILL.md` | Maven + Gradle install snippets |
 
 `bash .claude/skills/release/bump-version.sh <version>` rewrites all of them.
 
@@ -131,7 +131,7 @@ shadowed the published jar for every consumer on the machine: during the 1.15.2 
 build installed a 1.15.2 jar whose sha1 differed from Central's. A `-SNAPSHOT` is never on Central.
 So a bump to a `-SNAPSHOT` moves every pin in the table except the five user-facing files
 (`README.md`, `docs/USAGE.md`, `docs/QUICK_REFERENCE.md`, `docs/DISTRIBUTION.md`,
-`.claude/SKILL.md`), which keep naming the last release users can resolve. The release bump from a
+`skills/async-test-lib/SKILL.md`), which keep naming the last release users can resolve. The release bump from a
 `-SNAPSHOT` then moves those five from the release README's install snippet names, and the rest
 from the `-SNAPSHOT`. Main sits on the next minor (`1.17.0-SNAPSHOT` after 1.16.0); a patch of the
 last release (`1.16.1`) is cut from it the same way, and step 8 then returns main to

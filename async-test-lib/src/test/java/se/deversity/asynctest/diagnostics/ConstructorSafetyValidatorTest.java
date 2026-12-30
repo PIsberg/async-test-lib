@@ -12,10 +12,12 @@ import java.util.concurrent.TimeUnit;
 import java.util.function.Consumer;
 
 import se.deversity.asynctest.AgentConstructionHooks;
+import se.deversity.asynctest.IsolatedJvm;
 
 import static org.junit.jupiter.api.Assertions.*;
 import static se.deversity.asynctest.diagnostics.ConstructorSafetySubject.onAnotherThread;
 
+@IsolatedJvm("measures allocation or used heap, which the classes that ran before it change")
 class ConstructorSafetyValidatorTest {
 
     @Test

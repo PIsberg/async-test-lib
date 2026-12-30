@@ -64,7 +64,7 @@ class SatelliteVersionsTest {
 
     /** The documents whose install snippets {@code bump-version.sh} rewrites. */
     private static final List<String> INSTALL_DOCS =
-            List.of("README.md", "docs/QUICK_REFERENCE.md", "docs/DISTRIBUTION.md", ".claude/SKILL.md");
+            List.of("README.md", "docs/QUICK_REFERENCE.md", "docs/DISTRIBUTION.md", "skills/async-test-lib/SKILL.md");
 
     /** A Gradle-shaped coordinate of one of this project's artifacts: {@code group:async-test-agent:1.2.3}. */
     private static final Pattern LIBRARY_COORDINATE =

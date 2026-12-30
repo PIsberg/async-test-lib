@@ -110,8 +110,8 @@ class BankTransferServiceTest {
 
     /**
      * The bug: 8 threads alternate between A→B and B→A transfers. Threads with even
-     * IDs transfer A→B; odd IDs transfer B→A. This reliably creates the opposite-order
-     * lock acquisition that causes a circular wait.
+     * IDs transfer A→B; odd IDs transfer B→A. Repeated 2,000 times per body, this creates the
+     * opposite-order lock acquisition that causes a circular wait in the first round.
      *
      * DeadlockDetector fires when the test times out and ThreadMXBean finds deadlocked
      * threads. The report prints the full lock chain: which thread holds which lock and
@@ -142,14 +142,15 @@ class BankTransferServiceTest {
             failOn = FailOn.LOW,
             detectAll = true)
     void testTransfer_concurrent_detectsDeadlock() {
-        // Alternate transfer direction based on thread ID — reliably creates A→B and
-        // B→A transfers in parallel, forming a circular-wait deadlock.
-        if (Thread.currentThread().threadId() % 2 == 0) {
-            service.transfer(accountA, accountB, new BigDecimal("100.00"));
-            service.transfer(accountB, accountA, new BigDecimal("100.00")); // restore
-        } else {
-            service.transfer(accountB, accountA, new BigDecimal("100.00"));
-            service.transfer(accountA, accountB, new BigDecimal("100.00")); // restore
+        // Alternate transfer direction based on thread ID, so that A→B and B→A transfers run in
+        // parallel and form a circular wait. Many transfers per body, because the window between
+        // the two locks is very short: with one pair each, 50 rounds on the four cores of
+        // a CI runner went by without two threads meeting in it.
+        BigDecimal amount = new BigDecimal("100.00");
+        boolean even = Thread.currentThread().threadId() % 2 == 0;
+        for (int i = 0; i < 2_000; i++) {
+            service.transfer(even ? accountA : accountB, even ? accountB : accountA, amount);
+            service.transfer(even ? accountB : accountA, even ? accountA : accountB, amount); // restore
         }
     }
 

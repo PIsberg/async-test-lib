@@ -60,7 +60,8 @@ in its own JVM and in a scoped pitest run, so that week computed no score (#951)
 calls `AllocationBudgets.assumeMeasurable()` first, which skips it there. Surefire still measures
 each budget in a JVM of its own. The used heap is not measured there either, since it holds what every other class
 left: `SwapPublicationWindowTest` failed on it on 2026-12-27 (#2311). `AllocationBudgetUnderMutationTest` requires
-both the property and the call, so a new test of either kind cannot reintroduce the failure.
+both the property and the call, so a new test of either kind cannot reintroduce the failure. `SharedJvmGuard`
+([one JVM or many](test-suite.md)) compares nothing when the property is set, for the same reason.
 
 That one JVM also keeps the threads that earlier classes deadlocked on purpose. From 2026-11-29 to 2026-12-27 no weekly
 run computed a score, because a test took their deadlock for its own (#2311). A test that asks about deadlocks builds
