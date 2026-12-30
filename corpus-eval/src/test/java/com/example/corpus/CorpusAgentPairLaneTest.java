@@ -3011,6 +3011,46 @@ class CorpusAgentPairLaneTest {
         LOADED_BEFORE.computeIfPresent("rate", (key, value) -> value);
     }
 
+    // --- CompletableFutureCompleteUnderLock (#2327) ---------------------------------------------
+
+    private static final Object DESK = new Object();
+    private static final java.util.concurrent.locks.ReentrantLock AUDIT = new java.util.concurrent.locks.ReentrantLock();
+    private static int confirmed;
+    private static int audited;
+
+    private static java.util.concurrent.CompletableFuture<String> auditedConfirmation() {
+        var confirmation = new java.util.concurrent.CompletableFuture<String>();
+        confirmation.thenAccept(order -> {
+            AUDIT.lock();
+            try {
+                audited++;
+            } finally {
+                AUDIT.unlock();
+            }
+        });
+        return confirmation;
+    }
+
+    /** The audit runs with both locks held. */
+    @AsyncTest(threads = THREADS, invocations = INVOCATIONS, timeoutMs = 20_000, detectAll = true)
+    void agent_completableFuture_completedUnderTheLock() {
+        var confirmation = auditedConfirmation();
+        synchronized (DESK) {
+            confirmed++;
+            confirmation.complete("ok");
+        }
+    }
+
+    /** The audit runs with its own lock held. */
+    @AsyncTest(threads = THREADS, invocations = INVOCATIONS, timeoutMs = 20_000, detectAll = true)
+    void agent_completableFuture_completedAfterTheLock() {
+        var confirmation = auditedConfirmation();
+        synchronized (DESK) {
+            confirmed++;
+        }
+        confirmation.complete("ok");
+    }
+
     // --- FileCheckThenAct (#2034) ---------------------------------------------------------------
 
     /** Two threads each write one file if they find it missing: in step, or one after the other. */

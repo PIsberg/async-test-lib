@@ -1570,7 +1570,7 @@ public final class AgentConcurrencyUtilHooks {
      */
     public static boolean complete(CompletableFuture<Object> receiver, @Nullable Object value) {
         ControlledSchedule.point();
-        Completion completion = Completion.of(receiver, value);
+        Completion completion = Completion.of(receiver, value).watching("complete");
         boolean completed = false;
         try {
             completed = receiver.complete(value);
@@ -1600,7 +1600,7 @@ public final class AgentConcurrencyUtilHooks {
     public static boolean completeExceptionally(CompletableFuture<Object> receiver,
                                                 Throwable failure) {
         ControlledSchedule.point();
-        Completion completion = Completion.of(receiver, null);
+        Completion completion = Completion.of(receiver, null).watching("completeExceptionally");
         boolean completed = false;
         try {
             completed = receiver.completeExceptionally(failure);
@@ -1630,7 +1630,7 @@ public final class AgentConcurrencyUtilHooks {
     public static void obtrudeValue(CompletableFuture<Object> receiver, @Nullable Object value) {
         ControlledSchedule.point();
         noteObtrude(receiver);
-        Completion completion = Completion.replacing(receiver);
+        Completion completion = Completion.replacing(receiver).watching("obtrudeValue");
         boolean obtruded = false;
         try {
             receiver.obtrudeValue(value);
@@ -1651,7 +1651,7 @@ public final class AgentConcurrencyUtilHooks {
     public static void obtrudeException(CompletableFuture<Object> receiver, Throwable failure) {
         ControlledSchedule.point();
         noteObtrude(receiver);
-        Completion completion = Completion.replacing(receiver);
+        Completion completion = Completion.replacing(receiver).watching("obtrudeException");
         boolean obtruded = false;
         try {
             receiver.obtrudeException(failure);
@@ -4627,7 +4627,7 @@ public final class AgentConcurrencyUtilHooks {
      */
     public static boolean cancel(Future<?> receiver, boolean mayInterruptIfRunning) {
         ControlledSchedule.point();
-        Completion completion = Completion.cancelling(receiver, mayInterruptIfRunning);
+        Completion completion = Completion.cancelling(receiver, mayInterruptIfRunning).watching("cancel");
         boolean cancelled = false;
         try {
             cancelled = receiver.cancel(mayInterruptIfRunning);

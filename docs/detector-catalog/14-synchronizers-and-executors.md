@@ -163,3 +163,26 @@ buggy shape fires, the correct twin stays silent.
   detector.recordCompute(rates);
   rates.computeIfAbsent("EUR", currency -> { detector.recordBlockingCall(rates, "HttpClient.send"); return fetch(currency); });
   ```
+
+### 171. CompletableFuture Complete Under Lock
+* **Severity**: `HIGH` (the dependent took another lock, blocked, or took a held lock again), `MEDIUM` (a dependent of another class ran, and did none of that)
+* **Trust tier**: **fact**: the dependent is observed running inside the completing call, on a thread the lock itself says holds it, so the evidence class is `OBSERVED`; whether the dependent will ever do more is your call.
+* **Description**: Detects `CompletableFuture.complete`, `completeExceptionally`, `cancel`, `obtrudeValue` or `obtrudeException` called with a lock held when the future has synchronous dependents (#2327). Those calls run every `thenApply`, `thenAccept`, `thenRun`, `handle`, `whenComplete` and `thenCompose` function before they return. The completing code does not know who registered one, so it lends its lock to functions it cannot see. One that takes a lock of its own makes a lock order nobody chose, one that waits keeps every user of the lock waiting, and one that calls back in finds the guarded state half updated.
+* **Not reported**: a `complete` after the lock was released; a dependent an executor runs on another thread (`thenAcceptAsync`); a future nobody follows; a short function of the completing class itself that takes no lock and does not wait; a lock that cannot say who holds it, such as a `StampedLock`.
+* **With the agent**: nothing needs recording. The five calls are watched while a lock is held, the dependents are the functions handed to the woven stage methods, and what they do is read from the woven lock acquisitions and blocking calls.
+* **Buggy Code**:
+  ```java
+  synchronized (this) { state = CONFIRMED; waiting.remove(id).complete("ok"); }   // thenAccept(audit::note) runs here
+  ```
+* **Fixed Code**:
+  ```java
+  CompletableFuture<String> confirmed;
+  synchronized (this) { state = CONFIRMED; confirmed = waiting.remove(id); }
+  confirmed.complete("ok");
+  ```
+* **Detect** (without the agent):
+  ```java
+  var detector = AsyncTestContext.completableFutureCompleteUnderLockDetector();
+  confirmed.thenAccept(order -> { detector.enterDependent("audit"); detector.recordBlocking("HttpClient.send"); detector.exitDependent(); });
+  synchronized (desk) { detector.enterComplete(desk); confirmed.complete("ok"); detector.exitComplete(); }
+  ```

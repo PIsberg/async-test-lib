@@ -2977,6 +2977,45 @@ class CorpusRecordingLaneTest {
         LOADED_BEFORE.computeIfAbsent("rate", key -> loaded);
     }
 
+    // --- CompletableFutureCompleteUnderLock (#2327) ---------------------------------------------
+
+    private static final Object DESK = new Object();
+
+    private static java.util.concurrent.CompletableFuture<String> mailedConfirmation() {
+        var detector = AsyncTestContext.completableFutureCompleteUnderLockDetector();
+        var confirmation = new java.util.concurrent.CompletableFuture<String>();
+        confirmation.thenAccept(order -> {
+            detector.enterDependent("mail");
+            detector.recordBlocking("HttpClient.send");
+            detector.exitDependent();
+        });
+        return confirmation;
+    }
+
+    private static void complete(java.util.concurrent.CompletableFuture<String> confirmation) {
+        var detector = AsyncTestContext.completableFutureCompleteUnderLockDetector();
+        detector.enterComplete(DESK);
+        confirmation.complete("ok");
+        detector.exitComplete();
+    }
+
+    /** The mail is sent with the desk locked. */
+    @AsyncTest(threads = THREADS, invocations = INVOCATIONS, detectAll = true)
+    void recorded_completableFuture_completedUnderTheLock() {
+        CorpusRecorder.countBodyExecution();
+        var confirmation = mailedConfirmation();
+        synchronized (DESK) {
+            complete(confirmation);
+        }
+    }
+
+    /** The mail is sent with nothing held. */
+    @AsyncTest(threads = THREADS, invocations = INVOCATIONS, detectAll = true)
+    void recorded_completableFuture_completedAfterTheLock() {
+        CorpusRecorder.countBodyExecution();
+        complete(mailedConfirmation());
+    }
+
     // --- FileCheckThenAct (#2034) ---------------------------------------------------------------
 
     /** Two threads each write one file if they find it missing: in step, or one after the other. */

@@ -29,6 +29,7 @@ import org.jspecify.annotations.Nullable;
 import se.deversity.asynctest.FinishedFutures.Outcome;
 import se.deversity.asynctest.diagnostics.CarriedLocks;
 import se.deversity.asynctest.diagnostics.CompletableFutureBlockingCallbackDetector;
+import se.deversity.asynctest.diagnostics.CompletableFutureCompleteUnderLockDetector;
 import se.deversity.asynctest.diagnostics.CompletableFutureCommonPoolBlockingDetector;
 import se.deversity.asynctest.diagnostics.HappensBefore;
 import se.deversity.asynctest.diagnostics.LockOrderValidator;
@@ -646,6 +647,18 @@ final class AgentHandOffHooks {
     }
 
     /**
+     * {@return what watches the dependents a call that completes a future is about to run on this thread, which holds a
+     * lock (#2327), or {@code null} when that is not looked for}
+     *
+     * @param operation the call, for the report
+     */
+    static CompletableFutureCompleteUnderLockDetector.@Nullable Completing completingUnderLock(String operation) {
+        CompletableFutureCompleteUnderLockDetector detector =
+                AsyncTestContext.currentCompletableFutureCompleteUnderLockDetector();
+        return detector == null ? null : detector.completing(operation);
+    }
+
+    /**
      * A function registered on a {@code CompletableFuture}, carrying the registering thread's clock
      * and the completions it follows to whichever thread runs it, and that thread's clock back to a
      * join on the registering thread (#741).
@@ -726,6 +739,9 @@ final class AgentHandOffHooks {
             if (callbacks != null) {
                 callbacks.recordEnterCallback(callbackLabel(callback()), Thread.currentThread());
             }
+            if (CompletableFutureCompleteUnderLockDetector.completesUnderLock()) { // it runs inside the complete (#2327)
+                CompletableFutureCompleteUnderLockDetector.dependentStarts(callbackLabel(callback()), callback().getClass());
+            }
             return lentBefore;
         }
 
@@ -752,6 +768,7 @@ final class AgentHandOffHooks {
          * @param lentBefore what {@link #begin} returned
          */
         final void end(@Nullable AsyncTestContext lentBefore) {
+            CompletableFutureCompleteUnderLockDetector.dependentEnds();
             CompletableFutureBlockingCallbackDetector callbacks =
                     AsyncTestContext.currentCfBlockingCallbackDetector();
             if (callbacks != null) {

@@ -52,6 +52,10 @@ public final class DetectorFeeds {
     private static final Set<DetectorType> AGENT_FED = EnumSet.of(
             DetectorType.ATOMICITY_VIOLATIONS,
             DetectorType.SHARED_COLLECTIONS,
+            // complete, completeExceptionally, cancel and the obtrude methods of a CompletableFuture (#2327): each
+            // is watched while it runs with a lock held, and so is the synchronous dependent it runs, which a woven
+            // lock acquisition or blocking call reports.
+            DetectorType.COMPLETABLE_FUTURE_COMPLETE_UNDER_LOCK,
             // compute, computeIfAbsent, computeIfPresent and merge of a ConcurrentHashMap (#2325): the call
             // is watched while it runs, and a woven sleep, wait, join, permit, database, network or file
             // call, or a contended lock, reports it when it runs inside the map's own method.

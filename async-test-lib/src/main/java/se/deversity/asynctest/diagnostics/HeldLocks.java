@@ -187,6 +187,7 @@ public final class HeldLocks {
             FRAMES.get().push(lock, shared, false);
             // after the push, acquire-after: a callback the agent saw dispatched under a lock took this one (#2184)
             AlienCallUnderLockDetector.wovenLockAcquired(lock);
+            CompletableFutureCompleteUnderLockDetector.wovenLockAcquired(lock); // or a dependent of a future did (#2327)
         }
     }
 
@@ -350,6 +351,7 @@ public final class HeldLocks {
         if (monitor != null) {
             FRAMES.get().push(monitor, false, true);
             AlienCallUnderLockDetector.wovenLockAcquired(monitor);
+            CompletableFutureCompleteUnderLockDetector.wovenLockAcquired(monitor);
         }
     }
 

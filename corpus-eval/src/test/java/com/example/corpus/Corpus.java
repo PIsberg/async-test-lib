@@ -2098,6 +2098,20 @@ final class Corpus {
                     RecordingSubject.Expectation.MUST_STAY_SILENT,
                     "the same sleep before the call, which then only stores the value"),
 
+            new RecordingSubject("agent_completableFuture_completedUnderTheLock", JDK,
+                    "java.util.concurrent.CompletableFuture",
+                    DetectorType.COMPLETABLE_FUTURE_COMPLETE_UNDER_LOCK, Contract.THREAD_SAFE,
+                    RecordingSubject.Expectation.MUST_FIRE,
+                    "complete inside a synchronized block, and the thenAccept it runs takes another lock. "
+                            + "Nothing is recorded: the woven calls are the feed (#2327)",
+                    IssueSeverity.HIGH),
+
+            new RecordingSubject("agent_completableFuture_completedAfterTheLock", JDK,
+                    "java.util.concurrent.CompletableFuture",
+                    DetectorType.COMPLETABLE_FUTURE_COMPLETE_UNDER_LOCK, Contract.THREAD_SAFE,
+                    RecordingSubject.Expectation.MUST_STAY_SILENT,
+                    "the same complete and the same thenAccept, after the block"),
+
             new RecordingSubject("agent_zipFile_readAfterAnotherWorkerClosedIt", JDK, "java.util.zip.ZipFile",
                     DetectorType.CONCURRENT_CLOSE_RACE, Contract.THREAD_SAFE,
                     RecordingSubject.Expectation.MUST_FIRE,
@@ -3962,6 +3976,21 @@ final class Corpus {
                     RecordingSubject.Expectation.MUST_STAY_SILENT,
                     "the same record on the same map, before the call. The pair separates on whether the "
                             + "map's own method is on the stack"),
+
+            new RecordingSubject("recorded_completableFuture_completedUnderTheLock", JDK,
+                    "java.util.concurrent.CompletableFuture",
+                    DetectorType.COMPLETABLE_FUTURE_COMPLETE_UNDER_LOCK, Contract.THREAD_SAFE,
+                    RecordingSubject.Expectation.MUST_FIRE,
+                    "a real complete inside a synchronized block runs a thenAccept that records a remote "
+                            + "call",
+                    IssueSeverity.HIGH),
+
+            new RecordingSubject("recorded_completableFuture_completedAfterTheLock", JDK,
+                    "java.util.concurrent.CompletableFuture",
+                    DetectorType.COMPLETABLE_FUTURE_COMPLETE_UNDER_LOCK, Contract.THREAD_SAFE,
+                    RecordingSubject.Expectation.MUST_STAY_SILENT,
+                    "the same records, after the block. The pair separates on whether the thread holds "
+                            + "the lock it names"),
 
             // --- AtomicNonAtomicUpdate: each operation is atomic and the pair is not, which is
             //     the same shape as the ConcurrentMap check-then-act row one type down.

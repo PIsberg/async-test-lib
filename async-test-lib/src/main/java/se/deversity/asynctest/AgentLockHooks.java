@@ -536,7 +536,7 @@ public final class AgentLockHooks {
         noteWriteAttempt(receiver, false);
         beforeBlockingAcquire(receiver);
         if (BlockingPlaces.watched() && heldByAnother(receiver)) {
-            BlockingPlaces.blocking("Lock.lock (held by another thread)");
+            BlockingPlaces.contendedLock();
         }
         if (LockOrderValidator.anyWaitHoldsALock()) {
             LockOrderValidator.blockingOn(orderIdentity(receiver));
@@ -579,7 +579,7 @@ public final class AgentLockHooks {
         noteWriteAttempt(receiver, false);
         beforeBlockingAcquire(receiver);
         if (BlockingPlaces.watched() && heldByAnother(receiver)) {
-            BlockingPlaces.blocking("Lock.lock (held by another thread)");
+            BlockingPlaces.contendedLock();
         }
         if (LockOrderValidator.anyWaitHoldsALock()) {
             LockOrderValidator.blockingOn(orderIdentity(receiver));

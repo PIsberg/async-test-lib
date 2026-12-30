@@ -420,5 +420,7 @@ public enum DetectorType {
     /** a file written on the strength of a check or a read another thread had made stale by writing it (#2034). */
     FILE_CHECK_THEN_ACT,
     /** a blocking call inside the function of ConcurrentHashMap.compute, computeIfAbsent, computeIfPresent or merge (#2325). */
-    CONCURRENT_MAP_BLOCKING_COMPUTE
+    CONCURRENT_MAP_BLOCKING_COMPUTE,
+    /** a CompletableFuture completed under a lock, whose dependents then ran with it held (#2327). */
+    COMPLETABLE_FUTURE_COMPLETE_UNDER_LOCK
 }

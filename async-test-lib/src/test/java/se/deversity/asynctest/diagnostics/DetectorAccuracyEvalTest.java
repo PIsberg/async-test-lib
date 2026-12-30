@@ -5619,4 +5619,53 @@ class DetectorAccuracyEvalTest {
 
         assertFalse(report.hasIssues(), "no bin was locked: " + report);
     }
+
+    /** Completes a future whose dependent takes a second lock, with the first one held or released. */
+    private static CompletableFutureCompleteUnderLockDetector completeWithAnAudit(boolean underTheLock) {
+        var detector = new CompletableFutureCompleteUnderLockDetector();
+        var desk = new java.util.concurrent.locks.ReentrantLock();
+        var audit = new java.util.concurrent.locks.ReentrantLock();
+        var confirmation = new java.util.concurrent.CompletableFuture<String>();
+        var audited = confirmation.thenAccept(order -> {
+            detector.enterDependent("audit");
+            audit.lock();
+            try {
+                detector.recordLockAcquired(audit);
+            } finally {
+                audit.unlock();
+            }
+            detector.exitDependent();
+        });
+        desk.lock();
+        if (!underTheLock) {
+            desk.unlock();
+        }
+        try {
+            detector.enterComplete(desk);
+            confirmation.complete("ok");
+            detector.exitComplete();
+        } finally {
+            if (underTheLock) {
+                desk.unlock();
+            }
+        }
+        assertTrue(audited.isDone(), "premise: the dependent ran inside complete");
+        return detector;
+    }
+
+    @Test
+    @DisplayName("completable future complete under lock: the dependent takes a second lock (true positive)")
+    void completableFutureCompleteUnderLockFiresWithTheLockHeld() {
+        var report = completeWithAnAudit(true).analyze();
+
+        assertTrue(report.hasIssues(), "the dependent ran with the desk locked: " + report);
+    }
+
+    @Test
+    @DisplayName("completable future complete under lock: completed after the unlock (true negative)")
+    void completableFutureCompleteUnderLockStaysSilentAfterTheUnlock() {
+        var report = completeWithAnAudit(false).analyze();
+
+        assertFalse(report.hasIssues(), "nothing was held: " + report);
+    }
 }

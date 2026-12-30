@@ -10,6 +10,11 @@ Releases 1.13.2 and older are in [CHANGELOG-ARCHIVE.md](CHANGELOG-ARCHIVE.md).
 
 ### Added
 
+- **`COMPLETABLE_FUTURE_COMPLETE_UNDER_LOCK`: a `CompletableFuture` completed with a lock held, whose dependents then ran under it** (#2327).
+  `complete`, `completeExceptionally`, `cancel` and the `obtrude` methods run every synchronous dependent before they return, so the
+  completing code lends its lock to functions it cannot see. `CompletableFutureCompleteUnderLockDetector` reports a dependent that takes
+  another lock, blocks, or takes a held lock again at HIGH, and one of another class that does none of that at MEDIUM. The agent feeds it
+  with `collections=true`. FACT on `OBSERVED`. Catalog entry 171.
 - **`CONCURRENT_MAP_BLOCKING_COMPUTE`: a blocking call inside the function of `ConcurrentHashMap.compute`, `computeIfAbsent`,
   `computeIfPresent` or `merge`** (#2325). The map keeps the key's bin locked until the function returns, so a write to any other key of
   that bin waits for the call too. `ConcurrentMapBlockingComputeDetector` reports a sleep, a wait, a join, a remote or database call and a

@@ -85,7 +85,8 @@ class DetectorCoverageTest {
         Phase28UnreachableMaxPoolSizeFixtureTest.class,
         Phase28BlockingCleanerActionFixtureTest.class,
         Phase28FileCheckThenActFixtureTest.class,
-        Phase28ConcurrentMapBlockingComputeFixtureTest.class);
+        Phase28ConcurrentMapBlockingComputeFixtureTest.class,
+        Phase28CompletableFutureCompleteUnderLockFixtureTest.class);
 
     /** detector -> the fixture methods that enable it, as {@code Class#method}. */
     private static Map<DetectorType, List<String>> collectCoverage() {

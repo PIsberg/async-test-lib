@@ -159,6 +159,10 @@ final class LibraryReach {
                 "agent-fed since #2325 through the woven computeIfAbsent, compute, computeIfPresent and "
                         + "merge; a firing library row needs a library that waits inside such a "
                         + "function, and the caches in the corpus load outside the map");
+        unreached(DetectorType.COMPLETABLE_FUTURE_COMPLETE_UNDER_LOCK,
+                "agent-fed since #2327 through the woven complete, completeExceptionally, cancel and obtrude "
+                        + "calls; a firing library row needs a library that completes a future with a "
+                        + "lock held, and none in the corpus was seen to");
         unreached(DetectorType.CONCURRENT_CLOSE_RACE,
                 "agent-fed since #2180 through the woven ZipFile operations and close(), and since #2200 "
                         + "a Deflater's or Inflater's; a firing "

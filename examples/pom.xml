@@ -188,5 +188,6 @@
         <module>171-blocking-cleaner-action</module>
         <module>172-file-check-then-act</module>
         <module>173-blocking-map-compute</module>
+        <module>174-complete-under-lock</module>
     </modules>
 </project>

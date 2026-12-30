@@ -179,6 +179,7 @@ import se.deversity.asynctest.diagnostics.SharedServiceLoaderDetector;
 import se.deversity.asynctest.diagnostics.UnreachableMaxPoolSizeDetector;
 import se.deversity.asynctest.diagnostics.BlockingCleanerActionDetector;
 import se.deversity.asynctest.diagnostics.ConcurrentMapBlockingComputeDetector;
+import se.deversity.asynctest.diagnostics.CompletableFutureCompleteUnderLockDetector;
 import se.deversity.asynctest.diagnostics.FileCheckThenActDetector;
 import se.deversity.vibetags.annotations.AIAudit;
 import se.deversity.vibetags.annotations.AICallersOnly;
@@ -537,6 +538,7 @@ public final class AsyncTestContext {
     final @Nullable BlockingCleanerActionDetector blockingCleanerActionDetector;
     final @Nullable FileCheckThenActDetector fileCheckThenActDetector;
     final @Nullable ConcurrentMapBlockingComputeDetector concurrentMapBlockingComputeDetector;
+    final @Nullable CompletableFutureCompleteUnderLockDetector completableFutureCompleteUnderLockDetector;
 
     // ---- Agent-telemetry bridge target (1.7.0+) ----
     // Exposed via atomicityValidator() so se.deversity.asynctest.telemetry.TelemetryBridge
@@ -726,6 +728,7 @@ public final class AsyncTestContext {
         blockingCleanerActionDetector = registry.blockingCleanerActionDetector;
         fileCheckThenActDetector = registry.fileCheckThenActDetector;
         concurrentMapBlockingComputeDetector = registry.concurrentMapBlockingComputeDetector;
+        completableFutureCompleteUnderLockDetector = registry.completableFutureCompleteUnderLockDetector;
         // Agent-telemetry bridge target
         atomicityValidator                     = registry.atomicityValidator;
 
@@ -4795,6 +4798,30 @@ public final class AsyncTestContext {
     static @Nullable BlockingCleanerActionDetector currentBlockingCleanerActionDetector() {
         AsyncTestContext context = agentContext();
         return context == null ? null : context.blockingCleanerActionDetector;
+    }
+
+    /**
+     * Returns the {@link CompletableFutureCompleteUnderLockDetector} for the current test.
+     *
+     * @throws IllegalStateException if not inside {@code @AsyncTest} or {@link DetectorType#COMPLETABLE_FUTURE_COMPLETE_UNDER_LOCK} is not enabled
+     * @since 1.18.0
+     *
+     * @return the {@link CompletableFutureCompleteUnderLockDetector} for the active {@code @AsyncTest} context
+     */
+    public static CompletableFutureCompleteUnderLockDetector completableFutureCompleteUnderLockDetector() {
+        return require(DetectorType.COMPLETABLE_FUTURE_COMPLETE_UNDER_LOCK, c -> c.completableFutureCompleteUnderLockDetector);
+    }
+
+    /**
+     * {@return the {@link CompletableFutureCompleteUnderLockDetector} of the run the calling thread works for, or {@code null}}
+     *
+     * <p>Same null-returning contract as {@link #currentSharedCollectionDetector()}, for woven calls
+     * that do not know a test is in progress; it follows a handed task and a started thread
+     * ({@link #agentContext}) (#2327).
+     */
+    static @Nullable CompletableFutureCompleteUnderLockDetector currentCompletableFutureCompleteUnderLockDetector() {
+        AsyncTestContext context = agentContext();
+        return context == null ? null : context.completableFutureCompleteUnderLockDetector;
     }
 
     /**

@@ -467,6 +467,18 @@ class StructuredViolationCoverageTest {
                 });
                 return d.analyze();
             }),
+            new Path("CompletableFutureCompleteUnderLockDetector", "a dependent that blocks", () -> {
+                var d = new CompletableFutureCompleteUnderLockDetector();
+                var lock = new Object();
+                synchronized (lock) {
+                    d.enterComplete(lock);
+                    d.enterDependent("mail");
+                    d.recordBlocking("HttpClient.send");
+                    d.exitDependent();
+                    d.exitComplete();
+                }
+                return d.analyze();
+            }),
             new Path("UnreachableMaxPoolSizeDetector", "a backlog on an unbounded queue", () -> {
                 var d = new UnreachableMaxPoolSizeDetector();
                 var gate = new java.util.concurrent.CountDownLatch(1);
