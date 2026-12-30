@@ -101,8 +101,9 @@ The three ways below are the explicit forms.
 ```
 
 Routes through `AsyncTestAgent.premain(String, Instrumentation)` before `main()` runs. Every
-class loaded afterwards is woven at load time. `premain` never retransforms — it does not
-need to, because nothing has loaded yet. It decorates each class rather than rebasing it: every
+class loaded afterwards is woven at load time. `premain` retransforms nothing at install, since
+nothing of yours has loaded yet; a class can still be woven again later, which is how a caller
+learns that its wait helper turned up after it (#715). It decorates each class rather than rebasing it: every
 weaver is an ASM visitor and none intercepts or adds a method, and a rebase first describes every
 method generically, which fails on the static `-impl` methods kotlinc gives a generic value class
 (their signatures name the class's type variable). kotlinx.coroutines'
@@ -956,8 +957,8 @@ A helper a class inherits and calls under its own name is a third case (#1607): 
 names `GenericObjectPool` as the owner. Such a call is resolved through the class's supertypes like
 any other, and a method that waits only through it counts as waiting for the loops around it. The
 order cannot be left to a retransformation here: the JVM loads a superclass while it defines the
-subclass, so the subclass is always woven first, and under `-javaagent` the transformer is installed
-without retransformation and never sees it again. The weaver therefore reads the declaring
+subclass, so the subclass is always woven first, and its loop would run unmarked until the
+retransformation landed. The weaver therefore reads the declaring
 superclass's class file through the woven class's loader, as Byte Buddy's own type pool does inside
 a transform, and registers its waiting methods before it weaves the subclass. Only the
 superclass's own waits and its calls to them count; platform and library types are never read.

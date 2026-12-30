@@ -3212,9 +3212,9 @@ final class CollectionAccessWeaver {
      * when no woven class has registered them yet (#1607).
      *
      * <p>Under -javaagent a class is woven as it loads, and the JVM loads a superclass while it
-     * defines the subclass, after the subclass's bytes went through the transformer; a transformer
-     * installed without retransformation never sees the subclass again. So a loop around a helper
-     * the subclass inherits went unmarked for good, which is commons-pool2's
+     * defines the subclass, after the subclass's bytes went through the transformer. So a loop around
+     * a helper the subclass inherits went unmarked, and would run so until a retransformation (#715)
+     * landed, which is commons-pool2's
      * {@code GenericObjectPool.create} around {@code BaseGenericObjectPool.wait(Object, Duration)}.
      * The superclass's bytes are already on the loader's class path: they are read here, the same
      * way Byte Buddy's type pool reads them inside a transform, and its waiting methods are

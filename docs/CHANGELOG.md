@@ -85,6 +85,9 @@ Releases 1.13.2 and older are in [CHANGELOG-ARCHIVE.md](CHANGELOG-ARCHIVE.md).
 
 ### Fixed
 
+- **`MISSED_SIGNAL` on a correct polling loop, with `-javaagent:`.** A loop around a wait in another class is recognized once that class
+  loads, by weaving the caller again (#715). With the agent started by `-javaagent:` the JVM never handed a loaded class to it a second
+  time, so only a runtime attach had this. The startup agent now registers for it too.
 - **JaCoCo beside the agent.** With the agent's `-javaagent:` before JaCoCo's and no `includes=`, the agent wove JaCoCo's runtime, which the
   library's own covered classes call: the test JVM ended in a `StackOverflowError`. With `arrays=true` JaCoCo's probe array was reported as
   `boolean[4]: written by 5 threads with no lock` on correct classes, in either order. The agent now leaves both alone.

@@ -429,6 +429,15 @@ public final class AsyncTestAgent {
             // with "Cannot resolve S" and was left unwoven (kotlinx's SegmentOrClosed, #1467).
             // The retransformation path above already redefines without that description.
             builder = builder.with(AgentBuilder.TypeStrategy.Default.DECORATE);
+            if (inst.isRetransformClassesSupported()) {
+                // Registered as one the JVM calls again on a retransformation, or no loaded class can be
+                // woven a second time: StaleCallerRetransformer's request then did nothing here, and only a
+                // dynamic attach had the fix of #715. redefineOnly() names no class, so the install itself
+                // still re-weaves none: what loaded before premain belongs to the JDK or an earlier agent.
+                // The JVM calls such a transformer after the others, so JaCoCo's probes are in place by then
+                // whichever -javaagent: comes first.
+                builder = builder.with(AgentBuilder.RedefinitionStrategy.RETRANSFORMATION).redefineOnly();
+            }
         }
         boolean weaveFields = options.fields();
         // The library copy the agent's own loader resolves reads a ReentrantLock's owner at analysis
