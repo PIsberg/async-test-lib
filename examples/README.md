@@ -6,7 +6,7 @@ Real-world examples demonstrating common Java concurrency bugs that `@AsyncTest`
 
 Most examples ship the buggy service, a sequential `@Test` that passes on it, and an
 `@AsyncTest` that exposes the bug. **Those `@AsyncTest` demonstrations are `@Disabled`**: 96 of
-the 175 examples have one. That is deliberate: they demonstrate code that fails, so enabling
+the 176 examples have one. That is deliberate: they demonstrate code that fails, so enabling
 them would make the examples pipeline permanently red. Each carries a reason saying so, and
 removing the annotation is the intended way to watch the bug surface.
 
@@ -18,7 +18,7 @@ rather than only that the example compiles. Forty-one examples are written this 
 example from 136 onwards is.
 
 The distinction matters when reading the pipeline's green tick. For the disabled majority, the
-examples pipeline builds all 175 and runs their enabled tests, so it proves those examples
+examples pipeline builds all 176 and runs their enabled tests, so it proves those examples
 **compile and keep working against the current library** — it does not prove any detector
 fires. The check that does that for the library itself is `DetectionCoverageTest` in
 `async-test-lib`, which runs real buggy code through a real `@AsyncTest` and asserts on the
@@ -214,6 +214,7 @@ JavaBean accessors and feeds the detectors for you, see [../docs/AGENT.md](../do
 | 174 | [Complete Under Lock](174-complete-under-lock/) | `CompletableFutureCompleteUnderLockDetector` | an order desk completes a future inside its own lock, and a listener waits in there | 🔴 High |
 | 175 | [Live View](175-live-view/) | `UnmodifiableViewBackingMutationDetector` | a catalog hands out `Collections.unmodifiableList` of the list it goes on changing | 🔴 High |
 | 176 | [Context Class Loader](176-context-class-loader/) | `ThreadContextClassLoaderLeakDetector` | a plugin runner sets the context class loader of a pool thread and never puts the old one back | 🔴 High |
+| 177 | [Self-Holding Cleaner](177-self-holding-cleaner/) | `CleanerSelfReferenceLeakDetector` | a buffer registers a cleaning action that reads its own field, so the buffer is never collected and never freed | 🔴 High |
 
 > Examples 114–119 target JDK 24–26 concurrency features. The detectors work off recorded
 > `String`-key + `Thread` events, so they compile and run on the Java 21 baseline while

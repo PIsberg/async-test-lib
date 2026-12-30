@@ -3104,6 +3104,34 @@ class CorpusAgentPairLaneTest {
         }
     }
 
+    // --- CleanerSelfReferenceLeak (#2324) -------------------------------------------------------
+
+    private static final java.lang.ref.Cleaner HANDLES = java.lang.ref.Cleaner.create();
+
+    /** An object with a handle to free. */
+    private static final class Handle {
+        private final java.util.concurrent.atomic.AtomicInteger open = new java.util.concurrent.atomic.AtomicInteger(1);
+
+        void free() {
+            open.set(0);
+        }
+    }
+
+    /** The Cleaner keeps the method reference, and the method reference keeps the handle. */
+    @AsyncTest(threads = THREADS, invocations = INVOCATIONS, detectAll = true)
+    void agent_cleanerAction_holdsItsObject() {
+        Handle handle = new Handle();
+        HANDLES.register(handle, handle::free);
+    }
+
+    /** The Cleaner keeps the counter, and the handle can go. */
+    @AsyncTest(threads = THREADS, invocations = INVOCATIONS, detectAll = true)
+    void agent_cleanerAction_holdsOnlyTheHandle() {
+        Handle handle = new Handle();
+        java.util.concurrent.atomic.AtomicInteger open = handle.open;
+        HANDLES.register(handle, () -> open.set(0));
+    }
+
     // --- FileCheckThenAct (#2034) ---------------------------------------------------------------
 
     /** Two threads each write one file if they find it missing: in step, or one after the other. */

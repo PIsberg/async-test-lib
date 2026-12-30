@@ -5745,4 +5745,27 @@ class DetectorAccuracyEvalTest {
 
         assertFalse(report.hasIssues(), "the thread is as it was: " + report);
     }
+
+    @Test
+    @DisplayName("Cleaner action: a lambda over its own object (true positive)")
+    void cleanerSelfReferenceLeakFiresOnAnActionThatHoldsItsObject() {
+        var detector = new CleanerSelfReferenceLeakDetector();
+        StringBuilder handle = new StringBuilder("open");
+        detector.recordRegistration(handle, () -> handle.setLength(0));
+
+        var report = detector.analyze();
+        assertTrue(report.hasIssues(), "the action keeps the object it waits for: " + report);
+    }
+
+    @Test
+    @DisplayName("Cleaner action: a lambda over what it frees (true negative)")
+    void cleanerSelfReferenceLeakStaysSilentOnAnActionThatDoesNot() {
+        var detector = new CleanerSelfReferenceLeakDetector();
+        StringBuilder handle = new StringBuilder("open");
+        AtomicBoolean open = new AtomicBoolean(true);
+        detector.recordRegistration(handle, () -> open.set(false));
+
+        var report = detector.analyze();
+        assertFalse(report.hasIssues(), "the object can go: " + report);
+    }
 }

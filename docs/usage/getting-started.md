@@ -73,7 +73,7 @@ public class MyAsyncTests {
         detectAll = true
     )
     void testConcurrentAccess() {
-        // All 173 detectors are enabled!
+        // All 174 detectors are enabled!
     }
 }
 ```

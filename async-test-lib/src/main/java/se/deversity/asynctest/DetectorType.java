@@ -426,5 +426,7 @@ public enum DetectorType {
     /** a live view of a collection used by one thread while another changes the collection behind it (#2323). */
     UNMODIFIABLE_VIEW_BACKING_MUTATION,
     /** a task that leaves the context class loader of a reused thread changed (#2326). */
-    THREAD_CONTEXT_CLASSLOADER_LEAK
+    THREAD_CONTEXT_CLASSLOADER_LEAK,
+    /** a Cleaner action that holds the object it was registered for, and so never runs (#2324). */
+    CLEANER_SELF_REFERENCE_LEAK
 }

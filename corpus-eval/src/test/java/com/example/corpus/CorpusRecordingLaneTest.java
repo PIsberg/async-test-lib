@@ -3080,6 +3080,26 @@ class CorpusRecordingLaneTest {
         workInThePlugin(true);
     }
 
+    // --- CleanerSelfReferenceLeak (#2324) -------------------------------------------------------
+
+    /** The action captures the object it is registered for. */
+    @AsyncTest(threads = THREADS, invocations = INVOCATIONS, detectAll = true)
+    void recorded_cleanerAction_holdsItsObject() {
+        CorpusRecorder.countBodyExecution();
+        StringBuilder handle = new StringBuilder("open");
+        AsyncTestContext.cleanerSelfReferenceLeakDetector().recordRegistration(handle, () -> handle.setLength(0));
+    }
+
+    /** The action captures what it is to free. */
+    @AsyncTest(threads = THREADS, invocations = INVOCATIONS, detectAll = true)
+    void recorded_cleanerAction_holdsNothing() {
+        CorpusRecorder.countBodyExecution();
+        StringBuilder handle = new StringBuilder("open");
+        String name = handle.toString();
+        AsyncTestContext.cleanerSelfReferenceLeakDetector().recordRegistration(handle,
+                () -> java.util.Objects.requireNonNull(name));
+    }
+
     // --- FileCheckThenAct (#2034) ---------------------------------------------------------------
 
     /** Two threads each write one file if they find it missing: in step, or one after the other. */

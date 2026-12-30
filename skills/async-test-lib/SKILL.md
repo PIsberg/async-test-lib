@@ -6,7 +6,7 @@ description: Write, run and interpret JUnit concurrency stress tests with async-
 # Concurrency tests with async-test-lib
 
 `@AsyncTest` runs a JUnit test body on N threads for M rounds, releases the threads together in every
-round, and reports what 173 detectors saw. It needs Java 21 and JUnit Jupiter 5.9.3 or later.
+round, and reports what 174 detectors saw. It needs Java 21 and JUnit Jupiter 5.9.3 or later.
 
 ## 1. Set it up
 

@@ -242,3 +242,36 @@ buggy shape fires, the correct twin stays silent.
   detector.recordTaskStart();
   try { plugin.render(report); } finally { detector.recordTaskEnd(); }
   ```
+
+### 174. Cleaner Self Reference Leak
+* **Severity**: `HIGH`
+* **Trust tier**: **verdict**: the fields of the action are followed to the registered object and compared by identity, so the evidence class is `OBSERVED`. A program that only ever frees through `clean()` works; its safety net does not.
+* **Description**: Detects an action given to `Cleaner.register(object, action)` that holds `object` (#2324). The `Cleaner` keeps the action until the object can no longer be reached, and the action keeps the object reachable. So the object is never collected, the action never runs, and the memory, file or handle it was to free stays taken. A lambda that reads a field of `this`, `this::free` and an inner class all hold `this`.
+* **Followed**: `final` fields, up to four deep, which is what a lambda captures and what an inner class keeps. A field of the action itself that is not `final` is followed as well, and looked at again at the end of the run, since the program may clear it.
+* **Not reported**: an action that holds only the handle, or a `WeakReference` to the object; a path through any other field that can change, through an array, or through a collection or another class of the JDK. The program may cut such a path later, so those are missed rather than guessed at.
+* **Beside it**: [Blocking Cleaner Action](#168-blocking-cleaner-action) is about an action that runs and waits. One reported here never runs, so nothing else can be said about it.
+* **With the agent**: every woven `Cleaner.register` is looked at with nothing recorded.
+* **Buggy Code**:
+  ```java
+  Window() {
+      this.handle = open();
+      CLEANER.register(this, () -> free(handle));   // handle is this.handle
+  }
+  ```
+* **Fixed Code**:
+  ```java
+  private record Freeing(long handle) implements Runnable {
+      public void run() { free(handle); }
+  }
+
+  Window() {
+      this.handle = open();
+      CLEANER.register(this, new Freeing(handle));
+  }
+  ```
+* **Detect** (without the agent):
+  ```java
+  var detector = AsyncTestContext.cleanerSelfReferenceLeakDetector();
+  detector.recordRegistration(window, action);
+  CLEANER.register(window, action);
+  ```

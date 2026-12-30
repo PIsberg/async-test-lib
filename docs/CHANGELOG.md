@@ -10,6 +10,10 @@ Releases 1.13.2 and older are in [CHANGELOG-ARCHIVE.md](CHANGELOG-ARCHIVE.md).
 
 ### Added
 
+- **`CLEANER_SELF_REFERENCE_LEAK`: a `Cleaner` action that holds the object it was registered for** (#2324). The `Cleaner` keeps
+  the action until the object is unreachable, and the action keeps it reachable, so it never runs and what it was to free leaks.
+  `CleanerSelfReferenceLeakDetector` follows the `final` fields of the action to the object at the registration, up to four deep, and
+  names the path, such as `action.this$0`. Fed by the woven `Cleaner.register`. HIGH. VERDICT on `OBSERVED`. Catalog entry 174.
 - **`THREAD_CONTEXT_CLASSLOADER_LEAK`: a task that leaves the context class loader of a reused thread changed** (#2326).
   The setting belongs to the thread, so on a pool the next task looks its services, drivers and resources up in a class loader it never
   asked for, and the thread keeps that loader's classes alive. `ThreadContextClassLoaderLeakDetector` compares the loader before and

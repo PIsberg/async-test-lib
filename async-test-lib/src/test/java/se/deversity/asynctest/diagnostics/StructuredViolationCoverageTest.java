@@ -501,6 +501,12 @@ class StructuredViolationCoverageTest {
                 Thread.currentThread().setContextClassLoader(before);
                 return d.analyze();
             }),
+            new Path("CleanerSelfReferenceLeakDetector", "an action that holds its object", () -> {
+                var d = new CleanerSelfReferenceLeakDetector();
+                StringBuilder handle = new StringBuilder("open");
+                d.recordRegistration(handle, () -> handle.setLength(0));
+                return d.analyze();
+            }),
             new Path("UnreachableMaxPoolSizeDetector", "a backlog on an unbounded queue", () -> {
                 var d = new UnreachableMaxPoolSizeDetector();
                 var gate = new java.util.concurrent.CountDownLatch(1);

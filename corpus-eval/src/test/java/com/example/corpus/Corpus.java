@@ -2140,6 +2140,20 @@ final class Corpus {
                     RecordingSubject.Expectation.MUST_STAY_SILENT,
                     "the same task, with the old class loader put back in a finally"),
 
+            new RecordingSubject("agent_cleanerAction_holdsItsObject", JDK,
+                    "java.lang.ref.Cleaner",
+                    DetectorType.CLEANER_SELF_REFERENCE_LEAK, Contract.THREAD_SAFE,
+                    RecordingSubject.Expectation.MUST_FIRE,
+                    "an object is registered with a Cleaner under a method reference to itself. Nothing is "
+                            + "recorded: Cleaner.register is woven (#2324)",
+                    IssueSeverity.HIGH),
+
+            new RecordingSubject("agent_cleanerAction_holdsOnlyTheHandle", JDK,
+                    "java.lang.ref.Cleaner",
+                    DetectorType.CLEANER_SELF_REFERENCE_LEAK, Contract.THREAD_SAFE,
+                    RecordingSubject.Expectation.MUST_STAY_SILENT,
+                    "the same object under an action that holds the handle and nothing else"),
+
             new RecordingSubject("agent_zipFile_readAfterAnotherWorkerClosedIt", JDK, "java.util.zip.ZipFile",
                     DetectorType.CONCURRENT_CLOSE_RACE, Contract.THREAD_SAFE,
                     RecordingSubject.Expectation.MUST_FIRE,
@@ -4046,6 +4060,19 @@ final class Corpus {
                     DetectorType.THREAD_CONTEXT_CLASSLOADER_LEAK, Contract.THREAD_SAFE,
                     RecordingSubject.Expectation.MUST_STAY_SILENT,
                     "the same records, with the old one put back before the task is over"),
+
+            new RecordingSubject("recorded_cleanerAction_holdsItsObject", JDK,
+                    "java.lang.ref.Cleaner",
+                    DetectorType.CLEANER_SELF_REFERENCE_LEAK, Contract.THREAD_SAFE,
+                    RecordingSubject.Expectation.MUST_FIRE,
+                    "a recorded registration whose action is a lambda over the registered object",
+                    IssueSeverity.HIGH),
+
+            new RecordingSubject("recorded_cleanerAction_holdsNothing", JDK,
+                    "java.lang.ref.Cleaner",
+                    DetectorType.CLEANER_SELF_REFERENCE_LEAK, Contract.THREAD_SAFE,
+                    RecordingSubject.Expectation.MUST_STAY_SILENT,
+                    "the same record, with a lambda over the text instead of the object"),
 
             // --- AtomicNonAtomicUpdate: each operation is atomic and the pair is not, which is
             //     the same shape as the ConcurrentMap check-then-act row one type down.

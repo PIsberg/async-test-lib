@@ -27,7 +27,9 @@ import java.util.function.Supplier;
 import org.jspecify.annotations.Nullable;
 
 import se.deversity.asynctest.FinishedFutures.Outcome;
+import se.deversity.asynctest.diagnostics.BlockingCleanerActionDetector;
 import se.deversity.asynctest.diagnostics.CarriedLocks;
+import se.deversity.asynctest.diagnostics.CleanerSelfReferenceLeakDetector;
 import se.deversity.asynctest.diagnostics.CompletableFutureBlockingCallbackDetector;
 import se.deversity.asynctest.diagnostics.CompletableFutureCompleteUnderLockDetector;
 import se.deversity.asynctest.diagnostics.CompletableFutureCommonPoolBlockingDetector;
@@ -58,6 +60,22 @@ import se.deversity.asynctest.telemetry.TelemetryRegistry;
 final class AgentHandOffHooks {
 
     private AgentHandOffHooks() {
+    }
+
+    /**
+     * {@return what a woven {@code Cleaner.register} registers for {@code action}} One that marks it while it runs, if the
+     * run hears that (#2233).
+     *
+     * @param object the object whose collection starts the action, which the action may not hold (#2324)
+     * @param action what the program gave, {@code null} for the Cleaner to refuse
+     */
+    static Runnable registered(Object object, Runnable action) {
+        CleanerSelfReferenceLeakDetector held = AsyncTestContext.currentCleanerSelfReferenceLeakDetector();
+        if (held != null) {
+            held.recordRegistration(object, action);
+        }
+        BlockingCleanerActionDetector blocking = AsyncTestContext.currentBlockingCleanerActionDetector();
+        return blocking == null || action == null ? action : blocking.watch(action);
     }
 
     /** {@return the pool that may cancel a task given to {@code scheduler}: the one behind a wrapper, which the program may drop} */

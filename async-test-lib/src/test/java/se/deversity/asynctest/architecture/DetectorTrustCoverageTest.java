@@ -78,7 +78,10 @@ class DetectorTrustCoverageTest {
                     "se.deversity.asynctest.diagnostics.DetectorAccuracyEvalTest#completionLeakDetectorStaysSilentWhenTheFutureIsCompleted")),
             entry(DetectorType.UNMODIFIABLE_VIEW_BACKING_MUTATION, List.of(
                     "se.deversity.asynctest.diagnostics.DetectorAccuracyEvalTest#unmodifiableViewBackingMutationFiresWithoutALock",
-                    "se.deversity.asynctest.diagnostics.DetectorAccuracyEvalTest#unmodifiableViewBackingMutationStaysSilentUnderOneLock"))
+                    "se.deversity.asynctest.diagnostics.DetectorAccuracyEvalTest#unmodifiableViewBackingMutationStaysSilentUnderOneLock")),
+            entry(DetectorType.CLEANER_SELF_REFERENCE_LEAK, List.of(
+                    "se.deversity.asynctest.diagnostics.DetectorAccuracyEvalTest#cleanerSelfReferenceLeakFiresOnAnActionThatHoldsItsObject",
+                    "se.deversity.asynctest.diagnostics.DetectorAccuracyEvalTest#cleanerSelfReferenceLeakStaysSilentOnAnActionThatDoesNot"))
     );
     /** Source of truth for what each detector type constructs: the registry's factory table (#916). */
     private static final String REGISTRY =

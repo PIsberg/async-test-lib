@@ -121,7 +121,6 @@ import java.util.function.Supplier;
 import org.jspecify.annotations.Nullable;
 
 import se.deversity.asynctest.diagnostics.AlienCallUnderLockDetector;
-import se.deversity.asynctest.diagnostics.BlockingCleanerActionDetector;
 import se.deversity.asynctest.diagnostics.CarriedLocks;
 import se.deversity.asynctest.diagnostics.CompletableFutureObtrudeDetector;
 import se.deversity.asynctest.diagnostics.MissedSignalDetector;
@@ -4754,8 +4753,9 @@ public final class AgentConcurrencyUtilHooks {
 
     /**
      * Weaves {@code Cleaner.register(Object, Runnable)} (#2233). While a run hears
-     * {@link BlockingCleanerActionDetector} the action is registered inside one that marks it while it
-     * runs. The thread running it is not attributed to the run, so no other detector hears it.
+     * {@code BLOCKING_CLEANER_ACTION} the action is registered inside one that marks it while it
+     * runs. The thread running it is not attributed to the run, so no other detector hears it. An action
+     * that holds {@code object} is reported here, since it will never run (#2324).
      *
      * @param receiver the cleaner
      * @param object   the object whose collection starts the action
@@ -4765,8 +4765,7 @@ public final class AgentConcurrencyUtilHooks {
      */
     public static Cleaner.Cleanable cleanerRegister(Cleaner receiver, Object object, Runnable action) {
         ControlledSchedule.point();
-        BlockingCleanerActionDetector detector = AsyncTestContext.currentBlockingCleanerActionDetector();
-        return receiver.register(object, detector == null || action == null ? action : detector.watch(action));
+        return receiver.register(object, AgentHandOffHooks.registered(object, action));
     }
 
     /** Lets the run's {@link UnreachableMaxPoolSizeDetector} look at a pool that has just taken a task (#2234). */

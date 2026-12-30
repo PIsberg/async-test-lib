@@ -52,6 +52,9 @@ public final class DetectorFeeds {
     private static final Set<DetectorType> AGENT_FED = EnumSet.of(
             DetectorType.ATOMICITY_VIOLATIONS,
             DetectorType.SHARED_COLLECTIONS,
+            // Each woven Cleaner.register (#2324): the fields of the action are followed to the object it is
+            // registered for. The object and the action are the ones the program uses, by hand as well.
+            DetectorType.CLEANER_SELF_REFERENCE_LEAK,
             // Each task the run hands to an executor (#2326): the context class loader of its thread is read
             // before and after it, and the woven setContextClassLoader names the call. The test body needs no agent.
             DetectorType.THREAD_CONTEXT_CLASSLOADER_LEAK,
