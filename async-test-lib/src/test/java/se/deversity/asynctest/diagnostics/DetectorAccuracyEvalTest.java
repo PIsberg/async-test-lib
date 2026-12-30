@@ -5714,4 +5714,35 @@ class DetectorAccuracyEvalTest {
 
         assertFalse(report.hasIssues(), "one lock guards both: " + report);
     }
+
+    /** Runs a recorded task that sets the context class loader of this thread, and may put the old one back. */
+    private static ThreadContextClassLoaderLeakDetector runInAPluginsLoader(boolean putBack) {
+        var detector = new ThreadContextClassLoaderLeakDetector();
+        Thread me = Thread.currentThread();
+        ClassLoader before = me.getContextClassLoader();
+        detector.recordTaskStart();
+        me.setContextClassLoader(new java.net.URLClassLoader("reports", new java.net.URL[0], before));
+        if (putBack) {
+            me.setContextClassLoader(before);
+        }
+        detector.recordTaskEnd();
+        me.setContextClassLoader(before);
+        return detector;
+    }
+
+    @Test
+    @DisplayName("context class loader: left on the thread by a task (true positive)")
+    void threadContextClassLoaderLeakFiresWhenItIsLeft() {
+        var report = runInAPluginsLoader(false).analyze();
+
+        assertTrue(report.hasIssues(), "the next task has the plugin's class loader: " + report);
+    }
+
+    @Test
+    @DisplayName("context class loader: put back by the task (true negative)")
+    void threadContextClassLoaderLeakStaysSilentWhenItIsPutBack() {
+        var report = runInAPluginsLoader(true).analyze();
+
+        assertFalse(report.hasIssues(), "the thread is as it was: " + report);
+    }
 }

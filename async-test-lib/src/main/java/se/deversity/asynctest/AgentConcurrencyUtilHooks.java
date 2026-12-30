@@ -10381,7 +10381,7 @@ public final class AgentConcurrencyUtilHooks {
     }
 
     /** What {@code Executors.newSingleThreadExecutor()} returns, on the JDKs this library supports. */
-    private static final Set<String> SINGLE_THREAD_WRAPPERS = Set.of(
+    static final Set<String> SINGLE_THREAD_WRAPPERS = Set.of(
             "java.util.concurrent.Executors$AutoShutdownDelegatedExecutorService",
             "java.util.concurrent.Executors$FinalizableDelegatedExecutorService");
 

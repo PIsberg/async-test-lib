@@ -3074,6 +3074,36 @@ class CorpusAgentPairLaneTest {
         }
     }
 
+    // --- ThreadContextClassLoaderLeak (#2326) ---------------------------------------------------
+
+    private static final ClassLoader PLUGIN =
+            new java.net.URLClassLoader("reports", new java.net.URL[0], CorpusAgentPairLaneTest.class.getClassLoader());
+
+    /** The pool thread goes on with the plugin's class loader. */
+    @AsyncTest(threads = THREADS, invocations = INVOCATIONS, timeoutMs = 20_000, detectAll = true)
+    void agent_contextClassLoader_leftOnAPoolThread() throws Exception {
+        try (ExecutorService pool = Executors.newFixedThreadPool(1)) {
+            pool.submit(() -> Thread.currentThread().setContextClassLoader(PLUGIN)).get();
+        }
+    }
+
+    /** The pool thread goes on as it was. */
+    @AsyncTest(threads = THREADS, invocations = INVOCATIONS, timeoutMs = 20_000, detectAll = true)
+    void agent_contextClassLoader_putBackByTheTask() throws Exception {
+        try (ExecutorService pool = Executors.newFixedThreadPool(1)) {
+            pool.submit(() -> {
+                Thread thread = Thread.currentThread();
+                ClassLoader before = thread.getContextClassLoader();
+                thread.setContextClassLoader(PLUGIN);
+                try {
+                    return PLUGIN.getName();
+                } finally {
+                    thread.setContextClassLoader(before);
+                }
+            }).get();
+        }
+    }
+
     // --- FileCheckThenAct (#2034) ---------------------------------------------------------------
 
     /** Two threads each write one file if they find it missing: in step, or one after the other. */

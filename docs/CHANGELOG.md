@@ -10,6 +10,11 @@ Releases 1.13.2 and older are in [CHANGELOG-ARCHIVE.md](CHANGELOG-ARCHIVE.md).
 
 ### Added
 
+- **`THREAD_CONTEXT_CLASSLOADER_LEAK`: a task that leaves the context class loader of a reused thread changed** (#2326).
+  The setting belongs to the thread, so on a pool the next task looks its services, drivers and resources up in a class loader it never
+  asked for, and the thread keeps that loader's classes alive. `ThreadContextClassLoaderLeakDetector` compares the loader before and
+  after each test body, which needs no agent, and with the agent before and after each task handed to an executor, naming the
+  `setContextClassLoader` call. HIGH. FACT on `OBSERVED`. Catalog entry 173.
 - **`UNMODIFIABLE_VIEW_BACKING_MUTATION`: a live view of a collection used by one thread while another changes the collection behind it** (#2323).
   `Collections.unmodifiableList`, `subList` and `keySet` copy nothing, and `SHARED_COLLECTIONS` tells collections apart by identity,
   so a list one thread grows and a view another thread reads were two objects with nothing wrong. `UnmodifiableViewBackingMutationDetector`

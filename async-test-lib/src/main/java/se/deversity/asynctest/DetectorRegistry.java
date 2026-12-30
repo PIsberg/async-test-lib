@@ -172,6 +172,7 @@ import se.deversity.asynctest.diagnostics.BlockingCleanerActionDetector;
 import se.deversity.asynctest.diagnostics.ConcurrentMapBlockingComputeDetector;
 import se.deversity.asynctest.diagnostics.CompletableFutureCompleteUnderLockDetector;
 import se.deversity.asynctest.diagnostics.UnmodifiableViewBackingMutationDetector;
+import se.deversity.asynctest.diagnostics.ThreadContextClassLoaderLeakDetector;
 import se.deversity.asynctest.diagnostics.FileCheckThenActDetector;
 import se.deversity.vibetags.annotations.AIContext;
 import se.deversity.vibetags.annotations.AIThreadSafe;
@@ -420,6 +421,7 @@ final class DetectorRegistry {
     final @Nullable ConcurrentMapBlockingComputeDetector concurrentMapBlockingComputeDetector;
     final @Nullable CompletableFutureCompleteUnderLockDetector completableFutureCompleteUnderLockDetector;
     final @Nullable UnmodifiableViewBackingMutationDetector unmodifiableViewBackingMutationDetector;
+    final @Nullable ThreadContextClassLoaderLeakDetector threadContextClassLoaderLeakDetector;
 
     /** The run's selection, read by {@link #create} while the constructor runs. */
     private final Set<DetectorType> enabled;
@@ -680,6 +682,7 @@ final class DetectorRegistry {
         concurrentMapBlockingComputeDetector = create(DetectorType.CONCURRENT_MAP_BLOCKING_COMPUTE, ConcurrentMapBlockingComputeDetector::new);
         completableFutureCompleteUnderLockDetector = create(DetectorType.COMPLETABLE_FUTURE_COMPLETE_UNDER_LOCK, CompletableFutureCompleteUnderLockDetector::new);
         unmodifiableViewBackingMutationDetector = create(DetectorType.UNMODIFIABLE_VIEW_BACKING_MUTATION, UnmodifiableViewBackingMutationDetector::new);
+        threadContextClassLoaderLeakDetector = create(DetectorType.THREAD_CONTEXT_CLASSLOADER_LEAK, ThreadContextClassLoaderLeakDetector::new);
     }
 
     /**
@@ -1326,6 +1329,9 @@ final class DetectorRegistry {
         ifIssue(unmodifiableViewBackingMutationDetector,
                 UnmodifiableViewBackingMutationDetector::analyze,
                 UnmodifiableViewBackingMutationDetector.Report::hasIssues, out);
+        ifIssue(threadContextClassLoaderLeakDetector,
+                ThreadContextClassLoaderLeakDetector::analyze,
+                ThreadContextClassLoaderLeakDetector.Report::hasIssues, out);
 
         lastGrades = out.grades();
         lastSeverities = out.severities();

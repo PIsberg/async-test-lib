@@ -2144,7 +2144,8 @@ final class CollectionAccessWeaver {
      * builder, so the substitutions return what the call returned. A builder's factory makes its
      * threads inside the JDK too, so the factory a woven {@code factory()} returns is remembered,
      * and a woven {@code newThread} on it marks the thread it made as a woven {@code unstarted}
-     * does (#856); a {@code newThread} on any other factory is only performed. The threads a woven
+     * does (#856); a {@code newThread} on any other factory is only performed. A
+     * {@code setContextClassLoader} is where a task that leaves its thread changed did it (#2326). The threads a woven
      * {@code new Thread} constructs are marked by {@link ThreadConstructionWeaver}, which travels
      * with this table.
      */
@@ -2163,6 +2164,7 @@ final class CollectionAccessWeaver {
             Entry.staticCall(Thread.class, "startVirtualThread", "threadStartVirtual",
                     Runnable.class),
             Entry.call(Thread.class, "setDaemon", "threadSetDaemon", boolean.class),
+            Entry.call(Thread.class, "setContextClassLoader", "threadSetContextClassLoader", ClassLoader.class),
             Entry.call(Thread.Builder.OfPlatform.class, "daemon", "threadBuilderDaemon",
                     boolean.class),
             Entry.call(Thread.Builder.OfPlatform.class, "daemon", "threadBuilderDaemon"),

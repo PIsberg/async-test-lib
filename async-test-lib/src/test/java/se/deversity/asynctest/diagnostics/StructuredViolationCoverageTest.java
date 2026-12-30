@@ -492,6 +492,15 @@ class StructuredViolationCoverageTest {
                 }
                 return d.analyze();
             }),
+            new Path("ThreadContextClassLoaderLeakDetector", "a class loader left by a task", () -> {
+                var d = new ThreadContextClassLoaderLeakDetector();
+                ClassLoader before = Thread.currentThread().getContextClassLoader();
+                d.recordTaskStart();
+                Thread.currentThread().setContextClassLoader(null);
+                d.recordTaskEnd();
+                Thread.currentThread().setContextClassLoader(before);
+                return d.analyze();
+            }),
             new Path("UnreachableMaxPoolSizeDetector", "a backlog on an unbounded queue", () -> {
                 var d = new UnreachableMaxPoolSizeDetector();
                 var gate = new java.util.concurrent.CountDownLatch(1);

@@ -2126,6 +2126,20 @@ final class Corpus {
                     RecordingSubject.Expectation.MUST_STAY_SILENT,
                     "the same get and the same set, both with the list's monitor held"),
 
+            new RecordingSubject("agent_contextClassLoader_leftOnAPoolThread", JDK,
+                    "java.lang.Thread",
+                    DetectorType.THREAD_CONTEXT_CLASSLOADER_LEAK, Contract.THREAD_SAFE,
+                    RecordingSubject.Expectation.MUST_FIRE,
+                    "a task on a fixed pool sets the context class loader of its thread and ends. Nothing is "
+                            + "recorded: the task and the call are woven (#2326)",
+                    IssueSeverity.HIGH),
+
+            new RecordingSubject("agent_contextClassLoader_putBackByTheTask", JDK,
+                    "java.lang.Thread",
+                    DetectorType.THREAD_CONTEXT_CLASSLOADER_LEAK, Contract.THREAD_SAFE,
+                    RecordingSubject.Expectation.MUST_STAY_SILENT,
+                    "the same task, with the old class loader put back in a finally"),
+
             new RecordingSubject("agent_zipFile_readAfterAnotherWorkerClosedIt", JDK, "java.util.zip.ZipFile",
                     DetectorType.CONCURRENT_CLOSE_RACE, Contract.THREAD_SAFE,
                     RecordingSubject.Expectation.MUST_FIRE,
@@ -4018,6 +4032,20 @@ final class Corpus {
                     DetectorType.UNMODIFIABLE_VIEW_BACKING_MUTATION, Contract.NOT_THREAD_SAFE,
                     RecordingSubject.Expectation.MUST_STAY_SILENT,
                     "the same records with the map's monitor held, which the detector asks for itself"),
+
+            new RecordingSubject("recorded_contextClassLoader_leftByTheTask", JDK,
+                    "java.lang.Thread",
+                    DetectorType.THREAD_CONTEXT_CLASSLOADER_LEAK, Contract.THREAD_SAFE,
+                    RecordingSubject.Expectation.MUST_FIRE,
+                    "a recorded task sets the context class loader of the worker, which has it when the task "
+                            + "is over",
+                    IssueSeverity.HIGH),
+
+            new RecordingSubject("recorded_contextClassLoader_putBackByTheTask", JDK,
+                    "java.lang.Thread",
+                    DetectorType.THREAD_CONTEXT_CLASSLOADER_LEAK, Contract.THREAD_SAFE,
+                    RecordingSubject.Expectation.MUST_STAY_SILENT,
+                    "the same records, with the old one put back before the task is over"),
 
             // --- AtomicNonAtomicUpdate: each operation is atomic and the pair is not, which is
             //     the same shape as the ConcurrentMap check-then-act row one type down.

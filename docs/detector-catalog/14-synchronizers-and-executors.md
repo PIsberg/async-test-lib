@@ -208,3 +208,37 @@ buggy shape fires, the correct twin stays silent.
   detector.recordBackingWrite(items);        // before items.add(...)
   detector.recordViewRead(view, items);      // before a read of the view
   ```
+
+### 173. Thread Context ClassLoader Leak
+* **Severity**: `HIGH`
+* **Trust tier**: **fact**: the class loader is read from the thread before and after the task and compared by identity, so the evidence class is `OBSERVED`; whether every later task on that thread was meant to run with the new one, as on a pool that belongs to one plugin, is your call.
+* **Description**: Detects a task that calls `Thread.setContextClassLoader` and does not put the old one back (#2326). The setting belongs to the thread. On a pool the next task runs with it: `ServiceLoader`, JDBC, JNDI, XML and logging look their implementations up in a class loader that task never asked for, and the thread keeps the loader and all its classes alive after the plugin or the web application is gone.
+* **Not reported**: a task that restores it in a `finally`, whether it returned or threw; a task on a thread of its own; a pool class of your own that restores it in `afterExecute`; a class loader set on another thread, whose reads nobody sees.
+* **Without the agent**: the test body counts as a task, on each worker in each round, so a body that leaves its class loader changed is reported with nothing recorded.
+* **With the agent**: each task handed to an executor is watched as well, and the finding names the `setContextClassLoader` call. On a `ThreadPoolExecutor`, a `ScheduledThreadPoolExecutor` or a `ForkJoinPool` of its own the task is reported as it ends. On any other executor, and on the common pool, which clears the setting between most tasks from JDK 25 on, it is reported once a later task began with it.
+* **Buggy Code**:
+  ```java
+  pool.submit(() -> {
+      Thread.currentThread().setContextClassLoader(plugin.classLoader());
+      return plugin.render(report);
+  });
+  ```
+* **Fixed Code**:
+  ```java
+  pool.submit(() -> {
+      Thread thread = Thread.currentThread();
+      ClassLoader before = thread.getContextClassLoader();
+      thread.setContextClassLoader(plugin.classLoader());
+      try {
+          return plugin.render(report);
+      } finally {
+          thread.setContextClassLoader(before);
+      }
+  });
+  ```
+* **Detect** (a task of your own, without the agent):
+  ```java
+  var detector = AsyncTestContext.threadContextClassLoaderLeakDetector();
+  detector.recordTaskStart();
+  try { plugin.render(report); } finally { detector.recordTaskEnd(); }
+  ```

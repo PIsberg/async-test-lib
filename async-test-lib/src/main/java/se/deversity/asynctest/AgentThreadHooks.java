@@ -20,6 +20,7 @@ import se.deversity.asynctest.diagnostics.InterruptSwallowingDetector;
 import se.deversity.asynctest.diagnostics.ThreadLeakDetector;
 import se.deversity.asynctest.diagnostics.HappensBefore;
 import se.deversity.asynctest.diagnostics.WeakInstances;
+import se.deversity.asynctest.diagnostics.ThreadContextClassLoaderLeakDetector;
 import se.deversity.asynctest.telemetry.ControlledSchedule;
 import se.deversity.asynctest.telemetry.Perturbation;
 import se.deversity.asynctest.telemetry.TelemetryRegistry;
@@ -682,6 +683,22 @@ public final class AgentThreadHooks {
     public static void threadSetDaemon(Thread receiver, boolean daemon) {
         receiver.setDaemon(daemon);
         EXPLICIT_DAEMON.put(receiver, daemon);
+    }
+
+    /**
+     * Weaves {@link Thread#setContextClassLoader(ClassLoader)}: where a task changes the class loader of the thread it
+     * runs on is what the report names when the task leaves it so (#2326). One set on another thread is only made.
+     *
+     * @param receiver the thread
+     * @param loader   its new context class loader
+     * @since 1.18.0
+     */
+    @SuppressWarnings("ReferenceEquality") // this very thread
+    public static void threadSetContextClassLoader(Thread receiver, @Nullable ClassLoader loader) {
+        receiver.setContextClassLoader(loader);
+        if (receiver == Thread.currentThread()) { // NOPMD CompareObjectsWithEquals - identity
+            ThreadContextClassLoaderLeakDetector.loaderSet();
+        }
     }
 
     /**

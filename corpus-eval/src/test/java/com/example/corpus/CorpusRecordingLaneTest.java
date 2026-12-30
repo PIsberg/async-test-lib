@@ -3048,6 +3048,38 @@ class CorpusRecordingLaneTest {
         }
     }
 
+    // --- ThreadContextClassLoaderLeak (#2326) ---------------------------------------------------
+
+    private static final ClassLoader PLUGIN =
+            new java.net.URLClassLoader("reports", new java.net.URL[0], CorpusRecordingLaneTest.class.getClassLoader());
+
+    private static void workInThePlugin(boolean putBackInTime) {
+        var detector = AsyncTestContext.threadContextClassLoaderLeakDetector();
+        Thread worker = Thread.currentThread();
+        ClassLoader before = worker.getContextClassLoader();
+        detector.recordTaskStart();
+        worker.setContextClassLoader(PLUGIN);
+        if (putBackInTime) {
+            worker.setContextClassLoader(before);
+        }
+        detector.recordTaskEnd();
+        worker.setContextClassLoader(before);
+    }
+
+    /** The worker has the plugin's class loader when the task is over. */
+    @AsyncTest(threads = THREADS, invocations = INVOCATIONS, detectAll = true)
+    void recorded_contextClassLoader_leftByTheTask() {
+        CorpusRecorder.countBodyExecution();
+        workInThePlugin(false);
+    }
+
+    /** The worker has its own again. */
+    @AsyncTest(threads = THREADS, invocations = INVOCATIONS, detectAll = true)
+    void recorded_contextClassLoader_putBackByTheTask() {
+        CorpusRecorder.countBodyExecution();
+        workInThePlugin(true);
+    }
+
     // --- FileCheckThenAct (#2034) ---------------------------------------------------------------
 
     /** Two threads each write one file if they find it missing: in step, or one after the other. */

@@ -424,5 +424,7 @@ public enum DetectorType {
     /** a CompletableFuture completed under a lock, whose dependents then ran with it held (#2327). */
     COMPLETABLE_FUTURE_COMPLETE_UNDER_LOCK,
     /** a live view of a collection used by one thread while another changes the collection behind it (#2323). */
-    UNMODIFIABLE_VIEW_BACKING_MUTATION
+    UNMODIFIABLE_VIEW_BACKING_MUTATION,
+    /** a task that leaves the context class loader of a reused thread changed (#2326). */
+    THREAD_CONTEXT_CLASSLOADER_LEAK
 }

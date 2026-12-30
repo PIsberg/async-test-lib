@@ -181,6 +181,7 @@ import se.deversity.asynctest.diagnostics.BlockingCleanerActionDetector;
 import se.deversity.asynctest.diagnostics.ConcurrentMapBlockingComputeDetector;
 import se.deversity.asynctest.diagnostics.CompletableFutureCompleteUnderLockDetector;
 import se.deversity.asynctest.diagnostics.UnmodifiableViewBackingMutationDetector;
+import se.deversity.asynctest.diagnostics.ThreadContextClassLoaderLeakDetector;
 import se.deversity.asynctest.diagnostics.FileCheckThenActDetector;
 import se.deversity.vibetags.annotations.AIAudit;
 import se.deversity.vibetags.annotations.AICallersOnly;
@@ -541,6 +542,7 @@ public final class AsyncTestContext {
     final @Nullable ConcurrentMapBlockingComputeDetector concurrentMapBlockingComputeDetector;
     final @Nullable CompletableFutureCompleteUnderLockDetector completableFutureCompleteUnderLockDetector;
     final @Nullable UnmodifiableViewBackingMutationDetector unmodifiableViewBackingMutationDetector;
+    final @Nullable ThreadContextClassLoaderLeakDetector threadContextClassLoaderLeakDetector;
 
     // ---- Agent-telemetry bridge target (1.7.0+) ----
     // Exposed via atomicityValidator() so se.deversity.asynctest.telemetry.TelemetryBridge
@@ -732,6 +734,7 @@ public final class AsyncTestContext {
         concurrentMapBlockingComputeDetector = registry.concurrentMapBlockingComputeDetector;
         completableFutureCompleteUnderLockDetector = registry.completableFutureCompleteUnderLockDetector;
         unmodifiableViewBackingMutationDetector = registry.unmodifiableViewBackingMutationDetector;
+        threadContextClassLoaderLeakDetector = registry.threadContextClassLoaderLeakDetector;
         // Agent-telemetry bridge target
         atomicityValidator                     = registry.atomicityValidator;
 
@@ -1389,6 +1392,9 @@ public final class AsyncTestContext {
         SelfGuard.Scope.bind(ctx.sharingScope);
         BodyThreadFailures.enter(ctx);
         CURRENT.set(ctx);
+        if (ctx.threadContextClassLoaderLeakDetector != null) {
+            ctx.threadContextClassLoaderLeakDetector.taskStarts("The test body", true); // ended in uninstall() (#2326)
+        }
     }
 
     /**
@@ -1400,6 +1406,7 @@ public final class AsyncTestContext {
         // intersected into the next round's lockset and could silence a real finding there, so
         // the symmetry rule covers this one exactly as it covers CURRENT. The same holds for the
         // sharing scope: one left bound would file this thread's next records under a finished run.
+        ThreadContextClassLoaderLeakDetector.bodyEnds();
         HeldLocks.clear();
         WorkerSlot.clear();
         SelfGuard.Scope.unbind();
@@ -4801,6 +4808,30 @@ public final class AsyncTestContext {
     static @Nullable BlockingCleanerActionDetector currentBlockingCleanerActionDetector() {
         AsyncTestContext context = agentContext();
         return context == null ? null : context.blockingCleanerActionDetector;
+    }
+
+    /**
+     * Returns the {@link ThreadContextClassLoaderLeakDetector} for the current test.
+     *
+     * @throws IllegalStateException if not inside {@code @AsyncTest} or {@link DetectorType#THREAD_CONTEXT_CLASSLOADER_LEAK} is not enabled
+     * @since 1.18.0
+     *
+     * @return the {@link ThreadContextClassLoaderLeakDetector} for the active {@code @AsyncTest} context
+     */
+    public static ThreadContextClassLoaderLeakDetector threadContextClassLoaderLeakDetector() {
+        return require(DetectorType.THREAD_CONTEXT_CLASSLOADER_LEAK, c -> c.threadContextClassLoaderLeakDetector);
+    }
+
+    /**
+     * {@return the {@link ThreadContextClassLoaderLeakDetector} of the run the calling thread works for, or {@code null}}
+     *
+     * <p>Same null-returning contract as {@link #currentSharedCollectionDetector()}, for woven calls
+     * that do not know a test is in progress; it follows a handed task and a started thread
+     * ({@link #agentContext}) (#2326).
+     */
+    static @Nullable ThreadContextClassLoaderLeakDetector currentThreadContextClassLoaderLeakDetector() {
+        AsyncTestContext context = agentContext();
+        return context == null ? null : context.threadContextClassLoaderLeakDetector;
     }
 
     /**

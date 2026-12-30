@@ -52,6 +52,9 @@ public final class DetectorFeeds {
     private static final Set<DetectorType> AGENT_FED = EnumSet.of(
             DetectorType.ATOMICITY_VIOLATIONS,
             DetectorType.SHARED_COLLECTIONS,
+            // Each task the run hands to an executor (#2326): the context class loader of its thread is read
+            // before and after it, and the woven setContextClassLoader names the call. The test body needs no agent.
+            DetectorType.THREAD_CONTEXT_CLASSLOADER_LEAK,
             // Every woven call on a collection or map of java.util (#2323): a receiver that is a view, such as
             // unmodifiableList, subList or keySet, is resolved to its collection through the field that holds it.
             DetectorType.UNMODIFIABLE_VIEW_BACKING_MUTATION,

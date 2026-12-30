@@ -167,6 +167,10 @@ final class LibraryReach {
                 "agent-fed since #2323 through every woven call on a collection; a firing library row "
                         + "needs a library that hands out a view of a collection it goes on changing "
                         + "without a lock, and none in the corpus was seen to");
+        unreached(DetectorType.THREAD_CONTEXT_CLASSLOADER_LEAK,
+                "agent-fed since #2326 through each task a woven call hands to an executor; a firing "
+                        + "library row needs a library that leaves the context class loader of a pool "
+                        + "thread changed, and none in the corpus was seen to");
         unreached(DetectorType.CONCURRENT_CLOSE_RACE,
                 "agent-fed since #2180 through the woven ZipFile operations and close(), and since #2200 "
                         + "a Deflater's or Inflater's; a firing "

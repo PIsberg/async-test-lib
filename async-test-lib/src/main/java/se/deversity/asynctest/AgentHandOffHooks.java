@@ -31,6 +31,7 @@ import se.deversity.asynctest.diagnostics.CarriedLocks;
 import se.deversity.asynctest.diagnostics.CompletableFutureBlockingCallbackDetector;
 import se.deversity.asynctest.diagnostics.CompletableFutureCompleteUnderLockDetector;
 import se.deversity.asynctest.diagnostics.CompletableFutureCommonPoolBlockingDetector;
+import se.deversity.asynctest.diagnostics.FunctionNames;
 import se.deversity.asynctest.diagnostics.HappensBefore;
 import se.deversity.asynctest.diagnostics.LockOrderValidator;
 import se.deversity.asynctest.diagnostics.MissedSignalDetector;
@@ -57,18 +58,6 @@ import se.deversity.asynctest.telemetry.TelemetryRegistry;
 final class AgentHandOffHooks {
 
     private AgentHandOffHooks() {
-    }
-
-    /**
-     * {@return a short name for a callback or task in a report}: the declaring class for a lambda
-     * or method reference, whose own class name is a generated one, else the simple class name.
-     */
-    private static String callbackLabel(Object function) {
-        String name = function.getClass().getName();
-        int lambda = name.indexOf("$$Lambda");
-        String owner = lambda >= 0 ? name.substring(0, lambda) : name;
-        owner = owner.substring(owner.lastIndexOf('.') + 1);
-        return lambda >= 0 ? "lambda in " + owner : owner;
     }
 
     /** {@return the pool that may cancel a task given to {@code scheduler}: the one behind a wrapper, which the program may drop} */
@@ -460,7 +449,7 @@ final class AgentHandOffHooks {
             CompletableFutureCommonPoolBlockingDetector pool =
                     AsyncTestContext.currentCfCommonPoolBlockingDetector();
             if (pool != null) {
-                pool.recordCommonPoolSubmission(this, Thread.currentThread(), callbackLabel(given()));
+                pool.recordCommonPoolSubmission(this, Thread.currentThread(), FunctionNames.of(given()));
                 commonPool = true;
             }
             return this;
@@ -519,6 +508,7 @@ final class AgentHandOffHooks {
             Object orderBefore = LockOrderValidator.taskStarting(order, submittedUnder);
             TelemetryRegistry.taskStarted(token);
             AgentConcurrencyUtilHooks.mdcAtTaskStart();
+            AgentContextHooks.taskStarts(task(), pool);
             long taskBefore = AgentConcurrencyUtilHooks.enterTask();
             HandedTask outer = AgentConcurrencyUtilHooks.COMMON_POOL_TASK.get();
             boolean entered = enterPool();
@@ -551,6 +541,7 @@ final class AgentHandOffHooks {
                 TelemetryRegistry.taskEnded();
                 AgentConcurrencyUtilHooks.leaveTask(taskBefore);
                 AgentConcurrencyUtilHooks.mdcAtTaskEnd();
+                AgentContextHooks.taskEnds();
                 LockOrderValidator.taskEnded(orderBefore);
                 AsyncTestContext.restoreLent(lentBefore);
                 ControlledSchedule.taskEnded(scheduled);
@@ -567,6 +558,7 @@ final class AgentHandOffHooks {
             Object orderBefore = LockOrderValidator.taskStarting(order, submittedUnder);
             TelemetryRegistry.taskStarted(token);
             AgentConcurrencyUtilHooks.mdcAtTaskStart();
+            AgentContextHooks.taskStarts(task(), pool);
             long taskBefore = AgentConcurrencyUtilHooks.enterTask();
             HandedTask outer = AgentConcurrencyUtilHooks.COMMON_POOL_TASK.get();
             boolean entered = enterPool();
@@ -591,6 +583,7 @@ final class AgentHandOffHooks {
                 TelemetryRegistry.taskEnded();
                 AgentConcurrencyUtilHooks.leaveTask(taskBefore);
                 AgentConcurrencyUtilHooks.mdcAtTaskEnd();
+                AgentContextHooks.taskEnds();
                 LockOrderValidator.taskEnded(orderBefore);
                 AsyncTestContext.restoreLent(lentBefore);
                 ControlledSchedule.taskEnded(scheduled);
@@ -607,6 +600,7 @@ final class AgentHandOffHooks {
             Object orderBefore = LockOrderValidator.taskStarting(order, submittedUnder);
             TelemetryRegistry.taskStarted(token);
             AgentConcurrencyUtilHooks.mdcAtTaskStart();
+            AgentContextHooks.taskStarts(task(), pool);
             long taskBefore = AgentConcurrencyUtilHooks.enterTask();
             HandedTask outer = AgentConcurrencyUtilHooks.COMMON_POOL_TASK.get();
             boolean entered = enterPool();
@@ -631,6 +625,7 @@ final class AgentHandOffHooks {
                 TelemetryRegistry.taskEnded();
                 AgentConcurrencyUtilHooks.leaveTask(taskBefore);
                 AgentConcurrencyUtilHooks.mdcAtTaskEnd();
+                AgentContextHooks.taskEnds();
                 LockOrderValidator.taskEnded(orderBefore);
                 AsyncTestContext.restoreLent(lentBefore);
                 ControlledSchedule.taskEnded(scheduled);
@@ -737,10 +732,10 @@ final class AgentHandOffHooks {
             CompletableFutureBlockingCallbackDetector callbacks =
                     AsyncTestContext.currentCfBlockingCallbackDetector();
             if (callbacks != null) {
-                callbacks.recordEnterCallback(callbackLabel(callback()), Thread.currentThread());
+                callbacks.recordEnterCallback(FunctionNames.of(callback()), Thread.currentThread());
             }
             if (CompletableFutureCompleteUnderLockDetector.completesUnderLock()) { // it runs inside the complete (#2327)
-                CompletableFutureCompleteUnderLockDetector.dependentStarts(callbackLabel(callback()), callback().getClass());
+                CompletableFutureCompleteUnderLockDetector.dependentStarts(FunctionNames.of(callback()), callback().getClass());
             }
             return lentBefore;
         }
@@ -1105,6 +1100,7 @@ final class AgentHandOffHooks {
             Object orderBefore = LockOrderValidator.taskStarting(order, null); // nobody waits for it
             TelemetryRegistry.taskStarted(token);
             AgentConcurrencyUtilHooks.mdcAtTaskStart();
+            AgentContextHooks.taskStarts(task, pool);
             long taskBefore = AgentConcurrencyUtilHooks.enterTask();
             RepeatedTask outer = RUNNING_REPEATED.get();
             RUNNING_REPEATED.set(this);
@@ -1129,6 +1125,7 @@ final class AgentHandOffHooks {
                 TelemetryRegistry.taskEnded();
                 AgentConcurrencyUtilHooks.leaveTask(taskBefore);
                 AgentConcurrencyUtilHooks.mdcAtTaskEnd();
+                AgentContextHooks.taskEnds();
                 LockOrderValidator.taskEnded(orderBefore);
                 AsyncTestContext.restoreLent(lentBefore);
             }

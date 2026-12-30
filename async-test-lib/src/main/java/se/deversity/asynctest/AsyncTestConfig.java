@@ -499,6 +499,8 @@ public final class AsyncTestConfig {
     public final boolean detectCompletableFutureCompleteUnderLock;
     /** Whether {@link DetectorType#UNMODIFIABLE_VIEW_BACKING_MUTATION} is enabled for this run. */
     public final boolean detectUnmodifiableViewBackingMutation;
+    /** Whether {@link DetectorType#THREAD_CONTEXT_CLASSLOADER_LEAK} is enabled for this run. */
+    public final boolean detectThreadContextClassLoaderLeak;
 
     // ---- Benchmarking ----
     /** Resolved value of {@link AsyncTest#enableBenchmarking()} for this run. */
@@ -719,6 +721,7 @@ public final class AsyncTestConfig {
         detectConcurrentMapBlockingCompute = enabled.contains(DetectorType.CONCURRENT_MAP_BLOCKING_COMPUTE);
         detectCompletableFutureCompleteUnderLock = enabled.contains(DetectorType.COMPLETABLE_FUTURE_COMPLETE_UNDER_LOCK);
         detectUnmodifiableViewBackingMutation = enabled.contains(DetectorType.UNMODIFIABLE_VIEW_BACKING_MUTATION);
+        detectThreadContextClassLoaderLeak = enabled.contains(DetectorType.THREAD_CONTEXT_CLASSLOADER_LEAK);
         enableBenchmarking             = b.enableBenchmarking;
         benchmarkRegressionThreshold   = b.benchmarkRegressionThreshold;
         failOnBenchmarkRegression      = b.failOnBenchmarkRegression;
@@ -2086,6 +2089,13 @@ public final class AsyncTestConfig {
          * @since 1.18.0
          */
         public Builder detectUnmodifiableViewBackingMutation(boolean v) { return flag(DetectorType.UNMODIFIABLE_VIEW_BACKING_MUTATION, v); }
+        /**
+         * Sets {@link AsyncTestConfig#detectThreadContextClassLoaderLeak}.
+         * @param v the value to use
+         * @return this builder
+         * @since 1.18.0
+         */
+        public Builder detectThreadContextClassLoaderLeak(boolean v) { return flag(DetectorType.THREAD_CONTEXT_CLASSLOADER_LEAK, v); }
         /**
          * Sets {@link AsyncTestConfig#enableBenchmarking}.
          * @param v the value to use
