@@ -41,14 +41,17 @@ class Consumer1_0_0FeaturesTest {
 
     @Test
     void preset_enum_public_values_present() {
-        assertEquals(5, Preset.values().length,
-            "Preset enum is part of the public API and must expose ALL/STRICT/ESSENTIALS/CI_FAST/NONE");
-        // Spot-check each by name to catch accidental renames.
+        // By name: a renamed or removed constant breaks this file's compilation, a new one (#2335) breaks nothing.
         assertNotNull(Preset.ALL);
         assertNotNull(Preset.STRICT);
         assertNotNull(Preset.ESSENTIALS);
         assertNotNull(Preset.CI_FAST);
         assertNotNull(Preset.NONE);
+        assertNotNull(Preset.CI_GATE);
+        assertNotNull(Preset.VIRTUAL_THREADS);
+        assertNotNull(Preset.IO_AND_RESOURCES);
+        assertNotNull(Preset.CRYPTO_AND_SECURITY);
+        assertNotNull(Preset.KOTLIN);
         assertTrue(Preset.ALL.isAll());
         assertTrue(Preset.STRICT.isAll());
         assertFalse(Preset.ESSENTIALS.isAll());
