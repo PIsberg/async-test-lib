@@ -288,7 +288,7 @@ public class ConcurrencyRunner {
         // a ConcurrentHashMap hit after the first invocation per JVM.
         LicenseGuard.check(config);
 
-        UninstrumentedRounds.after(config, invocationContext.getExecutable().getName(),
+        UninstrumentedRounds.after(config, displayNameOf(invocationContext.getExecutable()),
                 pass -> execute(invocationContext, config, pass));
     }
 
@@ -334,7 +334,7 @@ public class ConcurrencyRunner {
         // regardless of how many report/gate call sites need the result — see the
         // RunReporter.Phase2Analysis Javadoc.
         RunReporter.Phase2Analysis phase2Analysis = new RunReporter.Phase2Analysis(phase2Context,
-                invocationContext.getExecutable().getName(), pass.watched());
+                displayNameOf(invocationContext.getExecutable()), pass.watched());
 
         // Phase 1 + Phase 3 detectors — grouped in a value-holder to avoid
         // long parameter lists in helper methods. Passing phase2Context lets these
@@ -365,7 +365,7 @@ public class ConcurrencyRunner {
                 : null;
 
         announceBlindSpots(config, telemetryTarget != null, virtualWorkers,
-                invocationContext.getExecutable().getName());
+                displayNameOf(invocationContext.getExecutable()));
 
         validateMemoryModelIfRequested();
 
@@ -382,6 +382,8 @@ public class ConcurrencyRunner {
         // setAccessible once per test, not once per invocation round
         Method testMethod = invocationContext.getExecutable();
         testMethod.setAccessible(true);
+        // What the events call the run: the name a programmatic run was given (#2349).
+        String testName = displayNameOf(testMethod);
 
         // A pool the test class closes in @AfterEach is closed after analysis, so the "never shut
         // down" verdict waits for afterTeardown when JUnit will call it (#996), and so does the
@@ -447,7 +449,7 @@ public class ConcurrencyRunner {
                 ? null
                 : new java.util.Random(runSeed);
         if (pass.watched()) {
-            narrateRunConfig(config, testMethod.getName(), actualThreads, virtualWorkers,
+            narrateRunConfig(config, testName, actualThreads, virtualWorkers,
                     timeoutMultiplier, effectiveTimeoutMs, runSeed, serial != null);
         }
         long currentSeed = 0L;
@@ -487,7 +489,7 @@ public class ConcurrencyRunner {
         // throws: without a usable JFR it returns null and the detector keeps its recorded feed.
         @Nullable JfrPinningStream pinningStream = (pinningTarget != null && workerThreadIds != null)
                 ? JfrPinningStream.start(pinningTarget, workerThreadIds, phase2Context.spawnedThreadIds(),
-                        testMethod.getName())
+                        testName)
                 : null;
         phase2Analysis.drainBeforeAnalysis(pinningStream);
 
@@ -505,7 +507,7 @@ public class ConcurrencyRunner {
                         + "as overlapping, so an ordinary @Test beside a run would be taken as its own\" "
                         + "hint=\"run the suite that needs the option serially, with parallel execution "
                         + "disabled; @Isolated or same_thread modes do not lift this\"",
-                        testMethod.getName());
+                        testName);
             }
         }
 
@@ -598,7 +600,7 @@ public class ConcurrencyRunner {
                 AsyncTestListenerRegistry.fireInvocationStarted(i, actualThreads);
                 long roundStartNanos = System.nanoTime();
                 log.debug("runner.round.start test={} round={} seed={} remainingMs={}",
-                    testMethod.getName(), i, currentSeed, remainingMs);
+                    testName, i, currentSeed, remainingMs);
                 // A failing before-hook fails the round but still gets its after-hooks, as JUnit
                 // runs @AfterEach after a failing @BeforeEach: a hook that opened something before it
                 // threw is cleaned up (#1477). The workers never start for that round.
@@ -637,18 +639,18 @@ public class ConcurrencyRunner {
                         }
                         if (log.isDebugEnabled()) {
                             log.debug("runner.interrupt test={} round={} target={} delivered={} site=\"{}\"",
-                                testMethod.getName(), i, interrupts.target(), interrupts.landed(),
+                                testName, i, interrupts.target(), interrupts.landed(),
                                 interrupts.siteOrNone());
                         }
                     }
                     // First, so a worker of a timed-out round still waiting for a turn is released
                     // before the quiesce below waits for it to stop.
                     if (schedule != null) {
-                        lastSchedule = closeSchedule(schedule, testMethod.getName(), i, currentSeed);
+                        lastSchedule = closeSchedule(schedule, testName, i, currentSeed);
                         unscheduled = unscheduled.plus(lastSchedule);
                         if (lastSchedule.steps() == 0 && !unpointedLogged) {
                             unpointedLogged = true;
-                            announceUnpointedSchedule(testMethod.getName());
+                            announceUnpointedSchedule(testName);
                         }
                     }
                     // Quiesce before teardown when the round failed. RoundRunner.run
@@ -667,7 +669,7 @@ public class ConcurrencyRunner {
                 }
                 long roundDurationMs = TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - roundStartNanos);
                 log.debug("runner.round.done test={} round={} seed={} durationMs={}",
-                    testMethod.getName(), i, currentSeed, roundDurationMs);
+                    testName, i, currentSeed, roundDurationMs);
                 AsyncTestListenerRegistry.fireInvocationCompleted(i, roundDurationMs);
 
                 if (benchmarkRecorder != null) {
@@ -760,14 +762,14 @@ public class ConcurrencyRunner {
             AbandonedWorkers.remember(rounds.stillInBody(), displayNameOf(testMethod));
             // After the executor is down, so no producer is left to publish behind the flush.
             if (telemetryBridge != null) {
-                detachTelemetry(telemetryBridge, testMethod.getName());
+                detachTelemetry(telemetryBridge, testName);
             }
-            announceUntrackedArrayAccesses(phase2Context.untrackedArrayAccesses(), testMethod.getName());
-            announceLocksetOverflows(phase2Context.locksetOverflows(), testMethod.getName());
-            announceUnreadablePool(phase2Context.unreadablePool(), testMethod.getName());
-            announceUnreadableAtomicHolder(phase2Context.unreadableAtomicHolder(), testMethod.getName());
+            announceUntrackedArrayAccesses(phase2Context.untrackedArrayAccesses(), testName);
+            announceLocksetOverflows(phase2Context.locksetOverflows(), testName);
+            announceUnreadablePool(phase2Context.unreadablePool(), testName);
+            announceUnreadableAtomicHolder(phase2Context.unreadableAtomicHolder(), testName);
             if (pinningStream != null) {
-                closePinningStream(pinningStream, testMethod.getName());
+                closePinningStream(pinningStream, testName);
             }
             if (benchmarkRecorder != null) {
                 benchmarkRegression = completeBenchmark(benchmarkRecorder);
@@ -789,7 +791,7 @@ public class ConcurrencyRunner {
         if (!pass.watched()) {
             return;
         }
-        DormantDetectors.announce(phase2Context.namedAndNeverAskedFor(), testMethod.getName(),
+        DormantDetectors.announce(phase2Context.namedAndNeverAskedFor(), testName,
                 TelemetryRegistry.isRunning() || TelemetryRegistry.agentArguments() != null);
         RunReporter.analyzeAndGate(config, testMethod, phase2Analysis);
         if (heldForTeardown) {
@@ -799,7 +801,7 @@ public class ConcurrencyRunner {
         if (benchmarkRegression != null) {
             throw benchmarkRegression;
         }
-        RunReporter.printLine(SerialBodies.passedLine(serial, config, testMethod.getName(), actualThreads));
+        RunReporter.printLine(SerialBodies.passedLine(serial, config, testName, actualThreads));
     }
 
     /** {@return whether the runner picked this run's seed, so the user does not know it yet} */
@@ -885,7 +887,7 @@ public class ConcurrencyRunner {
         log.warn("runner.carriers.held test={} heldBy={} hint=\"no virtual thread can start because threads "
                 + "of that earlier test are still running, so this run uses platform threads; make that "
                 + "test's spin loop end or park, or set useVirtualThreads = false on it\"",
-            testMethod.getName(), String.join(",", holders));
+            displayNameOf(testMethod), String.join(",", holders));
         return false;
     }
 
@@ -2271,7 +2273,7 @@ public class ConcurrencyRunner {
                         + "hint=\"a worker is still running (likely uninterruptible user "
                         + "code); detector reports below may be missing its last accesses; "
                         + "raise -D{} if the code just unwinds slowly\"",
-                    testMethod.getName(), graceMs, QUIESCE_GRACE_PROPERTY);
+                    displayNameOf(testMethod), graceMs, QUIESCE_GRACE_PROPERTY);
                 logSurvivingWorkerStacks(liveWorkers);
             }
         } catch (InterruptedException e) {

@@ -52,15 +52,11 @@ import java.util.Optional;
  * exactly as an annotated test does from {@code @BeforeAll}.
  *
  * <p><strong>Identity.</strong> The engine names a run after the method it executes. A body has
- * no method, so every programmatic run is reported as
- * {@code se.deversity.asynctest.AsyncTestRunner$BodyHolder#} plus {@code name} (defaulting to {@code #run}): in
- * the {@code runner.*} log events, in the {@code failOn} message, and as the test id the finding
- * baseline is keyed on. Passing a distinct {@code name} gives each programmatic run its own
- * baseline and report identity.
- * {@code name} is carried into the engine's events, {@code failOn} message, and baseline id.
- * Each distinct {@code name} is baselined independently in that JVM.
- * Calling the two-argument {@link #run(AsyncTestConfig, Body)} uses {@code "run"} as the name,
- * preserving {@code AsyncTestRunner$BodyHolder#run} as the default identity.
+ * no method, so a programmatic run is called {@code name}, or {@code run} from the two-argument
+ * {@link #run(AsyncTestConfig, Body)}. The {@code runner.*} log events say {@code test=} plus that
+ * name. The {@code failOn} message and the finding baseline put the class in front:
+ * {@code se.deversity.asynctest.AsyncTestRunner$BodyHolder#name}. So a distinct {@code name} gives
+ * each programmatic run its own log lines, report identity and baseline.
  *
  * <p><strong>Thread safety.</strong> {@link #run} may be called from any thread. Two calls
  * running at the same time in one JVM behave as two annotated tests running at the same time:
@@ -117,11 +113,10 @@ public final class AsyncTestRunner {
     }
 
     /**
-     * Runs {@code body} under {@code config} with a caller-chosen name for the log.
+     * Runs {@code body} under {@code config} with a caller-chosen name.
      *
      * @param name what to call this run in the {@code runner.*} log events, the {@code failOn}
      *     message, and the baseline id (see the class Javadoc)
-     *     for this programmatic run (see the class Javadoc)
      * @param config threads, rounds, timeout, detectors and the {@code failOn} gate
      * @param body the code under test, invoked {@code threads x invocations} times in total
      * @return the findings this run reported, already unregistered from the listener registry
@@ -136,7 +131,7 @@ public final class AsyncTestRunner {
         Objects.requireNonNull(body, "body");
         BodyHolder holder = new BodyHolder(body);
         ReflectiveInvocationContext<Method> context = new BodyInvocationContext(holder);
-        // The one place the caller's name is visible: the engine's own events say test=run.
+        // Says that the run was started here and not by an annotation; the engine's events follow as test=<name>.
         log.debug("runner.programmatic name={} threads={} invocations={} failOn={}",
                 name, config.threads, config.invocations, config.failOn);
         // Collect around the run and close in the same frame that opened it, on every exit

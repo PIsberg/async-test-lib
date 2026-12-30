@@ -95,6 +95,9 @@ Releases 1.13.2 and older are in [CHANGELOG-ARCHIVE.md](CHANGELOG-ARCHIVE.md).
 
 ### Fixed
 
+- **A named programmatic run has its name in the log** (#2349). Every `runner.*` event of `AsyncTestRunner.run("checkoutRace", ...)` said
+  `test=run`, so two such runs in one log could not be told apart, although the javadoc promised the name. They say
+  `test=checkoutRace` now. A run without a name, and an annotated test, log what they did.
 - **`MISSED_SIGNAL` on a correct polling loop, with `-javaagent:`.** A loop around a wait in another class is recognized once that class
   loads, by weaving the caller again (#715). With the agent started by `-javaagent:` the JVM never handed a loaded class to it a second
   time, so only a runtime attach had this. The startup agent now registers for it too.
