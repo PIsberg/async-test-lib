@@ -507,6 +507,8 @@ public final class AsyncTestConfig {
     public final boolean detectSharedSslEngine;
     /** Whether {@link DetectorType#LOCK_SUPPORT_MISUSE} is enabled for this run. */
     public final boolean detectLockSupportMisuse;
+    /** Whether {@link DetectorType#ATOMIC_REFERENCE_VALUE_IDENTITY_CAS} is enabled for this run. */
+    public final boolean detectAtomicReferenceValueIdentityCas;
 
     // ---- Benchmarking ----
     /** Resolved value of {@link AsyncTest#enableBenchmarking()} for this run. */
@@ -731,6 +733,7 @@ public final class AsyncTestConfig {
         detectCleanerSelfReferenceLeak = enabled.contains(DetectorType.CLEANER_SELF_REFERENCE_LEAK);
         detectSharedSslEngine = enabled.contains(DetectorType.SHARED_SSL_ENGINE);
         detectLockSupportMisuse = enabled.contains(DetectorType.LOCK_SUPPORT_MISUSE);
+        detectAtomicReferenceValueIdentityCas = enabled.contains(DetectorType.ATOMIC_REFERENCE_VALUE_IDENTITY_CAS);
         enableBenchmarking             = b.enableBenchmarking;
         benchmarkRegressionThreshold   = b.benchmarkRegressionThreshold;
         failOnBenchmarkRegression      = b.failOnBenchmarkRegression;
@@ -2126,6 +2129,13 @@ public final class AsyncTestConfig {
          * @since 1.18.0
          */
         public Builder detectLockSupportMisuse(boolean v) { return flag(DetectorType.LOCK_SUPPORT_MISUSE, v); }
+        /**
+         * Sets {@link AsyncTestConfig#detectAtomicReferenceValueIdentityCas}.
+         * @param v the value to use
+         * @return this builder
+         * @since 1.18.0
+         */
+        public Builder detectAtomicReferenceValueIdentityCas(boolean v) { return flag(DetectorType.ATOMIC_REFERENCE_VALUE_IDENTITY_CAS, v); }
         /**
          * Sets {@link AsyncTestConfig#enableBenchmarking}.
          * @param v the value to use

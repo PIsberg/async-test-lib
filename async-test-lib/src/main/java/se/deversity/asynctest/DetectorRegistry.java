@@ -176,6 +176,7 @@ import se.deversity.asynctest.diagnostics.ThreadContextClassLoaderLeakDetector;
 import se.deversity.asynctest.diagnostics.CleanerSelfReferenceLeakDetector;
 import se.deversity.asynctest.diagnostics.SharedSslEngineDetector;
 import se.deversity.asynctest.diagnostics.LockSupportMisuseDetector;
+import se.deversity.asynctest.diagnostics.AtomicReferenceValueIdentityCasDetector;
 import se.deversity.asynctest.diagnostics.FileCheckThenActDetector;
 import se.deversity.vibetags.annotations.AIContext;
 import se.deversity.vibetags.annotations.AIThreadSafe;
@@ -428,6 +429,7 @@ final class DetectorRegistry {
     final @Nullable CleanerSelfReferenceLeakDetector cleanerSelfReferenceLeakDetector;
     final @Nullable SharedSslEngineDetector sharedSslEngineDetector;
     final @Nullable LockSupportMisuseDetector lockSupportMisuseDetector;
+    final @Nullable AtomicReferenceValueIdentityCasDetector atomicReferenceValueIdentityCasDetector;
 
     /** The run's selection, read by {@link #create} while the constructor runs. */
     private final Set<DetectorType> enabled;
@@ -692,6 +694,7 @@ final class DetectorRegistry {
         cleanerSelfReferenceLeakDetector = create(DetectorType.CLEANER_SELF_REFERENCE_LEAK, CleanerSelfReferenceLeakDetector::new);
         sharedSslEngineDetector = create(DetectorType.SHARED_SSL_ENGINE, SharedSslEngineDetector::new);
         lockSupportMisuseDetector = create(DetectorType.LOCK_SUPPORT_MISUSE, LockSupportMisuseDetector::new);
+        atomicReferenceValueIdentityCasDetector = create(DetectorType.ATOMIC_REFERENCE_VALUE_IDENTITY_CAS, AtomicReferenceValueIdentityCasDetector::new);
     }
 
     /**
@@ -1350,6 +1353,9 @@ final class DetectorRegistry {
         ifIssue(lockSupportMisuseDetector,
                 LockSupportMisuseDetector::analyze,
                 LockSupportMisuseDetector.Report::hasIssues, out);
+        ifIssue(atomicReferenceValueIdentityCasDetector,
+                AtomicReferenceValueIdentityCasDetector::analyze,
+                AtomicReferenceValueIdentityCasDetector.Report::hasIssues, out);
 
         lastGrades = out.grades();
         lastSeverities = out.severities();

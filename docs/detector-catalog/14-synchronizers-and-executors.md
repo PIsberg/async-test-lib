@@ -345,3 +345,39 @@ buggy shape fires, the correct twin stays silent.
   LockSupport.park();
   detector.recordParkReturned();
   ```
+
+### 177. AtomicReference Compare-and-Set by Value
+* **Severity**: `HIGH`
+* **Trust tier**: **verdict**: the swap was made and refused, the object there equals the one expected, and that one was never in a reference, so it was not read from one. The evidence class is `OBSERVED`.
+* **Description**: Detects a `compareAndSet` that expects a value and not the object that is there (#2332). `AtomicReference` compares with `==`. Two boxes of 1000, or a text from a file and the literal it equals, are two objects, so the swap fails: a single one is lost, and a loop that boxes its expectation again on each round never ends. It passes its tests, because `Integer.valueOf` hands out one object for each number from -128 to 127 and equal literals are one object.
+* **Not reported**: a swap that expects an object that was in a reference before, whether the program read it there or stored it itself: a correct loop fails that way when another thread stores an equal value in between. So a constant that was in the reference earlier, such as the literal `"NEW"`, is not reported when an equal text took its place. Neither is a swap that worked because the number is a small one, nor one whose stamp or mark did not match either.
+* **What is looked at**: the boxes, `String`, `BigInteger`, `BigDecimal`, `UUID`, the `java.time` values, and an `Optional` of one of these. The `equals` of the program's own classes is never called. The report names the type and never the value.
+* **With the agent** (`fields=true`, which weaves the atomics): every compare-and-set and exchange of an `AtomicReference`, `AtomicReferenceArray`, `AtomicStampedReference` or `AtomicMarkableReference` is watched, except the forms with plain memory semantics. A field reached through an `AtomicReferenceFieldUpdater` or a `VarHandle` is not: it can also be written with no call to see.
+* **Buggy Code**:
+  ```java
+  AtomicReference<Integer> count = new AtomicReference<>(0);
+
+  void increment() {
+      int seen;
+      do {
+          seen = count.get();                        // unboxed
+      } while (!count.compareAndSet(seen, seen + 1)); // boxed again: another object from 128 on
+  }
+  ```
+* **Fixed Code**:
+  ```java
+  AtomicInteger count = new AtomicInteger();
+  void increment() { count.incrementAndGet(); }
+
+  // or keep the object:
+  Integer seen = ref.get();
+  ref.compareAndSet(seen, seen + 1);
+  ```
+* **Detect** (without the agent):
+  ```java
+  var detector = AsyncTestContext.atomicReferenceValueIdentityCasDetector();
+  detector.recordInReference(count.get());
+  if (!count.compareAndSet(expected, next)) {
+      detector.recordRefused("AtomicReference", expected, count.get());
+  }
+  ```

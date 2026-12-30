@@ -181,6 +181,9 @@ final class LibraryReach {
         unreached(DetectorType.LOCK_SUPPORT_MISUSE,
                 "agent-fed since #2331 through every woven LockSupport.park; a firing library row needs "
                         + "a library that parks with a lock held, and none in the corpus was seen to");
+        unreached(DetectorType.ATOMIC_REFERENCE_VALUE_IDENTITY_CAS,
+                "agent-fed since #2332 through every woven AtomicReference swap; a firing library row "
+                        + "needs a library that swaps by value, and none in the corpus was seen to");
         unreached(DetectorType.CONCURRENT_CLOSE_RACE,
                 "agent-fed since #2180 through the woven ZipFile operations and close(), and since #2200 "
                         + "a Deflater's or Inflater's; a firing "

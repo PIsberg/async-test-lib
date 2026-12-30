@@ -1,6 +1,7 @@
 package se.deversity.asynctest.telemetry;
 
 import se.deversity.asynctest.AgentConcurrencyUtilHooks;
+import se.deversity.asynctest.AgentSwapHooks;
 import se.deversity.asynctest.AgentCoroutineHooks;
 import se.deversity.asynctest.AgentDeadlineHooks;
 import se.deversity.asynctest.AgentPoolHooks;
@@ -6297,6 +6298,7 @@ public final class TelemetryRegistry {
     public static void setAtomicReference(AtomicReference<Object> slot, @Nullable Object value) {
         AgentConcurrencyUtilHooks.atomicReferenceStored(slot, value);
         ControlledSchedule.point();
+        AgentSwapHooks.storing(slot, value);
         ownershipOffered(value, slot);
         slotStored(slot, value);
         ABAProblemDetector.AgentSlot aba = AgentConcurrencyUtilHooks.abaSlot(slot);
@@ -6318,6 +6320,7 @@ public final class TelemetryRegistry {
     public static void lazySetAtomicReference(AtomicReference<Object> slot, @Nullable Object value) {
         AgentConcurrencyUtilHooks.atomicReferenceStored(slot, value);
         ControlledSchedule.point();
+        AgentSwapHooks.storing(slot, value);
         ownershipOffered(value, slot);
         slotStored(slot, value);
         ABAProblemDetector.AgentSlot aba = AgentConcurrencyUtilHooks.abaSlot(slot);
@@ -6339,6 +6342,7 @@ public final class TelemetryRegistry {
     public static void setReleaseAtomicReference(AtomicReference<Object> slot, @Nullable Object value) {
         AgentConcurrencyUtilHooks.atomicReferenceStored(slot, value);
         ControlledSchedule.point();
+        AgentSwapHooks.storing(slot, value);
         ownershipOffered(value, slot);
         slotStored(slot, value);
         ABAProblemDetector.AgentSlot aba = AgentConcurrencyUtilHooks.abaSlot(slot);
@@ -6413,6 +6417,7 @@ public final class TelemetryRegistry {
         AgentConcurrencyUtilHooks.atomicSwapped(slot);
         ControlledSchedule.point();
         Object released = HappensBefore.releasedSoFar(slot, SLOT_VALUE);
+        AgentSwapHooks.storing(slot, value);
         slotStored(slot, value);
         ABAProblemDetector.AgentSlot aba = AgentConcurrencyUtilHooks.abaSlot(slot);
         Object previous = aba == null ? slot.getAndSet(value) : aba.getAndSet(slot, value);
@@ -7024,10 +7029,13 @@ public final class TelemetryRegistry {
         ControlledSchedule.point();
         ownershipOffered(update, slot);
         ownershipRefused(update, slot); // the offer stays, its release does not: this swap publishes nothing
+        AgentSwapHooks.storing(slot, update);
         boolean swapped = ReferenceSwaps.swapAcquiring(slot, null, 0, SLOT_VALUE, AgentConcurrencyUtilHooks.abaSlot(slot), expected, update,
                 (h, s, i, e, u) -> asReference(h).compareAndExchangeAcquire(e, u) == e); // NOPMD CompareObjectsWithEquals - the slot compares by identity
         if (swapped) {
             AgentConcurrencyUtilHooks.atomicReplaced(slot);
+        } else {
+            AgentSwapHooks.refused("AtomicReference", expected, slot.getPlain());
         }
         return swapped;
     }
@@ -7127,8 +7135,13 @@ public final class TelemetryRegistry {
             @Nullable Object expected, @Nullable Object update) {
         ControlledSchedule.point();
         slotOffered(update, slots, index);
-        return ReferenceSwaps.swapAcquiring(slots, null, index, ReferenceSlots.element(index), AgentConcurrencyUtilHooks.abaSlot(slots, index), expected, update,
+        AgentSwapHooks.storing(slots, index, update);
+        boolean swapped = ReferenceSwaps.swapAcquiring(slots, null, index, ReferenceSlots.element(index), AgentConcurrencyUtilHooks.abaSlot(slots, index), expected, update,
                 (h, s, i, e, u) -> asArray(h).compareAndExchangeAcquire(i, e, u) == e); // NOPMD CompareObjectsWithEquals - the element compares by identity
+        if (!swapped) {
+            AgentSwapHooks.refused("AtomicReferenceArray", expected, slots.getPlain(index));
+        }
+        return swapped;
     }
 
     /**
@@ -7634,6 +7647,7 @@ public final class TelemetryRegistry {
     public static void setReferenceArray(AtomicReferenceArray<Object> slots, int index,
                                          @Nullable Object value) {
         ControlledSchedule.point();
+        AgentSwapHooks.storing(slots, index, value);
         slotOffered(value, slots, index);
         ReferenceSwaps.slotReleased(slots, ReferenceSlots.element(index), value);
         ABAProblemDetector.AgentSlot aba = AgentConcurrencyUtilHooks.abaSlot(slots, index);
@@ -7655,6 +7669,7 @@ public final class TelemetryRegistry {
     public static void lazySetReferenceArray(AtomicReferenceArray<Object> slots, int index,
                                              @Nullable Object value) {
         ControlledSchedule.point();
+        AgentSwapHooks.storing(slots, index, value);
         slotOffered(value, slots, index);
         ReferenceSwaps.slotReleased(slots, ReferenceSlots.element(index), value);
         ABAProblemDetector.AgentSlot aba = AgentConcurrencyUtilHooks.abaSlot(slots, index);
@@ -7676,6 +7691,7 @@ public final class TelemetryRegistry {
     public static void setReleaseReferenceArray(AtomicReferenceArray<Object> slots, int index,
                                                 @Nullable Object value) {
         ControlledSchedule.point();
+        AgentSwapHooks.storing(slots, index, value);
         slotOffered(value, slots, index);
         ReferenceSwaps.slotReleased(slots, ReferenceSlots.element(index), value);
         ABAProblemDetector.AgentSlot aba = AgentConcurrencyUtilHooks.abaSlot(slots, index);
@@ -7735,6 +7751,7 @@ public final class TelemetryRegistry {
     public static @Nullable Object getAndSetReferenceArrayIgnored(AtomicReferenceArray<Object> slots, int index,
             @Nullable Object value) {
         ControlledSchedule.point();
+        AgentSwapHooks.storing(slots, index, value);
         return ReferenceSwaps.replace(slots, null, index, ReferenceSlots.element(index),
                 AgentConcurrencyUtilHooks.abaSlot(slots, index), value, true, true,
                 (h, s, i, v) -> asArray(h).getAndSet(i, v));
@@ -8240,6 +8257,9 @@ public final class TelemetryRegistry {
             }
             return;
         }
+        if (ReferenceSwaps.isPlain(slot)) {
+            AgentSwapHooks.replacing(slot.getReference(), value);
+        }
         HappensBefore.releasePair(slot, SLOT_VALUE, value, stamp);
         if (aba == null) {
             slot.set(value, stamp);
@@ -8400,6 +8420,9 @@ public final class TelemetryRegistry {
         ControlledSchedule.point();
         if (ReferenceSwaps.isPlain(slot) && slot.compareAndSet(value, value, mark, mark)) {
             return; // the pair that is there: nothing is stored, as in setStampedReference
+        }
+        if (ReferenceSwaps.isPlain(slot)) {
+            AgentSwapHooks.replacing(slot.getReference(), value);
         }
         HappensBefore.releasePair(slot, SLOT_VALUE, value, ReferenceSwaps.stampOf(mark));
         slot.set(value, mark);

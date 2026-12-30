@@ -432,5 +432,7 @@ public enum DetectorType {
     /** an SSLEngine that two threads wrap with, or unwrap with, at the same time (#2328). */
     SHARED_SSL_ENGINE,
     /** a LockSupport.park with a lock held, or in a loop that spins on an interrupt nobody clears (#2331). */
-    LOCK_SUPPORT_MISUSE
+    LOCK_SUPPORT_MISUSE,
+    /** a compare-and-set of an AtomicReference that failed on an equal value which is another object (#2332). */
+    ATOMIC_REFERENCE_VALUE_IDENTITY_CAS
 }

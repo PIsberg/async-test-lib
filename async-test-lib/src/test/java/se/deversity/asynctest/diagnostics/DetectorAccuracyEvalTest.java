@@ -5830,4 +5830,30 @@ class DetectorAccuracyEvalTest {
 
         assertFalse(report.hasIssues(), "nobody is kept out: " + report);
     }
+
+    /** Records a swap that expected {@code expected} and found an equal number in another box. */
+    private static AtomicReferenceValueIdentityCasDetector swapLostWith(Long expected, boolean readBefore) {
+        var detector = new AtomicReferenceValueIdentityCasDetector();
+        if (readBefore) {
+            detector.recordInReference(expected);
+        }
+        detector.recordRefused("AtomicReference", expected, Long.valueOf(1000));
+        return detector;
+    }
+
+    @Test
+    @DisplayName("AtomicReference: a swap that expects a new box (true positive)")
+    void atomicReferenceValueIdentityCasFiresOnANewBox() {
+        var report = swapLostWith(Long.valueOf(1000), false).analyze();
+
+        assertTrue(report.hasIssues(), "no retry with it wins: " + report);
+    }
+
+    @Test
+    @DisplayName("AtomicReference: a swap that expects the object it read (true negative)")
+    void atomicReferenceValueIdentityCasStaysSilentOnTheObjectRead() {
+        var report = swapLostWith(Long.valueOf(1000), true).analyze();
+
+        assertFalse(report.hasIssues(), "it was replaced by an equal one since: " + report);
+    }
 }

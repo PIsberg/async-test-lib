@@ -10,6 +10,12 @@ Releases 1.13.2 and older are in [CHANGELOG-ARCHIVE.md](CHANGELOG-ARCHIVE.md).
 
 ### Added
 
+- **`ATOMIC_REFERENCE_VALUE_IDENTITY_CAS`: a `compareAndSet` that fails on an equal value** (#2332). `AtomicReference` compares the
+  object, so a swap that expects a freshly boxed 1000 or a text read from a file fails although the value is there, and works in tests
+  with small numbers and literals. `AtomicReferenceValueIdentityCasDetector` reports a refused swap whose expected object equals the one
+  there and was never in a reference (HIGH), so a correct loop that loses to an equal value stays silent. Fed, with `fields=true`, by the
+  woven `AtomicReference`, `AtomicReferenceArray`, `AtomicStampedReference` and `AtomicMarkableReference`. VERDICT on `OBSERVED`.
+  Catalog entry 177.
 - **`LOCK_SUPPORT_MISUSE`: a `LockSupport.park` with a lock held, or in a loop that spins on an interrupt** (#2331). `park` releases no
   lock, unlike `wait` and `await`, and returns at once without clearing an interrupt, unlike `sleep`. `LockSupportMisuseDetector`
   reports a park under a lock the thread really holds (MEDIUM, HIGH when it has not returned at the end of the run) and three calls in

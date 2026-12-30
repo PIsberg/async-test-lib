@@ -529,6 +529,11 @@ class StructuredViolationCoverageTest {
                 }
                 return d.analyze();
             }),
+            new Path("AtomicReferenceValueIdentityCasDetector", "a swap that expects an equal number", () -> {
+                var d = new AtomicReferenceValueIdentityCasDetector();
+                d.recordRefused("AtomicReference", Long.valueOf(1000), Long.valueOf(1000));
+                return d.analyze();
+            }),
             new Path("UnreachableMaxPoolSizeDetector", "a backlog on an unbounded queue", () -> {
                 var d = new UnreachableMaxPoolSizeDetector();
                 var gate = new java.util.concurrent.CountDownLatch(1);

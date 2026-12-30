@@ -2,6 +2,7 @@ package se.deversity.asynctest.telemetry;
 
 import org.jspecify.annotations.Nullable;
 import se.deversity.asynctest.AgentConcurrencyUtilHooks;
+import se.deversity.asynctest.AgentSwapHooks;
 import se.deversity.asynctest.diagnostics.ABAProblemDetector;
 import se.deversity.asynctest.diagnostics.HappensBefore;
 
@@ -24,16 +25,23 @@ final class ReferenceSwaps {
     enum ReferenceIn {
 
         /** An {@code AtomicReference}. */
-        ATOMIC,
+        ATOMIC("AtomicReference"),
 
         /** An element of an {@code AtomicReferenceArray}. */
-        ELEMENT,
+        ELEMENT("AtomicReferenceArray"),
 
         /** A field an updater or a {@code VarHandle} reaches. */
-        FIELD,
+        FIELD(null),
 
         /** An array element a {@code VarHandle} reaches, or a static field, for which its handle stands. */
-        HANDLED;
+        HANDLED(null);
+
+        /** The class that holds it, for a report; {@code null} when it can also be stored into with no call to see. */
+        final @Nullable String container;
+
+        ReferenceIn(@Nullable String container) {
+            this.container = container;
+        }
 
         /**
          * {@return whether the slot, a named one, refuses a swap whatever it holds, with an exception} An atomic takes
@@ -108,6 +116,13 @@ final class ReferenceSwaps {
                     slotAcquired(holder, field, seen, released);
                 }
                 held = seen == expected; // NOPMD CompareObjectsWithEquals - the slot compares by identity
+                if (kind.container != null) {
+                    if (held) {
+                        AgentSwapHooks.replacing(seen, update);
+                    } else {
+                        AgentSwapHooks.refused(kind.container, expected, seen);
+                    }
+                }
             }
             if ((held || kind.refuses(holder, selector, expected, update))
                     && swapOnce(kind, holder, selector, index, field, aba, expected, update, reads, released, swap)) {
@@ -290,11 +305,15 @@ final class ReferenceSwaps {
                 Object seen = slot.get(stamp);
                 pairRead(slot, true, seen, stamp[0], released);
                 if (seen != expected || stamp[0] != expectedStamp) { // NOPMD CompareObjectsWithEquals - identity
+                    if (stamp[0] == expectedStamp) {
+                        AgentSwapHooks.refused("AtomicStampedReference", expected, seen);
+                    }
                     if (aba != null) {
                         aba.refused();
                     }
                     return false; // as the swap would: the JDK's does nothing but compare the same two
                 }
+                AgentSwapHooks.replacing(seen, update);
             }
             boolean swapped;
             boolean late = false;
@@ -337,8 +356,12 @@ final class ReferenceSwaps {
                 Object seen = slot.get(mark);
                 pairRead(slot, true, seen, stampOf(mark[0]), released);
                 if (seen != expected || mark[0] != expectedMark) { // NOPMD CompareObjectsWithEquals - identity
+                    if (mark[0] == expectedMark) {
+                        AgentSwapHooks.refused("AtomicMarkableReference", expected, seen);
+                    }
                     return false; // as in stampedSwap
                 }
+                AgentSwapHooks.replacing(seen, update);
             }
             boolean swapped;
             boolean late = false;

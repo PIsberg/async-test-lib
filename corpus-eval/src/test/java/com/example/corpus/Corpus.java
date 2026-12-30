@@ -2181,6 +2181,20 @@ final class Corpus {
                     RecordingSubject.Expectation.MUST_STAY_SILENT,
                     "the same park, after the lock was released"),
 
+            new RecordingSubject("agent_atomicReference_swapExpectsANewBox", JDK,
+                    "java.util.concurrent.atomic.AtomicReference",
+                    DetectorType.ATOMIC_REFERENCE_VALUE_IDENTITY_CAS, Contract.THREAD_SAFE,
+                    RecordingSubject.Expectation.MUST_FIRE,
+                    "a swap expects the number 1000, boxed for the call. Nothing is recorded: the swap is woven (#2332)",
+                    IssueSeverity.HIGH),
+
+            new RecordingSubject("agent_atomicReference_swapExpectsWhatItRead", JDK,
+                    "java.util.concurrent.atomic.AtomicReference",
+                    DetectorType.ATOMIC_REFERENCE_VALUE_IDENTITY_CAS, Contract.THREAD_SAFE,
+                    RecordingSubject.Expectation.MUST_STAY_SILENT,
+                    "all threads store an equal number in turn, each expecting the object it read: some swaps lose to "
+                            + "an equal value, and the loop is right"),
+
             new RecordingSubject("agent_zipFile_readAfterAnotherWorkerClosedIt", JDK, "java.util.zip.ZipFile",
                     DetectorType.CONCURRENT_CLOSE_RACE, Contract.THREAD_SAFE,
                     RecordingSubject.Expectation.MUST_FIRE,
@@ -4126,6 +4140,19 @@ final class Corpus {
                     DetectorType.LOCK_SUPPORT_MISUSE, Contract.THREAD_SAFE,
                     RecordingSubject.Expectation.MUST_STAY_SILENT,
                     "the same record, naming a monitor the thread is not in"),
+
+            new RecordingSubject("recorded_atomicReference_swapExpectsAnUnknownObject", JDK,
+                    "java.util.concurrent.atomic.AtomicReference",
+                    DetectorType.ATOMIC_REFERENCE_VALUE_IDENTITY_CAS, Contract.THREAD_SAFE,
+                    RecordingSubject.Expectation.MUST_FIRE,
+                    "a recorded swap that a number boxed for the call lost",
+                    IssueSeverity.HIGH),
+
+            new RecordingSubject("recorded_atomicReference_swapExpectsAKnownObject", JDK,
+                    "java.util.concurrent.atomic.AtomicReference",
+                    DetectorType.ATOMIC_REFERENCE_VALUE_IDENTITY_CAS, Contract.THREAD_SAFE,
+                    RecordingSubject.Expectation.MUST_STAY_SILENT,
+                    "the same record for an object that was read from the reference"),
 
             // --- AtomicNonAtomicUpdate: each operation is atomic and the pair is not, which is
             //     the same shape as the ConcurrentMap check-then-act row one type down.

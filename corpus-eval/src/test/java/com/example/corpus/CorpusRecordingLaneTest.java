@@ -3155,6 +3155,28 @@ class CorpusRecordingLaneTest {
         parkBriefly(new Object());
     }
 
+    // --- AtomicReferenceValueIdentityCas (#2332) ------------------------------------------------
+
+    private static void swapLost(Integer expected) {
+        AsyncTestContext.atomicReferenceValueIdentityCasDetector().recordRefused("AtomicReference", expected, 1000);
+    }
+
+    /** Nobody read this box anywhere. */
+    @AsyncTest(threads = THREADS, invocations = INVOCATIONS, detectAll = true)
+    void recorded_atomicReference_swapExpectsAnUnknownObject() {
+        CorpusRecorder.countBodyExecution();
+        swapLost(1000);
+    }
+
+    /** This one was read. */
+    @AsyncTest(threads = THREADS, invocations = INVOCATIONS, detectAll = true)
+    void recorded_atomicReference_swapExpectsAKnownObject() {
+        CorpusRecorder.countBodyExecution();
+        Integer read = 1000;
+        AsyncTestContext.atomicReferenceValueIdentityCasDetector().recordInReference(read);
+        swapLost(read);
+    }
+
     // --- FileCheckThenAct (#2034) ---------------------------------------------------------------
 
     /** Two threads each write one file if they find it missing: in step, or one after the other. */

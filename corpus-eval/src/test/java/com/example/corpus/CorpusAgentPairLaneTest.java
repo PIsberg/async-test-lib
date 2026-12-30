@@ -3193,6 +3193,29 @@ class CorpusAgentPairLaneTest {
         java.util.concurrent.locks.LockSupport.parkNanos(1_000);
     }
 
+    // --- AtomicReferenceValueIdentityCas (#2332) ------------------------------------------------
+
+    private static final java.util.concurrent.atomic.AtomicReference<Integer> SWAPPED_BY_VALUE =
+            new java.util.concurrent.atomic.AtomicReference<>(1000);
+    private static final java.util.concurrent.atomic.AtomicReference<Integer> SWAPPED_BY_OBJECT =
+            new java.util.concurrent.atomic.AtomicReference<>(1000);
+
+    /** The number is there, in another box. */
+    @AsyncTest(threads = THREADS, invocations = INVOCATIONS, timeoutMs = 20_000, detectAll = true)
+    void agent_atomicReference_swapExpectsANewBox() {
+        int expected = SWAPPED_BY_VALUE.get();
+        SWAPPED_BY_VALUE.compareAndSet(expected, 1000);
+    }
+
+    /** The object that was read, until the swap wins. */
+    @AsyncTest(threads = THREADS, invocations = INVOCATIONS, timeoutMs = 20_000, detectAll = true)
+    void agent_atomicReference_swapExpectsWhatItRead() {
+        Integer expected;
+        do {
+            expected = SWAPPED_BY_OBJECT.get();
+        } while (!SWAPPED_BY_OBJECT.compareAndSet(expected, expected.intValue()));
+    }
+
     // --- FileCheckThenAct (#2034) ---------------------------------------------------------------
 
     /** Two threads each write one file if they find it missing: in step, or one after the other. */

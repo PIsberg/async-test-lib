@@ -185,6 +185,7 @@ import se.deversity.asynctest.diagnostics.ThreadContextClassLoaderLeakDetector;
 import se.deversity.asynctest.diagnostics.CleanerSelfReferenceLeakDetector;
 import se.deversity.asynctest.diagnostics.SharedSslEngineDetector;
 import se.deversity.asynctest.diagnostics.LockSupportMisuseDetector;
+import se.deversity.asynctest.diagnostics.AtomicReferenceValueIdentityCasDetector;
 import se.deversity.asynctest.diagnostics.FileCheckThenActDetector;
 import se.deversity.vibetags.annotations.AIAudit;
 import se.deversity.vibetags.annotations.AICallersOnly;
@@ -549,6 +550,7 @@ public final class AsyncTestContext {
     final @Nullable CleanerSelfReferenceLeakDetector cleanerSelfReferenceLeakDetector;
     final @Nullable SharedSslEngineDetector sharedSslEngineDetector;
     final @Nullable LockSupportMisuseDetector lockSupportMisuseDetector;
+    final @Nullable AtomicReferenceValueIdentityCasDetector atomicReferenceValueIdentityCasDetector;
 
     // ---- Agent-telemetry bridge target (1.7.0+) ----
     // Exposed via atomicityValidator() so se.deversity.asynctest.telemetry.TelemetryBridge
@@ -744,6 +746,7 @@ public final class AsyncTestContext {
         cleanerSelfReferenceLeakDetector = registry.cleanerSelfReferenceLeakDetector;
         sharedSslEngineDetector = registry.sharedSslEngineDetector;
         lockSupportMisuseDetector = registry.lockSupportMisuseDetector;
+        atomicReferenceValueIdentityCasDetector = registry.atomicReferenceValueIdentityCasDetector;
         // Agent-telemetry bridge target
         atomicityValidator                     = registry.atomicityValidator;
 
@@ -4817,6 +4820,30 @@ public final class AsyncTestContext {
     static @Nullable BlockingCleanerActionDetector currentBlockingCleanerActionDetector() {
         AsyncTestContext context = agentContext();
         return context == null ? null : context.blockingCleanerActionDetector;
+    }
+
+    /**
+     * Returns the {@link AtomicReferenceValueIdentityCasDetector} for the current test.
+     *
+     * @throws IllegalStateException if not inside {@code @AsyncTest} or {@link DetectorType#ATOMIC_REFERENCE_VALUE_IDENTITY_CAS} is not enabled
+     * @since 1.18.0
+     *
+     * @return the {@link AtomicReferenceValueIdentityCasDetector} for the active {@code @AsyncTest} context
+     */
+    public static AtomicReferenceValueIdentityCasDetector atomicReferenceValueIdentityCasDetector() {
+        return require(DetectorType.ATOMIC_REFERENCE_VALUE_IDENTITY_CAS, c -> c.atomicReferenceValueIdentityCasDetector);
+    }
+
+    /**
+     * {@return the {@link AtomicReferenceValueIdentityCasDetector} of the run the calling thread works for, or {@code null}}
+     *
+     * <p>Same null-returning contract as {@link #currentSharedCollectionDetector()}, for woven calls
+     * that do not know a test is in progress; it follows a handed task and a started thread
+     * ({@link #agentContext}) (#2332).
+     */
+    static @Nullable AtomicReferenceValueIdentityCasDetector currentAtomicReferenceValueIdentityCasDetector() {
+        AsyncTestContext context = agentContext();
+        return context == null ? null : context.atomicReferenceValueIdentityCasDetector;
     }
 
     /**
