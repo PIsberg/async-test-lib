@@ -87,6 +87,12 @@ Releases 1.13.2 and older are in [CHANGELOG-ARCHIVE.md](CHANGELOG-ARCHIVE.md).
   says why with `@IsolatedJvm`, and `SharedJvmGuard` fails a class that leaves a shared one changed; it found two that did. Three
   `@Nested` groups that Gradle had been leaving out run there again. Nothing in the published jars changes.
 
+- **`LOCK_ORDER` takes a key of a `ConcurrentHashMap` for a lock** (#2344). The map holds one while the function of `compute`,
+  `computeIfAbsent`, `computeIfPresent` or `merge` runs, and every other update of the key waits for it. A thread that takes a lock inside
+  the function and one that updates the key with that lock held can deadlock, and the report had no edge for it. With `collections=true`
+  it is now an inversion like any other. Two keys are two locks unless their hash codes are equal. Two functions on one key that take
+  two locks in opposite orders were reported although the map never runs them at once; they no longer are.
+
 - **The agent's call weaver is fourteen classes instead of one of 5,015 lines** (#2333). The rows of `CollectionAccessWeaver` are in
   five tables by family, and resolving them, learning which methods wait and rewriting a method have a class each. Every row, every
   resolved hook and the bytes of 652 woven classes are the same before and after.

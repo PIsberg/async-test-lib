@@ -747,6 +747,15 @@ or a parallel stream runs is recorded as a task is (#2279), and one a thread run
 is not guarded by the locks its task came with (#2289); a coroutine records nothing. Two workers are judged without that rule: an order this run took is no
 proof that every run does (#1257).
 
+With `collections=true`, `LOCK_ORDER` also takes a key of a `ConcurrentHashMap` for a lock (#2344). The map
+keeps the key's bin locked while the function of `compute`, `computeIfAbsent`, `computeIfPresent` or
+`merge` runs, and a `put`, `putAll`, `putIfAbsent`, `remove` or `replace` of the key waits for it. So one thread that
+takes a lock inside the function and another that updates the key with that lock held can deadlock. The
+bin is not public and changes as the table grows, so a key stands for its hash code: two keys with
+different ones may still share a bin, and are not reported. A `computeIfAbsent` or `putIfAbsent` that
+finds the key does not count, since the map looks at the first entry of the bin without the lock.
+Two functions on one key never run at once, so locks they take in opposite orders are not reported.
+
 With `collections=true`, `LOCK_ORDER` also reports a lock held through a wait that another thread
 blocked on (#1972). A thread that waits on a condition or a monitor while it still holds another
 lock keeps that lock for the whole wait, so a thread that must take it before it can signal the

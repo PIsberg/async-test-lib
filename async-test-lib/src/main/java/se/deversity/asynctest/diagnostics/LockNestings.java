@@ -325,7 +325,8 @@ final class LockNestings {
         void acquire(Object lock, boolean blocking, boolean unseenExit, boolean sharedHold, int round,
                      SignalHandOffs signals) {
             dropStaleHolds();
-            boolean confirmHold = unseenExit || (helper && answers(lock));
+            // A map key's exit is always seen: its hook gives it back in a finally (#2344).
+            boolean confirmHold = unseenExit || (helper && answers(lock) && !AtomicMapUpdateTokens.isToken(lock));
             int index = indexOf(lock);
             if (index >= 0) {
                 // Re-entering a held lock cannot block, so nothing is nested by it. A writer that

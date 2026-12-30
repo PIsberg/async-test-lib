@@ -10,13 +10,15 @@ import java.util.function.Supplier;
 
 import org.jspecify.annotations.Nullable;
 
+import se.deversity.asynctest.diagnostics.AtomicMapUpdateTokens;
 import se.deversity.asynctest.diagnostics.ConcurrentMapBlockingComputeDetector;
+import se.deversity.asynctest.diagnostics.LockOrderValidator;
 import se.deversity.asynctest.diagnostics.NonAtomicConcurrentMapUpdateDetector;
 
 /**
  * What {@link AgentCollectionHooks} tells the check-then-act detector about a map that one thread
- * walks and clears while others add to it (#2013), and the blocking-compute detector about a function
- * a map runs with a bin locked (#2325).
+ * walks and clears while others add to it (#2013), the blocking-compute detector about a function
+ * a map runs with a bin locked (#2325), and the lock-order validator about the bin itself (#2344).
  */
 final class MapWalkHooks {
 
@@ -113,6 +115,60 @@ final class MapWalkHooks {
         } finally {
             function.end();
         }
+    }
+
+    /**
+     * Tells {@link LockOrderValidator} that the calling thread has the lock of one key, which {@code key} stands for: the map
+     * holds it while its function runs, so a lock taken there comes after it (#2344).
+     */
+    static void keyTaken(@Nullable Object key) {
+        if (key != null) {
+            LockOrderValidator order = AsyncTestContext.currentLockOrderValidator();
+            if (order != null) {
+                order.recordLockAcquisition(key);
+            }
+        }
+    }
+
+    /** Ends what {@link #keyTaken} began. */
+    static void keyGivenBack(@Nullable Object key) {
+        if (key != null) {
+            LockOrderValidator order = AsyncTestContext.currentLockOrderValidator();
+            if (order != null) {
+                order.recordLockRelease(key);
+            }
+        }
+    }
+
+    /**
+     * An update of {@code key} that runs no function takes the key's lock too, and waits for a function that has it. It nests
+     * nothing, so it counts only for a thread that holds a lock already (#2344).
+     */
+    static void keyPassed(Map<?, ?> receiver, @Nullable Object key) {
+        LockOrderValidator order = AsyncTestContext.currentLockOrderValidator();
+        Object token = order != null && order.holdsAny() ? AtomicMapUpdateTokens.tokenFor(receiver, key) : null;
+        if (order != null && token != null) {
+            order.recordLockAcquisition(token);
+            order.recordLockRelease(token);
+        }
+    }
+
+    /**
+     * {@return {@code mapping}, holding the lock of {@code key} while it runs} A {@code computeIfAbsent} that finds the key
+     * takes no lock and calls no function, so it is the function and not the call that says the lock was taken.
+     */
+    static @Nullable Function<Object, Object> holdingKey(@Nullable Object key, @Nullable Function<Object, Object> mapping) {
+        if (key == null || mapping == null || AsyncTestContext.currentLockOrderValidator() == null) {
+            return mapping;
+        }
+        return absent -> {
+            keyTaken(key);
+            try {
+                return mapping.apply(absent);
+            } finally {
+                keyGivenBack(key);
+            }
+        };
     }
 
     /** {@return what {@code receiver.computeIfAbsent} answers} */
