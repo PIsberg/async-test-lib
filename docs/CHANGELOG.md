@@ -85,6 +85,9 @@ Releases 1.13.2 and older are in [CHANGELOG-ARCHIVE.md](CHANGELOG-ARCHIVE.md).
 
 ### Fixed
 
+- **JaCoCo beside the agent.** With the agent's `-javaagent:` before JaCoCo's and no `includes=`, the agent wove JaCoCo's runtime, which the
+  library's own covered classes call: the test JVM ended in a `StackOverflowError`. With `arrays=true` JaCoCo's probe array was reported as
+  `boolean[4]: written by 5 threads with no lock` on correct classes, in either order. The agent now leaves both alone.
 - **`ALIEN_CALL_UNDER_LOCK` no longer takes an update of a `ConcurrentHashMap` for a lock.** The agent holds a stand-in for the map's bin
   lock while `compute`, `computeIfAbsent`, `computeIfPresent` or `merge` runs. A listener that was called under a lock and counted with
   `merge` was therefore reported as taking another lock. And a callback called from a map's function was compared with the stand-in, so

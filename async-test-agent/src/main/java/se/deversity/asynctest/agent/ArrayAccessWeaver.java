@@ -8,6 +8,7 @@ import net.bytebuddy.description.type.TypeDescription;
 import net.bytebuddy.implementation.Implementation;
 import net.bytebuddy.jar.asm.ClassVisitor;
 import net.bytebuddy.jar.asm.ClassWriter;
+import net.bytebuddy.jar.asm.ConstantDynamic;
 import net.bytebuddy.jar.asm.MethodVisitor;
 import net.bytebuddy.jar.asm.Opcodes;
 import net.bytebuddy.pool.TypePool;
@@ -28,6 +29,10 @@ import net.bytebuddy.pool.TypePool;
  * the array as receiver, so it is judged per element by the same lockset and happens-before rules
  * as a field. The type initializer is not woven, as for fields: class initialisation runs under the
  * JVM's own lock.
+ *
+ * <p>Nor are the stores JaCoCo's agent put into a class before this one saw it. Its probes are stores of {@code true}
+ * into a {@code boolean[]} all threads share with no lock, on purpose, and each correct class in a coverage run was
+ * reported for them.
  */
 final class ArrayAccessWeaver {
 
@@ -36,6 +41,12 @@ final class ArrayAccessWeaver {
 
     /** The descriptor of {@code arrayRead} and {@code arrayWrite}: array, index, element kind. */
     static final String HOOK_DESCRIPTOR = "(Ljava/lang/Object;II)V";
+
+    /** The static field, or the constant in a class file of Java 11 or later, JaCoCo keeps a class's probes in. */
+    static final String JACOCO_PROBES = "$jacocoData";
+
+    /** The method JaCoCo adds to hand the probes to each method that marks some. */
+    private static final String JACOCO_INIT = "$jacocoInit";
 
     private ArrayAccessWeaver() {
     }
@@ -85,12 +96,44 @@ final class ArrayAccessWeaver {
     /** Inserts the hook calls before each array element instruction. */
     static final class ArrayMethodVisitor extends MethodVisitor {
 
+        /** The local JaCoCo keeps the probes in, which it shares with nothing else in the method; -1 for none. */
+        private int probesLocal = -1;
+        private boolean probesPushed;
+        private boolean markingProbe;
+
         ArrayMethodVisitor(MethodVisitor delegate) {
             super(Opcodes.ASM9, delegate);
         }
 
         @Override
+        public void visitMethodInsn(int opcode, String owner, String name, String descriptor, boolean isInterface) {
+            probesPushed = JACOCO_INIT.equals(name);
+            super.visitMethodInsn(opcode, owner, name, descriptor, isInterface);
+        }
+
+        @Override
+        public void visitLdcInsn(Object value) {
+            probesPushed = value instanceof ConstantDynamic constant && JACOCO_PROBES.equals(constant.getName());
+            super.visitLdcInsn(value);
+        }
+
+        @Override
+        public void visitVarInsn(int opcode, int local) {
+            if (opcode == Opcodes.ASTORE && probesPushed) {
+                probesLocal = local;
+            }
+            probesPushed = false;
+            markingProbe = opcode == Opcodes.ALOAD && local == probesLocal; // only the index and true follow
+            super.visitVarInsn(opcode, local);
+        }
+
+        @Override
         public void visitInsn(int opcode) {
+            if (opcode == Opcodes.BASTORE && markingProbe) {
+                markingProbe = false;
+                super.visitInsn(opcode);
+                return;
+            }
             if (opcode >= Opcodes.IALOAD && opcode <= Opcodes.SALOAD) {
                 // array, index -> array, index, array, index
                 super.visitInsn(Opcodes.DUP2);

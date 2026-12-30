@@ -1869,6 +1869,7 @@ final class FieldAccessWeaver {
             boolean volatileLoad = false;
             boolean guardedLoad = false;
             if (weaveFieldInstructions && shouldWeave(owner) && !constructionWrite
+                    && !ArrayAccessWeaver.JACOCO_PROBES.equals(name) // JaCoCo's, filled by whoever comes first
                     && (isStaticAccess || !thisIsUninitialised)) {
                 boolean isWrite = write;
                 boolean isStatic = isStaticAccess;

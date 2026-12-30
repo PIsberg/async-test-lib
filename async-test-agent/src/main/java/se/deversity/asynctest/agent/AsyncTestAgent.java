@@ -843,10 +843,15 @@ public final class AsyncTestAgent {
      * references, and the matcher would stop ignoring a consumer's own (unrelocated) Byte Buddy,
      * for example Mockito's. The shaded copy needs no entry of its own: it lives under
      * {@code se.deversity.asynctest.}, which the last prefix already covers.
+     *
+     * <p>JaCoCo's runtime is loaded after this agent when its {@code -javaagent:} comes second. It instruments this
+     * library too, so a hook woven into it was called from inside every hook, and the JVM's {@code main} ended in a
+     * {@code StackOverflowError}.
      */
     static final List<String> IGNORED_PREFIXES = List.of(
             "java.", "jdk.", "sun.", "com.sun.",
             String.join(".", "net", "bytebuddy") + ".",
+            "org.jacoco.agent.rt.",
             "se.deversity.asynctest.");
 
     /** What a Kotlin multifile facade part's name carries between facade and part (#1107). */
@@ -858,7 +863,7 @@ public final class AsyncTestAgent {
      *
      * <p>A type is ignored when its fully-qualified name starts with any of
      * {@code java.}, {@code jdk.}, {@code sun.}, {@code com.sun.},
-     * {@code net.bytebuddy.} or {@code se.deversity.asynctest.}, or when the type is
+     * {@code net.bytebuddy.}, {@code org.jacoco.agent.rt.} or {@code se.deversity.asynctest.}, or when the type is
      * {@linkplain ElementMatchers#isSynthetic() synthetic} (for example, a lambda
      * class). A Kotlin multifile facade part, named {@code FacadeKt__Part}, is the one
      * synthetic type kept: the compiler flags it synthetic, but it holds ordinary top-level

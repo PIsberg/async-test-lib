@@ -39,6 +39,7 @@ class FieldAccessWeaverTest {
         assertFalse(FieldAccessWeaver.shouldWeave("sun/nio/ch/SelectorImpl"));
         assertFalse(FieldAccessWeaver.shouldWeave("com/sun/proxy/Proxy0"));
         assertFalse(FieldAccessWeaver.shouldWeave("net/bytebuddy/agent/Attacher"));
+        assertFalse(FieldAccessWeaver.shouldWeave("org/jacoco/agent/rt/IAgent"));
     }
 
     @Test
@@ -51,7 +52,7 @@ class FieldAccessWeaverTest {
     @Test
     @DisplayName("every type prefix the agent skips is an owner prefix the weaver skips (#699)")
     void typeAndOwnerViewsOfTheIgnoreListAgree() {
-        assertEquals(6, AsyncTestAgent.IGNORED_PREFIXES.size(),
+        assertEquals(7, AsyncTestAgent.IGNORED_PREFIXES.size(),
                 "A new entry needs a line in skipsPlatformOwners or skipsOwnPackage too.");
         for (String prefix : AsyncTestAgent.IGNORED_PREFIXES) {
             String typeName = prefix + "Sample";
