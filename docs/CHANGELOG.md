@@ -78,6 +78,10 @@ Releases 1.13.2 and older are in [CHANGELOG-ARCHIVE.md](CHANGELOG-ARCHIVE.md).
 
 ### Fixed
 
+- **`ALIEN_CALL_UNDER_LOCK` no longer takes an update of a `ConcurrentHashMap` for a lock.** The agent holds a stand-in for the map's bin
+  lock while `compute`, `computeIfAbsent`, `computeIfPresent` or `merge` runs. A listener that was called under a lock and counted with
+  `merge` was therefore reported as taking another lock. And a callback called from a map's function was compared with the stand-in, so
+  the real lock around the map was missed.
 - **A key that cannot be hashed no longer fails the put it is in.** A `ConcurrentSkipListMap` compares its keys and never hashes them, but
   with the agent attached the check-then-act detector did. For a key whose `hashCode` throws, `if (!map.containsKey(k)) map.put(k, v)`
   threw that exception, and passed without the agent. The same went for a key whose `equals` throws. The detector now leaves such a key out.
