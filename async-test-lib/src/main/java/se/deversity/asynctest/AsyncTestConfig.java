@@ -2,7 +2,6 @@ package se.deversity.asynctest;
 
 import org.apiguardian.api.API;
 import org.apiguardian.api.API.Status;
-import org.jspecify.annotations.Nullable;
 
 import se.deversity.asynctest.diagnostics.TrustTier;
 import se.deversity.asynctest.telemetry.ControlledSchedule;
@@ -12,6 +11,7 @@ import se.deversity.vibetags.annotations.AIFeatureFlag;
 import se.deversity.vibetags.annotations.AIImmutable;
 
 import java.util.Arrays;
+import java.util.Collection;
 import java.util.Collections;
 import java.util.EnumSet;
 import java.util.Objects;
@@ -114,6 +114,9 @@ public final class AsyncTestConfig {
      * with it (#917).
      */
     private final Set<DetectorType> enabledDetectors;
+
+    /** Whether {@code includes} chose {@link #enabledDetectors}, so that the test names each of them. */
+    private final boolean detectorsNamed;
 
     /** The detector ids the test switched off; see {@link #isEnabled(String)}. */
     private final Set<String> excludedIds;
@@ -540,6 +543,7 @@ public final class AsyncTestConfig {
 
     private AsyncTestConfig(Builder b, Set<DetectorType> enabled) {
         enabledDetectors               = Collections.unmodifiableSet(EnumSet.copyOf(enabled));
+        detectorsNamed                 = !b.includes.isEmpty();
         excludedIds                    = Set.copyOf(b.excludeIds);
         threads                        = b.threads;
         invocations                    = b.invocations;
@@ -764,6 +768,11 @@ public final class AsyncTestConfig {
         return enabledDetectors;
     }
 
+    /** {@return the detectors the test asked for by name, in {@code includes}; none for a preset or {@code detectAll}} */
+    Set<DetectorType> namedDetectors() {
+        return detectorsNamed ? enabledDetectors : Set.of();
+    }
+
     /**
      * {@return whether this run enables {@code type}}
      *
@@ -849,7 +858,7 @@ public final class AsyncTestConfig {
         // User-supplied excludes() always layer on top and win on conflict. The run-wide switch
         // reads as detectAll = true on every annotation (#946).
         boolean detectAll = ann.detectAll() || Boolean.getBoolean(DETECT_ALL_PROPERTY);
-        Preset preset = ann.preset();
+        Preset[] presets = ann.presets().length > 0 ? ann.presets() : new Preset[] {ann.preset()};
         boolean effectiveDetectAll = true;
         Set<DetectorType> effectiveExcludes = EnumSet.noneOf(DetectorType.class);
         if (ann.includes().length > 0) {
@@ -858,11 +867,9 @@ public final class AsyncTestConfig {
             for (DetectorType t : DetectorType.values()) {
                 if (!included.contains(t)) effectiveExcludes.add(t);
             }
-        } else if (!detectAll && !preset.isAll()) {
+        } else if (!detectAll && Arrays.stream(presets).noneMatch(Preset::isAll)) {
             // Otherwise every detector: effectiveDetectAll stays true and nothing is carved out.
-            // Non-null here: isAll() owns every preset whose set is null.
-            Set<DetectorType> enabled = Objects.requireNonNull(
-                preset.enabled(), "non-all preset must enumerate its detectors");
+            Set<DetectorType> enabled = Builder.union(Arrays.asList(presets));
             for (DetectorType t : DetectorType.values()) {
                 if (!enabled.contains(t)) effectiveExcludes.add(t);
             }
@@ -893,6 +900,7 @@ public final class AsyncTestConfig {
             .lemonSqueezyStore(ann.lemonSqueezyStore())
             .licenseKey(ann.licenseKey())
             .licenseMockMode(ann.licenseMockMode())
+            .includes(ann.includes()) // selects nothing the excludes do not, but says that the test named them
             .excludes(effectiveExcludes.toArray(new DetectorType[0]))
             .excludeIds(ann.excludeIds())
             .build();
@@ -939,7 +947,7 @@ public final class AsyncTestConfig {
         private final Set<String> excludeIds = new java.util.LinkedHashSet<>();
         private Set<DetectorType> excludes = EnumSet.noneOf(DetectorType.class);
         private Set<DetectorType> includes = EnumSet.noneOf(DetectorType.class);
-        private @Nullable Preset preset;
+        private final Set<Preset> presets = EnumSet.noneOf(Preset.class);
 
         /**
          * Sets {@link AsyncTestConfig#threads}.
@@ -991,7 +999,25 @@ public final class AsyncTestConfig {
          * @since 1.13.0
          */
         public Builder preset(Preset v) {
-            preset = Objects.requireNonNull(v, "preset");
+            return presets(Objects.requireNonNull(v, "preset"));
+        }
+
+        /**
+         * Selects the detectors of several bundles together, as {@link AsyncTest#presets()} does (#2335). Replaces what an
+         * earlier call, or one of {@link #preset}, selected.
+         *
+         * @param v the presets to add up; at least one, none {@code null}
+         * @return this builder
+         * @since 1.18.0
+         */
+        public Builder presets(Preset... v) {
+            if (v.length == 0) {
+                throw new IllegalArgumentException("presets needs at least one preset; Preset.NONE selects no detector");
+            }
+            presets.clear();
+            for (Preset one : v) {
+                presets.add(Objects.requireNonNull(one, "preset"));
+            }
             return this;
         }
         /**
@@ -2314,7 +2340,7 @@ public final class AsyncTestConfig {
                         + " schedule runs one worker at a time and decides the interleaving itself; perturb"
                         + " pauses workers that run at the same time");
             }
-            if (!includes.isEmpty() || (preset != null && preset.isAll())) {
+            if (!includes.isEmpty() || presets.stream().anyMatch(Preset::isAll)) {
                 // includes wins over detectAll and the per-detector setters, and the resolved
                 // detectAll field has always read true for it; so does a preset of every
                 // detector, as it does through the annotation.
@@ -2327,7 +2353,7 @@ public final class AsyncTestConfig {
             // EnumSet.copyOf takes the EnumSet branch for these, so an empty set copies safely.
             Set<DetectorType> enabled = !includes.isEmpty() ? EnumSet.copyOf(includes)
                     : detectAll ? EnumSet.allOf(DetectorType.class)
-                    : preset != null ? presetSet(preset)
+                    : !presets.isEmpty() ? union(presets)
                     : EnumSet.copyOf(explicit);
             enabled.removeAll(excludes);
             for (DetectorType type : DetectorType.values()) {
@@ -2338,10 +2364,12 @@ public final class AsyncTestConfig {
             return new AsyncTestConfig(this, enabled);
         }
 
-        /** A non-all preset's set as an EnumSet; {@code NONE}'s is empty, which copyOf refuses. */
-        private static Set<DetectorType> presetSet(Preset p) {
+        /** The detectors of all {@code presets}, none of which is ALL or STRICT; {@code NONE} adds nothing. */
+        private static Set<DetectorType> union(Collection<Preset> presets) {
             Set<DetectorType> out = EnumSet.noneOf(DetectorType.class);
-            out.addAll(Objects.requireNonNull(p.enabled(), "a preset that is not ALL or STRICT enumerates its detectors"));
+            for (Preset p : presets) {
+                out.addAll(Objects.requireNonNull(p.enabled(), "a preset that is not ALL or STRICT enumerates its detectors"));
+            }
             return out;
         }
     }

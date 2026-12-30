@@ -29,6 +29,7 @@ import se.deversity.asynctest.diagnostics.CyclicBarrierDetector;
 import se.deversity.asynctest.diagnostics.DeadlockDetector;
 import se.deversity.asynctest.diagnostics.DaemonThreadHygieneDetector;
 import se.deversity.asynctest.diagnostics.DeprecatedThreadApiDetector;
+import se.deversity.asynctest.diagnostics.DetectorTrust;
 import se.deversity.asynctest.diagnostics.DoubleCheckedLockingDetector;
 import se.deversity.asynctest.diagnostics.ExchangerDetector;
 import se.deversity.asynctest.diagnostics.ExecutorShutdownDetector;
@@ -206,6 +207,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.Phaser;
 import java.util.concurrent.TimeUnit;
@@ -223,7 +225,16 @@ import java.util.function.Function;
  *   <li>Public static accessor methods (the user-facing API)</li>
  * </ol>
  *
- * <p>Usage inside an {@code @AsyncTest} method:
+ * <p>With the agent attached a test body needs little of it:
+ * <ul>
+ *   <li>{@link #rendezvous()} makes the workers of a round meet, {@link #schedulePoint()} lets them be switched there;</li>
+ *   <li>{@link #holdingLock(Object)} declares a lock the library cannot see;</li>
+ *   <li>{@link #replaySeed()} seeds the body's own random choices;</li>
+ *   <li>{@link #detector(Class)} finds a detector to record into by hand. The accessors named after the detectors do the
+ *       same, one for each.</li>
+ * </ul>
+ *
+ * <p>Recording by hand, inside an {@code @AsyncTest} method:
  * <pre>{@code
  * @AsyncTest(threads = 4, includes = DetectorType.FALSE_SHARING)
  * void myTest() {
@@ -271,6 +282,9 @@ public final class AsyncTestContext {
     /** Holds detector instances; extracted to keep this class small. */
     private final DetectorRegistry registry;
 
+    /** The detectors the test named in {@code includes} and nothing has asked for yet (#2335). */
+    private final Set<DetectorType> neverAskedFor = ConcurrentHashMap.newKeySet();
+
     /**
      * The round clock the lock-aware detectors judge sharing within. Bound to each worker in
      * {@link #install}, unbound in {@link #uninstall()}, advanced by {@link #markInvocationStart()}.
@@ -293,7 +307,7 @@ public final class AsyncTestContext {
      * Ids of the threads this run's threads started through a woven {@code Thread.start} (#983).
      * Concurrent: the workers add while the pinning feed reads.
      */
-    private final java.util.Set<Long> spawnedThreadIds = ConcurrentHashMap.newKeySet();
+    private final Set<Long> spawnedThreadIds = ConcurrentHashMap.newKeySet();
 
     /**
      * The threads behind {@link #spawnedThreadIds}, held weakly so a run keeps none alive, for the
@@ -567,6 +581,7 @@ public final class AsyncTestContext {
      */
     public AsyncTestContext(AsyncTestConfig cfg) {
         this.registry = new DetectorRegistry(cfg);
+        neverAskedFor.addAll(cfg.namedDetectors());
         this.licenseMockMode = cfg.licenseMockMode;
         this.scheduleDepth = cfg.scheduleDepth;
         // Mirror registry references so package-private field access still works
@@ -1168,7 +1183,7 @@ public final class AsyncTestContext {
      * @return the started threads' ids, growing while the run goes on
      * @since 1.13.2
      */
-    public java.util.Set<Long> spawnedThreadIds() {
+    public Set<Long> spawnedThreadIds() {
         return java.util.Collections.unmodifiableSet(spawnedThreadIds);
     }
 
@@ -1262,7 +1277,7 @@ public final class AsyncTestContext {
      * @param otherRunsOverlapped whether another run was in progress at some moment of this one
      * @since 1.14.4
      */
-    public void attributeDeadlocks(java.util.Set<Long> workerThreadIds,
+    public void attributeDeadlocks(Set<Long> workerThreadIds,
                                    java.util.function.BooleanSupplier otherRunsOverlapped) {
         java.util.function.LongPredicate runThreads =
                 id -> workerThreadIds.contains(id) || spawnedThreadIds.contains(id);
@@ -5255,6 +5270,45 @@ public final class AsyncTestContext {
                 "Detector not active: add DetectorType." + type + " to @AsyncTest(includes = ...)"
                 + " to enable it, or use detectAll = true to enable every detector at once.");
         }
+        if (!ctx.neverAskedFor.isEmpty()) {
+            ctx.neverAskedFor.remove(type);
+        }
         return val;
+    }
+
+    /**
+     * Returns the run's detector of the given class: {@code detector(TimerDetector.class)} is what {@link #timerDetector()}
+     * returns, and the same goes for every built-in detector. One lookup to remember in place of a method for each.
+     *
+     * <p>Most tests need none. With the agent attached the detectors it feeds record by themselves, and what is left of
+     * this class for a test body is {@link #rendezvous()}, {@link #schedulePoint()}, {@link #holdingLock(Object)} and
+     * {@link #replaySeed()}.
+     *
+     * @param detector the class of a built-in detector
+     * @param <D>      its type
+     * @return the detector of the run the calling thread works for
+     * @throws IllegalStateException    if not inside {@code @AsyncTest}, or if the run does not enable that detector
+     * @throws IllegalArgumentException if {@code detector} is not the class of a built-in detector
+     * @since 1.18.0
+     */
+    public static <D> D detector(Class<D> detector) {
+        DetectorType type = DetectorTrust.typeOfDetector(detector.getSimpleName()).orElse(null);
+        if (type == null || !detector.getPackageName().equals(DetectorTrust.class.getPackageName())) {
+            throw new IllegalArgumentException(detector.getName() + " is not a built-in detector; those are the"
+                    + " *Detector, *Monitor and *Validator classes in " + DetectorTrust.class.getPackageName());
+        }
+        return require(type, c -> detector.cast(c.registry.instances().get(type)));
+    }
+
+    /**
+     * Internal: the detectors that {@code includes} names and that nothing in this run has asked for, through
+     * {@link #detector} or their accessor. Public only so {@code ConcurrencyRunner}, in another package, can say so (#2335);
+     * not part of the stable public API.
+     *
+     * @return a snapshot, empty for a run whose detectors a preset or {@code detectAll} chose
+     * @since 1.18.0
+     */
+    public Set<DetectorType> namedAndNeverAskedFor() {
+        return Set.copyOf(neverAskedFor);
     }
 }

@@ -155,6 +155,9 @@ public @interface AsyncTest {
      *   <li>{@link Preset#ALL} — every detector, the same selection as {@code detectAll = true}.</li>
      *   <li>{@link Preset#STRICT} — same as ALL, named explicitly.</li>
      *   <li>{@link Preset#CI_FAST} — minimal set for pull-request gates.</li>
+     *   <li>{@link Preset#CI_GATE} — the detectors a build can fail on, together with {@link #failOn()} (1.18.0+).</li>
+     *   <li>{@link Preset#VIRTUAL_THREADS}, {@link Preset#IO_AND_RESOURCES}, {@link Preset#CRYPTO_AND_SECURITY} and
+     *       {@link Preset#KOTLIN} — one domain each, meant to be combined through {@link #presets()} (1.18.0+).</li>
      *   <li>{@link Preset#NONE} — disable all detectors; concurrent execution only.</li>
      * </ul>
      *
@@ -166,6 +169,19 @@ public @interface AsyncTest {
      * @return the curated detector bundle to enable
      */
     Preset preset() default Preset.ESSENTIALS;
+
+    /**
+     * Several bundles at once: the run enables the detectors of all of them (#2335).
+     *
+     * <p>When it is not empty it takes the place of {@link #preset()}, the default {@link Preset#ESSENTIALS} included, so
+     * name that one too to keep it: {@code presets = {Preset.ESSENTIALS, Preset.VIRTUAL_THREADS}}. {@link #includes()}
+     * and {@link #detectAll()} win over it, and {@link #excludes()} applies on top, as they do for a single bundle.
+     *
+     * @since 1.18.0
+     *
+     * @return the bundles to add up, or none to leave {@link #preset()} in charge
+     */
+    Preset[] presets() default {};
 
     /**
      * Replay seed for deterministic re-runs.

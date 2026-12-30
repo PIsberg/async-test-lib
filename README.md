@@ -457,9 +457,17 @@ After the run, the **detector registry** analyses what was observed and reports 
 // Everything on except false sharing (too slow for this suite)
 @AsyncTest(detectAll = true, excludes = { DetectorType.FALSE_SHARING })
 
+// The default plus a domain: virtual threads, I/O and resources, crypto or Kotlin
+@AsyncTest(presets = {Preset.ESSENTIALS, Preset.VIRTUAL_THREADS})
+
+// A build gate: the detectors whose finding is a defect, and nothing that only asks you to look
+@AsyncTest(preset = Preset.CI_GATE, failOn = FailOn.HIGH)
+
 // Explicit opt-in
 @AsyncTest(includes = {DetectorType.DEADLOCKS, DetectorType.RACE_CONDITIONS})
 ```
+
+What each preset holds: [docs/usage/configuration-options.md](docs/usage/configuration-options.md#presets).
 
 To turn every detector on for a whole run without editing annotations, for an audit or a nightly
 job, pass `-Dasync-test.detectAll=true` (`mvn test -Dasync-test.detectAll=true`; in Gradle,
@@ -522,6 +530,7 @@ Full parameter reference: [docs/USAGE.md](docs/USAGE.md)
     useVirtualThreads = true,                // Java 21+ virtual threads
     virtualThreadStressMode = "HIGH",        // OFF / LOW / MEDIUM / HIGH / EXTREME
     preset       = Preset.ESSENTIALS,        // curated detector bundle (overrides detectAll)
+    presets      = {},                       // OR: several bundles added up
     detectAll    = true,                     // legacy umbrella when preset = ALL
     includes     = { DetectorType.DEADLOCKS },      // OR: exactly these detectors, nothing else
     excludes     = { DetectorType.FALSE_SHARING },  // prune even from a preset/includes
@@ -542,7 +551,8 @@ Full parameter reference: [docs/USAGE.md](docs/USAGE.md)
 | `invocations` | 100 | Number of barrier rounds |
 | `timeoutMs` | 5000 | Whole-test timeout (ms) |
 | `useVirtualThreads` | true | Use `Thread.ofVirtual()` (Java 21+). Set `false` for a body that spins while it waits |
-| `preset` | `Preset.ESSENTIALS` | Curated bundle: `ESSENTIALS` / `ALL` / `STRICT` / `CI_FAST` / `NONE` |
+| `preset` | `Preset.ESSENTIALS` | Curated bundle: `ESSENTIALS` / `ALL` / `STRICT` / `CI_FAST` / `NONE`, and since 1.18.0 `CI_GATE` / `VIRTUAL_THREADS` / `IO_AND_RESOURCES` / `CRYPTO_AND_SECURITY` / `KOTLIN` |
+| `presets` | `{}` | Several bundles added up; takes the place of `preset` when non-empty, so name `ESSENTIALS` to keep it (1.18.0+) |
 | `detectAll` | false | Enable every detector, whatever `preset` says (`includes` still wins) |
 | `includes` | `{}` | Enable exactly these detectors — overrides `preset`/`detectAll` when non-empty |
 | `excludes` | `{}` | Detectors to skip — layers on top of any preset or `includes` and wins on conflict |

@@ -20,10 +20,40 @@ Part of the [Usage guide](../USAGE.md).
 | `controlledSchedule` | boolean | false | Workers run one at a time and change hands only at scheduling points (woven field accesses and substituted collection and atomic calls, `AsyncTestContext.schedulePoint()`), in an order the replay seed decides, so a failing seed replays its interleaving. Runs on platform workers. Experimental, 1.13.2+; see [results-and-practices.md](results-and-practices.md#reproducing-a-failure) |
 | `scheduleDepth` | int | 3 | How many switches of its own a controlled schedule can make per round: `scheduleDepth - 1` random priority drops (PCT's bug depth). Raise it to 4 for a window that needs one worker switched out twice; more drops make any one bug that needs few less likely, so 3 stays the default. 1 to 32; anything but 3 needs `controlledSchedule = true`. A seed replays only at the depth it was drawn at, so the printed line names it. 1.17.0+; see [ASYNC_ASSERT.md](../ASYNC_ASSERT.md) |
 | `preset` | Preset | ESSENTIALS | Curated detector bundle, used when neither `includes` nor `detectAll = true` is set. A bare `@AsyncTest` runs `ESSENTIALS` (1.13.0) |
+| `presets` | Preset[] | {} | Several bundles added up. Takes the place of `preset` when non-empty, the default `ESSENTIALS` included; `includes` and `detectAll` win over it. 1.18.0+; see [Presets](#presets) |
 | `detectAll` | boolean | false | Enable every detector, whatever `preset` says; `includes` still wins. `false` leaves `preset` in charge |
 | `includes` | DetectorType[] | {} | Enable exactly these detectors; overrides `preset` and `detectAll` when non-empty |
 | `excludes` | DetectorType[] | {} | Detectors to skip from whatever `includes`, `preset` or `detectAll` selected |
 | `excludeIds` | String[] | {} | Detectors to skip by id: a third-party detector's own `id()`, or a built-in's `DetectorType` name (1.13.0+) |
+
+### Presets
+
+| Preset | What it selects |
+|---|---|
+| `ESSENTIALS` | Deadlocks, races, lost updates, lock, thread and resource leaks, lost interrupts and exceptions. The default, 12 in all |
+| `CI_FAST` | The 6 of `ESSENTIALS` that cost the least |
+| `CI_GATE` | Every detector of tier `VERDICT`, whose finding is a defect. For a build that fails on findings; needs `failOn` to do so. 1.18.0+ |
+| `VIRTUAL_THREADS` | Pinning, held and used-up carriers, pooled virtual threads, thread-locals that no longer cache, structured concurrency, scoped values. 1.18.0+ |
+| `IO_AND_RESOURCES` | Files, channels, selectors, mapped and shared buffers, processes, streams, JDBC, pooled objects, cleaners, shutdown hooks. 1.18.0+ |
+| `CRYPTO_AND_SECURITY` | Shared `Cipher`, `Mac`, `Signature`, `MessageDigest`, `KDF`, `SSLEngine` and `SecureRandom`. 1.18.0+ |
+| `KOTLIN` | Swallowed cancellation, scopes nobody joins, a mutex locked twice, flows and channels, blocking on a dispatcher that must not block. 1.18.0+ |
+| `ALL`, `STRICT` | Every detector, as `detectAll = true` |
+| `NONE` | No detector; the body still runs concurrently |
+
+A domain preset holds nothing outside its domain, so add it to the default:
+
+```java
+@AsyncTest(presets = {Preset.ESSENTIALS, Preset.VIRTUAL_THREADS})
+```
+
+`CI_GATE` leaves out `RACE_CONDITIONS` and `ATOMICITY_VIOLATIONS`: both can be wrong about code that
+synchronizes in a way they cannot see. To read their findings and fail only on the certain ones, run both
+bundles with a floor under the gate:
+
+```java
+@AsyncTest(presets = {Preset.ESSENTIALS, Preset.CI_GATE},
+           failOn = FailOn.HIGH, minTrust = TrustTier.VERDICT)
+```
 
 ### Phase 1 Detectors (Enabled by detectAll = true)
 

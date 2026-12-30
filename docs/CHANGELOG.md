@@ -10,6 +10,13 @@ Releases 1.13.2 and older are in [CHANGELOG-ARCHIVE.md](CHANGELOG-ARCHIVE.md).
 
 ### Added
 
+- **Presets for a build gate and for a domain, and several at once** (#2335). `Preset.CI_GATE` holds the detectors of tier `VERDICT`, for
+  `failOn`. `VIRTUAL_THREADS`, `IO_AND_RESOURCES`, `CRYPTO_AND_SECURITY` and `KOTLIN` hold one domain each. `@AsyncTest(presets =
+  {Preset.ESSENTIALS, Preset.VIRTUAL_THREADS})` and `AsyncTestConfig.Builder.presets(...)` add them up. The default is unchanged.
+- **`AsyncTestContext.detector(TimerDetector.class)`** finds any built-in detector of the run (#2335). The accessor of each stays.
+- **A detector that `includes` names and nothing could feed says so** (#2335): `runner.detector.dormant`, at INFO and once per JVM for each,
+  when it hears only what a test records and nothing asked for it, or when the agent feeds it and is not attached. The clean report of
+  such a run read as a clean bill of health.
 - **`SHUTDOWN_HOOK_MISUSE`: shutdown hooks one place keeps registering and nobody removes** (#2330). The JVM holds each hook, and all it
   refers to, until it ends. `ShutdownHookMisuseDetector` reports a place whose hooks are still registered at the end of the run and
   came from more than one round or more than one thread (MEDIUM), so the one hook of a component that stays is silent. Fed by the woven

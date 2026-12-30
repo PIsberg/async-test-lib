@@ -771,6 +771,8 @@ public class ConcurrencyRunner {
         // shut down — no shared mutable state is touched concurrently. The failOn
         // gate is intentionally success-path-only; failure/timeout paths above are
         // report-only (see reportFailure and timeoutError).
+        DormantDetectors.announce(phase2Context.namedAndNeverAskedFor(), testMethod.getName(),
+                TelemetryRegistry.isRunning() || TelemetryRegistry.agentArguments() != null);
         RunReporter.analyzeAndGate(config, testMethod, phase2Analysis);
         if (heldForTeardown) {
             PENDING_TEARDOWN.set(new PendingTeardown(heldShutdowns, heldThreads, heldDaemons, heldCoroutines,
