@@ -206,6 +206,17 @@ after closing each round and once more after the last, so a task that ends befor
 while one still running at that point is not judged. A thread the body starts is not interrupted:
 nothing it returns says whether it passed the interrupt on.
 
+**Uninstrumented rounds.** `execute` makes its rounds in one or two passes (`runner.UninstrumentedRounds`, #2334), each with
+an executor, an `AsyncTestContext` and a time budget of its own. The first is the run as described here. With
+`uninstrumentedRounds = N` a second follows once the first has passed the `failOn` gate. The agent takes its code out
+for it through the switch it handed to `telemetry.WovenCode` when it installed, and puts it back in a `finally`
+([weaving.md](../agent/weaving.md#taking-the-code-out-and-putting-it-back)). The detectors exist in the second pass, because the body may call one,
+but their analysis answers nothing: without the agent they miss the locks and hand-offs it reports. The controlled
+schedule, interrupt injection, the benchmark and the JFR feed are off in it. The classes are shared by the whole JVM,
+so every run holds `UninstrumentedRounds.CODE_IN_USE` for reading during its first pass and the second takes it for writing, waiting up to
+`timeoutMs`; the lock is fair, so new runs queue behind a waiting second pass. A run started on the thread of another
+one takes neither, since it would wait for itself.
+
 **Failure paths.** On failure the runner prints the replay seed, fires listeners, prints reports and
 rethrows; timeout-like assertion errors are rerouted through the timeout error with diagnostics. The
 `failOn` gate runs only on the success path — see

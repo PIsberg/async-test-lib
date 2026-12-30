@@ -281,6 +281,22 @@ public class ConcurrencyRunner {
      *     {@code failOnBenchmarkRegression} is set and the run regressed, thrown after every round
      *     passed and the {@code failOn} gate let the run through
      */
+    public static void execute(ReflectiveInvocationContext<Method> invocationContext,
+                               AsyncTestConfig config) throws Throwable {
+
+        // Process-wide license check — cached by config fingerprint, so this is
+        // a ConcurrentHashMap hit after the first invocation per JVM.
+        LicenseGuard.check(config);
+
+        UninstrumentedRounds.after(config, invocationContext.getExecutable().getName(),
+                pass -> execute(invocationContext, config, pass));
+    }
+
+    /**
+     * Makes the rounds of one pass, with an executor, a context and a time budget of its own.
+     *
+     * @param pass which rounds, and whether the detectors watch them; when they do not, nothing is analysed or gated
+     */
     @AILoadBearing(
         invariant = "The timeoutAlreadyReported flag, and the per-step guarded cleanup in the "
                   + "finally block, are both deliberate. A pre-round deadline check throws an "
@@ -292,12 +308,8 @@ public class ConcurrencyRunner {
                  + "into one try, at which point a failing AsyncTestContext.uninstall() skips the "
                  + "latch.countDown() and the round waits out its timeout for nothing."
     )
-    public static void execute(ReflectiveInvocationContext<Method> invocationContext,
-                               AsyncTestConfig config) throws Throwable {
-
-        // Process-wide license check — cached by config fingerprint, so this is
-        // a ConcurrentHashMap hit after the first invocation per JVM.
-        LicenseGuard.check(config);
+    private static void execute(ReflectiveInvocationContext<Method> invocationContext,
+                                AsyncTestConfig config, UninstrumentedRounds.Pass pass) throws Throwable {
 
         // Before the benchmark recorder, so its baselines carry the thread count actually used.
         final int actualThreads = threadCountFor(config);
@@ -306,11 +318,11 @@ public class ConcurrencyRunner {
         // enough of them the worker granted the next turn has no carrier left to run on.
         final long accessesBefore = TelemetryRegistry.trackedAccesses();
         final @Nullable SerialBodies serial = SerialBodies.ifRequested();
-        final boolean controlled = config.controlledSchedule && serial == null;
+        final boolean controlled = config.controlledSchedule && serial == null && pass.watched();
         final boolean virtualWorkers = config.useVirtualThreads && !controlled
                 && carriersAreFree(invocationContext.getExecutable(), actualThreads, config.timeoutMs);
 
-        @Nullable BenchmarkRecorder benchmarkRecorder = config.enableBenchmarking
+        @Nullable BenchmarkRecorder benchmarkRecorder = config.enableBenchmarking && pass.watched()
                 ? newBenchmarkRecorder(invocationContext, config, actualThreads)
                 : null;
         @Nullable BenchmarkRegressionException benchmarkRegression = null;
@@ -322,7 +334,7 @@ public class ConcurrencyRunner {
         // regardless of how many report/gate call sites need the result — see the
         // RunReporter.Phase2Analysis Javadoc.
         RunReporter.Phase2Analysis phase2Analysis = new RunReporter.Phase2Analysis(phase2Context,
-                invocationContext.getExecutable().getName());
+                invocationContext.getExecutable().getName(), pass.watched());
 
         // Phase 1 + Phase 3 detectors — grouped in a value-holder to avoid
         // long parameter lists in helper methods. Passing phase2Context lets these
@@ -336,14 +348,14 @@ public class ConcurrencyRunner {
         // classes loaded before this point are still woven.
         @Nullable Class<?> codeUnderTest = CODE_UNDER_TEST.get();
         AgentAutoAttach.attachIfRequested(codeUnderTest != null ? codeUnderTest : invocationContext.getTargetClass());
-        AtomicityValidator telemetryTarget = phase2Context.sharedAtomicityValidator();
+        AtomicityValidator telemetryTarget = pass.watched() ? phase2Context.sharedAtomicityValidator() : null;
         boolean telemetryRunning = telemetryTarget != null && TelemetryRegistry.isRunning();
         // The JVM's jdk.VirtualThreadPinned events are filtered by the same worker set, plus the
         // threads the workers started when the agent attributes them (#983). Only a virtual thread
         // can pin, so platform workers leave the feed off unless the agent is there to attribute
         // a virtual thread the body starts.
         @Nullable VirtualThreadPinningDetector pinningTarget =
-                virtualWorkers || TelemetryRegistry.isRunning()
+                pass.watched() && (virtualWorkers || TelemetryRegistry.isRunning())
                         ? phase2Context.sharedVirtualThreadPinningDetector()
                         : null;
         // The deadlock detector reads the same set to tell this run's deadlock from one that forms
@@ -434,8 +446,10 @@ public class ConcurrencyRunner {
         java.util.random.RandomGenerator seedSource = (config.replaySeed != 0L)
                 ? null
                 : new java.util.Random(runSeed);
-        narrateRunConfig(config, testMethod.getName(), actualThreads, virtualWorkers,
-                timeoutMultiplier, effectiveTimeoutMs, runSeed, serial != null);
+        if (pass.watched()) {
+            narrateRunConfig(config, testMethod.getName(), actualThreads, virtualWorkers,
+                    timeoutMultiplier, effectiveTimeoutMs, runSeed, serial != null);
+        }
         long currentSeed = 0L;
         // The last controlled round's schedule, read by the failure report: whether the printed
         // seed replays the round's interleaving depends on whether all of it was scheduled.
@@ -447,7 +461,7 @@ public class ConcurrencyRunner {
         java.util.concurrent.atomic.@Nullable AtomicIntegerArray perturbWindows =
             config.perturb && serial == null ? Perturbation.newWindows(actualThreads) : null;
         // Which worker each round interrupts, and when, learns from the last round's bodies (#2041).
-        @Nullable InterruptInjection injection = config.injectInterrupts && serial == null
+        @Nullable InterruptInjection injection = config.injectInterrupts && serial == null && pass.watched()
             ? new InterruptInjection(actualThreads, phase2Context::interruptingWorker, phase2Context::interruptingTasks)
             : null;
         boolean unpointedLogged = false;
@@ -466,7 +480,7 @@ public class ConcurrencyRunner {
 
         // How far the run got, for what a timeout says about it (#1386). Replaced at each round's
         // start; read on the timeout paths below.
-        RunProgress progress = new RunProgress(0, config.invocations, effectiveTimeoutMs);
+        RunProgress progress = new RunProgress(0, pass.rounds(), effectiveTimeoutMs);
 
         // Opened immediately before the try whose finally closes it, so nothing can throw in
         // between and leave a JFR recording running for the life of the JVM. start() never
@@ -551,12 +565,13 @@ public class ConcurrencyRunner {
             phase2Context.attributeDeadlocks(workerThreadIds, overlap::overlapped);
         }
         try {
-            for (int i = 0; i < config.invocations; i++) {
+            for (int completed = 0; completed < pass.rounds(); completed++) {
+                final int i = pass.first() + completed;
                 long remainingMs = remainingMillis(deadlineNanos);
-                progress = new RunProgress(i, config.invocations, remainingMs);
+                progress = new RunProgress(completed, pass.rounds(), remainingMs);
                 if (remainingMs <= 0) {
                     timeoutAlreadyReported = true;
-                    printTimedOutRunSeed(config, controlled, runSeed, i, actualThreads, unscheduled);
+                    printTimedOutRunSeed(config, controlled, runSeed, completed, actualThreads, unscheduled);
                     throw RunReporter.timeoutError(effectiveTimeoutMs, null, phase2Analysis,
                             config.detectDeadlocks, progress, timeoutNotes(virtualWorkers, accessesBefore)
                                     + SerialBodies.timeoutNote(serial, actualThreads));
@@ -660,7 +675,7 @@ public class ConcurrencyRunner {
                 }
             }
             // What fails from here on fails after the last round, not in it.
-            progress = new RunProgress(config.invocations, config.invocations, remainingMillis(deadlineNanos));
+            progress = new RunProgress(pass.rounds(), pass.rounds(), remainingMillis(deadlineNanos));
             // A thread the body started without joining it can fail after its round was checked.
             // Give the ones the agent saw started a moment to end first, so one that fails just
             // after the last round is not missed (#1379).
@@ -705,7 +720,7 @@ public class ConcurrencyRunner {
                         progressAfter(e, progress), timeoutNotes(virtualWorkers, accessesBefore)
                                 + SerialBodies.timeoutNote(serial, actualThreads));
             }
-            printLine(SerialBodies.failedLine(serial, actualThreads, TelemetryRegistry.agentArguments()));
+            RunReporter.printLine(SerialBodies.failedLine(serial, actualThreads, pass.watched() ? TelemetryRegistry.agentArguments() : null));
             // A listener's error from the reports rides on the run's own failure (#1579).
             RunReporter.reportFailure(e, currentSeed, lastSchedule, config.scheduleDepth,
                     failedRunSeedHint(config, controlled, runSeed, progress.roundsCompleted(), actualThreads, unscheduled),
@@ -726,7 +741,7 @@ public class ConcurrencyRunner {
             // below must not read detector state that live workers are still writing.
             quiesceWorkers(executor, testMethod, liveWorkers);
             Throwable thrown = unwrap(t);
-            printLine(SerialBodies.failedLine(serial, actualThreads, TelemetryRegistry.agentArguments()));
+            RunReporter.printLine(SerialBodies.failedLine(serial, actualThreads, pass.watched() ? TelemetryRegistry.agentArguments() : null));
             RunReporter.reportFailure(t, currentSeed, lastSchedule, config.scheduleDepth,
                     failedRunSeedHint(config, controlled, runSeed, progress.roundsCompleted(), actualThreads, unscheduled),
                     phase2Analysis)
@@ -771,6 +786,9 @@ public class ConcurrencyRunner {
         // shut down — no shared mutable state is touched concurrently. The failOn
         // gate is intentionally success-path-only; failure/timeout paths above are
         // report-only (see reportFailure and timeoutError).
+        if (!pass.watched()) {
+            return;
+        }
         DormantDetectors.announce(phase2Context.namedAndNeverAskedFor(), testMethod.getName(),
                 TelemetryRegistry.isRunning() || TelemetryRegistry.agentArguments() != null);
         RunReporter.analyzeAndGate(config, testMethod, phase2Analysis);
@@ -781,14 +799,7 @@ public class ConcurrencyRunner {
         if (benchmarkRegression != null) {
             throw benchmarkRegression;
         }
-        printLine(SerialBodies.passedLine(serial, config, testMethod.getName(), actualThreads));
-    }
-
-    /** Prints a line of the runner's own to stderr, where the failure report goes; {@code null} prints none. */
-    private static void printLine(@Nullable String line) {
-        if (line != null) {
-            System.err.println(line);
-        }
+        RunReporter.printLine(SerialBodies.passedLine(serial, config, testMethod.getName(), actualThreads));
     }
 
     /** {@return whether the runner picked this run's seed, so the user does not know it yet} */
@@ -1055,7 +1066,7 @@ public class ConcurrencyRunner {
      * {@return {@code timeoutMs} scaled by {@code multiplier}, never below one millisecond, or
      * {@code timeoutMs} itself when the multiplier is exactly {@code 1.0}}
      */
-    private static long scaledTimeoutMs(long timeoutMs, double multiplier) {
+    static long scaledTimeoutMs(long timeoutMs, double multiplier) {
         return (multiplier == 1.0)
             ? timeoutMs
             : Math.max(1L, Math.round(timeoutMs * multiplier));
@@ -1151,7 +1162,7 @@ public class ConcurrencyRunner {
      * {@code static final} — so the property/env var can still be changed between test runs
      * within the same JVM (as the accompanying unit tests do).
      */
-    private static double resolveTimeoutMultiplier() {
+    static double resolveTimeoutMultiplier() {
         String raw = System.getProperty(TIMEOUT_MULTIPLIER_PROPERTY);
         if (raw == null || raw.isBlank()) {
             raw = System.getenv(TIMEOUT_MULTIPLIER_ENV_VAR);

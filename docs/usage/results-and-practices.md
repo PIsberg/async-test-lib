@@ -136,6 +136,40 @@ a few times before trusting a pass: a rare failure can also stay away by chance.
 Pass it to the test JVM: Maven forwards `-D` from the command line; Gradle needs
 `systemProperty 'asynctest.serialBodies', 'true'` on the test task.
 
+#### When the agent hides the race
+
+The agent's code makes the classes slower, most of all with `fields=true`, and a race that needs two threads within a
+few instructions of each other can stop happening. A test that checks results itself then passes, and nothing says
+why. `uninstrumentedRounds` (1.18.0+, #2334) gives such a test rounds at full speed, in the same run:
+
+```java
+@AsyncTest(threads = 8, uninstrumentedRounds = 100)   // 100 rounds the detectors watch, then 100 without the agent's code
+void oneOwnerPerName() { ... }
+```
+
+Measured on Eclipse RDF4J 6.1.0 with `fields=true;collections=true`, 8 threads and every detector on (JDK 25), the two
+races of [limitations.md](../agent/limitations.md):
+
+| Rounds | `MemoryStore` names with two owners (of 100) | `NativeStore` reads that saw two values |
+|---|---|---|
+| watched, agent on | 1, 3, 0, 0, 0 | 0 of 14,000 |
+| uninstrumented, after them in the same run | 48, 38, 39, 47, 57 | 21 and 21 of 56,000 |
+| no agent in the JVM | 80, 81, 86; 31, 40, 47 in a fresh JVM's first 100 rounds | 28 and 22 of 56,000 |
+
+- Set it where the body, or an `@AfterEachInvocation` method, asserts something. A test that leaves the judging to the
+  detectors gains nothing: they do not judge these rounds.
+- For a whole build pass `-Dasync-test.uninstrumentedRounds=20`. A test that sets a number of its own keeps it. Every
+  body then runs more often, so an exact count of bodies in `@AfterEach` no longer holds.
+- A failure prints `[AsyncTest] claims failed in its 100 uninstrumented rounds, after its 100 other rounds passed.`
+- These rounds run while no other `@AsyncTest` does, because the classes belong to the whole JVM. With JUnit's parallel
+  execution the other classes wait. When a run in progress does not end within `timeoutMs`, the rounds are left out
+  and `runner.uninstrumented.skipped` says so at WARN.
+- Taking the code out and putting it back took 0.2 s and 3.8 s for the 414 classes of the
+  `MemoryStore` run, and 0.2 s and 0.3 s once each class had been put back before.
+
+`controlledSchedule = true` is the other way: it decides the interleavings, so how fast the code runs does not matter.
+It finds races between the points it can switch at; these rounds find the ones that are there at full speed.
+
 When a test fails, the library provides detailed diagnostics:
 
 ```

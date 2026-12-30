@@ -91,6 +91,13 @@ public final class AsyncTestConfig {
     public final boolean injectInterrupts;
 
     /**
+     * Resolved value of {@link AsyncTest#uninstrumentedRounds()}: how many rounds follow the others with the agent's
+     * code out of the classes (#2334).
+     * @since 1.18.0
+     */
+    public final int uninstrumentedRounds;
+
+    /**
      * Severity threshold at or above which detector findings fail the test.
      * {@link FailOn#NONE} (default) keeps the legacy report-only behavior.
      * @since 1.7.0
@@ -557,6 +564,7 @@ public final class AsyncTestConfig {
         scheduleDepth                  = b.scheduleDepth;
         perturb                        = b.perturb;
         injectInterrupts               = b.injectInterrupts;
+        uninstrumentedRounds           = b.uninstrumentedRounds;
         failOn                         = b.failOn;
         minTrust                       = b.minTrust;
         detectDeadlocks                = enabled.contains(DetectorType.DEADLOCKS);
@@ -821,6 +829,26 @@ public final class AsyncTestConfig {
     static final String DETECT_ALL_PROPERTY = "async-test.detectAll";
 
     /**
+     * The system property that gives every {@code @AsyncTest} in the run its
+     * {@link AsyncTest#uninstrumentedRounds()}, except one that sets a number itself (#2334). Only the annotation path
+     * reads it, like {@link #DETECT_ALL_PROPERTY}.
+     */
+    static final String UNINSTRUMENTED_ROUNDS_PROPERTY = "async-test.uninstrumentedRounds";
+
+    private static int uninstrumentedRounds(AsyncTest ann) {
+        String forAll = System.getProperty(UNINSTRUMENTED_ROUNDS_PROPERTY);
+        if (ann.uninstrumentedRounds() != 0 || forAll == null) {
+            return ann.uninstrumentedRounds();
+        }
+        try {
+            return Integer.parseInt(forAll.trim());
+        } catch (NumberFormatException notANumber) {
+            throw new IllegalArgumentException("-D" + UNINSTRUMENTED_ROUNDS_PROPERTY + " must be a number of rounds, was \""
+                    + forAll + "\"", notANumber);
+        }
+    }
+
+    /**
      * Builds a config from an {@link AsyncTest} annotation instance.
      *
      * <p>The system property {@code -Dasync-test.detectAll=true} turns every detector on for every
@@ -889,6 +917,7 @@ public final class AsyncTestConfig {
             .scheduleDepth(ann.scheduleDepth())
             .perturb(ann.perturb())
             .injectInterrupts(ann.injectInterrupts())
+            .uninstrumentedRounds(uninstrumentedRounds(ann))
             .failOn(ann.failOn())
             .minTrust(ann.minTrust())
             .enableBenchmarking(ann.enableBenchmarking() || globalBenchmarkingEnabled)
@@ -929,6 +958,7 @@ public final class AsyncTestConfig {
         private int     scheduleDepth              = ControlledSchedule.DEPTH;
         private boolean perturb                    = false;
         private boolean injectInterrupts           = false;
+        private int     uninstrumentedRounds       = 0;
         private FailOn  failOn                     = FailOn.NONE;
         private TrustTier minTrust                 = TrustTier.ADVISORY;
         private boolean enableBenchmarking = false;
@@ -1066,6 +1096,14 @@ public final class AsyncTestConfig {
          * @since 1.15.2
          */
         public Builder injectInterrupts(boolean v)           { injectInterrupts = v; return this; }
+
+        /**
+         * Sets {@link AsyncTestConfig#uninstrumentedRounds}.
+         * @param v how many rounds to add, 0 for none
+         * @return this builder
+         * @since 1.18.0
+         */
+        public Builder uninstrumentedRounds(int v)           { uninstrumentedRounds = v; return this; }
         /**
          * Sets {@link AsyncTestConfig#failOn}.
          * @param v the value to use
@@ -2313,6 +2351,9 @@ public final class AsyncTestConfig {
             }
             if (threads < 1) {
                 throw new IllegalArgumentException("threads must be >= 1, was " + threads);
+            }
+            if (uninstrumentedRounds < 0) {
+                throw new IllegalArgumentException("uninstrumentedRounds must be >= 0, was " + uninstrumentedRounds);
             }
             if (runSeed != 0L && replaySeed != 0L) {
                 // One draws each round its own seed, the other puts every round on one.

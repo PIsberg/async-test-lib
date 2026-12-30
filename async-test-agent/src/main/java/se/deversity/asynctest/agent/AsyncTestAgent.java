@@ -15,6 +15,7 @@ import net.bytebuddy.utility.AsmClassWriter;
 import net.bytebuddy.utility.JavaModule;
 import se.deversity.asynctest.telemetry.ClassInitHooks;
 import se.deversity.asynctest.telemetry.TelemetryRegistry;
+import se.deversity.asynctest.telemetry.WovenCode;
 import se.deversity.vibetags.annotations.AICore;
 
 import java.lang.instrument.Instrumentation;
@@ -124,7 +125,7 @@ public final class AsyncTestAgent {
      * weaving. A few hundred keeps the number of JVM round trips small while leaving a failure
      * something the splitting reallocator can isolate in a handful of halvings.
      */
-    private static final int RETRANSFORM_BATCH_SIZE = 256;
+    static final int RETRANSFORM_BATCH_SIZE = 256;
 
     private AsyncTestAgent() {}
 
@@ -442,6 +443,10 @@ public final class AsyncTestAgent {
             // whichever -javaagent: comes first.
             builder = builder.with(AgentBuilder.RedefinitionStrategy.RETRANSFORMATION).redefineOnly();
         }
+        WovenCodeSwitch[] codeSwitch = new WovenCodeSwitch[1];
+        if (inst.isRetransformClassesSupported()) {
+            builder = builder.with((AgentBuilder.TransformerDecorator) weaving -> codeSwitch[0] = new WovenCodeSwitch(weaving, inst));
+        }
         boolean weaveFields = options.fields();
         // The library copy the agent's own loader resolves reads a ReentrantLock's owner at analysis
         // in every mode (#855), and with field weaving the JDK's implementation of a pre-attach
@@ -611,7 +616,10 @@ public final class AsyncTestAgent {
         }
         try {
             TelemetryRegistry.agentAttachedWith(agentArgs); // last: a report line, worth no failed install (#2047)
-        } catch (NoSuchMethodError olderLibrary) { // NOPMD - a library before 1.17.0 prints no such line
+            if (codeSwitch[0] != null) {
+                WovenCode.switchedBy(codeSwitch[0]); // for uninstrumentedRounds (#2334)
+            }
+        } catch (NoSuchMethodError | NoClassDefFoundError olderLibrary) { // NOPMD - before 1.17.0 it has the first not, before 1.18.0 the second
             // The transformer is in; failing here would release the gate and let a second one in.
         }
 

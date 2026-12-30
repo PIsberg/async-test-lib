@@ -62,6 +62,12 @@ whether the seed replays the round's interleaving depends on the first and the l
 the seed drew), `delivered=` and `site=` (the wait the interrupt reached, or `none`), so a run that
 passed shows which waits were checked (#2079).
 
+The rounds of `uninstrumentedRounds` log `runner.uninstrumented.start` at DEBUG with `rounds=`, `classes=` (how many
+got their own bytes back) and `takeOutMs=`, then `runner.round.start` and `runner.round.done` as the others do, counted on
+from them. Rounds a test asked for and did not get log `runner.uninstrumented.skipped` with `reason=`: at WARN when other runs
+did not end in time or the agent cannot take its code out, at DEBUG when the run was a control run or one inside another (#2334).
+`UninstrumentedRoundsTest` pins both events.
+
 ## Cost
 
 Guard with `log.isDebugEnabled()` whenever the arguments cost anything to assemble. Never build a

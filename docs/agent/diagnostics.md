@@ -53,6 +53,16 @@ Read a clean report from any of these as "not observed" rather than "nothing the
 names the test that triggered it, and each carries a `hint=` field with the same advice as the
 table above.
 
+Rounds a test asked for with `uninstrumentedRounds` and did not get log `runner.uninstrumented.skipped` at WARN, for each such
+run (#2334). `reason=` says whether other runs were still in progress after `timeoutMs`, or the attached agent cannot
+take its code out of loaded classes: one older than 1.18.0, or a JVM that cannot retransform. The test then ran its
+other rounds only.
+
+A run with no findings, with the agent attached with `fields=true`, prints one line to stderr, once per JVM, saying that
+the woven code is slower and can keep a race from happening that the test's own assertions would catch. It names
+[`uninstrumentedRounds`](../usage/results-and-practices.md#when-the-agent-hides-the-race) and `controlledSchedule`, and is left out for a run that uses
+one of them.
+
 A run with no findings, with the agent attached without `fields=true` or `collections=true`,
 prints one line to stderr, once per JVM, naming the option that was off and what it would have
 analysed (#2045): `[AsyncTest] No findings, but the agent ran without fields=true (plain field reads

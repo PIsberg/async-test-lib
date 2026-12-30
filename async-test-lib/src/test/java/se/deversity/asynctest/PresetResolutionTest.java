@@ -137,6 +137,7 @@ class PresetResolutionTest {
         @Override public int scheduleDepth() { return def("scheduleDepth"); }
         @Override public boolean perturb() { return def("perturb"); }
         @Override public boolean injectInterrupts() { return def("injectInterrupts"); }
+        @Override public int uninstrumentedRounds() { return def("uninstrumentedRounds"); }
         @Override public DetectorType[] excludes() { return excludes; }
         @Override public DetectorType[] includes() { return def("includes"); }
         @Override public String[] excludeIds() { return def("excludeIds"); }

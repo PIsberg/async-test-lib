@@ -2,6 +2,7 @@ package se.deversity.asynctest.runner;
 
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+import se.deversity.asynctest.AsyncTestConfig;
 
 import java.util.Set;
 
@@ -33,6 +34,23 @@ class CleanRunModeHintTest {
         assertTrue(hint.contains("collections=true"), hint);
         assertTrue(!hint.contains("fields=true"), hint);
         assertTrue(!hint.contains("lock calls"), "fields=true weaves the lock calls (#1869): " + hint);
+    }
+
+    @Test
+    @DisplayName("a clean run with fields=true names what brings back a race the slower code hides (#2334)")
+    void theSlowerCodeIsNamedWithBothWaysOut() {
+        String hint = RunReporter.slowerCodeHint(AsyncTestConfig.builder().build(), true);
+
+        assertTrue(hint.contains("uninstrumentedRounds = N") && hint.contains("-Dasync-test.uninstrumentedRounds=N")
+                && hint.contains("controlledSchedule = true"), hint);
+    }
+
+    @Test
+    @DisplayName("a run without woven fields, or that already uses one of the two, is not told")
+    void theSlowerCodeIsNotNamedWhereItIsAnswered() {
+        assertEquals("", RunReporter.slowerCodeHint(AsyncTestConfig.builder().build(), false));
+        assertEquals("", RunReporter.slowerCodeHint(AsyncTestConfig.builder().uninstrumentedRounds(10).build(), true));
+        assertEquals("", RunReporter.slowerCodeHint(AsyncTestConfig.builder().controlledSchedule(true).build(), true));
     }
 
     @Test

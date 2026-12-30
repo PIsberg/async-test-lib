@@ -83,7 +83,7 @@ final class RunReporter {
             reports.putIfAbsent(finding.getKey(), "\n" + finding.getValue());
         }
         if (reports.isEmpty()) {
-            announceCleanRunModes();
+            announceCleanRunModes(config);
             return;
         }
 
@@ -121,11 +121,35 @@ final class RunReporter {
      * no-op logger still sees it, and only for a clean run: a run with findings already says what
      * the mode missed in each finding's note.
      */
-    private static void announceCleanRunModes() {
-        String hint = cleanRunModeHint(TelemetryRegistry.agentOptionsNotSet());
+    private static void announceCleanRunModes(AsyncTestConfig config) {
+        Set<String> off = TelemetryRegistry.agentOptionsNotSet();
+        String hint = cleanRunModeHint(off);
         if (!hint.isEmpty() && CLEAN_RUN_MODES_ANNOUNCED.compareAndSet(false, true)) {
             System.err.println(hint);
         }
+        String slower = slowerCodeHint(config, TelemetryRegistry.agentArguments() != null && !off.contains("fields"));
+        if (!slower.isEmpty() && SLOWER_CODE_ANNOUNCED.compareAndSet(false, true)) {
+            System.err.println(slower);
+        }
+    }
+
+    /** Whether {@link #slowerCodeHint} has printed in this JVM. */
+    private static final AtomicBoolean SLOWER_CODE_ANNOUNCED = new AtomicBoolean();
+
+    /**
+     * {@return the line saying that a clean run with {@code fields=true} may have been too slow to race, or the empty
+     * string for a run without it or one that already has an answer to that} (#2334)
+     *
+     * @param fieldsWoven whether the agent wove field accesses
+     */
+    static String slowerCodeHint(AsyncTestConfig config, boolean fieldsWoven) {
+        if (!fieldsWoven || config.controlledSchedule || config.uninstrumentedRounds > 0) {
+            return "";
+        }
+        return "[AsyncTest] No findings, with fields=true. The woven code is slower, which can keep a race from happening"
+                + " that the test's own assertions would catch. uninstrumentedRounds = N on the @AsyncTest, or"
+                + " -Dasync-test.uninstrumentedRounds=N for all of them, adds rounds without the agent's code;"
+                + " controlledSchedule = true decides the interleavings itself. Printed once per JVM.";
     }
 
     /**
@@ -296,6 +320,13 @@ final class RunReporter {
             first.addSuppressed(held.get(i));
         }
         throw first;
+    }
+
+    /** Prints a line of the runner's own to stderr, where the failure report goes; {@code null} prints none. */
+    static void printLine(@Nullable String line) {
+        if (line != null) {
+            System.err.println(line);
+        }
     }
 
     /**
@@ -496,6 +527,9 @@ final class RunReporter {
      */
     private static String findingSummary(Phase2Analysis phase2Analysis) {
         Set<String> named = phase2Analysis.get().keySet();
+        if (!phase2Analysis.watched) {
+            return " No detector watched these rounds (uninstrumentedRounds).";
+        }
         if (named.isEmpty()) {
             return " No enabled detector produced a finding before the timeout.";
         }
@@ -716,12 +750,19 @@ final class RunReporter {
     static final class Phase2Analysis {
         private final AsyncTestContext ctx;
         private final String testName;
+        private final boolean watched;
         private @Nullable Map<String, String> reports;
         private @Nullable JfrPinningStream pinningStream;
 
         Phase2Analysis(AsyncTestContext ctx, String testName) {
+            this(ctx, testName, true);
+        }
+
+        /** @param watched whether the agent's code was in; if not, the detectors missed what it shows them (#2334) */
+        Phase2Analysis(AsyncTestContext ctx, String testName, boolean watched) {
             this.ctx = ctx;
             this.testName = testName;
+            this.watched = watched;
         }
 
         /** Sets the stream {@link #get()} stops before analyzing; {@code null} when there is none. */
@@ -757,8 +798,11 @@ final class RunReporter {
             return ctx.findingMessages();
         }
 
-        /** {@return the findings of this run, keyed by the detector that produced each} */
+        /** {@return the findings of this run, keyed by the detector that produced each; none for rounds nothing watched} */
         Map<String, String> get() {
+            if (!watched) {
+                return Map.of();
+            }
             Map<String, String> memo = reports;
             if (memo == null) {
                 // Last chance for agent-captured accesses still in the ring buffer to reach

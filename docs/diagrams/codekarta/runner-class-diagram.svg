@@ -102,7 +102,7 @@ text { font-family: 'Outfit', 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe
   <text x="432.0" y="198.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">junitParallel(boolean): vo…</text>
   <text x="432.0" y="213.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">displayNameOf(Method): Str…</text>
   <text x="432.0" y="228.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">execute(ReflectiveInvocati…</text>
-  <text x="432.0" y="243.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">printLine(String): void</text>
+  <text x="432.0" y="243.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">execute(ReflectiveInvocati…</text>
   <text x="432.0" y="258.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">drewRunSeed(AsyncTestConfi…</text>
   <text x="432.0" y="273.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">runSeedFor(AsyncTestConfig…</text>
   <text x="432.0" y="288.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">…(+61 more)</text>
@@ -232,7 +232,7 @@ text { font-family: 'Outfit', 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe
 </g>
 <g id="RunReporter">
   <title>RunReporter [CLASS]</title>
-  <rect class="node-rect" x="224.0" y="294.0" width="180.0" height="265.0" rx="6.0" fill="url(#grad-CLASS)" stroke="#374151" stroke-width="1.8" filter="url(#nodeShadow)"/>
+  <rect class="node-rect" x="224.0" y="294.0" width="180.0" height="280.0" rx="6.0" fill="url(#grad-CLASS)" stroke="#374151" stroke-width="1.8" filter="url(#nodeShadow)"/>
   <text class="node-label" x="314.0" y="316.0" text-anchor="middle" dominant-baseline="central" font-family="sans-serif" font-size="13.0" font-weight="bold" fill="#1f2937">RunReporter</text>
   <line x1="224.0" y1="338.0" x2="404.0" y2="338.0" stroke="#374151" stroke-width="0.8" opacity="0.4"/>
   <text x="232.0" y="351.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">log: Logger</text>
@@ -240,15 +240,16 @@ text { font-family: 'Outfit', 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe
   <text x="232.0" y="381.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">FOLDED_HEADLINE_LIMIT: int</text>
   <text x="232.0" y="396.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">NOTE_EVENTS_PER_DETECTOR: …</text>
   <text x="232.0" y="411.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">CLEAN_RUN_MODES_ANNOUNCED:…</text>
-  <text x="232.0" y="426.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">AGENT_ARGUMENTS_ANNOUNCED:…</text>
-  <line x1="224.0" y1="440.0" x2="404.0" y2="440.0" stroke="#374151" stroke-width="0.8" opacity="0.4"/>
-  <text x="232.0" y="453.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">analyzeAndGate(AsyncTestCo…</text>
-  <text x="232.0" y="468.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">unmatchedIncludesLine(Stri…</text>
-  <text x="232.0" y="483.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">announceCleanRunModes(): v…</text>
-  <text x="232.0" y="498.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">cleanRunModeHint(Set&lt;Strin…</text>
-  <text x="232.0" y="513.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">announceAgentArguments(): …</text>
-  <text x="232.0" y="528.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">agentArgumentsLine(String)…</text>
-  <text x="232.0" y="543.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">…(+23 more)</text>
+  <text x="232.0" y="426.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">SLOWER_CODE_ANNOUNCED: Ato…</text>
+  <text x="232.0" y="441.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">…(+1 more)</text>
+  <line x1="224.0" y1="455.0" x2="404.0" y2="455.0" stroke="#374151" stroke-width="0.8" opacity="0.4"/>
+  <text x="232.0" y="468.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">analyzeAndGate(AsyncTestCo…</text>
+  <text x="232.0" y="483.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">unmatchedIncludesLine(Stri…</text>
+  <text x="232.0" y="498.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">announceCleanRunModes(Asyn…</text>
+  <text x="232.0" y="513.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">slowerCodeHint(AsyncTestCo…</text>
+  <text x="232.0" y="528.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">cleanRunModeHint(Set&lt;Strin…</text>
+  <text x="232.0" y="543.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">announceAgentArguments(): …</text>
+  <text x="232.0" y="558.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">…(+25 more)</text>
 </g>
 <g id="SerialBodies">
   <title>SerialBodies [CLASS]</title>
@@ -280,6 +281,20 @@ text { font-family: 'Outfit', 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe
   <line x1="24.0" y1="545.0" x2="204.0" y2="545.0" stroke="#374151" stroke-width="0.8" opacity="0.4"/>
   <text x="32.0" y="558.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">await(): void</text>
   <text x="32.0" y="573.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">withdraw(int): boolean</text>
+</g>
+<g id="UninstrumentedRounds">
+  <title>UninstrumentedRounds [CLASS]</title>
+  <rect class="node-rect" x="224.0" y="384.0" width="180.0" height="175.0" rx="6.0" fill="url(#grad-CLASS)" stroke="#374151" stroke-width="1.8" filter="url(#nodeShadow)"/>
+  <text class="node-label" x="314.0" y="406.0" text-anchor="middle" dominant-baseline="central" font-family="sans-serif" font-size="13.0" font-weight="bold" fill="#1f2937">UninstrumentedRounds</text>
+  <line x1="224.0" y1="428.0" x2="404.0" y2="428.0" stroke="#374151" stroke-width="0.8" opacity="0.4"/>
+  <text x="232.0" y="441.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">log: Logger</text>
+  <text x="232.0" y="456.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">CODE_IN_USE: ReentrantRead…</text>
+  <line x1="224.0" y1="470.0" x2="404.0" y2="470.0" stroke="#374151" stroke-width="0.8" opacity="0.4"/>
+  <text x="232.0" y="483.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">after(AsyncTestConfig, Str…</text>
+  <text x="232.0" y="498.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">codeStaysIn(boolean, boole…</text>
+  <text x="232.0" y="513.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">withoutTheCode(AsyncTestCo…</text>
+  <text x="232.0" y="528.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">failedLine(AsyncTestConfig…</text>
+  <text x="232.0" y="543.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">skipped(AsyncTestConfig, S…</text>
 </g>
 <script type="text/javascript">
 <![CDATA[

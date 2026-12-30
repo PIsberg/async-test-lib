@@ -14,7 +14,7 @@ public final fields, built once, safe to share across worker threads. It must st
 setters, no mutable state after construction.
 
 Non-detector knobs: `threads`, `invocations`, `timeoutMs`, `useVirtualThreads`,
-`virtualThreadStressMode`, `replaySeed`, `runSeed`, `controlledSchedule`, `scheduleDepth`, `perturb`, `injectInterrupts`, `failOn`, `enableBenchmarking`, plus
+`virtualThreadStressMode`, `replaySeed`, `runSeed`, `controlledSchedule`, `scheduleDepth`, `perturb`, `injectInterrupts`, `uninstrumentedRounds`, `failOn`, `enableBenchmarking`, plus
 the license fields.
 
 ## Detector selection resolution
@@ -30,7 +30,8 @@ so `detectAll = false` left almost every detector on.
 The system property `async-test.detectAll=true` reads as `detectAll = true` on every annotation in
 the run (#946; `RunWideDetectAllTest`): it overrides any preset, the default included, and leaves
 `includes` and `excludes` as they are. Only `from(AsyncTest)` reads it; a config built with
-`AsyncTestConfig.builder()` says its own selection.
+`AsyncTestConfig.builder()` says its own selection. `async-test.uninstrumentedRounds=N` is read there
+too, for each annotation that leaves `uninstrumentedRounds` at 0 (#2334; `RunWideUninstrumentedRoundsTest`).
 
 `AsyncTestConfig.Builder.build()` resolves the selection once, into one `EnumSet<DetectorType>`
 that `AsyncTestConfig.enabledDetectors()` returns (#917). Precedence: **includes beats
