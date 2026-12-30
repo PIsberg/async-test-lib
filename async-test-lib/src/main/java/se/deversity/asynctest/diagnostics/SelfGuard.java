@@ -307,9 +307,14 @@ public final class SelfGuard {
         return instance != null && Thread.holdsLock(instance);
     }
 
-    /** The calling thread's id, boxed once per thread for {@link #addThreadId}. */
+    /** The calling thread's id, boxed once per thread for {@link #addThreadId} and {@link #callingThreadId}. */
     private static final ThreadLocal<Long> BOXED_THREAD_ID =
             ThreadLocal.withInitial(() -> Thread.currentThread().threadId());
+
+    /** {@return the calling thread's id, boxed once per thread, to look it up in a map without allocating} */
+    public static Long callingThreadId() {
+        return BOXED_THREAD_ID.get();
+    }
 
     /**
      * Adds {@code threadId} to {@code threadIds} without boxing it on every call.
@@ -449,7 +454,7 @@ public final class SelfGuard {
                 return scope;
             }
             if (!SPAWNED.isEmpty()) {
-                WeakReference<Scope> spawnedInto = SPAWNED.get(Thread.currentThread().threadId());
+                WeakReference<Scope> spawnedInto = SPAWNED.get(callingThreadId());
                 scope = spawnedInto == null ? null : spawnedInto.get();
                 if (scope != null) {
                     return scope;

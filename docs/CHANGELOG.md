@@ -109,6 +109,9 @@ Releases 1.13.2 and older are in [CHANGELOG-ARCHIVE.md](CHANGELOG-ARCHIVE.md).
 
 ### Fixed
 
+- **An event on a thread the test body started allocates nothing to find its run** (#2350). The run was looked up by a thread id boxed
+  for each lookup: once per hook, and twice more per access of a shared instance, 24 bytes each on JDK 25. The id is now boxed once per
+  thread.
 - **A named programmatic run has its name in the log** (#2349). Every `runner.*` event of `AsyncTestRunner.run("checkoutRace", ...)` said
   `test=run`, so two such runs in one log could not be told apart, although the javadoc promised the name. They say
   `test=checkoutRace` now. A run without a name, and an annotated test, log what they did.

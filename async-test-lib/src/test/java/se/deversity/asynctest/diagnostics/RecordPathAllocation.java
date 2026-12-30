@@ -3,6 +3,7 @@ package se.deversity.asynctest.diagnostics;
 import java.lang.management.ManagementFactory;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.Consumer;
 
 import se.deversity.asynctest.AllocationBudgets;
 
@@ -51,6 +52,17 @@ final class RecordPathAllocation {
      * @throws InterruptedException if the test thread is interrupted while it waits for the calls
      */
     static long measuredBytes(Runnable call) throws InterruptedException {
+        return measuredBytes(call, Thread::start);
+    }
+
+    /**
+     * {@return what {@link #measuredBytes(Runnable)} does, on a thread {@code start} starts}
+     *
+     * @param call  one record call against an instance the detector will already track
+     * @param start starts the thread it is given, for a caller that needs it started a certain way
+     * @throws InterruptedException if the test thread is interrupted while it waits for the calls
+     */
+    static long measuredBytes(Runnable call, Consumer<Thread> start) throws InterruptedException {
         AllocationBudgets.assumeMeasurable();
         var mx = ManagementFactory.getThreadMXBean();
         assumeTrue(mx instanceof com.sun.management.ThreadMXBean,
@@ -81,7 +93,7 @@ final class RecordPathAllocation {
         while (worker.threadId() <= 127) {
             worker = new Thread(calls);
         }
-        worker.start();
+        start.accept(worker);
         worker.join();
         if (failure.get() != null) {
             throw new AssertionError("the record call failed", failure.get());

@@ -1034,7 +1034,7 @@ public final class AsyncTestContext {
             return context;
         }
         if (!SPAWNED.isEmpty()) {
-            WeakReference<AsyncTestContext> spawnedBy = SPAWNED.get(Thread.currentThread().threadId());
+            WeakReference<AsyncTestContext> spawnedBy = SPAWNED.get(SelfGuard.callingThreadId());
             context = spawnedBy == null ? null : spawnedBy.get();
             if (context != null) {
                 return context.analysed ? null : context;
