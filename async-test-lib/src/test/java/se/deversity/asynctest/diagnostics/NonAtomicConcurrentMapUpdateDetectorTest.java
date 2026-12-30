@@ -1333,7 +1333,7 @@ class NonAtomicConcurrentMapUpdateDetectorTest {
     }
 
     /** A woven {@code isEmpty}: numbered, asked, then recorded with its answer. */
-    private static boolean isEmpty(NonAtomicConcurrentMapUpdateDetector d, java.util.Queue<String> queue) {
+    private static boolean isEmpty(NonAtomicConcurrentMapUpdateDetector d, java.util.Collection<String> queue) {
         long checkedAt = d.agentEmptinessChecking(queue);
         boolean empty = queue.isEmpty();
         d.agentEmptinessSeen(queue, empty, checkedAt);
@@ -1835,6 +1835,63 @@ class NonAtomicConcurrentMapUpdateDetectorTest {
                 "the joiner's add landed after the comparison and was unlinked unread (#2101): " + text);
     }
 
+    /** A set the map holds under "lobby", with nobody in it. */
+    private static java.util.Set<String> emptyRoomIn(Map<String, java.util.Set<String>> rooms) {
+        java.util.Set<String> room = ConcurrentHashMap.newKeySet();
+        rooms.put("lobby", room);
+        return room;
+    }
+
+    /** One join lost to a removal that had found the room empty and compares it with itself. */
+    private static void loseOneJoinToAnEmptinessCheck(NonAtomicConcurrentMapUpdateDetector d,
+                                                      Map<String, java.util.Set<String>> rooms, String member,
+                                                      boolean readsBack) throws InterruptedException {
+        java.util.Set<String> room = emptyRoomIn(rooms);
+        try (Worker drainer = new Worker("drainer")) {
+            drainer.run(() -> assertTrue(isEmpty(d, read(d, rooms, "lobby")), "the drainer sees the room empty"));
+            on("late", () -> {
+                add(d, read(d, rooms, "lobby"), member);
+                if (readsBack) {
+                    assertSame(room, read(d, rooms, "lobby"), "still mapped");
+                }
+            });
+            drainer.run(() -> {
+                long started = d.agentRemovalStarts();
+                assertTrue(rooms.remove("lobby", room));
+                d.agentValueUnlinked(rooms, "lobby", room, room, started);
+            });
+        }
+    }
+
+    @Test
+    void aKeyThatLostMembersInBothWaysNamesBothRemovals() throws InterruptedException {
+        var d = new NonAtomicConcurrentMapUpdateDetector();
+        var rooms = roomsWith(ConcurrentHashMap.newKeySet());
+        loseOneJoin(d, rooms, "lobby", "compared", "joiner");
+        loseOneJoinToAnEmptinessCheck(d, rooms, "emptied", true);
+
+        String text = d.analyze().toString();
+        assertTrue(text.contains("key 'lobby': 2 member(s) lost (") && text.contains("'compared' added by thread 'joiner'")
+                && text.contains("'emptied' added by thread 'late'"), text);
+        assertTrue(text.contains("a conditional remove(key, value) that had compared the collection without it, or a "
+                + "remove(key, sameQueue) made after"), text);
+    }
+
+    @Test
+    void aKeyWithUnreadAddsBehindBothRemovalsNamesBothChecks() throws InterruptedException {
+        var d = new NonAtomicConcurrentMapUpdateDetector();
+        var rooms = roomsWith(ConcurrentHashMap.newKeySet());
+        try (Worker joiner = new Worker("joiner")) {
+            loseOneUncheckedJoin(d, rooms, joiner);
+        }
+        loseOneJoinToAnEmptinessCheck(d, rooms, "emptied", false);
+
+        String text = d.analyze().toString();
+        assertFalse(confirmedLoss(text), "neither adder read the room back: " + text);
+        assertTrue(text.contains("had compared the collection without it, or the removing thread found the collection "
+                + "empty with isEmpty()"), text);
+    }
+
     /** A ConcurrentHashMap of the user's, whose get may do anything. */
     private static final class UserConcurrentMap extends java.util.concurrent.ConcurrentHashMap<Object, Object> {
         private static final long serialVersionUID = 1L;
@@ -1864,6 +1921,25 @@ class NonAtomicConcurrentMapUpdateDetectorTest {
         java.util.Hashtable<Object, Object> table = new java.util.Hashtable<>();
         assertSame(table, NonAtomicConcurrentMapUpdateDetector.removalMonitorOf(table));
         assertNull(NonAtomicConcurrentMapUpdateDetector.removalMonitorOf(new java.util.concurrent.ConcurrentHashMap<>()));
+    }
+
+    /**
+     * What a synchronizedMap wraps can be read once the agent opened java.util, which another test in this JVM may have
+     * done, so what must hold either way is asked.
+     */
+    @Test
+    void aSynchronizedMapIsFollowedOnlyWhenWhatItWrapsIsReadAndKnown() {
+        Map<Object, Object> wrapper = java.util.Collections.synchronizedMap(new java.util.HashMap<>());
+        boolean readable = SynchronizedMutexes.backingMapOf(wrapper) != null;
+        assertEquals(readable, NonAtomicConcurrentMapUpdateDetector.followsValuesOf(wrapper));
+        assertSame(SynchronizedMutexes.mapMutexOf(wrapper), NonAtomicConcurrentMapUpdateDetector.removalMonitorOf(wrapper));
+
+        assertFalse(NonAtomicConcurrentMapUpdateDetector.followsValuesOf(java.util.Collections.synchronizedMap(
+                new java.util.LinkedHashMap<>(16, 0.75f, true))), "a get moves the entry");
+        assertFalse(NonAtomicConcurrentMapUpdateDetector.followsValuesOf(java.util.Collections.synchronizedMap(
+                new java.util.TreeMap<>(String.CASE_INSENSITIVE_ORDER))), "one key to the map, two to equals");
+        assertFalse(NonAtomicConcurrentMapUpdateDetector.followsValuesOf(java.util.Collections.synchronizedMap(
+                new java.util.IdentityHashMap<>())), "two keys to the map, one to equals");
     }
 
     // ---- #2033: a conditional removal that reports success more often than there were entries
@@ -1912,6 +1988,38 @@ class NonAtomicConcurrentMapUpdateDetectorTest {
         assertEquals(1, found.size(), "round 1 removed twice what nothing created that round");
         assertTrue(found.get(0).contains("in 1 round(s), up to 2 removal(s) of one key answered success after 0 creation"),
                 found.get(0));
+    }
+
+    @Test
+    void theWorstRoundIsTheOneShown() {
+        var d = new NonAtomicConcurrentMapUpdateDetector();
+        var map = new java.util.concurrent.ConcurrentHashMap<String, String>();
+        d.agentClaim(map, "job", false, 0);
+        for (int round = 0; round < 2; round++) {
+            for (int removal = 0; removal < (round == 0 ? 4 : 2); removal++) {
+                d.agentClaim(map, "job", true, round);
+            }
+        }
+        List<String> found = overClaims(d);
+        assertEquals(1, found.size());
+        assertTrue(found.get(0).contains("in 2 round(s), up to 4 removal(s) of one key answered success after 1 creation"),
+                found.get(0));
+        assertTrue(found.get(0).contains("(key job;"), "named once: " + found.get(0));
+    }
+
+    @Test
+    void everyKeyRemovedTooOftenIsNamedInTheMapsFinding() {
+        var d = new NonAtomicConcurrentMapUpdateDetector();
+        var map = new java.util.concurrent.ConcurrentHashMap<String, String>();
+        for (String key : List.of("a", "b")) {
+            d.agentClaim(map, key, false, 0);
+            for (int removal = 0; removal < 3; removal++) {
+                d.agentClaim(map, key, true, 0);
+            }
+        }
+        List<String> found = overClaims(d);
+        assertEquals(1, found.size());
+        assertTrue(found.get(0).contains("(keys a, b;") || found.get(0).contains("(keys b, a;"), found.get(0));
     }
 
     @Test

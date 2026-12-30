@@ -41,6 +41,80 @@ public class AtomicityValidatorTest {
                 "Single-thread compound operation must not be flagged for cross-thread race");
     }
 
+    /** One lost update of each kind the validator knows, on {@code name}. */
+    private static void recordOneOfEach(AtomicityValidator validator, String name) {
+        validator.recordCompoundOperationStart(name);
+        validator.recordFieldAccess(name, 0, false);
+        validator.recordFieldAccess(name, 1, true);
+        validator.recordCompoundOperationEnd(name);
+        for (long thread = 101; thread <= 102; thread++) {
+            validator.recordFieldAccess(name, 0, false, thread);
+            validator.recordFieldAccess(name, 1, true, thread);
+            validator.recordFieldAccessUnderLocks(name, 1, true, thread, 0L);
+            validator.recordFieldAccessOn(validator, name, 1, true);
+        }
+        validator.recordOwnershipOffered(1, 2, 101);
+        validator.recordOwnershipOfferedUnderLocks(1, 2, 101, 0L);
+        validator.recordOwnershipTaken(1, 2, 102);
+        validator.recordOwnershipTakenUnderLocks(1, 2, 102, 0L);
+        validator.recordContainerDrained(2, 102);
+    }
+
+    @Test
+    void anAccessWithoutANameIsNotRecorded() {
+        AtomicityValidator validator = new AtomicityValidator();
+        recordOneOfEach(validator, "");
+        recordOneOfEach(validator, "  ");
+        recordOneOfEach(validator, null);
+        validator.forgetField(null);
+        validator.forgetField(" ");
+
+        assertFalse(validator.analyzeAtomicity().hasIssues(), () -> validator.analyzeAtomicity().toString());
+        recordOneOfEach(validator, "counter");
+        assertTrue(validator.analyzeAtomicity().hasIssues(), "premise: the same accesses of a named field are a finding");
+    }
+
+    /** Two coroutines read the field, suspend, and write it one after the other. */
+    private static void recordALostUpdateAcrossASuspension(AtomicityValidator validator) {
+        Object field = new Object();
+        for (boolean write : new boolean[] {false, true}) {
+            for (String coroutine : new String[] {"a", "b"}) {
+                validator.recordCoroutineAccess(field, "counter", coroutine, write ? 2 : 1, write);
+            }
+        }
+    }
+
+    @Test
+    void aDisabledValidatorRecordsNothingUntilItIsEnabled() {
+        AtomicityValidator validator = new AtomicityValidator();
+        validator.disable();
+        recordOneOfEach(validator, "counter");
+        recordALostUpdateAcrossASuspension(validator);
+        assertFalse(validator.detectCheckThenActViolation("counter", 1, 2, true));
+        assertEquals(0, validator.ownershipTakes());
+
+        validator.enable();
+        assertFalse(validator.analyzeAtomicity().hasIssues(), () -> validator.analyzeAtomicity().toString());
+        recordOneOfEach(validator, "counter");
+        assertTrue(validator.analyzeAtomicity().hasIssues());
+        AtomicityValidator enabled = new AtomicityValidator();
+        recordALostUpdateAcrossASuspension(enabled);
+        assertTrue(enabled.analyzeAtomicity().hasIssues(), "premise: an enabled one reports it");
+    }
+
+    @Test
+    void aCheckThatFoundAnotherValueIsAViolationOnlyWhenItWasActedOn() {
+        AtomicityValidator validator = new AtomicityValidator();
+        assertFalse(validator.detectCheckThenActViolation("slot", null, null, true));
+        assertFalse(validator.detectCheckThenActViolation("slot", "a", "a", true));
+        assertFalse(validator.detectCheckThenActViolation("slot", "a", "b", false));
+        assertFalse(validator.analyzeAtomicity().hasIssues());
+
+        assertTrue(validator.detectCheckThenActViolation("slot", null, "b", true));
+        assertTrue(validator.detectCheckThenActViolation("slot", "a", null, true));
+        assertTrue(validator.analyzeAtomicity().hasIssues());
+    }
+
     // ---- Harness-derived happens-before: rounds are ordered, cross-round pairs cannot race ----
 
     @Test
