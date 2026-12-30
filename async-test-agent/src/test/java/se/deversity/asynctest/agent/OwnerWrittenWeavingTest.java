@@ -20,7 +20,8 @@ import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
 /**
  * A volatile field that only whoever has a hand-written lock writes loses no update, however many threads read it while they
- * wait (#2292). One that several write without a turn does.
+ * wait (#2292). One that several write without a turn does. Nor does the number in which the owner of a reentrant lock counts
+ * how often it entered, which it reads and then stores.
  */
 @Tag("e2e")
 class OwnerWrittenWeavingTest {
@@ -105,6 +106,16 @@ class OwnerWrittenWeavingTest {
     }
 
     @AsyncTest(threads = 8, invocations = ROUNDS, detectAll = true, useVirtualThreads = false, timeoutMs = 60_000)
+    void aCountOfEntriesThroughAHandle() {
+        CODE.handledCountLock();
+    }
+
+    @AsyncTest(threads = 8, invocations = ROUNDS, detectAll = true, useVirtualThreads = false, timeoutMs = 60_000)
+    void aCountOfVisitors() {
+        CODE.countVisitor();
+    }
+
+    @AsyncTest(threads = 8, invocations = ROUNDS, detectAll = true, useVirtualThreads = false, timeoutMs = 60_000)
     void aClaimOfWhatIsNotMine() {
         CODE.claimUnlessMine();
     }
@@ -126,13 +137,18 @@ class OwnerWrittenWeavingTest {
             List<Executable> checks = new ArrayList<>();
             for (String owned : List.of(".serving", ".ticketCount", ".turn", ".turnCount", ".full", ".slot", ".offered", ".parcel",
                     ".phase", ".phaseCount", ".owner", ".depth",
-                    ".reentrantCount", ".locked", ".queueCount", ".holder", ".holderCount")) {
+                    ".reentrantCount", ".locked", ".queueCount", ".holder", ".holderCount", ".enteredBy")) {
                 checks.add(() -> assertFalse(found.contains(owned), owned + " has one writer at a time: " + found));
             }
             for (String shared : List.of(".hastyServing", ".hastyPhase", ".busy", ".brokenCount", ".claimant", ".firstComer",
                     ".appointed")) {
                 checks.add(() -> assertTrue(found.contains(shared), shared + " has several writers at a time: " + found));
             }
+            String steps = findings.violationsFrom("AtomicNonAtomicUpdateDetector").toString();
+            for (String owners : List.of("takeState", "giveBackState", "enterCounted", "leaveCounted")) {
+                checks.add(() -> assertFalse(steps.contains(owners), owners + " steps a number that only the owner stores in: " + steps));
+            }
+            checks.add(() -> assertTrue(steps.contains("countVisitor"), "two may count on from the same number: " + steps));
             assertAll(checks);
         } finally {
             findings.close();

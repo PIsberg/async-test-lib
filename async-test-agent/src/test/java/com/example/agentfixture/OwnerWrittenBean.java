@@ -1,5 +1,7 @@
 package com.example.agentfixture;
 
+import java.lang.invoke.MethodHandles;
+import java.lang.invoke.VarHandle;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
@@ -222,6 +224,63 @@ public class OwnerWrittenBean {
             holder = null;
         }
         state.set(left);
+    }
+
+    private static final VarHandle ENTERED;
+
+    static {
+        try {
+            ENTERED = MethodHandles.lookup().findVarHandle(OwnerWrittenBean.class, "entered", int.class);
+        } catch (ReflectiveOperationException e) {
+            throw new ExceptionInInitializerError(e);
+        }
+    }
+
+    private volatile int entered;
+    private Thread enteredBy;
+
+    /** The lock of {@link #plainOwnerLock}, on a field that a handle reaches. */
+    public void handledCountLock() {
+        enterCounted();
+        enterCounted();
+        leaveCounted();
+        leaveCounted();
+    }
+
+    private void enterCounted() {
+        Thread me = Thread.currentThread();
+        while (true) {
+            int found = (int) ENTERED.getAcquire(this);
+            if (found == 0) {
+                if (ENTERED.compareAndSet(this, 0, 1)) {
+                    enteredBy = me;
+                    return;
+                }
+            } else if (enteredBy == me) {
+                ENTERED.setRelease(this, found + 1);
+                return;
+            }
+            Thread.onSpinWait();
+        }
+    }
+
+    private void leaveCounted() {
+        int left = (int) ENTERED.getAcquire(this) - 1;
+        if (left == 0) {
+            enteredBy = null;
+        }
+        ENTERED.setRelease(this, left);
+    }
+
+    private final AtomicInteger visitors = new AtomicInteger();
+
+    /** Racy: the first swaps the count from 0 to 1 as one takes a lock, and the others count on without a look at who did. */
+    public void countVisitor() {
+        if (!visitors.compareAndSet(0, 1)) {
+            int before = visitors.get();
+            oneLater();
+            visitors.set(before + 1);
+        }
     }
 
     private Thread claimant;

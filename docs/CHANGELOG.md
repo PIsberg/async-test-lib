@@ -119,6 +119,10 @@ Releases 1.13.2 and older are in [CHANGELOG-ARCHIVE.md](CHANGELOG-ARCHIVE.md).
   map, the check-then-act detector compared the two values inside the second thread's `put`. For a `Collections.synchronizedList` that
   waits for the list's monitor, so a program whose first thread held it while it waited for the second hung with the agent attached and
   not without it. For a collection class of your own it could load the collection. Neither is compared now, and the finding is the same.
+- **The entry count of a hand-written reentrant lock is no longer reported by `ATOMIC_NON_ATOMIC_UPDATE`** (#2292). The owner of such a
+  lock swaps an `int` from 0 to 1 and then steps it with a `get` and a `set` each time it enters again or leaves. With the agent
+  attached every such step was a HIGH finding, whether the number is an `AtomicInteger` or a field behind an updater or a `VarHandle`.
+  A step by a thread that did not take the number, or one that another thread's update overtakes, is reported as before.
 - **An event on a thread the test body started allocates nothing to find its run** (#2350). The run was looked up by a thread id boxed
   for each lookup: once per hook, and twice more per access of a shared instance, 24 bytes each on JDK 25. The id is now boxed once per
   thread.

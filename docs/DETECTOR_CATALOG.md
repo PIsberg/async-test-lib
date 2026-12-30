@@ -929,7 +929,9 @@ thread that reads the atomic is ordered after whoever stored the value, so two w
 would look ordered whenever they happen not to overlap. Any other synchronization the agent sees
 counts, so a race can go unreported in a round in which one thread, after its own update, happened to
 release a lock that the other took before its read. One writer among readers loses nothing, and a
-compare-and-set spends the read. On
+compare-and-set spends the read. Nor does the owner of a hand-written reentrant lock, which swaps an `int`
+from 0 to 1 and counts in it how often it entered (#2292): from that swap until it reads a 0 there, or another
+thread stores one, the number is its own. A lock that counts in a `long` is still reported. On
 `AtomicInteger` and `AtomicLong` the agent tells `set(get() + 1)` from a thread that reads a gauge and
 then stores an unrelated value by a taint pass over the class's own bytes, which follows calls into
 helpers of the same class that no subclass can replace (#1187, #1190); a value that passes through any

@@ -37,6 +37,13 @@ abstract class LockWord extends CounterKind {
     private volatile long holder;
 
     /**
+     * The id of the thread that swapped a 1 for the 0, while every number stored since is its own and it has found no 0 there; 0
+     * for nobody. It outlives a number above 1, which ends a hold: the owner of a reentrant lock counts in it how often it
+     * entered (#2292).
+     */
+    private volatile long taker;
+
+    /**
      * Whether the last 1 is that of a thread that took the lock. It is there for a moment yet when nobody holds the lock any more:
      * a store of the 0 is released before it is made.
      */
@@ -56,6 +63,18 @@ abstract class LockWord extends CounterKind {
     /** {@return whether {@code thread} took the lock, and the field holds that 1 still, or another thread's 1} */
     final boolean isHeldBy(long thread) {
         return holder == thread;
+    }
+
+    /** {@return whether {@code thread} swapped a 1 for the 0, has stored every number since, and has found no 0 since} */
+    final boolean isTakenBy(long thread) {
+        return taker == thread;
+    }
+
+    /** {@code thread} found a 0 in the field: had it taken the number, it has let go of it, with a store that was seen or not. */
+    final void foundFree(long thread) {
+        if (taker == thread) {
+            taker = 0L;
+        }
     }
 
     /** {@return whether a thread took the lock, or has just stored the 0 by a swap and is about to say so} */
@@ -83,6 +102,7 @@ abstract class LockWord extends CounterKind {
             isOneOfATaker = true;
         }
         holder = thread;
+        taker = thread;
     }
 
     /** The holder {@code thread} let go of the lock, or has found it to be none. */
@@ -97,6 +117,9 @@ abstract class LockWord extends CounterKind {
      * @return whether the thread let go of the lock with it
      */
     final boolean stored(long thread, long value, Stamp published) {
+        if (taker != 0L && !isTakenBy(thread)) {
+            taker = 0L;
+        }
         if (value == 1L) {
             if (isOneOfATaker && !isHeld()) {
                 isOneOfATaker = false;

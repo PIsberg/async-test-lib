@@ -584,6 +584,9 @@ public final class HappensBefore {
         }
         ThreadClock me = CLOCKS.get();
         FieldClock clock = fieldClock(me, owner, field);
+        if (value == 0L) {
+            clock.foundFree(me.thread);
+        }
         acquireStamp(me, clock.awaitSwapOf(PRIMITIVE, value, me));
         Stamp published = clock.publishedBy(value, null, false);
         acquireStamp(me, published != null ? published : clock.publishedEarlierBy(value, before));
