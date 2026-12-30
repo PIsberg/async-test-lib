@@ -52,6 +52,10 @@ public final class DetectorFeeds {
     private static final Set<DetectorType> AGENT_FED = EnumSet.of(
             DetectorType.ATOMICITY_VIOLATIONS,
             DetectorType.SHARED_COLLECTIONS,
+            // compute, computeIfAbsent, computeIfPresent and merge of a ConcurrentHashMap (#2325): the call
+            // is watched while it runs, and a woven sleep, wait, join, permit, database, network or file
+            // call, or a contended lock, reports it when it runs inside the map's own method.
+            DetectorType.CONCURRENT_MAP_BLOCKING_COMPUTE,
             // Files.exists, notExists and File.exists, the Files reads, and the Files writes, copies and
             // moves (#2034, #1975): each with its path, in the order they happened.
             DetectorType.FILE_CHECK_THEN_ACT,

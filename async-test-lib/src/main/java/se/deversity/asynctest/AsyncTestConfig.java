@@ -493,6 +493,8 @@ public final class AsyncTestConfig {
     public final boolean detectBlockingCleanerAction;
     /** Whether {@link DetectorType#FILE_CHECK_THEN_ACT} is enabled for this run. */
     public final boolean detectFileCheckThenAct;
+    /** Whether {@link DetectorType#CONCURRENT_MAP_BLOCKING_COMPUTE} is enabled for this run. */
+    public final boolean detectConcurrentMapBlockingCompute;
 
     // ---- Benchmarking ----
     /** Resolved value of {@link AsyncTest#enableBenchmarking()} for this run. */
@@ -710,6 +712,7 @@ public final class AsyncTestConfig {
         detectUnreachableMaxPoolSize = enabled.contains(DetectorType.UNREACHABLE_MAX_POOL_SIZE);
         detectBlockingCleanerAction = enabled.contains(DetectorType.BLOCKING_CLEANER_ACTION);
         detectFileCheckThenAct = enabled.contains(DetectorType.FILE_CHECK_THEN_ACT);
+        detectConcurrentMapBlockingCompute = enabled.contains(DetectorType.CONCURRENT_MAP_BLOCKING_COMPUTE);
         enableBenchmarking             = b.enableBenchmarking;
         benchmarkRegressionThreshold   = b.benchmarkRegressionThreshold;
         failOnBenchmarkRegression      = b.failOnBenchmarkRegression;
@@ -2056,6 +2059,13 @@ public final class AsyncTestConfig {
          * @since 1.17.0
          */
         public Builder detectFileCheckThenAct(boolean v) { return flag(DetectorType.FILE_CHECK_THEN_ACT, v); }
+        /**
+         * Sets {@link AsyncTestConfig#detectConcurrentMapBlockingCompute}.
+         * @param v the value to use
+         * @return this builder
+         * @since 1.18.0
+         */
+        public Builder detectConcurrentMapBlockingCompute(boolean v) { return flag(DetectorType.CONCURRENT_MAP_BLOCKING_COMPUTE, v); }
         /**
          * Sets {@link AsyncTestConfig#enableBenchmarking}.
          * @param v the value to use

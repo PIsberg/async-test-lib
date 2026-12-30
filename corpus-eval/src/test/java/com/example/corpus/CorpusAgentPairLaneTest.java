@@ -2979,6 +2979,38 @@ class CorpusAgentPairLaneTest {
         registerASleepyAction(new java.util.concurrent.CountDownLatch(1)).clean();
     }
 
+    // --- ConcurrentMapBlockingCompute (#2325) ---------------------------------------------------
+
+    private static final java.util.concurrent.ConcurrentHashMap<String, Integer> LOADED_IN_THE_MAP =
+            new java.util.concurrent.ConcurrentHashMap<>();
+    private static final java.util.concurrent.ConcurrentHashMap<String, Integer> LOADED_BEFORE =
+            new java.util.concurrent.ConcurrentHashMap<>();
+
+    private static int slowLoad() {
+        try {
+            Thread.sleep(1);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+        }
+        return 1;
+    }
+
+    /** The one load of the key runs with its bin locked. */
+    @AsyncTest(threads = THREADS, invocations = INVOCATIONS, timeoutMs = 20_000, detectAll = true)
+    void agent_concurrentHashMap_functionSleeps() {
+        LOADED_IN_THE_MAP.computeIfAbsent("rate", key -> slowLoad());
+    }
+
+    /** The load is over before the map is asked. */
+    @AsyncTest(threads = THREADS, invocations = INVOCATIONS, timeoutMs = 20_000, detectAll = true)
+    void agent_concurrentHashMap_sleepsBeforeTheCall() {
+        if (!LOADED_BEFORE.containsKey("rate")) {
+            int loaded = slowLoad();
+            LOADED_BEFORE.computeIfAbsent("rate", key -> loaded);
+        }
+        LOADED_BEFORE.computeIfPresent("rate", (key, value) -> value);
+    }
+
     // --- FileCheckThenAct (#2034) ---------------------------------------------------------------
 
     /** Two threads each write one file if they find it missing: in step, or one after the other. */

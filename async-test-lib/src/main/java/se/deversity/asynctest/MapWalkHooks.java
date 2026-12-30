@@ -2,17 +2,21 @@ package se.deversity.asynctest;
 
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.BiFunction;
 import java.util.function.Function;
+import java.util.function.Supplier;
 
 import org.jspecify.annotations.Nullable;
 
+import se.deversity.asynctest.diagnostics.ConcurrentMapBlockingComputeDetector;
 import se.deversity.asynctest.diagnostics.NonAtomicConcurrentMapUpdateDetector;
 
 /**
  * What {@link AgentCollectionHooks} tells the check-then-act detector about a map that one thread
- * walks and clears while others add to it (#2013).
+ * walks and clears while others add to it (#2013), and the blocking-compute detector about a function
+ * a map runs with a bin locked (#2325).
  */
 final class MapWalkHooks {
 
@@ -93,13 +97,37 @@ final class MapWalkHooks {
         };
     }
 
+    /**
+     * {@return what {@code call} answers}, with what blocks inside it told to
+     * {@link ConcurrentMapBlockingComputeDetector} when {@code receiver} keeps a bin locked for it (#2325).
+     */
+    private static @Nullable Object inFunctionOf(Map<?, ?> receiver, Supplier<@Nullable Object> call) {
+        ConcurrentMapBlockingComputeDetector detector = receiver instanceof ConcurrentHashMap
+                ? AsyncTestContext.currentConcurrentMapBlockingComputeDetector() : null;
+        if (detector == null) {
+            return call.get();
+        }
+        ConcurrentMapBlockingComputeDetector.Computation function = detector.computing(receiver);
+        try {
+            return call.get();
+        } finally {
+            function.end();
+        }
+    }
+
+    /** {@return what {@code receiver.computeIfAbsent} answers} */
+    static @Nullable Object computeIfAbsent(Map<Object, Object> receiver, Object key,
+                                            @Nullable Function<Object, Object> mapping) {
+        return inFunctionOf(receiver, () -> receiver.computeIfAbsent(key, mapping));
+    }
+
     /** {@return what {@code receiver.compute} answers}, noting an entry it added or took out. */
     static @Nullable Object compute(Map<Object, Object> receiver, Object key,
                                     @Nullable BiFunction<Object, Object, Object> remapping) {
         Object walks = underWay(receiver);
         AtomicBoolean added = new AtomicBoolean();
         AtomicBoolean removed = new AtomicBoolean();
-        Object current = receiver.compute(key, noting(remapping, added, removed));
+        Object current = inFunctionOf(receiver, () -> receiver.compute(key, noting(remapping, added, removed)));
         if (added.get()) {
             added(walks, receiver, key);
         } else if (removed.get()) {
@@ -112,7 +140,8 @@ final class MapWalkHooks {
     static @Nullable Object computeIfPresent(Map<Object, Object> receiver, Object key,
                                              @Nullable BiFunction<Object, Object, Object> remapping) {
         AtomicBoolean removed = new AtomicBoolean();
-        Object current = receiver.computeIfPresent(key, noting(remapping, new AtomicBoolean(), removed));
+        Object current = inFunctionOf(receiver,
+                () -> receiver.computeIfPresent(key, noting(remapping, new AtomicBoolean(), removed)));
         if (removed.get()) {
             taken(receiver, key);
         }
@@ -124,8 +153,8 @@ final class MapWalkHooks {
                                   @Nullable BiFunction<Object, Object, Object> remapping) {
         Object walks = underWay(receiver);
         AtomicBoolean absent = new AtomicBoolean(true);
-        Object merged = receiver.merge(key, value,
-                walks == null || remapping == null ? remapping : notingMerge(remapping, absent));
+        Object merged = inFunctionOf(receiver, () -> receiver.merge(key, value,
+                walks == null || remapping == null ? remapping : notingMerge(remapping, absent)));
         if (merged == null) {
             taken(receiver, key);
         } else if (absent.get()) {

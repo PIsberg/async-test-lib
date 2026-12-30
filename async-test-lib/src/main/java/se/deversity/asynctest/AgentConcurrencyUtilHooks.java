@@ -257,6 +257,7 @@ public final class AgentConcurrencyUtilHooks {
      */
     public static void acquire(Semaphore receiver) throws InterruptedException {
         ControlledSchedule.point();
+        BlockingPlaces.permitsWanted(receiver, 1);
         receiver.acquire();
         recordAcquired(receiver, 1);
     }
@@ -271,6 +272,7 @@ public final class AgentConcurrencyUtilHooks {
      */
     public static void acquireUninterruptibly(Semaphore receiver) {
         ControlledSchedule.point();
+        BlockingPlaces.permitsWanted(receiver, 1);
         receiver.acquireUninterruptibly();
         recordAcquired(receiver, 1);
     }
@@ -284,6 +286,7 @@ public final class AgentConcurrencyUtilHooks {
      */
     public static void acquireUninterruptibly(Semaphore receiver, int permits) {
         ControlledSchedule.point();
+        BlockingPlaces.permitsWanted(receiver, permits);
         receiver.acquireUninterruptibly(permits);
         recordAcquired(receiver, permits);
     }
@@ -396,6 +399,7 @@ public final class AgentConcurrencyUtilHooks {
      */
     public static void acquire(Semaphore receiver, int permits) throws InterruptedException {
         ControlledSchedule.point();
+        BlockingPlaces.permitsWanted(receiver, permits);
         receiver.acquire(permits);
         recordAcquired(receiver, permits);
     }
@@ -4850,7 +4854,7 @@ public final class AgentConcurrencyUtilHooks {
     static void blocking(String callType, boolean managed) {
         // A callback the agent saw dispatched under a lock blocked here (#2184): one read outside one.
         AlienCallUnderLockDetector.wovenBlocking(callType);
-        BlockingCleanerActionDetector.wovenBlocking(callType); // on a Cleaner's own thread (#2233)
+        BlockingPlaces.blocking(callType); // on a Cleaner's thread (#2233), in a map's function (#2325)
         Thread thread = Thread.currentThread();
         BlockingOnNonBlockingThreadDetector nonBlocking =
                 AsyncTestContext.currentBlockingOnNonBlockingThreadDetector();

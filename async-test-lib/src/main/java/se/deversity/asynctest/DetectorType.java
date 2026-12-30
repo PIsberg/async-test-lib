@@ -418,5 +418,7 @@ public enum DetectorType {
     /** a Cleaner action that blocks the one thread its Cleaner runs every action on (#2233). */
     BLOCKING_CLEANER_ACTION,
     /** a file written on the strength of a check or a read another thread had made stale by writing it (#2034). */
-    FILE_CHECK_THEN_ACT
+    FILE_CHECK_THEN_ACT,
+    /** a blocking call inside the function of ConcurrentHashMap.compute, computeIfAbsent, computeIfPresent or merge (#2325). */
+    CONCURRENT_MAP_BLOCKING_COMPUTE
 }

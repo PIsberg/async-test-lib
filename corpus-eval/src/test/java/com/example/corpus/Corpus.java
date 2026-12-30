@@ -2084,6 +2084,20 @@ final class Corpus {
                     RecordingSubject.Expectation.MUST_STAY_SILENT,
                     "the same check and write under one lock: the second thread finds the file"),
 
+            new RecordingSubject("agent_concurrentHashMap_functionSleeps", JDK,
+                    "java.util.concurrent.ConcurrentHashMap",
+                    DetectorType.CONCURRENT_MAP_BLOCKING_COMPUTE, Contract.THREAD_SAFE,
+                    RecordingSubject.Expectation.MUST_FIRE,
+                    "the function of computeIfAbsent sleeps, on a map every thread computes on. Nothing "
+                            + "is recorded: the woven computeIfAbsent and sleep are the feed (#2325)",
+                    IssueSeverity.HIGH),
+
+            new RecordingSubject("agent_concurrentHashMap_sleepsBeforeTheCall", JDK,
+                    "java.util.concurrent.ConcurrentHashMap",
+                    DetectorType.CONCURRENT_MAP_BLOCKING_COMPUTE, Contract.THREAD_SAFE,
+                    RecordingSubject.Expectation.MUST_STAY_SILENT,
+                    "the same sleep before the call, which then only stores the value"),
+
             new RecordingSubject("agent_zipFile_readAfterAnotherWorkerClosedIt", JDK, "java.util.zip.ZipFile",
                     DetectorType.CONCURRENT_CLOSE_RACE, Contract.THREAD_SAFE,
                     RecordingSubject.Expectation.MUST_FIRE,
@@ -3933,6 +3947,21 @@ final class Corpus {
                     RecordingSubject.Expectation.MUST_STAY_SILENT,
                     "the same check, write and records under one lock. The second thread finds the file, "
                             + "so the pair separates on whether the check still held"),
+
+            new RecordingSubject("recorded_concurrentHashMap_functionBlocks", JDK,
+                    "java.util.concurrent.ConcurrentHashMap",
+                    DetectorType.CONCURRENT_MAP_BLOCKING_COMPUTE, Contract.THREAD_SAFE,
+                    RecordingSubject.Expectation.MUST_FIRE,
+                    "a remote call is recorded inside the function of computeIfAbsent, on a map every "
+                            + "thread computes on. The map keeps the key's bin locked for it",
+                    IssueSeverity.HIGH),
+
+            new RecordingSubject("recorded_concurrentHashMap_blocksBeforeTheCall", JDK,
+                    "java.util.concurrent.ConcurrentHashMap",
+                    DetectorType.CONCURRENT_MAP_BLOCKING_COMPUTE, Contract.THREAD_SAFE,
+                    RecordingSubject.Expectation.MUST_STAY_SILENT,
+                    "the same record on the same map, before the call. The pair separates on whether the "
+                            + "map's own method is on the stack"),
 
             // --- AtomicNonAtomicUpdate: each operation is atomic and the pair is not, which is
             //     the same shape as the ConcurrentMap check-then-act row one type down.

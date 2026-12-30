@@ -68,7 +68,7 @@ import java.util.Optional;
 public final class DetectorTrust {
 
     /** Number of built-in detectors classified here; equals {@code DetectorType.values().length}. */
-    public static final int DETECTOR_COUNT = 169;
+    public static final int DETECTOR_COUNT = 170;
 
     /**
      * One detector's classification.
@@ -385,7 +385,8 @@ public final class DetectorTrust {
             row(DetectorType.SHARED_SERVICE_LOADER, "SharedServiceLoaderDetector", "SharedServiceLoader", TrustTier.FACT, Evidence.OBSERVED),
             row(DetectorType.UNREACHABLE_MAX_POOL_SIZE, "UnreachableMaxPoolSizeDetector", "UnreachableMaxPoolSize", TrustTier.FACT, Evidence.OBSERVED),
             row(DetectorType.BLOCKING_CLEANER_ACTION, "BlockingCleanerActionDetector", "BlockingCleanerAction", TrustTier.PROMPT, Evidence.OBSERVED),
-            row(DetectorType.FILE_CHECK_THEN_ACT, "FileCheckThenActDetector", "FileCheckThenAct", TrustTier.PROMPT, Evidence.OBSERVED)
+            row(DetectorType.FILE_CHECK_THEN_ACT, "FileCheckThenActDetector", "FileCheckThenAct", TrustTier.PROMPT, Evidence.OBSERVED),
+            row(DetectorType.CONCURRENT_MAP_BLOCKING_COMPUTE, "ConcurrentMapBlockingComputeDetector", "ConcurrentMapBlockingCompute", TrustTier.FACT, Evidence.OBSERVED)
     );
 
     private static final List<Row> ROWS = List.copyOf(TABLE.stream().map(Classified::row).toList());

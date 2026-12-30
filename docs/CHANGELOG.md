@@ -10,6 +10,12 @@ Releases 1.13.2 and older are in [CHANGELOG-ARCHIVE.md](CHANGELOG-ARCHIVE.md).
 
 ### Added
 
+- **`CONCURRENT_MAP_BLOCKING_COMPUTE`: a blocking call inside the function of `ConcurrentHashMap.compute`, `computeIfAbsent`,
+  `computeIfPresent` or `merge`** (#2325). The map keeps the key's bin locked until the function returns, so a write to any other key of
+  that bin waits for the call too. `ConcurrentMapBlockingComputeDetector` reports a sleep, a wait, a join, a remote or database call and a
+  lock another thread holds at HIGH, and a local file at MEDIUM, on a map at least two threads compute on. The agent feeds it with
+  `collections=true`. FACT on `OBSERVED`. Catalog entry 170. A `Semaphore.acquire` that finds no permit now also counts as a block inside a
+  Cleaner action.
 - **A skill a coding agent can load** (#2339). `skills/async-test-lib/SKILL.md` tells an agent how to set the library up, write a test and
   read the result, in 170 lines. It replaces `.claude/SKILL.md`, which sat where no agent looks, had no frontmatter, named 115 of the 169
   detectors and still called every detector the default. `UsageSkillTest` compiles its examples and looks its links and options up.

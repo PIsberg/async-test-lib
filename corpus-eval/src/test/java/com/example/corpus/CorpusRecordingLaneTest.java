@@ -2948,6 +2948,35 @@ class CorpusRecordingLaneTest {
         registerASleepyAction(new java.util.concurrent.CountDownLatch(1)).clean();
     }
 
+    // --- ConcurrentMapBlockingCompute (#2325) ---------------------------------------------------
+
+    private static final java.util.concurrent.ConcurrentHashMap<String, Integer> LOADED_IN_THE_MAP =
+            new java.util.concurrent.ConcurrentHashMap<>();
+    private static final java.util.concurrent.ConcurrentHashMap<String, Integer> LOADED_BEFORE =
+            new java.util.concurrent.ConcurrentHashMap<>();
+
+    private static int recordedLoad(Object map) {
+        AsyncTestContext.concurrentMapBlockingComputeDetector().recordBlockingCall(map, "HttpClient.send");
+        return 1;
+    }
+
+    /** The one load of the key runs with its bin locked. */
+    @AsyncTest(threads = THREADS, invocations = INVOCATIONS, detectAll = true)
+    void recorded_concurrentHashMap_functionBlocks() {
+        CorpusRecorder.countBodyExecution();
+        AsyncTestContext.concurrentMapBlockingComputeDetector().recordCompute(LOADED_IN_THE_MAP);
+        LOADED_IN_THE_MAP.computeIfAbsent("rate", key -> recordedLoad(LOADED_IN_THE_MAP));
+    }
+
+    /** The load is over before the map is asked. */
+    @AsyncTest(threads = THREADS, invocations = INVOCATIONS, detectAll = true)
+    void recorded_concurrentHashMap_blocksBeforeTheCall() {
+        CorpusRecorder.countBodyExecution();
+        AsyncTestContext.concurrentMapBlockingComputeDetector().recordCompute(LOADED_BEFORE);
+        int loaded = recordedLoad(LOADED_BEFORE);
+        LOADED_BEFORE.computeIfAbsent("rate", key -> loaded);
+    }
+
     // --- FileCheckThenAct (#2034) ---------------------------------------------------------------
 
     /** Two threads each write one file if they find it missing: in step, or one after the other. */

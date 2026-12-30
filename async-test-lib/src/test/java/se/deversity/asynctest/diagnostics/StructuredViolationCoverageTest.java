@@ -451,6 +451,22 @@ class StructuredViolationCoverageTest {
                 d.recordWrite(model);
                 return d.analyze();
             }),
+            new Path("ConcurrentMapBlockingComputeDetector", "a remote call inside a map's function", () -> {
+                var d = new ConcurrentMapBlockingComputeDetector();
+                var map = new java.util.concurrent.ConcurrentHashMap<String, Integer>();
+                Thread other = new Thread(() -> d.recordCompute(map));
+                other.start();
+                try {
+                    other.join();
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                }
+                map.computeIfAbsent("key", key -> {
+                    d.recordBlockingCall(map, "HttpClient.send");
+                    return 1;
+                });
+                return d.analyze();
+            }),
             new Path("UnreachableMaxPoolSizeDetector", "a backlog on an unbounded queue", () -> {
                 var d = new UnreachableMaxPoolSizeDetector();
                 var gate = new java.util.concurrent.CountDownLatch(1);

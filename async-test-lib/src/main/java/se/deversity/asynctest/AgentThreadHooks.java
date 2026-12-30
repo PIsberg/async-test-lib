@@ -14,7 +14,6 @@ import org.apiguardian.api.API.Status;
 import org.jspecify.annotations.Nullable;
 
 import se.deversity.asynctest.diagnostics.AlienCallUnderLockDetector;
-import se.deversity.asynctest.diagnostics.BlockingCleanerActionDetector;
 import se.deversity.asynctest.diagnostics.DaemonThreadHygieneDetector;
 import se.deversity.asynctest.diagnostics.InterruptMonitor;
 import se.deversity.asynctest.diagnostics.InterruptSwallowingDetector;
@@ -605,11 +604,11 @@ public final class AgentThreadHooks {
         receiver.interrupt();
     }
 
-    /** A join is about to block the calling thread, which two detectors judge by where it happens. */
+    /** A join is about to block the calling thread, which three detectors judge by where it happens. */
     private static void joining(Thread receiver) {
         AlienCallUnderLockDetector.wovenBlocking("Thread.join");
-        if (BlockingCleanerActionDetector.anyActionRuns() && receiver.isAlive()) {
-            BlockingCleanerActionDetector.wovenBlocking("Thread.join");
+        if (BlockingPlaces.watched() && receiver.isAlive()) {
+            BlockingPlaces.blocking("Thread.join");
         }
     }
 

@@ -169,6 +169,7 @@ import se.deversity.asynctest.diagnostics.DiscardedTaskFutureDetector;
 import se.deversity.asynctest.diagnostics.SharedServiceLoaderDetector;
 import se.deversity.asynctest.diagnostics.UnreachableMaxPoolSizeDetector;
 import se.deversity.asynctest.diagnostics.BlockingCleanerActionDetector;
+import se.deversity.asynctest.diagnostics.ConcurrentMapBlockingComputeDetector;
 import se.deversity.asynctest.diagnostics.FileCheckThenActDetector;
 import se.deversity.vibetags.annotations.AIContext;
 import se.deversity.vibetags.annotations.AIThreadSafe;
@@ -414,6 +415,7 @@ final class DetectorRegistry {
     final @Nullable UnreachableMaxPoolSizeDetector unreachableMaxPoolSizeDetector;
     final @Nullable BlockingCleanerActionDetector blockingCleanerActionDetector;
     final @Nullable FileCheckThenActDetector fileCheckThenActDetector;
+    final @Nullable ConcurrentMapBlockingComputeDetector concurrentMapBlockingComputeDetector;
 
     /** The run's selection, read by {@link #create} while the constructor runs. */
     private final Set<DetectorType> enabled;
@@ -671,6 +673,7 @@ final class DetectorRegistry {
         unreachableMaxPoolSizeDetector = create(DetectorType.UNREACHABLE_MAX_POOL_SIZE, UnreachableMaxPoolSizeDetector::new);
         blockingCleanerActionDetector = create(DetectorType.BLOCKING_CLEANER_ACTION, BlockingCleanerActionDetector::new);
         fileCheckThenActDetector = create(DetectorType.FILE_CHECK_THEN_ACT, FileCheckThenActDetector::new);
+        concurrentMapBlockingComputeDetector = create(DetectorType.CONCURRENT_MAP_BLOCKING_COMPUTE, ConcurrentMapBlockingComputeDetector::new);
     }
 
     /**
@@ -1308,6 +1311,9 @@ final class DetectorRegistry {
         ifIssue(fileCheckThenActDetector,
                 FileCheckThenActDetector::analyze,
                 FileCheckThenActDetector.Report::hasIssues, out);
+        ifIssue(concurrentMapBlockingComputeDetector,
+                ConcurrentMapBlockingComputeDetector::analyze,
+                ConcurrentMapBlockingComputeDetector.Report::hasIssues, out);
 
         lastGrades = out.grades();
         lastSeverities = out.severities();

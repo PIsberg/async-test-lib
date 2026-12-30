@@ -5575,4 +5575,48 @@ class DetectorAccuracyEvalTest {
 
         assertFalse(detector.analyze().hasIssues(), "the second thread found the file: " + detector.analyze());
     }
+
+    /** Two threads load one key of a shared map, inside the map's function or before the call. */
+    private static ConcurrentMapBlockingComputeDetector loadOnTwoThreads(boolean insideTheFunction)
+            throws InterruptedException {
+        var detector = new ConcurrentMapBlockingComputeDetector();
+        var map = new java.util.concurrent.ConcurrentHashMap<String, Integer>();
+        java.util.function.ToIntFunction<String> load = key -> {
+            detector.recordBlockingCall(map, "HttpClient.send");
+            return key.length();
+        };
+        Runnable body = () -> {
+            detector.recordCompute(map);
+            if (insideTheFunction) {
+                map.computeIfAbsent("key", load::applyAsInt);
+            } else {
+                int loaded = load.applyAsInt("key");
+                map.computeIfAbsent("key", key -> loaded);
+            }
+        };
+        Thread first = new Thread(body);
+        Thread second = new Thread(body);
+        first.start();
+        second.start();
+        first.join();
+        second.join();
+        assertEquals(3, map.get("key"), "premise: the key was loaded");
+        return detector;
+    }
+
+    @Test
+    @DisplayName("concurrent map blocking compute: the function calls a remote service (true positive)")
+    void concurrentMapBlockingComputeFiresInsideTheFunction() throws InterruptedException {
+        var report = loadOnTwoThreads(true).analyze();
+
+        assertTrue(report.hasIssues(), "the bin was locked for the whole call: " + report);
+    }
+
+    @Test
+    @DisplayName("concurrent map blocking compute: the same call before the map is asked (true negative)")
+    void concurrentMapBlockingComputeStaysSilentOutsideTheFunction() throws InterruptedException {
+        var report = loadOnTwoThreads(false).analyze();
+
+        assertFalse(report.hasIssues(), "no bin was locked: " + report);
+    }
 }

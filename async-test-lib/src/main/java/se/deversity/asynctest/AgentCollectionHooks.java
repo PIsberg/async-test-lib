@@ -2732,7 +2732,7 @@ public final class AgentCollectionHooks {
             if (computed != null) {
                 publishing = MapWalkHooks.noting(publishing, computed);
             }
-            Object current = receiver.computeIfAbsent(key, publishing);
+            Object current = MapWalkHooks.computeIfAbsent(receiver, key, publishing);
             if (computed != null && computed.get()) {
                 MapWalkHooks.added(walks, receiver, key);
             }
