@@ -1477,8 +1477,8 @@ two. Retransformation covers what is already loaded at the moment of the attach;
 covers everything loaded afterwards; and in between sits a set nobody thinks about — the classes
 the retransformation pass itself loads while it runs. Byte Buddy describes an already-loaded class
 through the reflection API, and reflection eagerly resolves every field and method signature type,
-so describing a class *loads the types it names*. Those loads happen on the attaching thread while
-Byte Buddy holds its circularity lock, where the transformer declines without calling any listener,
+so describing a class *loaded the types it names*. Those loads happened on the attaching thread while
+Byte Buddy held its circularity lock, where the transformer declines without calling any listener,
 and the default `DiscoveryStrategy.SinglePass` took its snapshot of the loaded classes before they
 existed. Woven by nothing, with no error and no log line.
 
@@ -1489,9 +1489,13 @@ because the classes that went missing were the test class's own field types — 
 ([#316](https://github.com/PIsberg/async-test-lib/issues/316),
 [#321](https://github.com/PIsberg/async-test-lib/issues/321)).
 
-The agent now discovers with `RedefinitionStrategy.DiscoveryStrategy.Reiterating`, which re-queries
-the loaded set until it stops growing and so picks up whatever the pass loaded. Pinned by
-`SelfAttachTest.classLoadedByTheAttachItself_isStillWoven`, which fails on the unfixed agent.
+Two things close it. The agent discovers with `RedefinitionStrategy.DiscoveryStrategy.Reiterating`,
+which re-queries the loaded set until it stops growing and so picks up whatever the pass loaded. And
+`WovenFromBytes` has a loaded class read from the bytes the JVM hands over instead of by reflection,
+which loads nothing. The second is what a class woven again after the attach needs (#715), since no
+pass follows that one: the classes it named stayed unwoven for good. Pinned by
+`SelfAttachTest.classLoadedByTheAttachItself_isStillWoven`, `ReweaveAfterAttachTest` and, for the startup
+agent, `PremainReweaveTest`.
 
 **And if a class is ever missed again, the agent says so.** The reason the above took an afternoon
 to find is that there was no line to look for. After a dynamic attach the agent now diffs the type

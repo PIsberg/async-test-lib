@@ -377,6 +377,7 @@ public final class AsyncTestAgent {
                 // initializing woven classes at once contended on that loader's lock and the JVM
                 // reported them pinned, in code that has no initializer at all (#984).
                 .with(AgentBuilder.InitializationStrategy.NoOp.INSTANCE)
+                .with((AgentBuilder.TransformerDecorator) WovenFromBytes::new)
                 .with(discovery == null
                         ? new DiagnosticListener(options.debug())
                         : new AgentBuilder.Listener.Compound(
@@ -405,16 +406,16 @@ public final class AsyncTestAgent {
                     // calls is the builder's, not a preference: with(BatchAllocator) narrows to
                     // the interface that declares with(DiscoveryStrategy).
                     //
-                    // Byte Buddy's HYBRID description strategy describes an already-loaded class
-                    // by reflection, and reflection eagerly resolves every field and method
-                    // signature type - so describing a class here LOADS the types it names.
-                    // Those loads happen on this thread, inside the circularity lock doInstall
-                    // holds for the whole pass, and ExecutingTransformer returns NO_TRANSFORMATION
-                    // for them without calling any listener. SinglePass took its
-                    // getAllLoadedClasses() snapshot before they existed, so retransformation
-                    // never revisits them either: woven by nothing, with no error and no log
-                    // line anywhere. Reiterating re-queries the loaded set until it stops
-                    // growing, which is the pass that picks them up.
+                    // A class that loads on this thread during the pass does so inside the
+                    // circularity lock doInstall holds for the whole of it, and
+                    // ExecutingTransformer returns NO_TRANSFORMATION for it without calling any
+                    // listener. SinglePass took its getAllLoadedClasses() snapshot before it
+                    // existed, so retransformation never revisits it either: woven by nothing,
+                    // with no error and no log line anywhere. Describing a loaded class used to
+                    // load every type its signatures name (#321) and WovenFromBytes stops that,
+                    // but a class loader that is asked for bytes, or the JVM's verifier, can
+                    // still load one. Reiterating re-queries the loaded set until it stops
+                    // growing, which is the pass that picks it up.
                     .with(AgentBuilder.RedefinitionStrategy.DiscoveryStrategy.Reiterating.INSTANCE)
                     .with(new AgentBuilder.RedefinitionStrategy.Listener.Compound(
                             AgentBuilder.RedefinitionStrategy.Listener.BatchReallocator.splitting(),

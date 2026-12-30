@@ -210,8 +210,8 @@ final class NativeCallWeaver implements AsmVisitorWrapper {
                     at = parent == null || jdkOwn(parent.asErasure().getInternalName()) ? null : parent.asErasure();
                 }
             } catch (RuntimeException | LinkageError e) { // NOPMD AvoidCatchingGenericException - an unresolvable type is not native
-                // A class described by reflection, as retransformation does, throws a LinkageError
-                // from getDeclaredMethods when a signature names a missing class (#2198 re-review).
+                // A class described by reflection throws a LinkageError from getDeclaredMethods when
+                // a signature names a missing class (#2198 re-review); one from bytes does not.
                 return false;
             }
             return false;
