@@ -637,9 +637,9 @@ public class ABAProblemDetector implements RoundScoped {
      * @since 1.12.3
      */
     @API(status = Status.INTERNAL)
-    public @Nullable AgentSlot agentSlot(Object atomic) {
-        if (!enabled) {
-            return null;
+    public @Nullable AgentSlot agentSlot(@Nullable Object atomic) {
+        if (!enabled || atomic == null) {
+            return null; // the program's own call on null throws what the JDK throws
         }
         IdentityKey key = new IdentityKey(atomic);
         AgentSlot slot = agentSlots.get(key);
@@ -649,7 +649,7 @@ public class ABAProblemDetector implements RoundScoped {
 
     /**
      * {@return this detector's view of the field {@code selector} reaches inside {@code holder}, or
-     * {@code null} while the detector is disabled} (#817)
+     * {@code null} while the detector is disabled or without a holder} (#817)
      *
      * <p>For a reference field reached through an {@code AtomicReferenceFieldUpdater} or a
      * {@code VarHandle}; the agent's hook hands each operation to the view, which performs it
@@ -660,8 +660,8 @@ public class ABAProblemDetector implements RoundScoped {
      * @since 1.12.4
      */
     @API(status = Status.INTERNAL)
-    public @Nullable AgentSlot agentSlot(Object holder, Object selector) {
-        return enabled ? slotFor(new SlotKey(new IdentityKey(holder), new IdentityKey(selector), 0), holder) : null;
+    public @Nullable AgentSlot agentSlot(@Nullable Object holder, Object selector) {
+        return enabled && holder != null ? slotFor(new SlotKey(new IdentityKey(holder), new IdentityKey(selector), 0), holder) : null;
     }
 
     /**
@@ -675,8 +675,8 @@ public class ABAProblemDetector implements RoundScoped {
      * @since 1.12.4
      */
     @API(status = Status.INTERNAL)
-    public @Nullable AgentSlot agentSlot(Object array, int index) {
-        return enabled ? slotFor(new SlotKey(new IdentityKey(array), null, index), array) : null;
+    public @Nullable AgentSlot agentSlot(@Nullable Object array, int index) {
+        return enabled && array != null ? slotFor(new SlotKey(new IdentityKey(array), null, index), array) : null;
     }
 
     private AgentSlot slotFor(SlotKey key, Object holder) {
