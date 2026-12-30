@@ -2610,8 +2610,11 @@ ran on 16 cores. The reason, found later: a bound of n overshoots only when n + 
 one `put` window at once, which a bound of 4 rarely gets on 4 cores. The isolated build
 `async-findings/regressions/dropwizard-metrics/` pins it with a bound of 1 and spin-aligned workers. Two races needed more
 than one call per body. Prometheus missed once in 3 runs pinned to 4 cores, so each body makes ten
-calls. The registry race needs a register that loses to another thread and a remove before the loser
-reads the name again: over four names it missed once in 5 local runs at one call per body, and once
+calls. It missed again in 3 of 17 CI jobs once #2342 had made the library faster: in a warm JVM on 4
+cores the race then came after 3.8 rounds on average, and after 1.7 before. So the pinned test now has
+3,000 rounds, as has Commons Configuration's, and stops at the first that races; the usefulness
+comparison still gives every runner 300 (#2351). The registry race needs a register that loses to
+another thread and a remove before the loser reads the name again: over four names it missed once in 5 local runs at one call per body, and once
 on CI (Java 26) at ten. Every call now uses one name, and it reproduced 5 of 5 pinned to 4 cores, and
 2 of 2 at a tenth of the rounds. Local check: the full module on JDK 27; the new classes 3 times
 pinned to 4 cores.
