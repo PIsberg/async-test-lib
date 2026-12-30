@@ -65,7 +65,18 @@ class ConcurrentMapBlockingComputeWeavingTest {
         RateCaches.readInCompute(template);
     }
 
-    /** On platform threads: the JVM keeps no count of the times a virtual thread waited for a monitor. */
+    /** On virtual threads, the default, the one that holds the monitor finds who waits for it (#2353). */
+    @AsyncTest(threads = 4, invocations = 5, includes = DetectorType.CONCURRENT_MAP_BLOCKING_COMPUTE)
+    void theFunctionWaitsToEnterABlockOnAVirtualThread() {
+        RateCaches.auditedInCompute(4);
+    }
+
+    @AsyncTest(threads = 4, invocations = 5, includes = DetectorType.CONCURRENT_MAP_BLOCKING_COMPUTE)
+    void theFunctionWaitsToEnterASynchronizedMethod() {
+        RateCaches.bookedInCompute(4);
+    }
+
+    /** A platform thread finds its own wait, whoever holds the monitor (#2345). */
     @AsyncTest(threads = 4, invocations = 5, useVirtualThreads = false,
             includes = DetectorType.CONCURRENT_MAP_BLOCKING_COMPUTE)
     void theFunctionWaitsToEnterABlock() {
@@ -76,14 +87,16 @@ class ConcurrentMapBlockingComputeWeavingTest {
     static void verdict() {
         try {
             var found = findings.violationsFrom("ConcurrentMapBlockingCompute");
-            assertEquals(4, found.size(), found::toString);
+            assertEquals(6, found.size(), found::toString);
             String text = found.toString();
             assertTrue(text.contains("Thread.sleep at RateCaches") && text.contains("ConcurrentHashMap.computeIfAbsent"),
                     text);
             assertTrue(text.contains("Future.get at RateCaches") && text.contains("ConcurrentHashMap.merge"), text);
             assertTrue(text.contains("Files.readString at RateCaches") && text.contains("ConcurrentHashMap.compute "),
                     text);
-            assertTrue(text.contains("synchronized (held by another thread) at RateCaches"), text);
+            assertEquals(2, found.stream().filter(v -> v.toString().contains("synchronized (held by another thread) at RateCaches"))
+                    .count(), text);
+            assertTrue(text.contains("synchronized method RateCaches$Ledger.book (held by another thread) at RateCaches"), text);
         } finally {
             findings.close();
         }

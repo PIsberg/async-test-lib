@@ -259,20 +259,36 @@ public final class BlockingCleanerActionDetector {
             return; // a wait() taking its monitor back, which the woven wait already reported
         }
         countedWaits.put(thread, info.getBlockedCount());
-        // The blocked frame is the synchronized method's own, at no line yet: name it, and place the
-        // wait at the first frame of the user's after it, never in this library or the Cleaner's loop.
-        StackTraceElement callee = trace[0];
-        StackTraceElement at = callee;
-        for (int i = 1; i < trace.length; i++) {
-            if (isUsers(trace[i].getClassName())) {
-                at = trace[i];
-                break;
+        MethodWait wait = MethodWait.of(trace);
+        count(new Finding(wait.operation(), wait.place(), thread.getName()));
+    }
+
+    /**
+     * A wait to enter a {@code synchronized} method, for a report.
+     *
+     * @param operation names the method
+     * @param place     where it was called
+     */
+    record MethodWait(String operation, String place) {
+
+        /**
+         * {@return the wait of the thread with that stack} The blocked frame is the method's own, at no line yet: it names the
+         * method, and the place is the first frame of the user's after it, never in this library or the JDK.
+         */
+        static MethodWait of(StackTraceElement[] trace) {
+            StackTraceElement callee = trace[0];
+            StackTraceElement at = callee;
+            for (int i = 1; i < trace.length; i++) {
+                if (isUsers(trace[i].getClassName())) {
+                    at = trace[i];
+                    break;
+                }
             }
+            String name = callee.getClassName().substring(callee.getClassName().lastIndexOf('.') + 1)
+                    + "." + callee.getMethodName();
+            return new MethodWait("synchronized method " + name + " (held by another thread)",
+                    SiteCapture.Site.of(at).render());
         }
-        String name = callee.getClassName().substring(callee.getClassName().lastIndexOf('.') + 1)
-                + "." + callee.getMethodName();
-        count(new Finding("synchronized method " + name + " (held by another thread)",
-                SiteCapture.Site.of(at).render(), thread.getName()));
     }
 
     /** {@return whether a frame of {@code cls} is the user's: not the JDK's, nor this library's} */

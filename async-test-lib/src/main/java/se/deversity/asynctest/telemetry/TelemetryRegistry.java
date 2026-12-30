@@ -1009,6 +1009,7 @@ public final class TelemetryRegistry {
      */
     public static void methodMonitorExited(Object monitor) {
         BlockingCleanerActionDetector.wovenMonitorReleasing(monitor); // a Cleaner waiting for it (#2243)
+        ConcurrentMapBlockingComputeDetector.wovenMonitorReleasing(monitor); // or a map's function (#2353)
         ControlledSchedule.released(monitor);
         HeldLocks.methodMonitorReleased(monitor);
         AgentMonitorHooks.lockOrderMonitorExited(monitor);
@@ -8965,6 +8966,7 @@ public final class TelemetryRegistry {
      */
     public static void monitorExited(Object monitor) {
         BlockingCleanerActionDetector.wovenMonitorReleasing(monitor); // a Cleaner waiting for it (#2243)
+        ConcurrentMapBlockingComputeDetector.wovenMonitorReleasing(monitor); // or a map's function (#2353)
         ControlledSchedule.released(monitor);
         HeldLocks.released(monitor);
         AgentMonitorHooks.lockOrderMonitorExited(monitor);

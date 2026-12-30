@@ -29,6 +29,7 @@ public final class RateCaches {
     private static final ConcurrentHashMap<String, Integer> AUDITED = new ConcurrentHashMap<>();
     private static final AtomicInteger AT_THE_AUDIT = new AtomicInteger();
     private static final List<String> AUDIT = new ArrayList<>();
+    private static final Ledger LEDGER = new Ledger();
 
     private RateCaches() {
     }
@@ -75,13 +76,45 @@ public final class RateCaches {
         return AUDITED.compute(Thread.currentThread().getName(), (currency, old) -> {
             AT_THE_AUDIT.incrementAndGet();
             synchronized (AUDIT) {
-                long deadline = System.nanoTime() + 200_000_000L;
-                while (AT_THE_AUDIT.get() % threads != 0 && System.nanoTime() < deadline) {
-                    Thread.onSpinWait();
-                }
+                untilAllAreAt(AT_THE_AUDIT, threads);
                 return AUDIT.size();
             }
         });
+    }
+
+    /**
+     * The same with a method that is {@code synchronized}.
+     *
+     * @param threads how many threads call this in a round
+     */
+    public static int bookedInCompute(int threads) {
+        return AUDITED.compute(Thread.currentThread().getName(), (currency, old) -> {
+            LEDGER.booking.incrementAndGet();
+            return LEDGER.book(threads);
+        });
+    }
+
+    private static void untilAllAreAt(AtomicInteger place, int threads) {
+        long deadline = System.nanoTime() + 200_000_000L;
+        while (place.get() % threads != 0 && System.nanoTime() < deadline) {
+            Thread.onSpinWait();
+        }
+    }
+
+    private static final class Ledger {
+        private final AtomicInteger booking = new AtomicInteger();
+        private int entries;
+
+        synchronized int book(int threads) {
+            untilAllAreAt(booking, threads);
+            entries++;
+            return entries;
+        }
+    }
+
+    /** Correct: the function calls a synchronized method of an object no other thread uses. */
+    public static int bookedInALedgerOfItsOwn() {
+        return AUDITED.compute(Thread.currentThread().getName(), (currency, old) -> new Ledger().book(1));
     }
 
     /** Correct: the function enters a block no other thread uses. */

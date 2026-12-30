@@ -8,6 +8,8 @@ import se.deversity.asynctest.report.Violation;
 import se.deversity.vibetags.annotations.AITestDriven;
 import se.deversity.vibetags.annotations.AIThreadSafe;
 
+import java.lang.reflect.Method;
+import java.lang.reflect.Modifier;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.HashMap;
@@ -48,7 +50,7 @@ import java.util.concurrent.atomic.LongAdder;
  *
  * @since 1.18.0
  */
-@AIThreadSafe(strategy = AIThreadSafe.Strategy.OTHER, note = "Per-map state in the weakly keyed ConcurrentHashMap of AbstractInstanceDetector: threads a concurrent set filled through SelfGuard.addThreadId, findings a ConcurrentHashMap from call and place to a LongAdder, bounded by MAX_FINDINGS. The function a thread is running lives in a ThreadLocal only that thread touches, behind a volatile flag that never goes back, so a woven call in a JVM that watched none returns after one read.")
+@AIThreadSafe(strategy = AIThreadSafe.Strategy.OTHER, note = "Per-map state in the weakly keyed ConcurrentHashMap of AbstractInstanceDetector: threads a concurrent set filled through SelfGuard.addThreadId, findings a ConcurrentHashMap from call and place to a LongAdder, bounded by MAX_FINDINGS. The function a thread is running lives in a ThreadLocal, and in an identity map a thread that lets go of a monitor reads: it reads the volatile monitor the function announced and adds to a concurrent set, nothing else. Both entries end with the function. A volatile flag that never goes back stands before all of it, so a woven call in a JVM that watched no map returns after one read.")
 @AITestDriven(testLocation = "src/test/java/se/deversity/asynctest/diagnostics/ConcurrentMapBlockingComputeDetectorTest.java", framework = {AITestDriven.Framework.JUNIT_5}, coverageGoal = 80)
 public final class ConcurrentMapBlockingComputeDetector
         extends AbstractInstanceDetector<ConcurrentMapBlockingComputeDetector.MapState> {
@@ -70,6 +72,11 @@ public final class ConcurrentMapBlockingComputeDetector
 
     /** The function of a watched map the calling thread is running, the innermost one. */
     private static final ThreadLocal<Computation> RUNNING = new ThreadLocal<>();
+
+    /** The same for every thread, so one that lets go of a monitor can ask whether a function waits for it (#2353). */
+    private static final Map<Thread, Computation> COMPUTING = new IdentityMap<>();
+
+    private static final String BLOCK = "synchronized (held by another thread)";
 
     /** One blocking call, at one place in the code, inside one method of the map. */
     record Finding(String operation, String place, String method, boolean fileIo) {
@@ -105,6 +112,12 @@ public final class ConcurrentMapBlockingComputeDetector
         private final MapState map;
         private final @Nullable Computation outer;
 
+        /** The monitor of the {@code synchronized} block a virtual thread is entering or in, for whoever holds it. */
+        private volatile @Nullable Object entering;
+
+        /** The waits that holders of a monitor found. One lasts until the last of them is gone, and counts once. */
+        private final Set<Finding> found = ConcurrentHashMap.newKeySet();
+
         private Computation(ConcurrentMapBlockingComputeDetector detector, MapState map, @Nullable Computation outer) {
             this.detector = detector;
             this.map = map;
@@ -115,8 +128,10 @@ public final class ConcurrentMapBlockingComputeDetector
         public void end() {
             if (outer == null) {
                 RUNNING.remove();
+                COMPUTING.remove(Thread.currentThread());
             } else {
                 RUNNING.set(outer);
+                COMPUTING.put(Thread.currentThread(), outer);
             }
         }
     }
@@ -147,6 +162,7 @@ public final class ConcurrentMapBlockingComputeDetector
 
     private static void watch(Computation now) {
         RUNNING.set(now);
+        COMPUTING.put(Thread.currentThread(), now);
         if (!everWatched) {
             everWatched = true;
         }
@@ -183,16 +199,93 @@ public final class ConcurrentMapBlockingComputeDetector
     /**
      * Takes a {@code synchronized} block the calling thread is about to enter (#2345). Outside a watched function it returns at
      * once. Inside one it enters and leaves the monitor to learn whether that waits, so a caller does whatever must not be lost
-     * in a deadlock first.
+     * in a deadlock first. The JVM counts no waits of a virtual thread, so that one only says what it enters, and
+     * {@link #wovenMonitorReleasing} finds the wait.
      *
      * @param monitor the object whose monitor it enters
      */
     @API(status = Status.INTERNAL)
     public static void wovenMonitorEnter(Object monitor) {
-        if (anyFunctionRuns() && !Thread.holdsLock(monitor) && !Thread.currentThread().isVirtual()
-                && BlockingCleanerActionDetector.hasToWaitFor(monitor)) {
-            wovenBlocking("synchronized (held by another thread)");
+        Computation now = everWatched ? RUNNING.get() : null;
+        if (now == null || Thread.holdsLock(monitor)) {
+            return;
         }
+        if (Thread.currentThread().isVirtual()) {
+            now.entering = monitor;
+        } else if (BlockingCleanerActionDetector.hasToWaitFor(monitor)) {
+            wovenBlocking(BLOCK);
+        }
+    }
+
+    /**
+     * Takes a monitor the calling thread is about to let go of, from the end of a woven {@code synchronized} block or method,
+     * while it still holds it (#2353). A function that waits to enter a {@code synchronized} method cannot say so, since the
+     * method takes its monitor before any woven instruction, and a virtual thread cannot tell that it waited. The holder can:
+     * whoever is blocked on what it holds waits. In a JVM that never watched a map it returns after one read.
+     *
+     * @param monitor the monitor about to be let go of
+     */
+    @API(status = Status.INTERNAL)
+    @SuppressWarnings("ReferenceEquality") // this very monitor
+    public static void wovenMonitorReleasing(Object monitor) {
+        if (!everWatched) {
+            return;
+        }
+        Thread releasing = Thread.currentThread();
+        COMPUTING.forEach((thread, now) -> {
+            if (thread == releasing) { // NOPMD CompareObjectsWithEquals - the same thread, by identity
+                if (now.entering == monitor) { // NOPMD CompareObjectsWithEquals - the same monitor, by identity
+                    now.entering = null;
+                }
+            } else if (thread.getState() == Thread.State.BLOCKED) {
+                now.detector.blockedBehind(thread, now, monitor);
+            }
+        });
+    }
+
+    /** Counts the wait of {@code thread} in its function, if it is one to enter what the calling thread holds. */
+    @SuppressWarnings("ReferenceEquality") // this very monitor
+    private void blockedBehind(Thread thread, Computation now, Object monitor) {
+        StackTraceElement[] trace = thread.getStackTrace();
+        String method = lockingMethodIn(trace);
+        if (method == null) {
+            return;
+        }
+        BlockingCleanerActionDetector.MethodWait wait;
+        if (now.entering == monitor && BlockingCleanerActionDetector.isUsers(trace[0].getClassName())) { // NOPMD CompareObjectsWithEquals - identity
+            wait = new BlockingCleanerActionDetector.MethodWait(BLOCK, SiteCapture.Site.of(trace[0]).render());
+        } else if (isSynchronizedMethodOf(monitor, trace[0]) && thread.getState() == Thread.State.BLOCKED) { // still, at that frame
+            wait = BlockingCleanerActionDetector.MethodWait.of(trace);
+        } else {
+            return; // a wait() that takes its monitor back, a class being loaded, or a monitor nobody announced
+        }
+        Finding finding = new Finding(wait.operation(), wait.place(), method, false);
+        if (now.found.add(finding)) {
+            count(now.map, finding);
+        }
+    }
+
+    /** {@return whether {@code frame} may be in a {@code synchronized} method that takes {@code monitor}} */
+    private static boolean isSynchronizedMethodOf(Object monitor, StackTraceElement frame) {
+        boolean ofTheClass = monitor instanceof Class<?>;
+        Class<?> type = ofTheClass ? (Class<?>) monitor : monitor.getClass();
+        while (type != null && !type.getName().equals(frame.getClassName())) {
+            type = ofTheClass ? null : type.getSuperclass();
+        }
+        if (type == null) {
+            return false;
+        }
+        try {
+            for (Method declared : type.getDeclaredMethods()) {
+                if (declared.getName().equals(frame.getMethodName()) && Modifier.isSynchronized(declared.getModifiers())
+                        && Modifier.isStatic(declared.getModifiers()) == ofTheClass) {
+                    return true;
+                }
+            }
+        } catch (LinkageError unresolvable) { // a type in some signature is missing: nothing can be told
+            return false;
+        }
+        return false;
     }
 
     private static void woven(String operation, boolean fileIo) {
@@ -241,7 +334,10 @@ public final class ConcurrentMapBlockingComputeDetector
             return;
         }
         String place = SiteCapture.capture().map(SiteCapture.Site::render).orElse("an unknown place");
-        Finding finding = new Finding(operation, place, method, fileIo);
+        count(map, new Finding(operation, place, method, fileIo));
+    }
+
+    private static void count(MapState map, Finding finding) {
         LongAdder calls = map.findings.get(finding);
         if (calls == null) {
             if (map.findings.size() >= MAX_FINDINGS) {
@@ -257,6 +353,15 @@ public final class ConcurrentMapBlockingComputeDetector
         return StackWalker.getInstance().walk(frames -> frames
                 .filter(f -> MAP.equals(f.getClassName()) && LOCKING.contains(f.getMethodName()))
                 .map(StackWalker.StackFrame::getMethodName).findFirst().orElse(null));
+    }
+
+    private static @Nullable String lockingMethodIn(StackTraceElement[] trace) {
+        for (StackTraceElement frame : trace) {
+            if (MAP.equals(frame.getClassName()) && LOCKING.contains(frame.getMethodName())) {
+                return frame.getMethodName();
+            }
+        }
+        return null;
     }
 
     /**

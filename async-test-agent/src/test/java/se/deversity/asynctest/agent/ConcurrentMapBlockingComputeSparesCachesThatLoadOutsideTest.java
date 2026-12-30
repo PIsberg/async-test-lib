@@ -63,6 +63,12 @@ class ConcurrentMapBlockingComputeSparesCachesThatLoadOutsideTest {
         RateCaches.countedInCompute();
     }
 
+    @AsyncTest(threads = 4, invocations = 5, includes = DetectorType.CONCURRENT_MAP_BLOCKING_COMPUTE)
+    void theFunctionEntersWhatNobodyElseHoldsOnAVirtualThread() {
+        RateCaches.countedInCompute();
+        RateCaches.bookedInALedgerOfItsOwn();
+    }
+
     @AfterAll
     static void verdict() {
         try {
