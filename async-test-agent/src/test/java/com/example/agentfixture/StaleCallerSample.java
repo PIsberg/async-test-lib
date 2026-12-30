@@ -15,6 +15,16 @@ public class StaleCallerSample {
     private boolean ready;
 
     /**
+     * Names a class nothing has loaded by the time this one is woven again.
+     *
+     * @param named that class
+     * @return what it answers
+     */
+    public int ask(StaleNamedInASignature named) {
+        return named.asked();
+    }
+
+    /**
      * Polls for the predicate until a deadline, waiting through the helper.
      *
      * @throws InterruptedException if interrupted while waiting

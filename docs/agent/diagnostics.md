@@ -47,10 +47,21 @@ one who does not have DEBUG enabled.
 | `runner.agent.absent` | `AtomicityValidator` is enabled and the agent's telemetry pipeline is not running, so nothing auto-records field accesses. | Start the test JVM with `-javaagent:` as the README quick start does ([attaching](attaching.md)); with only the artifact on the test classpath the runner loads it at runtime as a fallback. Or record through `AsyncTestContext` explicitly. If the artifact is there, check for `-Dasynctest.agent=off`, a test in the default package, or a `runner.agent.attach.failed` line, which is what a JVM that refuses runtime loading produces. |
 | `runner.detector.inert detector=DaemonThreadHygieneDetector` | The runner's workers are daemon threads in both thread modes (#479), and a thread inherits the daemon flag of its creator, so every thread the body constructs is already daemon and the detector's rule has nothing to judge. | Record a thread whose factory sets the flag itself, such as anything from `Executors.defaultThreadFactory()` or a JDK thread pool, or a thread created outside the body. `useVirtualThreads = false` does not change it. |
 | `runner.detector.inert detector=DeadlockDetector` | `findDeadlockedThreads()` reports platform threads, and this JVM's thread dump does not name monitors either, so a cycle between the virtual workers cannot be seen here. | `useVirtualThreads = false`, or a JDK whose thread dump carries monitor ownership. |
+| `runner.detector.dormant detector=… type=…` | The test names the detector in `includes`, and nothing in the run could feed it: it hears only what a test records and nothing asked for it, or the agent feeds it and is not attached (#2335). Said for a detector named in `includes` only, once per JVM for each. | Record through `AsyncTestContext.detector(X.class)`, or start the test JVM with `-javaagent:` and `fields=true,collections=true`. With the agent attached nothing is said, even if it saw no such call. |
 
 Read a clean report from any of these as "not observed" rather than "nothing there". Each event
 names the test that triggered it, and each carries a `hint=` field with the same advice as the
 table above.
+
+Rounds a test asked for with `uninstrumentedRounds` and did not get log `runner.uninstrumented.skipped` at WARN, for each such
+run (#2334). `reason=` says whether other runs were still in progress after `timeoutMs`, or the attached agent cannot
+take its code out of loaded classes: one older than 1.18.0, or a JVM that cannot retransform. The test then ran its
+other rounds only.
+
+A run with no findings, with the agent attached with `fields=true`, prints one line to stderr, once per JVM, saying that
+the woven code is slower and can keep a race from happening that the test's own assertions would catch. It names
+[`uninstrumentedRounds`](../usage/results-and-practices.md#when-the-agent-hides-the-race) and `controlledSchedule`, and is left out for a run that uses
+one of them.
 
 A run with no findings, with the agent attached without `fields=true` or `collections=true`,
 prints one line to stderr, once per JVM, naming the option that was off and what it would have

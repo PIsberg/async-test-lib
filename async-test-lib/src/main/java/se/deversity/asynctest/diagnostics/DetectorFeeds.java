@@ -52,6 +52,37 @@ public final class DetectorFeeds {
     private static final Set<DetectorType> AGENT_FED = EnumSet.of(
             DetectorType.ATOMICITY_VIOLATIONS,
             DetectorType.SHARED_COLLECTIONS,
+            // Each woven Runtime.addShutdownHook and removeShutdownHook (#2330): the hook, the round and the thread.
+            DetectorType.SHUTDOWN_HOOK_MISUSE,
+            // Each woven ClassLoader.loadClass(String) and Class.forName(String, boolean, ClassLoader) (#2329): the
+            // thread, and the loaders it is already loading with while it holds their locks.
+            DetectorType.NON_PARALLEL_CAPABLE_CLASSLOADER,
+            // Each woven swap of an AtomicReference, AtomicReferenceArray, AtomicStampedReference and
+            // AtomicMarkableReference that is refused, and what each store puts there and replaces (#2332).
+            DetectorType.ATOMIC_REFERENCE_VALUE_IDENTITY_CAS,
+            // Each woven LockSupport.park, parkNanos and parkUntil (#2331): the locks its thread holds, as the locks
+            // themselves say, and whether it was interrupted when it called.
+            DetectorType.LOCK_SUPPORT_MISUSE,
+            // Each woven SSLEngine.wrap and unwrap (#2328), the two directions apart, under the locks and the
+            // happens-before clock of the calling thread. The handshake and close calls are not recorded.
+            DetectorType.SHARED_SSL_ENGINE,
+            // Each woven Cleaner.register (#2324): the fields of the action are followed to the object it is
+            // registered for. The object and the action are the ones the program uses, by hand as well.
+            DetectorType.CLEANER_SELF_REFERENCE_LEAK,
+            // Each task the run hands to an executor (#2326): the context class loader of its thread is read
+            // before and after it, and the woven setContextClassLoader names the call. The test body needs no agent.
+            DetectorType.THREAD_CONTEXT_CLASSLOADER_LEAK,
+            // Every woven call on a collection or map of java.util (#2323): a receiver that is a view, such as
+            // unmodifiableList, subList or keySet, is resolved to its collection through the field that holds it.
+            DetectorType.UNMODIFIABLE_VIEW_BACKING_MUTATION,
+            // complete, completeExceptionally, cancel and the obtrude methods of a CompletableFuture (#2327): each
+            // is watched while it runs with a lock held, and so is the synchronous dependent it runs, which a woven
+            // lock acquisition or blocking call reports.
+            DetectorType.COMPLETABLE_FUTURE_COMPLETE_UNDER_LOCK,
+            // compute, computeIfAbsent, computeIfPresent and merge of a ConcurrentHashMap (#2325): the call
+            // is watched while it runs, and a woven sleep, wait, join, permit, database, network or file
+            // call, or a contended lock, reports it when it runs inside the map's own method.
+            DetectorType.CONCURRENT_MAP_BLOCKING_COMPUTE,
             // Files.exists, notExists and File.exists, the Files reads, and the Files writes, copies and
             // moves (#2034, #1975): each with its path, in the order they happened.
             DetectorType.FILE_CHECK_THEN_ACT,

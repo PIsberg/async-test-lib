@@ -2948,6 +2948,283 @@ class CorpusRecordingLaneTest {
         registerASleepyAction(new java.util.concurrent.CountDownLatch(1)).clean();
     }
 
+    // --- ConcurrentMapBlockingCompute (#2325) ---------------------------------------------------
+
+    private static final java.util.concurrent.ConcurrentHashMap<String, Integer> LOADED_IN_THE_MAP =
+            new java.util.concurrent.ConcurrentHashMap<>();
+    private static final java.util.concurrent.ConcurrentHashMap<String, Integer> LOADED_BEFORE =
+            new java.util.concurrent.ConcurrentHashMap<>();
+
+    private static int recordedLoad(Object map) {
+        AsyncTestContext.concurrentMapBlockingComputeDetector().recordBlockingCall(map, "HttpClient.send");
+        return 1;
+    }
+
+    /** The one load of the key runs with its bin locked. */
+    @AsyncTest(threads = THREADS, invocations = INVOCATIONS, detectAll = true)
+    void recorded_concurrentHashMap_functionBlocks() {
+        CorpusRecorder.countBodyExecution();
+        AsyncTestContext.concurrentMapBlockingComputeDetector().recordCompute(LOADED_IN_THE_MAP);
+        LOADED_IN_THE_MAP.computeIfAbsent("rate", key -> recordedLoad(LOADED_IN_THE_MAP));
+    }
+
+    /** The load is over before the map is asked. */
+    @AsyncTest(threads = THREADS, invocations = INVOCATIONS, detectAll = true)
+    void recorded_concurrentHashMap_blocksBeforeTheCall() {
+        CorpusRecorder.countBodyExecution();
+        AsyncTestContext.concurrentMapBlockingComputeDetector().recordCompute(LOADED_BEFORE);
+        int loaded = recordedLoad(LOADED_BEFORE);
+        LOADED_BEFORE.computeIfAbsent("rate", key -> loaded);
+    }
+
+    // --- CompletableFutureCompleteUnderLock (#2327) ---------------------------------------------
+
+    private static final Object DESK = new Object();
+
+    private static java.util.concurrent.CompletableFuture<String> mailedConfirmation() {
+        var detector = AsyncTestContext.completableFutureCompleteUnderLockDetector();
+        var confirmation = new java.util.concurrent.CompletableFuture<String>();
+        confirmation.thenAccept(order -> {
+            detector.enterDependent("mail");
+            detector.recordBlocking("HttpClient.send");
+            detector.exitDependent();
+        });
+        return confirmation;
+    }
+
+    private static void complete(java.util.concurrent.CompletableFuture<String> confirmation) {
+        var detector = AsyncTestContext.completableFutureCompleteUnderLockDetector();
+        detector.enterComplete(DESK);
+        confirmation.complete("ok");
+        detector.exitComplete();
+    }
+
+    /** The mail is sent with the desk locked. */
+    @AsyncTest(threads = THREADS, invocations = INVOCATIONS, detectAll = true)
+    void recorded_completableFuture_completedUnderTheLock() {
+        CorpusRecorder.countBodyExecution();
+        var confirmation = mailedConfirmation();
+        synchronized (DESK) {
+            complete(confirmation);
+        }
+    }
+
+    /** The mail is sent with nothing held. */
+    @AsyncTest(threads = THREADS, invocations = INVOCATIONS, detectAll = true)
+    void recorded_completableFuture_completedAfterTheLock() {
+        CorpusRecorder.countBodyExecution();
+        complete(mailedConfirmation());
+    }
+
+    // --- UnmodifiableViewBackingMutation (#2323) ------------------------------------------------
+
+    private static final java.util.Map<String, Integer> PRICES = new java.util.HashMap<>(java.util.Map.of("tea", 1));
+    private static final java.util.Map<String, Integer> PRICE_LIST = java.util.Collections.unmodifiableMap(PRICES);
+    private static final java.util.Map<String, Integer> LOCKED_PRICES = new java.util.HashMap<>(java.util.Map.of("tea", 1));
+    private static final java.util.Map<String, Integer> LOCKED_PRICE_LIST =
+            java.util.Collections.unmodifiableMap(LOCKED_PRICES);
+
+    private static void changeAndRead(java.util.Map<String, Integer> prices, java.util.Map<String, Integer> view) {
+        var detector = AsyncTestContext.unmodifiableViewBackingMutationDetector();
+        detector.recordBackingWrite(prices);
+        prices.put("tea", 2);
+        detector.recordViewRead(view, prices);
+        java.util.Objects.requireNonNull(view.get("tea"));
+    }
+
+    /** The price list is read while another worker changes a price. */
+    @AsyncTest(threads = THREADS, invocations = INVOCATIONS, detectAll = true)
+    void recorded_unmodifiableMap_readWhileItsMapChanges() {
+        CorpusRecorder.countBodyExecution();
+        changeAndRead(PRICES, PRICE_LIST);
+    }
+
+    /** The same, one worker at a time. */
+    @AsyncTest(threads = THREADS, invocations = INVOCATIONS, detectAll = true)
+    void recorded_unmodifiableMap_readUnderTheMapsLock() {
+        CorpusRecorder.countBodyExecution();
+        synchronized (LOCKED_PRICES) {
+            changeAndRead(LOCKED_PRICES, LOCKED_PRICE_LIST);
+        }
+    }
+
+    // --- ThreadContextClassLoaderLeak (#2326) ---------------------------------------------------
+
+    private static final ClassLoader PLUGIN =
+            new java.net.URLClassLoader("reports", new java.net.URL[0], CorpusRecordingLaneTest.class.getClassLoader());
+
+    private static void workInThePlugin(boolean putBackInTime) {
+        var detector = AsyncTestContext.threadContextClassLoaderLeakDetector();
+        Thread worker = Thread.currentThread();
+        ClassLoader before = worker.getContextClassLoader();
+        detector.recordTaskStart();
+        worker.setContextClassLoader(PLUGIN);
+        if (putBackInTime) {
+            worker.setContextClassLoader(before);
+        }
+        detector.recordTaskEnd();
+        worker.setContextClassLoader(before);
+    }
+
+    /** The worker has the plugin's class loader when the task is over. */
+    @AsyncTest(threads = THREADS, invocations = INVOCATIONS, detectAll = true)
+    void recorded_contextClassLoader_leftByTheTask() {
+        CorpusRecorder.countBodyExecution();
+        workInThePlugin(false);
+    }
+
+    /** The worker has its own again. */
+    @AsyncTest(threads = THREADS, invocations = INVOCATIONS, detectAll = true)
+    void recorded_contextClassLoader_putBackByTheTask() {
+        CorpusRecorder.countBodyExecution();
+        workInThePlugin(true);
+    }
+
+    // --- CleanerSelfReferenceLeak (#2324) -------------------------------------------------------
+
+    /** The action captures the object it is registered for. */
+    @AsyncTest(threads = THREADS, invocations = INVOCATIONS, detectAll = true)
+    void recorded_cleanerAction_holdsItsObject() {
+        CorpusRecorder.countBodyExecution();
+        StringBuilder handle = new StringBuilder("open");
+        AsyncTestContext.cleanerSelfReferenceLeakDetector().recordRegistration(handle, () -> handle.setLength(0));
+    }
+
+    /** The action captures what it is to free. */
+    @AsyncTest(threads = THREADS, invocations = INVOCATIONS, detectAll = true)
+    void recorded_cleanerAction_holdsNothing() {
+        CorpusRecorder.countBodyExecution();
+        StringBuilder handle = new StringBuilder("open");
+        String name = handle.toString();
+        AsyncTestContext.cleanerSelfReferenceLeakDetector().recordRegistration(handle,
+                () -> java.util.Objects.requireNonNull(name));
+    }
+
+    // --- SharedSslEngine (#2328) ----------------------------------------------------------------
+
+    private static final javax.net.ssl.SSLEngine LOOSE_ENGINE = tlsEngine();
+    private static final javax.net.ssl.SSLEngine LOCKED_ENGINE = tlsEngine();
+
+    private static javax.net.ssl.SSLEngine tlsEngine() {
+        try {
+            return javax.net.ssl.SSLContext.getDefault().createSSLEngine();
+        } catch (java.security.NoSuchAlgorithmException e) {
+            throw new ExceptionInInitializerError(e);
+        }
+    }
+
+    /** Every worker wraps with one engine. */
+    @AsyncTest(threads = THREADS, invocations = INVOCATIONS, detectAll = true)
+    void recorded_sslEngine_wrappedOnManyThreads() {
+        CorpusRecorder.countBodyExecution();
+        AsyncTestContext.sharedSslEngineDetector().recordWrap(LOOSE_ENGINE, "tls", Thread.currentThread());
+    }
+
+    /** One worker at a time. */
+    @AsyncTest(threads = THREADS, invocations = INVOCATIONS, detectAll = true)
+    void recorded_sslEngine_wrappedUnderItsMonitor() {
+        CorpusRecorder.countBodyExecution();
+        synchronized (LOCKED_ENGINE) {
+            AsyncTestContext.sharedSslEngineDetector().recordWrap(LOCKED_ENGINE, "tls", Thread.currentThread());
+        }
+    }
+
+    // --- LockSupportMisuse (#2331) --------------------------------------------------------------
+
+    private static void parkBriefly(Object lock) {
+        var detector = AsyncTestContext.lockSupportMisuseDetector();
+        detector.recordPark(lock);
+        java.util.concurrent.locks.LockSupport.parkNanos(1_000);
+        detector.recordParkReturned();
+    }
+
+    /** The thread is in the monitor. */
+    @AsyncTest(threads = THREADS, invocations = INVOCATIONS, detectAll = true)
+    void recorded_lockSupport_parkedInsideAMonitor() {
+        CorpusRecorder.countBodyExecution();
+        Object monitor = new Object();
+        synchronized (monitor) {
+            parkBriefly(monitor);
+        }
+    }
+
+    /** The thread is not. */
+    @AsyncTest(threads = THREADS, invocations = INVOCATIONS, detectAll = true)
+    void recorded_lockSupport_parkedOutsideTheMonitor() {
+        CorpusRecorder.countBodyExecution();
+        parkBriefly(new Object());
+    }
+
+    // --- AtomicReferenceValueIdentityCas (#2332) ------------------------------------------------
+
+    private static void swapLost(Integer expected) {
+        AsyncTestContext.atomicReferenceValueIdentityCasDetector().recordRefused("AtomicReference", expected, 1000);
+    }
+
+    /** Nobody read this box anywhere. */
+    @AsyncTest(threads = THREADS, invocations = INVOCATIONS, detectAll = true)
+    void recorded_atomicReference_swapExpectsAnUnknownObject() {
+        CorpusRecorder.countBodyExecution();
+        swapLost(1000);
+    }
+
+    /** This one was read. */
+    @AsyncTest(threads = THREADS, invocations = INVOCATIONS, detectAll = true)
+    void recorded_atomicReference_swapExpectsAKnownObject() {
+        CorpusRecorder.countBodyExecution();
+        Integer read = 1000;
+        AsyncTestContext.atomicReferenceValueIdentityCasDetector().recordInReference(read);
+        swapLost(read);
+    }
+
+    // --- NonParallelCapableClassLoader (#2329) --------------------------------------------------
+
+    /** A subclass is not registered because its superclass is. */
+    private static final ClassLoader UNREGISTERED = new java.net.URLClassLoader(new java.net.URL[0]) { };
+    private static final ClassLoader REGISTERED = new java.net.URLClassLoader(new java.net.URL[0]);
+
+    private static void recordLoad(ClassLoader loader) throws ClassNotFoundException {
+        var detector = AsyncTestContext.nonParallelCapableClassLoaderDetector();
+        detector.enterLoad(loader);
+        try {
+            loader.loadClass("java.util.ArrayList");
+        } finally {
+            detector.exitLoad();
+        }
+    }
+
+    /** One lock for all. */
+    @AsyncTest(threads = THREADS, invocations = INVOCATIONS, detectAll = true)
+    void recorded_classLoader_sharedAndNotRegistered() throws ClassNotFoundException {
+        CorpusRecorder.countBodyExecution();
+        recordLoad(UNREGISTERED);
+    }
+
+    /** One for each name. */
+    @AsyncTest(threads = THREADS, invocations = INVOCATIONS, detectAll = true)
+    void recorded_classLoader_sharedAndRegistered() throws ClassNotFoundException {
+        CorpusRecorder.countBodyExecution();
+        recordLoad(REGISTERED);
+    }
+
+    // --- ShutdownHookMisuse (#2330) -------------------------------------------------------------
+
+    /** Recorded only, so none reaches the JVM. */
+    @AsyncTest(threads = THREADS, invocations = INVOCATIONS, detectAll = true)
+    void recorded_shutdownHook_leftRegistered() {
+        CorpusRecorder.countBodyExecution();
+        AsyncTestContext.shutdownHookMisuseDetector().recordRegistered(new Thread(() -> { }));
+    }
+
+    /** And taken back. */
+    @AsyncTest(threads = THREADS, invocations = INVOCATIONS, detectAll = true)
+    void recorded_shutdownHook_removedAgain() {
+        CorpusRecorder.countBodyExecution();
+        Thread hook = new Thread(() -> { });
+        AsyncTestContext.shutdownHookMisuseDetector().recordRegistered(hook);
+        AsyncTestContext.shutdownHookMisuseDetector().recordRemoved(hook);
+    }
+
     // --- FileCheckThenAct (#2034) ---------------------------------------------------------------
 
     /** Two threads each write one file if they find it missing: in step, or one after the other. */

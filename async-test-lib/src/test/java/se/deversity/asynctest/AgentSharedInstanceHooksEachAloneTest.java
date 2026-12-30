@@ -120,6 +120,9 @@ class AgentSharedInstanceHooksEachAloneTest {
         if (type == javax.crypto.Cipher.class) {
             return AgentCryptoHooksTest.decrypter(false);
         }
+        if (type == javax.net.ssl.SSLEngine.class) {
+            return AgentSslEngineHooksTest.client();
+        }
         if (type == StringBuilder.class || type == Appendable.class) {
             return new StringBuilder();
         }
@@ -231,6 +234,9 @@ class AgentSharedInstanceHooksEachAloneTest {
         if (type == ByteBuffer.class) {
             return ByteBuffer.wrap(new byte[8]);
         }
+        if (type == ByteBuffer[].class) {
+            return new ByteBuffer[] {ByteBuffer.allocate(8), ByteBuffer.allocate(8)};
+        }
         if (type == Date.class) {
             return new Date(0);
         }
@@ -302,6 +308,9 @@ class AgentSharedInstanceHooksEachAloneTest {
             if (receiver instanceof javax.crypto.Mac || receiver instanceof java.security.Signature
                     || receiver instanceof javax.crypto.Cipher) {
                 return AsyncTestContext.sharedStatefulCryptoDetector().analyze().hasIssues();
+            }
+            if (receiver instanceof javax.net.ssl.SSLEngine) {
+                return AsyncTestContext.sharedSslEngineDetector().analyze().hasIssues();
             }
             if (receiver instanceof Calendar) {
                 return AsyncTestContext.calendarDetector().analyze().hasIssues();

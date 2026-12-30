@@ -1883,11 +1883,11 @@ silence, so a refusal cannot outlive a pair in that lane either.
 
 | | Detectors |
 |---|---|
-| Paired in the recording lane | 147 |
-| Paired in the agent-pair lane | 75 |
-| ...less those paired in both | -54 |
+| Paired in the recording lane | 157 |
+| Paired in the agent-pair lane | 85 |
+| ...less those paired in both | -64 |
 | Paired by neither of those lanes | +1 |
-| **Total paired** | **169** |
+| **Total paired** | **179** |
 
 `CorpusClaimsInDocsTest` derives every paired row from the corpus and fails when one stops being
 true. The one detector neither pair lane names is `SHARED_COLLECTIONS`, which lane one and the idiom
@@ -2436,7 +2436,7 @@ the agent, and were as stated on their first run.
 
 **Where it stops.** With these pairs, the two #542 added, the commons-lang3 one and the two #545
 added below, the Guava service pair (#736) and the Guava HMAC hasher pair (#1321),
-21 of the 74 agent-fed detectors are measured in both directions on call sites inside a library.
+21 of the 84 agent-fed detectors are measured in both directions on call sites inside a library.
 `LibraryReach` records why the other 33 are not,
 and `EveryAgentFedDetectorIsReachedThroughALibraryTest` holds that list to both directions:
 
@@ -2610,8 +2610,11 @@ ran on 16 cores. The reason, found later: a bound of n overshoots only when n + 
 one `put` window at once, which a bound of 4 rarely gets on 4 cores. The isolated build
 `async-findings/regressions/dropwizard-metrics/` pins it with a bound of 1 and spin-aligned workers. Two races needed more
 than one call per body. Prometheus missed once in 3 runs pinned to 4 cores, so each body makes ten
-calls. The registry race needs a register that loses to another thread and a remove before the loser
-reads the name again: over four names it missed once in 5 local runs at one call per body, and once
+calls. It missed again in 3 of 17 CI jobs once #2342 had made the library faster: in a warm JVM on 4
+cores the race then came after 3.8 rounds on average, and after 1.7 before. So the pinned test now has
+3,000 rounds, as has Commons Configuration's, and stops at the first that races; the usefulness
+comparison still gives every runner 300 (#2351). The registry race needs a register that loses to
+another thread and a remove before the loser reads the name again: over four names it missed once in 5 local runs at one call per body, and once
 on CI (Java 26) at ten. Every call now uses one name, and it reproduced 5 of 5 pinned to 4 cores, and
 2 of 2 at a tenth of the rounds. Local check: the full module on JDK 27; the new classes 3 times
 pinned to 4 cores.

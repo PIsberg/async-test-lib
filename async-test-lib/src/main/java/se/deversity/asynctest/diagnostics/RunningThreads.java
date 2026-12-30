@@ -5,6 +5,7 @@ import java.lang.ref.ReferenceQueue;
 import java.lang.ref.WeakReference;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.function.LongConsumer;
 
 /**
  * The threads that have a clock, by id, so that a clock past the cap drops an ended thread's
@@ -26,6 +27,17 @@ final class RunningThreads {
             RUNNING.remove(((ThreadRef) gone).id, gone);
         }
         RUNNING.put(thread.threadId(), new ThreadRef(thread));
+        RunStart.clockMade(thread.threadId());
+    }
+
+    /** Hands {@code each} the id of every thread that has a clock and is still running. */
+    static void forEach(LongConsumer each) {
+        for (ThreadRef ref : RUNNING.values()) {
+            Thread thread = ref.get();
+            if (thread != null && thread.isAlive()) {
+                each.accept(ref.id);
+            }
+        }
     }
 
     /**

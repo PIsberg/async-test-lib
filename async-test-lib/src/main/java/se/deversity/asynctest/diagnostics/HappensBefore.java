@@ -1715,6 +1715,22 @@ public final class HappensBefore {
     }
 
     /**
+     * Declares that a run begins, on the thread that runs it: until it ends, stamps leave out the threads that had
+     * ended by now (#2342), and the caller's clock drops them at once.
+     *
+     * @return what ends the run, to be called once
+     * @since 1.18.0
+     */
+    @API(status = Status.INTERNAL)
+    public static Runnable runStarted() {
+        RunStart run = RunStart.begin();
+        ThreadClock me = CLOCKS.get();
+        // A join leaves the forgotten out only when it learns something: here, a thread that never ran.
+        me.current = me.current.join(Stamp.of(run.floor), me.thread);
+        return () -> RunStart.end(run);
+    }
+
+    /**
      * {@return the calling thread's clock, to stamp an access with}
      *
      * <p>For the library's record paths, not for tests: the snapshot is immutable and only changes

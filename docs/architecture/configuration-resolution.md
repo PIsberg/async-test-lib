@@ -3,7 +3,7 @@
 > Part of the [architecture documentation](../ARCHITECTURE.md).
 
 How a test declares what to stress and what to detect: `@AsyncTest` attributes snapshotted into an
-immutable config, resolved against 169 detector flags. The model is a strict 1:1 mapping maintained
+immutable config, resolved against 179 detector flags. The model is a strict 1:1 mapping maintained
 across several places at once — partial edits break detector wiring silently, so read
 [adding-a-detector.md](adding-a-detector.md) before touching any of it.
 
@@ -14,14 +14,14 @@ public final fields, built once, safe to share across worker threads. It must st
 setters, no mutable state after construction.
 
 Non-detector knobs: `threads`, `invocations`, `timeoutMs`, `useVirtualThreads`,
-`virtualThreadStressMode`, `replaySeed`, `runSeed`, `controlledSchedule`, `scheduleDepth`, `perturb`, `injectInterrupts`, `failOn`, `enableBenchmarking`, plus
+`virtualThreadStressMode`, `replaySeed`, `runSeed`, `controlledSchedule`, `scheduleDepth`, `perturb`, `injectInterrupts`, `uninstrumentedRounds`, `failOn`, `enableBenchmarking`, plus
 the license fields.
 
 ## Detector selection resolution
 
 `AsyncTestConfig.from(AsyncTest)` turns the annotation into a builder call. The selection comes from
-`includes` if it is non-empty, otherwise every type when `detectAll = true` or the preset is
-`ALL`/`STRICT`, otherwise the preset's own set. `excludes` and `excludeIds` apply on top. The
+`includes` if it is non-empty, otherwise every type when `detectAll = true` or a preset is
+`ALL`/`STRICT`, otherwise the preset's own set, or the union of several when `presets` is non-empty (#2335). `excludes` and `excludeIds` apply on top. The
 defaults are `detectAll = false` and `preset = ESSENTIALS`, so a bare annotation runs the 12
 `ESSENTIALS` detectors (1.13.0, #923; `LeanDefaultSelectionTest`). The annotation has no
 per-detector attribute since 1.13.0 (#920); under 1.12, 144 of those attributes defaulted to `true`,
@@ -30,16 +30,18 @@ so `detectAll = false` left almost every detector on.
 The system property `async-test.detectAll=true` reads as `detectAll = true` on every annotation in
 the run (#946; `RunWideDetectAllTest`): it overrides any preset, the default included, and leaves
 `includes` and `excludes` as they are. Only `from(AsyncTest)` reads it; a config built with
-`AsyncTestConfig.builder()` says its own selection.
+`AsyncTestConfig.builder()` says its own selection. `async-test.uninstrumentedRounds=N` is read there
+too, for each annotation that leaves `uninstrumentedRounds` at 0 (#2334; `RunWideUninstrumentedRoundsTest`).
 
 `AsyncTestConfig.Builder.build()` resolves the selection once, into one `EnumSet<DetectorType>`
 that `AsyncTestConfig.enabledDetectors()` returns (#917). Precedence: **includes beats
-everything; then `detectAll`; then the per-detector setters; and excludes always have the last
-word.**
+everything; then `detectAll`; then the presets; then the per-detector setters; and excludes always
+have the last word.**
 
 ```java
 EnumSet<DetectorType> enabled = !includes.isEmpty() ? EnumSet.copyOf(includes)
-        : detectAll ? EnumSet.allOf(DetectorType.class) : EnumSet.copyOf(explicit);
+        : detectAll ? EnumSet.allOf(DetectorType.class)
+        : !presets.isEmpty() ? union(presets) : EnumSet.copyOf(explicit);
 enabled.removeAll(excludes);
 ```
 
@@ -65,8 +67,10 @@ on a flag with no derivation.
 It is `@AILocked`: adding a constant requires the synchronized five-file change in
 [adding-a-detector.md](adding-a-detector.md).
 
-`Preset` offers curated subsets — `ALL`, `ESSENTIALS`, `STRICT`, `CI_FAST`, `NONE` — enum constants
-whose enabled-sets are captured at class init and structurally immutable.
+`Preset` offers curated subsets: `ALL`, `ESSENTIALS`, `STRICT`, `CI_FAST`, `CI_GATE`, `NONE` and one for each
+of four domains ([what each holds](../usage/configuration-options.md#presets)). They are enum constants whose
+enabled-sets are captured at class init and structurally immutable. `CI_GATE` is read from `DetectorTrust`,
+so it follows a change of tier; `PresetBundlesTest` keeps a detector named for a domain in that domain's set.
 
 ## Severity gate
 

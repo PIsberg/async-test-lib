@@ -2,7 +2,6 @@ package se.deversity.asynctest;
 
 import org.apiguardian.api.API;
 import org.apiguardian.api.API.Status;
-import org.jspecify.annotations.Nullable;
 
 import se.deversity.asynctest.diagnostics.TrustTier;
 import se.deversity.asynctest.telemetry.ControlledSchedule;
@@ -12,6 +11,7 @@ import se.deversity.vibetags.annotations.AIFeatureFlag;
 import se.deversity.vibetags.annotations.AIImmutable;
 
 import java.util.Arrays;
+import java.util.Collection;
 import java.util.Collections;
 import java.util.EnumSet;
 import java.util.Objects;
@@ -91,6 +91,13 @@ public final class AsyncTestConfig {
     public final boolean injectInterrupts;
 
     /**
+     * Resolved value of {@link AsyncTest#uninstrumentedRounds()}: how many rounds follow the others with the agent's
+     * code out of the classes (#2334).
+     * @since 1.18.0
+     */
+    public final int uninstrumentedRounds;
+
+    /**
      * Severity threshold at or above which detector findings fail the test.
      * {@link FailOn#NONE} (default) keeps the legacy report-only behavior.
      * @since 1.7.0
@@ -114,6 +121,9 @@ public final class AsyncTestConfig {
      * with it (#917).
      */
     private final Set<DetectorType> enabledDetectors;
+
+    /** Whether {@code includes} chose {@link #enabledDetectors}, so that the test names each of them. */
+    private final boolean detectorsNamed;
 
     /** The detector ids the test switched off; see {@link #isEnabled(String)}. */
     private final Set<String> excludedIds;
@@ -493,6 +503,26 @@ public final class AsyncTestConfig {
     public final boolean detectBlockingCleanerAction;
     /** Whether {@link DetectorType#FILE_CHECK_THEN_ACT} is enabled for this run. */
     public final boolean detectFileCheckThenAct;
+    /** Whether {@link DetectorType#CONCURRENT_MAP_BLOCKING_COMPUTE} is enabled for this run. */
+    public final boolean detectConcurrentMapBlockingCompute;
+    /** Whether {@link DetectorType#COMPLETABLE_FUTURE_COMPLETE_UNDER_LOCK} is enabled for this run. */
+    public final boolean detectCompletableFutureCompleteUnderLock;
+    /** Whether {@link DetectorType#UNMODIFIABLE_VIEW_BACKING_MUTATION} is enabled for this run. */
+    public final boolean detectUnmodifiableViewBackingMutation;
+    /** Whether {@link DetectorType#THREAD_CONTEXT_CLASSLOADER_LEAK} is enabled for this run. */
+    public final boolean detectThreadContextClassLoaderLeak;
+    /** Whether {@link DetectorType#CLEANER_SELF_REFERENCE_LEAK} is enabled for this run. */
+    public final boolean detectCleanerSelfReferenceLeak;
+    /** Whether {@link DetectorType#SHARED_SSL_ENGINE} is enabled for this run. */
+    public final boolean detectSharedSslEngine;
+    /** Whether {@link DetectorType#LOCK_SUPPORT_MISUSE} is enabled for this run. */
+    public final boolean detectLockSupportMisuse;
+    /** Whether {@link DetectorType#ATOMIC_REFERENCE_VALUE_IDENTITY_CAS} is enabled for this run. */
+    public final boolean detectAtomicReferenceValueIdentityCas;
+    /** Whether {@link DetectorType#NON_PARALLEL_CAPABLE_CLASSLOADER} is enabled for this run. */
+    public final boolean detectNonParallelCapableClassLoader;
+    /** Whether {@link DetectorType#SHUTDOWN_HOOK_MISUSE} is enabled for this run. */
+    public final boolean detectShutdownHookMisuse;
 
     // ---- Benchmarking ----
     /** Resolved value of {@link AsyncTest#enableBenchmarking()} for this run. */
@@ -520,6 +550,7 @@ public final class AsyncTestConfig {
 
     private AsyncTestConfig(Builder b, Set<DetectorType> enabled) {
         enabledDetectors               = Collections.unmodifiableSet(EnumSet.copyOf(enabled));
+        detectorsNamed                 = !b.includes.isEmpty();
         excludedIds                    = Set.copyOf(b.excludeIds);
         threads                        = b.threads;
         invocations                    = b.invocations;
@@ -533,6 +564,7 @@ public final class AsyncTestConfig {
         scheduleDepth                  = b.scheduleDepth;
         perturb                        = b.perturb;
         injectInterrupts               = b.injectInterrupts;
+        uninstrumentedRounds           = b.uninstrumentedRounds;
         failOn                         = b.failOn;
         minTrust                       = b.minTrust;
         detectDeadlocks                = enabled.contains(DetectorType.DEADLOCKS);
@@ -710,6 +742,16 @@ public final class AsyncTestConfig {
         detectUnreachableMaxPoolSize = enabled.contains(DetectorType.UNREACHABLE_MAX_POOL_SIZE);
         detectBlockingCleanerAction = enabled.contains(DetectorType.BLOCKING_CLEANER_ACTION);
         detectFileCheckThenAct = enabled.contains(DetectorType.FILE_CHECK_THEN_ACT);
+        detectConcurrentMapBlockingCompute = enabled.contains(DetectorType.CONCURRENT_MAP_BLOCKING_COMPUTE);
+        detectCompletableFutureCompleteUnderLock = enabled.contains(DetectorType.COMPLETABLE_FUTURE_COMPLETE_UNDER_LOCK);
+        detectUnmodifiableViewBackingMutation = enabled.contains(DetectorType.UNMODIFIABLE_VIEW_BACKING_MUTATION);
+        detectThreadContextClassLoaderLeak = enabled.contains(DetectorType.THREAD_CONTEXT_CLASSLOADER_LEAK);
+        detectCleanerSelfReferenceLeak = enabled.contains(DetectorType.CLEANER_SELF_REFERENCE_LEAK);
+        detectSharedSslEngine = enabled.contains(DetectorType.SHARED_SSL_ENGINE);
+        detectLockSupportMisuse = enabled.contains(DetectorType.LOCK_SUPPORT_MISUSE);
+        detectAtomicReferenceValueIdentityCas = enabled.contains(DetectorType.ATOMIC_REFERENCE_VALUE_IDENTITY_CAS);
+        detectNonParallelCapableClassLoader = enabled.contains(DetectorType.NON_PARALLEL_CAPABLE_CLASSLOADER);
+        detectShutdownHookMisuse = enabled.contains(DetectorType.SHUTDOWN_HOOK_MISUSE);
         enableBenchmarking             = b.enableBenchmarking;
         benchmarkRegressionThreshold   = b.benchmarkRegressionThreshold;
         failOnBenchmarkRegression      = b.failOnBenchmarkRegression;
@@ -732,6 +774,11 @@ public final class AsyncTestConfig {
      */
     public Set<DetectorType> enabledDetectors() {
         return enabledDetectors;
+    }
+
+    /** {@return the detectors the test asked for by name, in {@code includes}; none for a preset or {@code detectAll}} */
+    Set<DetectorType> namedDetectors() {
+        return detectorsNamed ? enabledDetectors : Set.of();
     }
 
     /**
@@ -782,6 +829,26 @@ public final class AsyncTestConfig {
     static final String DETECT_ALL_PROPERTY = "async-test.detectAll";
 
     /**
+     * The system property that gives every {@code @AsyncTest} in the run its
+     * {@link AsyncTest#uninstrumentedRounds()}, except one that sets a number itself (#2334). Only the annotation path
+     * reads it, like {@link #DETECT_ALL_PROPERTY}.
+     */
+    static final String UNINSTRUMENTED_ROUNDS_PROPERTY = "async-test.uninstrumentedRounds";
+
+    private static int uninstrumentedRounds(AsyncTest ann) {
+        String forAll = System.getProperty(UNINSTRUMENTED_ROUNDS_PROPERTY);
+        if (ann.uninstrumentedRounds() != 0 || forAll == null) {
+            return ann.uninstrumentedRounds();
+        }
+        try {
+            return Integer.parseInt(forAll.trim());
+        } catch (NumberFormatException notANumber) {
+            throw new IllegalArgumentException("-D" + UNINSTRUMENTED_ROUNDS_PROPERTY + " must be a number of rounds, was \""
+                    + forAll + "\"", notANumber);
+        }
+    }
+
+    /**
      * Builds a config from an {@link AsyncTest} annotation instance.
      *
      * <p>The system property {@code -Dasync-test.detectAll=true} turns every detector on for every
@@ -819,7 +886,7 @@ public final class AsyncTestConfig {
         // User-supplied excludes() always layer on top and win on conflict. The run-wide switch
         // reads as detectAll = true on every annotation (#946).
         boolean detectAll = ann.detectAll() || Boolean.getBoolean(DETECT_ALL_PROPERTY);
-        Preset preset = ann.preset();
+        Preset[] presets = ann.presets().length > 0 ? ann.presets() : new Preset[] {ann.preset()};
         boolean effectiveDetectAll = true;
         Set<DetectorType> effectiveExcludes = EnumSet.noneOf(DetectorType.class);
         if (ann.includes().length > 0) {
@@ -828,11 +895,9 @@ public final class AsyncTestConfig {
             for (DetectorType t : DetectorType.values()) {
                 if (!included.contains(t)) effectiveExcludes.add(t);
             }
-        } else if (!detectAll && !preset.isAll()) {
+        } else if (!detectAll && Arrays.stream(presets).noneMatch(Preset::isAll)) {
             // Otherwise every detector: effectiveDetectAll stays true and nothing is carved out.
-            // Non-null here: isAll() owns every preset whose set is null.
-            Set<DetectorType> enabled = Objects.requireNonNull(
-                preset.enabled(), "non-all preset must enumerate its detectors");
+            Set<DetectorType> enabled = Builder.union(Arrays.asList(presets));
             for (DetectorType t : DetectorType.values()) {
                 if (!enabled.contains(t)) effectiveExcludes.add(t);
             }
@@ -852,6 +917,7 @@ public final class AsyncTestConfig {
             .scheduleDepth(ann.scheduleDepth())
             .perturb(ann.perturb())
             .injectInterrupts(ann.injectInterrupts())
+            .uninstrumentedRounds(uninstrumentedRounds(ann))
             .failOn(ann.failOn())
             .minTrust(ann.minTrust())
             .enableBenchmarking(ann.enableBenchmarking() || globalBenchmarkingEnabled)
@@ -863,6 +929,7 @@ public final class AsyncTestConfig {
             .lemonSqueezyStore(ann.lemonSqueezyStore())
             .licenseKey(ann.licenseKey())
             .licenseMockMode(ann.licenseMockMode())
+            .includes(ann.includes()) // selects nothing the excludes do not, but says that the test named them
             .excludes(effectiveExcludes.toArray(new DetectorType[0]))
             .excludeIds(ann.excludeIds())
             .build();
@@ -891,6 +958,7 @@ public final class AsyncTestConfig {
         private int     scheduleDepth              = ControlledSchedule.DEPTH;
         private boolean perturb                    = false;
         private boolean injectInterrupts           = false;
+        private int     uninstrumentedRounds       = 0;
         private FailOn  failOn                     = FailOn.NONE;
         private TrustTier minTrust                 = TrustTier.ADVISORY;
         private boolean enableBenchmarking = false;
@@ -909,7 +977,7 @@ public final class AsyncTestConfig {
         private final Set<String> excludeIds = new java.util.LinkedHashSet<>();
         private Set<DetectorType> excludes = EnumSet.noneOf(DetectorType.class);
         private Set<DetectorType> includes = EnumSet.noneOf(DetectorType.class);
-        private @Nullable Preset preset;
+        private final Set<Preset> presets = EnumSet.noneOf(Preset.class);
 
         /**
          * Sets {@link AsyncTestConfig#threads}.
@@ -961,7 +1029,25 @@ public final class AsyncTestConfig {
          * @since 1.13.0
          */
         public Builder preset(Preset v) {
-            preset = Objects.requireNonNull(v, "preset");
+            return presets(Objects.requireNonNull(v, "preset"));
+        }
+
+        /**
+         * Selects the detectors of several bundles together, as {@link AsyncTest#presets()} does (#2335). Replaces what an
+         * earlier call, or one of {@link #preset}, selected.
+         *
+         * @param v the presets to add up; at least one, none {@code null}
+         * @return this builder
+         * @since 1.18.0
+         */
+        public Builder presets(Preset... v) {
+            if (v.length == 0) {
+                throw new IllegalArgumentException("presets needs at least one preset; Preset.NONE selects no detector");
+            }
+            presets.clear();
+            for (Preset one : v) {
+                presets.add(Objects.requireNonNull(one, "preset"));
+            }
             return this;
         }
         /**
@@ -1010,6 +1096,14 @@ public final class AsyncTestConfig {
          * @since 1.15.2
          */
         public Builder injectInterrupts(boolean v)           { injectInterrupts = v; return this; }
+
+        /**
+         * Sets {@link AsyncTestConfig#uninstrumentedRounds}.
+         * @param v how many rounds to add, 0 for none
+         * @return this builder
+         * @since 1.18.0
+         */
+        public Builder uninstrumentedRounds(int v)           { uninstrumentedRounds = v; return this; }
         /**
          * Sets {@link AsyncTestConfig#failOn}.
          * @param v the value to use
@@ -2057,6 +2151,76 @@ public final class AsyncTestConfig {
          */
         public Builder detectFileCheckThenAct(boolean v) { return flag(DetectorType.FILE_CHECK_THEN_ACT, v); }
         /**
+         * Sets {@link AsyncTestConfig#detectConcurrentMapBlockingCompute}.
+         * @param v the value to use
+         * @return this builder
+         * @since 1.18.0
+         */
+        public Builder detectConcurrentMapBlockingCompute(boolean v) { return flag(DetectorType.CONCURRENT_MAP_BLOCKING_COMPUTE, v); }
+        /**
+         * Sets {@link AsyncTestConfig#detectCompletableFutureCompleteUnderLock}.
+         * @param v the value to use
+         * @return this builder
+         * @since 1.18.0
+         */
+        public Builder detectCompletableFutureCompleteUnderLock(boolean v) { return flag(DetectorType.COMPLETABLE_FUTURE_COMPLETE_UNDER_LOCK, v); }
+        /**
+         * Sets {@link AsyncTestConfig#detectUnmodifiableViewBackingMutation}.
+         * @param v the value to use
+         * @return this builder
+         * @since 1.18.0
+         */
+        public Builder detectUnmodifiableViewBackingMutation(boolean v) { return flag(DetectorType.UNMODIFIABLE_VIEW_BACKING_MUTATION, v); }
+        /**
+         * Sets {@link AsyncTestConfig#detectThreadContextClassLoaderLeak}.
+         * @param v the value to use
+         * @return this builder
+         * @since 1.18.0
+         */
+        public Builder detectThreadContextClassLoaderLeak(boolean v) { return flag(DetectorType.THREAD_CONTEXT_CLASSLOADER_LEAK, v); }
+        /**
+         * Sets {@link AsyncTestConfig#detectCleanerSelfReferenceLeak}.
+         * @param v the value to use
+         * @return this builder
+         * @since 1.18.0
+         */
+        public Builder detectCleanerSelfReferenceLeak(boolean v) { return flag(DetectorType.CLEANER_SELF_REFERENCE_LEAK, v); }
+        /**
+         * Sets {@link AsyncTestConfig#detectSharedSslEngine}.
+         * @param v the value to use
+         * @return this builder
+         * @since 1.18.0
+         */
+        public Builder detectSharedSslEngine(boolean v) { return flag(DetectorType.SHARED_SSL_ENGINE, v); }
+        /**
+         * Sets {@link AsyncTestConfig#detectLockSupportMisuse}.
+         * @param v the value to use
+         * @return this builder
+         * @since 1.18.0
+         */
+        public Builder detectLockSupportMisuse(boolean v) { return flag(DetectorType.LOCK_SUPPORT_MISUSE, v); }
+        /**
+         * Sets {@link AsyncTestConfig#detectAtomicReferenceValueIdentityCas}.
+         * @param v the value to use
+         * @return this builder
+         * @since 1.18.0
+         */
+        public Builder detectAtomicReferenceValueIdentityCas(boolean v) { return flag(DetectorType.ATOMIC_REFERENCE_VALUE_IDENTITY_CAS, v); }
+        /**
+         * Sets {@link AsyncTestConfig#detectNonParallelCapableClassLoader}.
+         * @param v the value to use
+         * @return this builder
+         * @since 1.18.0
+         */
+        public Builder detectNonParallelCapableClassLoader(boolean v) { return flag(DetectorType.NON_PARALLEL_CAPABLE_CLASSLOADER, v); }
+        /**
+         * Sets {@link AsyncTestConfig#detectShutdownHookMisuse}.
+         * @param v the value to use
+         * @return this builder
+         * @since 1.18.0
+         */
+        public Builder detectShutdownHookMisuse(boolean v) { return flag(DetectorType.SHUTDOWN_HOOK_MISUSE, v); }
+        /**
          * Sets {@link AsyncTestConfig#enableBenchmarking}.
          * @param v the value to use
          * @return this builder
@@ -2188,6 +2352,9 @@ public final class AsyncTestConfig {
             if (threads < 1) {
                 throw new IllegalArgumentException("threads must be >= 1, was " + threads);
             }
+            if (uninstrumentedRounds < 0) {
+                throw new IllegalArgumentException("uninstrumentedRounds must be >= 0, was " + uninstrumentedRounds);
+            }
             if (runSeed != 0L && replaySeed != 0L) {
                 // One draws each round its own seed, the other puts every round on one.
                 throw new IllegalArgumentException("runSeed and replaySeed cannot both be set: runSeed repeats a"
@@ -2214,7 +2381,7 @@ public final class AsyncTestConfig {
                         + " schedule runs one worker at a time and decides the interleaving itself; perturb"
                         + " pauses workers that run at the same time");
             }
-            if (!includes.isEmpty() || (preset != null && preset.isAll())) {
+            if (!includes.isEmpty() || presets.stream().anyMatch(Preset::isAll)) {
                 // includes wins over detectAll and the per-detector setters, and the resolved
                 // detectAll field has always read true for it; so does a preset of every
                 // detector, as it does through the annotation.
@@ -2227,7 +2394,7 @@ public final class AsyncTestConfig {
             // EnumSet.copyOf takes the EnumSet branch for these, so an empty set copies safely.
             Set<DetectorType> enabled = !includes.isEmpty() ? EnumSet.copyOf(includes)
                     : detectAll ? EnumSet.allOf(DetectorType.class)
-                    : preset != null ? presetSet(preset)
+                    : !presets.isEmpty() ? union(presets)
                     : EnumSet.copyOf(explicit);
             enabled.removeAll(excludes);
             for (DetectorType type : DetectorType.values()) {
@@ -2238,10 +2405,12 @@ public final class AsyncTestConfig {
             return new AsyncTestConfig(this, enabled);
         }
 
-        /** A non-all preset's set as an EnumSet; {@code NONE}'s is empty, which copyOf refuses. */
-        private static Set<DetectorType> presetSet(Preset p) {
+        /** The detectors of all {@code presets}, none of which is ALL or STRICT; {@code NONE} adds nothing. */
+        private static Set<DetectorType> union(Collection<Preset> presets) {
             Set<DetectorType> out = EnumSet.noneOf(DetectorType.class);
-            out.addAll(Objects.requireNonNull(p.enabled(), "a preset that is not ALL or STRICT enumerates its detectors"));
+            for (Preset p : presets) {
+                out.addAll(Objects.requireNonNull(p.enabled(), "a preset that is not ALL or STRICT enumerates its detectors"));
+            }
             return out;
         }
     }

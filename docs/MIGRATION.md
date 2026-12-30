@@ -57,8 +57,8 @@ void test3() { }
 void test4() { }
 ```
 
-The presets are `ALL`, `ESSENTIALS`, `STRICT`, `CI_FAST` and `NONE`.
-[CONFIGURATION.md](CONFIGURATION.md) covers what each selects.
+[usage/configuration-options.md](usage/configuration-options.md#presets) says what each preset selects, and
+`presets = {Preset.ESSENTIALS, Preset.VIRTUAL_THREADS}` adds several up (1.18.0+).
 
 ## Upgrading between versions
 

@@ -276,7 +276,7 @@ public final class BlockingCleanerActionDetector {
     }
 
     /** {@return whether a frame of {@code cls} is the user's: not the JDK's, nor this library's} */
-    private static boolean isUsers(String cls) {
+    static boolean isUsers(String cls) {
         return !cls.startsWith("java.") && !cls.startsWith("javax.") && !cls.startsWith("jdk.")
                 && !cls.startsWith("sun.") && !cls.startsWith("com.sun.") && !SiteCapture.isFrameworkClass(cls);
     }

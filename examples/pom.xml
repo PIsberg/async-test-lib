@@ -187,5 +187,15 @@
         <module>170-unreachable-max-pool-size</module>
         <module>171-blocking-cleaner-action</module>
         <module>172-file-check-then-act</module>
+        <module>173-blocking-map-compute</module>
+        <module>174-complete-under-lock</module>
+        <module>175-live-view</module>
+        <module>176-context-class-loader</module>
+        <module>177-self-holding-cleaner</module>
+        <module>178-shared-ssl-engine</module>
+        <module>179-parked-with-a-lock</module>
+        <module>180-swap-by-value</module>
+        <module>181-loader-that-locks-itself</module>
+        <module>182-hooks-that-pile-up</module>
     </modules>
 </project>

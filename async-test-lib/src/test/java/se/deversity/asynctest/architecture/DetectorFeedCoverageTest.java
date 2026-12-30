@@ -101,7 +101,7 @@ class DetectorFeedCoverageTest {
         assertEquals(SharedCollectionDetector.class, collectionFed,
                 "the collection stream's accessor names the detector it feeds");
 
-        // The call-site streams. Every Agent*Hooks class reaches its detectors through an
+        // The call-site streams. Every *Hooks class reaches its detectors through an
         // AsyncTestContext.current*() accessor, so the detectors a woven call can feed are exactly
         // the accessors those sources call. The set is discovered rather than listed: a list kept
         // by hand let the map hooks start feeding the check-then-act detector with this gate
@@ -230,7 +230,7 @@ class DetectorFeedCoverageTest {
         Path dir = repoRoot().resolve(Path.of("async-test-lib", "src", "main", "java", "se",
                 "deversity", "asynctest"));
         try (var files = Files.list(dir)) {
-            return files.filter(p -> p.getFileName().toString().matches("Agent[A-Za-z]*Hooks\\.java"))
+            return files.filter(p -> p.getFileName().toString().matches("[A-Za-z]*Hooks\\.java"))
                     .sorted()
                     .toList();
         } catch (IOException e) {

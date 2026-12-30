@@ -6,7 +6,7 @@ description: Write, run and interpret JUnit concurrency stress tests with async-
 # Concurrency tests with async-test-lib
 
 `@AsyncTest` runs a JUnit test body on N threads for M rounds, releases the threads together in every
-round, and reports what 169 detectors saw. It needs Java 21 and JUnit Jupiter 5.9.3 or later.
+round, and reports what 179 detectors saw. It needs Java 21 and JUnit Jupiter 5.9.3 or later.
 
 ## 1. Set it up
 
@@ -131,6 +131,8 @@ class MeetInTheBodyTest {
 | Want | Use |
 |---|---|
 | What suits everyday CI: deadlocks, races, lost updates, leaks | nothing; a bare `@AsyncTest` runs `Preset.ESSENTIALS` |
+| That plus virtual threads, I/O, crypto or Kotlin (1.18.0+) | `presets = {Preset.ESSENTIALS, Preset.VIRTUAL_THREADS}`, or `IO_AND_RESOURCES`, `CRYPTO_AND_SECURITY`, `KOTLIN` |
+| A build that fails only on certain findings (1.18.0+) | `preset = Preset.CI_GATE, failOn = FailOn.HIGH` |
 | Everything, for a first look at suspect code | `detectAll = true` |
 | Only the ones that match the suspicion | `includes = {DetectorType.DEADLOCKS, ...}` |
 | All but a noisy one | `detectAll = true, excludes = DetectorType.FALSE_SHARING` |

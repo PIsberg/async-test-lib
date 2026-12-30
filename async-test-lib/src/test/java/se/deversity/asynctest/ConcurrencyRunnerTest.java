@@ -362,6 +362,23 @@ class ConcurrencyRunnerTest {
     private static final java.util.concurrent.atomic.AtomicBoolean STUBBORN_WORKER_EXITED =
             new java.util.concurrent.atomic.AtomicBoolean();
 
+    /** Set when a stubborn body begins: on a loaded machine the round's budget may end before that. */
+    private static final java.util.concurrent.atomic.AtomicBoolean STUBBORN_WORKER_ENTERED =
+            new java.util.concurrent.atomic.AtomicBoolean();
+
+    /** Makes {@code run} until its worker got into the body within the budget; a round without one proves nothing. */
+    private static void untilTheStubbornWorkerEntered(org.junit.jupiter.api.function.Executable run) throws Exception {
+        for (int attempt = 0; attempt < 50; attempt++) {
+            STUBBORN_WORKER_ENTERED.set(false);
+            STUBBORN_WORKER_EXITED.set(false);
+            assertDoesNotThrow(run);
+            if (STUBBORN_WORKER_ENTERED.get()) {
+                return;
+            }
+        }
+        fail("no worker entered the body within the round's budget in 50 rounds");
+    }
+
     /**
      * A body that outlives its round budget and shrugs off the cancel interrupt for
      * ~1000ms before exiting — user code that unwinds slowly after cancellation. While it
@@ -369,6 +386,7 @@ class ConcurrencyRunnerTest {
      */
     static final class StubbornFixture {
         private void ignoresInterruptsBriefly() {
+            STUBBORN_WORKER_ENTERED.set(true);
             long deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(1000);
             while (System.nanoTime() < deadline) {
                 try {
@@ -408,10 +426,12 @@ class ConcurrencyRunnerTest {
             Method method = StubbornFixture.class.getDeclaredMethod("ignoresInterruptsBriefly");
             FakeInvocationContext context = new FakeInvocationContext(fixture, method, List.of());
 
-            AssertionError timeout = assertThrows(AssertionError.class,
-                    () -> se.deversity.asynctest.runner.ConcurrencyRunner.execute(context, config));
-            assertTrue(timeout.getMessage() != null && timeout.getMessage().contains("timed out"),
-                    "the 100ms budget must time out against the ~1000ms stubborn body: " + timeout.getMessage());
+            untilTheStubbornWorkerEntered(() -> {
+                AssertionError timeout = assertThrows(AssertionError.class,
+                        () -> se.deversity.asynctest.runner.ConcurrencyRunner.execute(context, config));
+                assertTrue(timeout.getMessage() != null && timeout.getMessage().contains("timed out"),
+                        "the 100ms budget must time out against the ~1000ms stubborn body: " + timeout.getMessage());
+            });
 
             assertTrue(workerHadExitedWhenTimeoutFired.get(),
                     "reporting (onTimeout + detector analysis) must not begin until cancelled "
@@ -482,6 +502,7 @@ class ConcurrencyRunnerTest {
      */
     static final class StubbornWithAfterHookFixture {
         private void ignoresInterruptsBriefly() {
+            STUBBORN_WORKER_ENTERED.set(true);
             long deadline = System.nanoTime() + TimeUnit.MILLISECONDS.toNanos(1000);
             while (System.nanoTime() < deadline) {
                 try {
@@ -517,8 +538,9 @@ class ConcurrencyRunnerTest {
                     .build();
             StubbornWithAfterHookFixture fixture = new StubbornWithAfterHookFixture();
             Method method = StubbornWithAfterHookFixture.class.getDeclaredMethod("ignoresInterruptsBriefly");
-            assertThrows(AssertionError.class, () -> se.deversity.asynctest.runner.ConcurrencyRunner
-                    .execute(new FakeInvocationContext(fixture, method, List.of()), config));
+            untilTheStubbornWorkerEntered(() -> assertThrows(AssertionError.class,
+                    () -> se.deversity.asynctest.runner.ConcurrencyRunner
+                            .execute(new FakeInvocationContext(fixture, method, List.of()), config)));
 
             assertTrue(AFTER_HOOK_SAW_WORKER_EXITED.get(),
                     "the after-hook ran while the cancelled worker was still inside the test body. "

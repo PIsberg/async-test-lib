@@ -78,6 +78,21 @@ class AgentCleanerHooksTest {
         };
     }
 
+    @Test
+    void anActionThatHoldsItsObjectIsReportedAsItWasGiven() {
+        AsyncTestContext.uninstall();
+        AsyncTestContext.install(new AsyncTestContext(AsyncTestConfig.builder().includes(new DetectorType[] {
+                DetectorType.CLEANER_SELF_REFERENCE_LEAK, DetectorType.BLOCKING_CLEANER_ACTION}).build()));
+        StringBuilder handle = new StringBuilder("open");
+        AgentConcurrencyUtilHooks.cleanerRegister(Cleaner.create(), handle, () -> handle.setLength(0)).clean();
+        assertEquals("", handle.toString(), "clean() still runs it");
+
+        List<Violation> found = AsyncTestContext.cleanerSelfReferenceLeakDetector().analyze().structuredViolations;
+        assertEquals(1, found.size(), found::toString);
+        assertEquals("lambda in AgentCleanerHooksTest", found.get(0).attributes().get("action"));
+        assertTrue(String.valueOf(found.get(0).attributes().get("location")).contains("AgentCleanerHooksTest."), found::toString);
+    }
+
     private static List<Violation> findingsAfter(Action action) throws InterruptedException {
         onACleanersThread(unchecked(action));
         return AsyncTestContext.blockingCleanerActionDetector().analyze().structuredViolations;

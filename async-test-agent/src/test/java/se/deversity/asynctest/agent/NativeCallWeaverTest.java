@@ -271,9 +271,9 @@ class NativeCallWeaverTest {
 
     /**
      * A superclass whose methods cannot be read leaves the call as it was rather than failing the
-     * class (#2198 re-review): retransformation describes a loaded class by reflection, and
-     * {@code getDeclaredMethods} on a superclass naming a missing class throws a
-     * {@code NoClassDefFoundError}, which every weaver would then lose the class to.
+     * class (#2198 re-review): on a class described by reflection, {@code getDeclaredMethods} throws
+     * a {@code NoClassDefFoundError} when a superclass names a missing class, which every weaver
+     * would then lose the class to.
      */
     @Test
     void aSuperclassThatCannotBeReadIsNotNative() throws Exception {

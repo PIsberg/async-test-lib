@@ -418,5 +418,25 @@ public enum DetectorType {
     /** a Cleaner action that blocks the one thread its Cleaner runs every action on (#2233). */
     BLOCKING_CLEANER_ACTION,
     /** a file written on the strength of a check or a read another thread had made stale by writing it (#2034). */
-    FILE_CHECK_THEN_ACT
+    FILE_CHECK_THEN_ACT,
+    /** a blocking call inside the function of ConcurrentHashMap.compute, computeIfAbsent, computeIfPresent or merge (#2325). */
+    CONCURRENT_MAP_BLOCKING_COMPUTE,
+    /** a CompletableFuture completed under a lock, whose dependents then ran with it held (#2327). */
+    COMPLETABLE_FUTURE_COMPLETE_UNDER_LOCK,
+    /** a live view of a collection used by one thread while another changes the collection behind it (#2323). */
+    UNMODIFIABLE_VIEW_BACKING_MUTATION,
+    /** a task that leaves the context class loader of a reused thread changed (#2326). */
+    THREAD_CONTEXT_CLASSLOADER_LEAK,
+    /** a Cleaner action that holds the object it was registered for, and so never runs (#2324). */
+    CLEANER_SELF_REFERENCE_LEAK,
+    /** an SSLEngine that two threads wrap with, or unwrap with, at the same time (#2328). */
+    SHARED_SSL_ENGINE,
+    /** a LockSupport.park with a lock held, or in a loop that spins on an interrupt nobody clears (#2331). */
+    LOCK_SUPPORT_MISUSE,
+    /** a compare-and-set of an AtomicReference that failed on an equal value which is another object (#2332). */
+    ATOMIC_REFERENCE_VALUE_IDENTITY_CAS,
+    /** a class loader that threads share and that never registered as parallel capable (#2329). */
+    NON_PARALLEL_CAPABLE_CLASSLOADER,
+    /** shutdown hooks that one place keeps registering and nobody removes (#2330). */
+    SHUTDOWN_HOOK_MISUSE
 }

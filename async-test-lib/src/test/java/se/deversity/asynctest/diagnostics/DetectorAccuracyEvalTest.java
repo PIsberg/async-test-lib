@@ -5575,4 +5575,345 @@ class DetectorAccuracyEvalTest {
 
         assertFalse(detector.analyze().hasIssues(), "the second thread found the file: " + detector.analyze());
     }
+
+    /** Two threads load one key of a shared map, inside the map's function or before the call. */
+    private static ConcurrentMapBlockingComputeDetector loadOnTwoThreads(boolean insideTheFunction)
+            throws InterruptedException {
+        var detector = new ConcurrentMapBlockingComputeDetector();
+        var map = new java.util.concurrent.ConcurrentHashMap<String, Integer>();
+        java.util.function.ToIntFunction<String> load = key -> {
+            detector.recordBlockingCall(map, "HttpClient.send");
+            return key.length();
+        };
+        Runnable body = () -> {
+            detector.recordCompute(map);
+            if (insideTheFunction) {
+                map.computeIfAbsent("key", load::applyAsInt);
+            } else {
+                int loaded = load.applyAsInt("key");
+                map.computeIfAbsent("key", key -> loaded);
+            }
+        };
+        Thread first = new Thread(body);
+        Thread second = new Thread(body);
+        first.start();
+        second.start();
+        first.join();
+        second.join();
+        assertEquals(3, map.get("key"), "premise: the key was loaded");
+        return detector;
+    }
+
+    @Test
+    @DisplayName("concurrent map blocking compute: the function calls a remote service (true positive)")
+    void concurrentMapBlockingComputeFiresInsideTheFunction() throws InterruptedException {
+        var report = loadOnTwoThreads(true).analyze();
+
+        assertTrue(report.hasIssues(), "the bin was locked for the whole call: " + report);
+    }
+
+    @Test
+    @DisplayName("concurrent map blocking compute: the same call before the map is asked (true negative)")
+    void concurrentMapBlockingComputeStaysSilentOutsideTheFunction() throws InterruptedException {
+        var report = loadOnTwoThreads(false).analyze();
+
+        assertFalse(report.hasIssues(), "no bin was locked: " + report);
+    }
+
+    /** Completes a future whose dependent takes a second lock, with the first one held or released. */
+    private static CompletableFutureCompleteUnderLockDetector completeWithAnAudit(boolean underTheLock) {
+        var detector = new CompletableFutureCompleteUnderLockDetector();
+        var desk = new java.util.concurrent.locks.ReentrantLock();
+        var audit = new java.util.concurrent.locks.ReentrantLock();
+        var confirmation = new java.util.concurrent.CompletableFuture<String>();
+        var audited = confirmation.thenAccept(order -> {
+            detector.enterDependent("audit");
+            audit.lock();
+            try {
+                detector.recordLockAcquired(audit);
+            } finally {
+                audit.unlock();
+            }
+            detector.exitDependent();
+        });
+        desk.lock();
+        if (!underTheLock) {
+            desk.unlock();
+        }
+        try {
+            detector.enterComplete(desk);
+            confirmation.complete("ok");
+            detector.exitComplete();
+        } finally {
+            if (underTheLock) {
+                desk.unlock();
+            }
+        }
+        assertTrue(audited.isDone(), "premise: the dependent ran inside complete");
+        return detector;
+    }
+
+    @Test
+    @DisplayName("completable future complete under lock: the dependent takes a second lock (true positive)")
+    void completableFutureCompleteUnderLockFiresWithTheLockHeld() {
+        var report = completeWithAnAudit(true).analyze();
+
+        assertTrue(report.hasIssues(), "the dependent ran with the desk locked: " + report);
+    }
+
+    @Test
+    @DisplayName("completable future complete under lock: completed after the unlock (true negative)")
+    void completableFutureCompleteUnderLockStaysSilentAfterTheUnlock() {
+        var report = completeWithAnAudit(false).analyze();
+
+        assertFalse(report.hasIssues(), "nothing was held: " + report);
+    }
+
+    /** One thread changes a list, another reads it through a view, with or without the list's monitor held. */
+    private static UnmodifiableViewBackingMutationDetector changeAndReadThroughAView(boolean locked)
+            throws InterruptedException {
+        var detector = new UnmodifiableViewBackingMutationDetector();
+        var items = new java.util.ArrayList<>(java.util.List.of("tea"));
+        var view = java.util.Collections.unmodifiableList(items);
+        Runnable change = () -> {
+            detector.recordBackingWrite(items);
+            items.set(0, "milk");
+        };
+        Runnable read = () -> {
+            detector.recordViewRead(view, items);
+            assertEquals(1, view.size());
+        };
+        for (Runnable work : java.util.List.of(change, read)) {
+            Thread worker = new Thread(() -> {
+                if (locked) {
+                    synchronized (items) {
+                        work.run();
+                    }
+                } else {
+                    work.run();
+                }
+            });
+            worker.start();
+            worker.join();
+        }
+        return detector;
+    }
+
+    @Test
+    @DisplayName("unmodifiable view: read while another thread changes its list (true positive)")
+    void unmodifiableViewBackingMutationFiresWithoutALock() throws InterruptedException {
+        var report = changeAndReadThroughAView(false).analyze();
+
+        assertTrue(report.hasIssues(), "nothing ordered the read after the change: " + report);
+    }
+
+    @Test
+    @DisplayName("unmodifiable view: both under the list's monitor (true negative)")
+    void unmodifiableViewBackingMutationStaysSilentUnderOneLock() throws InterruptedException {
+        var report = changeAndReadThroughAView(true).analyze();
+
+        assertFalse(report.hasIssues(), "one lock guards both: " + report);
+    }
+
+    /** Runs a recorded task that sets the context class loader of this thread, and may put the old one back. */
+    private static ThreadContextClassLoaderLeakDetector runInAPluginsLoader(boolean putBack) {
+        var detector = new ThreadContextClassLoaderLeakDetector();
+        Thread me = Thread.currentThread();
+        ClassLoader before = me.getContextClassLoader();
+        detector.recordTaskStart();
+        me.setContextClassLoader(new java.net.URLClassLoader("reports", new java.net.URL[0], before));
+        if (putBack) {
+            me.setContextClassLoader(before);
+        }
+        detector.recordTaskEnd();
+        me.setContextClassLoader(before);
+        return detector;
+    }
+
+    @Test
+    @DisplayName("context class loader: left on the thread by a task (true positive)")
+    void threadContextClassLoaderLeakFiresWhenItIsLeft() {
+        var report = runInAPluginsLoader(false).analyze();
+
+        assertTrue(report.hasIssues(), "the next task has the plugin's class loader: " + report);
+    }
+
+    @Test
+    @DisplayName("context class loader: put back by the task (true negative)")
+    void threadContextClassLoaderLeakStaysSilentWhenItIsPutBack() {
+        var report = runInAPluginsLoader(true).analyze();
+
+        assertFalse(report.hasIssues(), "the thread is as it was: " + report);
+    }
+
+    @Test
+    @DisplayName("Cleaner action: a lambda over its own object (true positive)")
+    void cleanerSelfReferenceLeakFiresOnAnActionThatHoldsItsObject() {
+        var detector = new CleanerSelfReferenceLeakDetector();
+        StringBuilder handle = new StringBuilder("open");
+        detector.recordRegistration(handle, () -> handle.setLength(0));
+
+        var report = detector.analyze();
+        assertTrue(report.hasIssues(), "the action keeps the object it waits for: " + report);
+    }
+
+    @Test
+    @DisplayName("Cleaner action: a lambda over what it frees (true negative)")
+    void cleanerSelfReferenceLeakStaysSilentOnAnActionThatDoesNot() {
+        var detector = new CleanerSelfReferenceLeakDetector();
+        StringBuilder handle = new StringBuilder("open");
+        AtomicBoolean open = new AtomicBoolean(true);
+        detector.recordRegistration(handle, () -> open.set(false));
+
+        var report = detector.analyze();
+        assertFalse(report.hasIssues(), "the object can go: " + report);
+    }
+
+    /** Two threads that record a wrap of one engine, inside its monitor or not. */
+    private static SharedSslEngineDetector wrapOnTwoThreads(boolean locked) throws Exception {
+        var detector = new SharedSslEngineDetector();
+        var engine = javax.net.ssl.SSLContext.getDefault().createSSLEngine();
+        Runnable wrapping = () -> {
+            if (locked) {
+                synchronized (engine) {
+                    detector.recordWrap(engine, "tls", Thread.currentThread());
+                }
+            } else {
+                detector.recordWrap(engine, "tls", Thread.currentThread());
+            }
+        };
+        wrapping.run();
+        Thread other = new Thread(wrapping, "tls-other");
+        other.start();
+        other.join();
+        return detector;
+    }
+
+    @Test
+    @DisplayName("SSLEngine: two threads wrap (true positive)")
+    void sharedSslEngineFiresOnTwoThreadsThatWrap() throws Exception {
+        var report = wrapOnTwoThreads(false).analyze();
+
+        assertTrue(report.hasIssues(), "the records may be sent out of order: " + report);
+    }
+
+    @Test
+    @DisplayName("SSLEngine: two threads wrap under its monitor (true negative)")
+    void sharedSslEngineStaysSilentUnderOneLock() throws Exception {
+        var report = wrapOnTwoThreads(true).analyze();
+
+        assertFalse(report.hasIssues(), "one thread at a time: " + report);
+    }
+
+    /** Records a park that names {@code lock}, on this thread. */
+    private static LockSupportMisuseDetector parkNaming(Object lock) {
+        var detector = new LockSupportMisuseDetector();
+        detector.recordPark(lock);
+        detector.recordParkReturned();
+        return detector;
+    }
+
+    @Test
+    @DisplayName("LockSupport: parked inside a monitor (true positive)")
+    void lockSupportMisuseFiresOnAParkInsideAMonitor() {
+        Object monitor = new Object();
+        synchronized (monitor) {
+            var report = parkNaming(monitor).analyze();
+            assertTrue(report.hasIssues(), "park releases nothing: " + report);
+        }
+    }
+
+    @Test
+    @DisplayName("LockSupport: parked outside it (true negative)")
+    void lockSupportMisuseStaysSilentOutsideTheMonitor() {
+        var report = parkNaming(new Object()).analyze();
+
+        assertFalse(report.hasIssues(), "nobody is kept out: " + report);
+    }
+
+    /** Records a swap that expected {@code expected} and found an equal number in another box. */
+    private static AtomicReferenceValueIdentityCasDetector swapLostWith(Long expected, boolean readBefore) {
+        var detector = new AtomicReferenceValueIdentityCasDetector();
+        if (readBefore) {
+            detector.recordInReference(expected);
+        }
+        detector.recordRefused("AtomicReference", expected, Long.valueOf(1000));
+        return detector;
+    }
+
+    @Test
+    @DisplayName("AtomicReference: a swap that expects a new box (true positive)")
+    void atomicReferenceValueIdentityCasFiresOnANewBox() {
+        var report = swapLostWith(Long.valueOf(1000), false).analyze();
+
+        assertTrue(report.hasIssues(), "no retry with it wins: " + report);
+    }
+
+    @Test
+    @DisplayName("AtomicReference: a swap that expects the object it read (true negative)")
+    void atomicReferenceValueIdentityCasStaysSilentOnTheObjectRead() {
+        var report = swapLostWith(Long.valueOf(1000), true).analyze();
+
+        assertFalse(report.hasIssues(), "it was replaced by an equal one since: " + report);
+    }
+
+    /** Records one load by each of two threads. */
+    private static NonParallelCapableClassLoaderDetector loadedByTwo(ClassLoader loader) throws InterruptedException {
+        var detector = new NonParallelCapableClassLoaderDetector();
+        for (int i = 0; i < 2; i++) {
+            Thread thread = new Thread(() -> {
+                detector.enterLoad(loader);
+                detector.exitLoad();
+            });
+            thread.start();
+            thread.join();
+        }
+        return detector;
+    }
+
+    @Test
+    @DisplayName("ClassLoader: shared and not registered as parallel capable (true positive)")
+    void nonParallelCapableClassLoaderFiresOnASharedLoader() throws InterruptedException {
+        var report = loadedByTwo(new java.net.URLClassLoader(new java.net.URL[0]) { }).analyze();
+
+        assertTrue(report.hasIssues(), "a subclass has to register itself: " + report);
+    }
+
+    @Test
+    @DisplayName("ClassLoader: shared and registered (true negative)")
+    void nonParallelCapableClassLoaderStaysSilentOnARegisteredLoader() throws InterruptedException {
+        var report = loadedByTwo(new java.net.URLClassLoader(new java.net.URL[0])).analyze();
+
+        assertFalse(report.hasIssues(), "it locks the one class name: " + report);
+    }
+
+    /** Records a hook in each of two rounds. */
+    private static ShutdownHookMisuseDetector hookInEachRound(boolean removed) {
+        var detector = new ShutdownHookMisuseDetector();
+        for (int i = 0; i < 2; i++) {
+            detector.markInvocationStart();
+            Thread hook = new Thread(() -> { });
+            detector.recordRegistered(hook);
+            if (removed) {
+                detector.recordRemoved(hook);
+            }
+        }
+        return detector;
+    }
+
+    @Test
+    @DisplayName("Shutdown hooks: one more each round (true positive)")
+    void shutdownHookMisuseFiresOnHooksThatStay() {
+        var report = hookInEachRound(false).analyze();
+
+        assertTrue(report.hasIssues(), "the JVM keeps both: " + report);
+    }
+
+    @Test
+    @DisplayName("Shutdown hooks: each removed again (true negative)")
+    void shutdownHookMisuseStaysSilentOnRemovedHooks() {
+        var report = hookInEachRound(true).analyze();
+
+        assertFalse(report.hasIssues(), "none is left: " + report);
+    }
 }

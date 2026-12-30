@@ -15,6 +15,7 @@ import net.bytebuddy.utility.AsmClassWriter;
 import net.bytebuddy.utility.JavaModule;
 import se.deversity.asynctest.telemetry.ClassInitHooks;
 import se.deversity.asynctest.telemetry.TelemetryRegistry;
+import se.deversity.asynctest.telemetry.WovenCode;
 import se.deversity.vibetags.annotations.AICore;
 
 import java.lang.instrument.Instrumentation;
@@ -101,7 +102,7 @@ import org.jspecify.annotations.Nullable;
  */
 @AICore(
     sensitivity = "Critical",
-    note = "The INSTALLED gate must stay at-most-once per JVM: every entry point (premain, agentmain, selfAttach) races on one compareAndSet, and a second transformer would double-weave and double-count every access. Nothing may throw out of premain, since an exception there aborts JVM startup: install() catches Throwable and releases the gate. premain decorates rather than rebases (#1467), both modes compile only the declared-method graph (#1985), and agentmain keeps RETRANSFORMATION + disableClassFormatChanges(), which is safe only while no weaver adds a member. Every weaver is stack-neutral and branch-free, so frames stay valid and only maxStack grows: COMPUTE_MAXS, never COMPUTE_FRAMES, which would load classes from inside the agent. ComputeWeaver alone adds an exception handler, and writes that handler's frame itself. Both modes use InitializationStrategy.NoOp, because Byte Buddy's self-injection made virtual threads pin on the Nexus lock (#984). A class whose loader cannot see the library is left unwoven (#1833), and module openings go only to the module of the library copy a loader resolves and fail silently (#659, #668, #855). The exact sequence each weaver inserts, the mode it runs in, and the module openings are in docs/agent/weaving.md; change that page with the weaver."
+    note = "The INSTALLED gate must stay at-most-once per JVM: every entry point (premain, agentmain, selfAttach) races on one compareAndSet, and a second transformer would double-weave and double-count every access. Nothing may throw out of premain, since an exception there aborts JVM startup: install() catches Throwable and releases the gate. Both modes decorate the class file rather than rebase or redefine it (#1467, #715) and compile only the declared-method graph (#1985), and agentmain keeps RETRANSFORMATION + disableClassFormatChanges(), which is safe only while no weaver adds a member. Every weaver is stack-neutral and branch-free, so frames stay valid and only maxStack grows: COMPUTE_MAXS, never COMPUTE_FRAMES, which would load classes from inside the agent. ComputeWeaver alone adds an exception handler, and writes that handler's frame itself. Both modes use InitializationStrategy.NoOp, because Byte Buddy's self-injection made virtual threads pin on the Nexus lock (#984). A class whose loader cannot see the library is left unwoven (#1833), and module openings go only to the module of the library copy a loader resolves and fail silently (#659, #668, #855). The exact sequence each weaver inserts, the mode it runs in, and the module openings are in docs/agent/weaving.md; change that page with the weaver."
 )
 public final class AsyncTestAgent {
 
@@ -124,7 +125,7 @@ public final class AsyncTestAgent {
      * weaving. A few hundred keeps the number of JVM round trips small while leaving a failure
      * something the splitting reallocator can isolate in a handful of halvings.
      */
-    private static final int RETRANSFORM_BATCH_SIZE = 256;
+    static final int RETRANSFORM_BATCH_SIZE = 256;
 
     private AsyncTestAgent() {}
 
@@ -377,6 +378,19 @@ public final class AsyncTestAgent {
                 // initializing woven classes at once contended on that loader's lock and the JVM
                 // reported them pinned, in code that has no initializer at all (#984).
                 .with(AgentBuilder.InitializationStrategy.NoOp.INSTANCE)
+                .with((AgentBuilder.TransformerDecorator) WovenFromBytes::new)
+                // Every weaver is a visitor (the @AICore note lists them) and none intercepts or
+                // adds a member, so a class is decorated: its own class file goes through the
+                // visitors, and what they leave alone stays as it was. The two other strategies
+                // write the class again from Byte Buddy's description of it. Rebasing describes
+                // every method generically before a visitor runs, and kotlinc gives a generic value
+                // class static -impl methods whose signatures name the class's type variable, which
+                // Byte Buddy cannot resolve from a static method: the class failed with "Cannot
+                // resolve S" and was left unwoven (kotlinx's SegmentOrClosed, #1467). Redefining, the
+                // default of disableClassFormatChanges() below unless this is set before it, described
+                // a local class from its bytes as an anonymous one, and a Groovy closure woven by a
+                // runtime attach then failed every call it linked with a NullPointerException.
+                .with(AgentBuilder.TypeStrategy.Default.DECORATE)
                 .with(discovery == null
                         ? new DiagnosticListener(options.debug())
                         : new AgentBuilder.Listener.Compound(
@@ -405,30 +419,33 @@ public final class AsyncTestAgent {
                     // calls is the builder's, not a preference: with(BatchAllocator) narrows to
                     // the interface that declares with(DiscoveryStrategy).
                     //
-                    // Byte Buddy's HYBRID description strategy describes an already-loaded class
-                    // by reflection, and reflection eagerly resolves every field and method
-                    // signature type - so describing a class here LOADS the types it names.
-                    // Those loads happen on this thread, inside the circularity lock doInstall
-                    // holds for the whole pass, and ExecutingTransformer returns NO_TRANSFORMATION
-                    // for them without calling any listener. SinglePass took its
-                    // getAllLoadedClasses() snapshot before they existed, so retransformation
-                    // never revisits them either: woven by nothing, with no error and no log
-                    // line anywhere. Reiterating re-queries the loaded set until it stops
-                    // growing, which is the pass that picks them up.
+                    // A class that loads on this thread during the pass does so inside the
+                    // circularity lock doInstall holds for the whole of it, and
+                    // ExecutingTransformer returns NO_TRANSFORMATION for it without calling any
+                    // listener. SinglePass took its getAllLoadedClasses() snapshot before it
+                    // existed, so retransformation never revisits it either: woven by nothing,
+                    // with no error and no log line anywhere. Describing a loaded class used to
+                    // load every type its signatures name (#321) and WovenFromBytes stops that,
+                    // but a class loader that is asked for bytes, or the JVM's verifier, can
+                    // still load one. Reiterating re-queries the loaded set until it stops
+                    // growing, which is the pass that picks it up.
                     .with(AgentBuilder.RedefinitionStrategy.DiscoveryStrategy.Reiterating.INSTANCE)
                     .with(new AgentBuilder.RedefinitionStrategy.Listener.Compound(
                             AgentBuilder.RedefinitionStrategy.Listener.BatchReallocator.splitting(),
                             new RetransformDiagnosticListener(options.debug())))
                     .disableClassFormatChanges();
-        } else {
-            // Static attach: every weaver is a visitor (the @AICore note lists them) and none
-            // intercepts or adds a member, so the class is decorated rather than rebased. A rebase
-            // describes every method generically before a visitor runs, and kotlinc gives a
-            // generic value class static -impl methods whose signatures name the class's type
-            // variable, which Byte Buddy cannot resolve from a static method: the class failed
-            // with "Cannot resolve S" and was left unwoven (kotlinx's SegmentOrClosed, #1467).
-            // The retransformation path above already redefines without that description.
-            builder = builder.with(AgentBuilder.TypeStrategy.Default.DECORATE);
+        } else if (inst.isRetransformClassesSupported()) {
+            // Registered as one the JVM calls again on a retransformation, or no loaded class can be
+            // woven a second time: StaleCallerRetransformer's request then did nothing here, and only a
+            // dynamic attach had the fix of #715. redefineOnly() names no class, so the install itself
+            // still re-weaves none: what loaded before premain belongs to the JDK or an earlier agent.
+            // The JVM calls such a transformer after the others, so JaCoCo's probes are in place by then
+            // whichever -javaagent: comes first.
+            builder = builder.with(AgentBuilder.RedefinitionStrategy.RETRANSFORMATION).redefineOnly();
+        }
+        WovenCodeSwitch[] codeSwitch = new WovenCodeSwitch[1];
+        if (inst.isRetransformClassesSupported()) {
+            builder = builder.with((AgentBuilder.TransformerDecorator) weaving -> codeSwitch[0] = new WovenCodeSwitch(weaving, inst));
         }
         boolean weaveFields = options.fields();
         // The library copy the agent's own loader resolves reads a ReentrantLock's owner at analysis
@@ -599,7 +616,10 @@ public final class AsyncTestAgent {
         }
         try {
             TelemetryRegistry.agentAttachedWith(agentArgs); // last: a report line, worth no failed install (#2047)
-        } catch (NoSuchMethodError olderLibrary) { // NOPMD - a library before 1.17.0 prints no such line
+            if (codeSwitch[0] != null) {
+                WovenCode.switchedBy(codeSwitch[0]); // for uninstrumentedRounds (#2334)
+            }
+        } catch (NoSuchMethodError | NoClassDefFoundError olderLibrary) { // NOPMD - before 1.17.0 it has the first not, before 1.18.0 the second
             // The transformer is in; failing here would release the gate and let a second one in.
         }
 
@@ -843,10 +863,15 @@ public final class AsyncTestAgent {
      * references, and the matcher would stop ignoring a consumer's own (unrelocated) Byte Buddy,
      * for example Mockito's. The shaded copy needs no entry of its own: it lives under
      * {@code se.deversity.asynctest.}, which the last prefix already covers.
+     *
+     * <p>JaCoCo's runtime is loaded after this agent when its {@code -javaagent:} comes second. It instruments this
+     * library too, so a hook woven into it was called from inside every hook, and the JVM's {@code main} ended in a
+     * {@code StackOverflowError}.
      */
     static final List<String> IGNORED_PREFIXES = List.of(
             "java.", "jdk.", "sun.", "com.sun.",
             String.join(".", "net", "bytebuddy") + ".",
+            "org.jacoco.agent.rt.",
             "se.deversity.asynctest.");
 
     /** What a Kotlin multifile facade part's name carries between facade and part (#1107). */
@@ -858,7 +883,7 @@ public final class AsyncTestAgent {
      *
      * <p>A type is ignored when its fully-qualified name starts with any of
      * {@code java.}, {@code jdk.}, {@code sun.}, {@code com.sun.},
-     * {@code net.bytebuddy.} or {@code se.deversity.asynctest.}, or when the type is
+     * {@code net.bytebuddy.}, {@code org.jacoco.agent.rt.} or {@code se.deversity.asynctest.}, or when the type is
      * {@linkplain ElementMatchers#isSynthetic() synthetic} (for example, a lambda
      * class). A Kotlin multifile facade part, named {@code FacadeKt__Part}, is the one
      * synthetic type kept: the compiler flags it synthetic, but it holds ordinary top-level

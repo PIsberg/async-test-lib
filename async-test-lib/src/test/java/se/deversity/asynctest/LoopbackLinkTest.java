@@ -106,6 +106,14 @@ class LoopbackLinkTest {
         }
     }
 
+    /** Waits until {@code cutter} sleeps in its {@code cut(Duration)}: the window is open from then on (a fixed wait lost). */
+    private static void awaitWindow(Thread cutter) throws InterruptedException {
+        while (cutter.getState() != Thread.State.TIMED_WAITING) {
+            assertTrue(cutter.isAlive(), "the cut ended before it was seen to begin");
+            Thread.sleep(1);
+        }
+    }
+
     @Test
     void aTimedCutRefusesConnectionsUntilItEnds() throws Exception {
         try (LoopbackLink link = LoopbackLink.to(echo.getLocalPort());
@@ -120,7 +128,7 @@ class LoopbackLinkTest {
                     Thread.currentThread().interrupt();
                 }
             });
-            Thread.sleep(200);
+            awaitWindow(cutter);
             int serverSawBefore = accepted.get();
             during[0] = new Socket(InetAddress.getLoopbackAddress(), link.port());
             try (Socket refused = during[0]) {
@@ -189,7 +197,7 @@ class LoopbackLinkTest {
                     Thread.currentThread().interrupt();
                 }
             });
-            Thread.sleep(200);
+            awaitWindow(cutter);
             try (Socket s = new Socket(InetAddress.getLoopbackAddress(), link.port())) {
                 link.cutClientSide(); // it or the accepting thread refuses this one
                 assertTrue(closedByPeer(s));
@@ -268,7 +276,7 @@ class LoopbackLinkTest {
                     Thread.currentThread().interrupt();
                 }
             });
-            Thread.sleep(200);
+            awaitWindow(longCut);
             link.cut(Duration.ofMillis(100));
             Thread.sleep(200);
             try (Socket s = new Socket(InetAddress.getLoopbackAddress(), link.port())) {

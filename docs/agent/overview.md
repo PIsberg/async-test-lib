@@ -69,7 +69,8 @@ spin path is never taken.
 ### Honest overhead notes
 - The cost per access is low, not zero. With `fields=true` or `collections=true` on a library's own
   classes it was enough to hide a race the test's own checks catch without the agent
-  ([limitations](limitations.md)).
+  ([limitations](limitations.md)). `@AsyncTest(uninstrumentedRounds = N)` adds rounds without the
+  agent's code for that.
 - Every getter/setter of an instrumented class gains an inlined call. After JIT compilation
   this is very cheap, but it is not literally free.
 - Startup cost scales with the number of classes woven. Weaving the entire classpath (the

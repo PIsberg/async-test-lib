@@ -16,6 +16,7 @@ with any of:
 | `sun.` | Legacy JDK internals. |
 | `com.sun.` | JDK-shipped internals. |
 | `net.bytebuddy.` | The weaver itself — instrumenting it would recurse. |
+| `org.jacoco.agent.rt.` | JaCoCo's runtime. It is called from the library's own classes when JaCoCo covers them, so a hook in it would recurse. |
 | `se.deversity.asynctest.` | This library — the telemetry pipeline must not observe itself. |
 
 Additionally ignored:
@@ -23,6 +24,8 @@ Additionally ignored:
   facade part (`FacadeKt__Part`) is the exception: the compiler flags it synthetic, but it holds
   ordinary top-level functions, such as the one kotlinx's `newSingleThreadContext` builds its
   executor in, so it is woven like any other class (#1107).
+- **What JaCoCo added to a class**: the stores into its probe array and the field that holds it. Threads
+  share them without a lock on purpose, and with `arrays=true` each covered class was reported for them.
 - **Bootstrap-class-loader types** — every type loaded by the bootstrap loader (a
   class-loader-scoped check applied at the install site).
 - **Types whose class loader cannot find the library** (#1833). Woven code calls

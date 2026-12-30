@@ -70,7 +70,6 @@ import javax.sql.DataSource;
 
 import org.jspecify.annotations.Nullable;
 
-import se.deversity.asynctest.diagnostics.BlockingCleanerActionDetector;
 import se.deversity.asynctest.diagnostics.BlockingIoUnderLockDetector;
 import se.deversity.asynctest.diagnostics.FileCheckThenActDetector;
 import se.deversity.asynctest.diagnostics.HeldLocks;
@@ -1763,16 +1762,21 @@ public final class AgentIoHooks {
     }
 
     /**
-     * Hands one blocking call to the detector when the calling thread holds a lock, and one that waits
-     * for another host or a database to {@link BlockingCleanerActionDetector}, which reports it inside
-     * a Cleaner action (#2233).
+     * Hands one blocking call to the detector when the calling thread holds a lock, and to
+     * {@link BlockingPlaces}, whose detectors judge it by where it is made: one that waits for another
+     * host or a database inside a Cleaner action (#2233), and either kind inside the function of a
+     * {@code ConcurrentHashMap} (#2325).
      *
      * @param target    what the call uses, never charged as its own lock; may be {@code null}
      * @param operation the call, for the report
      */
     static void record(@Nullable Object target, String operation) {
-        if (BlockingCleanerActionDetector.anyActionRuns() && waitsForAnother(target, operation)) {
-            BlockingCleanerActionDetector.wovenBlocking(operation);
+        if (BlockingPlaces.watched()) {
+            if (waitsForAnother(target, operation)) {
+                BlockingPlaces.blocking(operation);
+            } else {
+                BlockingPlaces.fileIo(operation);
+            }
         }
         if (!HeldLocks.anyHeld()) {
             return;

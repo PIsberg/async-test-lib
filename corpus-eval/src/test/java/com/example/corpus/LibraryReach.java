@@ -155,6 +155,41 @@ final class LibraryReach {
                 "agent-fed since #2034 through the woven Files calls; a firing library row needs "
                         + "two threads of a library to race on one file path, and the two it was asked "
                         + "for (OpenNLP, Maven Resolver) are not in the corpus");
+        unreached(DetectorType.CONCURRENT_MAP_BLOCKING_COMPUTE,
+                "agent-fed since #2325 through the woven computeIfAbsent, compute, computeIfPresent and "
+                        + "merge; a firing library row needs a library that waits inside such a "
+                        + "function, and the caches in the corpus load outside the map");
+        unreached(DetectorType.COMPLETABLE_FUTURE_COMPLETE_UNDER_LOCK,
+                "agent-fed since #2327 through the woven complete, completeExceptionally, cancel and obtrude "
+                        + "calls; a firing library row needs a library that completes a future with a "
+                        + "lock held, and none in the corpus was seen to");
+        unreached(DetectorType.UNMODIFIABLE_VIEW_BACKING_MUTATION,
+                "agent-fed since #2323 through every woven call on a collection; a firing library row "
+                        + "needs a library that hands out a view of a collection it goes on changing "
+                        + "without a lock, and none in the corpus was seen to");
+        unreached(DetectorType.THREAD_CONTEXT_CLASSLOADER_LEAK,
+                "agent-fed since #2326 through each task a woven call hands to an executor; a firing "
+                        + "library row needs a library that leaves the context class loader of a pool "
+                        + "thread changed, and none in the corpus was seen to");
+        unreached(DetectorType.CLEANER_SELF_REFERENCE_LEAK,
+                "agent-fed since #2324 through every woven Cleaner.register; a firing library row "
+                        + "needs a library whose cleaning action holds its own object, and none in the "
+                        + "corpus was seen to");
+        unreached(DetectorType.SHARED_SSL_ENGINE,
+                "agent-fed since #2328 through every woven SSLEngine.wrap and unwrap; the libraries of "
+                        + "the corpus are used without a TLS connection, so none of their engines is run");
+        unreached(DetectorType.LOCK_SUPPORT_MISUSE,
+                "agent-fed since #2331 through every woven LockSupport.park; a firing library row needs "
+                        + "a library that parks with a lock held, and none in the corpus was seen to");
+        unreached(DetectorType.ATOMIC_REFERENCE_VALUE_IDENTITY_CAS,
+                "agent-fed since #2332 through every woven AtomicReference swap; a firing library row "
+                        + "needs a library that swaps by value, and none in the corpus was seen to");
+        unreached(DetectorType.NON_PARALLEL_CAPABLE_CLASSLOADER,
+                "agent-fed since #2329 through every woven loadClass; a firing library row needs a "
+                        + "library whose own class loader is not registered and is shared, and none in the corpus was seen to");
+        unreached(DetectorType.SHUTDOWN_HOOK_MISUSE,
+                "agent-fed since #2330 through every woven addShutdownHook; a firing library row "
+                        + "needs a library that registers a hook for each object, and none in the corpus was seen to");
         unreached(DetectorType.CONCURRENT_CLOSE_RACE,
                 "agent-fed since #2180 through the woven ZipFile operations and close(), and since #2200 "
                         + "a Deflater's or Inflater's; a firing "

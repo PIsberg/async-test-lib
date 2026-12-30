@@ -50,7 +50,7 @@ final class QueuePollAnalysis {
 
     /** The hooks for the methods of a {@code Thread}, which take it first (#2290). */
     private static final Set<String> CALLS_ON_A_THREAD = Set.of("threadStart", "threadJoin", "threadIsAlive", "threadGetState",
-            "threadInterrupt", "threadIsInterrupted", "threadSetDaemon");
+            "threadInterrupt", "threadIsInterrupted", "threadSetDaemon", "threadSetContextClassLoader");
 
     private QueuePollAnalysis() {}
 

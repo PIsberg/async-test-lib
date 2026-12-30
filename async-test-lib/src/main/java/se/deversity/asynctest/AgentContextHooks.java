@@ -8,12 +8,16 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.ForkJoinPool;
+import java.util.concurrent.ScheduledThreadPoolExecutor;
+import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.atomic.AtomicLong;
 import org.apiguardian.api.API;
 import org.apiguardian.api.API.Status;
 import org.jspecify.annotations.Nullable;
 import se.deversity.asynctest.AgentHandOffHooks.HandedTask;
 import se.deversity.asynctest.diagnostics.AsyncContextPropagationLossDetector;
+import se.deversity.asynctest.diagnostics.ThreadContextClassLoaderLeakDetector;
 import se.deversity.asynctest.diagnostics.WeakInstances;
 
 /**
@@ -102,6 +106,44 @@ public final class AgentContextHooks {
                 detector.recordHandOff(handed, keyOf(local), ((ThreadLocal<?>) local).get());
             }
         }
+    }
+
+    /**
+     * A task the run handed over begins on the calling thread, whose context class loader it should leave as it is
+     * (#2326). Inside the loan, so the detector is the submitting run's. Pair with {@link #taskEnds}.
+     *
+     * @param task what the program handed over, not the wrapper around it
+     * @param pool the executor that runs it, {@code null} when it is not known
+     */
+    static void taskStarts(@Nullable Object task, @Nullable Object pool) {
+        ThreadContextClassLoaderLeakDetector detector = AsyncTestContext.currentThreadContextClassLoaderLeakDetector();
+        if (detector != null) {
+            detector.taskStarts(task, reusesItsThreads(pool));
+        }
+    }
+
+    /** The end of the task {@link #taskStarts} began, before the loan is returned. */
+    static void taskEnds() {
+        ThreadContextClassLoaderLeakDetector detector = AsyncTestContext.currentThreadContextClassLoaderLeakDetector();
+        if (detector != null) {
+            detector.taskEnds();
+        }
+    }
+
+    /**
+     * {@return whether {@code pool} is known to run the next task on the same thread as it is} A pool of a class of the
+     * program's own may put the class loader back in an {@code afterExecute}. The common pool does so between most
+     * tasks on newer JDKs: of 200 tasks there, 200 left it for the next one on JDK 21, and 19 on JDK 25.
+     */
+    @SuppressWarnings("ReferenceEquality") // the one common pool
+    static boolean reusesItsThreads(@Nullable Object pool) {
+        Object runs = EndedPools.endedInto(pool);
+        if (runs == null || runs == ForkJoinPool.commonPool()) { // NOPMD CompareObjectsWithEquals - identity
+            return false;
+        }
+        Class<?> type = runs.getClass();
+        return type == ThreadPoolExecutor.class || type == ScheduledThreadPoolExecutor.class || type == ForkJoinPool.class
+                || AgentConcurrencyUtilHooks.SINGLE_THREAD_WRAPPERS.contains(type.getName()); // it may not be open to us
     }
 
     /**

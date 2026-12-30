@@ -70,11 +70,15 @@ Part of the [Agent Instrumentation Guide](../AGENT.md).
   help and not restore it. The likely cause is that woven code is slower: an interpreter with no agent
   hides the race too. More rounds do not restore the rate, but each run of 600 still caught it.
 
-  So when a test checks results (a count, an owner, a value), also run it once **without the agent**, or
-  keep `includes=` to your own packages. Take the `-javaagent:` off the test JVM, or pass
-  `-Dasynctest.agent=off` where the runner attached it. A run whose body fails prints this advice
-  ([results and practices](../usage/results-and-practices.md#is-it-a-race)); a race the agent hid fails
-  nothing, so nothing prints it then.
+  So when a test checks results (a count, an owner, a value), set
+  `@AsyncTest(uninstrumentedRounds = 100)` (1.18.0+, #2334). Those rounds follow the watched ones with the agent's code
+  taken out of the classes, and caught the `MemoryStore` race in 38 to 57 of 100 names where the watched rounds before
+  them caught 0 to 3
+  ([when the agent hides the race](../usage/results-and-practices.md#when-the-agent-hides-the-race)). Before 1.18.0, or
+  where the option cannot work, run the test once **without the agent**, or keep `includes=` to your own packages. Take
+  the `-javaagent:` off the test JVM, or pass `-Dasynctest.agent=off` where the runner attached it. A run whose body
+  fails prints this advice ([results and practices](../usage/results-and-practices.md#is-it-a-race)). A race the agent
+  hid fails nothing; the first clean run with `fields=true` names the option instead.
 - **JDK and framework classes are never instrumented.** Anything under `java.`/`jdk.`/`sun.`/
   `com.sun.`, Byte Buddy, this library, synthetic types other than Kotlin multifile facade parts
   (#1107), and bootstrap-loaded types are excluded by design.

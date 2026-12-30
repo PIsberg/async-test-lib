@@ -14,13 +14,15 @@ import org.apiguardian.api.API.Status;
 import org.jspecify.annotations.Nullable;
 
 import se.deversity.asynctest.diagnostics.AlienCallUnderLockDetector;
-import se.deversity.asynctest.diagnostics.BlockingCleanerActionDetector;
 import se.deversity.asynctest.diagnostics.DaemonThreadHygieneDetector;
 import se.deversity.asynctest.diagnostics.InterruptMonitor;
 import se.deversity.asynctest.diagnostics.InterruptSwallowingDetector;
 import se.deversity.asynctest.diagnostics.ThreadLeakDetector;
 import se.deversity.asynctest.diagnostics.HappensBefore;
+import se.deversity.asynctest.diagnostics.NonParallelCapableClassLoaderDetector;
+import se.deversity.asynctest.diagnostics.ShutdownHookMisuseDetector;
 import se.deversity.asynctest.diagnostics.WeakInstances;
+import se.deversity.asynctest.diagnostics.ThreadContextClassLoaderLeakDetector;
 import se.deversity.asynctest.telemetry.ControlledSchedule;
 import se.deversity.asynctest.telemetry.Perturbation;
 import se.deversity.asynctest.telemetry.TelemetryRegistry;
@@ -605,11 +607,11 @@ public final class AgentThreadHooks {
         receiver.interrupt();
     }
 
-    /** A join is about to block the calling thread, which two detectors judge by where it happens. */
+    /** A join is about to block the calling thread, which three detectors judge by where it happens. */
     private static void joining(Thread receiver) {
         AlienCallUnderLockDetector.wovenBlocking("Thread.join");
-        if (BlockingCleanerActionDetector.anyActionRuns() && receiver.isAlive()) {
-            BlockingCleanerActionDetector.wovenBlocking("Thread.join");
+        if (BlockingPlaces.watched() && receiver.isAlive()) {
+            BlockingPlaces.blocking("Thread.join");
         }
     }
 
@@ -683,6 +685,113 @@ public final class AgentThreadHooks {
     public static void threadSetDaemon(Thread receiver, boolean daemon) {
         receiver.setDaemon(daemon);
         EXPLICIT_DAEMON.put(receiver, daemon);
+    }
+
+    /**
+     * Weaves {@link Thread#setContextClassLoader(ClassLoader)}: where a task changes the class loader of the thread it
+     * runs on is what the report names when the task leaves it so (#2326). One set on another thread is only made.
+     *
+     * @param receiver the thread
+     * @param loader   its new context class loader
+     * @since 1.18.0
+     */
+    @SuppressWarnings("ReferenceEquality") // this very thread
+    public static void threadSetContextClassLoader(Thread receiver, @Nullable ClassLoader loader) {
+        receiver.setContextClassLoader(loader);
+        if (receiver == Thread.currentThread()) { // NOPMD CompareObjectsWithEquals - identity
+            ThreadContextClassLoaderLeakDetector.loaderSet();
+        }
+    }
+
+    /**
+     * Weaves {@code ClassLoader.loadClass(String)} (#2329).
+     *
+     * @param receiver the loader
+     * @param name     the class to load
+     * @return the class
+     * @throws ClassNotFoundException when the loader does not find it
+     * @since 1.18.0
+     */
+    public static Class<?> loadClass(ClassLoader receiver, String name) throws ClassNotFoundException {
+        NonParallelCapableClassLoaderDetector detector = AsyncTestContext.currentNonParallelCapableClassLoaderDetector();
+        if (detector == null) {
+            return receiver.loadClass(name);
+        }
+        detector.enterLoad(receiver);
+        try {
+            return receiver.loadClass(name);
+        } finally {
+            detector.exitLoad();
+        }
+    }
+
+    /**
+     * Weaves {@code Class.forName(String, boolean, ClassLoader)}, for which the JVM asks the loader (#2329).
+     *
+     * @param name       the class to load
+     * @param initialize whether to initialize it
+     * @param loader     the loader; {@code null} for the bootstrap one
+     * @return the class
+     * @throws ClassNotFoundException when the loader does not find it
+     * @since 1.18.0
+     */
+    public static Class<?> classForName(String name, boolean initialize, @Nullable ClassLoader loader)
+            throws ClassNotFoundException {
+        NonParallelCapableClassLoaderDetector detector = AsyncTestContext.currentNonParallelCapableClassLoaderDetector();
+        if (detector == null || loader == null) {
+            return Class.forName(name, initialize, loader);
+        }
+        detector.enterLoad(loader);
+        try {
+            return Class.forName(name, initialize, loader);
+        } finally {
+            detector.exitLoad();
+        }
+    }
+
+    /**
+     * Weaves {@code Runtime.addShutdownHook(Thread)} (#2330).
+     *
+     * @param receiver the runtime
+     * @param hook     what the JVM is to start when it ends
+     * @since 1.18.0
+     */
+    public static void addShutdownHook(Runtime receiver, @Nullable Thread hook) {
+        ShutdownHookMisuseDetector detector = AsyncTestContext.currentShutdownHookMisuseDetector();
+        if (detector == null || hook == null || hook.isAlive()) {
+            receiver.addShutdownHook(hook); // one that runs already is refused
+            return;
+        }
+        detector.recordRegistered(hook);
+        boolean registered = false;
+        try {
+            receiver.addShutdownHook(hook);
+            registered = true;
+        } catch (IllegalArgumentException e) {
+            registered = true; // it is registered already, and still is
+            throw e;
+        } finally {
+            if (!registered) {
+                detector.recordRemoved(hook);
+            }
+        }
+    }
+
+    /**
+     * Weaves {@code Runtime.removeShutdownHook(Thread)} (#2330).
+     *
+     * @param receiver the runtime
+     * @param hook     one that was registered
+     * @return whether it was
+     * @since 1.18.0
+     */
+    public static boolean removeShutdownHook(Runtime receiver, @Nullable Thread hook) {
+        boolean removed = receiver.removeShutdownHook(hook);
+        ShutdownHookMisuseDetector detector = removed ? AsyncTestContext.currentShutdownHookMisuseDetector() : null;
+        if (detector != null) {
+            detector.recordRemoved(hook);
+        }
+        return removed;
     }
 
     /**

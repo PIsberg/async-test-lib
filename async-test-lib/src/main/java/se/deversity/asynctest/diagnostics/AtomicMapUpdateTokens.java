@@ -166,6 +166,17 @@ public final class AtomicMapUpdateTokens {
         }
     }
 
+    /**
+     * {@return whether {@code lock} is a token and no lock the program took} It guards what the map's function writes, but
+     * nothing can wait for it: the lock it stands for is taken and released inside the map.
+     *
+     * @param lock an entry of a lockset
+     * @since 1.18.0
+     */
+    static boolean isToken(@Nullable Object lock) {
+        return lock instanceof Token;
+    }
+
     private static void expungeCollected() {
         for (Reference<?> gone = COLLECTED.poll(); gone != null; gone = COLLECTED.poll()) {
             TOKENS.remove(gone);

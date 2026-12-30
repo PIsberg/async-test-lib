@@ -27,9 +27,13 @@ import java.util.function.Supplier;
 import org.jspecify.annotations.Nullable;
 
 import se.deversity.asynctest.FinishedFutures.Outcome;
+import se.deversity.asynctest.diagnostics.BlockingCleanerActionDetector;
 import se.deversity.asynctest.diagnostics.CarriedLocks;
+import se.deversity.asynctest.diagnostics.CleanerSelfReferenceLeakDetector;
 import se.deversity.asynctest.diagnostics.CompletableFutureBlockingCallbackDetector;
+import se.deversity.asynctest.diagnostics.CompletableFutureCompleteUnderLockDetector;
 import se.deversity.asynctest.diagnostics.CompletableFutureCommonPoolBlockingDetector;
+import se.deversity.asynctest.diagnostics.FunctionNames;
 import se.deversity.asynctest.diagnostics.HappensBefore;
 import se.deversity.asynctest.diagnostics.LockOrderValidator;
 import se.deversity.asynctest.diagnostics.MissedSignalDetector;
@@ -59,15 +63,19 @@ final class AgentHandOffHooks {
     }
 
     /**
-     * {@return a short name for a callback or task in a report}: the declaring class for a lambda
-     * or method reference, whose own class name is a generated one, else the simple class name.
+     * {@return what a woven {@code Cleaner.register} registers for {@code action}} One that marks it while it runs, if the
+     * run hears that (#2233).
+     *
+     * @param object the object whose collection starts the action, which the action may not hold (#2324)
+     * @param action what the program gave, {@code null} for the Cleaner to refuse
      */
-    private static String callbackLabel(Object function) {
-        String name = function.getClass().getName();
-        int lambda = name.indexOf("$$Lambda");
-        String owner = lambda >= 0 ? name.substring(0, lambda) : name;
-        owner = owner.substring(owner.lastIndexOf('.') + 1);
-        return lambda >= 0 ? "lambda in " + owner : owner;
+    static Runnable registered(Object object, Runnable action) {
+        CleanerSelfReferenceLeakDetector held = AsyncTestContext.currentCleanerSelfReferenceLeakDetector();
+        if (held != null) {
+            held.recordRegistration(object, action);
+        }
+        BlockingCleanerActionDetector blocking = AsyncTestContext.currentBlockingCleanerActionDetector();
+        return blocking == null || action == null ? action : blocking.watch(action);
     }
 
     /** {@return the pool that may cancel a task given to {@code scheduler}: the one behind a wrapper, which the program may drop} */
@@ -459,7 +467,7 @@ final class AgentHandOffHooks {
             CompletableFutureCommonPoolBlockingDetector pool =
                     AsyncTestContext.currentCfCommonPoolBlockingDetector();
             if (pool != null) {
-                pool.recordCommonPoolSubmission(this, Thread.currentThread(), callbackLabel(given()));
+                pool.recordCommonPoolSubmission(this, Thread.currentThread(), FunctionNames.of(given()));
                 commonPool = true;
             }
             return this;
@@ -518,6 +526,7 @@ final class AgentHandOffHooks {
             Object orderBefore = LockOrderValidator.taskStarting(order, submittedUnder);
             TelemetryRegistry.taskStarted(token);
             AgentConcurrencyUtilHooks.mdcAtTaskStart();
+            AgentContextHooks.taskStarts(task(), pool);
             long taskBefore = AgentConcurrencyUtilHooks.enterTask();
             HandedTask outer = AgentConcurrencyUtilHooks.COMMON_POOL_TASK.get();
             boolean entered = enterPool();
@@ -550,6 +559,7 @@ final class AgentHandOffHooks {
                 TelemetryRegistry.taskEnded();
                 AgentConcurrencyUtilHooks.leaveTask(taskBefore);
                 AgentConcurrencyUtilHooks.mdcAtTaskEnd();
+                AgentContextHooks.taskEnds();
                 LockOrderValidator.taskEnded(orderBefore);
                 AsyncTestContext.restoreLent(lentBefore);
                 ControlledSchedule.taskEnded(scheduled);
@@ -566,6 +576,7 @@ final class AgentHandOffHooks {
             Object orderBefore = LockOrderValidator.taskStarting(order, submittedUnder);
             TelemetryRegistry.taskStarted(token);
             AgentConcurrencyUtilHooks.mdcAtTaskStart();
+            AgentContextHooks.taskStarts(task(), pool);
             long taskBefore = AgentConcurrencyUtilHooks.enterTask();
             HandedTask outer = AgentConcurrencyUtilHooks.COMMON_POOL_TASK.get();
             boolean entered = enterPool();
@@ -590,6 +601,7 @@ final class AgentHandOffHooks {
                 TelemetryRegistry.taskEnded();
                 AgentConcurrencyUtilHooks.leaveTask(taskBefore);
                 AgentConcurrencyUtilHooks.mdcAtTaskEnd();
+                AgentContextHooks.taskEnds();
                 LockOrderValidator.taskEnded(orderBefore);
                 AsyncTestContext.restoreLent(lentBefore);
                 ControlledSchedule.taskEnded(scheduled);
@@ -606,6 +618,7 @@ final class AgentHandOffHooks {
             Object orderBefore = LockOrderValidator.taskStarting(order, submittedUnder);
             TelemetryRegistry.taskStarted(token);
             AgentConcurrencyUtilHooks.mdcAtTaskStart();
+            AgentContextHooks.taskStarts(task(), pool);
             long taskBefore = AgentConcurrencyUtilHooks.enterTask();
             HandedTask outer = AgentConcurrencyUtilHooks.COMMON_POOL_TASK.get();
             boolean entered = enterPool();
@@ -630,6 +643,7 @@ final class AgentHandOffHooks {
                 TelemetryRegistry.taskEnded();
                 AgentConcurrencyUtilHooks.leaveTask(taskBefore);
                 AgentConcurrencyUtilHooks.mdcAtTaskEnd();
+                AgentContextHooks.taskEnds();
                 LockOrderValidator.taskEnded(orderBefore);
                 AsyncTestContext.restoreLent(lentBefore);
                 ControlledSchedule.taskEnded(scheduled);
@@ -643,6 +657,18 @@ final class AgentHandOffHooks {
             Object given = task();
             return given == null ? "a task that ran" : given.toString();
         }
+    }
+
+    /**
+     * {@return what watches the dependents a call that completes a future is about to run on this thread, which holds a
+     * lock (#2327), or {@code null} when that is not looked for}
+     *
+     * @param operation the call, for the report
+     */
+    static CompletableFutureCompleteUnderLockDetector.@Nullable Completing completingUnderLock(String operation) {
+        CompletableFutureCompleteUnderLockDetector detector =
+                AsyncTestContext.currentCompletableFutureCompleteUnderLockDetector();
+        return detector == null ? null : detector.completing(operation);
     }
 
     /**
@@ -724,7 +750,10 @@ final class AgentHandOffHooks {
             CompletableFutureBlockingCallbackDetector callbacks =
                     AsyncTestContext.currentCfBlockingCallbackDetector();
             if (callbacks != null) {
-                callbacks.recordEnterCallback(callbackLabel(callback()), Thread.currentThread());
+                callbacks.recordEnterCallback(FunctionNames.of(callback()), Thread.currentThread());
+            }
+            if (CompletableFutureCompleteUnderLockDetector.completesUnderLock()) { // it runs inside the complete (#2327)
+                CompletableFutureCompleteUnderLockDetector.dependentStarts(FunctionNames.of(callback()), callback().getClass());
             }
             return lentBefore;
         }
@@ -752,6 +781,7 @@ final class AgentHandOffHooks {
          * @param lentBefore what {@link #begin} returned
          */
         final void end(@Nullable AsyncTestContext lentBefore) {
+            CompletableFutureCompleteUnderLockDetector.dependentEnds();
             CompletableFutureBlockingCallbackDetector callbacks =
                     AsyncTestContext.currentCfBlockingCallbackDetector();
             if (callbacks != null) {
@@ -1088,6 +1118,7 @@ final class AgentHandOffHooks {
             Object orderBefore = LockOrderValidator.taskStarting(order, null); // nobody waits for it
             TelemetryRegistry.taskStarted(token);
             AgentConcurrencyUtilHooks.mdcAtTaskStart();
+            AgentContextHooks.taskStarts(task, pool);
             long taskBefore = AgentConcurrencyUtilHooks.enterTask();
             RepeatedTask outer = RUNNING_REPEATED.get();
             RUNNING_REPEATED.set(this);
@@ -1112,6 +1143,7 @@ final class AgentHandOffHooks {
                 TelemetryRegistry.taskEnded();
                 AgentConcurrencyUtilHooks.leaveTask(taskBefore);
                 AgentConcurrencyUtilHooks.mdcAtTaskEnd();
+                AgentContextHooks.taskEnds();
                 LockOrderValidator.taskEnded(orderBefore);
                 AsyncTestContext.restoreLent(lentBefore);
             }

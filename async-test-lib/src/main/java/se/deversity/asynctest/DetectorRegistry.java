@@ -169,6 +169,16 @@ import se.deversity.asynctest.diagnostics.DiscardedTaskFutureDetector;
 import se.deversity.asynctest.diagnostics.SharedServiceLoaderDetector;
 import se.deversity.asynctest.diagnostics.UnreachableMaxPoolSizeDetector;
 import se.deversity.asynctest.diagnostics.BlockingCleanerActionDetector;
+import se.deversity.asynctest.diagnostics.ConcurrentMapBlockingComputeDetector;
+import se.deversity.asynctest.diagnostics.CompletableFutureCompleteUnderLockDetector;
+import se.deversity.asynctest.diagnostics.UnmodifiableViewBackingMutationDetector;
+import se.deversity.asynctest.diagnostics.ThreadContextClassLoaderLeakDetector;
+import se.deversity.asynctest.diagnostics.CleanerSelfReferenceLeakDetector;
+import se.deversity.asynctest.diagnostics.SharedSslEngineDetector;
+import se.deversity.asynctest.diagnostics.LockSupportMisuseDetector;
+import se.deversity.asynctest.diagnostics.AtomicReferenceValueIdentityCasDetector;
+import se.deversity.asynctest.diagnostics.NonParallelCapableClassLoaderDetector;
+import se.deversity.asynctest.diagnostics.ShutdownHookMisuseDetector;
 import se.deversity.asynctest.diagnostics.FileCheckThenActDetector;
 import se.deversity.vibetags.annotations.AIContext;
 import se.deversity.vibetags.annotations.AIThreadSafe;
@@ -414,6 +424,16 @@ final class DetectorRegistry {
     final @Nullable UnreachableMaxPoolSizeDetector unreachableMaxPoolSizeDetector;
     final @Nullable BlockingCleanerActionDetector blockingCleanerActionDetector;
     final @Nullable FileCheckThenActDetector fileCheckThenActDetector;
+    final @Nullable ConcurrentMapBlockingComputeDetector concurrentMapBlockingComputeDetector;
+    final @Nullable CompletableFutureCompleteUnderLockDetector completableFutureCompleteUnderLockDetector;
+    final @Nullable UnmodifiableViewBackingMutationDetector unmodifiableViewBackingMutationDetector;
+    final @Nullable ThreadContextClassLoaderLeakDetector threadContextClassLoaderLeakDetector;
+    final @Nullable CleanerSelfReferenceLeakDetector cleanerSelfReferenceLeakDetector;
+    final @Nullable SharedSslEngineDetector sharedSslEngineDetector;
+    final @Nullable LockSupportMisuseDetector lockSupportMisuseDetector;
+    final @Nullable AtomicReferenceValueIdentityCasDetector atomicReferenceValueIdentityCasDetector;
+    final @Nullable NonParallelCapableClassLoaderDetector nonParallelCapableClassLoaderDetector;
+    final @Nullable ShutdownHookMisuseDetector shutdownHookMisuseDetector;
 
     /** The run's selection, read by {@link #create} while the constructor runs. */
     private final Set<DetectorType> enabled;
@@ -671,6 +691,16 @@ final class DetectorRegistry {
         unreachableMaxPoolSizeDetector = create(DetectorType.UNREACHABLE_MAX_POOL_SIZE, UnreachableMaxPoolSizeDetector::new);
         blockingCleanerActionDetector = create(DetectorType.BLOCKING_CLEANER_ACTION, BlockingCleanerActionDetector::new);
         fileCheckThenActDetector = create(DetectorType.FILE_CHECK_THEN_ACT, FileCheckThenActDetector::new);
+        concurrentMapBlockingComputeDetector = create(DetectorType.CONCURRENT_MAP_BLOCKING_COMPUTE, ConcurrentMapBlockingComputeDetector::new);
+        completableFutureCompleteUnderLockDetector = create(DetectorType.COMPLETABLE_FUTURE_COMPLETE_UNDER_LOCK, CompletableFutureCompleteUnderLockDetector::new);
+        unmodifiableViewBackingMutationDetector = create(DetectorType.UNMODIFIABLE_VIEW_BACKING_MUTATION, UnmodifiableViewBackingMutationDetector::new);
+        threadContextClassLoaderLeakDetector = create(DetectorType.THREAD_CONTEXT_CLASSLOADER_LEAK, ThreadContextClassLoaderLeakDetector::new);
+        cleanerSelfReferenceLeakDetector = create(DetectorType.CLEANER_SELF_REFERENCE_LEAK, CleanerSelfReferenceLeakDetector::new);
+        sharedSslEngineDetector = create(DetectorType.SHARED_SSL_ENGINE, SharedSslEngineDetector::new);
+        lockSupportMisuseDetector = create(DetectorType.LOCK_SUPPORT_MISUSE, LockSupportMisuseDetector::new);
+        atomicReferenceValueIdentityCasDetector = create(DetectorType.ATOMIC_REFERENCE_VALUE_IDENTITY_CAS, AtomicReferenceValueIdentityCasDetector::new);
+        nonParallelCapableClassLoaderDetector = create(DetectorType.NON_PARALLEL_CAPABLE_CLASSLOADER, NonParallelCapableClassLoaderDetector::new);
+        shutdownHookMisuseDetector = create(DetectorType.SHUTDOWN_HOOK_MISUSE, ShutdownHookMisuseDetector::new);
     }
 
     /**
@@ -1308,6 +1338,36 @@ final class DetectorRegistry {
         ifIssue(fileCheckThenActDetector,
                 FileCheckThenActDetector::analyze,
                 FileCheckThenActDetector.Report::hasIssues, out);
+        ifIssue(concurrentMapBlockingComputeDetector,
+                ConcurrentMapBlockingComputeDetector::analyze,
+                ConcurrentMapBlockingComputeDetector.Report::hasIssues, out);
+        ifIssue(completableFutureCompleteUnderLockDetector,
+                CompletableFutureCompleteUnderLockDetector::analyze,
+                CompletableFutureCompleteUnderLockDetector.Report::hasIssues, out);
+        ifIssue(unmodifiableViewBackingMutationDetector,
+                UnmodifiableViewBackingMutationDetector::analyze,
+                UnmodifiableViewBackingMutationDetector.Report::hasIssues, out);
+        ifIssue(threadContextClassLoaderLeakDetector,
+                ThreadContextClassLoaderLeakDetector::analyze,
+                ThreadContextClassLoaderLeakDetector.Report::hasIssues, out);
+        ifIssue(cleanerSelfReferenceLeakDetector,
+                CleanerSelfReferenceLeakDetector::analyze,
+                CleanerSelfReferenceLeakDetector.Report::hasIssues, out);
+        ifIssue(sharedSslEngineDetector,
+                SharedSslEngineDetector::analyze,
+                SharedSslEngineDetector.Report::hasIssues, out);
+        ifIssue(lockSupportMisuseDetector,
+                LockSupportMisuseDetector::analyze,
+                LockSupportMisuseDetector.Report::hasIssues, out);
+        ifIssue(atomicReferenceValueIdentityCasDetector,
+                AtomicReferenceValueIdentityCasDetector::analyze,
+                AtomicReferenceValueIdentityCasDetector.Report::hasIssues, out);
+        ifIssue(nonParallelCapableClassLoaderDetector,
+                NonParallelCapableClassLoaderDetector::analyze,
+                NonParallelCapableClassLoaderDetector.Report::hasIssues, out);
+        ifIssue(shutdownHookMisuseDetector,
+                ShutdownHookMisuseDetector::analyze,
+                ShutdownHookMisuseDetector.Report::hasIssues, out);
 
         lastGrades = out.grades();
         lastSeverities = out.severities();

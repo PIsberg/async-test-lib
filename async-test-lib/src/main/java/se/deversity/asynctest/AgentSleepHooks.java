@@ -3,10 +3,12 @@ package se.deversity.asynctest;
 import java.time.Duration;
 import java.util.Locale;
 import java.util.TimeZone;
+import java.util.concurrent.locks.LockSupport;
 
 import org.jspecify.annotations.Nullable;
 
 import se.deversity.asynctest.diagnostics.HeldLocks;
+import se.deversity.asynctest.diagnostics.LockSupportMisuseDetector;
 import se.deversity.asynctest.diagnostics.SleepInLockDetector;
 import se.deversity.asynctest.diagnostics.SystemPropertyMutationDetector;
 import se.deversity.vibetags.annotations.AIContract;
@@ -319,5 +321,97 @@ public final class AgentSleepHooks {
         }
         long millis = duration.toMillis();
         return millis > 0 || duration.isZero() || duration.isNegative() ? millis : 1L;
+    }
+
+    // --- LockSupport (#2331) -----------------------------------------------------------------------
+    //
+    // An unpark that came first leaves one permit, which the next park of the thread uses up. A hook that parked itself, on
+    // a contended java.util.concurrent lock say, would use up the program's, and the program's park would wait for good. So
+    // parks() only looks at the caller and notes the call. What takes longer happens once the park returned.
+
+    /**
+     * Weaves {@code LockSupport.park()} (#2331).
+     * @since 1.18.0
+     */
+    public static void park() {
+        LockSupportMisuseDetector detector = parks("LockSupport.park", false);
+        LockSupport.park();
+        returned(detector);
+    }
+
+    /**
+     * Weaves {@code LockSupport.park(Object)} (#2331).
+     *
+     * @param blocker what the thread is shown to wait for
+     * @since 1.18.0
+     */
+    public static void park(@Nullable Object blocker) {
+        LockSupportMisuseDetector detector = parks("LockSupport.park", false);
+        LockSupport.park(blocker);
+        returned(detector);
+    }
+
+    /**
+     * Weaves {@code LockSupport.parkNanos(long)} (#2331).
+     *
+     * @param nanos   the longest time to wait, in nanoseconds
+     * @since 1.18.0
+     */
+    public static void parkNanos(long nanos) {
+        LockSupportMisuseDetector detector = parks("LockSupport.parkNanos", true);
+        LockSupport.parkNanos(nanos);
+        returned(detector);
+    }
+
+    /**
+     * Weaves {@code LockSupport.parkNanos(Object, long)} (#2331).
+     *
+     * @param blocker what the thread is shown to wait for
+     * @param nanos   the longest time to wait, in nanoseconds
+     * @since 1.18.0
+     */
+    public static void parkNanos(@Nullable Object blocker, long nanos) {
+        LockSupportMisuseDetector detector = parks("LockSupport.parkNanos", true);
+        LockSupport.parkNanos(blocker, nanos);
+        returned(detector);
+    }
+
+    /**
+     * Weaves {@code LockSupport.parkUntil(long)} (#2331).
+     *
+     * @param deadline until when to wait, in milliseconds since the epoch
+     * @since 1.18.0
+     */
+    public static void parkUntil(long deadline) {
+        LockSupportMisuseDetector detector = parks("LockSupport.parkUntil", true);
+        LockSupport.parkUntil(deadline);
+        returned(detector);
+    }
+
+    /**
+     * Weaves {@code LockSupport.parkUntil(Object, long)} (#2331).
+     *
+     * @param blocker what the thread is shown to wait for
+     * @param deadline until when to wait, in milliseconds since the epoch
+     * @since 1.18.0
+     */
+    public static void parkUntil(@Nullable Object blocker, long deadline) {
+        LockSupportMisuseDetector detector = parks("LockSupport.parkUntil", true);
+        LockSupport.parkUntil(blocker, deadline);
+        returned(detector);
+    }
+
+    private static @Nullable LockSupportMisuseDetector parks(String operation, boolean timed) {
+        LockSupportMisuseDetector detector = AsyncTestContext.currentLockSupportMisuseDetector();
+        if (detector != null) {
+            detector.parks(operation, timed);
+        }
+        return detector;
+    }
+
+    private static void returned(@Nullable LockSupportMisuseDetector detector) {
+        if (detector != null) {
+            detector.returned();
+        }
     }
 }

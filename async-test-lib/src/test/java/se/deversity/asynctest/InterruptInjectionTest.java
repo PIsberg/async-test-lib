@@ -297,23 +297,29 @@ class InterruptInjectionTest {
         AtomicInteger arrivals = new AtomicInteger();
         AtomicInteger first = new AtomicInteger();
         AtomicInteger second = new AtomicInteger();
-        AsyncTestRunner.run(AsyncTestConfig.builder().threads(2).invocations(ROLE_ROUNDS).useVirtualThreads(false)
-                .injectInterrupts(true).timeoutMs(60_000).licenseMockMode(true).build(), () -> {
-            boolean isFirst = arrivals.getAndIncrement() % 2 == 0;
-            try {
-                Thread.sleep(40);
-            } catch (InterruptedException e) {
-                (isFirst ? first : second).incrementAndGet();
-                Thread.currentThread().interrupt(); // passes the interrupt on
-            }
-        });
-        assertTrue(first.get() >= ROLE_FLOOR && second.get() >= ROLE_FLOOR, "of " + ROLE_ROUNDS
-                + " rounds the first arrival was interrupted in " + first.get() + " and the second in " + second.get()
-                + "; each role should be about half, and at least " + ROLE_FLOOR);
+        // On a loaded machine many interrupts miss the sleep, so rounds are added until enough hit it to judge by.
+        for (int run = 0; run < ROLE_RUNS && first.get() + second.get() < ROLE_INTERRUPTS; run++) {
+            AsyncTestRunner.run(AsyncTestConfig.builder().threads(2).invocations(ROLE_ROUNDS).useVirtualThreads(false)
+                    .injectInterrupts(true).timeoutMs(60_000).licenseMockMode(true).build(), () -> {
+                boolean isFirst = arrivals.getAndIncrement() % 2 == 0;
+                try {
+                    Thread.sleep(40);
+                } catch (InterruptedException e) {
+                    (isFirst ? first : second).incrementAndGet();
+                    Thread.currentThread().interrupt(); // passes the interrupt on
+                }
+            });
+        }
+        int interrupted = first.get() + second.get();
+        assertTrue(interrupted >= ROLE_INTERRUPTS, "only " + interrupted + " interrupts landed, too few to judge by");
+        assertTrue(Math.min(first.get(), second.get()) >= interrupted / 6, "the first arrival was interrupted "
+                + first.get() + " times and the second " + second.get() + " times; each role should be about half");
     }
 
     private static final int ROLE_ROUNDS = 60;
-    private static final int ROLE_FLOOR = 10;
+    private static final int ROLE_RUNS = 10;
+    /** At an even chance each, one role gets fewer than a sixth of 40 about twice in a million runs. */
+    private static final int ROLE_INTERRUPTS = 40;
 
     /**
      * A target still in its body when the round times out must not spin in its cleanup: close()

@@ -10,6 +10,68 @@ Releases 1.13.2 and older are in [CHANGELOG-ARCHIVE.md](CHANGELOG-ARCHIVE.md).
 
 ### Added
 
+- **`@AsyncTest(uninstrumentedRounds = N)`: rounds without the agent's code, for a race the agent hides** (#2334). Woven code is slower,
+  and with `fields=true` a race that the test's own assertions catch without the agent can stop happening, with nothing to say so. The
+  option adds N rounds after the others for which the agent gives the loaded classes their own bytes back.
+  On Eclipse RDF4J 6.1.0 they caught a claim race in 38 to 57 of 100 names, where the watched rounds before them caught 0 to 3.
+  No detector judges these rounds, and they run while no other `@AsyncTest` does. `-Dasync-test.uninstrumentedRounds=N` sets it for a
+  whole build. A clean run with `fields=true` names the option, once per JVM.
+- **Presets for a build gate and for a domain, and several at once** (#2335). `Preset.CI_GATE` holds the detectors of tier `VERDICT`, for
+  `failOn`. `VIRTUAL_THREADS`, `IO_AND_RESOURCES`, `CRYPTO_AND_SECURITY` and `KOTLIN` hold one domain each. `@AsyncTest(presets =
+  {Preset.ESSENTIALS, Preset.VIRTUAL_THREADS})` and `AsyncTestConfig.Builder.presets(...)` add them up. The default is unchanged.
+- **`AsyncTestContext.detector(TimerDetector.class)`** finds any built-in detector of the run (#2335). The accessor of each stays.
+- **A detector that `includes` names and nothing could feed says so** (#2335): `runner.detector.dormant`, at INFO and once per JVM for each,
+  when it hears only what a test records and nothing asked for it, or when the agent feeds it and is not attached. The clean report of
+  such a run read as a clean bill of health.
+- **`SHUTDOWN_HOOK_MISUSE`: shutdown hooks one place keeps registering and nobody removes** (#2330). The JVM holds each hook, and all it
+  refers to, until it ends. `ShutdownHookMisuseDetector` reports a place whose hooks are still registered at the end of the run and
+  came from more than one round or more than one thread (MEDIUM), so the one hook of a component that stays is silent. Fed by the woven
+  `Runtime.addShutdownHook` and `removeShutdownHook`. FACT on `OBSERVED`. Catalog entry 179.
+- **`NON_PARALLEL_CAPABLE_CLASSLOADER`: a class loader threads share that locks itself for each class** (#2329). A loader that never
+  called `ClassLoader.registerAsParallelCapable()`, or whose superclass did not, takes its own monitor for every load.
+  `NonParallelCapableClassLoaderDetector` reports one that two threads load with (MEDIUM), and two that were seen calling into each
+  other with their locks held, which deadlock once two threads meet (HIGH). Fed by the woven `ClassLoader.loadClass(String)` and
+  `Class.forName(String, boolean, ClassLoader)`. FACT on `OBSERVED`. Catalog entry 178.
+- **`ATOMIC_REFERENCE_VALUE_IDENTITY_CAS`: a `compareAndSet` that fails on an equal value** (#2332). `AtomicReference` compares the
+  object, so a swap that expects a freshly boxed 1000 or a text read from a file fails although the value is there, and works in tests
+  with small numbers and literals. `AtomicReferenceValueIdentityCasDetector` reports a refused swap whose expected object equals the one
+  there and was never in a reference (HIGH), so a correct loop that loses to an equal value stays silent. Fed, with `fields=true`, by the
+  woven `AtomicReference`, `AtomicReferenceArray`, `AtomicStampedReference` and `AtomicMarkableReference`. VERDICT on `OBSERVED`.
+  Catalog entry 177.
+- **`LOCK_SUPPORT_MISUSE`: a `LockSupport.park` with a lock held, or in a loop that spins on an interrupt** (#2331). `park` releases no
+  lock, unlike `wait` and `await`, and returns at once without clearing an interrupt, unlike `sleep`. `LockSupportMisuseDetector`
+  reports a park under a lock the thread really holds (MEDIUM, HIGH when it has not returned at the end of the run) and three calls in
+  a row that an uncleared interrupt ended (HIGH). Fed by the woven `park`, `parkNanos` and `parkUntil`. FACT on `OBSERVED`. Catalog
+  entry 176.
+- **`SHARED_SSL_ENGINE`: an `SSLEngine` that two threads wrap with, or unwrap with, at the same time** (#2328). The records can then be
+  sent in another order than they were made in, and the peer ends the connection with `bad_record_mac`. `SharedSslEngineDetector`
+  judges the two directions apart, since one thread may wrap while another unwraps, and accepts a common lock or a happens-before
+  order. Fed by the woven `wrap` and `unwrap`. HIGH. VERDICT on `CONTEXTUAL`. Catalog entry 175.
+- **`CLEANER_SELF_REFERENCE_LEAK`: a `Cleaner` action that holds the object it was registered for** (#2324). The `Cleaner` keeps
+  the action until the object is unreachable, and the action keeps it reachable, so it never runs and what it was to free leaks.
+  `CleanerSelfReferenceLeakDetector` follows the `final` fields of the action to the object at the registration, up to four deep, and
+  names the path, such as `action.this$0`. Fed by the woven `Cleaner.register`. HIGH. VERDICT on `OBSERVED`. Catalog entry 174.
+- **`THREAD_CONTEXT_CLASSLOADER_LEAK`: a task that leaves the context class loader of a reused thread changed** (#2326).
+  The setting belongs to the thread, so on a pool the next task looks its services, drivers and resources up in a class loader it never
+  asked for, and the thread keeps that loader's classes alive. `ThreadContextClassLoaderLeakDetector` compares the loader before and
+  after each test body, which needs no agent, and with the agent before and after each task handed to an executor, naming the
+  `setContextClassLoader` call. HIGH. FACT on `OBSERVED`. Catalog entry 173.
+- **`UNMODIFIABLE_VIEW_BACKING_MUTATION`: a live view of a collection used by one thread while another changes the collection behind it** (#2323).
+  `Collections.unmodifiableList`, `subList` and `keySet` copy nothing, and `SHARED_COLLECTIONS` tells collections apart by identity,
+  so a list one thread grows and a view another thread reads were two objects with nothing wrong. `UnmodifiableViewBackingMutationDetector`
+  resolves the view to its collection and reports two uses in one round with no common lock and no order between them, at HIGH. The agent
+  feeds it with `collections=true`. VERDICT on `CONTEXTUAL`. Catalog entry 172.
+- **`COMPLETABLE_FUTURE_COMPLETE_UNDER_LOCK`: a `CompletableFuture` completed with a lock held, whose dependents then ran under it** (#2327).
+  `complete`, `completeExceptionally`, `cancel` and the `obtrude` methods run every synchronous dependent before they return, so the
+  completing code lends its lock to functions it cannot see. `CompletableFutureCompleteUnderLockDetector` reports a dependent that takes
+  another lock, blocks, or takes a held lock again at HIGH, and one of another class that does none of that at MEDIUM. The agent feeds it
+  with `collections=true`. FACT on `OBSERVED`. Catalog entry 171.
+- **`CONCURRENT_MAP_BLOCKING_COMPUTE`: a blocking call inside the function of `ConcurrentHashMap.compute`, `computeIfAbsent`,
+  `computeIfPresent` or `merge`** (#2325). The map keeps the key's bin locked until the function returns, so a write to any other key of
+  that bin waits for the call too. `ConcurrentMapBlockingComputeDetector` reports a sleep, a wait, a join, a remote or database call and a
+  lock another thread holds at HIGH, and a local file at MEDIUM, on a map at least two threads compute on. The agent feeds it with
+  `collections=true`. FACT on `OBSERVED`. Catalog entry 170. A `Semaphore.acquire` that finds no permit now also counts as a block inside a
+  Cleaner action.
 - **A skill a coding agent can load** (#2339). `skills/async-test-lib/SKILL.md` tells an agent how to set the library up, write a test and
   read the result, in 170 lines. It replaces `.claude/SKILL.md`, which sat where no agent looks, had no frontmatter, named 115 of the 169
   detectors and still called every detector the default. `UsageSkillTest` compiles its examples and looks its links and options up.
@@ -21,8 +83,28 @@ Releases 1.13.2 and older are in [CHANGELOG-ARCHIVE.md](CHANGELOG-ARCHIVE.md).
   says why with `@IsolatedJvm`, and `SharedJvmGuard` fails a class that leaves a shared one changed; it found two that did. Three
   `@Nested` groups that Gradle had been leaving out run there again. Nothing in the published jars changes.
 
+- **A long suite no longer carries every earlier run's threads along** (#2342). The happens-before clocks kept an entry for each thread of
+  the runs before, wherever the next run met them again, through a lock that all tests share for example: 8 entries per run of 8 threads, 48
+  with a helper thread per body, up to 4,096. Every stamp built copies them, 12 bytes each, so a test cost more time and memory at the end of
+  a suite than alone. A run now drops the threads that had ended before it began. Twenty runs of 4 threads with one lock left 245 entries in
+  the test thread's clock, and leave at most 12.
+
 ### Fixed
 
+- **`MISSED_SIGNAL` on a correct polling loop, with `-javaagent:`.** A loop around a wait in another class is recognized once that class
+  loads, by weaving the caller again (#715). With the agent started by `-javaagent:` the JVM never handed a loaded class to it a second
+  time, so only a runtime attach had this. The startup agent now registers for it too.
+- **A class stayed unwoven when a class that names it was woven a second time.** With the agent attached to the running JVM, that second
+  weaving looked at the loaded class by reflection, which loads every class its fields and methods name. Those loaded where the agent is
+  not asked about them, so their accesses and calls were missing from every report, with no line that said so. A loaded class is now read
+  from its bytes, as one that is only loading.
+- **JaCoCo beside the agent.** With the agent's `-javaagent:` before JaCoCo's and no `includes=`, the agent wove JaCoCo's runtime, which the
+  library's own covered classes call: the test JVM ended in a `StackOverflowError`. With `arrays=true` JaCoCo's probe array was reported as
+  `boolean[4]: written by 5 threads with no lock` on correct classes, in either order. The agent now leaves both alone.
+- **`ALIEN_CALL_UNDER_LOCK` no longer takes an update of a `ConcurrentHashMap` for a lock.** The agent holds a stand-in for the map's bin
+  lock while `compute`, `computeIfAbsent`, `computeIfPresent` or `merge` runs. A listener that was called under a lock and counted with
+  `merge` was therefore reported as taking another lock. And a callback called from a map's function was compared with the stand-in, so
+  the real lock around the map was missed.
 - **A key that cannot be hashed no longer fails the put it is in.** A `ConcurrentSkipListMap` compares its keys and never hashes them, but
   with the agent attached the check-then-act detector did. For a key whose `hashCode` throws, `if (!map.containsKey(k)) map.put(k, v)`
   threw that exception, and passed without the agent. The same went for a key whose `equals` throws. The detector now leaves such a key out.

@@ -148,8 +148,8 @@ class DetectorEffectivenessAndCorrectnessTest {
         // on it, none leaves a pool it created running, none drops a failing task's future or a
         // failing async root, none blocks inside a callback, and none blocks on the common pool.
         // The daemon-hygiene weave is reached through a Guava service left running (#736).
-        assertEquals(agentFed.size() - 53, reached.size(),
-                "all agent-fed detectors except the undefined LibraryReach.unreached() names must "
+        assertEquals(agentFed.size() - 63, reached.size(),
+                "all agent-fed detectors except those LibraryReach.unreached() names must "
                         + "be reached through library bytecode");
         assertEquals(Set.of(DetectorType.EXPLICIT_GC, DetectorType.MISSED_SIGNAL,
                         DetectorType.ABA_PROBLEM, DetectorType.SYNCHRONIZED_NON_FINAL,
@@ -189,6 +189,16 @@ class DetectorEffectivenessAndCorrectnessTest {
                         DetectorType.UNREACHABLE_MAX_POOL_SIZE,
                         DetectorType.BLOCKING_CLEANER_ACTION,
                         DetectorType.FILE_CHECK_THEN_ACT,
+                        DetectorType.CONCURRENT_MAP_BLOCKING_COMPUTE,
+                        DetectorType.COMPLETABLE_FUTURE_COMPLETE_UNDER_LOCK,
+                        DetectorType.UNMODIFIABLE_VIEW_BACKING_MUTATION,
+                        DetectorType.THREAD_CONTEXT_CLASSLOADER_LEAK,
+                        DetectorType.CLEANER_SELF_REFERENCE_LEAK,
+                        DetectorType.SHARED_SSL_ENGINE,
+                        DetectorType.LOCK_SUPPORT_MISUSE,
+                        DetectorType.ATOMIC_REFERENCE_VALUE_IDENTITY_CAS,
+                        DetectorType.NON_PARALLEL_CAPABLE_CLASSLOADER,
+                        DetectorType.SHUTDOWN_HOOK_MISUSE,
                         DetectorType.CONCURRENT_CLOSE_RACE,
                         DetectorType.POOLED_OBJECT_USE_AFTER_RETURN),
                 LibraryReach.unreached().keySet());

@@ -155,6 +155,9 @@ public @interface AsyncTest {
      *   <li>{@link Preset#ALL} — every detector, the same selection as {@code detectAll = true}.</li>
      *   <li>{@link Preset#STRICT} — same as ALL, named explicitly.</li>
      *   <li>{@link Preset#CI_FAST} — minimal set for pull-request gates.</li>
+     *   <li>{@link Preset#CI_GATE} — the detectors a build can fail on, together with {@link #failOn()} (1.18.0+).</li>
+     *   <li>{@link Preset#VIRTUAL_THREADS}, {@link Preset#IO_AND_RESOURCES}, {@link Preset#CRYPTO_AND_SECURITY} and
+     *       {@link Preset#KOTLIN} — one domain each, meant to be combined through {@link #presets()} (1.18.0+).</li>
      *   <li>{@link Preset#NONE} — disable all detectors; concurrent execution only.</li>
      * </ul>
      *
@@ -166,6 +169,19 @@ public @interface AsyncTest {
      * @return the curated detector bundle to enable
      */
     Preset preset() default Preset.ESSENTIALS;
+
+    /**
+     * Several bundles at once: the run enables the detectors of all of them (#2335).
+     *
+     * <p>When it is not empty it takes the place of {@link #preset()}, the default {@link Preset#ESSENTIALS} included, so
+     * name that one too to keep it: {@code presets = {Preset.ESSENTIALS, Preset.VIRTUAL_THREADS}}. {@link #includes()}
+     * and {@link #detectAll()} win over it, and {@link #excludes()} applies on top, as they do for a single bundle.
+     *
+     * @since 1.18.0
+     *
+     * @return the bundles to add up, or none to leave {@link #preset()} in charge
+     */
+    Preset[] presets() default {};
 
     /**
      * Replay seed for deterministic re-runs.
@@ -359,6 +375,35 @@ public @interface AsyncTest {
      * @return {@code true} to interrupt a waiting worker each round and check the body passes it on
      */
     boolean injectInterrupts() default false;
+
+    /**
+     * Adds this many rounds after the {@link #invocations()} ones, with the agent's code taken out of the classes
+     * for as long as they last (#2334).
+     *
+     * <p>Woven code is slower, and with {@code fields=true} that alone can keep a race from happening: the test's own
+     * assertion that fails in every other round without the agent then passes, and nothing says so. Set this on a test
+     * whose body or after-hooks check a result. The detectors see the other rounds, and here the body's checks run
+     * against the code at its own speed.
+     *
+     * <p>These rounds:
+     * <ul>
+     *   <li>run after the others passed, {@link #failOn()} included, with a {@link #timeoutMs()} of their own;
+     *   <li>get no verdict from a detector, since the detectors miss the locks and hand-offs the agent shows them;
+     *   <li>are left to the operating system's scheduler, also with {@link #controlledSchedule()}, and inject no
+     *       interrupts;
+     *   <li>run while no other {@code @AsyncTest} does, because the classes belong to the whole JVM. A run in another
+     *       thread waits for them, and they wait up to {@code timeoutMs} for the runs in progress. When those do not
+     *       end, they are left out with a {@code runner.uninstrumented.skipped} warning.
+     * </ul>
+     *
+     * <p>Without the agent they are ordinary extra rounds, so a body runs equally often either way.
+     * {@code -Dasync-test.uninstrumentedRounds=N} sets it for every {@code @AsyncTest} that does not.
+     *
+     * @since 1.18.0
+     *
+     * @return how many rounds to add, 0 for none
+     */
+    int uninstrumentedRounds() default 0;
 
     /**
      * Specific detectors to exclude from whatever {@link #includes()}, {@link #preset()} or

@@ -104,6 +104,7 @@ import java.util.concurrent.FutureTask;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.locks.Condition;
 import java.util.concurrent.locks.Lock;
+import java.util.concurrent.locks.LockSupport;
 import java.util.concurrent.locks.ReadWriteLock;
 import java.util.concurrent.locks.ReentrantReadWriteLock;
 import java.util.concurrent.locks.StampedLock;
@@ -961,6 +962,13 @@ final class CollectionAccessWeaver {
             Entry.call(javax.crypto.Cipher.class, "init", "init", int.class, java.security.cert.Certificate.class, java.security.SecureRandom.class),
             Entry.call(javax.crypto.Cipher.class, "wrap", "wrap", java.security.Key.class),
             Entry.call(javax.crypto.Cipher.class, "unwrap", "unwrap", byte[].class, String.class, int.class),
+            // An SSLEngine's two directions (#2328), each used by one thread at a time.
+            Entry.call(javax.net.ssl.SSLEngine.class, "wrap", "wrap", ByteBuffer.class, ByteBuffer.class),
+            Entry.call(javax.net.ssl.SSLEngine.class, "wrap", "wrap", ByteBuffer[].class, ByteBuffer.class),
+            Entry.call(javax.net.ssl.SSLEngine.class, "wrap", "wrap", ByteBuffer[].class, int.class, int.class, ByteBuffer.class),
+            Entry.call(javax.net.ssl.SSLEngine.class, "unwrap", "unwrap", ByteBuffer.class, ByteBuffer.class),
+            Entry.call(javax.net.ssl.SSLEngine.class, "unwrap", "unwrap", ByteBuffer.class, ByteBuffer[].class),
+            Entry.call(javax.net.ssl.SSLEngine.class, "unwrap", "unwrap", ByteBuffer.class, ByteBuffer[].class, int.class, int.class),
             Entry.call(Formatter.class, "format", "format", String.class, Object[].class),
             // The locale-taking overload is what an internationalised codebase calls, and it was
             // invisible while its sibling was woven (#434).
@@ -1752,6 +1760,13 @@ final class CollectionAccessWeaver {
                     .whenSynchronized("sleepHoldingMonitor"),
             Entry.staticCall(Thread.class, "sleep", "sleep", long.class, int.class)
                     .whenSynchronized("sleepHoldingMonitor"),
+            // A park keeps every lock its thread holds, and returns at once while an interrupt is set (#2331).
+            Entry.staticCall(LockSupport.class, "park", "park"),
+            Entry.staticCall(LockSupport.class, "park", "park", Object.class),
+            Entry.staticCall(LockSupport.class, "parkNanos", "parkNanos", long.class),
+            Entry.staticCall(LockSupport.class, "parkNanos", "parkNanos", Object.class, long.class),
+            Entry.staticCall(LockSupport.class, "parkUntil", "parkUntil", long.class),
+            Entry.staticCall(LockSupport.class, "parkUntil", "parkUntil", Object.class, long.class),
             // Process-global state every thread reads: a system property and the two JVM
             // defaults, which nothing else in the library covered. Each hook records the write
             // with the locks the thread holds, then performs it.
@@ -2144,7 +2159,8 @@ final class CollectionAccessWeaver {
      * builder, so the substitutions return what the call returned. A builder's factory makes its
      * threads inside the JDK too, so the factory a woven {@code factory()} returns is remembered,
      * and a woven {@code newThread} on it marks the thread it made as a woven {@code unstarted}
-     * does (#856); a {@code newThread} on any other factory is only performed. The threads a woven
+     * does (#856); a {@code newThread} on any other factory is only performed. A
+     * {@code setContextClassLoader} is where a task that leaves its thread changed did it (#2326). The threads a woven
      * {@code new Thread} constructs are marked by {@link ThreadConstructionWeaver}, which travels
      * with this table.
      */
@@ -2163,6 +2179,11 @@ final class CollectionAccessWeaver {
             Entry.staticCall(Thread.class, "startVirtualThread", "threadStartVirtual",
                     Runnable.class),
             Entry.call(Thread.class, "setDaemon", "threadSetDaemon", boolean.class),
+            Entry.call(Thread.class, "setContextClassLoader", "threadSetContextClassLoader", ClassLoader.class),
+            Entry.call(ClassLoader.class, "loadClass", "loadClass", String.class),
+            Entry.staticCall(Class.class, "forName", "classForName", String.class, boolean.class, ClassLoader.class),
+            Entry.call(Runtime.class, "addShutdownHook", "addShutdownHook", Thread.class),
+            Entry.call(Runtime.class, "removeShutdownHook", "removeShutdownHook", Thread.class),
             Entry.call(Thread.Builder.OfPlatform.class, "daemon", "threadBuilderDaemon",
                     boolean.class),
             Entry.call(Thread.Builder.OfPlatform.class, "daemon", "threadBuilderDaemon"),
@@ -3191,9 +3212,9 @@ final class CollectionAccessWeaver {
      * when no woven class has registered them yet (#1607).
      *
      * <p>Under -javaagent a class is woven as it loads, and the JVM loads a superclass while it
-     * defines the subclass, after the subclass's bytes went through the transformer; a transformer
-     * installed without retransformation never sees the subclass again. So a loop around a helper
-     * the subclass inherits went unmarked for good, which is commons-pool2's
+     * defines the subclass, after the subclass's bytes went through the transformer. So a loop around
+     * a helper the subclass inherits went unmarked, and would run so until a retransformation (#715)
+     * landed, which is commons-pool2's
      * {@code GenericObjectPool.create} around {@code BaseGenericObjectPool.wait(Object, Duration)}.
      * The superclass's bytes are already on the loader's class path: they are read here, the same
      * way Byte Buddy's type pool reads them inside a transform, and its waiting methods are

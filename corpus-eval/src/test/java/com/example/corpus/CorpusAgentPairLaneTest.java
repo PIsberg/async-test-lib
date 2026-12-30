@@ -2979,6 +2979,294 @@ class CorpusAgentPairLaneTest {
         registerASleepyAction(new java.util.concurrent.CountDownLatch(1)).clean();
     }
 
+    // --- ConcurrentMapBlockingCompute (#2325) ---------------------------------------------------
+
+    private static final java.util.concurrent.ConcurrentHashMap<String, Integer> LOADED_IN_THE_MAP =
+            new java.util.concurrent.ConcurrentHashMap<>();
+    private static final java.util.concurrent.ConcurrentHashMap<String, Integer> LOADED_BEFORE =
+            new java.util.concurrent.ConcurrentHashMap<>();
+
+    private static int slowLoad() {
+        try {
+            Thread.sleep(1);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+        }
+        return 1;
+    }
+
+    /** The one load of the key runs with its bin locked. */
+    @AsyncTest(threads = THREADS, invocations = INVOCATIONS, timeoutMs = 20_000, detectAll = true)
+    void agent_concurrentHashMap_functionSleeps() {
+        LOADED_IN_THE_MAP.computeIfAbsent("rate", key -> slowLoad());
+    }
+
+    /** The load is over before the map is asked. */
+    @AsyncTest(threads = THREADS, invocations = INVOCATIONS, timeoutMs = 20_000, detectAll = true)
+    void agent_concurrentHashMap_sleepsBeforeTheCall() {
+        if (!LOADED_BEFORE.containsKey("rate")) {
+            int loaded = slowLoad();
+            LOADED_BEFORE.computeIfAbsent("rate", key -> loaded);
+        }
+        LOADED_BEFORE.computeIfPresent("rate", (key, value) -> value);
+    }
+
+    // --- CompletableFutureCompleteUnderLock (#2327) ---------------------------------------------
+
+    private static final Object DESK = new Object();
+    private static final java.util.concurrent.locks.ReentrantLock AUDIT = new java.util.concurrent.locks.ReentrantLock();
+    private static int confirmed;
+    private static int audited;
+
+    private static java.util.concurrent.CompletableFuture<String> auditedConfirmation() {
+        var confirmation = new java.util.concurrent.CompletableFuture<String>();
+        confirmation.thenAccept(order -> {
+            AUDIT.lock();
+            try {
+                audited++;
+            } finally {
+                AUDIT.unlock();
+            }
+        });
+        return confirmation;
+    }
+
+    /** The audit runs with both locks held. */
+    @AsyncTest(threads = THREADS, invocations = INVOCATIONS, timeoutMs = 20_000, detectAll = true)
+    void agent_completableFuture_completedUnderTheLock() {
+        var confirmation = auditedConfirmation();
+        synchronized (DESK) {
+            confirmed++;
+            confirmation.complete("ok");
+        }
+    }
+
+    /** The audit runs with its own lock held. */
+    @AsyncTest(threads = THREADS, invocations = INVOCATIONS, timeoutMs = 20_000, detectAll = true)
+    void agent_completableFuture_completedAfterTheLock() {
+        var confirmation = auditedConfirmation();
+        synchronized (DESK) {
+            confirmed++;
+        }
+        confirmation.complete("ok");
+    }
+
+    // --- UnmodifiableViewBackingMutation (#2323) ------------------------------------------------
+
+    private static final List<String> SHELF = new ArrayList<>(List.of("tea"));
+    private static final List<String> LISTED = java.util.Collections.unmodifiableList(SHELF);
+    private static final List<String> LOCKED_SHELF = new ArrayList<>(List.of("tea"));
+    private static final List<String> LISTED_LOCKED = java.util.Collections.unmodifiableList(LOCKED_SHELF);
+
+    /** The view shows the element another worker is replacing. */
+    @AsyncTest(threads = THREADS, invocations = INVOCATIONS, timeoutMs = 20_000, detectAll = true)
+    void agent_unmodifiableList_readWhileItsListChanges() {
+        SHELF.set(0, "milk");
+        java.util.Objects.requireNonNull(LISTED.get(0));
+    }
+
+    /** The same, one worker at a time. */
+    @AsyncTest(threads = THREADS, invocations = INVOCATIONS, timeoutMs = 20_000, detectAll = true)
+    void agent_unmodifiableList_readUnderTheListsLock() {
+        synchronized (LOCKED_SHELF) {
+            LOCKED_SHELF.set(0, "milk");
+            java.util.Objects.requireNonNull(LISTED_LOCKED.get(0));
+        }
+    }
+
+    // --- ThreadContextClassLoaderLeak (#2326) ---------------------------------------------------
+
+    private static final ClassLoader PLUGIN =
+            new java.net.URLClassLoader("reports", new java.net.URL[0], CorpusAgentPairLaneTest.class.getClassLoader());
+
+    /** The pool thread goes on with the plugin's class loader. */
+    @AsyncTest(threads = THREADS, invocations = INVOCATIONS, timeoutMs = 20_000, detectAll = true)
+    void agent_contextClassLoader_leftOnAPoolThread() throws Exception {
+        try (ExecutorService pool = Executors.newFixedThreadPool(1)) {
+            pool.submit(() -> Thread.currentThread().setContextClassLoader(PLUGIN)).get();
+        }
+    }
+
+    /** The pool thread goes on as it was. */
+    @AsyncTest(threads = THREADS, invocations = INVOCATIONS, timeoutMs = 20_000, detectAll = true)
+    void agent_contextClassLoader_putBackByTheTask() throws Exception {
+        try (ExecutorService pool = Executors.newFixedThreadPool(1)) {
+            pool.submit(() -> {
+                Thread thread = Thread.currentThread();
+                ClassLoader before = thread.getContextClassLoader();
+                thread.setContextClassLoader(PLUGIN);
+                try {
+                    return PLUGIN.getName();
+                } finally {
+                    thread.setContextClassLoader(before);
+                }
+            }).get();
+        }
+    }
+
+    // --- CleanerSelfReferenceLeak (#2324) -------------------------------------------------------
+
+    private static final java.lang.ref.Cleaner HANDLES = java.lang.ref.Cleaner.create();
+
+    /** An object with a handle to free. */
+    private static final class Handle {
+        private final java.util.concurrent.atomic.AtomicInteger open = new java.util.concurrent.atomic.AtomicInteger(1);
+
+        void free() {
+            open.set(0);
+        }
+    }
+
+    /** The Cleaner keeps the method reference, and the method reference keeps the handle. */
+    @AsyncTest(threads = THREADS, invocations = INVOCATIONS, detectAll = true)
+    void agent_cleanerAction_holdsItsObject() {
+        Handle handle = new Handle();
+        HANDLES.register(handle, handle::free);
+    }
+
+    /** The Cleaner keeps the counter, and the handle can go. */
+    @AsyncTest(threads = THREADS, invocations = INVOCATIONS, detectAll = true)
+    void agent_cleanerAction_holdsOnlyTheHandle() {
+        Handle handle = new Handle();
+        java.util.concurrent.atomic.AtomicInteger open = handle.open;
+        HANDLES.register(handle, () -> open.set(0));
+    }
+
+    // --- SharedSslEngine (#2328) ----------------------------------------------------------------
+
+    private static final javax.net.ssl.SSLEngine LOOSE_ENGINE = tlsClient();
+    private static final javax.net.ssl.SSLEngine LOCKED_ENGINE = tlsClient();
+    private static final java.util.Queue<java.nio.ByteBuffer> RECORDS = new java.util.concurrent.ConcurrentLinkedQueue<>();
+
+    /** An engine that has met no peer: its first record begins the handshake. */
+    private static javax.net.ssl.SSLEngine tlsClient() {
+        try {
+            var engine = javax.net.ssl.SSLContext.getDefault().createSSLEngine();
+            engine.setUseClientMode(true);
+            return engine;
+        } catch (java.security.NoSuchAlgorithmException e) {
+            throw new ExceptionInInitializerError(e);
+        }
+    }
+
+    private static java.nio.ByteBuffer wrapped(javax.net.ssl.SSLEngine engine) throws javax.net.ssl.SSLException {
+        java.nio.ByteBuffer record = java.nio.ByteBuffer.allocate(20_000);
+        engine.wrap(java.nio.ByteBuffer.allocate(0), record);
+        return record.flip();
+    }
+
+    /** The records reach the queue in either order. */
+    @AsyncTest(threads = THREADS, invocations = INVOCATIONS, detectAll = true)
+    void agent_sslEngine_wrapsOnManyThreads() throws Exception {
+        RECORDS.add(wrapped(LOOSE_ENGINE));
+    }
+
+    /** One lock from the call to the queue. */
+    @AsyncTest(threads = THREADS, invocations = INVOCATIONS, detectAll = true)
+    void agent_sslEngine_wrapsUnderALock() throws Exception {
+        synchronized (LOCKED_ENGINE) {
+            RECORDS.add(wrapped(LOCKED_ENGINE));
+        }
+    }
+
+    // --- LockSupportMisuse (#2331) --------------------------------------------------------------
+
+    private static final java.util.concurrent.locks.ReentrantLock PARKED_WITH = new java.util.concurrent.locks.ReentrantLock();
+    private static final java.util.concurrent.locks.ReentrantLock PARKED_AFTER = new java.util.concurrent.locks.ReentrantLock();
+
+    /** The lock stays taken while the thread is parked. */
+    @AsyncTest(threads = THREADS, invocations = INVOCATIONS, timeoutMs = 20_000, detectAll = true)
+    void agent_lockSupport_parkedWithALock() {
+        PARKED_WITH.lock();
+        try {
+            java.util.concurrent.locks.LockSupport.parkNanos(1_000);
+        } finally {
+            PARKED_WITH.unlock();
+        }
+    }
+
+    /** The lock is free by then. */
+    @AsyncTest(threads = THREADS, invocations = INVOCATIONS, timeoutMs = 20_000, detectAll = true)
+    void agent_lockSupport_parkedAfterReleasing() {
+        PARKED_AFTER.lock();
+        PARKED_AFTER.unlock();
+        java.util.concurrent.locks.LockSupport.parkNanos(1_000);
+    }
+
+    // --- AtomicReferenceValueIdentityCas (#2332) ------------------------------------------------
+
+    private static final java.util.concurrent.atomic.AtomicReference<Integer> SWAPPED_BY_VALUE =
+            new java.util.concurrent.atomic.AtomicReference<>(1000);
+    private static final java.util.concurrent.atomic.AtomicReference<Integer> SWAPPED_BY_OBJECT =
+            new java.util.concurrent.atomic.AtomicReference<>(1000);
+
+    /** The number is there, in another box. */
+    @AsyncTest(threads = THREADS, invocations = INVOCATIONS, timeoutMs = 20_000, detectAll = true)
+    void agent_atomicReference_swapExpectsANewBox() {
+        int expected = SWAPPED_BY_VALUE.get();
+        SWAPPED_BY_VALUE.compareAndSet(expected, 1000);
+    }
+
+    /** The object that was read, until the swap wins. */
+    @AsyncTest(threads = THREADS, invocations = INVOCATIONS, timeoutMs = 20_000, detectAll = true)
+    void agent_atomicReference_swapExpectsWhatItRead() {
+        Integer expected;
+        do {
+            expected = SWAPPED_BY_OBJECT.get();
+        } while (!SWAPPED_BY_OBJECT.compareAndSet(expected, expected.intValue()));
+    }
+
+    // --- NonParallelCapableClassLoader (#2329) --------------------------------------------------
+
+    /** Finds what its parent finds, one class at a time. */
+    private static final class LocksItself extends ClassLoader {
+        LocksItself() {
+            super(LocksItself.class.getClassLoader());
+        }
+    }
+
+    /** The same, with a lock for each name. */
+    private static final class LocksTheName extends ClassLoader {
+        static {
+            ClassLoader.registerAsParallelCapable();
+        }
+
+        LocksTheName() {
+            super(LocksTheName.class.getClassLoader());
+        }
+    }
+
+    private static final ClassLoader LOCKS_ITSELF = new LocksItself();
+    private static final ClassLoader LOCKS_THE_NAME = new LocksTheName();
+
+    /** The loads wait for each other. */
+    @AsyncTest(threads = THREADS, invocations = INVOCATIONS, timeoutMs = 20_000, detectAll = true)
+    void agent_classLoader_sharedAndNotRegistered() throws ClassNotFoundException {
+        LOCKS_ITSELF.loadClass("java.util.ArrayList");
+    }
+
+    /** They do not. */
+    @AsyncTest(threads = THREADS, invocations = INVOCATIONS, timeoutMs = 20_000, detectAll = true)
+    void agent_classLoader_sharedAndRegistered() throws ClassNotFoundException {
+        LOCKS_THE_NAME.loadClass("java.util.ArrayList");
+    }
+
+    // --- ShutdownHookMisuse (#2330) -------------------------------------------------------------
+
+    /** They stay until this JVM ends, and do nothing then. */
+    @AsyncTest(threads = THREADS, invocations = INVOCATIONS, timeoutMs = 20_000, detectAll = true)
+    void agent_shutdownHook_leftRegistered() {
+        Runtime.getRuntime().addShutdownHook(new Thread(() -> { }));
+    }
+
+    /** One comes and goes with each body. */
+    @AsyncTest(threads = THREADS, invocations = INVOCATIONS, timeoutMs = 20_000, detectAll = true)
+    void agent_shutdownHook_removedAgain() {
+        Thread hook = new Thread(() -> { });
+        Runtime.getRuntime().addShutdownHook(hook);
+        Runtime.getRuntime().removeShutdownHook(hook);
+    }
+
     // --- FileCheckThenAct (#2034) ---------------------------------------------------------------
 
     /** Two threads each write one file if they find it missing: in step, or one after the other. */

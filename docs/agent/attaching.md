@@ -101,15 +101,20 @@ The three ways below are the explicit forms.
 ```
 
 Routes through `AsyncTestAgent.premain(String, Instrumentation)` before `main()` runs. Every
-class loaded afterwards is woven at load time. `premain` never retransforms — it does not
-need to, because nothing has loaded yet. It decorates each class rather than rebasing it: every
-weaver is an ASM visitor and none intercepts or adds a method, and a rebase first describes every
+class loaded afterwards is woven at load time. `premain` retransforms nothing at install, since
+nothing of yours has loaded yet; a class can still be woven again later, which is how a caller
+learns that its wait helper turned up after it (#715).
+
+In both modes the agent decorates each class rather than rebasing or redefining it: every
+weaver is an ASM visitor and none intercepts or adds a method, so what the visitors leave alone
+stays as the compiler wrote it. A rebase first describes every
 method generically, which fails on the static `-impl` methods kotlinc gives a generic value class
 (their signatures name the class's type variable). kotlinx.coroutines'
 `internal.SegmentOrClosed` was left unwoven that way, with
 `Failed to instrument ... Cannot resolve S`, before 1.15.0
-([#1467](https://github.com/PIsberg/async-test-lib/issues/1467)). A dynamic attach redefines
-classes and never had the failure.
+([#1467](https://github.com/PIsberg/async-test-lib/issues/1467)). A redefinition writes the class
+again from a description of it, and a local class or a Groovy closure described from its bytes comes
+out as an anonymous class.
 
 In both modes the agent describes only the methods a class declares, not the ones it inherits: no
 weaver overrides or implements a method, so the inherited-method graph was never read, and building
@@ -956,8 +961,8 @@ A helper a class inherits and calls under its own name is a third case (#1607): 
 names `GenericObjectPool` as the owner. Such a call is resolved through the class's supertypes like
 any other, and a method that waits only through it counts as waiting for the loops around it. The
 order cannot be left to a retransformation here: the JVM loads a superclass while it defines the
-subclass, so the subclass is always woven first, and under `-javaagent` the transformer is installed
-without retransformation and never sees it again. The weaver therefore reads the declaring
+subclass, so the subclass is always woven first, and its loop would run unmarked until the
+retransformation landed. The weaver therefore reads the declaring
 superclass's class file through the woven class's loader, as Byte Buddy's own type pool does inside
 a transform, and registers its waiting methods before it weaves the subclass. Only the
 superclass's own waits and its calls to them count; platform and library types are never read.
@@ -1476,8 +1481,8 @@ two. Retransformation covers what is already loaded at the moment of the attach;
 covers everything loaded afterwards; and in between sits a set nobody thinks about — the classes
 the retransformation pass itself loads while it runs. Byte Buddy describes an already-loaded class
 through the reflection API, and reflection eagerly resolves every field and method signature type,
-so describing a class *loads the types it names*. Those loads happen on the attaching thread while
-Byte Buddy holds its circularity lock, where the transformer declines without calling any listener,
+so describing a class *loaded the types it names*. Those loads happened on the attaching thread while
+Byte Buddy held its circularity lock, where the transformer declines without calling any listener,
 and the default `DiscoveryStrategy.SinglePass` took its snapshot of the loaded classes before they
 existed. Woven by nothing, with no error and no log line.
 
@@ -1488,9 +1493,13 @@ because the classes that went missing were the test class's own field types — 
 ([#316](https://github.com/PIsberg/async-test-lib/issues/316),
 [#321](https://github.com/PIsberg/async-test-lib/issues/321)).
 
-The agent now discovers with `RedefinitionStrategy.DiscoveryStrategy.Reiterating`, which re-queries
-the loaded set until it stops growing and so picks up whatever the pass loaded. Pinned by
-`SelfAttachTest.classLoadedByTheAttachItself_isStillWoven`, which fails on the unfixed agent.
+Two things close it. The agent discovers with `RedefinitionStrategy.DiscoveryStrategy.Reiterating`,
+which re-queries the loaded set until it stops growing and so picks up whatever the pass loaded. And
+`WovenFromBytes` has a loaded class read from the bytes the JVM hands over instead of by reflection,
+which loads nothing. The second is what a class woven again after the attach needs (#715), since no
+pass follows that one: the classes it named stayed unwoven for good. Pinned by
+`SelfAttachTest.classLoadedByTheAttachItself_isStillWoven`, `ReweaveAfterAttachTest` and, for the startup
+agent, `PremainReweaveTest`.
 
 **And if a class is ever missed again, the agent says so.** The reason the above took an afternoon
 to find is that there was no line to look for. After a dynamic attach the agent now diffs the type

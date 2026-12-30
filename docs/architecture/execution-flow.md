@@ -15,7 +15,7 @@ invariants the runner must not break.
    selection (`includes`, `excludes`, `preset`, `detectAll`; the per-detector flags were removed in
    1.13.0) and (since 1.6.0) `threadCounts` and `replaySeed`. A bare annotation runs
    `Preset.ESSENTIALS` (1.13.0); `detectAll = true` enables every detector, `preset = Preset.X`
-   picks another curated bundle (`ALL` / `STRICT` / `CI_FAST` / `NONE`), and `excludes` is what
+   picks another curated bundle, `presets = {...}` adds several up (1.18.0), and `excludes` is what
    opts a detector out.
 
 2. **`AsyncTestExtension`** — a `TestTemplateInvocationContextProvider` producing one invocation per
@@ -53,7 +53,7 @@ invariants the runner must not break.
 - **`DetectorType`** (`@AILocked`) — the enum addressing each pipeline detector, used in
   `excludes = {DetectorType.BUSY_WAITING}`. Adding a constant is a synchronized multi-place change;
   the module's `.claude/rules/` spell it out.
-- **`Preset`** (1.6.0+) — `ALL` / `STRICT` / `ESSENTIALS` / `CI_FAST` / `NONE`, resolved in
+- **`Preset`** (1.6.0+): the curated bundles ([what each holds](../usage/configuration-options.md#presets)), resolved in
   `AsyncTestConfig.from` by deriving an effective `excludes` set.
 - **`@BeforeEachInvocation` / `@AfterEachInvocation`** — hooks firing per invocation round, not once
   per `@AsyncTest` method.
@@ -205,6 +205,17 @@ task) and records a loss when the task returned normally with the flag cleared; 
 after closing each round and once more after the last, so a task that ends before then fails the run,
 while one still running at that point is not judged. A thread the body starts is not interrupted:
 nothing it returns says whether it passed the interrupt on.
+
+**Uninstrumented rounds.** `execute` makes its rounds in one or two passes (`runner.UninstrumentedRounds`, #2334), each with
+an executor, an `AsyncTestContext` and a time budget of its own. The first is the run as described here. With
+`uninstrumentedRounds = N` a second follows once the first has passed the `failOn` gate. The agent takes its code out
+for it through the switch it handed to `telemetry.WovenCode` when it installed, and puts it back in a `finally`
+([weaving.md](../agent/weaving.md#taking-the-code-out-and-putting-it-back)). The detectors exist in the second pass, because the body may call one,
+but their analysis answers nothing: without the agent they miss the locks and hand-offs it reports. The controlled
+schedule, interrupt injection, the benchmark and the JFR feed are off in it. The classes are shared by the whole JVM,
+so every run holds `UninstrumentedRounds.CODE_IN_USE` for reading during its first pass and the second takes it for writing, waiting up to
+`timeoutMs`; the lock is fair, so new runs queue behind a waiting second pass. A run started on the thread of another
+one takes neither, since it would wait for itself.
 
 **Failure paths.** On failure the runner prints the replay seed, fires listeners, prints reports and
 rethrows; timeout-like assertion errors are rerouted through the timeout error with diagnostics. The

@@ -13,7 +13,6 @@ import java.util.concurrent.locks.StampedLock;
 import org.apiguardian.api.API;
 import org.apiguardian.api.API.Status;
 
-import se.deversity.asynctest.diagnostics.BlockingCleanerActionDetector;
 import se.deversity.asynctest.diagnostics.HeldLocks;
 import se.deversity.asynctest.diagnostics.LockLeakDetector;
 import se.deversity.asynctest.diagnostics.LockUpgradeDeadlockDetector;
@@ -536,8 +535,8 @@ public final class AgentLockHooks {
     public static void lock(Lock receiver, @org.jspecify.annotations.Nullable String callSite) {
         noteWriteAttempt(receiver, false);
         beforeBlockingAcquire(receiver);
-        if (BlockingCleanerActionDetector.anyActionRuns() && heldByAnother(receiver)) {
-            BlockingCleanerActionDetector.wovenBlocking("Lock.lock (held by another thread)");
+        if (BlockingPlaces.watched() && heldByAnother(receiver)) {
+            BlockingPlaces.contendedLock();
         }
         if (LockOrderValidator.anyWaitHoldsALock()) {
             LockOrderValidator.blockingOn(orderIdentity(receiver));
@@ -579,8 +578,8 @@ public final class AgentLockHooks {
             throws InterruptedException {
         noteWriteAttempt(receiver, false);
         beforeBlockingAcquire(receiver);
-        if (BlockingCleanerActionDetector.anyActionRuns() && heldByAnother(receiver)) {
-            BlockingCleanerActionDetector.wovenBlocking("Lock.lock (held by another thread)");
+        if (BlockingPlaces.watched() && heldByAnother(receiver)) {
+            BlockingPlaces.contendedLock();
         }
         if (LockOrderValidator.anyWaitHoldsALock()) {
             LockOrderValidator.blockingOn(orderIdentity(receiver));

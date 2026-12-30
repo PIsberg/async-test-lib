@@ -451,6 +451,114 @@ class StructuredViolationCoverageTest {
                 d.recordWrite(model);
                 return d.analyze();
             }),
+            new Path("ConcurrentMapBlockingComputeDetector", "a remote call inside a map's function", () -> {
+                var d = new ConcurrentMapBlockingComputeDetector();
+                var map = new java.util.concurrent.ConcurrentHashMap<String, Integer>();
+                Thread other = new Thread(() -> d.recordCompute(map));
+                other.start();
+                try {
+                    other.join();
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                }
+                map.computeIfAbsent("key", key -> {
+                    d.recordBlockingCall(map, "HttpClient.send");
+                    return 1;
+                });
+                return d.analyze();
+            }),
+            new Path("CompletableFutureCompleteUnderLockDetector", "a dependent that blocks", () -> {
+                var d = new CompletableFutureCompleteUnderLockDetector();
+                var lock = new Object();
+                synchronized (lock) {
+                    d.enterComplete(lock);
+                    d.enterDependent("mail");
+                    d.recordBlocking("HttpClient.send");
+                    d.exitDependent();
+                    d.exitComplete();
+                }
+                return d.analyze();
+            }),
+            new Path("UnmodifiableViewBackingMutationDetector", "a view read while its list changes", () -> {
+                var d = new UnmodifiableViewBackingMutationDetector();
+                var items = new ArrayList<String>();
+                d.recordBackingWrite(items);
+                Thread other = new Thread(() -> d.recordViewRead(items.subList(0, 0), items));
+                other.start();
+                try {
+                    other.join();
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                }
+                return d.analyze();
+            }),
+            new Path("ThreadContextClassLoaderLeakDetector", "a class loader left by a task", () -> {
+                var d = new ThreadContextClassLoaderLeakDetector();
+                ClassLoader before = Thread.currentThread().getContextClassLoader();
+                d.recordTaskStart();
+                Thread.currentThread().setContextClassLoader(null);
+                d.recordTaskEnd();
+                Thread.currentThread().setContextClassLoader(before);
+                return d.analyze();
+            }),
+            new Path("CleanerSelfReferenceLeakDetector", "an action that holds its object", () -> {
+                var d = new CleanerSelfReferenceLeakDetector();
+                StringBuilder handle = new StringBuilder("open");
+                d.recordRegistration(handle, () -> handle.setLength(0));
+                return d.analyze();
+            }),
+            new Path("SharedSslEngineDetector", "two threads that wrap with one engine", () -> {
+                var d = new SharedSslEngineDetector();
+                var engine = tlsEngine();
+                d.recordWrap(engine, "tls", Thread.currentThread());
+                Thread other = new Thread(() -> d.recordWrap(engine, "tls", Thread.currentThread()));
+                other.start();
+                try {
+                    other.join();
+                } catch (InterruptedException e) {
+                    throw new IllegalStateException(e);
+                }
+                return d.analyze();
+            }),
+            new Path("LockSupportMisuseDetector", "a park inside a monitor", () -> {
+                var d = new LockSupportMisuseDetector();
+                Object monitor = new Object();
+                synchronized (monitor) {
+                    d.recordPark(monitor);
+                    d.recordParkReturned();
+                }
+                return d.analyze();
+            }),
+            new Path("AtomicReferenceValueIdentityCasDetector", "a swap that expects an equal number", () -> {
+                var d = new AtomicReferenceValueIdentityCasDetector();
+                d.recordRefused("AtomicReference", Long.valueOf(1000), Long.valueOf(1000));
+                return d.analyze();
+            }),
+            new Path("NonParallelCapableClassLoaderDetector", "one that two threads load with", () -> {
+                var d = new NonParallelCapableClassLoaderDetector();
+                ClassLoader loader = new ClassLoader(null) { };
+                for (int i = 0; i < 2; i++) {
+                    Thread thread = new Thread(() -> {
+                        d.enterLoad(loader);
+                        d.exitLoad();
+                    });
+                    thread.start();
+                    try {
+                        thread.join();
+                    } catch (InterruptedException e) {
+                        Thread.currentThread().interrupt();
+                    }
+                }
+                return d.analyze();
+            }),
+            new Path("ShutdownHookMisuseDetector", "a hook in each of two rounds", () -> {
+                var d = new ShutdownHookMisuseDetector();
+                for (int i = 0; i < 2; i++) {
+                    d.markInvocationStart();
+                    d.recordRegistered(new Thread(() -> { }));
+                }
+                return d.analyze();
+            }),
             new Path("UnreachableMaxPoolSizeDetector", "a backlog on an unbounded queue", () -> {
                 var d = new UnreachableMaxPoolSizeDetector();
                 var gate = new java.util.concurrent.CountDownLatch(1);
@@ -2133,6 +2241,14 @@ class StructuredViolationCoverageTest {
     public static final class ActiveJob {
         public boolean isActive() {
             return true;
+        }
+    }
+
+    private static javax.net.ssl.SSLEngine tlsEngine() {
+        try {
+            return javax.net.ssl.SSLContext.getDefault().createSSLEngine();
+        } catch (java.security.NoSuchAlgorithmException e) {
+            throw new IllegalStateException(e);
         }
     }
 }

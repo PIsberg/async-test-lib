@@ -242,7 +242,7 @@ to find entries that have become stale.
 | Stage | Configuration |
 |---|---|
 | First run, see what you have | `failOn = NONE`, read the reports |
-| Adopt | `failOn = HIGH, minTrust = TrustTier.VERDICT` |
+| Adopt | `failOn = HIGH, minTrust = TrustTier.VERDICT`, with `presets = {Preset.ESSENTIALS, Preset.CI_GATE}` (1.18.0+) |
 | Tighten once that stays green | record a baseline, then lower `minTrust` to `FACT` |
 | Tighten again once the baseline stops growing | `minTrust = TrustTier.PROMPT` |
 
@@ -256,8 +256,8 @@ state or from synchronization it can see; a gate refuses the tier without both. 
 finding is the test's own record call is at most `FACT`, and one decided by a thread count or a
 threshold at most `PROMPT` ([DETECTOR_CATALOG.md](DETECTOR_CATALOG.md#trust-tiers) lists which).
 Only `DEADLOCKS` and `COMPLETABLE_FUTURE_COMPLETION_LEAKS` of the `ESSENTIALS` preset carry
-`VERDICT`, so on that preset the second stage below is where most of the gate's coverage comes
-from. `PROMPT` means the detector saw a pattern it cannot fully model, so a finding is a reason to
+`VERDICT`, so on that preset alone the third stage is where most of the gate's coverage comes
+from. `CI_GATE` adds every other `VERDICT` detector to the second one. `PROMPT` means the detector saw a pattern it cannot fully model, so a finding is a reason to
 look rather than proof of a bug.
 
 Findings below the floor are still printed and still reach every listener, the JSON and the SARIF

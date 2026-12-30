@@ -187,6 +187,7 @@ public final class HeldLocks {
             FRAMES.get().push(lock, shared, false);
             // after the push, acquire-after: a callback the agent saw dispatched under a lock took this one (#2184)
             AlienCallUnderLockDetector.wovenLockAcquired(lock);
+            CompletableFutureCompleteUnderLockDetector.wovenLockAcquired(lock); // or a dependent of a future did (#2327)
         }
     }
 
@@ -350,6 +351,7 @@ public final class HeldLocks {
         if (monitor != null) {
             FRAMES.get().push(monitor, false, true);
             AlienCallUnderLockDetector.wovenLockAcquired(monitor);
+            CompletableFutureCompleteUnderLockDetector.wovenLockAcquired(monitor);
         }
     }
 
@@ -531,7 +533,8 @@ public final class HeldLocks {
     }
 
     /**
-     * {@return the most recently acquired lock this thread still holds, or {@code null}}
+     * {@return the most recently acquired lock this thread still holds, or {@code null}} The stand-in for the lock of a
+     * map's bin ({@link AtomicMapUpdateTokens}) is passed over: it would hide the lock around the update.
      *
      * <p>The innermost one rather than any one: a detector reporting a sleep under a lock wants
      * the lock the code was actually inside, and that is the last one pushed.
@@ -540,7 +543,12 @@ public final class HeldLocks {
      */
     public static @Nullable Object topHeld() {
         Frame frame = current();
-        return frame.depth == 0 ? null : frame.locks[frame.depth - 1];
+        for (int i = frame.depth - 1; i >= 0; i--) {
+            if (!AtomicMapUpdateTokens.isToken(frame.locks[i])) {
+                return frame.locks[i];
+            }
+        }
+        return null;
     }
 
     /**

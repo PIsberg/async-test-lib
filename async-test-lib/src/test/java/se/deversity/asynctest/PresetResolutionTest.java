@@ -130,12 +130,14 @@ class PresetResolutionTest {
         @Override public String virtualThreadStressMode() { return def("virtualThreadStressMode"); }
         @Override public boolean detectAll() { return def("detectAll"); }
         @Override public Preset preset() { return preset; }
+        @Override public Preset[] presets() { return def("presets"); }
         @Override public long replaySeed() { return def("replaySeed"); }
         @Override public long runSeed() { return def("runSeed"); }
         @Override public boolean controlledSchedule() { return def("controlledSchedule"); }
         @Override public int scheduleDepth() { return def("scheduleDepth"); }
         @Override public boolean perturb() { return def("perturb"); }
         @Override public boolean injectInterrupts() { return def("injectInterrupts"); }
+        @Override public int uninstrumentedRounds() { return def("uninstrumentedRounds"); }
         @Override public DetectorType[] excludes() { return excludes; }
         @Override public DetectorType[] includes() { return def("includes"); }
         @Override public String[] excludeIds() { return def("excludeIds"); }

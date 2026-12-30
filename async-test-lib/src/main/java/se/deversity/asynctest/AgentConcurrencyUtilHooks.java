@@ -121,7 +121,6 @@ import java.util.function.Supplier;
 import org.jspecify.annotations.Nullable;
 
 import se.deversity.asynctest.diagnostics.AlienCallUnderLockDetector;
-import se.deversity.asynctest.diagnostics.BlockingCleanerActionDetector;
 import se.deversity.asynctest.diagnostics.CarriedLocks;
 import se.deversity.asynctest.diagnostics.CompletableFutureObtrudeDetector;
 import se.deversity.asynctest.diagnostics.MissedSignalDetector;
@@ -257,6 +256,7 @@ public final class AgentConcurrencyUtilHooks {
      */
     public static void acquire(Semaphore receiver) throws InterruptedException {
         ControlledSchedule.point();
+        BlockingPlaces.permitsWanted(receiver, 1);
         receiver.acquire();
         recordAcquired(receiver, 1);
     }
@@ -271,6 +271,7 @@ public final class AgentConcurrencyUtilHooks {
      */
     public static void acquireUninterruptibly(Semaphore receiver) {
         ControlledSchedule.point();
+        BlockingPlaces.permitsWanted(receiver, 1);
         receiver.acquireUninterruptibly();
         recordAcquired(receiver, 1);
     }
@@ -284,6 +285,7 @@ public final class AgentConcurrencyUtilHooks {
      */
     public static void acquireUninterruptibly(Semaphore receiver, int permits) {
         ControlledSchedule.point();
+        BlockingPlaces.permitsWanted(receiver, permits);
         receiver.acquireUninterruptibly(permits);
         recordAcquired(receiver, permits);
     }
@@ -396,6 +398,7 @@ public final class AgentConcurrencyUtilHooks {
      */
     public static void acquire(Semaphore receiver, int permits) throws InterruptedException {
         ControlledSchedule.point();
+        BlockingPlaces.permitsWanted(receiver, permits);
         receiver.acquire(permits);
         recordAcquired(receiver, permits);
     }
@@ -1566,7 +1569,7 @@ public final class AgentConcurrencyUtilHooks {
      */
     public static boolean complete(CompletableFuture<Object> receiver, @Nullable Object value) {
         ControlledSchedule.point();
-        Completion completion = Completion.of(receiver, value);
+        Completion completion = Completion.of(receiver, value).watching("complete");
         boolean completed = false;
         try {
             completed = receiver.complete(value);
@@ -1596,7 +1599,7 @@ public final class AgentConcurrencyUtilHooks {
     public static boolean completeExceptionally(CompletableFuture<Object> receiver,
                                                 Throwable failure) {
         ControlledSchedule.point();
-        Completion completion = Completion.of(receiver, null);
+        Completion completion = Completion.of(receiver, null).watching("completeExceptionally");
         boolean completed = false;
         try {
             completed = receiver.completeExceptionally(failure);
@@ -1626,7 +1629,7 @@ public final class AgentConcurrencyUtilHooks {
     public static void obtrudeValue(CompletableFuture<Object> receiver, @Nullable Object value) {
         ControlledSchedule.point();
         noteObtrude(receiver);
-        Completion completion = Completion.replacing(receiver);
+        Completion completion = Completion.replacing(receiver).watching("obtrudeValue");
         boolean obtruded = false;
         try {
             receiver.obtrudeValue(value);
@@ -1647,7 +1650,7 @@ public final class AgentConcurrencyUtilHooks {
     public static void obtrudeException(CompletableFuture<Object> receiver, Throwable failure) {
         ControlledSchedule.point();
         noteObtrude(receiver);
-        Completion completion = Completion.replacing(receiver);
+        Completion completion = Completion.replacing(receiver).watching("obtrudeException");
         boolean obtruded = false;
         try {
             receiver.obtrudeException(failure);
@@ -4623,7 +4626,7 @@ public final class AgentConcurrencyUtilHooks {
      */
     public static boolean cancel(Future<?> receiver, boolean mayInterruptIfRunning) {
         ControlledSchedule.point();
-        Completion completion = Completion.cancelling(receiver, mayInterruptIfRunning);
+        Completion completion = Completion.cancelling(receiver, mayInterruptIfRunning).watching("cancel");
         boolean cancelled = false;
         try {
             cancelled = receiver.cancel(mayInterruptIfRunning);
@@ -4750,8 +4753,9 @@ public final class AgentConcurrencyUtilHooks {
 
     /**
      * Weaves {@code Cleaner.register(Object, Runnable)} (#2233). While a run hears
-     * {@link BlockingCleanerActionDetector} the action is registered inside one that marks it while it
-     * runs. The thread running it is not attributed to the run, so no other detector hears it.
+     * {@code BLOCKING_CLEANER_ACTION} the action is registered inside one that marks it while it
+     * runs. The thread running it is not attributed to the run, so no other detector hears it. An action
+     * that holds {@code object} is reported here, since it will never run (#2324).
      *
      * @param receiver the cleaner
      * @param object   the object whose collection starts the action
@@ -4761,8 +4765,7 @@ public final class AgentConcurrencyUtilHooks {
      */
     public static Cleaner.Cleanable cleanerRegister(Cleaner receiver, Object object, Runnable action) {
         ControlledSchedule.point();
-        BlockingCleanerActionDetector detector = AsyncTestContext.currentBlockingCleanerActionDetector();
-        return receiver.register(object, detector == null || action == null ? action : detector.watch(action));
+        return receiver.register(object, AgentHandOffHooks.registered(object, action));
     }
 
     /** Lets the run's {@link UnreachableMaxPoolSizeDetector} look at a pool that has just taken a task (#2234). */
@@ -4850,7 +4853,7 @@ public final class AgentConcurrencyUtilHooks {
     static void blocking(String callType, boolean managed) {
         // A callback the agent saw dispatched under a lock blocked here (#2184): one read outside one.
         AlienCallUnderLockDetector.wovenBlocking(callType);
-        BlockingCleanerActionDetector.wovenBlocking(callType); // on a Cleaner's own thread (#2233)
+        BlockingPlaces.blocking(callType); // on a Cleaner's thread (#2233), in a map's function (#2325)
         Thread thread = Thread.currentThread();
         BlockingOnNonBlockingThreadDetector nonBlocking =
                 AsyncTestContext.currentBlockingOnNonBlockingThreadDetector();
@@ -10377,7 +10380,7 @@ public final class AgentConcurrencyUtilHooks {
     }
 
     /** What {@code Executors.newSingleThreadExecutor()} returns, on the JDKs this library supports. */
-    private static final Set<String> SINGLE_THREAD_WRAPPERS = Set.of(
+    static final Set<String> SINGLE_THREAD_WRAPPERS = Set.of(
             "java.util.concurrent.Executors$AutoShutdownDelegatedExecutorService",
             "java.util.concurrent.Executors$FinalizableDelegatedExecutorService");
 

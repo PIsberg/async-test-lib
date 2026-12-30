@@ -54,7 +54,8 @@ Three things to know, each different from the annotation:
 
 - **Detectors are opt-in on the builder.** A bare `@AsyncTest` runs `Preset.ESSENTIALS`;
   `AsyncTestConfig.builder()` starts from deadlock detection alone. Say which detectors you want:
-  `preset(Preset.ESSENTIALS)` for the annotation's default (1.13.0+, #931), `detectAll(true)` for
+  `preset(Preset.ESSENTIALS)` for the annotation's default (1.13.0+, #931), `presets(...)` for several
+  bundles together (1.18.0+), `detectAll(true)` for
   every detector, or `includes(...)` / individual `detectXxx(true)` calls.
 - **What it throws is what the annotated path throws.** A failing body surfaces as the engine's
   `AssertionError` with the body's exception as its cause (N workers on one defect are collapsed

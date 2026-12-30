@@ -2,7 +2,7 @@
 
 # @AsyncTest - Asynchronous Testing Library for Java
 
-**JUnit 5 & 6 concurrency stress testing — one annotation, 169 detectors**
+**JUnit 5 & 6 concurrency stress testing — one annotation, 179 detectors**
 
 [![Maven Central](https://img.shields.io/maven-central/v/se.deversity.async-test-lib/async-test-lib)](https://central.sonatype.com/artifact/se.deversity.async-test-lib/async-test-lib)
 [![Javadoc](https://img.shields.io/badge/javadoc-latest-blue)](https://pisberg.github.io/async-test-lib/api/latest/)
@@ -31,10 +31,10 @@
 ## Why async-test?
 
 - **One annotation** — `@AsyncTest` runs your test body on N threads × M rounds, collided on a `CyclicBarrier` so every round starts at the same instant. No executor boilerplate, no `CountDownLatch`, no `Thread.join` loops.
-- **169 detectors** — deadlocks, race conditions, virtual-thread pinning, lifecycle bugs, misused JDK types and more; a bare `@AsyncTest` runs the 12 in `Preset.ESSENTIALS` and `detectAll = true` runs them all. See [Detectors](#detectors) for what feeds them.
+- **179 detectors** — deadlocks, race conditions, virtual-thread pinning, lifecycle bugs, misused JDK types and more; a bare `@AsyncTest` runs the 12 in `Preset.ESSENTIALS` and `detectAll = true` runs them all. See [Detectors](#detectors) for what feeds them.
 - **JUnit native, 5 and 6** — a plain `@TestTemplate`: no JVM flags, no required configuration, and it works from Kotlin, Groovy, Scala and Clojure. Jupiter 5.9.3 through 6.1.2, verified per release ([compatibility table](docs/BUILDING.md#junit-compatibility), [language notes](docs/JVM_LANGUAGES.md)).
 - **Every finding says how far to trust it** — each detector carries a trust tier, so `failOn` can gate a merge on the measured end of the scale while everything else is still reported ([the tiers](docs/DETECTOR_CATALOG.md#trust-tiers), [Evidence](#evidence-what-has-been-measured-and-on-whose-code)).
-- **Optional agent** — `async-test-agent` rewrites field accesses, collection and lock calls, shared JDK objects, coordination primitives, `Object.wait` and `notify`, `Thread.sleep`, `System.gc`, `Thread.start` and `Thread.setDaemon`, the monitor of `synchronized (owner.field)`, and blocking file, socket, HTTP, DNS and JDBC calls, with Byte Buddy, so **79 of them can see code you did not modify** instead of 5. Being able to see is not the same as firing: on 82 third-party subjects two of the 21 exposed at the time produced every finding, and the other nineteen were correctly silent because nothing in that corpus writes the idiom they model. Not needed for default use, and the core artifact does not depend on Byte Buddy ([docs/AGENT.md](docs/AGENT.md)).
+- **Optional agent** — `async-test-agent` rewrites field accesses, collection and lock calls, shared JDK objects, coordination primitives, `Object.wait` and `notify`, `Thread.sleep`, `System.gc`, `Thread.start` and `Thread.setDaemon`, the monitor of `synchronized (owner.field)`, and blocking file, socket, HTTP, DNS and JDBC calls, with Byte Buddy, so **89 of them can see code you did not modify** instead of 5. Being able to see is not the same as firing: on 82 third-party subjects two of the 21 exposed at the time produced every finding, and the other nineteen were correctly silent because nothing in that corpus writes the idiom they model. Not needed for default use, and the core artifact does not depend on Byte Buddy ([docs/AGENT.md](docs/AGENT.md)).
 - **CI-ready out of the box** — JUnit XML, machine-readable JSON, SARIF, or plain `AssertionError` fail-gates, straight into GitHub Actions, Jenkins and GitLab CI.
 
 <div align="center">
@@ -157,7 +157,7 @@ only 21 of the 146 shipped when this was first measured could see anything at al
 those produced every finding in the corpus. Saying so is the difference between a measurement and a marketing number. Two more
 lanes exist for exactly that reason. One records what the body did, the way a user following
 `AsyncTestContext` would; the other attaches the agent and writes the bug next to its fix. Between
-them 169 of the 169 detectors are paired with a case that must fire and a twin that must stay
+them 179 of the 179 detectors are paired with a case that must fire and a twin that must stay
 silent, and a detector with no pair fails the build. 31 of those pairs are what let their detectors
 carry `VERDICT`, the tier a build can fail on; a pair alone is not enough, because the detector
 must also decide from something other than the test's own record call. HikariCP joins the corpus
@@ -170,7 +170,7 @@ above, and the correct idioms the happens-before model does not see yet are list
 with the reason, so that a fix flips them visibly.
 
 The library agent pairs put the woven JDK call inside Guava, Jackson, HikariCP, Spring, commons-lang3
-or Groovy instead of the test file, so 21 of the 74 agent-fed detectors are measured on a call site
+or Groovy instead of the test file, so 21 of the 84 agent-fed detectors are measured on a call site
 nobody here compiled; `EXPLICIT_GC`, `COMPLETABLE_FUTURE_OBTRUDE_ABUSE`, `MISSED_SIGNAL`,
 `ABA_PROBLEM`, `SYNCHRONIZED_NON_FINAL`, `CONCURRENT_MAP_CHECK_THEN_ACT`, `EXECUTOR_SHUTDOWN`,
 `FUTURE_IGNORED`, the three `CompletableFuture` detectors, the two interrupt detectors and
@@ -445,7 +445,7 @@ After the run, the **detector registry** analyses what was observed and reports 
 
 ## Detectors
 
-169 detectors. A bare `@AsyncTest` runs the curated `ESSENTIALS` preset; one flag turns on every detector, or cherry-pick:
+179 detectors. A bare `@AsyncTest` runs the curated `ESSENTIALS` preset; one flag turns on every detector, or cherry-pick:
 
 ```java
 // The default: Preset.ESSENTIALS, 12 high-signal detectors
@@ -457,9 +457,17 @@ After the run, the **detector registry** analyses what was observed and reports 
 // Everything on except false sharing (too slow for this suite)
 @AsyncTest(detectAll = true, excludes = { DetectorType.FALSE_SHARING })
 
+// The default plus a domain: virtual threads, I/O and resources, crypto or Kotlin
+@AsyncTest(presets = {Preset.ESSENTIALS, Preset.VIRTUAL_THREADS})
+
+// A build gate: the detectors whose finding is a defect, and nothing that only asks you to look
+@AsyncTest(preset = Preset.CI_GATE, failOn = FailOn.HIGH)
+
 // Explicit opt-in
 @AsyncTest(includes = {DetectorType.DEADLOCKS, DetectorType.RACE_CONDITIONS})
 ```
+
+What each preset holds: [docs/usage/configuration-options.md](docs/usage/configuration-options.md#presets).
 
 To turn every detector on for a whole run without editing annotations, for an audit or a nightly
 job, pass `-Dasync-test.detectAll=true` (`mvn test -Dasync-test.detectAll=true`; in Gradle,
@@ -467,7 +475,7 @@ job, pass `-Dasync-test.detectAll=true` (`mvn test -Dasync-test.detectAll=true`;
 on every `@AsyncTest`: `includes` still select exactly their list and `excludes` still apply.
 
 **What feeds them.** Four read the JVM and the harness directly and need no configuration at
-all. With the agent attached that becomes 78, because the woven streams carry what 74 more
+all. With the agent attached that becomes 88, because the woven streams carry what 84 more
 detectors need without a line of instrumentation. The remaining 90 observe what the test body
 records explicitly through `AsyncTestContext`, and the catalog says which of three reasons
 keeps each of them there. When a detector is
@@ -522,6 +530,7 @@ Full parameter reference: [docs/USAGE.md](docs/USAGE.md)
     useVirtualThreads = true,                // Java 21+ virtual threads
     virtualThreadStressMode = "HIGH",        // OFF / LOW / MEDIUM / HIGH / EXTREME
     preset       = Preset.ESSENTIALS,        // curated detector bundle (overrides detectAll)
+    presets      = {},                       // OR: several bundles added up
     detectAll    = true,                     // legacy umbrella when preset = ALL
     includes     = { DetectorType.DEADLOCKS },      // OR: exactly these detectors, nothing else
     excludes     = { DetectorType.FALSE_SHARING },  // prune even from a preset/includes
@@ -531,7 +540,8 @@ Full parameter reference: [docs/USAGE.md](docs/USAGE.md)
     controlledSchedule = false,              // true: the seed decides the interleaving too
     scheduleDepth = 3,                       // controlledSchedule: random switches per round, plus one
     perturb      = false,                    // true: pause a worker inside check-then-act windows
-    injectInterrupts = false                 // true: interrupt a waiting worker, fail if it is lost
+    injectInterrupts = false,                // true: interrupt a waiting worker, fail if it is lost
+    uninstrumentedRounds = 0                 // agent: this many extra rounds without its code
 )
 ```
 
@@ -542,7 +552,8 @@ Full parameter reference: [docs/USAGE.md](docs/USAGE.md)
 | `invocations` | 100 | Number of barrier rounds |
 | `timeoutMs` | 5000 | Whole-test timeout (ms) |
 | `useVirtualThreads` | true | Use `Thread.ofVirtual()` (Java 21+). Set `false` for a body that spins while it waits |
-| `preset` | `Preset.ESSENTIALS` | Curated bundle: `ESSENTIALS` / `ALL` / `STRICT` / `CI_FAST` / `NONE` |
+| `preset` | `Preset.ESSENTIALS` | Curated bundle: `ESSENTIALS` / `ALL` / `STRICT` / `CI_FAST` / `NONE`, and since 1.18.0 `CI_GATE` / `VIRTUAL_THREADS` / `IO_AND_RESOURCES` / `CRYPTO_AND_SECURITY` / `KOTLIN` |
+| `presets` | `{}` | Several bundles added up; takes the place of `preset` when non-empty, so name `ESSENTIALS` to keep it (1.18.0+) |
 | `detectAll` | false | Enable every detector, whatever `preset` says (`includes` still wins) |
 | `includes` | `{}` | Enable exactly these detectors — overrides `preset`/`detectAll` when non-empty |
 | `excludes` | `{}` | Detectors to skip — layers on top of any preset or `includes` and wins on conflict |
@@ -554,6 +565,7 @@ Full parameter reference: [docs/USAGE.md](docs/USAGE.md)
 | `scheduleDepth` | 3 | Under `controlledSchedule`, a round makes `scheduleDepth - 1` random switches of its own. 4 reaches a window that needs one worker switched out twice; a higher depth is not better in general. A seed replays only at its own depth (1.17.0+) |
 | `perturb` | false | Pause a worker, or a thread or pool task it starts (agent with `collections=true`), for 20 µs to 1 ms inside a race window (a woven write after the same worker's read of that field, a map key's write after its read with `collections=true`, or `AsyncTestContext.schedulePoint()`) while the others run on; at most 3 pauses per body, and a shared budget of 3 per worker for the threads and tasks the workers start. Not combinable with `controlledSchedule` (1.15.2+) |
 | `injectInterrupts` | false | Interrupt one worker per round while it waits in its body, and fail the round when the body returns normally with the flag cleared (the interrupt was lost). Throwing, or returning with the flag set, passes. A run that interrupted nobody fails. With the agent, a `Callable` or `Supplier` the worker hands to a JDK executor is interrupted in alternate rounds and fails when it returns its value with the flag cleared (1.17.0+). Not combinable with `controlledSchedule` or `perturb` (1.15.2+) |
+| `uninstrumentedRounds` | 0 | Extra rounds after the others, with the agent's code out of the classes: it slows them down, which can hide a race the test's own assertions catch. No detector judges these rounds. `-Dasync-test.uninstrumentedRounds=N` sets it for every test. [Why and when](docs/usage/results-and-practices.md#when-the-agent-hides-the-race) (1.18.0+) |
 
 `@AsyncTest` can also be placed on a **class** (shared config for all `@TestTemplate`
 methods; method-level `@AsyncTest` wins) or on an **annotation** to compose reusable

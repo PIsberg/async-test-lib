@@ -75,7 +75,19 @@ class DetectorTrustCoverageTest {
                     "se.deversity.asynctest.diagnostics.DetectorAccuracyEvalTest#deadlockDetectorStaysSilentOnOrderedLocking")),
             entry(DetectorType.COMPLETABLE_FUTURE_COMPLETION_LEAKS, List.of(
                     "se.deversity.asynctest.diagnostics.DetectorAccuracyEvalTest#completionLeakDetectorFiresOnAFutureThatIsNeverCompleted",
-                    "se.deversity.asynctest.diagnostics.DetectorAccuracyEvalTest#completionLeakDetectorStaysSilentWhenTheFutureIsCompleted"))
+                    "se.deversity.asynctest.diagnostics.DetectorAccuracyEvalTest#completionLeakDetectorStaysSilentWhenTheFutureIsCompleted")),
+            entry(DetectorType.UNMODIFIABLE_VIEW_BACKING_MUTATION, List.of(
+                    "se.deversity.asynctest.diagnostics.DetectorAccuracyEvalTest#unmodifiableViewBackingMutationFiresWithoutALock",
+                    "se.deversity.asynctest.diagnostics.DetectorAccuracyEvalTest#unmodifiableViewBackingMutationStaysSilentUnderOneLock")),
+            entry(DetectorType.CLEANER_SELF_REFERENCE_LEAK, List.of(
+                    "se.deversity.asynctest.diagnostics.DetectorAccuracyEvalTest#cleanerSelfReferenceLeakFiresOnAnActionThatHoldsItsObject",
+                    "se.deversity.asynctest.diagnostics.DetectorAccuracyEvalTest#cleanerSelfReferenceLeakStaysSilentOnAnActionThatDoesNot")),
+            entry(DetectorType.SHARED_SSL_ENGINE, List.of(
+                    "se.deversity.asynctest.diagnostics.DetectorAccuracyEvalTest#sharedSslEngineFiresOnTwoThreadsThatWrap",
+                    "se.deversity.asynctest.diagnostics.DetectorAccuracyEvalTest#sharedSslEngineStaysSilentUnderOneLock")),
+            entry(DetectorType.ATOMIC_REFERENCE_VALUE_IDENTITY_CAS, List.of(
+                    "se.deversity.asynctest.diagnostics.DetectorAccuracyEvalTest#atomicReferenceValueIdentityCasFiresOnANewBox",
+                    "se.deversity.asynctest.diagnostics.DetectorAccuracyEvalTest#atomicReferenceValueIdentityCasStaysSilentOnTheObjectRead"))
     );
     /** Source of truth for what each detector type constructs: the registry's factory table (#916). */
     private static final String REGISTRY =

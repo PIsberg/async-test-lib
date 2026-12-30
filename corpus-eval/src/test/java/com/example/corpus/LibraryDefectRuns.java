@@ -72,6 +72,16 @@ final class LibraryDefectRuns {
 
     private static volatile Count count = new Count();
 
+    /**
+     * {@return the rounds of a race that nothing in the body forces}: {@code compared} in the usefulness
+     * comparison, whose tables were measured with that many, and 3,000 for the pinned test. A run ends at its
+     * first failure, so the extra ones cost time only when the race is late. The faster the library, the later it
+     * is: since a suite no longer makes the stamps grow (#2342), 300 rounds missed one in 3 of 17 CI jobs (#2351).
+     */
+    static int roundsUntilItRaces(int compared) {
+        return counting ? compared : 3000;
+    }
+
     /** Starts a new count, before the next test method. */
     static void resetCount() {
         count = new Count();

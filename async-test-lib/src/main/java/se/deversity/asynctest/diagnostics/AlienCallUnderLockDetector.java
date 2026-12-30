@@ -218,14 +218,15 @@ public final class AlienCallUnderLockDetector
     }
 
     /**
-     * A woven lock acquisition, charged to the calling thread's open woven frame if it has one.
+     * A woven lock acquisition, charged to the calling thread's open woven frame if it has one. The stand-in for the lock
+     * of a map's bin is none: a listener that counts in a {@code ConcurrentHashMap} can wait for nobody there.
      *
      * @param lock the monitor or lock just taken; {@code null} records nothing
      */
     @API(status = Status.INTERNAL)
     public static void wovenLockAcquired(@Nullable Object lock) {
         AlienCallUnderLockDetector d = wovenDetector();
-        if (d != null && lock != null) {
+        if (d != null && lock != null && !AtomicMapUpdateTokens.isToken(lock)) {
             d.lockAcquired(lock, true);
         }
     }

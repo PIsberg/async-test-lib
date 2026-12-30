@@ -21,7 +21,9 @@ import org.jspecify.annotations.Nullable;
 
 import se.deversity.asynctest.AgentHandOffHooks.Handed;
 import se.deversity.asynctest.AgentHandOffHooks.Submissions;
+import se.deversity.asynctest.diagnostics.CompletableFutureCompleteUnderLockDetector;
 import se.deversity.asynctest.diagnostics.HappensBefore;
+import se.deversity.asynctest.diagnostics.HeldLocks;
 import se.deversity.asynctest.diagnostics.WeakInstances;
 
 /**
@@ -651,6 +653,9 @@ final class FinishedFutures {
         /** Whether the call is a {@code cancel}. */
         private boolean cancels;
 
+        /** Watches the dependents the call runs under a lock of its thread; {@code null} when it holds none. */
+        private CompletableFutureCompleteUnderLockDetector.@Nullable Completing underLock;
+
         /** The same for the threads that the call interrupts. */
         private List<HappensBefore.Withdrawable> interrupts = List.of();
 
@@ -740,8 +745,24 @@ final class FinishedFutures {
             return new Completion(future, null, true);
         }
 
+        /**
+         * {@return this call, the dependents it is about to run on this thread watched if the thread holds a lock}
+         * Outside any lock this costs one field read (#2327).
+         *
+         * @param operation the call, for the report
+         */
+        Completion watching(String operation) {
+            if (future instanceof CompletableFuture && HeldLocks.anyHeld()) {
+                underLock = AgentHandOffHooks.completingUnderLock(operation);
+            }
+            return this;
+        }
+
         /** Called once the call returned or threw. */
         void returned(boolean saysItDid) {
+            if (underLock != null) {
+                underLock.end();
+            }
             if (future == null) {
                 return;
             }

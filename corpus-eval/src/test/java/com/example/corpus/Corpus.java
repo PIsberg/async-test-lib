@@ -2084,6 +2084,145 @@ final class Corpus {
                     RecordingSubject.Expectation.MUST_STAY_SILENT,
                     "the same check and write under one lock: the second thread finds the file"),
 
+            new RecordingSubject("agent_concurrentHashMap_functionSleeps", JDK,
+                    "java.util.concurrent.ConcurrentHashMap",
+                    DetectorType.CONCURRENT_MAP_BLOCKING_COMPUTE, Contract.THREAD_SAFE,
+                    RecordingSubject.Expectation.MUST_FIRE,
+                    "the function of computeIfAbsent sleeps, on a map every thread computes on. Nothing "
+                            + "is recorded: the woven computeIfAbsent and sleep are the feed (#2325)",
+                    IssueSeverity.HIGH),
+
+            new RecordingSubject("agent_concurrentHashMap_sleepsBeforeTheCall", JDK,
+                    "java.util.concurrent.ConcurrentHashMap",
+                    DetectorType.CONCURRENT_MAP_BLOCKING_COMPUTE, Contract.THREAD_SAFE,
+                    RecordingSubject.Expectation.MUST_STAY_SILENT,
+                    "the same sleep before the call, which then only stores the value"),
+
+            new RecordingSubject("agent_completableFuture_completedUnderTheLock", JDK,
+                    "java.util.concurrent.CompletableFuture",
+                    DetectorType.COMPLETABLE_FUTURE_COMPLETE_UNDER_LOCK, Contract.THREAD_SAFE,
+                    RecordingSubject.Expectation.MUST_FIRE,
+                    "complete inside a synchronized block, and the thenAccept it runs takes another lock. "
+                            + "Nothing is recorded: the woven calls are the feed (#2327)",
+                    IssueSeverity.HIGH),
+
+            new RecordingSubject("agent_completableFuture_completedAfterTheLock", JDK,
+                    "java.util.concurrent.CompletableFuture",
+                    DetectorType.COMPLETABLE_FUTURE_COMPLETE_UNDER_LOCK, Contract.THREAD_SAFE,
+                    RecordingSubject.Expectation.MUST_STAY_SILENT,
+                    "the same complete and the same thenAccept, after the block"),
+
+            new RecordingSubject("agent_unmodifiableList_readWhileItsListChanges", JDK,
+                    "java.util.Collections$UnmodifiableRandomAccessList",
+                    DetectorType.UNMODIFIABLE_VIEW_BACKING_MUTATION, Contract.NOT_THREAD_SAFE,
+                    RecordingSubject.Expectation.MUST_FIRE,
+                    "a get through Collections.unmodifiableList and a set on the ArrayList behind it, with "
+                            + "no lock. Nothing is recorded: the woven calls are the feed (#2323)",
+                    IssueSeverity.HIGH),
+
+            new RecordingSubject("agent_unmodifiableList_readUnderTheListsLock", JDK,
+                    "java.util.Collections$UnmodifiableRandomAccessList",
+                    DetectorType.UNMODIFIABLE_VIEW_BACKING_MUTATION, Contract.NOT_THREAD_SAFE,
+                    RecordingSubject.Expectation.MUST_STAY_SILENT,
+                    "the same get and the same set, both with the list's monitor held"),
+
+            new RecordingSubject("agent_contextClassLoader_leftOnAPoolThread", JDK,
+                    "java.lang.Thread",
+                    DetectorType.THREAD_CONTEXT_CLASSLOADER_LEAK, Contract.THREAD_SAFE,
+                    RecordingSubject.Expectation.MUST_FIRE,
+                    "a task on a fixed pool sets the context class loader of its thread and ends. Nothing is "
+                            + "recorded: the task and the call are woven (#2326)",
+                    IssueSeverity.HIGH),
+
+            new RecordingSubject("agent_contextClassLoader_putBackByTheTask", JDK,
+                    "java.lang.Thread",
+                    DetectorType.THREAD_CONTEXT_CLASSLOADER_LEAK, Contract.THREAD_SAFE,
+                    RecordingSubject.Expectation.MUST_STAY_SILENT,
+                    "the same task, with the old class loader put back in a finally"),
+
+            new RecordingSubject("agent_cleanerAction_holdsItsObject", JDK,
+                    "java.lang.ref.Cleaner",
+                    DetectorType.CLEANER_SELF_REFERENCE_LEAK, Contract.THREAD_SAFE,
+                    RecordingSubject.Expectation.MUST_FIRE,
+                    "an object is registered with a Cleaner under a method reference to itself. Nothing is "
+                            + "recorded: Cleaner.register is woven (#2324)",
+                    IssueSeverity.HIGH),
+
+            new RecordingSubject("agent_cleanerAction_holdsOnlyTheHandle", JDK,
+                    "java.lang.ref.Cleaner",
+                    DetectorType.CLEANER_SELF_REFERENCE_LEAK, Contract.THREAD_SAFE,
+                    RecordingSubject.Expectation.MUST_STAY_SILENT,
+                    "the same object under an action that holds the handle and nothing else"),
+
+            new RecordingSubject("agent_sslEngine_wrapsOnManyThreads", JDK,
+                    "javax.net.ssl.SSLEngine",
+                    DetectorType.SHARED_SSL_ENGINE, Contract.NOT_THREAD_SAFE,
+                    RecordingSubject.Expectation.MUST_FIRE,
+                    "every thread wraps with one engine. Nothing is recorded: the call is woven (#2328)",
+                    IssueSeverity.HIGH),
+
+            new RecordingSubject("agent_sslEngine_wrapsUnderALock", JDK,
+                    "javax.net.ssl.SSLEngine",
+                    DetectorType.SHARED_SSL_ENGINE, Contract.NOT_THREAD_SAFE,
+                    RecordingSubject.Expectation.MUST_STAY_SILENT,
+                    "the same calls, under one lock that covers the queue of records as well"),
+
+            new RecordingSubject("agent_lockSupport_parkedWithALock", JDK,
+                    "java.util.concurrent.locks.LockSupport",
+                    DetectorType.LOCK_SUPPORT_MISUSE, Contract.THREAD_SAFE,
+                    RecordingSubject.Expectation.MUST_FIRE,
+                    "a thread parks for a moment inside a ReentrantLock. Nothing is recorded: the lock and the "
+                            + "park are woven (#2331)",
+                    IssueSeverity.MEDIUM),
+
+            new RecordingSubject("agent_lockSupport_parkedAfterReleasing", JDK,
+                    "java.util.concurrent.locks.LockSupport",
+                    DetectorType.LOCK_SUPPORT_MISUSE, Contract.THREAD_SAFE,
+                    RecordingSubject.Expectation.MUST_STAY_SILENT,
+                    "the same park, after the lock was released"),
+
+            new RecordingSubject("agent_atomicReference_swapExpectsANewBox", JDK,
+                    "java.util.concurrent.atomic.AtomicReference",
+                    DetectorType.ATOMIC_REFERENCE_VALUE_IDENTITY_CAS, Contract.THREAD_SAFE,
+                    RecordingSubject.Expectation.MUST_FIRE,
+                    "a swap expects the number 1000, boxed for the call. Nothing is recorded: the swap is woven (#2332)",
+                    IssueSeverity.HIGH),
+
+            new RecordingSubject("agent_atomicReference_swapExpectsWhatItRead", JDK,
+                    "java.util.concurrent.atomic.AtomicReference",
+                    DetectorType.ATOMIC_REFERENCE_VALUE_IDENTITY_CAS, Contract.THREAD_SAFE,
+                    RecordingSubject.Expectation.MUST_STAY_SILENT,
+                    "all threads store an equal number in turn, each expecting the object it read: some swaps lose to "
+                            + "an equal value, and the loop is right"),
+
+            new RecordingSubject("agent_classLoader_sharedAndNotRegistered", JDK,
+                    "java.lang.ClassLoader",
+                    DetectorType.NON_PARALLEL_CAPABLE_CLASSLOADER, Contract.THREAD_SAFE,
+                    RecordingSubject.Expectation.MUST_FIRE,
+                    "every thread loads a class with one loader that never registered as parallel capable. Nothing is "
+                            + "recorded: loadClass is woven (#2329)",
+                    IssueSeverity.MEDIUM),
+
+            new RecordingSubject("agent_classLoader_sharedAndRegistered", JDK,
+                    "java.lang.ClassLoader",
+                    DetectorType.NON_PARALLEL_CAPABLE_CLASSLOADER, Contract.THREAD_SAFE,
+                    RecordingSubject.Expectation.MUST_STAY_SILENT,
+                    "the same with a loader that did"),
+
+            new RecordingSubject("agent_shutdownHook_leftRegistered", JDK,
+                    "java.lang.Runtime",
+                    DetectorType.SHUTDOWN_HOOK_MISUSE, Contract.THREAD_SAFE,
+                    RecordingSubject.Expectation.MUST_FIRE,
+                    "each body registers a shutdown hook and leaves it there. Nothing is recorded: addShutdownHook is "
+                            + "woven (#2330)",
+                    IssueSeverity.MEDIUM),
+
+            new RecordingSubject("agent_shutdownHook_removedAgain", JDK,
+                    "java.lang.Runtime",
+                    DetectorType.SHUTDOWN_HOOK_MISUSE, Contract.THREAD_SAFE,
+                    RecordingSubject.Expectation.MUST_STAY_SILENT,
+                    "the same, and each body removes its own"),
+
             new RecordingSubject("agent_zipFile_readAfterAnotherWorkerClosedIt", JDK, "java.util.zip.ZipFile",
                     DetectorType.CONCURRENT_CLOSE_RACE, Contract.THREAD_SAFE,
                     RecordingSubject.Expectation.MUST_FIRE,
@@ -3933,6 +4072,141 @@ final class Corpus {
                     RecordingSubject.Expectation.MUST_STAY_SILENT,
                     "the same check, write and records under one lock. The second thread finds the file, "
                             + "so the pair separates on whether the check still held"),
+
+            new RecordingSubject("recorded_concurrentHashMap_functionBlocks", JDK,
+                    "java.util.concurrent.ConcurrentHashMap",
+                    DetectorType.CONCURRENT_MAP_BLOCKING_COMPUTE, Contract.THREAD_SAFE,
+                    RecordingSubject.Expectation.MUST_FIRE,
+                    "a remote call is recorded inside the function of computeIfAbsent, on a map every "
+                            + "thread computes on. The map keeps the key's bin locked for it",
+                    IssueSeverity.HIGH),
+
+            new RecordingSubject("recorded_concurrentHashMap_blocksBeforeTheCall", JDK,
+                    "java.util.concurrent.ConcurrentHashMap",
+                    DetectorType.CONCURRENT_MAP_BLOCKING_COMPUTE, Contract.THREAD_SAFE,
+                    RecordingSubject.Expectation.MUST_STAY_SILENT,
+                    "the same record on the same map, before the call. The pair separates on whether the "
+                            + "map's own method is on the stack"),
+
+            new RecordingSubject("recorded_completableFuture_completedUnderTheLock", JDK,
+                    "java.util.concurrent.CompletableFuture",
+                    DetectorType.COMPLETABLE_FUTURE_COMPLETE_UNDER_LOCK, Contract.THREAD_SAFE,
+                    RecordingSubject.Expectation.MUST_FIRE,
+                    "a real complete inside a synchronized block runs a thenAccept that records a remote "
+                            + "call",
+                    IssueSeverity.HIGH),
+
+            new RecordingSubject("recorded_completableFuture_completedAfterTheLock", JDK,
+                    "java.util.concurrent.CompletableFuture",
+                    DetectorType.COMPLETABLE_FUTURE_COMPLETE_UNDER_LOCK, Contract.THREAD_SAFE,
+                    RecordingSubject.Expectation.MUST_STAY_SILENT,
+                    "the same records, after the block. The pair separates on whether the thread holds "
+                            + "the lock it names"),
+
+            new RecordingSubject("recorded_unmodifiableMap_readWhileItsMapChanges", JDK,
+                    "java.util.Collections$UnmodifiableMap",
+                    DetectorType.UNMODIFIABLE_VIEW_BACKING_MUTATION, Contract.NOT_THREAD_SAFE,
+                    RecordingSubject.Expectation.MUST_FIRE,
+                    "every worker records a write of the HashMap and a read of the unmodifiable view of it",
+                    IssueSeverity.HIGH),
+
+            new RecordingSubject("recorded_unmodifiableMap_readUnderTheMapsLock", JDK,
+                    "java.util.Collections$UnmodifiableMap",
+                    DetectorType.UNMODIFIABLE_VIEW_BACKING_MUTATION, Contract.NOT_THREAD_SAFE,
+                    RecordingSubject.Expectation.MUST_STAY_SILENT,
+                    "the same records with the map's monitor held, which the detector asks for itself"),
+
+            new RecordingSubject("recorded_contextClassLoader_leftByTheTask", JDK,
+                    "java.lang.Thread",
+                    DetectorType.THREAD_CONTEXT_CLASSLOADER_LEAK, Contract.THREAD_SAFE,
+                    RecordingSubject.Expectation.MUST_FIRE,
+                    "a recorded task sets the context class loader of the worker, which has it when the task "
+                            + "is over",
+                    IssueSeverity.HIGH),
+
+            new RecordingSubject("recorded_contextClassLoader_putBackByTheTask", JDK,
+                    "java.lang.Thread",
+                    DetectorType.THREAD_CONTEXT_CLASSLOADER_LEAK, Contract.THREAD_SAFE,
+                    RecordingSubject.Expectation.MUST_STAY_SILENT,
+                    "the same records, with the old one put back before the task is over"),
+
+            new RecordingSubject("recorded_cleanerAction_holdsItsObject", JDK,
+                    "java.lang.ref.Cleaner",
+                    DetectorType.CLEANER_SELF_REFERENCE_LEAK, Contract.THREAD_SAFE,
+                    RecordingSubject.Expectation.MUST_FIRE,
+                    "a recorded registration whose action is a lambda over the registered object",
+                    IssueSeverity.HIGH),
+
+            new RecordingSubject("recorded_cleanerAction_holdsNothing", JDK,
+                    "java.lang.ref.Cleaner",
+                    DetectorType.CLEANER_SELF_REFERENCE_LEAK, Contract.THREAD_SAFE,
+                    RecordingSubject.Expectation.MUST_STAY_SILENT,
+                    "the same record, with a lambda over the text instead of the object"),
+
+            new RecordingSubject("recorded_sslEngine_wrappedOnManyThreads", JDK,
+                    "javax.net.ssl.SSLEngine",
+                    DetectorType.SHARED_SSL_ENGINE, Contract.NOT_THREAD_SAFE,
+                    RecordingSubject.Expectation.MUST_FIRE,
+                    "a recorded wrap of one engine on every worker",
+                    IssueSeverity.HIGH),
+
+            new RecordingSubject("recorded_sslEngine_wrappedUnderItsMonitor", JDK,
+                    "javax.net.ssl.SSLEngine",
+                    DetectorType.SHARED_SSL_ENGINE, Contract.NOT_THREAD_SAFE,
+                    RecordingSubject.Expectation.MUST_STAY_SILENT,
+                    "the same record, inside the monitor of the engine"),
+
+            new RecordingSubject("recorded_lockSupport_parkedInsideAMonitor", JDK,
+                    "java.util.concurrent.locks.LockSupport",
+                    DetectorType.LOCK_SUPPORT_MISUSE, Contract.THREAD_SAFE,
+                    RecordingSubject.Expectation.MUST_FIRE,
+                    "a recorded park, in the monitor it names",
+                    IssueSeverity.MEDIUM),
+
+            new RecordingSubject("recorded_lockSupport_parkedOutsideTheMonitor", JDK,
+                    "java.util.concurrent.locks.LockSupport",
+                    DetectorType.LOCK_SUPPORT_MISUSE, Contract.THREAD_SAFE,
+                    RecordingSubject.Expectation.MUST_STAY_SILENT,
+                    "the same record, naming a monitor the thread is not in"),
+
+            new RecordingSubject("recorded_atomicReference_swapExpectsAnUnknownObject", JDK,
+                    "java.util.concurrent.atomic.AtomicReference",
+                    DetectorType.ATOMIC_REFERENCE_VALUE_IDENTITY_CAS, Contract.THREAD_SAFE,
+                    RecordingSubject.Expectation.MUST_FIRE,
+                    "a recorded swap that a number boxed for the call lost",
+                    IssueSeverity.HIGH),
+
+            new RecordingSubject("recorded_atomicReference_swapExpectsAKnownObject", JDK,
+                    "java.util.concurrent.atomic.AtomicReference",
+                    DetectorType.ATOMIC_REFERENCE_VALUE_IDENTITY_CAS, Contract.THREAD_SAFE,
+                    RecordingSubject.Expectation.MUST_STAY_SILENT,
+                    "the same record for an object that was read from the reference"),
+
+            new RecordingSubject("recorded_classLoader_sharedAndNotRegistered", JDK,
+                    "java.lang.ClassLoader",
+                    DetectorType.NON_PARALLEL_CAPABLE_CLASSLOADER, Contract.THREAD_SAFE,
+                    RecordingSubject.Expectation.MUST_FIRE,
+                    "recorded loads of all threads with a URLClassLoader subclass that did not register itself",
+                    IssueSeverity.MEDIUM),
+
+            new RecordingSubject("recorded_classLoader_sharedAndRegistered", JDK,
+                    "java.lang.ClassLoader",
+                    DetectorType.NON_PARALLEL_CAPABLE_CLASSLOADER, Contract.THREAD_SAFE,
+                    RecordingSubject.Expectation.MUST_STAY_SILENT,
+                    "the same with a URLClassLoader, which is registered"),
+
+            new RecordingSubject("recorded_shutdownHook_leftRegistered", JDK,
+                    "java.lang.Runtime",
+                    DetectorType.SHUTDOWN_HOOK_MISUSE, Contract.THREAD_SAFE,
+                    RecordingSubject.Expectation.MUST_FIRE,
+                    "a recorded registration in each body, and no removal",
+                    IssueSeverity.MEDIUM),
+
+            new RecordingSubject("recorded_shutdownHook_removedAgain", JDK,
+                    "java.lang.Runtime",
+                    DetectorType.SHUTDOWN_HOOK_MISUSE, Contract.THREAD_SAFE,
+                    RecordingSubject.Expectation.MUST_STAY_SILENT,
+                    "the same with one"),
 
             // --- AtomicNonAtomicUpdate: each operation is atomic and the pair is not, which is
             //     the same shape as the ConcurrentMap check-then-act row one type down.

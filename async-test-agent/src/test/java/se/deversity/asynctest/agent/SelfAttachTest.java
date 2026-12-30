@@ -60,8 +60,8 @@ class SelfAttachTest {
 
         // Load the holder but NOT the type its field signature names. Resolving a field
         // descriptor is deferred to first use, so LoadedDuringAttachBean is still unloaded
-        // here; the attach below is what loads it, from inside its own retransformation
-        // pass. See classLoadedByTheAttachItself_isStillWoven().
+        // here. Describing the holder by reflection would load it, from inside the attach's own
+        // retransformation pass. See classLoadedByTheAttachItself_isStillWoven().
         SignatureHolderBean holder = new SignatureHolderBean();
         holder.setValue(holder.getValue() + 1);
 
@@ -117,17 +117,18 @@ class SelfAttachTest {
     }
 
     /**
-     * The window issue #321 named: a class the attach itself loads must still be woven.
+     * The window issue #321 named: a class that a loaded one names must be woven, whoever loads it.
      *
      * <p>{@code SelfAttachTest}'s other two cases cover the two sets everyone thinks about -
      * loaded before the attach, and loaded after it. This is the third, and it is the one that
-     * was silently empty. Byte Buddy describes an already-loaded class through the reflection
+     * was silently empty. Byte Buddy described an already-loaded class through the reflection
      * API, which eagerly resolves its field and method signature types, so describing
-     * {@code SignatureHolderBean} during the pass loads {@code LoadedDuringAttachBean}. That
-     * load happens on the attaching thread while {@code doInstall} holds the circularity lock,
+     * {@code SignatureHolderBean} during the pass loaded {@code LoadedDuringAttachBean}. That
+     * load happened on the attaching thread while {@code doInstall} holds the circularity lock,
      * and the transformer answers such a load with no transformation and no listener callback
      * at all - while the pass's own snapshot of the loaded classes, taken before that type
-     * existed, means retransformation never revisits it either.
+     * existed, meant retransformation never revisited it either. {@link WovenFromBytes} now
+     * describes the holder without loading its partner, which is woven when it loads below.
      *
      * <p>The cost was measured rather than imagined: in {@code corpus-eval}, running its two
      * test classes in the other order took detection of documented-unsafe subjects from 20 of
@@ -151,12 +152,12 @@ class SelfAttachTest {
         beanClass.getMethod("setValue", int.class).invoke(bean, 11);
 
         assertTrue(latch.await(2, TimeUnit.SECONDS),
-                "a class loaded by the retransformation pass itself must still be woven. It is "
-                        + "in neither weaving path's set by default: not in the pass's snapshot, "
-                        + "and declined without a listener callback by load-time weaving because "
-                        + "it loads on the attaching thread inside the circularity lock. "
-                        + "RedefinitionStrategy.DiscoveryStrategy.Reiterating is what re-queries "
-                        + "the loaded set and picks it up");
+                "a class that a loaded one names must be woven. If the retransformation pass "
+                        + "loads it, it is in neither weaving path's set by default: not in the "
+                        + "pass's snapshot, and declined without a listener callback by load-time "
+                        + "weaving because it loads on the attaching thread inside the circularity "
+                        + "lock. WovenFromBytes keeps the pass from loading it, and "
+                        + "DiscoveryStrategy.Reiterating would pick it up");
         assertTrue(events.contains("com.example.agentfixture.LoadedDuringAttachBean.setValue:true"),
                 "expected the setter identifier of the type the attach loaded; got " + events);
     }

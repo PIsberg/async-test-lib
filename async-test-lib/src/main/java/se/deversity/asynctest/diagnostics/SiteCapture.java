@@ -96,6 +96,7 @@ public final class SiteCapture {
             "se.deversity.asynctest.telemetry.ReferenceSwaps",
             "se.deversity.asynctest.telemetry.PublishingUpdates",
             "se.deversity.asynctest.MapWalkHooks",
+            "se.deversity.asynctest.BlockingPlaces",
             "se.deversity.asynctest.LentPipeline",
             "se.deversity.asynctest.ReceivingIterators",
             "se.deversity.asynctest.EndedPools",
@@ -107,6 +108,7 @@ public final class SiteCapture {
     /** Helpers that detectors capture a place through, skipped as the {@link #HOOK_CLASSES} are (#1727). */
     private static final String[] FRAMEWORK_CLASSES = {
             "se.deversity.asynctest.diagnostics.AccessSites",
+            "se.deversity.asynctest.diagnostics.HeldLocks",
             "se.deversity.asynctest.diagnostics.LostStopFlags",
             "se.deversity.asynctest.diagnostics.StaleWriteBack",
             "se.deversity.asynctest.diagnostics.SnapshotThenClear",

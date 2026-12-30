@@ -29,6 +29,7 @@ import se.deversity.asynctest.diagnostics.CyclicBarrierDetector;
 import se.deversity.asynctest.diagnostics.DeadlockDetector;
 import se.deversity.asynctest.diagnostics.DaemonThreadHygieneDetector;
 import se.deversity.asynctest.diagnostics.DeprecatedThreadApiDetector;
+import se.deversity.asynctest.diagnostics.DetectorTrust;
 import se.deversity.asynctest.diagnostics.DoubleCheckedLockingDetector;
 import se.deversity.asynctest.diagnostics.ExchangerDetector;
 import se.deversity.asynctest.diagnostics.ExecutorShutdownDetector;
@@ -178,6 +179,16 @@ import se.deversity.asynctest.diagnostics.DiscardedTaskFutureDetector;
 import se.deversity.asynctest.diagnostics.SharedServiceLoaderDetector;
 import se.deversity.asynctest.diagnostics.UnreachableMaxPoolSizeDetector;
 import se.deversity.asynctest.diagnostics.BlockingCleanerActionDetector;
+import se.deversity.asynctest.diagnostics.ConcurrentMapBlockingComputeDetector;
+import se.deversity.asynctest.diagnostics.CompletableFutureCompleteUnderLockDetector;
+import se.deversity.asynctest.diagnostics.UnmodifiableViewBackingMutationDetector;
+import se.deversity.asynctest.diagnostics.ThreadContextClassLoaderLeakDetector;
+import se.deversity.asynctest.diagnostics.CleanerSelfReferenceLeakDetector;
+import se.deversity.asynctest.diagnostics.SharedSslEngineDetector;
+import se.deversity.asynctest.diagnostics.LockSupportMisuseDetector;
+import se.deversity.asynctest.diagnostics.AtomicReferenceValueIdentityCasDetector;
+import se.deversity.asynctest.diagnostics.NonParallelCapableClassLoaderDetector;
+import se.deversity.asynctest.diagnostics.ShutdownHookMisuseDetector;
 import se.deversity.asynctest.diagnostics.FileCheckThenActDetector;
 import se.deversity.vibetags.annotations.AIAudit;
 import se.deversity.vibetags.annotations.AICallersOnly;
@@ -196,6 +207,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.Phaser;
 import java.util.concurrent.TimeUnit;
@@ -213,7 +225,16 @@ import java.util.function.Function;
  *   <li>Public static accessor methods (the user-facing API)</li>
  * </ol>
  *
- * <p>Usage inside an {@code @AsyncTest} method:
+ * <p>With the agent attached a test body needs little of it:
+ * <ul>
+ *   <li>{@link #rendezvous()} makes the workers of a round meet, {@link #schedulePoint()} lets them be switched there;</li>
+ *   <li>{@link #holdingLock(Object)} declares a lock the library cannot see;</li>
+ *   <li>{@link #replaySeed()} seeds the body's own random choices;</li>
+ *   <li>{@link #detector(Class)} finds a detector to record into by hand. The accessors named after the detectors do the
+ *       same, one for each.</li>
+ * </ul>
+ *
+ * <p>Recording by hand, inside an {@code @AsyncTest} method:
  * <pre>{@code
  * @AsyncTest(threads = 4, includes = DetectorType.FALSE_SHARING)
  * void myTest() {
@@ -261,6 +282,9 @@ public final class AsyncTestContext {
     /** Holds detector instances; extracted to keep this class small. */
     private final DetectorRegistry registry;
 
+    /** The detectors the test named in {@code includes} and nothing has asked for yet (#2335). */
+    private final Set<DetectorType> neverAskedFor = ConcurrentHashMap.newKeySet();
+
     /**
      * The round clock the lock-aware detectors judge sharing within. Bound to each worker in
      * {@link #install}, unbound in {@link #uninstall()}, advanced by {@link #markInvocationStart()}.
@@ -283,7 +307,7 @@ public final class AsyncTestContext {
      * Ids of the threads this run's threads started through a woven {@code Thread.start} (#983).
      * Concurrent: the workers add while the pinning feed reads.
      */
-    private final java.util.Set<Long> spawnedThreadIds = ConcurrentHashMap.newKeySet();
+    private final Set<Long> spawnedThreadIds = ConcurrentHashMap.newKeySet();
 
     /**
      * The threads behind {@link #spawnedThreadIds}, held weakly so a run keeps none alive, for the
@@ -535,6 +559,16 @@ public final class AsyncTestContext {
     final @Nullable UnreachableMaxPoolSizeDetector unreachableMaxPoolSizeDetector;
     final @Nullable BlockingCleanerActionDetector blockingCleanerActionDetector;
     final @Nullable FileCheckThenActDetector fileCheckThenActDetector;
+    final @Nullable ConcurrentMapBlockingComputeDetector concurrentMapBlockingComputeDetector;
+    final @Nullable CompletableFutureCompleteUnderLockDetector completableFutureCompleteUnderLockDetector;
+    final @Nullable UnmodifiableViewBackingMutationDetector unmodifiableViewBackingMutationDetector;
+    final @Nullable ThreadContextClassLoaderLeakDetector threadContextClassLoaderLeakDetector;
+    final @Nullable CleanerSelfReferenceLeakDetector cleanerSelfReferenceLeakDetector;
+    final @Nullable SharedSslEngineDetector sharedSslEngineDetector;
+    final @Nullable LockSupportMisuseDetector lockSupportMisuseDetector;
+    final @Nullable AtomicReferenceValueIdentityCasDetector atomicReferenceValueIdentityCasDetector;
+    final @Nullable NonParallelCapableClassLoaderDetector nonParallelCapableClassLoaderDetector;
+    final @Nullable ShutdownHookMisuseDetector shutdownHookMisuseDetector;
 
     // ---- Agent-telemetry bridge target (1.7.0+) ----
     // Exposed via atomicityValidator() so se.deversity.asynctest.telemetry.TelemetryBridge
@@ -547,6 +581,7 @@ public final class AsyncTestContext {
      */
     public AsyncTestContext(AsyncTestConfig cfg) {
         this.registry = new DetectorRegistry(cfg);
+        neverAskedFor.addAll(cfg.namedDetectors());
         this.licenseMockMode = cfg.licenseMockMode;
         this.scheduleDepth = cfg.scheduleDepth;
         // Mirror registry references so package-private field access still works
@@ -723,6 +758,16 @@ public final class AsyncTestContext {
         unreachableMaxPoolSizeDetector = registry.unreachableMaxPoolSizeDetector;
         blockingCleanerActionDetector = registry.blockingCleanerActionDetector;
         fileCheckThenActDetector = registry.fileCheckThenActDetector;
+        concurrentMapBlockingComputeDetector = registry.concurrentMapBlockingComputeDetector;
+        completableFutureCompleteUnderLockDetector = registry.completableFutureCompleteUnderLockDetector;
+        unmodifiableViewBackingMutationDetector = registry.unmodifiableViewBackingMutationDetector;
+        threadContextClassLoaderLeakDetector = registry.threadContextClassLoaderLeakDetector;
+        cleanerSelfReferenceLeakDetector = registry.cleanerSelfReferenceLeakDetector;
+        sharedSslEngineDetector = registry.sharedSslEngineDetector;
+        lockSupportMisuseDetector = registry.lockSupportMisuseDetector;
+        atomicReferenceValueIdentityCasDetector = registry.atomicReferenceValueIdentityCasDetector;
+        nonParallelCapableClassLoaderDetector = registry.nonParallelCapableClassLoaderDetector;
+        shutdownHookMisuseDetector = registry.shutdownHookMisuseDetector;
         // Agent-telemetry bridge target
         atomicityValidator                     = registry.atomicityValidator;
 
@@ -1138,7 +1183,7 @@ public final class AsyncTestContext {
      * @return the started threads' ids, growing while the run goes on
      * @since 1.13.2
      */
-    public java.util.Set<Long> spawnedThreadIds() {
+    public Set<Long> spawnedThreadIds() {
         return java.util.Collections.unmodifiableSet(spawnedThreadIds);
     }
 
@@ -1232,7 +1277,7 @@ public final class AsyncTestContext {
      * @param otherRunsOverlapped whether another run was in progress at some moment of this one
      * @since 1.14.4
      */
-    public void attributeDeadlocks(java.util.Set<Long> workerThreadIds,
+    public void attributeDeadlocks(Set<Long> workerThreadIds,
                                    java.util.function.BooleanSupplier otherRunsOverlapped) {
         java.util.function.LongPredicate runThreads =
                 id -> workerThreadIds.contains(id) || spawnedThreadIds.contains(id);
@@ -1380,6 +1425,9 @@ public final class AsyncTestContext {
         SelfGuard.Scope.bind(ctx.sharingScope);
         BodyThreadFailures.enter(ctx);
         CURRENT.set(ctx);
+        if (ctx.threadContextClassLoaderLeakDetector != null) {
+            ctx.threadContextClassLoaderLeakDetector.taskStarts("The test body", true); // ended in uninstall() (#2326)
+        }
     }
 
     /**
@@ -1391,6 +1439,7 @@ public final class AsyncTestContext {
         // intersected into the next round's lockset and could silence a real finding there, so
         // the symmetry rule covers this one exactly as it covers CURRENT. The same holds for the
         // sharing scope: one left bound would file this thread's next records under a finished run.
+        ThreadContextClassLoaderLeakDetector.bodyEnds();
         HeldLocks.clear();
         WorkerSlot.clear();
         SelfGuard.Scope.unbind();
@@ -4795,6 +4844,246 @@ public final class AsyncTestContext {
     }
 
     /**
+     * Returns the {@link ShutdownHookMisuseDetector} for the current test.
+     *
+     * @throws IllegalStateException if not inside {@code @AsyncTest} or {@link DetectorType#SHUTDOWN_HOOK_MISUSE} is not enabled
+     * @since 1.18.0
+     *
+     * @return the {@link ShutdownHookMisuseDetector} for the active {@code @AsyncTest} context
+     */
+    public static ShutdownHookMisuseDetector shutdownHookMisuseDetector() {
+        return require(DetectorType.SHUTDOWN_HOOK_MISUSE, c -> c.shutdownHookMisuseDetector);
+    }
+
+    /**
+     * {@return the {@link ShutdownHookMisuseDetector} of the run the calling thread works for, or {@code null}}
+     *
+     * <p>Same null-returning contract as {@link #currentSharedCollectionDetector()}, for woven calls
+     * that do not know a test is in progress; it follows a handed task and a started thread
+     * ({@link #agentContext}) (#2330).
+     */
+    static @Nullable ShutdownHookMisuseDetector currentShutdownHookMisuseDetector() {
+        AsyncTestContext context = agentContext();
+        return context == null ? null : context.shutdownHookMisuseDetector;
+    }
+
+    /**
+     * Returns the {@link NonParallelCapableClassLoaderDetector} for the current test.
+     *
+     * @throws IllegalStateException if not inside {@code @AsyncTest} or {@link DetectorType#NON_PARALLEL_CAPABLE_CLASSLOADER} is not enabled
+     * @since 1.18.0
+     *
+     * @return the {@link NonParallelCapableClassLoaderDetector} for the active {@code @AsyncTest} context
+     */
+    public static NonParallelCapableClassLoaderDetector nonParallelCapableClassLoaderDetector() {
+        return require(DetectorType.NON_PARALLEL_CAPABLE_CLASSLOADER, c -> c.nonParallelCapableClassLoaderDetector);
+    }
+
+    /**
+     * {@return the {@link NonParallelCapableClassLoaderDetector} of the run the calling thread works for, or {@code null}}
+     *
+     * <p>Same null-returning contract as {@link #currentSharedCollectionDetector()}, for woven calls
+     * that do not know a test is in progress; it follows a handed task and a started thread
+     * ({@link #agentContext}) (#2329).
+     */
+    static @Nullable NonParallelCapableClassLoaderDetector currentNonParallelCapableClassLoaderDetector() {
+        AsyncTestContext context = agentContext();
+        return context == null ? null : context.nonParallelCapableClassLoaderDetector;
+    }
+
+    /**
+     * Returns the {@link AtomicReferenceValueIdentityCasDetector} for the current test.
+     *
+     * @throws IllegalStateException if not inside {@code @AsyncTest} or {@link DetectorType#ATOMIC_REFERENCE_VALUE_IDENTITY_CAS} is not enabled
+     * @since 1.18.0
+     *
+     * @return the {@link AtomicReferenceValueIdentityCasDetector} for the active {@code @AsyncTest} context
+     */
+    public static AtomicReferenceValueIdentityCasDetector atomicReferenceValueIdentityCasDetector() {
+        return require(DetectorType.ATOMIC_REFERENCE_VALUE_IDENTITY_CAS, c -> c.atomicReferenceValueIdentityCasDetector);
+    }
+
+    /**
+     * {@return the {@link AtomicReferenceValueIdentityCasDetector} of the run the calling thread works for, or {@code null}}
+     *
+     * <p>Same null-returning contract as {@link #currentSharedCollectionDetector()}, for woven calls
+     * that do not know a test is in progress; it follows a handed task and a started thread
+     * ({@link #agentContext}) (#2332).
+     */
+    static @Nullable AtomicReferenceValueIdentityCasDetector currentAtomicReferenceValueIdentityCasDetector() {
+        AsyncTestContext context = agentContext();
+        return context == null ? null : context.atomicReferenceValueIdentityCasDetector;
+    }
+
+    /**
+     * Returns the {@link LockSupportMisuseDetector} for the current test.
+     *
+     * @throws IllegalStateException if not inside {@code @AsyncTest} or {@link DetectorType#LOCK_SUPPORT_MISUSE} is not enabled
+     * @since 1.18.0
+     *
+     * @return the {@link LockSupportMisuseDetector} for the active {@code @AsyncTest} context
+     */
+    public static LockSupportMisuseDetector lockSupportMisuseDetector() {
+        return require(DetectorType.LOCK_SUPPORT_MISUSE, c -> c.lockSupportMisuseDetector);
+    }
+
+    /**
+     * {@return the {@link LockSupportMisuseDetector} of the run the calling thread works for, or {@code null}}
+     *
+     * <p>Same null-returning contract as {@link #currentSharedCollectionDetector()}, for woven calls
+     * that do not know a test is in progress; it follows a handed task and a started thread
+     * ({@link #agentContext}) (#2331).
+     */
+    static @Nullable LockSupportMisuseDetector currentLockSupportMisuseDetector() {
+        AsyncTestContext context = agentContext();
+        return context == null ? null : context.lockSupportMisuseDetector;
+    }
+
+    /**
+     * Returns the {@link SharedSslEngineDetector} for the current test.
+     *
+     * @throws IllegalStateException if not inside {@code @AsyncTest} or {@link DetectorType#SHARED_SSL_ENGINE} is not enabled
+     * @since 1.18.0
+     *
+     * @return the {@link SharedSslEngineDetector} for the active {@code @AsyncTest} context
+     */
+    public static SharedSslEngineDetector sharedSslEngineDetector() {
+        return require(DetectorType.SHARED_SSL_ENGINE, c -> c.sharedSslEngineDetector);
+    }
+
+    /**
+     * {@return the {@link SharedSslEngineDetector} of the run the calling thread works for, or {@code null}}
+     *
+     * <p>Same null-returning contract as {@link #currentSharedCollectionDetector()}, for woven calls
+     * that do not know a test is in progress; it follows a handed task and a started thread
+     * ({@link #agentContext}) (#2328).
+     */
+    static @Nullable SharedSslEngineDetector currentSharedSslEngineDetector() {
+        AsyncTestContext context = agentContext();
+        return context == null ? null : context.sharedSslEngineDetector;
+    }
+
+    /**
+     * Returns the {@link CleanerSelfReferenceLeakDetector} for the current test.
+     *
+     * @throws IllegalStateException if not inside {@code @AsyncTest} or {@link DetectorType#CLEANER_SELF_REFERENCE_LEAK} is not enabled
+     * @since 1.18.0
+     *
+     * @return the {@link CleanerSelfReferenceLeakDetector} for the active {@code @AsyncTest} context
+     */
+    public static CleanerSelfReferenceLeakDetector cleanerSelfReferenceLeakDetector() {
+        return require(DetectorType.CLEANER_SELF_REFERENCE_LEAK, c -> c.cleanerSelfReferenceLeakDetector);
+    }
+
+    /**
+     * {@return the {@link CleanerSelfReferenceLeakDetector} of the run the calling thread works for, or {@code null}}
+     *
+     * <p>Same null-returning contract as {@link #currentSharedCollectionDetector()}, for woven calls
+     * that do not know a test is in progress; it follows a handed task and a started thread
+     * ({@link #agentContext}) (#2324).
+     */
+    static @Nullable CleanerSelfReferenceLeakDetector currentCleanerSelfReferenceLeakDetector() {
+        AsyncTestContext context = agentContext();
+        return context == null ? null : context.cleanerSelfReferenceLeakDetector;
+    }
+
+    /**
+     * Returns the {@link ThreadContextClassLoaderLeakDetector} for the current test.
+     *
+     * @throws IllegalStateException if not inside {@code @AsyncTest} or {@link DetectorType#THREAD_CONTEXT_CLASSLOADER_LEAK} is not enabled
+     * @since 1.18.0
+     *
+     * @return the {@link ThreadContextClassLoaderLeakDetector} for the active {@code @AsyncTest} context
+     */
+    public static ThreadContextClassLoaderLeakDetector threadContextClassLoaderLeakDetector() {
+        return require(DetectorType.THREAD_CONTEXT_CLASSLOADER_LEAK, c -> c.threadContextClassLoaderLeakDetector);
+    }
+
+    /**
+     * {@return the {@link ThreadContextClassLoaderLeakDetector} of the run the calling thread works for, or {@code null}}
+     *
+     * <p>Same null-returning contract as {@link #currentSharedCollectionDetector()}, for woven calls
+     * that do not know a test is in progress; it follows a handed task and a started thread
+     * ({@link #agentContext}) (#2326).
+     */
+    static @Nullable ThreadContextClassLoaderLeakDetector currentThreadContextClassLoaderLeakDetector() {
+        AsyncTestContext context = agentContext();
+        return context == null ? null : context.threadContextClassLoaderLeakDetector;
+    }
+
+    /**
+     * Returns the {@link UnmodifiableViewBackingMutationDetector} for the current test.
+     *
+     * @throws IllegalStateException if not inside {@code @AsyncTest} or {@link DetectorType#UNMODIFIABLE_VIEW_BACKING_MUTATION} is not enabled
+     * @since 1.18.0
+     *
+     * @return the {@link UnmodifiableViewBackingMutationDetector} for the active {@code @AsyncTest} context
+     */
+    public static UnmodifiableViewBackingMutationDetector unmodifiableViewBackingMutationDetector() {
+        return require(DetectorType.UNMODIFIABLE_VIEW_BACKING_MUTATION, c -> c.unmodifiableViewBackingMutationDetector);
+    }
+
+    /**
+     * {@return the {@link UnmodifiableViewBackingMutationDetector} of the run the calling thread works for, or {@code null}}
+     *
+     * <p>Same null-returning contract as {@link #currentSharedCollectionDetector()}, for woven calls
+     * that do not know a test is in progress; it follows a handed task and a started thread
+     * ({@link #agentContext}) (#2323).
+     */
+    static @Nullable UnmodifiableViewBackingMutationDetector currentUnmodifiableViewBackingMutationDetector() {
+        AsyncTestContext context = agentContext();
+        return context == null ? null : context.unmodifiableViewBackingMutationDetector;
+    }
+
+    /**
+     * Returns the {@link CompletableFutureCompleteUnderLockDetector} for the current test.
+     *
+     * @throws IllegalStateException if not inside {@code @AsyncTest} or {@link DetectorType#COMPLETABLE_FUTURE_COMPLETE_UNDER_LOCK} is not enabled
+     * @since 1.18.0
+     *
+     * @return the {@link CompletableFutureCompleteUnderLockDetector} for the active {@code @AsyncTest} context
+     */
+    public static CompletableFutureCompleteUnderLockDetector completableFutureCompleteUnderLockDetector() {
+        return require(DetectorType.COMPLETABLE_FUTURE_COMPLETE_UNDER_LOCK, c -> c.completableFutureCompleteUnderLockDetector);
+    }
+
+    /**
+     * {@return the {@link CompletableFutureCompleteUnderLockDetector} of the run the calling thread works for, or {@code null}}
+     *
+     * <p>Same null-returning contract as {@link #currentSharedCollectionDetector()}, for woven calls
+     * that do not know a test is in progress; it follows a handed task and a started thread
+     * ({@link #agentContext}) (#2327).
+     */
+    static @Nullable CompletableFutureCompleteUnderLockDetector currentCompletableFutureCompleteUnderLockDetector() {
+        AsyncTestContext context = agentContext();
+        return context == null ? null : context.completableFutureCompleteUnderLockDetector;
+    }
+
+    /**
+     * Returns the {@link ConcurrentMapBlockingComputeDetector} for the current test.
+     *
+     * @throws IllegalStateException if not inside {@code @AsyncTest} or {@link DetectorType#CONCURRENT_MAP_BLOCKING_COMPUTE} is not enabled
+     * @since 1.18.0
+     *
+     * @return the {@link ConcurrentMapBlockingComputeDetector} for the active {@code @AsyncTest} context
+     */
+    public static ConcurrentMapBlockingComputeDetector concurrentMapBlockingComputeDetector() {
+        return require(DetectorType.CONCURRENT_MAP_BLOCKING_COMPUTE, c -> c.concurrentMapBlockingComputeDetector);
+    }
+
+    /**
+     * {@return the {@link ConcurrentMapBlockingComputeDetector} of the run the calling thread works for, or {@code null}}
+     *
+     * <p>Same null-returning contract as {@link #currentSharedCollectionDetector()}, for woven calls
+     * that do not know a test is in progress; it follows a handed task and a started thread
+     * ({@link #agentContext}) (#2325).
+     */
+    static @Nullable ConcurrentMapBlockingComputeDetector currentConcurrentMapBlockingComputeDetector() {
+        AsyncTestContext context = agentContext();
+        return context == null ? null : context.concurrentMapBlockingComputeDetector;
+    }
+
+    /**
      * Returns the {@link FileCheckThenActDetector} for the current test.
      *
      * @throws IllegalStateException if not inside {@code @AsyncTest} or {@link DetectorType#FILE_CHECK_THEN_ACT} is not enabled
@@ -4981,6 +5270,45 @@ public final class AsyncTestContext {
                 "Detector not active: add DetectorType." + type + " to @AsyncTest(includes = ...)"
                 + " to enable it, or use detectAll = true to enable every detector at once.");
         }
+        if (!ctx.neverAskedFor.isEmpty()) {
+            ctx.neverAskedFor.remove(type);
+        }
         return val;
+    }
+
+    /**
+     * Returns the run's detector of the given class: {@code detector(TimerDetector.class)} is what {@link #timerDetector()}
+     * returns, and the same goes for every built-in detector. One lookup to remember in place of a method for each.
+     *
+     * <p>Most tests need none. With the agent attached the detectors it feeds record by themselves, and what is left of
+     * this class for a test body is {@link #rendezvous()}, {@link #schedulePoint()}, {@link #holdingLock(Object)} and
+     * {@link #replaySeed()}.
+     *
+     * @param detector the class of a built-in detector
+     * @param <D>      its type
+     * @return the detector of the run the calling thread works for
+     * @throws IllegalStateException    if not inside {@code @AsyncTest}, or if the run does not enable that detector
+     * @throws IllegalArgumentException if {@code detector} is not the class of a built-in detector
+     * @since 1.18.0
+     */
+    public static <D> D detector(Class<D> detector) {
+        DetectorType type = DetectorTrust.typeOfDetector(detector.getSimpleName()).orElse(null);
+        if (type == null || !detector.getPackageName().equals(DetectorTrust.class.getPackageName())) {
+            throw new IllegalArgumentException(detector.getName() + " is not a built-in detector; those are the"
+                    + " *Detector, *Monitor and *Validator classes in " + DetectorTrust.class.getPackageName());
+        }
+        return require(type, c -> detector.cast(c.registry.instances().get(type)));
+    }
+
+    /**
+     * Internal: the detectors that {@code includes} names and that nothing in this run has asked for, through
+     * {@link #detector} or their accessor. Public only so {@code ConcurrencyRunner}, in another package, can say so (#2335);
+     * not part of the stable public API.
+     *
+     * @return a snapshot, empty for a run whose detectors a preset or {@code detectAll} chose
+     * @since 1.18.0
+     */
+    public Set<DetectorType> namedAndNeverAskedFor() {
+        return Set.copyOf(neverAskedFor);
     }
 }

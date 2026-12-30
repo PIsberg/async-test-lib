@@ -38,6 +38,7 @@ import se.deversity.asynctest.diagnostics.BlockingQueueDetector;
 import se.deversity.asynctest.diagnostics.NonAtomicConcurrentMapUpdateDetector;
 import se.deversity.asynctest.diagnostics.SharedCollectionDetector;
 import se.deversity.asynctest.diagnostics.SynchronizedCollectionIterationDetector;
+import se.deversity.asynctest.diagnostics.UnmodifiableViewBackingMutationDetector;
 import se.deversity.asynctest.telemetry.TelemetryRegistry;
 import se.deversity.asynctest.telemetry.ControlledSchedule;
 import se.deversity.asynctest.telemetry.Perturbation;
@@ -152,6 +153,11 @@ public final class AgentCollectionHooks {
         }
         if (!UnweavableState.isInheritedBy(receiver.getClass())) {
             return;
+        }
+        UnmodifiableViewBackingMutationDetector views =
+                AsyncTestContext.currentUnmodifiableViewBackingMutationDetector();
+        if (views != null) {
+            views.agentAccess(receiver, operation, isWrite); // which may be a view of another collection (#2323)
         }
         SharedCollectionDetector detector = AsyncTestContext.currentSharedCollectionDetector();
         if (detector == null) {
@@ -2732,7 +2738,7 @@ public final class AgentCollectionHooks {
             if (computed != null) {
                 publishing = MapWalkHooks.noting(publishing, computed);
             }
-            Object current = receiver.computeIfAbsent(key, publishing);
+            Object current = MapWalkHooks.computeIfAbsent(receiver, key, publishing);
             if (computed != null && computed.get()) {
                 MapWalkHooks.added(walks, receiver, key);
             }
