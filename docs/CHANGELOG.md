@@ -10,6 +10,10 @@ Releases 1.13.2 and older are in [CHANGELOG-ARCHIVE.md](CHANGELOG-ARCHIVE.md).
 
 ### Added
 
+- **`SHUTDOWN_HOOK_MISUSE`: shutdown hooks one place keeps registering and nobody removes** (#2330). The JVM holds each hook, and all it
+  refers to, until it ends. `ShutdownHookMisuseDetector` reports a place whose hooks are still registered at the end of the run and
+  came from more than one round or more than one thread (MEDIUM), so the one hook of a component that stays is silent. Fed by the woven
+  `Runtime.addShutdownHook` and `removeShutdownHook`. FACT on `OBSERVED`. Catalog entry 179.
 - **`NON_PARALLEL_CAPABLE_CLASSLOADER`: a class loader threads share that locks itself for each class** (#2329). A loader that never
   called `ClassLoader.registerAsParallelCapable()`, or whose superclass did not, takes its own monitor for every load.
   `NonParallelCapableClassLoaderDetector` reports one that two threads load with (MEDIUM), and two that were seen calling into each

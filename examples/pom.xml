@@ -196,5 +196,6 @@
         <module>179-parked-with-a-lock</module>
         <module>180-swap-by-value</module>
         <module>181-loader-that-locks-itself</module>
+        <module>182-hooks-that-pile-up</module>
     </modules>
 </project>

@@ -418,3 +418,45 @@ buggy shape fires, the correct twin stays silent.
       detector.exitLoad();
   }
   ```
+
+### 179. Shutdown Hook Misuse
+* **Severity**: `MEDIUM`
+* **Trust tier**: **fact**: the hooks were registered and never removed, so the evidence class is `OBSERVED`; whether the program makes enough of the objects behind them to matter is your call.
+* **Description**: Detects shutdown hooks that one place in the program keeps registering and nobody removes (#2330). The JVM holds each thread given to `Runtime.addShutdownHook`, and everything it refers to, until it ends or `removeShutdownHook` is called. A client or a pool that registers a hook when it opens and forgets it when it closes is never collected, and when the JVM ends, the hooks of all of them start at once.
+* **When a place is reported**: the hooks it left behind come from more than one round, or from more than one thread. The second is also what two threads do that both found a component not started yet, so its hook is there twice.
+* **Not reported**: the one hook of a component that lives as long as the program; several that one thread registers in one round, as a helper does for several such components; a hook that `close()` removes.
+* **Not seen**: `System.exit` inside a hook, which waits for the shutdown it is part of and hangs the JVM, and `addShutdownHook` or `removeShutdownHook` there, which throw `IllegalStateException`. Hooks run when the JVM ends, after the run has reported.
+* **With the agent**: `Runtime.addShutdownHook` and `removeShutdownHook` are watched. The finding names the place, how many hooks it left, and from how many rounds and threads.
+* **Buggy Code**:
+  ```java
+  class Client implements AutoCloseable {
+      Client() {
+          Runtime.getRuntime().addShutdownHook(new Thread(this::close));
+      }
+
+      @Override public void close() { connection.close(); }   // the hook, and this, stay
+  }
+  ```
+* **Fixed Code**:
+  ```java
+  class Client implements AutoCloseable {
+      private final Thread hook = new Thread(connection::close);
+
+      Client() { Runtime.getRuntime().addShutdownHook(hook); }
+
+      @Override public void close() {
+          connection.close();
+          Runtime.getRuntime().removeShutdownHook(hook);   // not from the hook itself: it throws there
+      }
+  }
+  ```
+* **Detect** (without the agent):
+  ```java
+  var detector = AsyncTestContext.shutdownHookMisuseDetector();
+  detector.recordRegistered(hook);
+  Runtime.getRuntime().addShutdownHook(hook);
+  // and in close()
+  if (Runtime.getRuntime().removeShutdownHook(hook)) {
+      detector.recordRemoved(hook);
+  }
+  ```

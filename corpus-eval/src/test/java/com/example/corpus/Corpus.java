@@ -2209,6 +2209,20 @@ final class Corpus {
                     RecordingSubject.Expectation.MUST_STAY_SILENT,
                     "the same with a loader that did"),
 
+            new RecordingSubject("agent_shutdownHook_leftRegistered", JDK,
+                    "java.lang.Runtime",
+                    DetectorType.SHUTDOWN_HOOK_MISUSE, Contract.THREAD_SAFE,
+                    RecordingSubject.Expectation.MUST_FIRE,
+                    "each body registers a shutdown hook and leaves it there. Nothing is recorded: addShutdownHook is "
+                            + "woven (#2330)",
+                    IssueSeverity.MEDIUM),
+
+            new RecordingSubject("agent_shutdownHook_removedAgain", JDK,
+                    "java.lang.Runtime",
+                    DetectorType.SHUTDOWN_HOOK_MISUSE, Contract.THREAD_SAFE,
+                    RecordingSubject.Expectation.MUST_STAY_SILENT,
+                    "the same, and each body removes its own"),
+
             new RecordingSubject("agent_zipFile_readAfterAnotherWorkerClosedIt", JDK, "java.util.zip.ZipFile",
                     DetectorType.CONCURRENT_CLOSE_RACE, Contract.THREAD_SAFE,
                     RecordingSubject.Expectation.MUST_FIRE,
@@ -4180,6 +4194,19 @@ final class Corpus {
                     DetectorType.NON_PARALLEL_CAPABLE_CLASSLOADER, Contract.THREAD_SAFE,
                     RecordingSubject.Expectation.MUST_STAY_SILENT,
                     "the same with a URLClassLoader, which is registered"),
+
+            new RecordingSubject("recorded_shutdownHook_leftRegistered", JDK,
+                    "java.lang.Runtime",
+                    DetectorType.SHUTDOWN_HOOK_MISUSE, Contract.THREAD_SAFE,
+                    RecordingSubject.Expectation.MUST_FIRE,
+                    "a recorded registration in each body, and no removal",
+                    IssueSeverity.MEDIUM),
+
+            new RecordingSubject("recorded_shutdownHook_removedAgain", JDK,
+                    "java.lang.Runtime",
+                    DetectorType.SHUTDOWN_HOOK_MISUSE, Contract.THREAD_SAFE,
+                    RecordingSubject.Expectation.MUST_STAY_SILENT,
+                    "the same with one"),
 
             // --- AtomicNonAtomicUpdate: each operation is atomic and the pair is not, which is
             //     the same shape as the ConcurrentMap check-then-act row one type down.

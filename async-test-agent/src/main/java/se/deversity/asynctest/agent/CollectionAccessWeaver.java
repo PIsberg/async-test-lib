@@ -2182,6 +2182,8 @@ final class CollectionAccessWeaver {
             Entry.call(Thread.class, "setContextClassLoader", "threadSetContextClassLoader", ClassLoader.class),
             Entry.call(ClassLoader.class, "loadClass", "loadClass", String.class),
             Entry.staticCall(Class.class, "forName", "classForName", String.class, boolean.class, ClassLoader.class),
+            Entry.call(Runtime.class, "addShutdownHook", "addShutdownHook", Thread.class),
+            Entry.call(Runtime.class, "removeShutdownHook", "removeShutdownHook", Thread.class),
             Entry.call(Thread.Builder.OfPlatform.class, "daemon", "threadBuilderDaemon",
                     boolean.class),
             Entry.call(Thread.Builder.OfPlatform.class, "daemon", "threadBuilderDaemon"),

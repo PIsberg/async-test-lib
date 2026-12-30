@@ -187,6 +187,9 @@ final class LibraryReach {
         unreached(DetectorType.NON_PARALLEL_CAPABLE_CLASSLOADER,
                 "agent-fed since #2329 through every woven loadClass; a firing library row needs a "
                         + "library whose own class loader is not registered and is shared, and none in the corpus was seen to");
+        unreached(DetectorType.SHUTDOWN_HOOK_MISUSE,
+                "agent-fed since #2330 through every woven addShutdownHook; a firing library row "
+                        + "needs a library that registers a hook for each object, and none in the corpus was seen to");
         unreached(DetectorType.CONCURRENT_CLOSE_RACE,
                 "agent-fed since #2180 through the woven ZipFile operations and close(), and since #2200 "
                         + "a Deflater's or Inflater's; a firing "

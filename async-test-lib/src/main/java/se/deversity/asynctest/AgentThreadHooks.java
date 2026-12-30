@@ -20,6 +20,7 @@ import se.deversity.asynctest.diagnostics.InterruptSwallowingDetector;
 import se.deversity.asynctest.diagnostics.ThreadLeakDetector;
 import se.deversity.asynctest.diagnostics.HappensBefore;
 import se.deversity.asynctest.diagnostics.NonParallelCapableClassLoaderDetector;
+import se.deversity.asynctest.diagnostics.ShutdownHookMisuseDetector;
 import se.deversity.asynctest.diagnostics.WeakInstances;
 import se.deversity.asynctest.diagnostics.ThreadContextClassLoaderLeakDetector;
 import se.deversity.asynctest.telemetry.ControlledSchedule;
@@ -746,6 +747,51 @@ public final class AgentThreadHooks {
         } finally {
             detector.exitLoad();
         }
+    }
+
+    /**
+     * Weaves {@code Runtime.addShutdownHook(Thread)} (#2330).
+     *
+     * @param receiver the runtime
+     * @param hook     what the JVM is to start when it ends
+     * @since 1.18.0
+     */
+    public static void addShutdownHook(Runtime receiver, @Nullable Thread hook) {
+        ShutdownHookMisuseDetector detector = AsyncTestContext.currentShutdownHookMisuseDetector();
+        if (detector == null || hook == null || hook.isAlive()) {
+            receiver.addShutdownHook(hook); // one that runs already is refused
+            return;
+        }
+        detector.recordRegistered(hook);
+        boolean registered = false;
+        try {
+            receiver.addShutdownHook(hook);
+            registered = true;
+        } catch (IllegalArgumentException e) {
+            registered = true; // it is registered already, and still is
+            throw e;
+        } finally {
+            if (!registered) {
+                detector.recordRemoved(hook);
+            }
+        }
+    }
+
+    /**
+     * Weaves {@code Runtime.removeShutdownHook(Thread)} (#2330).
+     *
+     * @param receiver the runtime
+     * @param hook     one that was registered
+     * @return whether it was
+     * @since 1.18.0
+     */
+    public static boolean removeShutdownHook(Runtime receiver, @Nullable Thread hook) {
+        boolean removed = receiver.removeShutdownHook(hook);
+        ShutdownHookMisuseDetector detector = removed ? AsyncTestContext.currentShutdownHookMisuseDetector() : null;
+        if (detector != null) {
+            detector.recordRemoved(hook);
+        }
+        return removed;
     }
 
     /**

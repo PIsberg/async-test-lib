@@ -187,6 +187,7 @@ import se.deversity.asynctest.diagnostics.SharedSslEngineDetector;
 import se.deversity.asynctest.diagnostics.LockSupportMisuseDetector;
 import se.deversity.asynctest.diagnostics.AtomicReferenceValueIdentityCasDetector;
 import se.deversity.asynctest.diagnostics.NonParallelCapableClassLoaderDetector;
+import se.deversity.asynctest.diagnostics.ShutdownHookMisuseDetector;
 import se.deversity.asynctest.diagnostics.FileCheckThenActDetector;
 import se.deversity.vibetags.annotations.AIAudit;
 import se.deversity.vibetags.annotations.AICallersOnly;
@@ -553,6 +554,7 @@ public final class AsyncTestContext {
     final @Nullable LockSupportMisuseDetector lockSupportMisuseDetector;
     final @Nullable AtomicReferenceValueIdentityCasDetector atomicReferenceValueIdentityCasDetector;
     final @Nullable NonParallelCapableClassLoaderDetector nonParallelCapableClassLoaderDetector;
+    final @Nullable ShutdownHookMisuseDetector shutdownHookMisuseDetector;
 
     // ---- Agent-telemetry bridge target (1.7.0+) ----
     // Exposed via atomicityValidator() so se.deversity.asynctest.telemetry.TelemetryBridge
@@ -750,6 +752,7 @@ public final class AsyncTestContext {
         lockSupportMisuseDetector = registry.lockSupportMisuseDetector;
         atomicReferenceValueIdentityCasDetector = registry.atomicReferenceValueIdentityCasDetector;
         nonParallelCapableClassLoaderDetector = registry.nonParallelCapableClassLoaderDetector;
+        shutdownHookMisuseDetector = registry.shutdownHookMisuseDetector;
         // Agent-telemetry bridge target
         atomicityValidator                     = registry.atomicityValidator;
 
@@ -4823,6 +4826,30 @@ public final class AsyncTestContext {
     static @Nullable BlockingCleanerActionDetector currentBlockingCleanerActionDetector() {
         AsyncTestContext context = agentContext();
         return context == null ? null : context.blockingCleanerActionDetector;
+    }
+
+    /**
+     * Returns the {@link ShutdownHookMisuseDetector} for the current test.
+     *
+     * @throws IllegalStateException if not inside {@code @AsyncTest} or {@link DetectorType#SHUTDOWN_HOOK_MISUSE} is not enabled
+     * @since 1.18.0
+     *
+     * @return the {@link ShutdownHookMisuseDetector} for the active {@code @AsyncTest} context
+     */
+    public static ShutdownHookMisuseDetector shutdownHookMisuseDetector() {
+        return require(DetectorType.SHUTDOWN_HOOK_MISUSE, c -> c.shutdownHookMisuseDetector);
+    }
+
+    /**
+     * {@return the {@link ShutdownHookMisuseDetector} of the run the calling thread works for, or {@code null}}
+     *
+     * <p>Same null-returning contract as {@link #currentSharedCollectionDetector()}, for woven calls
+     * that do not know a test is in progress; it follows a handed task and a started thread
+     * ({@link #agentContext}) (#2330).
+     */
+    static @Nullable ShutdownHookMisuseDetector currentShutdownHookMisuseDetector() {
+        AsyncTestContext context = agentContext();
+        return context == null ? null : context.shutdownHookMisuseDetector;
     }
 
     /**

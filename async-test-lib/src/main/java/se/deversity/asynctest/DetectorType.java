@@ -436,5 +436,7 @@ public enum DetectorType {
     /** a compare-and-set of an AtomicReference that failed on an equal value which is another object (#2332). */
     ATOMIC_REFERENCE_VALUE_IDENTITY_CAS,
     /** a class loader that threads share and that never registered as parallel capable (#2329). */
-    NON_PARALLEL_CAPABLE_CLASSLOADER
+    NON_PARALLEL_CAPABLE_CLASSLOADER,
+    /** shutdown hooks that one place keeps registering and nobody removes (#2330). */
+    SHUTDOWN_HOOK_MISUSE
 }

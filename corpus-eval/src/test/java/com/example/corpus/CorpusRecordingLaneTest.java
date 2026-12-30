@@ -3207,6 +3207,24 @@ class CorpusRecordingLaneTest {
         recordLoad(REGISTERED);
     }
 
+    // --- ShutdownHookMisuse (#2330) -------------------------------------------------------------
+
+    /** Recorded only, so none reaches the JVM. */
+    @AsyncTest(threads = THREADS, invocations = INVOCATIONS, detectAll = true)
+    void recorded_shutdownHook_leftRegistered() {
+        CorpusRecorder.countBodyExecution();
+        AsyncTestContext.shutdownHookMisuseDetector().recordRegistered(new Thread(() -> { }));
+    }
+
+    /** And taken back. */
+    @AsyncTest(threads = THREADS, invocations = INVOCATIONS, detectAll = true)
+    void recorded_shutdownHook_removedAgain() {
+        CorpusRecorder.countBodyExecution();
+        Thread hook = new Thread(() -> { });
+        AsyncTestContext.shutdownHookMisuseDetector().recordRegistered(hook);
+        AsyncTestContext.shutdownHookMisuseDetector().recordRemoved(hook);
+    }
+
     // --- FileCheckThenAct (#2034) ---------------------------------------------------------------
 
     /** Two threads each write one file if they find it missing: in step, or one after the other. */

@@ -3251,6 +3251,22 @@ class CorpusAgentPairLaneTest {
         LOCKS_THE_NAME.loadClass("java.util.ArrayList");
     }
 
+    // --- ShutdownHookMisuse (#2330) -------------------------------------------------------------
+
+    /** They stay until this JVM ends, and do nothing then. */
+    @AsyncTest(threads = THREADS, invocations = INVOCATIONS, timeoutMs = 20_000, detectAll = true)
+    void agent_shutdownHook_leftRegistered() {
+        Runtime.getRuntime().addShutdownHook(new Thread(() -> { }));
+    }
+
+    /** One comes and goes with each body. */
+    @AsyncTest(threads = THREADS, invocations = INVOCATIONS, timeoutMs = 20_000, detectAll = true)
+    void agent_shutdownHook_removedAgain() {
+        Thread hook = new Thread(() -> { });
+        Runtime.getRuntime().addShutdownHook(hook);
+        Runtime.getRuntime().removeShutdownHook(hook);
+    }
+
     // --- FileCheckThenAct (#2034) ---------------------------------------------------------------
 
     /** Two threads each write one file if they find it missing: in step, or one after the other. */

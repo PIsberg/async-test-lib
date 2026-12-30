@@ -511,6 +511,8 @@ public final class AsyncTestConfig {
     public final boolean detectAtomicReferenceValueIdentityCas;
     /** Whether {@link DetectorType#NON_PARALLEL_CAPABLE_CLASSLOADER} is enabled for this run. */
     public final boolean detectNonParallelCapableClassLoader;
+    /** Whether {@link DetectorType#SHUTDOWN_HOOK_MISUSE} is enabled for this run. */
+    public final boolean detectShutdownHookMisuse;
 
     // ---- Benchmarking ----
     /** Resolved value of {@link AsyncTest#enableBenchmarking()} for this run. */
@@ -737,6 +739,7 @@ public final class AsyncTestConfig {
         detectLockSupportMisuse = enabled.contains(DetectorType.LOCK_SUPPORT_MISUSE);
         detectAtomicReferenceValueIdentityCas = enabled.contains(DetectorType.ATOMIC_REFERENCE_VALUE_IDENTITY_CAS);
         detectNonParallelCapableClassLoader = enabled.contains(DetectorType.NON_PARALLEL_CAPABLE_CLASSLOADER);
+        detectShutdownHookMisuse = enabled.contains(DetectorType.SHUTDOWN_HOOK_MISUSE);
         enableBenchmarking             = b.enableBenchmarking;
         benchmarkRegressionThreshold   = b.benchmarkRegressionThreshold;
         failOnBenchmarkRegression      = b.failOnBenchmarkRegression;
@@ -2146,6 +2149,13 @@ public final class AsyncTestConfig {
          * @since 1.18.0
          */
         public Builder detectNonParallelCapableClassLoader(boolean v) { return flag(DetectorType.NON_PARALLEL_CAPABLE_CLASSLOADER, v); }
+        /**
+         * Sets {@link AsyncTestConfig#detectShutdownHookMisuse}.
+         * @param v the value to use
+         * @return this builder
+         * @since 1.18.0
+         */
+        public Builder detectShutdownHookMisuse(boolean v) { return flag(DetectorType.SHUTDOWN_HOOK_MISUSE, v); }
         /**
          * Sets {@link AsyncTestConfig#enableBenchmarking}.
          * @param v the value to use

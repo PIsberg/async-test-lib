@@ -551,6 +551,14 @@ class StructuredViolationCoverageTest {
                 }
                 return d.analyze();
             }),
+            new Path("ShutdownHookMisuseDetector", "a hook in each of two rounds", () -> {
+                var d = new ShutdownHookMisuseDetector();
+                for (int i = 0; i < 2; i++) {
+                    d.markInvocationStart();
+                    d.recordRegistered(new Thread(() -> { }));
+                }
+                return d.analyze();
+            }),
             new Path("UnreachableMaxPoolSizeDetector", "a backlog on an unbounded queue", () -> {
                 var d = new UnreachableMaxPoolSizeDetector();
                 var gate = new java.util.concurrent.CountDownLatch(1);

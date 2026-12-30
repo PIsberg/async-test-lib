@@ -5886,4 +5886,34 @@ class DetectorAccuracyEvalTest {
 
         assertFalse(report.hasIssues(), "it locks the one class name: " + report);
     }
+
+    /** Records a hook in each of two rounds. */
+    private static ShutdownHookMisuseDetector hookInEachRound(boolean removed) {
+        var detector = new ShutdownHookMisuseDetector();
+        for (int i = 0; i < 2; i++) {
+            detector.markInvocationStart();
+            Thread hook = new Thread(() -> { });
+            detector.recordRegistered(hook);
+            if (removed) {
+                detector.recordRemoved(hook);
+            }
+        }
+        return detector;
+    }
+
+    @Test
+    @DisplayName("Shutdown hooks: one more each round (true positive)")
+    void shutdownHookMisuseFiresOnHooksThatStay() {
+        var report = hookInEachRound(false).analyze();
+
+        assertTrue(report.hasIssues(), "the JVM keeps both: " + report);
+    }
+
+    @Test
+    @DisplayName("Shutdown hooks: each removed again (true negative)")
+    void shutdownHookMisuseStaysSilentOnRemovedHooks() {
+        var report = hookInEachRound(true).analyze();
+
+        assertFalse(report.hasIssues(), "none is left: " + report);
+    }
 }
