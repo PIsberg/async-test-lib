@@ -10,6 +10,11 @@ Releases 1.13.2 and older are in [CHANGELOG-ARCHIVE.md](CHANGELOG-ARCHIVE.md).
 
 ### Added
 
+- **`NON_PARALLEL_CAPABLE_CLASSLOADER`: a class loader threads share that locks itself for each class** (#2329). A loader that never
+  called `ClassLoader.registerAsParallelCapable()`, or whose superclass did not, takes its own monitor for every load.
+  `NonParallelCapableClassLoaderDetector` reports one that two threads load with (MEDIUM), and two that were seen calling into each
+  other with their locks held, which deadlock once two threads meet (HIGH). Fed by the woven `ClassLoader.loadClass(String)` and
+  `Class.forName(String, boolean, ClassLoader)`. FACT on `OBSERVED`. Catalog entry 178.
 - **`ATOMIC_REFERENCE_VALUE_IDENTITY_CAS`: a `compareAndSet` that fails on an equal value** (#2332). `AtomicReference` compares the
   object, so a swap that expects a freshly boxed 1000 or a text read from a file fails although the value is there, and works in tests
   with small numbers and literals. `AtomicReferenceValueIdentityCasDetector` reports a refused swap whose expected object equals the one

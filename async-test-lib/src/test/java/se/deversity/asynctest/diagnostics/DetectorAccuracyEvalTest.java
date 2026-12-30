@@ -5856,4 +5856,34 @@ class DetectorAccuracyEvalTest {
 
         assertFalse(report.hasIssues(), "it was replaced by an equal one since: " + report);
     }
+
+    /** Records one load by each of two threads. */
+    private static NonParallelCapableClassLoaderDetector loadedByTwo(ClassLoader loader) throws InterruptedException {
+        var detector = new NonParallelCapableClassLoaderDetector();
+        for (int i = 0; i < 2; i++) {
+            Thread thread = new Thread(() -> {
+                detector.enterLoad(loader);
+                detector.exitLoad();
+            });
+            thread.start();
+            thread.join();
+        }
+        return detector;
+    }
+
+    @Test
+    @DisplayName("ClassLoader: shared and not registered as parallel capable (true positive)")
+    void nonParallelCapableClassLoaderFiresOnASharedLoader() throws InterruptedException {
+        var report = loadedByTwo(new java.net.URLClassLoader(new java.net.URL[0]) { }).analyze();
+
+        assertTrue(report.hasIssues(), "a subclass has to register itself: " + report);
+    }
+
+    @Test
+    @DisplayName("ClassLoader: shared and registered (true negative)")
+    void nonParallelCapableClassLoaderStaysSilentOnARegisteredLoader() throws InterruptedException {
+        var report = loadedByTwo(new java.net.URLClassLoader(new java.net.URL[0])).analyze();
+
+        assertFalse(report.hasIssues(), "it locks the one class name: " + report);
+    }
 }

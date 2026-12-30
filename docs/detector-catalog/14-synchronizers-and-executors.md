@@ -381,3 +381,40 @@ buggy shape fires, the correct twin stays silent.
       detector.recordRefused("AtomicReference", expected, count.get());
   }
   ```
+
+### 178. Non-Parallel-Capable ClassLoader
+* **Severity**: `MEDIUM` for a loader two or more threads load with, `HIGH` for two that call into each other with their locks held
+* **Trust tier**: **fact**: the loader is asked with `isRegisteredAsParallelCapable()` and the thread whether it holds the loader's monitor, so the evidence class is `OBSERVED`; whether the program loads enough classes at once for it to matter is your call.
+* **Description**: Detects a class loader of the program that threads share and that never called `ClassLoader.registerAsParallelCapable()` (#2329). Loading a class takes one lock for each class name in a registered loader, and the loader itself in any other. So its loads wait for each other, and two such loaders that ask each other for classes deadlock once a thread comes from each side. That is why the JDK added the registration.
+* **The trap**: a loader that does call it is still not registered when one of your own superclasses of it did not. The call returns `false`, and nothing else says so. `URLClassLoader` is registered; a subclass of it is not until it registers itself.
+* **Not reported**: a registered loader; the JDK's own loaders; one that a single thread loads with; two loaders that call into each other only while the thread holds one common lock. A class the JVM loads by itself, to link another one, is not a call the agent sees.
+* **With the agent**: `ClassLoader.loadClass(String)` and `Class.forName(String, boolean, ClassLoader)` are watched.
+* **Buggy Code**:
+  ```java
+  class PluginLoader extends URLClassLoader {
+      PluginLoader(URL[] jars) { super(jars); }
+
+      @Override
+      protected Class<?> findClass(String name) throws ClassNotFoundException {
+          // asks the plugin it depends on, which asks back, each holding its own lock
+          return ownsIt(name) ? super.findClass(name) : dependency.loadClass(name);
+      }
+  }
+  ```
+* **Fixed Code**:
+  ```java
+  class PluginLoader extends URLClassLoader {
+      static { ClassLoader.registerAsParallelCapable(); }   // in each class down from the JDK's
+      // ...
+  }
+  ```
+* **Detect** (without the agent):
+  ```java
+  var detector = AsyncTestContext.nonParallelCapableClassLoaderDetector();
+  detector.enterLoad(loader);
+  try {
+      loader.loadClass(name);
+  } finally {
+      detector.exitLoad();
+  }
+  ```

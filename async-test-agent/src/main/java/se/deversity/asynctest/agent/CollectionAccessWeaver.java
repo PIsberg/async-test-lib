@@ -2180,6 +2180,8 @@ final class CollectionAccessWeaver {
                     Runnable.class),
             Entry.call(Thread.class, "setDaemon", "threadSetDaemon", boolean.class),
             Entry.call(Thread.class, "setContextClassLoader", "threadSetContextClassLoader", ClassLoader.class),
+            Entry.call(ClassLoader.class, "loadClass", "loadClass", String.class),
+            Entry.staticCall(Class.class, "forName", "classForName", String.class, boolean.class, ClassLoader.class),
             Entry.call(Thread.Builder.OfPlatform.class, "daemon", "threadBuilderDaemon",
                     boolean.class),
             Entry.call(Thread.Builder.OfPlatform.class, "daemon", "threadBuilderDaemon"),

@@ -221,6 +221,12 @@ class WovenOverloadCoverageTest {
             decided("com.sun.net.httpserver.Headers#remove(java.lang.Object, java.lang.Object)",
                     "inherited from Map, where it is woven: a call site typed to Headers is assignable to the Map entry");
         }
+        decided("java.lang.Class#forName(java.lang.String)",
+                "loads with the loader of the class that calls it, and a hook that made the call would hand it the"
+                        + " library's own (#2329)");
+        decided("java.lang.Class#forName(java.lang.Module, java.lang.String)",
+                "a named module's loader is the JDK's, which is parallel capable, unless a layer was defined with"
+                        + " loaders of the program's own (#2329)");
         for (String action : List.of("PrivilegedAction", "PrivilegedExceptionAction")) {
             decided("java.util.concurrent.Executors#callable(java.security." + action + ")",
                     "the woven ones are for a FutureTask, which is a Runnable and no such action");

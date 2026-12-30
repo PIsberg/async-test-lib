@@ -434,5 +434,7 @@ public enum DetectorType {
     /** a LockSupport.park with a lock held, or in a loop that spins on an interrupt nobody clears (#2331). */
     LOCK_SUPPORT_MISUSE,
     /** a compare-and-set of an AtomicReference that failed on an equal value which is another object (#2332). */
-    ATOMIC_REFERENCE_VALUE_IDENTITY_CAS
+    ATOMIC_REFERENCE_VALUE_IDENTITY_CAS,
+    /** a class loader that threads share and that never registered as parallel capable (#2329). */
+    NON_PARALLEL_CAPABLE_CLASSLOADER
 }

@@ -195,5 +195,6 @@
         <module>178-shared-ssl-engine</module>
         <module>179-parked-with-a-lock</module>
         <module>180-swap-by-value</module>
+        <module>181-loader-that-locks-itself</module>
     </modules>
 </project>

@@ -19,6 +19,7 @@ import se.deversity.asynctest.diagnostics.InterruptMonitor;
 import se.deversity.asynctest.diagnostics.InterruptSwallowingDetector;
 import se.deversity.asynctest.diagnostics.ThreadLeakDetector;
 import se.deversity.asynctest.diagnostics.HappensBefore;
+import se.deversity.asynctest.diagnostics.NonParallelCapableClassLoaderDetector;
 import se.deversity.asynctest.diagnostics.WeakInstances;
 import se.deversity.asynctest.diagnostics.ThreadContextClassLoaderLeakDetector;
 import se.deversity.asynctest.telemetry.ControlledSchedule;
@@ -698,6 +699,52 @@ public final class AgentThreadHooks {
         receiver.setContextClassLoader(loader);
         if (receiver == Thread.currentThread()) { // NOPMD CompareObjectsWithEquals - identity
             ThreadContextClassLoaderLeakDetector.loaderSet();
+        }
+    }
+
+    /**
+     * Weaves {@code ClassLoader.loadClass(String)} (#2329).
+     *
+     * @param receiver the loader
+     * @param name     the class to load
+     * @return the class
+     * @throws ClassNotFoundException when the loader does not find it
+     * @since 1.18.0
+     */
+    public static Class<?> loadClass(ClassLoader receiver, String name) throws ClassNotFoundException {
+        NonParallelCapableClassLoaderDetector detector = AsyncTestContext.currentNonParallelCapableClassLoaderDetector();
+        if (detector == null) {
+            return receiver.loadClass(name);
+        }
+        detector.enterLoad(receiver);
+        try {
+            return receiver.loadClass(name);
+        } finally {
+            detector.exitLoad();
+        }
+    }
+
+    /**
+     * Weaves {@code Class.forName(String, boolean, ClassLoader)}, for which the JVM asks the loader (#2329).
+     *
+     * @param name       the class to load
+     * @param initialize whether to initialize it
+     * @param loader     the loader; {@code null} for the bootstrap one
+     * @return the class
+     * @throws ClassNotFoundException when the loader does not find it
+     * @since 1.18.0
+     */
+    public static Class<?> classForName(String name, boolean initialize, @Nullable ClassLoader loader)
+            throws ClassNotFoundException {
+        NonParallelCapableClassLoaderDetector detector = AsyncTestContext.currentNonParallelCapableClassLoaderDetector();
+        if (detector == null || loader == null) {
+            return Class.forName(name, initialize, loader);
+        }
+        detector.enterLoad(loader);
+        try {
+            return Class.forName(name, initialize, loader);
+        } finally {
+            detector.exitLoad();
         }
     }
 

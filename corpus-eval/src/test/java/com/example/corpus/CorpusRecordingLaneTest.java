@@ -3177,6 +3177,36 @@ class CorpusRecordingLaneTest {
         swapLost(read);
     }
 
+    // --- NonParallelCapableClassLoader (#2329) --------------------------------------------------
+
+    /** A subclass is not registered because its superclass is. */
+    private static final ClassLoader UNREGISTERED = new java.net.URLClassLoader(new java.net.URL[0]) { };
+    private static final ClassLoader REGISTERED = new java.net.URLClassLoader(new java.net.URL[0]);
+
+    private static void recordLoad(ClassLoader loader) throws ClassNotFoundException {
+        var detector = AsyncTestContext.nonParallelCapableClassLoaderDetector();
+        detector.enterLoad(loader);
+        try {
+            loader.loadClass("java.util.ArrayList");
+        } finally {
+            detector.exitLoad();
+        }
+    }
+
+    /** One lock for all. */
+    @AsyncTest(threads = THREADS, invocations = INVOCATIONS, detectAll = true)
+    void recorded_classLoader_sharedAndNotRegistered() throws ClassNotFoundException {
+        CorpusRecorder.countBodyExecution();
+        recordLoad(UNREGISTERED);
+    }
+
+    /** One for each name. */
+    @AsyncTest(threads = THREADS, invocations = INVOCATIONS, detectAll = true)
+    void recorded_classLoader_sharedAndRegistered() throws ClassNotFoundException {
+        CorpusRecorder.countBodyExecution();
+        recordLoad(REGISTERED);
+    }
+
     // --- FileCheckThenAct (#2034) ---------------------------------------------------------------
 
     /** Two threads each write one file if they find it missing: in step, or one after the other. */

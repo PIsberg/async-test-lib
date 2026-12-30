@@ -6,7 +6,7 @@ Real-world examples demonstrating common Java concurrency bugs that `@AsyncTest`
 
 Most examples ship the buggy service, a sequential `@Test` that passes on it, and an
 `@AsyncTest` that exposes the bug. **Those `@AsyncTest` demonstrations are `@Disabled`**: 96 of
-the 179 examples have one. That is deliberate: they demonstrate code that fails, so enabling
+the 180 examples have one. That is deliberate: they demonstrate code that fails, so enabling
 them would make the examples pipeline permanently red. Each carries a reason saying so, and
 removing the annotation is the intended way to watch the bug surface.
 
@@ -18,7 +18,7 @@ rather than only that the example compiles. Forty-one examples are written this 
 example from 136 onwards is.
 
 The distinction matters when reading the pipeline's green tick. For the disabled majority, the
-examples pipeline builds all 179 and runs their enabled tests, so it proves those examples
+examples pipeline builds all 180 and runs their enabled tests, so it proves those examples
 **compile and keep working against the current library** — it does not prove any detector
 fires. The check that does that for the library itself is `DetectionCoverageTest` in
 `async-test-lib`, which runs real buggy code through a real `@AsyncTest` and asserts on the
@@ -218,6 +218,7 @@ JavaBean accessors and feeds the detectors for you, see [../docs/AGENT.md](../do
 | 178 | [Shared SSLEngine](178-shared-ssl-engine/) | `SharedSslEngineDetector` | two threads wrap messages with one `SSLEngine`, so the TLS records can be sent out of order | 🔴 High |
 | 179 | [Parked with a Lock](179-parked-with-a-lock/) | `LockSupportMisuseDetector` | a gate parks its visitors inside the lock its opener needs, and spins once one of them is interrupted | 🟡 Medium to 🔴 High |
 | 180 | [Swap by Value](180-swap-by-value/) | `AtomicReferenceValueIdentityCasDetector` | a counter in an `AtomicReference<Integer>` counts to 127 and then retries for good | 🔴 High |
+| 181 | [Loader That Locks Itself](181-loader-that-locks-itself/) | `NonParallelCapableClassLoaderDetector` | two plugin loaders ask each other for classes and deadlock, since neither is registered as parallel capable | 🟡 Medium to 🔴 High |
 
 > Examples 114–119 target JDK 24–26 concurrency features. The detectors work off recorded
 > `String`-key + `Thread` events, so they compile and run on the Java 21 baseline while

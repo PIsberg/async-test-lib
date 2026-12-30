@@ -2195,6 +2195,20 @@ final class Corpus {
                     "all threads store an equal number in turn, each expecting the object it read: some swaps lose to "
                             + "an equal value, and the loop is right"),
 
+            new RecordingSubject("agent_classLoader_sharedAndNotRegistered", JDK,
+                    "java.lang.ClassLoader",
+                    DetectorType.NON_PARALLEL_CAPABLE_CLASSLOADER, Contract.THREAD_SAFE,
+                    RecordingSubject.Expectation.MUST_FIRE,
+                    "every thread loads a class with one loader that never registered as parallel capable. Nothing is "
+                            + "recorded: loadClass is woven (#2329)",
+                    IssueSeverity.MEDIUM),
+
+            new RecordingSubject("agent_classLoader_sharedAndRegistered", JDK,
+                    "java.lang.ClassLoader",
+                    DetectorType.NON_PARALLEL_CAPABLE_CLASSLOADER, Contract.THREAD_SAFE,
+                    RecordingSubject.Expectation.MUST_STAY_SILENT,
+                    "the same with a loader that did"),
+
             new RecordingSubject("agent_zipFile_readAfterAnotherWorkerClosedIt", JDK, "java.util.zip.ZipFile",
                     DetectorType.CONCURRENT_CLOSE_RACE, Contract.THREAD_SAFE,
                     RecordingSubject.Expectation.MUST_FIRE,
@@ -4153,6 +4167,19 @@ final class Corpus {
                     DetectorType.ATOMIC_REFERENCE_VALUE_IDENTITY_CAS, Contract.THREAD_SAFE,
                     RecordingSubject.Expectation.MUST_STAY_SILENT,
                     "the same record for an object that was read from the reference"),
+
+            new RecordingSubject("recorded_classLoader_sharedAndNotRegistered", JDK,
+                    "java.lang.ClassLoader",
+                    DetectorType.NON_PARALLEL_CAPABLE_CLASSLOADER, Contract.THREAD_SAFE,
+                    RecordingSubject.Expectation.MUST_FIRE,
+                    "recorded loads of all threads with a URLClassLoader subclass that did not register itself",
+                    IssueSeverity.MEDIUM),
+
+            new RecordingSubject("recorded_classLoader_sharedAndRegistered", JDK,
+                    "java.lang.ClassLoader",
+                    DetectorType.NON_PARALLEL_CAPABLE_CLASSLOADER, Contract.THREAD_SAFE,
+                    RecordingSubject.Expectation.MUST_STAY_SILENT,
+                    "the same with a URLClassLoader, which is registered"),
 
             // --- AtomicNonAtomicUpdate: each operation is atomic and the pair is not, which is
             //     the same shape as the ConcurrentMap check-then-act row one type down.

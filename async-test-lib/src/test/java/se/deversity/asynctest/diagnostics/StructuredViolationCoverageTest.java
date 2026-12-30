@@ -534,6 +534,23 @@ class StructuredViolationCoverageTest {
                 d.recordRefused("AtomicReference", Long.valueOf(1000), Long.valueOf(1000));
                 return d.analyze();
             }),
+            new Path("NonParallelCapableClassLoaderDetector", "one that two threads load with", () -> {
+                var d = new NonParallelCapableClassLoaderDetector();
+                ClassLoader loader = new ClassLoader(null) { };
+                for (int i = 0; i < 2; i++) {
+                    Thread thread = new Thread(() -> {
+                        d.enterLoad(loader);
+                        d.exitLoad();
+                    });
+                    thread.start();
+                    try {
+                        thread.join();
+                    } catch (InterruptedException e) {
+                        Thread.currentThread().interrupt();
+                    }
+                }
+                return d.analyze();
+            }),
             new Path("UnreachableMaxPoolSizeDetector", "a backlog on an unbounded queue", () -> {
                 var d = new UnreachableMaxPoolSizeDetector();
                 var gate = new java.util.concurrent.CountDownLatch(1);

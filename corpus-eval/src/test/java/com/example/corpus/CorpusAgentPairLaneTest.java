@@ -3216,6 +3216,41 @@ class CorpusAgentPairLaneTest {
         } while (!SWAPPED_BY_OBJECT.compareAndSet(expected, expected.intValue()));
     }
 
+    // --- NonParallelCapableClassLoader (#2329) --------------------------------------------------
+
+    /** Finds what its parent finds, one class at a time. */
+    private static final class LocksItself extends ClassLoader {
+        LocksItself() {
+            super(LocksItself.class.getClassLoader());
+        }
+    }
+
+    /** The same, with a lock for each name. */
+    private static final class LocksTheName extends ClassLoader {
+        static {
+            ClassLoader.registerAsParallelCapable();
+        }
+
+        LocksTheName() {
+            super(LocksTheName.class.getClassLoader());
+        }
+    }
+
+    private static final ClassLoader LOCKS_ITSELF = new LocksItself();
+    private static final ClassLoader LOCKS_THE_NAME = new LocksTheName();
+
+    /** The loads wait for each other. */
+    @AsyncTest(threads = THREADS, invocations = INVOCATIONS, timeoutMs = 20_000, detectAll = true)
+    void agent_classLoader_sharedAndNotRegistered() throws ClassNotFoundException {
+        LOCKS_ITSELF.loadClass("java.util.ArrayList");
+    }
+
+    /** They do not. */
+    @AsyncTest(threads = THREADS, invocations = INVOCATIONS, timeoutMs = 20_000, detectAll = true)
+    void agent_classLoader_sharedAndRegistered() throws ClassNotFoundException {
+        LOCKS_THE_NAME.loadClass("java.util.ArrayList");
+    }
+
     // --- FileCheckThenAct (#2034) ---------------------------------------------------------------
 
     /** Two threads each write one file if they find it missing: in step, or one after the other. */

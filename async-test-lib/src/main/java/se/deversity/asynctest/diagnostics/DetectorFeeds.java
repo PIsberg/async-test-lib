@@ -52,6 +52,9 @@ public final class DetectorFeeds {
     private static final Set<DetectorType> AGENT_FED = EnumSet.of(
             DetectorType.ATOMICITY_VIOLATIONS,
             DetectorType.SHARED_COLLECTIONS,
+            // Each woven ClassLoader.loadClass(String) and Class.forName(String, boolean, ClassLoader) (#2329): the
+            // thread, and the loaders it is already loading with while it holds their locks.
+            DetectorType.NON_PARALLEL_CAPABLE_CLASSLOADER,
             // Each woven swap of an AtomicReference, AtomicReferenceArray, AtomicStampedReference and
             // AtomicMarkableReference that is refused, and what each store puts there and replaces (#2332).
             DetectorType.ATOMIC_REFERENCE_VALUE_IDENTITY_CAS,

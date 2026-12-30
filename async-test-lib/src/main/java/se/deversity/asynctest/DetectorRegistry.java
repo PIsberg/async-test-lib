@@ -177,6 +177,7 @@ import se.deversity.asynctest.diagnostics.CleanerSelfReferenceLeakDetector;
 import se.deversity.asynctest.diagnostics.SharedSslEngineDetector;
 import se.deversity.asynctest.diagnostics.LockSupportMisuseDetector;
 import se.deversity.asynctest.diagnostics.AtomicReferenceValueIdentityCasDetector;
+import se.deversity.asynctest.diagnostics.NonParallelCapableClassLoaderDetector;
 import se.deversity.asynctest.diagnostics.FileCheckThenActDetector;
 import se.deversity.vibetags.annotations.AIContext;
 import se.deversity.vibetags.annotations.AIThreadSafe;
@@ -430,6 +431,7 @@ final class DetectorRegistry {
     final @Nullable SharedSslEngineDetector sharedSslEngineDetector;
     final @Nullable LockSupportMisuseDetector lockSupportMisuseDetector;
     final @Nullable AtomicReferenceValueIdentityCasDetector atomicReferenceValueIdentityCasDetector;
+    final @Nullable NonParallelCapableClassLoaderDetector nonParallelCapableClassLoaderDetector;
 
     /** The run's selection, read by {@link #create} while the constructor runs. */
     private final Set<DetectorType> enabled;
@@ -695,6 +697,7 @@ final class DetectorRegistry {
         sharedSslEngineDetector = create(DetectorType.SHARED_SSL_ENGINE, SharedSslEngineDetector::new);
         lockSupportMisuseDetector = create(DetectorType.LOCK_SUPPORT_MISUSE, LockSupportMisuseDetector::new);
         atomicReferenceValueIdentityCasDetector = create(DetectorType.ATOMIC_REFERENCE_VALUE_IDENTITY_CAS, AtomicReferenceValueIdentityCasDetector::new);
+        nonParallelCapableClassLoaderDetector = create(DetectorType.NON_PARALLEL_CAPABLE_CLASSLOADER, NonParallelCapableClassLoaderDetector::new);
     }
 
     /**
@@ -1356,6 +1359,9 @@ final class DetectorRegistry {
         ifIssue(atomicReferenceValueIdentityCasDetector,
                 AtomicReferenceValueIdentityCasDetector::analyze,
                 AtomicReferenceValueIdentityCasDetector.Report::hasIssues, out);
+        ifIssue(nonParallelCapableClassLoaderDetector,
+                NonParallelCapableClassLoaderDetector::analyze,
+                NonParallelCapableClassLoaderDetector.Report::hasIssues, out);
 
         lastGrades = out.grades();
         lastSeverities = out.severities();
