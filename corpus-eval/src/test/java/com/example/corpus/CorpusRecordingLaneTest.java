@@ -3129,6 +3129,32 @@ class CorpusRecordingLaneTest {
         }
     }
 
+    // --- LockSupportMisuse (#2331) --------------------------------------------------------------
+
+    private static void parkBriefly(Object lock) {
+        var detector = AsyncTestContext.lockSupportMisuseDetector();
+        detector.recordPark(lock);
+        java.util.concurrent.locks.LockSupport.parkNanos(1_000);
+        detector.recordParkReturned();
+    }
+
+    /** The thread is in the monitor. */
+    @AsyncTest(threads = THREADS, invocations = INVOCATIONS, detectAll = true)
+    void recorded_lockSupport_parkedInsideAMonitor() {
+        CorpusRecorder.countBodyExecution();
+        Object monitor = new Object();
+        synchronized (monitor) {
+            parkBriefly(monitor);
+        }
+    }
+
+    /** The thread is not. */
+    @AsyncTest(threads = THREADS, invocations = INVOCATIONS, detectAll = true)
+    void recorded_lockSupport_parkedOutsideTheMonitor() {
+        CorpusRecorder.countBodyExecution();
+        parkBriefly(new Object());
+    }
+
     // --- FileCheckThenAct (#2034) ---------------------------------------------------------------
 
     /** Two threads each write one file if they find it missing: in step, or one after the other. */

@@ -184,6 +184,7 @@ import se.deversity.asynctest.diagnostics.UnmodifiableViewBackingMutationDetecto
 import se.deversity.asynctest.diagnostics.ThreadContextClassLoaderLeakDetector;
 import se.deversity.asynctest.diagnostics.CleanerSelfReferenceLeakDetector;
 import se.deversity.asynctest.diagnostics.SharedSslEngineDetector;
+import se.deversity.asynctest.diagnostics.LockSupportMisuseDetector;
 import se.deversity.asynctest.diagnostics.FileCheckThenActDetector;
 import se.deversity.vibetags.annotations.AIAudit;
 import se.deversity.vibetags.annotations.AICallersOnly;
@@ -547,6 +548,7 @@ public final class AsyncTestContext {
     final @Nullable ThreadContextClassLoaderLeakDetector threadContextClassLoaderLeakDetector;
     final @Nullable CleanerSelfReferenceLeakDetector cleanerSelfReferenceLeakDetector;
     final @Nullable SharedSslEngineDetector sharedSslEngineDetector;
+    final @Nullable LockSupportMisuseDetector lockSupportMisuseDetector;
 
     // ---- Agent-telemetry bridge target (1.7.0+) ----
     // Exposed via atomicityValidator() so se.deversity.asynctest.telemetry.TelemetryBridge
@@ -741,6 +743,7 @@ public final class AsyncTestContext {
         threadContextClassLoaderLeakDetector = registry.threadContextClassLoaderLeakDetector;
         cleanerSelfReferenceLeakDetector = registry.cleanerSelfReferenceLeakDetector;
         sharedSslEngineDetector = registry.sharedSslEngineDetector;
+        lockSupportMisuseDetector = registry.lockSupportMisuseDetector;
         // Agent-telemetry bridge target
         atomicityValidator                     = registry.atomicityValidator;
 
@@ -4814,6 +4817,30 @@ public final class AsyncTestContext {
     static @Nullable BlockingCleanerActionDetector currentBlockingCleanerActionDetector() {
         AsyncTestContext context = agentContext();
         return context == null ? null : context.blockingCleanerActionDetector;
+    }
+
+    /**
+     * Returns the {@link LockSupportMisuseDetector} for the current test.
+     *
+     * @throws IllegalStateException if not inside {@code @AsyncTest} or {@link DetectorType#LOCK_SUPPORT_MISUSE} is not enabled
+     * @since 1.18.0
+     *
+     * @return the {@link LockSupportMisuseDetector} for the active {@code @AsyncTest} context
+     */
+    public static LockSupportMisuseDetector lockSupportMisuseDetector() {
+        return require(DetectorType.LOCK_SUPPORT_MISUSE, c -> c.lockSupportMisuseDetector);
+    }
+
+    /**
+     * {@return the {@link LockSupportMisuseDetector} of the run the calling thread works for, or {@code null}}
+     *
+     * <p>Same null-returning contract as {@link #currentSharedCollectionDetector()}, for woven calls
+     * that do not know a test is in progress; it follows a handed task and a started thread
+     * ({@link #agentContext}) (#2331).
+     */
+    static @Nullable LockSupportMisuseDetector currentLockSupportMisuseDetector() {
+        AsyncTestContext context = agentContext();
+        return context == null ? null : context.lockSupportMisuseDetector;
     }
 
     /**

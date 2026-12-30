@@ -5804,4 +5804,30 @@ class DetectorAccuracyEvalTest {
 
         assertFalse(report.hasIssues(), "one thread at a time: " + report);
     }
+
+    /** Records a park that names {@code lock}, on this thread. */
+    private static LockSupportMisuseDetector parkNaming(Object lock) {
+        var detector = new LockSupportMisuseDetector();
+        detector.recordPark(lock);
+        detector.recordParkReturned();
+        return detector;
+    }
+
+    @Test
+    @DisplayName("LockSupport: parked inside a monitor (true positive)")
+    void lockSupportMisuseFiresOnAParkInsideAMonitor() {
+        Object monitor = new Object();
+        synchronized (monitor) {
+            var report = parkNaming(monitor).analyze();
+            assertTrue(report.hasIssues(), "park releases nothing: " + report);
+        }
+    }
+
+    @Test
+    @DisplayName("LockSupport: parked outside it (true negative)")
+    void lockSupportMisuseStaysSilentOutsideTheMonitor() {
+        var report = parkNaming(new Object()).analyze();
+
+        assertFalse(report.hasIssues(), "nobody is kept out: " + report);
+    }
 }

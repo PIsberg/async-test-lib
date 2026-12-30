@@ -52,6 +52,9 @@ public final class DetectorFeeds {
     private static final Set<DetectorType> AGENT_FED = EnumSet.of(
             DetectorType.ATOMICITY_VIOLATIONS,
             DetectorType.SHARED_COLLECTIONS,
+            // Each woven LockSupport.park, parkNanos and parkUntil (#2331): the locks its thread holds, as the locks
+            // themselves say, and whether it was interrupted when it called.
+            DetectorType.LOCK_SUPPORT_MISUSE,
             // Each woven SSLEngine.wrap and unwrap (#2328), the two directions apart, under the locks and the
             // happens-before clock of the calling thread. The handshake and close calls are not recorded.
             DetectorType.SHARED_SSL_ENGINE,

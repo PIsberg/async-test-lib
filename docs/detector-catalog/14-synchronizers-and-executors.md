@@ -307,3 +307,41 @@ buggy shape fires, the correct twin stays silent.
   AsyncTestContext.sharedSslEngineDetector().recordWrap(engine, "to the peer", Thread.currentThread());
   engine.wrap(message, record);
   ```
+
+### 176. LockSupport Misuse
+* **Severity**: `MEDIUM` for a park with a lock held, `HIGH` for one that has not returned when the run ends, and `HIGH` for a loop that spins on an interrupt
+* **Trust tier**: **fact**: the lock itself is asked whether the thread holds it and the thread whether it is interrupted, so the evidence class is `OBSERVED`; whether the thread that unparks this one needs that lock is your call. A lock written by hand and taken inside another one parks under it by design.
+* **Description**: Detects the two ways `LockSupport.park` differs from the waits it is mistaken for (#2331).
+  * `Object.wait` and `Condition.await` release their lock. `park` releases nothing: everybody else stays out of the lock, and if the thread that should call `unpark` needs it first, both wait for good.
+  * `Thread.sleep` and `Object.wait` throw on an interrupt and clear it. `park` returns at once and leaves it set, so the next call returns at once too, and the loop around it spins at full speed.
+* **Not reported**: a park with no lock held; a loop that calls `Thread.interrupted()`, or stops when it is interrupted; fewer than three calls in a row at one place that returned because of an interrupt; a lock the agent cannot see taken.
+* **Beside it**: [Sleep-in-Lock Detector](04-hygiene-and-resources.md#50-sleep-in-lock-detector) is the same mistake with `Thread.sleep`.
+* **With the agent**: `park`, `parkNanos` and `parkUntil`, with and without a blocker, are watched under every lock the agent saw taken. The finding names the lock, the call, how often it happened and the longest wait.
+* **Buggy Code**:
+  ```java
+  synchronized void awaitOpen() {
+      waiter = Thread.currentThread();
+      while (!open) {
+          LockSupport.park(this);   // open() is synchronized too, and never gets in
+      }
+  }
+  ```
+* **Fixed Code**:
+  ```java
+  void awaitOpen() {
+      synchronized (this) { waiter = Thread.currentThread(); }
+      boolean interrupted = false;
+      while (!open) {               // volatile
+          LockSupport.park(this);
+          interrupted |= Thread.interrupted();
+      }
+      if (interrupted) { Thread.currentThread().interrupt(); }
+  }
+  ```
+* **Detect** (without the agent):
+  ```java
+  var detector = AsyncTestContext.lockSupportMisuseDetector();
+  detector.recordPark(lock);
+  LockSupport.park();
+  detector.recordParkReturned();
+  ```

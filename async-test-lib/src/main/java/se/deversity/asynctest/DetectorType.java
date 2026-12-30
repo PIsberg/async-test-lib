@@ -430,5 +430,7 @@ public enum DetectorType {
     /** a Cleaner action that holds the object it was registered for, and so never runs (#2324). */
     CLEANER_SELF_REFERENCE_LEAK,
     /** an SSLEngine that two threads wrap with, or unwrap with, at the same time (#2328). */
-    SHARED_SSL_ENGINE
+    SHARED_SSL_ENGINE,
+    /** a LockSupport.park with a lock held, or in a loop that spins on an interrupt nobody clears (#2331). */
+    LOCK_SUPPORT_MISUSE
 }

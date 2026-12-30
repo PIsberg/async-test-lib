@@ -10,6 +10,11 @@ Releases 1.13.2 and older are in [CHANGELOG-ARCHIVE.md](CHANGELOG-ARCHIVE.md).
 
 ### Added
 
+- **`LOCK_SUPPORT_MISUSE`: a `LockSupport.park` with a lock held, or in a loop that spins on an interrupt** (#2331). `park` releases no
+  lock, unlike `wait` and `await`, and returns at once without clearing an interrupt, unlike `sleep`. `LockSupportMisuseDetector`
+  reports a park under a lock the thread really holds (MEDIUM, HIGH when it has not returned at the end of the run) and three calls in
+  a row that an uncleared interrupt ended (HIGH). Fed by the woven `park`, `parkNanos` and `parkUntil`. FACT on `OBSERVED`. Catalog
+  entry 176.
 - **`SHARED_SSL_ENGINE`: an `SSLEngine` that two threads wrap with, or unwrap with, at the same time** (#2328). The records can then be
   sent in another order than they were made in, and the peer ends the connection with `bad_record_mac`. `SharedSslEngineDetector`
   judges the two directions apart, since one thread may wrap while another unwraps, and accepts a common lock or a happens-before

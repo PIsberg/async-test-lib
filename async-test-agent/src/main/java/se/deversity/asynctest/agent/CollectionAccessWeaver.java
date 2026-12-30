@@ -104,6 +104,7 @@ import java.util.concurrent.FutureTask;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.locks.Condition;
 import java.util.concurrent.locks.Lock;
+import java.util.concurrent.locks.LockSupport;
 import java.util.concurrent.locks.ReadWriteLock;
 import java.util.concurrent.locks.ReentrantReadWriteLock;
 import java.util.concurrent.locks.StampedLock;
@@ -1759,6 +1760,13 @@ final class CollectionAccessWeaver {
                     .whenSynchronized("sleepHoldingMonitor"),
             Entry.staticCall(Thread.class, "sleep", "sleep", long.class, int.class)
                     .whenSynchronized("sleepHoldingMonitor"),
+            // A park keeps every lock its thread holds, and returns at once while an interrupt is set (#2331).
+            Entry.staticCall(LockSupport.class, "park", "park"),
+            Entry.staticCall(LockSupport.class, "park", "park", Object.class),
+            Entry.staticCall(LockSupport.class, "parkNanos", "parkNanos", long.class),
+            Entry.staticCall(LockSupport.class, "parkNanos", "parkNanos", Object.class, long.class),
+            Entry.staticCall(LockSupport.class, "parkUntil", "parkUntil", long.class),
+            Entry.staticCall(LockSupport.class, "parkUntil", "parkUntil", Object.class, long.class),
             // Process-global state every thread reads: a system property and the two JVM
             // defaults, which nothing else in the library covered. Each hook records the write
             // with the locks the thread holds, then performs it.

@@ -68,7 +68,7 @@ import java.util.Optional;
 public final class DetectorTrust {
 
     /** Number of built-in detectors classified here; equals {@code DetectorType.values().length}. */
-    public static final int DETECTOR_COUNT = 175;
+    public static final int DETECTOR_COUNT = 176;
 
     /**
      * One detector's classification.
@@ -391,7 +391,8 @@ public final class DetectorTrust {
             row(DetectorType.UNMODIFIABLE_VIEW_BACKING_MUTATION, "UnmodifiableViewBackingMutationDetector", "UnmodifiableViewBackingMutation", TrustTier.VERDICT, Evidence.CONTEXTUAL),
             row(DetectorType.THREAD_CONTEXT_CLASSLOADER_LEAK, "ThreadContextClassLoaderLeakDetector", "ThreadContextClassLoaderLeak", TrustTier.FACT, Evidence.OBSERVED),
             row(DetectorType.CLEANER_SELF_REFERENCE_LEAK, "CleanerSelfReferenceLeakDetector", "CleanerSelfReferenceLeak", TrustTier.VERDICT, Evidence.OBSERVED),
-            row(DetectorType.SHARED_SSL_ENGINE, "SharedSslEngineDetector", "SharedSslEngine", TrustTier.VERDICT, Evidence.CONTEXTUAL)
+            row(DetectorType.SHARED_SSL_ENGINE, "SharedSslEngineDetector", "SharedSslEngine", TrustTier.VERDICT, Evidence.CONTEXTUAL),
+            row(DetectorType.LOCK_SUPPORT_MISUSE, "LockSupportMisuseDetector", "LockSupportMisuse", TrustTier.FACT, Evidence.OBSERVED)
     );
 
     private static final List<Row> ROWS = List.copyOf(TABLE.stream().map(Classified::row).toList());

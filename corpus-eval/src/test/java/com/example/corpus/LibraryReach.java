@@ -178,6 +178,9 @@ final class LibraryReach {
         unreached(DetectorType.SHARED_SSL_ENGINE,
                 "agent-fed since #2328 through every woven SSLEngine.wrap and unwrap; the libraries of "
                         + "the corpus are used without a TLS connection, so none of their engines is run");
+        unreached(DetectorType.LOCK_SUPPORT_MISUSE,
+                "agent-fed since #2331 through every woven LockSupport.park; a firing library row needs "
+                        + "a library that parks with a lock held, and none in the corpus was seen to");
         unreached(DetectorType.CONCURRENT_CLOSE_RACE,
                 "agent-fed since #2180 through the woven ZipFile operations and close(), and since #2200 "
                         + "a Deflater's or Inflater's; a firing "

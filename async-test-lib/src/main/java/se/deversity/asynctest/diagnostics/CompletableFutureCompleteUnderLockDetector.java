@@ -326,7 +326,7 @@ public final class CompletableFutureCompleteUnderLockDetector
     }
 
     /** {@return what {@code lock} is, the same for every instance of it, so each round's is one finding} */
-    private static String nameOf(Object lock) {
+    static String nameOf(Object lock) {
         if (lock instanceof Class<?> type) {
             return "the monitor of the class " + type.getSimpleName();
         }

@@ -520,6 +520,15 @@ class StructuredViolationCoverageTest {
                 }
                 return d.analyze();
             }),
+            new Path("LockSupportMisuseDetector", "a park inside a monitor", () -> {
+                var d = new LockSupportMisuseDetector();
+                Object monitor = new Object();
+                synchronized (monitor) {
+                    d.recordPark(monitor);
+                    d.recordParkReturned();
+                }
+                return d.analyze();
+            }),
             new Path("UnreachableMaxPoolSizeDetector", "a backlog on an unbounded queue", () -> {
                 var d = new UnreachableMaxPoolSizeDetector();
                 var gate = new java.util.concurrent.CountDownLatch(1);

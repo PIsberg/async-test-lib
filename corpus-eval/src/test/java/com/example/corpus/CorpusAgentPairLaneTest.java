@@ -3169,6 +3169,30 @@ class CorpusAgentPairLaneTest {
         }
     }
 
+    // --- LockSupportMisuse (#2331) --------------------------------------------------------------
+
+    private static final java.util.concurrent.locks.ReentrantLock PARKED_WITH = new java.util.concurrent.locks.ReentrantLock();
+    private static final java.util.concurrent.locks.ReentrantLock PARKED_AFTER = new java.util.concurrent.locks.ReentrantLock();
+
+    /** The lock stays taken while the thread is parked. */
+    @AsyncTest(threads = THREADS, invocations = INVOCATIONS, timeoutMs = 20_000, detectAll = true)
+    void agent_lockSupport_parkedWithALock() {
+        PARKED_WITH.lock();
+        try {
+            java.util.concurrent.locks.LockSupport.parkNanos(1_000);
+        } finally {
+            PARKED_WITH.unlock();
+        }
+    }
+
+    /** The lock is free by then. */
+    @AsyncTest(threads = THREADS, invocations = INVOCATIONS, timeoutMs = 20_000, detectAll = true)
+    void agent_lockSupport_parkedAfterReleasing() {
+        PARKED_AFTER.lock();
+        PARKED_AFTER.unlock();
+        java.util.concurrent.locks.LockSupport.parkNanos(1_000);
+    }
+
     // --- FileCheckThenAct (#2034) ---------------------------------------------------------------
 
     /** Two threads each write one file if they find it missing: in step, or one after the other. */

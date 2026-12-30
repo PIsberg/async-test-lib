@@ -2167,6 +2167,20 @@ final class Corpus {
                     RecordingSubject.Expectation.MUST_STAY_SILENT,
                     "the same calls, under one lock that covers the queue of records as well"),
 
+            new RecordingSubject("agent_lockSupport_parkedWithALock", JDK,
+                    "java.util.concurrent.locks.LockSupport",
+                    DetectorType.LOCK_SUPPORT_MISUSE, Contract.THREAD_SAFE,
+                    RecordingSubject.Expectation.MUST_FIRE,
+                    "a thread parks for a moment inside a ReentrantLock. Nothing is recorded: the lock and the "
+                            + "park are woven (#2331)",
+                    IssueSeverity.MEDIUM),
+
+            new RecordingSubject("agent_lockSupport_parkedAfterReleasing", JDK,
+                    "java.util.concurrent.locks.LockSupport",
+                    DetectorType.LOCK_SUPPORT_MISUSE, Contract.THREAD_SAFE,
+                    RecordingSubject.Expectation.MUST_STAY_SILENT,
+                    "the same park, after the lock was released"),
+
             new RecordingSubject("agent_zipFile_readAfterAnotherWorkerClosedIt", JDK, "java.util.zip.ZipFile",
                     DetectorType.CONCURRENT_CLOSE_RACE, Contract.THREAD_SAFE,
                     RecordingSubject.Expectation.MUST_FIRE,
@@ -4099,6 +4113,19 @@ final class Corpus {
                     DetectorType.SHARED_SSL_ENGINE, Contract.NOT_THREAD_SAFE,
                     RecordingSubject.Expectation.MUST_STAY_SILENT,
                     "the same record, inside the monitor of the engine"),
+
+            new RecordingSubject("recorded_lockSupport_parkedInsideAMonitor", JDK,
+                    "java.util.concurrent.locks.LockSupport",
+                    DetectorType.LOCK_SUPPORT_MISUSE, Contract.THREAD_SAFE,
+                    RecordingSubject.Expectation.MUST_FIRE,
+                    "a recorded park, in the monitor it names",
+                    IssueSeverity.MEDIUM),
+
+            new RecordingSubject("recorded_lockSupport_parkedOutsideTheMonitor", JDK,
+                    "java.util.concurrent.locks.LockSupport",
+                    DetectorType.LOCK_SUPPORT_MISUSE, Contract.THREAD_SAFE,
+                    RecordingSubject.Expectation.MUST_STAY_SILENT,
+                    "the same record, naming a monitor the thread is not in"),
 
             // --- AtomicNonAtomicUpdate: each operation is atomic and the pair is not, which is
             //     the same shape as the ConcurrentMap check-then-act row one type down.

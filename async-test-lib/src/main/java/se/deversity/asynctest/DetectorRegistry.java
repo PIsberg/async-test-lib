@@ -175,6 +175,7 @@ import se.deversity.asynctest.diagnostics.UnmodifiableViewBackingMutationDetecto
 import se.deversity.asynctest.diagnostics.ThreadContextClassLoaderLeakDetector;
 import se.deversity.asynctest.diagnostics.CleanerSelfReferenceLeakDetector;
 import se.deversity.asynctest.diagnostics.SharedSslEngineDetector;
+import se.deversity.asynctest.diagnostics.LockSupportMisuseDetector;
 import se.deversity.asynctest.diagnostics.FileCheckThenActDetector;
 import se.deversity.vibetags.annotations.AIContext;
 import se.deversity.vibetags.annotations.AIThreadSafe;
@@ -426,6 +427,7 @@ final class DetectorRegistry {
     final @Nullable ThreadContextClassLoaderLeakDetector threadContextClassLoaderLeakDetector;
     final @Nullable CleanerSelfReferenceLeakDetector cleanerSelfReferenceLeakDetector;
     final @Nullable SharedSslEngineDetector sharedSslEngineDetector;
+    final @Nullable LockSupportMisuseDetector lockSupportMisuseDetector;
 
     /** The run's selection, read by {@link #create} while the constructor runs. */
     private final Set<DetectorType> enabled;
@@ -689,6 +691,7 @@ final class DetectorRegistry {
         threadContextClassLoaderLeakDetector = create(DetectorType.THREAD_CONTEXT_CLASSLOADER_LEAK, ThreadContextClassLoaderLeakDetector::new);
         cleanerSelfReferenceLeakDetector = create(DetectorType.CLEANER_SELF_REFERENCE_LEAK, CleanerSelfReferenceLeakDetector::new);
         sharedSslEngineDetector = create(DetectorType.SHARED_SSL_ENGINE, SharedSslEngineDetector::new);
+        lockSupportMisuseDetector = create(DetectorType.LOCK_SUPPORT_MISUSE, LockSupportMisuseDetector::new);
     }
 
     /**
@@ -1344,6 +1347,9 @@ final class DetectorRegistry {
         ifIssue(sharedSslEngineDetector,
                 SharedSslEngineDetector::analyze,
                 SharedSslEngineDetector.Report::hasIssues, out);
+        ifIssue(lockSupportMisuseDetector,
+                LockSupportMisuseDetector::analyze,
+                LockSupportMisuseDetector.Report::hasIssues, out);
 
         lastGrades = out.grades();
         lastSeverities = out.severities();
