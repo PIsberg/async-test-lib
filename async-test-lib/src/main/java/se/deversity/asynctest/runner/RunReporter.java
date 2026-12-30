@@ -79,6 +79,7 @@ final class RunReporter {
     static void analyzeAndGate(AsyncTestConfig config,
                                        Method testMethod,
                                        Phase2Analysis phase2Analysis) {
+        WovenElsewhere.announce(testMethod.getDeclaringClass());
         Map<String, String> reports = new LinkedHashMap<>();
         for (Map.Entry<String, String> finding : phase2Analysis.get().entrySet()) {
             reports.putIfAbsent(finding.getKey(), "\n" + finding.getValue());

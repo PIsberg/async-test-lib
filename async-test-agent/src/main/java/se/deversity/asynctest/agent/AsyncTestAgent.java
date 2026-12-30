@@ -22,7 +22,9 @@ import java.lang.instrument.Instrumentation;
 import java.util.Collections;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.WeakHashMap;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicIntegerArray;
 import org.jspecify.annotations.Nullable;
@@ -497,6 +499,8 @@ public final class AsyncTestAgent {
         // name an entry that wove nothing, a typo or a stale package (#2044).
         List<String> includes = options.includes();
         AtomicIntegerArray includeCounts = new AtomicIntegerArray(includes.size());
+        // Without one, every class woven, for a run to say how many are not the test's own (#2352).
+        Set<String> wovenAnywhere = weaveFields && includes.isEmpty() ? ConcurrentHashMap.newKeySet() : null;
         builder
                 .ignore((typeDescription, classLoader, module, classBeingRedefined, protectionDomain) ->
                         typeIgnore.matches(typeDescription) || bootstrapIgnore.matches(classLoader))
@@ -529,6 +533,9 @@ public final class AsyncTestAgent {
                         }
                     }
                     countInclude(includes, includeCounts, typeDescription.getName());
+                    if (wovenAnywhere != null) {
+                        wovenAnywhere.add(typeDescription.getName());
+                    }
                     // Before any woven call site of this class can run: it resolves updaters (with
                     // field weaving) and lock owners in the library copy its own loader reaches,
                     // which may not be ours (#659, #855), and a named module needs a read edge to
@@ -618,6 +625,9 @@ public final class AsyncTestAgent {
             TelemetryRegistry.agentAttachedWith(agentArgs); // last: a report line, worth no failed install (#2047)
             if (codeSwitch[0] != null) {
                 WovenCode.switchedBy(codeSwitch[0]); // for uninstrumentedRounds (#2334)
+            }
+            if (wovenAnywhere != null) {
+                WovenCode.namedBy(() -> wovenAnywhere); // includes= did not choose the classes (#2352)
             }
         } catch (NoSuchMethodError | NoClassDefFoundError olderLibrary) { // NOPMD - before 1.17.0 it has the first not, before 1.18.0 the second
             // The transformer is in; failing here would release the gate and let a second one in.

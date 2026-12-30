@@ -10,6 +10,10 @@ Releases 1.13.2 and older are in [CHANGELOG-ARCHIVE.md](CHANGELOG-ARCHIVE.md).
 
 ### Added
 
+- **`fields=true` without `includes=` says how much of what it wove is not yours** (#2352). An agent attached by hand with no package
+  weaves the libraries around the test as well, which slows the run and can keep a race from happening. Once 200 woven classes are
+  outside the test's own package, one stderr line per JVM gives the count, the package that has most of them and the `includes=` to add.
+  What is woven has not changed.
 - **A round that is not linearizable says how to run it again** (#2337). `OperationHistory` checks its rounds once the run has passed,
   so nothing had printed the seed of the round that failed. The failure, and the finding of `verifiedAgainst`, now end with the
   `@AsyncTest(threads = ..., replaySeed = ..., controlledSchedule = true)` line that replays the round, or say what the schedule did not

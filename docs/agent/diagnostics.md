@@ -63,6 +63,12 @@ the woven code is slower and can keep a race from happening that the test's own 
 [`uninstrumentedRounds`](../usage/results-and-practices.md#when-the-agent-hides-the-race) and `controlledSchedule`, and is left out for a run that uses
 one of them.
 
+An agent attached by hand with `fields=true` and no `includes=` weaves every class it may, the libraries around the test too.
+Once at least 200 woven classes are outside the first three segments of the test's package, the end of a run prints one line to
+stderr, once per JVM (#2352): how many there are, the package that has most of them, and the `includes=` that leaves them alone.
+Narrowing is a trade: the run gets faster, and a race inside a library is no longer reported. Nothing is printed for a test in the
+default package.
+
 A run with no findings, with the agent attached without `fields=true` or `collections=true`,
 prints one line to stderr, once per JVM, naming the option that was off and what it would have
 analysed (#2045): `[AsyncTest] No findings, but the agent ran without fields=true (plain field reads

@@ -42,7 +42,8 @@ and the README quick start switches to them once the first such release is out
   agent jar from the project's own `async-test-agent` test dependency.
 
 `fields` and `collections` default to `true` in both, and leaving `includes` empty passes none,
-which weaves every class the agent may touch. [`consumer-fixture-langs/quickstart-plugin`](../../consumer-fixture-langs/quickstart-plugin)
+which weaves every class the agent may touch; a run that then wove many classes outside the test's
+package prints a line that says so ([diagnostics](diagnostics.md), #2352). [`consumer-fixture-langs/quickstart-plugin`](../../consumer-fixture-langs/quickstart-plugin)
 runs the quick start through each one, the Maven build beside JaCoCo's agent, and fails unless both
 agents arrived and the race was reported.
 

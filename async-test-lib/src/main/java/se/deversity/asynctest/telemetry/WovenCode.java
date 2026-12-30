@@ -4,6 +4,8 @@ import org.apiguardian.api.API;
 import org.apiguardian.api.API.Status;
 import org.jspecify.annotations.Nullable;
 
+import java.util.Set;
+import java.util.function.Supplier;
 import java.util.function.ToIntFunction;
 
 /**
@@ -40,6 +42,22 @@ public final class WovenCode {
     public static int takeOut() {
         ToIntFunction<Boolean> by = agent;
         return by == null ? 0 : by.applyAsInt(true);
+    }
+
+    private static volatile Supplier<Set<String>> names = Set::of;
+
+    /**
+     * Called by the agent when nothing in its arguments says which classes to weave (#2352).
+     *
+     * @param woven gives the names of the classes woven so far
+     */
+    public static void namedBy(Supplier<Set<String>> woven) {
+        names = woven;
+    }
+
+    /** {@return the names of the woven classes, none when {@code includes=} chose them or no agent is attached} */
+    public static Set<String> names() {
+        return names.get();
     }
 
     /** {@return how many classes are woven again} */
