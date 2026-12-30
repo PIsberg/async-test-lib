@@ -275,3 +275,35 @@ buggy shape fires, the correct twin stays silent.
   detector.recordRegistration(window, action);
   CLEANER.register(window, action);
   ```
+
+### 175. Shared SSLEngine
+* **Severity**: `HIGH`
+* **Trust tier**: **verdict**: two threads made the same call on one engine in one round, with no lock in common and in no happens-before order, so the evidence class is `CONTEXTUAL`. A lock the agent cannot see is the way it can be wrong.
+* **Description**: Detects an `SSLEngine` that two threads call `wrap` on, or `unwrap`, at the same time (#2328). TLS numbers its records and the peer decrypts each with the number it expects. Two threads that wrap and then send may send in the other order, and the peer ends the connection with `bad_record_mac`. The JDK's engine takes a lock inside each call. That keeps its state whole and does not help here, since the order is lost between the call and the send.
+* **Measured**: two threads that wrapped 20,000 messages each into one queue broke the connection in 6 of 6 runs, after 127 to 11,775 records (JDK 21 and 27). With one lock around `wrap` and the `put`, all 40,000 arrived in every run.
+* **Not reported**: one thread that wraps beside one that unwraps, which the documentation of `SSLEngine` allows; calls under one lock per direction, or under the engine's own monitor; an event loop that hands the connection to another in order; `beginHandshake`, `closeInbound` and `closeOutbound` beside any other call.
+* **A limit**: the lock has to be held until the record is sent, and the detector sees only that it was held during the call.
+* **With the agent**: every woven `wrap` and `unwrap` is recorded, on any subclass of `SSLEngine`.
+* **Buggy Code**:
+  ```java
+  void send(ByteBuffer message) throws SSLException {
+      ByteBuffer record = ByteBuffer.allocate(size);
+      engine.wrap(message, record);
+      outbound.add(record.flip());
+  }
+  ```
+* **Fixed Code**:
+  ```java
+  void send(ByteBuffer message) throws SSLException {
+      ByteBuffer record = ByteBuffer.allocate(size);
+      synchronized (outbound) {
+          engine.wrap(message, record);
+          outbound.add(record.flip());
+      }
+  }
+  ```
+* **Detect** (without the agent):
+  ```java
+  AsyncTestContext.sharedSslEngineDetector().recordWrap(engine, "to the peer", Thread.currentThread());
+  engine.wrap(message, record);
+  ```

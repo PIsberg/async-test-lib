@@ -43,6 +43,9 @@ import javax.crypto.Cipher;
 import javax.crypto.IllegalBlockSizeException;
 import javax.crypto.Mac;
 import javax.crypto.ShortBufferException;
+import javax.net.ssl.SSLEngine;
+import javax.net.ssl.SSLEngineResult;
+import javax.net.ssl.SSLException;
 
 import se.deversity.asynctest.diagnostics.CalendarDetector;
 import se.deversity.asynctest.diagnostics.ConcurrentCloseRaceDetector;
@@ -61,6 +64,7 @@ import se.deversity.asynctest.diagnostics.SharedSplittableRandomDetector;
 import se.deversity.asynctest.diagnostics.SharedStatefulCryptoDetector;
 import se.deversity.asynctest.diagnostics.SimpleDateFormatDetector;
 import se.deversity.asynctest.diagnostics.SharedIteratorDetector;
+import se.deversity.asynctest.diagnostics.SharedSslEngineDetector;
 import se.deversity.asynctest.diagnostics.StringBuilderDetector;
 import se.deversity.vibetags.annotations.AIContract;
 
@@ -2922,6 +2926,125 @@ public final class AgentSharedInstanceHooks {
         ControlledSchedule.point();
         recordCrypto(receiver);
         return receiver.unwrap(wrappedKey, wrappedKeyAlgorithm, wrappedKeyType);
+    }
+
+    // --- SSLEngine (#2328) -----------------------------------------------------------------------
+    //
+    // Two threads may wrap and unwrap beside each other, but not wrap beside wrap, so the two are recorded apart. The
+    // handshake and close calls are not woven: the engine takes its own lock in each, and nothing forbids them there.
+
+    /**
+     * Weaves {@code SSLEngine.wrap(ByteBuffer, ByteBuffer)}.
+     *
+     * @param receiver the engine
+     * @param src what is to be sent, passed through
+     * @param dst where the record goes, passed through
+     * @return what the engine returned
+     * @throws SSLException as the engine throws it
+     * @since 1.18.0
+     */
+    public static SSLEngineResult wrap(SSLEngine receiver, ByteBuffer src, ByteBuffer dst) throws SSLException {
+        ControlledSchedule.point();
+        recordWrap(receiver);
+        return receiver.wrap(src, dst);
+    }
+
+    /**
+     * Weaves {@code SSLEngine.wrap(ByteBuffer[], ByteBuffer)}.
+     *
+     * @param receiver the engine
+     * @param srcs what is to be sent, passed through
+     * @param dst where the record goes, passed through
+     * @return what the engine returned
+     * @throws SSLException as the engine throws it
+     * @since 1.18.0
+     */
+    public static SSLEngineResult wrap(SSLEngine receiver, ByteBuffer[] srcs, ByteBuffer dst) throws SSLException {
+        ControlledSchedule.point();
+        recordWrap(receiver);
+        return receiver.wrap(srcs, dst);
+    }
+
+    /**
+     * Weaves {@code SSLEngine.wrap(ByteBuffer[], int, int, ByteBuffer)}.
+     *
+     * @param receiver the engine
+     * @param srcs what is to be sent, passed through
+     * @param offset the first of them, passed through
+     * @param length how many of them, passed through
+     * @param dst where the record goes, passed through
+     * @return what the engine returned
+     * @throws SSLException as the engine throws it
+     * @since 1.18.0
+     */
+    public static SSLEngineResult wrap(SSLEngine receiver, ByteBuffer[] srcs, int offset, int length, ByteBuffer dst) throws SSLException {
+        ControlledSchedule.point();
+        recordWrap(receiver);
+        return receiver.wrap(srcs, offset, length, dst);
+    }
+
+    /**
+     * Weaves {@code SSLEngine.unwrap(ByteBuffer, ByteBuffer)}.
+     *
+     * @param receiver the engine
+     * @param src the record that arrived, passed through
+     * @param dst where the message goes, passed through
+     * @return what the engine returned
+     * @throws SSLException as the engine throws it
+     * @since 1.18.0
+     */
+    public static SSLEngineResult unwrap(SSLEngine receiver, ByteBuffer src, ByteBuffer dst) throws SSLException {
+        ControlledSchedule.point();
+        recordUnwrap(receiver);
+        return receiver.unwrap(src, dst);
+    }
+
+    /**
+     * Weaves {@code SSLEngine.unwrap(ByteBuffer, ByteBuffer[])}.
+     *
+     * @param receiver the engine
+     * @param src the record that arrived, passed through
+     * @param dsts where the message goes, passed through
+     * @return what the engine returned
+     * @throws SSLException as the engine throws it
+     * @since 1.18.0
+     */
+    public static SSLEngineResult unwrap(SSLEngine receiver, ByteBuffer src, ByteBuffer[] dsts) throws SSLException {
+        ControlledSchedule.point();
+        recordUnwrap(receiver);
+        return receiver.unwrap(src, dsts);
+    }
+
+    /**
+     * Weaves {@code SSLEngine.unwrap(ByteBuffer, ByteBuffer[], int, int)}.
+     *
+     * @param receiver the engine
+     * @param src the record that arrived, passed through
+     * @param dsts where the message goes, passed through
+     * @param offset the first of them, passed through
+     * @param length how many of them, passed through
+     * @return what the engine returned
+     * @throws SSLException as the engine throws it
+     * @since 1.18.0
+     */
+    public static SSLEngineResult unwrap(SSLEngine receiver, ByteBuffer src, ByteBuffer[] dsts, int offset, int length) throws SSLException {
+        ControlledSchedule.point();
+        recordUnwrap(receiver);
+        return receiver.unwrap(src, dsts, offset, length);
+    }
+
+    private static void recordWrap(SSLEngine receiver) {
+        SharedSslEngineDetector detector = AsyncTestContext.currentSharedSslEngineDetector();
+        if (detector != null) {
+            detector.recordWrap(receiver, "SSLEngine", Thread.currentThread());
+        }
+    }
+
+    private static void recordUnwrap(SSLEngine receiver) {
+        SharedSslEngineDetector detector = AsyncTestContext.currentSharedSslEngineDetector();
+        if (detector != null) {
+            detector.recordUnwrap(receiver, "SSLEngine", Thread.currentThread());
+        }
     }
 
     private static void recordCrypto(Object receiver) {

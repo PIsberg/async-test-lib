@@ -174,6 +174,7 @@ import se.deversity.asynctest.diagnostics.CompletableFutureCompleteUnderLockDete
 import se.deversity.asynctest.diagnostics.UnmodifiableViewBackingMutationDetector;
 import se.deversity.asynctest.diagnostics.ThreadContextClassLoaderLeakDetector;
 import se.deversity.asynctest.diagnostics.CleanerSelfReferenceLeakDetector;
+import se.deversity.asynctest.diagnostics.SharedSslEngineDetector;
 import se.deversity.asynctest.diagnostics.FileCheckThenActDetector;
 import se.deversity.vibetags.annotations.AIContext;
 import se.deversity.vibetags.annotations.AIThreadSafe;
@@ -424,6 +425,7 @@ final class DetectorRegistry {
     final @Nullable UnmodifiableViewBackingMutationDetector unmodifiableViewBackingMutationDetector;
     final @Nullable ThreadContextClassLoaderLeakDetector threadContextClassLoaderLeakDetector;
     final @Nullable CleanerSelfReferenceLeakDetector cleanerSelfReferenceLeakDetector;
+    final @Nullable SharedSslEngineDetector sharedSslEngineDetector;
 
     /** The run's selection, read by {@link #create} while the constructor runs. */
     private final Set<DetectorType> enabled;
@@ -686,6 +688,7 @@ final class DetectorRegistry {
         unmodifiableViewBackingMutationDetector = create(DetectorType.UNMODIFIABLE_VIEW_BACKING_MUTATION, UnmodifiableViewBackingMutationDetector::new);
         threadContextClassLoaderLeakDetector = create(DetectorType.THREAD_CONTEXT_CLASSLOADER_LEAK, ThreadContextClassLoaderLeakDetector::new);
         cleanerSelfReferenceLeakDetector = create(DetectorType.CLEANER_SELF_REFERENCE_LEAK, CleanerSelfReferenceLeakDetector::new);
+        sharedSslEngineDetector = create(DetectorType.SHARED_SSL_ENGINE, SharedSslEngineDetector::new);
     }
 
     /**
@@ -1338,6 +1341,9 @@ final class DetectorRegistry {
         ifIssue(cleanerSelfReferenceLeakDetector,
                 CleanerSelfReferenceLeakDetector::analyze,
                 CleanerSelfReferenceLeakDetector.Report::hasIssues, out);
+        ifIssue(sharedSslEngineDetector,
+                SharedSslEngineDetector::analyze,
+                SharedSslEngineDetector.Report::hasIssues, out);
 
         lastGrades = out.grades();
         lastSeverities = out.severities();

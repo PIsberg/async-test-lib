@@ -503,6 +503,8 @@ public final class AsyncTestConfig {
     public final boolean detectThreadContextClassLoaderLeak;
     /** Whether {@link DetectorType#CLEANER_SELF_REFERENCE_LEAK} is enabled for this run. */
     public final boolean detectCleanerSelfReferenceLeak;
+    /** Whether {@link DetectorType#SHARED_SSL_ENGINE} is enabled for this run. */
+    public final boolean detectSharedSslEngine;
 
     // ---- Benchmarking ----
     /** Resolved value of {@link AsyncTest#enableBenchmarking()} for this run. */
@@ -725,6 +727,7 @@ public final class AsyncTestConfig {
         detectUnmodifiableViewBackingMutation = enabled.contains(DetectorType.UNMODIFIABLE_VIEW_BACKING_MUTATION);
         detectThreadContextClassLoaderLeak = enabled.contains(DetectorType.THREAD_CONTEXT_CLASSLOADER_LEAK);
         detectCleanerSelfReferenceLeak = enabled.contains(DetectorType.CLEANER_SELF_REFERENCE_LEAK);
+        detectSharedSslEngine = enabled.contains(DetectorType.SHARED_SSL_ENGINE);
         enableBenchmarking             = b.enableBenchmarking;
         benchmarkRegressionThreshold   = b.benchmarkRegressionThreshold;
         failOnBenchmarkRegression      = b.failOnBenchmarkRegression;
@@ -2106,6 +2109,13 @@ public final class AsyncTestConfig {
          * @since 1.18.0
          */
         public Builder detectCleanerSelfReferenceLeak(boolean v) { return flag(DetectorType.CLEANER_SELF_REFERENCE_LEAK, v); }
+        /**
+         * Sets {@link AsyncTestConfig#detectSharedSslEngine}.
+         * @param v the value to use
+         * @return this builder
+         * @since 1.18.0
+         */
+        public Builder detectSharedSslEngine(boolean v) { return flag(DetectorType.SHARED_SSL_ENGINE, v); }
         /**
          * Sets {@link AsyncTestConfig#enableBenchmarking}.
          * @param v the value to use

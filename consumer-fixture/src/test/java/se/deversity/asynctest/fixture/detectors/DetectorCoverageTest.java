@@ -89,7 +89,8 @@ class DetectorCoverageTest {
         Phase28CompletableFutureCompleteUnderLockFixtureTest.class,
         Phase28UnmodifiableViewBackingMutationFixtureTest.class,
         Phase28ThreadContextClassLoaderLeakFixtureTest.class,
-        Phase28CleanerSelfReferenceLeakFixtureTest.class);
+        Phase28CleanerSelfReferenceLeakFixtureTest.class,
+        Phase28SharedSslEngineFixtureTest.class);
 
     /** detector -> the fixture methods that enable it, as {@code Class#method}. */
     private static Map<DetectorType, List<String>> collectCoverage() {

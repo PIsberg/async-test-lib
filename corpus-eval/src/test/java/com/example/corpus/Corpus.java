@@ -2154,6 +2154,19 @@ final class Corpus {
                     RecordingSubject.Expectation.MUST_STAY_SILENT,
                     "the same object under an action that holds the handle and nothing else"),
 
+            new RecordingSubject("agent_sslEngine_wrapsOnManyThreads", JDK,
+                    "javax.net.ssl.SSLEngine",
+                    DetectorType.SHARED_SSL_ENGINE, Contract.NOT_THREAD_SAFE,
+                    RecordingSubject.Expectation.MUST_FIRE,
+                    "every thread wraps with one engine. Nothing is recorded: the call is woven (#2328)",
+                    IssueSeverity.HIGH),
+
+            new RecordingSubject("agent_sslEngine_wrapsUnderALock", JDK,
+                    "javax.net.ssl.SSLEngine",
+                    DetectorType.SHARED_SSL_ENGINE, Contract.NOT_THREAD_SAFE,
+                    RecordingSubject.Expectation.MUST_STAY_SILENT,
+                    "the same calls, under one lock that covers the queue of records as well"),
+
             new RecordingSubject("agent_zipFile_readAfterAnotherWorkerClosedIt", JDK, "java.util.zip.ZipFile",
                     DetectorType.CONCURRENT_CLOSE_RACE, Contract.THREAD_SAFE,
                     RecordingSubject.Expectation.MUST_FIRE,
@@ -4073,6 +4086,19 @@ final class Corpus {
                     DetectorType.CLEANER_SELF_REFERENCE_LEAK, Contract.THREAD_SAFE,
                     RecordingSubject.Expectation.MUST_STAY_SILENT,
                     "the same record, with a lambda over the text instead of the object"),
+
+            new RecordingSubject("recorded_sslEngine_wrappedOnManyThreads", JDK,
+                    "javax.net.ssl.SSLEngine",
+                    DetectorType.SHARED_SSL_ENGINE, Contract.NOT_THREAD_SAFE,
+                    RecordingSubject.Expectation.MUST_FIRE,
+                    "a recorded wrap of one engine on every worker",
+                    IssueSeverity.HIGH),
+
+            new RecordingSubject("recorded_sslEngine_wrappedUnderItsMonitor", JDK,
+                    "javax.net.ssl.SSLEngine",
+                    DetectorType.SHARED_SSL_ENGINE, Contract.NOT_THREAD_SAFE,
+                    RecordingSubject.Expectation.MUST_STAY_SILENT,
+                    "the same record, inside the monitor of the engine"),
 
             // --- AtomicNonAtomicUpdate: each operation is atomic and the pair is not, which is
             //     the same shape as the ConcurrentMap check-then-act row one type down.

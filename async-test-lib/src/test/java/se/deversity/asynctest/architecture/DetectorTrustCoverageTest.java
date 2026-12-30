@@ -81,7 +81,10 @@ class DetectorTrustCoverageTest {
                     "se.deversity.asynctest.diagnostics.DetectorAccuracyEvalTest#unmodifiableViewBackingMutationStaysSilentUnderOneLock")),
             entry(DetectorType.CLEANER_SELF_REFERENCE_LEAK, List.of(
                     "se.deversity.asynctest.diagnostics.DetectorAccuracyEvalTest#cleanerSelfReferenceLeakFiresOnAnActionThatHoldsItsObject",
-                    "se.deversity.asynctest.diagnostics.DetectorAccuracyEvalTest#cleanerSelfReferenceLeakStaysSilentOnAnActionThatDoesNot"))
+                    "se.deversity.asynctest.diagnostics.DetectorAccuracyEvalTest#cleanerSelfReferenceLeakStaysSilentOnAnActionThatDoesNot")),
+            entry(DetectorType.SHARED_SSL_ENGINE, List.of(
+                    "se.deversity.asynctest.diagnostics.DetectorAccuracyEvalTest#sharedSslEngineFiresOnTwoThreadsThatWrap",
+                    "se.deversity.asynctest.diagnostics.DetectorAccuracyEvalTest#sharedSslEngineStaysSilentUnderOneLock"))
     );
     /** Source of truth for what each detector type constructs: the registry's factory table (#916). */
     private static final String REGISTRY =

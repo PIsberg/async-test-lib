@@ -5768,4 +5768,40 @@ class DetectorAccuracyEvalTest {
         var report = detector.analyze();
         assertFalse(report.hasIssues(), "the object can go: " + report);
     }
+
+    /** Two threads that record a wrap of one engine, inside its monitor or not. */
+    private static SharedSslEngineDetector wrapOnTwoThreads(boolean locked) throws Exception {
+        var detector = new SharedSslEngineDetector();
+        var engine = javax.net.ssl.SSLContext.getDefault().createSSLEngine();
+        Runnable wrapping = () -> {
+            if (locked) {
+                synchronized (engine) {
+                    detector.recordWrap(engine, "tls", Thread.currentThread());
+                }
+            } else {
+                detector.recordWrap(engine, "tls", Thread.currentThread());
+            }
+        };
+        wrapping.run();
+        Thread other = new Thread(wrapping, "tls-other");
+        other.start();
+        other.join();
+        return detector;
+    }
+
+    @Test
+    @DisplayName("SSLEngine: two threads wrap (true positive)")
+    void sharedSslEngineFiresOnTwoThreadsThatWrap() throws Exception {
+        var report = wrapOnTwoThreads(false).analyze();
+
+        assertTrue(report.hasIssues(), "the records may be sent out of order: " + report);
+    }
+
+    @Test
+    @DisplayName("SSLEngine: two threads wrap under its monitor (true negative)")
+    void sharedSslEngineStaysSilentUnderOneLock() throws Exception {
+        var report = wrapOnTwoThreads(true).analyze();
+
+        assertFalse(report.hasIssues(), "one thread at a time: " + report);
+    }
 }

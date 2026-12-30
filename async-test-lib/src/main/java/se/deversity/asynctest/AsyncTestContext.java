@@ -183,6 +183,7 @@ import se.deversity.asynctest.diagnostics.CompletableFutureCompleteUnderLockDete
 import se.deversity.asynctest.diagnostics.UnmodifiableViewBackingMutationDetector;
 import se.deversity.asynctest.diagnostics.ThreadContextClassLoaderLeakDetector;
 import se.deversity.asynctest.diagnostics.CleanerSelfReferenceLeakDetector;
+import se.deversity.asynctest.diagnostics.SharedSslEngineDetector;
 import se.deversity.asynctest.diagnostics.FileCheckThenActDetector;
 import se.deversity.vibetags.annotations.AIAudit;
 import se.deversity.vibetags.annotations.AICallersOnly;
@@ -545,6 +546,7 @@ public final class AsyncTestContext {
     final @Nullable UnmodifiableViewBackingMutationDetector unmodifiableViewBackingMutationDetector;
     final @Nullable ThreadContextClassLoaderLeakDetector threadContextClassLoaderLeakDetector;
     final @Nullable CleanerSelfReferenceLeakDetector cleanerSelfReferenceLeakDetector;
+    final @Nullable SharedSslEngineDetector sharedSslEngineDetector;
 
     // ---- Agent-telemetry bridge target (1.7.0+) ----
     // Exposed via atomicityValidator() so se.deversity.asynctest.telemetry.TelemetryBridge
@@ -738,6 +740,7 @@ public final class AsyncTestContext {
         unmodifiableViewBackingMutationDetector = registry.unmodifiableViewBackingMutationDetector;
         threadContextClassLoaderLeakDetector = registry.threadContextClassLoaderLeakDetector;
         cleanerSelfReferenceLeakDetector = registry.cleanerSelfReferenceLeakDetector;
+        sharedSslEngineDetector = registry.sharedSslEngineDetector;
         // Agent-telemetry bridge target
         atomicityValidator                     = registry.atomicityValidator;
 
@@ -4811,6 +4814,30 @@ public final class AsyncTestContext {
     static @Nullable BlockingCleanerActionDetector currentBlockingCleanerActionDetector() {
         AsyncTestContext context = agentContext();
         return context == null ? null : context.blockingCleanerActionDetector;
+    }
+
+    /**
+     * Returns the {@link SharedSslEngineDetector} for the current test.
+     *
+     * @throws IllegalStateException if not inside {@code @AsyncTest} or {@link DetectorType#SHARED_SSL_ENGINE} is not enabled
+     * @since 1.18.0
+     *
+     * @return the {@link SharedSslEngineDetector} for the active {@code @AsyncTest} context
+     */
+    public static SharedSslEngineDetector sharedSslEngineDetector() {
+        return require(DetectorType.SHARED_SSL_ENGINE, c -> c.sharedSslEngineDetector);
+    }
+
+    /**
+     * {@return the {@link SharedSslEngineDetector} of the run the calling thread works for, or {@code null}}
+     *
+     * <p>Same null-returning contract as {@link #currentSharedCollectionDetector()}, for woven calls
+     * that do not know a test is in progress; it follows a handed task and a started thread
+     * ({@link #agentContext}) (#2328).
+     */
+    static @Nullable SharedSslEngineDetector currentSharedSslEngineDetector() {
+        AsyncTestContext context = agentContext();
+        return context == null ? null : context.sharedSslEngineDetector;
     }
 
     /**

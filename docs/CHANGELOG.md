@@ -10,6 +10,10 @@ Releases 1.13.2 and older are in [CHANGELOG-ARCHIVE.md](CHANGELOG-ARCHIVE.md).
 
 ### Added
 
+- **`SHARED_SSL_ENGINE`: an `SSLEngine` that two threads wrap with, or unwrap with, at the same time** (#2328). The records can then be
+  sent in another order than they were made in, and the peer ends the connection with `bad_record_mac`. `SharedSslEngineDetector`
+  judges the two directions apart, since one thread may wrap while another unwraps, and accepts a common lock or a happens-before
+  order. Fed by the woven `wrap` and `unwrap`. HIGH. VERDICT on `CONTEXTUAL`. Catalog entry 175.
 - **`CLEANER_SELF_REFERENCE_LEAK`: a `Cleaner` action that holds the object it was registered for** (#2324). The `Cleaner` keeps
   the action until the object is unreachable, and the action keeps it reachable, so it never runs and what it was to free leaks.
   `CleanerSelfReferenceLeakDetector` follows the `final` fields of the action to the object at the registration, up to four deep, and

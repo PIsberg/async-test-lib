@@ -3100,6 +3100,35 @@ class CorpusRecordingLaneTest {
                 () -> java.util.Objects.requireNonNull(name));
     }
 
+    // --- SharedSslEngine (#2328) ----------------------------------------------------------------
+
+    private static final javax.net.ssl.SSLEngine LOOSE_ENGINE = tlsEngine();
+    private static final javax.net.ssl.SSLEngine LOCKED_ENGINE = tlsEngine();
+
+    private static javax.net.ssl.SSLEngine tlsEngine() {
+        try {
+            return javax.net.ssl.SSLContext.getDefault().createSSLEngine();
+        } catch (java.security.NoSuchAlgorithmException e) {
+            throw new ExceptionInInitializerError(e);
+        }
+    }
+
+    /** Every worker wraps with one engine. */
+    @AsyncTest(threads = THREADS, invocations = INVOCATIONS, detectAll = true)
+    void recorded_sslEngine_wrappedOnManyThreads() {
+        CorpusRecorder.countBodyExecution();
+        AsyncTestContext.sharedSslEngineDetector().recordWrap(LOOSE_ENGINE, "tls", Thread.currentThread());
+    }
+
+    /** One worker at a time. */
+    @AsyncTest(threads = THREADS, invocations = INVOCATIONS, detectAll = true)
+    void recorded_sslEngine_wrappedUnderItsMonitor() {
+        CorpusRecorder.countBodyExecution();
+        synchronized (LOCKED_ENGINE) {
+            AsyncTestContext.sharedSslEngineDetector().recordWrap(LOCKED_ENGINE, "tls", Thread.currentThread());
+        }
+    }
+
     // --- FileCheckThenAct (#2034) ---------------------------------------------------------------
 
     /** Two threads each write one file if they find it missing: in step, or one after the other. */

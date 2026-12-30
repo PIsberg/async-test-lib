@@ -961,6 +961,13 @@ final class CollectionAccessWeaver {
             Entry.call(javax.crypto.Cipher.class, "init", "init", int.class, java.security.cert.Certificate.class, java.security.SecureRandom.class),
             Entry.call(javax.crypto.Cipher.class, "wrap", "wrap", java.security.Key.class),
             Entry.call(javax.crypto.Cipher.class, "unwrap", "unwrap", byte[].class, String.class, int.class),
+            // An SSLEngine's two directions (#2328), each used by one thread at a time.
+            Entry.call(javax.net.ssl.SSLEngine.class, "wrap", "wrap", ByteBuffer.class, ByteBuffer.class),
+            Entry.call(javax.net.ssl.SSLEngine.class, "wrap", "wrap", ByteBuffer[].class, ByteBuffer.class),
+            Entry.call(javax.net.ssl.SSLEngine.class, "wrap", "wrap", ByteBuffer[].class, int.class, int.class, ByteBuffer.class),
+            Entry.call(javax.net.ssl.SSLEngine.class, "unwrap", "unwrap", ByteBuffer.class, ByteBuffer.class),
+            Entry.call(javax.net.ssl.SSLEngine.class, "unwrap", "unwrap", ByteBuffer.class, ByteBuffer[].class),
+            Entry.call(javax.net.ssl.SSLEngine.class, "unwrap", "unwrap", ByteBuffer.class, ByteBuffer[].class, int.class, int.class),
             Entry.call(Formatter.class, "format", "format", String.class, Object[].class),
             // The locale-taking overload is what an internationalised codebase calls, and it was
             // invisible while its sibling was woven (#434).

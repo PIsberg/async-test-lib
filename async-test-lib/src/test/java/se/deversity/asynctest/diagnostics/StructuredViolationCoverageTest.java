@@ -507,6 +507,19 @@ class StructuredViolationCoverageTest {
                 d.recordRegistration(handle, () -> handle.setLength(0));
                 return d.analyze();
             }),
+            new Path("SharedSslEngineDetector", "two threads that wrap with one engine", () -> {
+                var d = new SharedSslEngineDetector();
+                var engine = tlsEngine();
+                d.recordWrap(engine, "tls", Thread.currentThread());
+                Thread other = new Thread(() -> d.recordWrap(engine, "tls", Thread.currentThread()));
+                other.start();
+                try {
+                    other.join();
+                } catch (InterruptedException e) {
+                    throw new IllegalStateException(e);
+                }
+                return d.analyze();
+            }),
             new Path("UnreachableMaxPoolSizeDetector", "a backlog on an unbounded queue", () -> {
                 var d = new UnreachableMaxPoolSizeDetector();
                 var gate = new java.util.concurrent.CountDownLatch(1);
@@ -2189,6 +2202,14 @@ class StructuredViolationCoverageTest {
     public static final class ActiveJob {
         public boolean isActive() {
             return true;
+        }
+    }
+
+    private static javax.net.ssl.SSLEngine tlsEngine() {
+        try {
+            return javax.net.ssl.SSLContext.getDefault().createSSLEngine();
+        } catch (java.security.NoSuchAlgorithmException e) {
+            throw new IllegalStateException(e);
         }
     }
 }

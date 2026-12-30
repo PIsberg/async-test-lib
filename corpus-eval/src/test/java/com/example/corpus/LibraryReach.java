@@ -175,6 +175,9 @@ final class LibraryReach {
                 "agent-fed since #2324 through every woven Cleaner.register; a firing library row "
                         + "needs a library whose cleaning action holds its own object, and none in the "
                         + "corpus was seen to");
+        unreached(DetectorType.SHARED_SSL_ENGINE,
+                "agent-fed since #2328 through every woven SSLEngine.wrap and unwrap; the libraries of "
+                        + "the corpus are used without a TLS connection, so none of their engines is run");
         unreached(DetectorType.CONCURRENT_CLOSE_RACE,
                 "agent-fed since #2180 through the woven ZipFile operations and close(), and since #2200 "
                         + "a Deflater's or Inflater's; a firing "

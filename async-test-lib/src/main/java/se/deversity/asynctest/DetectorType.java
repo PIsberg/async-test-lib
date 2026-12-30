@@ -428,5 +428,7 @@ public enum DetectorType {
     /** a task that leaves the context class loader of a reused thread changed (#2326). */
     THREAD_CONTEXT_CLASSLOADER_LEAK,
     /** a Cleaner action that holds the object it was registered for, and so never runs (#2324). */
-    CLEANER_SELF_REFERENCE_LEAK
+    CLEANER_SELF_REFERENCE_LEAK,
+    /** an SSLEngine that two threads wrap with, or unwrap with, at the same time (#2328). */
+    SHARED_SSL_ENGINE
 }

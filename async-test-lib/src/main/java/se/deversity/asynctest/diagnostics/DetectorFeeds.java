@@ -52,6 +52,9 @@ public final class DetectorFeeds {
     private static final Set<DetectorType> AGENT_FED = EnumSet.of(
             DetectorType.ATOMICITY_VIOLATIONS,
             DetectorType.SHARED_COLLECTIONS,
+            // Each woven SSLEngine.wrap and unwrap (#2328), the two directions apart, under the locks and the
+            // happens-before clock of the calling thread. The handshake and close calls are not recorded.
+            DetectorType.SHARED_SSL_ENGINE,
             // Each woven Cleaner.register (#2324): the fields of the action are followed to the object it is
             // registered for. The object and the action are the ones the program uses, by hand as well.
             DetectorType.CLEANER_SELF_REFERENCE_LEAK,

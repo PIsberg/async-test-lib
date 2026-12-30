@@ -3132,6 +3132,43 @@ class CorpusAgentPairLaneTest {
         HANDLES.register(handle, () -> open.set(0));
     }
 
+    // --- SharedSslEngine (#2328) ----------------------------------------------------------------
+
+    private static final javax.net.ssl.SSLEngine LOOSE_ENGINE = tlsClient();
+    private static final javax.net.ssl.SSLEngine LOCKED_ENGINE = tlsClient();
+    private static final java.util.Queue<java.nio.ByteBuffer> RECORDS = new java.util.concurrent.ConcurrentLinkedQueue<>();
+
+    /** An engine that has met no peer: its first record begins the handshake. */
+    private static javax.net.ssl.SSLEngine tlsClient() {
+        try {
+            var engine = javax.net.ssl.SSLContext.getDefault().createSSLEngine();
+            engine.setUseClientMode(true);
+            return engine;
+        } catch (java.security.NoSuchAlgorithmException e) {
+            throw new ExceptionInInitializerError(e);
+        }
+    }
+
+    private static java.nio.ByteBuffer wrapped(javax.net.ssl.SSLEngine engine) throws javax.net.ssl.SSLException {
+        java.nio.ByteBuffer record = java.nio.ByteBuffer.allocate(20_000);
+        engine.wrap(java.nio.ByteBuffer.allocate(0), record);
+        return record.flip();
+    }
+
+    /** The records reach the queue in either order. */
+    @AsyncTest(threads = THREADS, invocations = INVOCATIONS, detectAll = true)
+    void agent_sslEngine_wrapsOnManyThreads() throws Exception {
+        RECORDS.add(wrapped(LOOSE_ENGINE));
+    }
+
+    /** One lock from the call to the queue. */
+    @AsyncTest(threads = THREADS, invocations = INVOCATIONS, detectAll = true)
+    void agent_sslEngine_wrapsUnderALock() throws Exception {
+        synchronized (LOCKED_ENGINE) {
+            RECORDS.add(wrapped(LOCKED_ENGINE));
+        }
+    }
+
     // --- FileCheckThenAct (#2034) ---------------------------------------------------------------
 
     /** Two threads each write one file if they find it missing: in step, or one after the other. */

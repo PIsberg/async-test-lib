@@ -192,5 +192,6 @@
         <module>175-live-view</module>
         <module>176-context-class-loader</module>
         <module>177-self-holding-cleaner</module>
+        <module>178-shared-ssl-engine</module>
     </modules>
 </project>
