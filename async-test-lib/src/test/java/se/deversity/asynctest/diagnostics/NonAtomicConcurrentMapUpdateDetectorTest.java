@@ -747,6 +747,58 @@ class NonAtomicConcurrentMapUpdateDetectorTest {
         assertEquals(TrustTier.VERDICT, tierOf(report), report.toString());
     }
 
+    /** A list of the program's own, whose {@code size()} may load it from a database. */
+    private static final class LazyList extends java.util.AbstractList<String> {
+
+        @Override
+        public String get(int index) {
+            throw new AssertionError("the detector read an element of the program's list");
+        }
+
+        @Override
+        public int size() {
+            throw new AssertionError("the detector asked the program's list for its size");
+        }
+    }
+
+    @Test
+    void aFillWhoseSizeMayNotBeAskedStaysAVerdictAndIsNotAsked() throws Exception {
+        // Nothing says whether such a list was changed after the put, so the finding keeps its tier.
+        List<java.util.function.Supplier<List<String>>> fills = List.of(LazyList::new,
+                () -> java.util.Collections.synchronizedList(new java.util.ArrayList<>()));
+        for (var fill : fills) {
+            var d = new NonAtomicConcurrentMapUpdateDetector();
+            ConcurrentMap<String, List<String>> members = new ConcurrentHashMap<>();
+            byTwoThreads(() -> {
+                d.agentCheck(members, "group", true, true);
+                d.agentAct(members, "group", fill.get(), false);
+            });
+            var report = d.analyze();
+            assertEquals(TrustTier.VERDICT, tierOf(report), report.toString());
+        }
+    }
+
+    @Test
+    void aPutNeverWaitsForAnotherThreadsList() throws Exception {
+        // The first caller goes on using its list under the list's own monitor until the second one is done.
+        var d = new NonAtomicConcurrentMapUpdateDetector();
+        ConcurrentMap<String, List<String>> members = new ConcurrentHashMap<>();
+        List<String> first = java.util.Collections.synchronizedList(new java.util.ArrayList<>());
+        List<String> second = java.util.Collections.synchronizedList(new java.util.ArrayList<>());
+        java.util.function.Consumer<List<String>> fill = list -> {
+            d.agentCheck(members, "group", true, true);
+            d.agentAct(members, "group", list, false);
+        };
+        on("first", () -> fill.accept(first));
+        Thread other = new Thread(() -> fill.accept(second));
+        synchronized (first) {
+            other.start();
+            other.join(5_000);
+            assertFalse(other.isAlive(), "the detector took the monitor of a list the program holds");
+        }
+        assertEquals(TrustTier.VERDICT, tierOf(d.analyze()));
+    }
+
     @Test
     void aWovenMissFillOfAListNobodyChangesIsAPrompt() throws Exception {
         // EclipseLink's cached update calls: a list built complete before the put, of elements

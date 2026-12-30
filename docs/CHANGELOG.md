@@ -115,6 +115,10 @@ Releases 1.13.2 and older are in [CHANGELOG-ARCHIVE.md](CHANGELOG-ARCHIVE.md).
 - **A race is no longer reported now and then although the reader had waited for the `Future`** (#2356). The library keeps the futures that
   order a thread in a table, and each later future had a chance of 1 in 4,096 to push out the one the thread reads next. A test of the
   library's own failed for it 15 times in 78,450 runs. It now takes eight that are still in use.
+- **A `put` no longer calls `equals` on a list of yours that another thread put** (#2357). When two threads filled the same missing key of a
+  map, the check-then-act detector compared the two values inside the second thread's `put`. For a `Collections.synchronizedList` that
+  waits for the list's monitor, so a program whose first thread held it while it waited for the second hung with the agent attached and
+  not without it. For a collection class of your own it could load the collection. Neither is compared now, and the finding is the same.
 - **An event on a thread the test body started allocates nothing to find its run** (#2350). The run was looked up by a thread id boxed
   for each lookup: once per hook, and twice more per access of a shared instance, 24 bytes each on JDK 25. The id is now boxed once per
   thread.
