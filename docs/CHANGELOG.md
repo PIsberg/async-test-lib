@@ -21,6 +21,12 @@ Releases 1.13.2 and older are in [CHANGELOG-ARCHIVE.md](CHANGELOG-ARCHIVE.md).
   says why with `@IsolatedJvm`, and `SharedJvmGuard` fails a class that leaves a shared one changed; it found two that did. Three
   `@Nested` groups that Gradle had been leaving out run there again. Nothing in the published jars changes.
 
+- **A long suite no longer carries every earlier run's threads along** (#2342). The happens-before clocks kept an entry for each thread of
+  the runs before, wherever the next run met them again, through a lock that all tests share for example: 8 entries per run of 8 threads, 48
+  with a helper thread per body, up to 4,096. Every stamp built copies them, 12 bytes each, so a test cost more time and memory at the end of
+  a suite than alone. A run now drops the threads that had ended before it began. Twenty runs of 4 threads with one lock left 245 entries in
+  the test thread's clock, and leave at most 12.
+
 ### Fixed
 
 - **A key that cannot be hashed no longer fails the put it is in.** A `ConcurrentSkipListMap` compares its keys and never hashes them, but

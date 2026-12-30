@@ -2,7 +2,10 @@ package se.deversity.asynctest.diagnostics;
 
 import java.util.Arrays;
 
-/** The threads of finished rounds, whose entries a new {@link HappensBefore.Stamp} leaves out ({@link HappensBefore#retire}). */
+/**
+ * The threads of finished rounds, whose entries a new {@link HappensBefore.Stamp} leaves out ({@link HappensBefore#retire}).
+ * Those of finished runs are {@link RunStart}'s.
+ */
 final class RetiredThreads {
 
     /**
@@ -56,13 +59,13 @@ final class RetiredThreads {
         }
     }
 
-    /** {@return whether any thread is retired} */
+    /** {@return whether a new stamp may leave any thread out} */
     static boolean any() {
-        return retiredCount > 0;
+        return retiredCount > 0 || RunStart.any();
     }
 
     /** {@return whether {@code thread}'s entry may be left out of a new stamp, never {@code keep}'s} */
     static boolean has(long thread, long keep) {
-        return thread != keep && retiredCount > 0 && retired.contains(thread);
+        return thread != keep && ((retiredCount > 0 && retired.contains(thread)) || RunStart.forgets(thread));
     }
 }

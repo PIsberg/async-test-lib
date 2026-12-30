@@ -530,6 +530,9 @@ public class ConcurrencyRunner {
         // be this run's is (#1385). Process-wide and counted like the handler above, so entered
         // right before the same try and exited in its finally.
         RunOverlap overlap = RunOverlap.enter();
+        // The clocks forget the threads that ended before this run, whose accesses no detector of it
+        // pairs with anything (#2342). Ended in the same finally.
+        Runnable clocksEnd = HappensBefore.runStarted();
         // Opted in, an access on a thread no run owns counts as this run's while no other run is in
         // progress (#2096): the only way a task unwoven code hands to a pool, as the JDK's HttpClient
         // does, is seen at all. Off by default, since such a thread may be one an earlier run left.
@@ -732,6 +735,7 @@ public class ConcurrencyRunner {
         } finally {
             // First, so nothing below can skip it: the set holds one run's workers at most (#1857).
             HappensBefore.unretire(retiredThreads.stream().mapToLong(Long::longValue).toArray());
+            clocksEnd.run();
             BodyThreadFailures.uninstall();
             if (attributingUnowned) {
                 phase2Context.attributeUnownedThreads(null, Thread.currentThread().threadId());
