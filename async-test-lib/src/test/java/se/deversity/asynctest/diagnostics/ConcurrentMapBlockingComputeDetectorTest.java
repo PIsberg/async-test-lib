@@ -3,6 +3,7 @@ package se.deversity.asynctest.diagnostics;
 import org.junit.jupiter.api.Test;
 import se.deversity.asynctest.report.Violation;
 
+import java.lang.management.ManagementFactory;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
@@ -69,6 +70,59 @@ class ConcurrentMapBlockingComputeDetectorTest {
 
         assertEquals(List.of("compute", "computeIfPresent", "merge"),
                 findings().stream().map(v -> v.attributes().get("method")).sorted().toList());
+    }
+
+    /** Runs {@code function} in a watched {@code compute} of {@link #cache}, as a woven call site does. */
+    private void computeWatched(Runnable function) {
+        var watched = detector.computing(cache);
+        try {
+            cache.compute("a", (key, old) -> {
+                function.run();
+                return 1;
+            });
+        } finally {
+            watched.end();
+        }
+    }
+
+    private static boolean isBlockedOn(Object monitor, Thread thread) {
+        var info = ManagementFactory.getThreadMXBean().getThreadInfo(thread.threadId());
+        return info != null && info.getThreadState() == Thread.State.BLOCKED && info.getLockInfo() != null
+                && info.getLockInfo().getIdentityHashCode() == System.identityHashCode(monitor);
+    }
+
+    @Test
+    void aWaitToEnterASynchronizedBlockIsReported() throws InterruptedException {
+        sharedWithAnotherThread(cache);
+        Object monitor = new Object();
+        Thread computing = new Thread(() -> computeWatched(() -> ConcurrentMapBlockingComputeDetector.wovenMonitorEnter(monitor)));
+        synchronized (monitor) {
+            computing.start();
+            for (int i = 0; i < 1_000 && !isBlockedOn(monitor, computing); i++) {
+                Thread.sleep(10);
+            }
+            assertTrue(isBlockedOn(monitor, computing), "premise: the function waits for the monitor held here");
+        }
+        computing.join();
+
+        assertEquals(1, findings().size(), findings()::toString);
+        assertEquals("synchronized (held by another thread)", findings().get(0).attributes().get("operation"));
+        assertEquals("compute", findings().get(0).attributes().get("method"));
+    }
+
+    @Test
+    void aFreeMonitorOneAlreadyHeldAndOneOutsideTheFunctionAreSilent() throws InterruptedException {
+        sharedWithAnotherThread(cache);
+        Object monitor = new Object();
+        computeWatched(() -> {
+            ConcurrentMapBlockingComputeDetector.wovenMonitorEnter(monitor);
+            synchronized (monitor) {
+                ConcurrentMapBlockingComputeDetector.wovenMonitorEnter(monitor);
+            }
+        });
+        ConcurrentMapBlockingComputeDetector.wovenMonitorEnter(monitor);
+
+        assertTrue(findings().isEmpty(), findings()::toString);
     }
 
     @Test

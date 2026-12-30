@@ -30,7 +30,7 @@ import java.util.concurrent.atomic.LongAdder;
  *   <li>the call must run inside the map's own method, which is read off the calling thread's stack:
  *       a {@code ConcurrentSkipListMap}, or a subclass that loads before it stores, locks nothing;</li>
  *   <li>a map only one thread computes on keeps nobody waiting;</li>
- *   <li>a future already complete and a lock nobody holds do not block, and record nothing.</li>
+ *   <li>a future already complete and a lock or monitor nobody holds do not block, and record nothing.</li>
  * </ul>
  *
  * <p>Usage, without the agent:
@@ -178,6 +178,21 @@ public final class ConcurrentMapBlockingComputeDetector
     @API(status = Status.INTERNAL)
     public static void wovenFileIo(String operation) {
         woven(operation, true);
+    }
+
+    /**
+     * Takes a {@code synchronized} block the calling thread is about to enter (#2345). Outside a watched function it returns at
+     * once. Inside one it enters and leaves the monitor to learn whether that waits, so a caller does whatever must not be lost
+     * in a deadlock first.
+     *
+     * @param monitor the object whose monitor it enters
+     */
+    @API(status = Status.INTERNAL)
+    public static void wovenMonitorEnter(Object monitor) {
+        if (anyFunctionRuns() && !Thread.holdsLock(monitor) && !Thread.currentThread().isVirtual()
+                && BlockingCleanerActionDetector.hasToWaitFor(monitor)) {
+            wovenBlocking("synchronized (held by another thread)");
+        }
     }
 
     private static void woven(String operation, boolean fileIo) {

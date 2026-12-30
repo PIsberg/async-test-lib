@@ -79,7 +79,8 @@ Releases 1.13.2 and older are in [CHANGELOG-ARCHIVE.md](CHANGELOG-ARCHIVE.md).
 - **`CONCURRENT_MAP_BLOCKING_COMPUTE`: a blocking call inside the function of `ConcurrentHashMap.compute`, `computeIfAbsent`,
   `computeIfPresent` or `merge`** (#2325). The map keeps the key's bin locked until the function returns, so a write to any other key of
   that bin waits for the call too. `ConcurrentMapBlockingComputeDetector` reports a sleep, a wait, a join, a remote or database call and a
-  lock another thread holds at HIGH, and a local file at MEDIUM, on a map at least two threads compute on. The agent feeds it with
+  lock another thread holds at HIGH, and a local file at MEDIUM, on a map at least two threads compute on. On platform threads that
+  includes the monitor of a `synchronized` block (#2345). The agent feeds it with
   `collections=true`. FACT on `OBSERVED`. Catalog entry 170. A `Semaphore.acquire` that finds no permit now also counts as a block inside a
   Cleaner action.
 - **A skill a coding agent can load** (#2339). `skills/async-test-lib/SKILL.md` tells an agent how to set the library up, write a test and

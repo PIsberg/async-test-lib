@@ -292,12 +292,24 @@ public final class BlockingCleanerActionDetector {
     }
 
     /**
-     * Enters and leaves {@code monitor}, which the calling thread is about to enter anyway, to learn
-     * whether it had to wait. No call names a monitor's owner, but the JVM counts how often a thread
+     * Enters and leaves {@code monitor}, which the calling thread is about to enter anyway, and
+     * {@return whether it had to wait}. No call names a monitor's owner, but the JVM counts how often a thread
      * blocked on entering one, and between the two looks this is the only one it enters. A look before
      * them loads the classes a look needs: two threads loading them at once block each other, and that
      * wait was counted for a monitor that was free.
+     *
+     * @param monitor a monitor the calling thread, which is no virtual one, does not hold: the JVM counts no virtual thread's blocks
      */
+    static boolean hasToWaitFor(Object monitor) {
+        Thread thread = Thread.currentThread();
+        timesBlocked(thread);
+        long before = timesBlocked(thread);
+        synchronized (monitor) {
+            return timesBlocked(thread) > before;
+        }
+    }
+
+    /** Asks whether the Cleaner's thread has to wait for {@code monitor}, and is known to be entering it meanwhile. */
     private void enter(Object monitor) {
         Thread thread = Thread.currentThread();
         if (thread.isVirtual() || !onACleanersThread()) { // the JVM counts no virtual thread's blocks
@@ -309,11 +321,7 @@ public final class BlockingCleanerActionDetector {
         probed.put(thread, now.monitor());
         entering.put(thread, now);
         try {
-            timesBlocked(thread);
-            long before = timesBlocked(thread);
-            synchronized (monitor) {
-                waited = timesBlocked(thread) > before;
-            }
+            waited = hasToWaitFor(monitor);
         } finally {
             entering.remove(thread);
         }

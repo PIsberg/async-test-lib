@@ -12,6 +12,7 @@ import se.deversity.asynctest.AsyncTestContext;
 import se.deversity.asynctest.diagnostics.ABAProblemDetector;
 import se.deversity.asynctest.diagnostics.AtomicNonAtomicUpdateDetector;
 import se.deversity.asynctest.diagnostics.BlockingCleanerActionDetector;
+import se.deversity.asynctest.diagnostics.ConcurrentMapBlockingComputeDetector;
 import se.deversity.asynctest.diagnostics.FlagLocks;
 import se.deversity.asynctest.diagnostics.SynchronizerLocks;
 import se.deversity.asynctest.diagnostics.HappensBefore;
@@ -902,6 +903,7 @@ public final class TelemetryRegistry {
         HeldLocks.acquired(monitor);
         AgentMonitorHooks.lockOrderMonitorEntered(monitor); // a nesting edge, for #1243
         AgentMonitorHooks.synchronizerMonitorEntered(monitor); // a lock used as a monitor, for #2231
+        ConcurrentMapBlockingComputeDetector.wovenMonitorEnter(monitor); // last: it may wait for good (#2345)
     }
 
     /**

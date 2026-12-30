@@ -65,17 +65,25 @@ class ConcurrentMapBlockingComputeWeavingTest {
         RateCaches.readInCompute(template);
     }
 
+    /** On platform threads: the JVM keeps no count of the times a virtual thread waited for a monitor. */
+    @AsyncTest(threads = 4, invocations = 5, useVirtualThreads = false,
+            includes = DetectorType.CONCURRENT_MAP_BLOCKING_COMPUTE)
+    void theFunctionWaitsToEnterABlock() {
+        RateCaches.auditedInCompute(4);
+    }
+
     @AfterAll
     static void verdict() {
         try {
             var found = findings.violationsFrom("ConcurrentMapBlockingCompute");
-            assertEquals(3, found.size(), found::toString);
+            assertEquals(4, found.size(), found::toString);
             String text = found.toString();
             assertTrue(text.contains("Thread.sleep at RateCaches") && text.contains("ConcurrentHashMap.computeIfAbsent"),
                     text);
             assertTrue(text.contains("Future.get at RateCaches") && text.contains("ConcurrentHashMap.merge"), text);
             assertTrue(text.contains("Files.readString at RateCaches") && text.contains("ConcurrentHashMap.compute "),
                     text);
+            assertTrue(text.contains("synchronized (held by another thread) at RateCaches"), text);
         } finally {
             findings.close();
         }

@@ -11,6 +11,7 @@ import java.util.concurrent.ConcurrentMap;
 import java.util.concurrent.ConcurrentSkipListMap;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.FutureTask;
+import java.util.concurrent.atomic.AtomicInteger;
 
 /**
  * Caches in a {@code ConcurrentHashMap} whose functions wait, and caches that wait outside the map
@@ -25,6 +26,9 @@ public final class RateCaches {
     private static final ConcurrentHashMap<String, CompletableFuture<Integer>> PENDING = new ConcurrentHashMap<>();
     private static final ConcurrentHashMap<String, List<Integer>> HISTORY = new ConcurrentHashMap<>();
     private static final ConcurrentSkipListMap<String, Integer> SORTED = new ConcurrentSkipListMap<>();
+    private static final ConcurrentHashMap<String, Integer> AUDITED = new ConcurrentHashMap<>();
+    private static final AtomicInteger AT_THE_AUDIT = new AtomicInteger();
+    private static final List<String> AUDIT = new ArrayList<>();
 
     private RateCaches() {
     }
@@ -59,6 +63,36 @@ public final class RateCaches {
                 throw new IllegalStateException(e);
             }
         });
+    }
+
+    /**
+     * A bug as well: the function enters a block another thread is in. Every thread has a key of its own, and none leaves the block
+     * before all of them are at it, or 200 ms have passed.
+     *
+     * @param threads how many threads call this in a round
+     */
+    public static int auditedInCompute(int threads) {
+        return AUDITED.compute(Thread.currentThread().getName(), (currency, old) -> {
+            AT_THE_AUDIT.incrementAndGet();
+            synchronized (AUDIT) {
+                long deadline = System.nanoTime() + 200_000_000L;
+                while (AT_THE_AUDIT.get() % threads != 0 && System.nanoTime() < deadline) {
+                    Thread.onSpinWait();
+                }
+                return AUDIT.size();
+            }
+        });
+    }
+
+    /** Correct: the function enters a block no other thread uses. */
+    public static int countedInCompute() {
+        List<Integer> own = new ArrayList<>();
+        return HISTORY.compute("USD", (currency, seen) -> {
+            synchronized (own) {
+                own.add(1);
+                return own;
+            }
+        }).size();
     }
 
     /** Correct: fetched first, stored after. */
