@@ -6,6 +6,7 @@ import se.deversity.asynctest.diagnostics.HeldLocks;
 
 import java.util.Calendar;
 import java.util.Date;
+import java.util.GregorianCalendar;
 import java.util.Locale;
 import java.util.TimeZone;
 import java.util.concurrent.CyclicBarrier;
@@ -93,8 +94,12 @@ class AgentCalendarMutationHooksTest {
     /** The writer runs {@code writes} under the write lock; the next round gets under one read lock. */
     private static boolean getsUnderOneReadLockReported(java.util.function.Consumer<Calendar> writes)
             throws InterruptedException {
+        return getsUnderOneReadLockReported(Calendar.getInstance(TimeZone.getTimeZone("UTC"), Locale.ROOT), writes);
+    }
+
+    private static boolean getsUnderOneReadLockReported(Calendar cal, java.util.function.Consumer<Calendar> writes)
+            throws InterruptedException {
         AsyncTestContext ctx = newContext();
-        Calendar cal = Calendar.getInstance(TimeZone.getTimeZone("UTC"), Locale.ROOT);
         ReentrantReadWriteLock lock = new ReentrantReadWriteLock();
         round(ctx, () -> underLock(lock, false, () -> writes.accept(cal)));
         Runnable get = () -> underLock(lock, true, () -> AgentSharedInstanceHooks.get(cal, Calendar.DAY_OF_MONTH));
@@ -203,6 +208,25 @@ class AgentCalendarMutationHooksTest {
             AgentSharedInstanceHooks.setTime(cal, new Date(0L));
             AgentSharedInstanceHooks.add(cal, Calendar.MONTH, 1);
         }), "add(MONTH, 1) sets MONTH and leaves the rest to recompute");
+    }
+
+    @Test
+    @DisplayName("a subclass may override any of these, so each one on it is recorded as leaving fields to recompute")
+    void aSubclassIsNotTakenForAPlainGregorianCalendar() throws InterruptedException {
+        assertTrue(subclassGetsReportedAfter(cal -> AgentSharedInstanceHooks.add(cal, Calendar.MONTH, 0)), "add by 0");
+        assertTrue(subclassGetsReportedAfter(cal -> AgentSharedInstanceHooks.roll(cal, Calendar.YEAR, 0)), "roll by 0");
+        assertTrue(subclassGetsReportedAfter(cal -> AgentSharedInstanceHooks.roll(cal, Calendar.HOUR_OF_DAY, 2)),
+                "roll(HOUR_OF_DAY)");
+        assertFalse(subclassGetsReportedAfter(cal -> { }), "the setTime before each computed every field");
+    }
+
+    private static boolean subclassGetsReportedAfter(java.util.function.Consumer<Calendar> mutation)
+            throws InterruptedException {
+        Calendar subclass = new GregorianCalendar(TimeZone.getTimeZone("UTC"), Locale.ROOT) { };
+        return getsUnderOneReadLockReported(subclass, cal -> {
+            AgentSharedInstanceHooks.setTime(cal, new Date(0L));
+            mutation.accept(cal);
+        });
     }
 
     private static Calendar utc() {
