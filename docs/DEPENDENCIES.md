@@ -28,7 +28,7 @@ consumers must be able to live with.
 | `org.apiguardian:apiguardian-api` | `apiguardian.version` | `@API` stability markers on public types, so consumers can see which surface is settled and which is experimental. |
 | `se.deversity.common:common-license-lib` | `common-license-lib.version` | First-party, not third-party — listed for completeness. Implements the license guard (`LicenseGuard`); mock mode (`-Dlicense.mock.mode=true`) removes the network from tests and CI. |
 | `org.junit.platform:junit-platform-launcher` | `junit.platform.version` | `InvalidAsyncTestListener` is a `LauncherDiscoveryListener`, the one hook that sees an `@AsyncTest` method JUnit drops for returning a value, being private or static (#1119, #1146). `provided` scope: Surefire, Gradle and the IDEs bring their own launcher, which is also the only thing that reads the service entry. |
-| `org.jspecify:jspecify` | `jspecify.version` | Nullness annotations (`@Nullable`) that NullAway enforces at compile time. `provided` scope and CLASS retention: it never reaches a consumer's runtime classpath. |
+| `org.jspecify:jspecify` | `jspecify.version` | Nullness annotations (`@Nullable`) that NullAway enforces at compile time. `provided` scope: it never reaches a consumer's runtime classpath, where the JVM ignores annotations whose class is absent. The library's own tests have it there, in both builds. |
 
 ## 2. Confined to a sibling artifact
 
