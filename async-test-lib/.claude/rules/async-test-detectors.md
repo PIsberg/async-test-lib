@@ -42,6 +42,9 @@ a performance budget) are annotated individually and appear below.
 ### se.deversity.asynctest.diagnostics.AsyncContextPropagationLossDetector
 - **Test Location**: src/test/java/se/deversity/asynctest/diagnostics/AsyncContextPropagationLossDetectorTest.java
 
+### se.deversity.asynctest.diagnostics.AtomicReferenceValueIdentityCasDetector
+- **Test Location**: src/test/java/se/deversity/asynctest/diagnostics/AtomicReferenceValueIdentityCasDetectorTest.java
+
 ### se.deversity.asynctest.diagnostics.BlockingCleanerActionDetector
 - **Test Location**: src/test/java/se/deversity/asynctest/diagnostics/BlockingCleanerActionDetectorTest.java
 
@@ -50,6 +53,9 @@ a performance budget) are annotated individually and appear below.
 
 ### se.deversity.asynctest.diagnostics.BlockingOnNonBlockingThreadDetector
 - **Test Location**: src/test/java/se/deversity/asynctest/diagnostics/BlockingOnNonBlockingThreadDetectorTest.java
+
+### se.deversity.asynctest.diagnostics.CleanerSelfReferenceLeakDetector
+- **Test Location**: src/test/java/se/deversity/asynctest/diagnostics/CleanerSelfReferenceLeakDetectorTest.java
 
 ### se.deversity.asynctest.diagnostics.CompletableFutureBlockingCallbackDetector
 - **Test Location**: src/test/java/se/deversity/asynctest/diagnostics/CompletableFutureBlockingCallbackDetectorTest.java
@@ -60,6 +66,9 @@ a performance budget) are annotated individually and appear below.
 ### se.deversity.asynctest.diagnostics.CompletableFutureCombinatorMisuseDetector
 - **Test Location**: src/test/java/se/deversity/asynctest/diagnostics/CompletableFutureCombinatorMisuseDetectorTest.java
 
+### se.deversity.asynctest.diagnostics.CompletableFutureCompleteUnderLockDetector
+- **Test Location**: src/test/java/se/deversity/asynctest/diagnostics/CompletableFutureCompleteUnderLockDetectorTest.java
+
 ### se.deversity.asynctest.diagnostics.CompletableFutureCompletionRaceDetector
 - **Test Location**: src/test/java/se/deversity/asynctest/diagnostics/CompletableFutureCompletionRaceDetectorTest.java
 
@@ -68,6 +77,9 @@ a performance budget) are annotated individually and appear below.
 
 ### se.deversity.asynctest.diagnostics.ConcurrentCloseRaceDetector
 - **Test Location**: src/test/java/se/deversity/asynctest/diagnostics/ConcurrentCloseRaceDetectorTest.java
+
+### se.deversity.asynctest.diagnostics.ConcurrentMapBlockingComputeDetector
+- **Test Location**: src/test/java/se/deversity/asynctest/diagnostics/ConcurrentMapBlockingComputeDetectorTest.java
 
 ### se.deversity.asynctest.diagnostics.ConfinedArenaThreadEscapeDetector
 - **Test Location**: src/test/java/se/deversity/asynctest/diagnostics/ConfinedArenaThreadEscapeDetectorTest.java
@@ -120,6 +132,9 @@ a performance budget) are annotated individually and appear below.
 ### se.deversity.asynctest.diagnostics.LazyConstantMisuseDetector
 - **Test Location**: src/test/java/se/deversity/asynctest/diagnostics/LazyConstantMisuseDetectorTest.java
 
+### se.deversity.asynctest.diagnostics.LockSupportMisuseDetector
+- **Test Location**: src/test/java/se/deversity/asynctest/diagnostics/LockSupportMisuseDetectorTest.java
+
 ### se.deversity.asynctest.diagnostics.LockUpgradeDeadlockDetector
 - **Test Location**: src/test/java/se/deversity/asynctest/diagnostics/LockUpgradeDeadlockDetectorTest.java
 
@@ -137,6 +152,9 @@ a performance budget) are annotated individually and appear below.
 
 ### se.deversity.asynctest.diagnostics.NonAtomicConcurrentMapUpdateDetector
 - **Test Location**: src/test/java/se/deversity/asynctest/diagnostics/NonAtomicConcurrentMapUpdateDetectorTest.java
+
+### se.deversity.asynctest.diagnostics.NonParallelCapableClassLoaderDetector
+- **Test Location**: src/test/java/se/deversity/asynctest/diagnostics/NonParallelCapableClassLoaderDetectorTest.java
 
 ### se.deversity.asynctest.diagnostics.NotifyWithoutMonitorDetector
 - **Test Location**: src/test/java/se/deversity/asynctest/diagnostics/NotifyWithoutMonitorDetectorTest.java
@@ -198,8 +216,14 @@ a performance budget) are annotated individually and appear below.
 ### se.deversity.asynctest.diagnostics.SharedSplittableRandomDetector
 - **Test Location**: src/test/java/se/deversity/asynctest/diagnostics/SharedSplittableRandomDetectorTest.java
 
+### se.deversity.asynctest.diagnostics.SharedSslEngineDetector
+- **Test Location**: src/test/java/se/deversity/asynctest/diagnostics/SharedSslEngineDetectorTest.java
+
 ### se.deversity.asynctest.diagnostics.SharedStatefulCryptoDetector
 - **Test Location**: src/test/java/se/deversity/asynctest/diagnostics/SharedStatefulCryptoDetectorTest.java
+
+### se.deversity.asynctest.diagnostics.ShutdownHookMisuseDetector
+- **Test Location**: src/test/java/se/deversity/asynctest/diagnostics/ShutdownHookMisuseDetectorTest.java
 
 ### se.deversity.asynctest.diagnostics.SpuriousWakeupDetector
 - **Test Location**: src/test/java/se/deversity/asynctest/diagnostics/SpuriousWakeupDetectorTest.java
@@ -210,6 +234,9 @@ a performance budget) are annotated individually and appear below.
 ### se.deversity.asynctest.diagnostics.ThisEscapeDetector
 - **Test Location**: src/test/java/se/deversity/asynctest/diagnostics/ThisEscapeDetectorTest.java
 
+### se.deversity.asynctest.diagnostics.ThreadContextClassLoaderLeakDetector
+- **Test Location**: src/test/java/se/deversity/asynctest/diagnostics/ThreadContextClassLoaderLeakDetectorTest.java
+
 ### se.deversity.asynctest.diagnostics.ThreadLocalCacheDegradationDetector
 - **Test Location**: src/test/java/se/deversity/asynctest/diagnostics/ThreadLocalCacheDegradationDetectorTest.java
 
@@ -218,6 +245,9 @@ a performance budget) are annotated individually and appear below.
 
 ### se.deversity.asynctest.diagnostics.TryLockMisuseDetector
 - **Test Location**: src/test/java/se/deversity/asynctest/diagnostics/TryLockMisuseDetectorTest.java
+
+### se.deversity.asynctest.diagnostics.UnmodifiableViewBackingMutationDetector
+- **Test Location**: src/test/java/se/deversity/asynctest/diagnostics/UnmodifiableViewBackingMutationDetectorTest.java
 
 ### se.deversity.asynctest.diagnostics.UnreachableMaxPoolSizeDetector
 - **Test Location**: src/test/java/se/deversity/asynctest/diagnostics/UnreachableMaxPoolSizeDetectorTest.java
@@ -253,6 +283,10 @@ a performance budget) are annotated individually and appear below.
 - **Strategy**: OTHER
 - **Note**: Per-task state in the weakly keyed ConcurrentHashMap of AbstractInstanceDetector, its hand-off snapshot and read keys changed under the state's own monitor; findings are tallied per key and issue in a ConcurrentHashMap, each tally under its own monitor.
 
+### se.deversity.asynctest.diagnostics.AtomicReferenceValueIdentityCasDetector
+- **Strategy**: OTHER
+- **Note**: What was in a reference is a concurrent identity set, and has to be recorded before the store that puts it there or takes it out: recorded after, another thread's correct retry could fail on it before it is known.
+
 ### se.deversity.asynctest.diagnostics.BlockingCleanerActionDetector
 - **Strategy**: OTHER
 - **Note**: Findings are a ConcurrentHashMap from call and place to a LongAdder, bounded by MAX_FINDINGS. The watched action a thread is running lives in a ThreadLocal, touched only by that thread, behind an AtomicInteger that lets every other woven call return after one read. The synchronized blocks being entered are a ConcurrentHashMap by thread; analyze() asks the JVM what each thread waits for.
@@ -264,6 +298,10 @@ a performance budget) are annotated individually and appear below.
 ### se.deversity.asynctest.diagnostics.BlockingOnNonBlockingThreadDetector
 - **Strategy**: OTHER
 - **Note**: Findings in a concurrent set keyed by thread, kind and operation; classification reads the calling thread's own object only.
+
+### se.deversity.asynctest.diagnostics.CleanerSelfReferenceLeakDetector
+- **Strategy**: OTHER
+- **Note**: Findings are a ConcurrentHashMap, bounded by MAX_KEPT, from what was found to a count and the last registration. That one holds its action strongly, as the Cleaner does, and the registered object only weakly: a reference to it would be the very leak this reports.
 
 ### se.deversity.asynctest.diagnostics.CompletableFutureBlockingCallbackDetector
 - **Strategy**: OTHER
@@ -277,6 +315,10 @@ a performance budget) are annotated individually and appear below.
 - **Strategy**: OTHER
 - **Note**: ConcurrentHashMap keyed on the combined future's identity; constituent and await events are copy-on-write lists carrying atomically issued sequence numbers, so the before/after comparison never depends on a wall clock.
 
+### se.deversity.asynctest.diagnostics.CompletableFutureCompleteUnderLockDetector
+- **Strategy**: OTHER
+- **Note**: Per-lock state in the weakly keyed ConcurrentHashMap of AbstractInstanceDetector: a ConcurrentHashMap from finding to a LongAdder, bounded by MAX_FINDINGS. The completions a thread is inside of are a linked stack in a ThreadLocal, so each is touched only by its own thread, behind a volatile flag that never goes back: in a JVM that completed nothing under a lock a woven call pays one read.
+
 ### se.deversity.asynctest.diagnostics.CompletableFutureCompletionRaceDetector
 - **Strategy**: OTHER
 - **Note**: ConcurrentHashMap keyed on future identity; per-future attempt list is copy-on-write and the sequence counter is atomic, so concurrent recorders never lose an attempt.
@@ -288,6 +330,10 @@ a performance budget) are annotated individually and appear below.
 ### se.deversity.asynctest.diagnostics.ConcurrentCloseRaceDetector
 - **Strategy**: OTHER
 - **Note**: Per-resource state in the weakly keyed ConcurrentHashMap of AbstractInstanceDetector; records go on a ConcurrentLinkedQueue bounded by an AtomicInteger, each numbered from one AtomicLong, and are replayed in that order only after the round's workers have finished (markInvocationStart) or on a copy (analyze), so pairing never depends on a clock.
+
+### se.deversity.asynctest.diagnostics.ConcurrentMapBlockingComputeDetector
+- **Strategy**: OTHER
+- **Note**: Per-map state in the weakly keyed ConcurrentHashMap of AbstractInstanceDetector: threads a concurrent set filled through SelfGuard.addThreadId, findings a ConcurrentHashMap from call and place to a LongAdder, bounded by MAX_FINDINGS. The function a thread is running lives in a ThreadLocal only that thread touches, behind a volatile flag that never goes back, so a woven call in a JVM that watched none returns after one read.
 
 ### se.deversity.asynctest.diagnostics.ConfinedArenaThreadEscapeDetector
 - **Strategy**: OTHER
@@ -357,6 +403,10 @@ a performance budget) are annotated individually and appear below.
 - **Strategy**: OTHER
 - **Note**: Per-constant state in ConcurrentHashMap with get-then-computeIfAbsent hot path; thread-id sets are ConcurrentHashMap.newKeySet(); reports are synchronized lists.
 
+### se.deversity.asynctest.diagnostics.LockSupportMisuseDetector
+- **Strategy**: OTHER
+- **Note**: What a thread is doing is kept in a ThreadLocal; the threads parked with a lock held, and the findings, are concurrent maps. Nothing on the way into a park may itself park: it would use up the permit an unpark has just given the thread, and the program's own park would then wait for good. So a park is only noted before the call, without a java.util.concurrent lock, and everything else is done after it.
+
 ### se.deversity.asynctest.diagnostics.LockUpgradeDeadlockDetector
 - **Strategy**: OTHER
 - **Note**: ConcurrentHashMap tracks read lock ownership and violations.
@@ -380,6 +430,10 @@ a performance budget) are annotated individually and appear below.
 ### se.deversity.asynctest.diagnostics.NonAtomicConcurrentMapUpdateDetector
 - **Strategy**: OTHER
 - **Note**: Per (map,key) state in a ConcurrentHashMap with get-then-computeIfAbsent hot path; thread-id/name sets are ConcurrentHashMap.newKeySet().
+
+### se.deversity.asynctest.diagnostics.NonParallelCapableClassLoaderDetector
+- **Strategy**: OTHER
+- **Note**: What is kept for a loader is in concurrent maps keyed by identity, and the loads a thread is inside of are in a ThreadLocal. No lock is taken while a load runs: the caller may hold the lock of a loader, and one of the detector's own would join the order this looks for.
 
 ### se.deversity.asynctest.diagnostics.NotifyWithoutMonitorDetector
 - **Strategy**: SYNCHRONIZED
@@ -461,9 +515,17 @@ a performance budget) are annotated individually and appear below.
 - **Strategy**: OTHER
 - **Note**: Per-instance state in ConcurrentHashMap with get-then-computeIfAbsent hot path; thread-id/name sets are ConcurrentHashMap.newKeySet().
 
+### se.deversity.asynctest.diagnostics.SharedSslEngineDetector
+- **Strategy**: OTHER
+- **Note**: One state per engine in the inherited weak identity map; each direction is a ThreadTrackedInstance, whose verdict moves by compare-and-set.
+
 ### se.deversity.asynctest.diagnostics.SharedStatefulCryptoDetector
 - **Strategy**: OTHER
 - **Note**: Per-instance state in ConcurrentHashMap with double-check (get-then-computeIfAbsent) hot path; thread-id/name sets are ConcurrentHashMap.newKeySet().
+
+### se.deversity.asynctest.diagnostics.ShutdownHookMisuseDetector
+- **Strategy**: OTHER
+- **Note**: The hooks are a concurrent map keyed by identity, the round a counter that only the runner's thread moves. A registration is recorded before the JVM has it, so a removal on another thread cannot be recorded first and leave a hook behind that is gone.
 
 ### se.deversity.asynctest.diagnostics.SpuriousWakeupDetector
 - **Strategy**: OTHER
@@ -477,6 +539,10 @@ a performance budget) are annotated individually and appear below.
 - **Strategy**: OTHER
 - **Note**: Per-instance state in ConcurrentHashMap with get-then-computeIfAbsent hot path; escape descriptions and observer-thread sets are ConcurrentHashMap.newKeySet(); the completed flag is volatile.
 
+### se.deversity.asynctest.diagnostics.ThreadContextClassLoaderLeakDetector
+- **Strategy**: OTHER
+- **Note**: The tasks a thread is inside of are a linked stack in a ThreadLocal, so each is touched only by its own thread. What was left behind is kept in ConcurrentHashMaps, by name and identity hash: a reference to the class loader would be the very leak this reports.
+
 ### se.deversity.asynctest.diagnostics.ThreadLocalCacheDegradationDetector
 - **Strategy**: OTHER
 - **Note**: One state object per ThreadLocal name in a ConcurrentHashMap; instance identities and thread ids are concurrent key-set views, so counting is idempotent under repeated recording from the same thread - a value read twice adds nothing.
@@ -488,6 +554,10 @@ a performance budget) are annotated individually and appear below.
 ### se.deversity.asynctest.diagnostics.TryLockMisuseDetector
 - **Strategy**: OTHER
 - **Note**: ConcurrentHashMap tracks tryLock attempts, results, and unlock violations.
+
+### se.deversity.asynctest.diagnostics.UnmodifiableViewBackingMutationDetector
+- **Strategy**: OTHER
+- **Note**: Per-collection state in the weakly keyed ConcurrentHashMap of AbstractInstanceDetector. The uses of a round are an immutable list behind an AtomicReference: a use is published by compare-and-set first and compared with the others after, so of two concurrent uses at least one sees the other. Locks are kept as identity hashes, as SelfGuard keeps them, because the collection itself may be one and would keep its own state alive.
 
 ### se.deversity.asynctest.diagnostics.UnreachableMaxPoolSizeDetector
 - **Strategy**: OTHER
