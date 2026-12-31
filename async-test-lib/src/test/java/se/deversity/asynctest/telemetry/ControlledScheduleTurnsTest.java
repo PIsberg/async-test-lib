@@ -164,7 +164,7 @@ class ControlledScheduleTurnsTest {
         }
         String middle = cut == 0 ? "none" : String.valueOf(cut);
         int switches = round.summary().switches();
-        assertTrue(round.text().startsWith("[AsyncTest] How the round ran, one thread at a time (" + switches
+        assertTrue(round.text().startsWith("How the round ran, one thread at a time (" + switches
                 + (switches == 1 ? " switch, " : " switches, ") + middle + " in the middle of a thread's work):"), said);
         return cut;
     }

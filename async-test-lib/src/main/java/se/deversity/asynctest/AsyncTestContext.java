@@ -1770,37 +1770,6 @@ public final class AsyncTestContext {
     private volatile long roundDeadlineNanos;
 
     /**
-     * One invocation round of one run. Compared by identity, so round 1 of one run is never round
-     * 1 of another; {@link OperationHistory} keys a round's operations and subject on it (#924).
-     */
-    static final class Round {
-        private final int number;
-        private final int workers;
-        /** What the round's controlled schedule did, once the round is over; {@code null} without one (#2337). */
-        private volatile ControlledSchedule.@Nullable Summary schedule;
-
-        Round(int number, int workers) {
-            this.number = number;
-            this.workers = workers;
-        }
-
-        /** {@return the round's position in its run, from 1} */
-        int number() {
-            return number;
-        }
-
-        /** {@return how many workers the round runs, which a re-run of its scenario needs (#1025)} */
-        int workers() {
-            return workers;
-        }
-
-        /** {@return what the round's controlled schedule did, or {@code null} for a round the machine interleaved} */
-        ControlledSchedule.@Nullable Summary schedule() {
-            return schedule;
-        }
-    }
-
-    /**
      * The run's licence mode, so a re-run made on its behalf passes the licence gate the same way
      * the run did rather than being granted one it was not (#1025).
      */
@@ -1838,21 +1807,22 @@ public final class AsyncTestContext {
 
     /**
      * Called by {@code ConcurrencyRunner} when it closes a round's controlled schedule, so that a check made after the run
-     * can say whether the round's seed replays it (#2337).
+     * can say whether the round's seed replays it, and who ran when in it (#2337).
      *
      * <p>Runner-only: public because {@code ConcurrencyRunner} is in another package, not part of
      * the test-author API. It runs on the runner's thread, which never has a run's context
      * installed; called from a test body it throws {@link IllegalStateException} (#947).
      *
-     * @param summary what the schedule of the round in progress did
+     * @param schedule the schedule of the round in progress, closed
+     * @param summary  what it did
      * @return {@code summary}
      * @since 1.18.0
      */
-    public ControlledSchedule.Summary closeScheduleOfRound(ControlledSchedule.Summary summary) {
+    public ControlledSchedule.Summary closeScheduleOfRound(ControlledSchedule schedule, ControlledSchedule.Summary summary) {
         requireRunnerThread("closeScheduleOfRound");
         Round round = currentRound;
         if (round != null) {
-            round.schedule = summary;
+            round.closed(schedule, summary);
         }
         return summary;
     }

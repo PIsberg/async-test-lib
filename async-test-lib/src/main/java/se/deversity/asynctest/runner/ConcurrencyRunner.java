@@ -646,7 +646,7 @@ public class ConcurrencyRunner {
                     // before the quiesce below waits for it to stop.
                     if (schedule != null) {
                         lastSchedule = schedule;
-                        ControlledSchedule.Summary closed = phase2Context.closeScheduleOfRound(closeSchedule(schedule, testName, i, currentSeed));
+                        ControlledSchedule.Summary closed = phase2Context.closeScheduleOfRound(schedule, closeSchedule(schedule, testName, i, currentSeed));
                         unscheduled = unscheduled.plus(closed);
                         if (closed.steps() == 0 && !unpointedLogged) {
                             unpointedLogged = true;
@@ -844,7 +844,7 @@ public class ConcurrencyRunner {
         if (drewRunSeed(config)) {
             System.err.println(RunReporter.timedOutRunSeedHint(runSeed, roundsBefore, threads, controlled, config.scheduleDepth, unscheduled));
         }
-        RunReporter.printLine(timedOut == null ? null : timedOut.interleaving());
+        RunReporter.printInterleaving(timedOut);
     }
 
     /**

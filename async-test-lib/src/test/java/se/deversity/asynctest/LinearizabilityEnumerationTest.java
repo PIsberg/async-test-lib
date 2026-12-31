@@ -49,6 +49,8 @@ class LinearizabilityEnumerationTest {
         assertTrue(message.matches("(?s).*worker 0: increment\\(\\)\\R\\s*worker 1: increment\\(\\).*"),
                 "smallest first, so the scenario found is one increment on each worker: " + message);
         assertFalse(message.contains("get()"), "a get is never needed for this race: " + message);
+        assertTrue(message.contains("paused at LinearizabilityEnumerationTest$ReadPointWriteCounter.increment("),
+                "where the update was lost: " + message);
     }
 
     @Test

@@ -52,7 +52,7 @@ class LinearizabilityScenarioTest {
     }
 
     private static String where() {
-        AsyncTestContext.Round round = AsyncTestContext.currentRound();
+        Round round = AsyncTestContext.currentRound();
         return (round == null ? 0 : round.number()) + "/" + WorkerSlot.current();
     }
 

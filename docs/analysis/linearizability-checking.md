@@ -281,6 +281,9 @@ operations left out and reports the smallest one that still fails, under a line 
 `Shrunk by re-running the drawn scenario under the round's seed and a controlled schedule: 2 of the
 18 drawn operations still fail, under replaySeed = ...L`, then one line per worker.
 
+Below it stands who ran when in the smallest scenario (#2337), with the place each worker was paused at. Every re-run has a
+controlled schedule, so it is there even when the run that found the failure had none.
+
 Each attempt is one `AsyncTestRunner.run` of a probe history holding the same declared operations,
 with `controlledSchedule = true`, one round, and only the workers the candidate uses, so the user's
 history records nothing and a subset under a seed replays one interleaving. The search is delta
@@ -292,8 +295,6 @@ one a smaller scenario replays under the same seed. The search stops after 2,000
 Two things it does not do. It shrinks only drawn rounds: operations recorded with `call` were not
 drawn, so there is no scenario to replay. Both `assertLinearizable` and `verifiedAgainst` shrink the
 first failing drawn round (analysis runs on the runner thread after the round's workers have finished). And
-
-
 a failure that depends on timing outside the schedule, such as a `Thread.sleep` between a read and
 a write, may not replay; the report then says the scenario did not fail when re-run.
 

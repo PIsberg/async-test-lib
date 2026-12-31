@@ -21,7 +21,8 @@ Releases 1.13.2 and older are in [CHANGELOG-ARCHIVE.md](CHANGELOG-ARCHIVE.md).
 - **A round that is not linearizable says how to run it again** (#2337). `OperationHistory` checks its rounds once the run has passed,
   so nothing had printed the seed of the round that failed. The failure, and the finding of `verifiedAgainst`, now end with the
   `@AsyncTest(threads = ..., replaySeed = ..., controlledSchedule = true)` line that replays the round, or say what the schedule did not
-  decide. ASYNC_ASSERT.md shows the two together.
+  decide. Below it stands who ran when in that round, and in the smallest scenario a drawn or enumerated round was shrunk to, so the
+  switch that broke the object can be read off without a replay. ASYNC_ASSERT.md shows the two together.
 - **`@AsyncTest(uninstrumentedRounds = N)`: rounds without the agent's code, for a race the agent hides** (#2334). Woven code is slower,
   and with `fields=true` a race that the test's own assertions catch without the agent can stop happening, with nothing to say so. The
   option adds N rounds after the others for which the agent gives the loaded classes their own bytes back.

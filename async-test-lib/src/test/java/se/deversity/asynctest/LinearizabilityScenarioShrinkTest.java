@@ -82,6 +82,16 @@ class LinearizabilityScenarioShrinkTest {
                 "the two increments must be on two workers, or nothing could interleave: " + message);
     }
 
+    /** The switch that loses the update is what the reader looks for, and in the shrunk scenario little else is left. */
+    @Test
+    void theShrunkScenarioSaysWhoRanWhen() throws Throwable {
+        String message = firstFailure().getMessage();
+        String shrunk = message.substring(message.indexOf("drawn operations still fail"));
+        assertTrue(shrunk.contains("How the round ran, one thread at a time ("), message);
+        assertTrue(shrunk.contains("paused at LinearizabilityScenarioShrinkTest$ReadPointWriteCounter.increment("), message);
+        assertEquals(3, message.split("How the round ran", -1).length, "the round's own and the shrunk one's: " + message);
+    }
+
     /** Breaks only when two walks alternate four steps, which takes a worker switched out twice (#2111). */
     static final class Alternation {
         private final StringBuffer steps = new StringBuffer();

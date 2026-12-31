@@ -3,6 +3,7 @@ package se.deversity.asynctest;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 
+import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.regex.Matcher;
@@ -67,8 +68,52 @@ class LinearizabilityReplayTest {
         for (int again = 0; again < 5; again++) {
             OperationHistory<Counter> replayed =
                     increments(rounds(1).controlledSchedule(true).replaySeed(seedIn(found)).build());
-            assertTrue(failureOf(replayed).startsWith("Round 1 is not linearizable"));
+            String repeated = failureOf(replayed);
+            assertTrue(repeated.startsWith("Round 1 is not linearizable"));
+            assertEquals(interleavingIn(found), interleavingIn(repeated));
         }
+    }
+
+    /** {@return the part of {@code failure} that says who ran when, its threads numbered as they come: names go on from round to round} */
+    private static String interleavingIn(String failure) {
+        int at = failure.indexOf("\n\nHow the round ran, one thread at a time (");
+        assertTrue(at >= 0, "nothing says how the round ran: " + failure);
+        List<String> threads = new ArrayList<>();
+        return Pattern.compile("async-test-worker-\\d+").matcher(failure.substring(at)).replaceAll(name -> {
+            if (!threads.contains(name.group())) {
+                threads.add(name.group());
+            }
+            return "thread " + threads.indexOf(name.group());
+        });
+    }
+
+    @Test
+    @DisplayName("a controlled round says who ran when, and stopped where the update was lost")
+    void aControlledRoundSaysWhoRanWhen() throws Throwable {
+        String ran = interleavingIn(failureOf(increments(rounds(200).controlledSchedule(true).build())));
+
+        assertFalse(ran.contains("none in the middle of a thread's work"), "an update is lost only by a switch inside: " + ran);
+        assertTrue(ran.contains("paused at " + Counter.class.getName().replaceAll(".*\\.", "") + ".increment("), ran);
+        assertFalse(ran.contains("[AsyncTest]"), "a prefix of lines on stderr, not of a message: " + ran);
+    }
+
+    @Test
+    @DisplayName("the round that failed is the one described, not the last one that ran")
+    void theFailedRoundIsDescribed() throws Throwable {
+        OperationHistory<Counter> history = OperationHistory.of(Counter::new);
+        AtomicInteger bodies = new AtomicInteger();
+        AsyncTestRunner.run(rounds(2).controlledSchedule(true).build(), () -> {
+            boolean first = bodies.getAndIncrement() < 2;
+            history.call("increment", null, () -> first ? 1 : history.subject().value + 1);
+            if (!first) {
+                AsyncTestContext.schedulePoint();
+                AsyncTestContext.schedulePoint();
+            }
+        });
+        String found = failureOf(history);
+
+        assertTrue(found.startsWith("Round 1 is not linearizable"), found);
+        assertFalse(interleavingIn(found).contains("2 points"), "only a body of round 2 came to two points: " + found);
     }
 
     @Test
@@ -95,6 +140,7 @@ class LinearizabilityReplayTest {
         String found = failureOf(history);
 
         assertFalse(found.contains("replays this round"), found);
+        assertFalse(found.contains("How the round ran"), found);
         assertTrue(found.contains("controlledSchedule = true"), "what would make it replay: " + found);
     }
 
