@@ -60,6 +60,16 @@ class SiteCaptureTest {
         }
     }
 
+    /** A turn of a controlled round ends where the user's code reached a point, not where the schedule recorded it (#2337). */
+    @Test
+    void theScheduleAndTheWayIntoItAreSkippedAndTheirTestsAreNot() throws ClassNotFoundException {
+        for (String name : List.of("telemetry.ControlledSchedule", "telemetry.Turns", "AsyncTestContext")) {
+            String resolved = Class.forName("se.deversity.asynctest." + name).getName();
+            assertTrue(SiteCapture.isFrameworkClass(resolved), resolved);
+            assertFalse(SiteCapture.isFrameworkClass(resolved + "Test"), resolved);
+        }
+    }
+
     @Test
     void aClassNestedInAnAgentHookIsSkipped() throws ClassNotFoundException {
         // HandedTask wraps the task a body submits to an executor; its run() sits under the task.

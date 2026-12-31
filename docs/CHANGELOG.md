@@ -10,6 +10,10 @@ Releases 1.13.2 and older are in [CHANGELOG-ARCHIVE.md](CHANGELOG-ARCHIVE.md).
 
 ### Added
 
+- **A failed controlled round prints who ran when** (#2337). The seed brought the interleaving back and did not say what it was, so the
+  reader had to replay it under a debugger to see which thread was stopped where. Below the replay line, the failure now lists each
+  stretch in which one thread ran alone, how many scheduling points it passed and where it stopped: paused by the schedule, waiting for
+  a lock, for a child or at a rendezvous. A controlled run that timed out lists its last round the same way. `ControlledSchedule.interleaving()` returns the text.
 - **`fields=true` without `includes=` says how much of what it wove is not yours** (#2352). An agent attached by hand with no package
   weaves the libraries around the test as well, which slows the run and can keep a race from happening. Once 200 woven classes are
   outside the test's own package, one stderr line per JVM gives the count, the package that has most of them and the `includes=` to add.
@@ -89,6 +93,11 @@ Releases 1.13.2 and older are in [CHANGELOG-ARCHIVE.md](CHANGELOG-ARCHIVE.md).
 
 ### Changed
 
+- **The line that names a seed is the annotation to paste, filled in** (#2338). It read `paste into @AsyncTest(replaySeed=..., controlledSchedule =
+  true)` and left the seed, the thread count and the way to put them together to the reader. It now ends with `@AsyncTest(threads = 8,
+  replaySeed = 8134729471193L, controlledSchedule = true) replays this interleaving.`, and the lines about `runSeed` say theirs the same way.
+  Without a controlled schedule the line no longer says that adding one replays the interleaving: the machine made that one, and no
+  seed brings it back. A tool that reads these lines needs the new wording; the start, `[AsyncTest] Failure with replaySeed=...L`, is unchanged.
 - **The library's test classes share their JVMs** (#2336). Surefire and Gradle started one per class, about 0.75 s each, and Gradle one
   for every nested class as well. `mvn test -P fast` for the library went from 323 to 109 s on 16 cores. A class that needs a JVM of its own
   says why with `@IsolatedJvm`, and `SharedJvmGuard` fails a class that leaves a shared one changed; it found two that did. Three
@@ -103,6 +112,10 @@ Releases 1.13.2 and older are in [CHANGELOG-ARCHIVE.md](CHANGELOG-ARCHIVE.md).
 - **The agent's call weaver is fourteen classes instead of one of 5,015 lines** (#2333). The rows of `CollectionAccessWeaver` are in
   five tables by family, and resolving them, learning which methods wait and rewriting a method have a class each. Every row, every
   resolved hook and the bytes of 652 woven classes are the same before and after.
+
+- **The happens-before model is five classes instead of one** (#2333). `HappensBefore` had 1,396 lines of code, four under its ceiling. The clocks
+  of an object and of a field (`SyncClock`, `FieldClock`), the hand-off under a lock (`GuardedHandOffs`) and the pools it trusts
+  (`TrustedPools`) have a class each now, moved without a change. 962 lines are left, so it needs no ceiling of its own.
 
 - **A long suite no longer carries every earlier run's threads along** (#2342). The happens-before clocks kept an entry for each thread of
   the runs before, wherever the next run met them again, through a lock that all tests share for example: 8 entries per run of 8 threads, 48

@@ -43,7 +43,7 @@ The mock flag is how you run without a licence key while evaluating; see
 When the disabled test is enabled and fails, the output carries a line like:
 
 ```
-[AsyncTest] Failure with replaySeed=8134729471193L — paste into @AsyncTest(replaySeed=...) to replay the seed's random choices; add controlledSchedule = true to replay the interleaving too.
+[AsyncTest] Failure with replaySeed=8134729471193L — @AsyncTest(threads = 8, replaySeed = 8134729471193L) repeats the seed's random choices, not how the threads interleaved. With controlledSchedule = true a failing round names a seed that repeats both.
 ```
 
 Pasting that seed back replays the round's random choices, not the thread schedule. To replay the

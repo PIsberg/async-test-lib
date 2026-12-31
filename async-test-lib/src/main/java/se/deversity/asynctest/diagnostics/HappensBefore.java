@@ -474,7 +474,7 @@ public final class HappensBefore {
     }
 
     /** {@return what a release of the pair is known by, next to the object itself}: its stamp above the hash. */
-    private static long pair(@Nullable Object value, int stamp) {
+    static long pair(@Nullable Object value, int stamp) {
         return ((long) stamp << 32) | System.identityHashCode(value); // an identity hash is never negative
     }
 
@@ -489,7 +489,7 @@ public final class HappensBefore {
      * #releaseGuarded}), whose releases are kept per object once they leave the field's window
      * (#1753). When {@code attempted} the release may yet be withdrawn ({@link #releaseAttempted}).
      */
-    private static void releaseVolatile(@Nullable Object owner, String field, long value,
+    static void releaseVolatile(@Nullable Object owner, String field, long value,
                                         boolean known, @Nullable Object stored,
                                         boolean reference, boolean guarded, boolean attempted) {
         if (owner == null) {
@@ -910,7 +910,7 @@ public final class HappensBefore {
     }
 
     /** What a swap announces in the place of a {@code null} reference. */
-    private static final Object NO_REFERENCE = new Object();
+    static final Object NO_REFERENCE = new Object();
 
     /** What a swap of a primitive announces, with its bits. */
     static final Object PRIMITIVE = new Object();
@@ -970,20 +970,7 @@ public final class HappensBefore {
     @API(status = Status.INTERNAL)
     public static void releaseGuarded(@Nullable Object owner, String field,
                                       @Nullable Object stored) {
-        if (owner == null || stored == null) {
-            return;
-        }
-        int depth = HeldLocks.depth();
-        if (depth == 0) {
-            return;
-        }
-        long value = guardedValue(owner, stored);
-        for (int i = 0; i < depth; i++) {
-            Object lock = HeldLocks.exclusiveFromTopAsLastConfirmed(i);
-            if (lock != null) {
-                releaseVolatile(lock, field, value, true, stored, true, true, false);
-            }
-        }
+        GuardedHandOffs.release(owner, field, stored);
     }
 
     /**
@@ -1003,34 +990,8 @@ public final class HappensBefore {
     @API(status = Status.INTERNAL)
     public static void acquireGuarded(@Nullable Object owner, String field,
                                       @Nullable Object loaded) {
-        if (owner == null || loaded == null) {
-            return;
-        }
-        int depth = HeldLocks.depth();
-        if (depth == 0) {
-            return;
-        }
-        long value = guardedValue(owner, loaded);
-        ThreadClock me = CLOCKS.get();
-        for (int i = 0; i < depth; i++) {
-            Object lock = HeldLocks.exclusiveFromTopAsLastConfirmed(i);
-            if (lock == null) {
-                continue;
-            }
-            FieldClock clock = existingFieldClock(me, lock, field);
-            if (clock != null) {
-                Stamp published = clock.publishedBy(value, loaded, true);
-                // A busy pool stores more objects under the lock than the window keeps (#1753).
-                acquireStamp(me, published != null ? published : clock.agedPublishedBy(value, loaded));
-            }
-        }
+        GuardedHandOffs.acquire(owner, field, loaded);
     }
-
-    /**
-     * Tags the release of a use (#1814) so that only a take matches it, never a plain load: the
-     * low half is non-zero, so a tagged value cannot equal the plain value of the same object.
-     */
-    private static final long USE_TAG = 0x2B99_2DDFL << 32 | 0x5EED_1814L;
 
     /**
      * Remembers that the calling thread loaded {@code loaded} from {@code owner}'s {@code field}
@@ -1079,22 +1040,6 @@ public final class HappensBefore {
         }
     }
 
-    /** Publishes a use as {@code lock} is let go; see {@link #noteGuardedUse}. */
-    static void releaseUse(Object lock, Object owner, String field, Object used) {
-        releaseVolatile(lock, field, guardedValue(owner, used) ^ USE_TAG, true, used, true, true, false);
-    }
-
-    /** Receives every use of {@code used} published under {@code lock}; see {@link #takeGuarded}. */
-    static void acquireUse(Object lock, Object owner, String field, Object used) {
-        ThreadClock me = CLOCKS.get();
-        FieldClock clock = existingFieldClock(me, lock, field);
-        if (clock != null) {
-            long value = guardedValue(owner, used) ^ USE_TAG;
-            Stamp published = clock.publishedBy(value, used, true);
-            acquireStamp(me, published != null ? published : clock.agedPublishedBy(value, used));
-        }
-    }
-
     /**
      * {@return whether the calling thread holds any lock the library knows of} A guarded hand-off
      * (#1247, #1752) needs one, so a caller can skip wrapping an iterator when it holds none.
@@ -1107,16 +1052,6 @@ public final class HappensBefore {
     }
 
     /**
-     * {@return the value a guarded release records: the owner's identity hash above the stored
-     * object's}, so one lock and field shared by several owners keep their stores apart. The
-     * object itself is still compared by identity; only the owner is compared by hash.
-     */
-    private static long guardedValue(Object owner, Object object) {
-        return ((long) System.identityHashCode(owner) << 32)
-                | (System.identityHashCode(object) & 0xFFFF_FFFFL);
-    }
-
-    /**
      * {@return the clock of {@code owner}'s {@code field} when something has been released to it,
      * {@code null} otherwise}: {@link #fieldClock} without creating one, for a load that has
      * nothing to learn from a field nobody released.
@@ -1125,8 +1060,7 @@ public final class HappensBefore {
     @edu.umd.cs.findbugs.annotations.SuppressFBWarnings(value = "ES_COMPARING_PARAMETER_STRING_WITH_EQ",
             justification = "a cache hit test by identity: a different String with the same text is "
                     + "only a miss, which hashes it again")
-    private static @Nullable FieldClock existingFieldClock(ThreadClock me, Object owner,
-                                                           String field) {
+    static @Nullable FieldClock existingFieldClock(ThreadClock me, Object owner, String field) {
         FieldClock[] cache = me.fieldClocks;
         if (cache != null) {
             for (FieldClock clock : cache) {
@@ -1810,56 +1744,19 @@ public final class HappensBefore {
         String type = container.getClass().getName();
         return type.startsWith("java.util.concurrent.")
                 || type.startsWith("java.util.Collections$Synchronized")
-                || OBJECT_POOLS.get(container.getClass());
-    }
-
-    /**
-     * Whether a class is, or extends, commons-pool2's {@code GenericObjectPool},
-     * {@code GenericKeyedObjectPool} or {@code SoftReferenceObjectPool}, matched by the tail of the
-     * name so a shaded copy counts (#1983, #2121), and so does Tomcat's repackaged copy,
-     * {@code org.apache.tomcat.dbcp.pool2.impl}, which has no {@code commons} segment (#2140).
-     *
-     * <p>The generic pools keep their idle objects in a {@code LinkedBlockingDeque}, one per key for
-     * the keyed pool, and the soft reference pool lends and takes back in {@code synchronized}
-     * methods, so a returned object reaches the next borrower through a lock, which orders the
-     * hand-off. The answer is
-     * computed once per class; a lookup after that allocates nothing.
-     */
-    private static final ClassValue<Boolean> OBJECT_POOLS = new ClassValue<>() {
-        @Override
-        protected Boolean computeValue(Class<?> type) {
-            for (Class<?> c = type; c != null; c = c.getSuperclass()) {
-                if (isPoolClassName(c.getName())) {
-                    return Boolean.TRUE;
-                }
-            }
-            return Boolean.FALSE;
-        }
-    };
-
-    /**
-     * {@return whether {@code name} is one of the commons-pool2 pools whose lending this class
-     * trusts}, by the tail of the name, so shaded and repackaged copies count; also asks whether a
-     * stack frame is inside such a pool's own call (PooledObjectUseAfterReturnDetector, #2183)
-     *
-     * @param name a binary class name
-     */
-    static boolean isPoolClassName(String name) {
-        return name.endsWith(".pool2.impl.GenericObjectPool")
-                || name.endsWith(".pool2.impl.GenericKeyedObjectPool")
-                || name.endsWith(".pool2.impl.SoftReferenceObjectPool");
+                || TrustedPools.isPool(container.getClass());
     }
 
     /**
      * {@return whether {@code className} names one of the pools whose lending this class trusts}
-     * ({@link #isPoolClassName}), for a stack frame: {@code AgentPoolHooks} asks it of the frame
+     * ({@code TrustedPools}), for a stack frame: {@code AgentPoolHooks} asks it of the frame
      * a factory callback runs under (#2141).
      *
      * @param className a binary class name
      */
     @API(status = Status.INTERNAL)
     public static boolean isTrustedPool(String className) {
-        return isPoolClassName(className);
+        return TrustedPools.isPoolClassName(className);
     }
 
     /**
@@ -1904,30 +1801,8 @@ public final class HappensBefore {
      */
     @API(status = Status.INTERNAL)
     public static boolean lendsAsAPool(@Nullable Object pool) {
-        return pool != null && POOL_LENDERS.get(pool.getClass());
+        return TrustedPools.lends(pool);
     }
-
-    private static final ClassValue<Boolean> POOL_LENDERS = new ClassValue<>() {
-        @Override
-        protected Boolean computeValue(Class<?> type) {
-            for (Class<?> c = type; c != null; c = c.getSuperclass()) {
-                if (isPoolClassName(c.getName())) {
-                    return Boolean.TRUE;
-                }
-                try {
-                    for (java.lang.reflect.Method method : c.getDeclaredMethods()) {
-                        String name = method.getName();
-                        if ("borrowObject".equals(name) || "returnObject".equals(name)) {
-                            return Boolean.FALSE;
-                        }
-                    }
-                } catch (SecurityException | LinkageError unreadable) {
-                    return Boolean.FALSE; // a class whose methods cannot be read is no confirmed pool
-                }
-            }
-            return Boolean.FALSE;
-        }
-    };
 
     /**
      * {@return whether the access stamped {@code earlier} on {@code earlierThread} happens before
@@ -2073,566 +1948,6 @@ public final class HappensBefore {
 
         final boolean compareAndSet(@Nullable Stamp expected, @Nullable Stamp update) {
             return STAMP.compareAndSet(this, expected, update);
-        }
-    }
-
-    /**
-     * A synchronization object's clock, which {@link #release} and {@link #acquire} use, and the
-     * separate clocks of its volatile fields, which {@link #releaseVolatile} and the volatile
-     * acquires use (#742).
-     */
-    static final class SyncClock extends Clock {
-
-        private static final AtomicReferenceFieldUpdater<SyncClock, FieldClock> FIELDS =
-                AtomicReferenceFieldUpdater.newUpdater(SyncClock.class, FieldClock.class, "fields");
-
-        /** The key this clock is stored under, which knows the object while it lives. */
-        final IdentityKey.Weak key;
-
-        /** The object's volatile fields used so far, newest first; only ever prepended to. */
-        private volatile @Nullable FieldClock fields;
-
-        SyncClock(IdentityKey.Weak key) {
-            this.key = key;
-        }
-
-        @SuppressWarnings("rawtypes")
-        private static final AtomicReferenceFieldUpdater<SyncClock, ConcurrentMap> ELEMENTS =
-                AtomicReferenceFieldUpdater.newUpdater(SyncClock.class, ConcurrentMap.class, "elements");
-
-        /**
-         * An array's element clocks, by index; {@code null} until the first. Kept apart from
-         * {@link #fields}, which is walked on every lookup: an array of N elements made N entries,
-         * so reading each element once took time in N squared, 77 s for 80,000 (#1848).
-         */
-        @SuppressWarnings("rawtypes")
-        private volatile @Nullable ConcurrentMap elements;
-
-        /**
-         * {@return whether {@code field} names an array element} An element's clock is kept under its
-         * index ({@code ReferenceSlots.element}), and no field name starts with a digit or a minus.
-         */
-        private static boolean isElement(String field) {
-            if (field.isEmpty()) {
-                return false;
-            }
-            char first = field.charAt(0);
-            return (first >= '0' && first <= '9') || first == '-';
-        }
-
-        @SuppressWarnings("unchecked")
-        private @Nullable ConcurrentMap<String, FieldClock> elements() {
-            return elements;
-        }
-
-        /** {@return the clock of {@code field}, or {@code null} while nobody has used it} */
-        @Nullable FieldClock find(String field) {
-            return find(field, simpleNameHash(field));
-        }
-
-        /** {@link #find(String)} with the field's {@link #simpleNameHash} already known. */
-        @Nullable FieldClock find(String field, int hash) {
-            if (isElement(field)) {
-                ConcurrentMap<String, FieldClock> byIndex = elements();
-                return byIndex == null ? null : byIndex.get(field);
-            }
-            FieldClock head = fields;
-            FieldIndex indexed = index;
-            FieldClock stop = indexed == null ? null : indexed.head;
-            int walked = 0;
-            // Up to the indexed part, by identity: the index holds that node and all after it.
-            for (FieldClock clock = head; clock != stop && clock != null; clock = clock.next) { // NOPMD CompareObjectsWithEquals
-                if (clock.nameHash == hash && sameField(clock.field, field)) {
-                    indexIfLong(walked, head);
-                    return clock;
-                }
-                walked++;
-            }
-            indexIfLong(walked, head);
-            return indexed == null ? null : indexed.find(field, hash);
-        }
-
-        private void indexIfLong(int walked, @Nullable FieldClock head) {
-            if (walked >= FieldIndex.FROM && head != null) {
-                // Racing builders each publish an index of some head of the same list, and every
-                // one is valid: the list is only prepended to, so a walk from any later head
-                // reaches it.
-                index = new FieldIndex(head);
-            }
-        }
-
-        /**
-         * A hashed copy of {@link #fields} from {@code head} down, built once a lookup has walked
-         * {@link FieldIndex#FROM} fields not in it, {@code null} before (#1973). A lock held around a whole
-         * library's work collects every field stored under it: ClassGraph's scan put 43 on one,
-         * and with {@code fields=true} every plain reference load under the lock looked its field
-         * up there, 4.7 billion lookups in 250 s at 11 fields walked each. Built only for a long
-         * list, so an object with a few fields pays nothing.
-         */
-        private volatile @Nullable FieldIndex index;
-
-        /** Open addressing by {@link FieldClock#nameHash}, newest first within a probe run. */
-        private static final class FieldIndex {
-
-            /** The list length from which a lookup builds an index. */
-            static final int FROM = 8;
-
-            final FieldClock head;
-
-            private final @Nullable FieldClock[] table;
-
-            FieldIndex(FieldClock head) {
-                int count = 0;
-                for (FieldClock clock = head; clock != null; clock = clock.next) {
-                    count++;
-                }
-                FieldClock[] slots = new FieldClock[Integer.highestOneBit(count * 2 + 1) << 1];
-                int mask = slots.length - 1;
-                // Newest first, as the list is: names sameField accepts share a simple-name hash,
-                // so they share a probe run, and the newest is met first there, as in the walk.
-                for (FieldClock clock = head; clock != null; clock = clock.next) {
-                    int slot = mix(clock.nameHash) & mask;
-                    while (slots[slot] != null) {
-                        slot = (slot + 1) & mask;
-                    }
-                    slots[slot] = clock;
-                }
-                this.head = head;
-                this.table = slots;
-            }
-
-            @Nullable FieldClock find(String field, int hash) {
-                int mask = table.length - 1;
-                for (int slot = mix(hash) & mask; ; slot = (slot + 1) & mask) {
-                    FieldClock clock = table[slot];
-                    if (clock == null) {
-                        return null;
-                    }
-                    if (clock.nameHash == hash && sameField(clock.field, field)) {
-                        return clock;
-                    }
-                }
-            }
-
-            private static int mix(int hash) {
-                return hash ^ (hash >>> 16);
-            }
-        }
-
-        /**
-         * {@return the clock of {@code field}, created on first use}
-         *
-         * <p>Lock-free: the recording threads are the racing threads, and a monitor here would
-         * serialize them.
-         */
-        FieldClock field(String field) {
-            if (isElement(field)) {
-                return element(field);
-            }
-            for (;;) {
-                FieldClock seen = fields;
-                // Reads the head again, which is at least as new as seen: a name found there is
-                // the field's clock, and one missing from it is missing from seen too.
-                FieldClock found = find(field, simpleNameHash(field));
-                if (found != null) {
-                    return found;
-                }
-                FieldClock created = new FieldClock(this, field, seen);
-                if (FIELDS.compareAndSet(this, seen, created)) {
-                    return created;
-                }
-            }
-        }
-
-        /** {@return the clock of the element at {@code index}, created on first use} */
-        private FieldClock element(String index) {
-            ConcurrentMap<String, FieldClock> byIndex = elements();
-            while (byIndex == null) {
-                ConcurrentMap<String, FieldClock> fresh = new ConcurrentHashMap<>();
-                byIndex = ELEMENTS.compareAndSet(this, null, fresh) ? fresh : elements();
-            }
-            FieldClock found = byIndex.get(index);
-            if (found != null) {
-                return found;
-            }
-            FieldClock created = new FieldClock(this, index, null);
-            FieldClock raced = byIndex.putIfAbsent(index, created);
-            return raced != null ? raced : created;
-        }
-    }
-
-    /**
-     * The clock of one volatile field of one object: what its writes published, with the value
-     * each write stored, so a read takes what the write it saw published (#742).
-     */
-    static final class FieldClock extends LockWord {
-
-        private static final AtomicReferenceFieldUpdater<FieldClock, FieldRelease> LATEST =
-                AtomicReferenceFieldUpdater.newUpdater(FieldClock.class, FieldRelease.class, "latest");
-
-        private static final AtomicReferenceFieldUpdater<FieldClock, Swappers> SWAPPERS =
-                AtomicReferenceFieldUpdater.newUpdater(FieldClock.class, Swappers.class, "swappers");
-
-        private static final AtomicReferenceFieldUpdater<FieldClock, LeftWindow> LEFT =
-                AtomicReferenceFieldUpdater.newUpdater(FieldClock.class, LeftWindow.class, "left");
-
-        private static final AtomicReferenceFieldUpdater<FieldClock, AgedReleases> AGED =
-                AtomicReferenceFieldUpdater.newUpdater(FieldClock.class, AgedReleases.class, "aged");
-
-        final SyncClock owner;
-
-        final String field;
-
-        /** {@link #simpleNameHash} of {@link #field}, to reject a lookup without comparing names. */
-        final int nameHash;
-
-        /** The field its object had seen before this one, or {@code null}. */
-        final @Nullable FieldClock next;
-
-        /** The last release of the field, {@code null} before the first; replaced, never mutated. */
-        private volatile @Nullable FieldRelease latest;
-
-        /** The threads swapping into the field right now; {@code null} until the first swap. */
-        private volatile @Nullable Swappers swappers;
-
-        /**
-         * Whether a lock's guarded hand-off releases to this field ({@link
-         * HappensBefore#releaseGuarded}); set once, never cleared.
-         */
-        volatile boolean guarded;
-
-        /**
-         * For a guarded field, the last release of each object that has left the window, by the
-         * object; {@code null} until the first leaves (#1753).
-         */
-        private volatile @Nullable AgedReleases aged;
-
-        /**
-         * For a swapped reference slot, the releases that last left the window; {@code null} until
-         * the first leaves (#1331). For a number, {@code null} until a reader misses one.
-         */
-        private volatile @Nullable LeftWindow left;
-
-        FieldClock(SyncClock owner, String field, @Nullable FieldClock next) {
-            this.owner = owner;
-            this.field = field;
-            this.nameHash = simpleNameHash(field);
-            this.next = next;
-        }
-
-        /**
-         * Merges {@code mine} into what the field published, as the release of a write of
-         * {@code value}, or of the object {@code stored} when {@code reference}. Lock-free, for
-         * the reason {@link SyncClock#field} gives.
-         */
-        @Nullable FieldRelease release(Stamp mine, long value, boolean known, @Nullable Object stored,
-                                  boolean reference, boolean attempted) {
-            for (;;) {
-                FieldRelease seen = latest;
-                FieldRelease next = seen == null
-                        ? new FieldRelease(mine, value, known, stored, reference, attempted, null)
-                        : seen.then(mine, value, known, stored, reference, attempted);
-                if (next == seen) { // NOPMD CompareObjectsWithEquals - then returns its receiver when nothing changed
-                    return null;
-                }
-                if (LATEST.compareAndSet(this, seen, next)) {
-                    next.leaveOutRepeats();
-                    FieldRelease dropped = next.trim(kept());
-                    // A guarded field's take, and a swapped slot's late read (#1331), look for an
-                    // object's release after it left the window.
-                    if (dropped != null && (guarded || swappers != null || left != null)) {
-                        ageFrom(dropped, kept());
-                    }
-                    return next;
-                }
-            }
-        }
-
-        /**
-         * Puts the field back to the release before {@code installed} while {@code installed} is
-         * still its latest, for {@link HappensBefore#withdrawVolatile} (#1316). A release made
-         * since has folded {@code installed} into its own clock, and nothing is withdrawn then. Nor is
-         * the last one kept, when more attempts were lost at once than the field keeps releases: it carries what was
-         * released before it, and what is in the field came with one of those.
-         */
-        void withdraw(FieldRelease installed) {
-            FieldRelease before = installed.previous;
-            if (before != null || !installed.cut) {
-                LATEST.compareAndSet(this, installed, before);
-            }
-        }
-
-        /** {@return whether {@code release} is the field's last} */
-        @SuppressWarnings("ReferenceEquality") // the very release
-        boolean isLatest(FieldRelease release) {
-            return latest == release; // NOPMD CompareObjectsWithEquals - identity is the point
-        }
-
-        /** {@return whether another number was released between the 0 that a lock's taker swapped and its 1, the latest release} */
-        boolean wasCountedOn() {
-            FieldRelease taken = latest;
-            FieldRelease before = taken == null ? null : taken.previous;
-            return before != null && before.known && !before.isAFlag();
-        }
-
-        /** {@return what the 0 published that a lock's taker has just swapped, {@code null} for nothing} */
-        @Nullable Stamp publishedByZero() {
-            FieldRelease last = latest;
-            Stamp zero = last == null ? null : last.publishedBy(0L, null, false, FieldRelease.KEPT);
-            return zero != null || last == null ? zero : last.stamp;
-        }
-
-        /** {@return the table of threads swapping into the field, created on first use} */
-        Swappers swappers(boolean ofPrimitives) {
-            Swappers table = swappers;
-            if (table != null) {
-                return table;
-            }
-            Swappers created = new Swappers(ofPrimitives);
-            if (SWAPPERS.compareAndSet(this, null, created)) {
-                return created;
-            }
-            // Lost the race to create it: one table per field, the winner's.
-            Swappers theirs = swappers;
-            return theirs == null ? created : theirs;
-        }
-
-        /**
-         * Waits for every announced swap of {@code value}, with {@code stamp}, into the field to end, for at most
-         * {@link Swappers#WAIT_NANOS} in all. {@return the clock of a thread whose swap was still
-         * announced when the wait ran out, {@code null} when every swap ended}
-         *
-         * <p>A swap lasts a store and a release, so the wait is a few spins unless the swapping
-         * thread lost its processor in between, which is what the bound is for (#1328). The clock
-         * is read before the announcement is checked once more, so it is one the thread had while
-         * it was announced: no later than the release it has yet to make (#1334).
-         *
-         * <p>Only for the attempt under way: a thread that tries again and again, and fails, does not hold up
-         * whoever reads the value it would store. A hook reads what its own swap will find before it announces, so
-         * two threads never wait for each other.
-         */
-        @Nullable Stamp awaitSwapOf(Object value, long bits, ThreadClock me) {
-            return awaitSwapOf(value, bits, me, false);
-        }
-
-        /**
-         * The same, for one that takes a lock when {@code isLock}: a holder that is letting go of it by its swap is waited for
-         * too, so that what it published is there, but the taker does not come after that one ({@link LockWord}).
-         */
-        // ReferenceEquality: the object read, and the thread that announced it. ThreadPriorityCheck:
-        // the yield is a bounded spin's back-off, and nothing relies on the scheduler honouring it.
-        @SuppressWarnings({"ReferenceEquality", "ThreadPriorityCheck"})
-        @Nullable Stamp awaitSwapOf(Object value, long bits, ThreadClock me, boolean isLock) {
-            Swappers table = swappers;
-            if (table == null) {
-                return null;
-            }
-            long deadline = 0L;
-            for (Swappers link = table; link != null; link = link.overflow) {
-                for (int i = 0; i < Swappers.SIZE; i++) {
-                    ThreadClock swapper = link.get(i);
-                    if (swapper == null || swapper == me) { // NOPMD CompareObjectsWithEquals - identity is the point
-                        continue;
-                    }
-                    int attempt = swapper.swaps;
-                    int spins = 0;
-                    while (swapper.isSwapping(attempt, value, bits) && link.get(i) == swapper) { // NOPMD CompareObjectsWithEquals - identity is the point
-                        spins++;
-                        if (spins < Swappers.SPINS) {
-                            Thread.onSpinWait();
-                            continue;
-                        }
-                        if (deadline == 0L) {
-                            deadline = System.nanoTime() + Swappers.WAIT_NANOS;
-                        } else if (System.nanoTime() - deadline > 0L) {
-                            Stamp announced = swapper.current;
-                            boolean other = releasedAfter(swapper.swappingAfter, value, bits);
-                            if (!other) {
-                                swapper.overrun = attempt; // before this thread does anything that it might take for the past
-                            }
-                            return swapper.isSwapping(attempt, value, bits) && link.get(i) == swapper // NOPMD CompareObjectsWithEquals - identity is the point
-                                    && !other && !(isLock && isHeldBy(swapper.thread)) ? announced : null;
-                        }
-                        Thread.yield();
-                    }
-                }
-            }
-            return null;
-        }
-
-        /**
-         * {@return whether a store of what is announced as {@code value} and {@code bits} was released after
-         * {@code before}} A swap is announced once its thread has seen the slot hold something else, so whoever reads
-         * the value afterwards reads the announced store, unless another one of the same value came in between.
-         */
-        @SuppressWarnings("ReferenceEquality") // the very release
-        private boolean releasedAfter(@Nullable FieldRelease before, Object value, long bits) {
-            boolean reference = value != PRIMITIVE; // NOPMD CompareObjectsWithEquals - identity is the point
-            Object stored = !reference || value == NO_REFERENCE ? null : value; // NOPMD CompareObjectsWithEquals - identity is the point
-            long released = reference ? pair(stored, (int) bits) : bits;
-            FieldRelease first = latest;
-            FieldRelease until = before == null ? null : before.keptIn(first);
-            for (FieldRelease release = first; release != null && release != until; release = release.previous) { // NOPMD CompareObjectsWithEquals - identity is the point
-                if (release.matches(released, stored, reference)) {
-                    return true;
-                }
-            }
-            return false;
-        }
-
-        /** {@return whether a thread other than {@code me} announces a swap of {@code value} into the field} */
-        boolean isBeingSwappedIn(Object value, long bits, ThreadClock me) {
-            Swappers table = swappers;
-            return table != null && table.anyOf(value, bits, me);
-        }
-
-        /**
-         * Keeps {@code dropped}, a release that just left the window, and any older one a trim
-         * racing this one left linked behind it, oldest first, at most {@code depth} of them. Two
-         * releases trimming at once can each cut one link, and the one whose walk meets the
-         * other's cut returns nothing, so the release past that cut is kept only by this walk
-         * (#1331).
-         */
-        private void ageFrom(FieldRelease dropped, int depth) {
-            FieldRelease older = dropped.previous;
-            if (older != null && depth > 1) {
-                ageFrom(older, depth - 1);
-            }
-            age(dropped);
-        }
-
-        /**
-         * Keeps {@code dropped}, a release that just left the window. A guarded field keeps it
-         * under the object it stored, so a take of that object under the lock still finds it
-         * (#1753): an object stored under a lock is the one a later take under it returns,
-         * however many other objects the lock saw in between, unlike a volatile read, which
-         * returns the latest value. A swapped reference slot keeps its last
-         * {@value LeftWindow#SIZE} in a ring (#1331): a read returned the latest value, but on a
-         * busy slot more swaps than the window holds can complete before its lookup.
-         */
-        private void age(FieldRelease dropped) {
-            LeftWindow numbers = left;
-            if (!dropped.reference && dropped.known && numbers != null) {
-                numbers.add(dropped); // which a reader that came too late asked for
-            }
-            Object stored = dropped.reference ? dropped.get() : null;
-            if (stored == null) {
-                return;
-            }
-            if (guarded) {
-                AgedReleases table = aged;
-                if (table == null) {
-                    AGED.compareAndSet(this, null, new AgedReleases());
-                    table = aged;
-                }
-                if (table != null) {
-                    table.put(stored, dropped);
-                }
-            }
-            if (swappers != null) {
-                LeftWindow ring = left;
-                if (ring == null) {
-                    LEFT.compareAndSet(this, null, new LeftWindow());
-                    ring = left;
-                }
-                if (ring != null) {
-                    ring.add(dropped);
-                }
-            }
-        }
-
-        /**
-         * {@return what the latest release that stored {@code read}, as {@code value}, published
-         * among the swapped slot's releases that last left the window; {@code null} for none}
-         */
-        @Nullable Stamp leftPublishedBy(long value, Object read) {
-            LeftWindow ring = left;
-            return ring == null ? null : ring.publishedBy(value, read, true);
-        }
-
-        /**
-         * {@return what the store of the number {@code value} published, which is none of the latest releases}
-         *
-         * @param before what {@link #releasedSoFar} said when the reader had yet to read, {@code null} when it did not look
-         */
-        @Nullable Stamp publishedEarlierBy(long value, @Nullable Object before) {
-            FieldRelease newest = latest;
-            FieldRelease oldest = newest == null ? null : newest.oldest(FieldRelease.KEPT);
-            if (oldest == null || (oldest.previous == null && !oldest.cut)) {
-                return null; // every release there was is among the latest, and no thread is about to cut some off
-            }
-            Stamp published = before instanceof FieldRelease earlier
-                    ? earlier.publishedBy(value, null, false, FieldRelease.KEPT) : null;
-            LeftWindow ring = left;
-            if (published == null && ring != null) {
-                published = ring.publishedBy(value, null, false);
-            }
-            if (published == null && ring == null) {
-                LEFT.compareAndSet(this, null, new LeftWindow());
-            }
-            return published != null ? published : oldestSince(before, value == 0L);
-        }
-
-        /**
-         * {@return what the oldest release still kept published, when none is that there was at {@code before}; {@code null}
-         * otherwise} A reader that finds that, and not what it read, came after one of those that are gone, and the oldest takes in
-         * what they had published. That may be more than it read, so it is for a reader that finds nothing better.
-         *
-         * @param before what {@link #releasedSoFar} said when the reader had yet to read, {@code null} when it did not look
-         * @param unset  whether it read what a slot holds that nothing was stored in
-         */
-        @Nullable Stamp oldestSince(@Nullable Object before, boolean unset) {
-            FieldRelease newest = latest;
-            return before == null || newest == null ? null : newest.oldestSince(before, unset, kept());
-        }
-
-        /**
-         * {@return what the last release that stored {@code read}, as {@code value}, published
-         * once it left the window; {@code null} for none}
-         */
-        @Nullable Stamp agedPublishedBy(long value, Object read) {
-            AgedReleases table = aged;
-            FieldRelease release = table == null ? null : table.get(read, value);
-            return release != null && release.refersTo(read)
-                    ? release.stamp : null;
-        }
-
-        /** {@return how many releases the field keeps: more once a reference has been swapped into it (#1328)} */
-        private int kept() {
-            Swappers table = swappers;
-            return table == null || table.ofPrimitives ? FieldRelease.KEPT : FieldRelease.KEPT_SWAPPED;
-        }
-
-        /** {@return the field's last release, {@code null} before the first} */
-        @Nullable FieldRelease latest() {
-            return latest;
-        }
-
-        /** {@return everything the field's writes published, {@code null} before the first} */
-        @Override
-        @Nullable Stamp published() {
-            FieldRelease release = latest;
-            return release == null ? null : release.stamp;
-        }
-
-        /**
-         * {@return what the write that stored {@code value} published, or the object
-         * {@code read} when {@code byReference}; {@code null} for none}
-         */
-        @Nullable Stamp publishedBy(long value, @Nullable Object read, boolean byReference) {
-            FieldRelease release = latest;
-            return release == null ? null : release.publishedBy(value, read, byReference, kept());
-        }
-
-        /** {@return whether this is the clock of {@code object}'s field {@code name}} */
-        boolean is(Object object, String name) {
-            return belongsTo(object) && sameField(field, name);
-        }
-
-        /** {@return whether this clock is of a field of {@code object}, compared by identity} */
-        @SuppressWarnings("ReferenceEquality") // identity is the point
-        boolean belongsTo(Object object) {
-            return owner.key.get() == object; // NOPMD CompareObjectsWithEquals - identity is the point
         }
     }
 

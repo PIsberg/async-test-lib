@@ -112,6 +112,8 @@ public final class SiteCapture {
             "se.deversity.asynctest.diagnostics.LostStopFlags",
             "se.deversity.asynctest.diagnostics.StaleWriteBack",
             "se.deversity.asynctest.diagnostics.SnapshotThenClear",
+            "se.deversity.asynctest.telemetry.ControlledSchedule", "se.deversity.asynctest.telemetry.Turns",
+            "se.deversity.asynctest.AsyncTestContext",
     };
 
     private SiteCapture() {}

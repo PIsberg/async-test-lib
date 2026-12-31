@@ -18,9 +18,16 @@ import se.deversity.asynctest.AsyncTestConfig;
 import se.deversity.asynctest.AsyncTestRunner;
 import se.deversity.asynctest.telemetry.TelemetryRegistry;
 
+import java.io.ByteArrayOutputStream;
+import java.io.PrintStream;
+import java.nio.charset.StandardCharsets;
 import java.util.List;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicReference;
+import java.util.regex.Pattern;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
@@ -135,5 +142,41 @@ class ControlledScheduleWeavingTest {
         }
         assertTrue(compared >= 16, "too few escape-free replays to test replay (" + compared + " of 20): "
                 + rounds());
+    }
+
+    @Test
+    void aFailedRoundNamesTheLineItsThreadWasStoppedAt() {
+        AtomicReference<DirectFieldMutationBean> bean = new AtomicReference<>(new DirectFieldMutationBean());
+        AtomicInteger done = new AtomicInteger();
+        String err;
+        int runs = 0;
+        do { // a round a worker escaped is not promised to show all of it, as above
+            assertTrue(++runs <= 20, "a worker escaped in each of 20 failed rounds");
+            done.set(0);
+            bean.set(new DirectFieldMutationBean());
+            err = stderrOf(() -> assertThrows(AssertionError.class, () -> AsyncTestRunner.run(AsyncTestConfig.builder()
+                    .threads(2).invocations(500).controlledSchedule(true).timeoutMs(60_000).licenseMockMode(true).build(), () -> {
+                        bean.get().increment();
+                        if (done.incrementAndGet() % 2 == 0 && bean.getAndSet(new DirectFieldMutationBean()).observedCount() != 2) {
+                            throw new AssertionError("an update was lost");
+                        }
+                    })));
+        } while (!err.contains(") replays this interleaving."));
+
+        assertTrue(err.contains("[AsyncTest] How the round ran, one thread at a time ("), err);
+        assertTrue(Pattern.compile("\\d+ points?, paused at DirectFieldMutationBean\\.increment"
+                + "\\(DirectFieldMutationBean\\.java:\\d+\\)").matcher(err).find(), err);
+    }
+
+    private static String stderrOf(Runnable action) {
+        PrintStream previous = System.err;
+        ByteArrayOutputStream buffer = new ByteArrayOutputStream();
+        try (PrintStream capture = new PrintStream(buffer, true, StandardCharsets.UTF_8)) {
+            System.setErr(capture);
+            action.run();
+        } finally {
+            System.setErr(previous);
+        }
+        return buffer.toString(StandardCharsets.UTF_8);
     }
 }

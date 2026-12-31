@@ -5,6 +5,7 @@ import java.io.PrintStream;
 import java.nio.charset.StandardCharsets;
 import java.util.List;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.regex.Pattern;
 
 import org.junit.jupiter.api.Test;
 import se.deversity.asynctest.telemetry.ControlledSchedule;
@@ -79,7 +80,8 @@ class ScheduleDepthTest {
     @Test
     void theLineAFailingRunPrintsNamesADepthThatIsNotTheDefault() {
         String four = failingRunsStderr(4);
-        assertTrue(four.contains("@AsyncTest(replaySeed=..., scheduleDepth = 4, controlledSchedule = true)"), four);
+        assertTrue(Pattern.compile("@AsyncTest\\(threads = 2, replaySeed = -?\\d+L, scheduleDepth = 4, controlledSchedule = true\\)")
+                .matcher(four).find(), four);
         String three = failingRunsStderr(3);
         assertFalse(three.contains("scheduleDepth"), three);
     }

@@ -56,21 +56,22 @@ Commit the file and review its diff. Full mechanics, including what a baseline d
 Every failing run prints the seed of the failing round:
 
 ```
-[AsyncTest] Failure with replaySeed=8134729471193L — paste into @AsyncTest(replaySeed=...) to replay the seed's random choices; add controlledSchedule = true to replay the interleaving too.
+[AsyncTest] Failure with replaySeed=8134729471193L — @AsyncTest(threads = 8, replaySeed = 8134729471193L) repeats the seed's random choices, not how the threads interleaved. With controlledSchedule = true a failing round names a seed that repeats both.
 ```
 
+Put the attributes it names on the test's own annotation, beside the ones that are there; `threads` takes the place of `threadCounts`.
 On its own the seed replays what the body draws from it (`AsyncTestContext.replaySeed()`, drawn
 scenarios), not the thread schedule: the OS decides which worker runs when, so a pasted seed can
-still pass. Under `@AsyncTest(controlledSchedule = true)` the seed decides that too. Workers run one
+still pass, and adding `controlledSchedule = true` to it does not bring back the round the OS interleaved. Under `@AsyncTest(controlledSchedule = true)` the seed decides that too. Workers run one
 at a time and change hands only at scheduling points (every field access the agent weaves with
 `fields=true`, every collection and atomic call it substitutes, and every
 `AsyncTestContext.schedulePoint()`), so the line reads
 
 ```
-[AsyncTest] Failure with replaySeed=8134729471193L — paste into @AsyncTest(replaySeed=..., controlledSchedule = true) to replay this interleaving.
+[AsyncTest] Failure with replaySeed=8134729471193L — @AsyncTest(threads = 8, replaySeed = 8134729471193L, controlledSchedule = true) replays this interleaving.
 ```
 
-and pasting the seed fails the same way every time, which is the difference between a flaky failure
+and running it again fails the same way every time, which is the difference between a flaky failure
 and one you can debug. A woven monitor or `ReentrantLock` held by a paused worker no longer costs
 anything: the schedule knows the holder and runs another worker. When a worker blocked without
 reaching a point (on a lock the schedule does not track, a sleep, a `get`) it left the schedule
@@ -84,6 +85,29 @@ a thread that an earlier round left running counts too, once it reaches a woven 
 `runner.schedule.round` event at DEBUG carries the same counts as `escapes=` and `outside=`, and `fallbacks=`, the
 times every ready worker waited on a lock the schedule saw held, so it ran one of them anyway.
 
+#### Reading the interleaving
+
+Below its seed, a failed controlled round says who ran when (1.18.0+, #2337), so you can often see the race before you replay it:
+
+```
+[AsyncTest] How the round ran, one thread at a time (2 switches, 1 in the middle of a thread's work):
+  1. async-test-worker-2: 2 points, paused at Account.withdraw(Account.java:31)
+  2. async-test-worker-1: 2 points, ran to its end
+  3. async-test-worker-2: 0 points, ran to its end
+```
+
+Each line is a stretch in which one thread ran and nobody else did, with the scheduling points it came to. A thread stops at a point
+before it does what is there: here worker 2 had read the balance and was stopped at line 31 with the write still to do. Worker 1
+withdrew in between, and worker 2 then wrote what it had worked out from the old balance. The lines to look at are those that say
+`paused`: there the thread could have gone on, and the schedule put another one in between. It does so at `scheduleDepth - 1` random
+points at most, where a thread it ranks higher can go on again or has just started, and where one thread passes 1,000 points in a row. At the other stops the thread had to wait: `waited for a lock`, `waited for a thread or task it had started`, `waited at a rendezvous`.
+`left the schedule` marks one that blocked where the schedule does not see it.
+
+- A round that says `none in the middle of a thread's work` ran its bodies in turn, or changed hands only where they waited: then the order alone is enough to fail.
+- Of a round with more than 40 stretches the first and the last 20 are printed.
+- What a thread did after it left the schedule, and work on threads the schedule does not control, is not in the list. The replay line above counts both.
+- A controlled run that timed out prints its last round the same way.
+
 #### Repeating the whole run
 
 A round's seed replays that round. It cannot bring back a failure that needs what earlier rounds left
@@ -92,7 +116,7 @@ every round on one seed. So when a round after the first fails, a second line na
 which every round's seed was drawn from:
 
 ```
-[AsyncTest] 39 round(s) of 8 thread(s) completed before the failure, on seeds drawn from runSeed=5528190034417L. If the failure needs what they left behind, paste into @AsyncTest(runSeed=..., controlledSchedule = true) to replay the run from its first round.
+[AsyncTest] 39 round(s) of 8 thread(s) completed before the failure, on seeds drawn from runSeed=5528190034417L. If the failure needs what they left behind, @AsyncTest(threads = 8, runSeed = 5528190034417L, controlledSchedule = true) replays the run from its first round.
 ```
 
 A check the test makes after the run (a ready-made check's verdict, or your own assertion on what the
@@ -100,15 +124,14 @@ bodies left) has no failing round to name. A controlled run whose rounds all com
 prints its run seed as well, so there is something to paste if such a check fails next:
 
 ```
-[AsyncTest] Every round of 8 thread(s) completed under controlledSchedule, on seeds drawn from runSeed=5528190034417L. If a check after the run fails, paste into @AsyncTest(runSeed=..., controlledSchedule = true) to replay the run.
+[AsyncTest] Every round of 8 thread(s) completed under controlledSchedule, on seeds drawn from runSeed=5528190034417L. If a check after the run fails, @AsyncTest(threads = 8, runSeed = 5528190034417L, controlledSchedule = true) replays the run.
 ```
 
 A run that timed out prints the same seed, since no round's seed is printed for a timeout. A run that
 already sets `runSeed` does not print it again; when it fails, a line says to put `replaySeed` in its place
 to replay the failed round alone.
 
-Keep `threads`, `invocations`, `controlledSchedule` and `scheduleDepth` as they were (a line names a depth that is not 3); the line gives the thread count,
-which tells one `threadCounts` entry's run from another's. Either line says so when a worker
+Keep `invocations` as it was: the line names everything else the seed needs (a depth only when it is not 3). Either line says so when a worker
 left the schedule, or work started beside it, at any time in the run, since the replay may then interleave differently. Without
 `controlledSchedule` a run that completed prints nothing; `runner.config` at DEBUG logs `runSeed=` for
 every run. `runSeed` and `replaySeed` cannot both be set.

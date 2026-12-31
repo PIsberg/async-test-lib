@@ -27,6 +27,7 @@ into every agent session; the note now keeps the core rule and points here. A ch
 - A worker of a closed round is ignored and cleared wherever a thread's worker is read (current()), since an adopted thread never leaves: a pool thread reused in a later round otherwise took its stale worker for a round it was already in and ran that round's task uncontrolled with no escape counted (#1495).
 - An adopted child joins at its first woven call, whichever it is, and that call then does its own work as it would for any worker: a join or a wait for a task waits inside the schedule, a start adopts the grandchild, and a lock the child already holds is recorded before it waits for its turn (#1495).
 - A worker waiting at a rendezvous is OUTSIDE, not escaped (#1021), and once the last worker steps out no grant is made, by any path, until every one is back (returning), so the order a rendezvous releases workers in never decides who runs next; before that, a worker still waiting there holds up no grant, since its peers need turns to reach it (#1495).
+- What a round records about itself for the reader, who ran when and why each thread stopped (`Turns`, #2337), is written as the round changes hands and read by nothing that decides who runs next. It asks the calling thread for its stack, never another one, and only where that thread is the one that stopped.
 - A grant() that read time or thread state, or an escape left uncounted, still passes every run and makes the printed replay line a false promise.
 
 How to use it from a test is in

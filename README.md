@@ -766,7 +766,9 @@ Workers run one at a time, so a controlled round explores interleavings, not mem
 reorderings. A worker that blocks without reaching a point (a lock its paused peer holds, a sleep,
 a `get`) leaves the schedule until its next point, and work it hands to a scheduler, a batch or a
 fork/join pool, or a stage of a future, runs on a thread the schedule does not control. The failure line
-says when either happened, since only a round without it is guaranteed to replay exactly.
+says when either happened, since only a round without it is guaranteed to replay exactly. Below it, the failure
+lists which thread ran when, and the line each was stopped at
+([reading the interleaving](docs/usage/results-and-practices.md#reading-the-interleaving)).
 
 `perturb = true` is the parallel alternative. Workers keep running at the same time, and a worker
 pauses inside a race window, between a read of a field and its own later write of it, between a

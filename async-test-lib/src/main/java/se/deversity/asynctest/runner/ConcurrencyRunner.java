@@ -453,9 +453,9 @@ public class ConcurrencyRunner {
                     timeoutMultiplier, effectiveTimeoutMs, runSeed, serial != null);
         }
         long currentSeed = 0L;
-        // The last controlled round's schedule, read by the failure report: whether the printed
-        // seed replays the round's interleaving depends on whether all of it was scheduled.
-        ControlledSchedule.@Nullable Summary lastSchedule = null;
+        // The last controlled round's schedule, read by the failure report: who ran when in it, and whether
+        // the printed seed replays that, which depends on whether all of it was scheduled.
+        ControlledSchedule lastSchedule = null;
         // Over every round so far: a replayed run repeats an interleaving only where all of it was.
         RunReporter.Unscheduled unscheduled = RunReporter.Unscheduled.NONE;
         // How many race windows each worker slot met in its last body, so each perturbed round
@@ -573,7 +573,7 @@ public class ConcurrencyRunner {
                 progress = new RunProgress(completed, pass.rounds(), remainingMs);
                 if (remainingMs <= 0) {
                     timeoutAlreadyReported = true;
-                    printTimedOutRunSeed(config, controlled, runSeed, completed, actualThreads, unscheduled);
+                    printTimedOutRunSeed(config, controlled, runSeed, completed, actualThreads, unscheduled, null);
                     throw RunReporter.timeoutError(effectiveTimeoutMs, null, phase2Analysis,
                             config.detectDeadlocks, progress, timeoutNotes(virtualWorkers, accessesBefore)
                                     + SerialBodies.timeoutNote(serial, actualThreads));
@@ -639,16 +639,16 @@ public class ConcurrencyRunner {
                         }
                         if (log.isDebugEnabled()) {
                             log.debug("runner.interrupt test={} round={} target={} delivered={} site=\"{}\"",
-                                testName, i, interrupts.target(), interrupts.landed(),
-                                interrupts.siteOrNone());
+                                testName, i, interrupts.target(), interrupts.landed(), interrupts.siteOrNone());
                         }
                     }
                     // First, so a worker of a timed-out round still waiting for a turn is released
                     // before the quiesce below waits for it to stop.
                     if (schedule != null) {
-                        lastSchedule = phase2Context.closeScheduleOfRound(closeSchedule(schedule, testName, i, currentSeed));
-                        unscheduled = unscheduled.plus(lastSchedule);
-                        if (lastSchedule.steps() == 0 && !unpointedLogged) {
+                        lastSchedule = schedule;
+                        ControlledSchedule.Summary closed = phase2Context.closeScheduleOfRound(closeSchedule(schedule, testName, i, currentSeed));
+                        unscheduled = unscheduled.plus(closed);
+                        if (closed.steps() == 0 && !unpointedLogged) {
                             unpointedLogged = true;
                             announceUnpointedSchedule(testName);
                         }
@@ -717,14 +717,14 @@ public class ConcurrencyRunner {
             // missing test (#426). It stays as the guard local to this branch.
             quiesceWorkers(executor, testMethod, liveWorkers);
             if (isTimeoutLike(e)) {
-                printTimedOutRunSeed(config, controlled, runSeed, progress.roundsCompleted(), actualThreads, unscheduled);
+                printTimedOutRunSeed(config, controlled, runSeed, progress.roundsCompleted(), actualThreads, unscheduled, lastSchedule);
                 throw RunReporter.timeoutError(effectiveTimeoutMs, e, phase2Analysis, config.detectDeadlocks,
                         progressAfter(e, progress), timeoutNotes(virtualWorkers, accessesBefore)
                                 + SerialBodies.timeoutNote(serial, actualThreads));
             }
             RunReporter.printLine(SerialBodies.failedLine(serial, actualThreads, pass.watched() ? TelemetryRegistry.agentArguments() : null));
             // A listener's error from the reports rides on the run's own failure (#1579).
-            RunReporter.reportFailure(e, currentSeed, lastSchedule, config.scheduleDepth,
+            RunReporter.reportFailure(e, currentSeed, actualThreads, lastSchedule, config.scheduleDepth,
                     failedRunSeedHint(config, controlled, runSeed, progress.roundsCompleted(), actualThreads, unscheduled),
                     phase2Analysis)
                 .forEach(e::addSuppressed);
@@ -744,7 +744,7 @@ public class ConcurrencyRunner {
             quiesceWorkers(executor, testMethod, liveWorkers);
             Throwable thrown = unwrap(t);
             RunReporter.printLine(SerialBodies.failedLine(serial, actualThreads, pass.watched() ? TelemetryRegistry.agentArguments() : null));
-            RunReporter.reportFailure(t, currentSeed, lastSchedule, config.scheduleDepth,
+            RunReporter.reportFailure(t, currentSeed, actualThreads, lastSchedule, config.scheduleDepth,
                     failedRunSeedHint(config, controlled, runSeed, progress.roundsCompleted(), actualThreads, unscheduled),
                     phase2Analysis)
                 .forEach(thrown::addSuppressed);
@@ -839,12 +839,12 @@ public class ConcurrencyRunner {
 
     /** Prints the seed of a run that timed out, unless the test already names one: no other line does. */
     private static void printTimedOutRunSeed(AsyncTestConfig config, boolean controlled, long runSeed,
-                                             int roundsBefore, int threads,
-                                             RunReporter.Unscheduled unscheduled) {
+                                             int roundsBefore, int threads, RunReporter.Unscheduled unscheduled,
+                                             @Nullable ControlledSchedule timedOut) {
         if (drewRunSeed(config)) {
-            System.err.println(RunReporter.timedOutRunSeedHint(runSeed, roundsBefore, threads,
-                    controlled, config.scheduleDepth, unscheduled));
+            System.err.println(RunReporter.timedOutRunSeedHint(runSeed, roundsBefore, threads, controlled, config.scheduleDepth, unscheduled));
         }
+        RunReporter.printLine(timedOut == null ? null : timedOut.interleaving());
     }
 
     /**

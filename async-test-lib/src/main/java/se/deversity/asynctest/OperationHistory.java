@@ -941,9 +941,7 @@ public final class OperationHistory<S> {
                     + " how the threads interleaved. Under controlledSchedule = true a failing round names a seed that"
                     + " repeats both.";
         }
-        String again = "\n\n@AsyncTest(threads = " + log.workers + ", replaySeed = " + log.seed + "L, "
-                + (log.scheduleDepth == ControlledSchedule.DEPTH ? "" : "scheduleDepth = " + log.scheduleDepth + ", ")
-                + "controlledSchedule = true)";
+        String again = "\n\n" + ScheduleGaps.annotation(log.workers, "replaySeed", log.seed, true, log.scheduleDepth);
         String undecided = ScheduleGaps.said(schedule.escapes(), schedule.outside());
         return undecided.isEmpty() ? again + " replays this round."
                 : again + " runs this round again, but " + undecided + ", so it may interleave differently.";
