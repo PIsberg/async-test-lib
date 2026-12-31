@@ -364,7 +364,7 @@ class WorkflowMavenCacheTest {
     }
 
     /** {@return a bash to run the cache script with, or null} On Windows, Git Bash: {@code bash} there is WSL's. */
-    private static String bash() {
+    static String bash() {
         if (!System.getProperty("os.name", "").startsWith("Windows")) {
             return "bash";
         }
@@ -587,7 +587,7 @@ class WorkflowMavenCacheTest {
         }
     }
 
-    private static Path repoRoot() {
+    static Path repoRoot() {
         Path dir = Path.of("").toAbsolutePath();
         for (int i = 0; i < 6 && dir != null; i++) {
             if (Files.isRegularFile(dir.resolve("pom.xml"))

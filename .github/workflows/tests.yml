@@ -143,7 +143,10 @@ jobs:
         shell: bash
         env:
           SUITE: ${{ matrix.suite }}
-        run: mvn -B verify "-Dsuite=$SUITE" -Dsurefire.forkCount=2 ${{ env.UPLOADS_COVERAGE != 'true' && '-Djacoco.skip=true' || '' }} "-Dpmd.skip=true" "-Dspotbugs.skip=true" "-Dcheckstyle.skip=true" "-Djapicmp.skip=true" "-Dmaven.javadoc.skip=true" "-Dcyclonedx.skip=true"
+          JAVA: ${{ matrix.java-version }}
+        # Five minutes without output, and every JVM's threads go to the log and the shard's artifact
+        # (#2363). A green shard was never silent for more than 40 s (13 jobs, 2026-12-31).
+        run: bash .github/scripts/run-watched.sh 300 "shard-outcomes/threads-$JAVA-$SUITE.txt" mvn -B verify "-Dsuite=$SUITE" -Dsurefire.forkCount=2 ${{ env.UPLOADS_COVERAGE != 'true' && '-Djacoco.skip=true' || '' }} "-Dpmd.skip=true" "-Dspotbugs.skip=true" "-Dcheckstyle.skip=true" "-Djapicmp.skip=true" "-Dmaven.javadoc.skip=true" "-Dcyclonedx.skip=true"
 
       - name: Hand the results to Test Suite
         # The outcome travels as a file because a matrix job's result is one value for all legs.

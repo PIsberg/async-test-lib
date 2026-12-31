@@ -143,6 +143,8 @@ Releases 1.13.2 and older are in [CHANGELOG-ARCHIVE.md](CHANGELOG-ARCHIVE.md).
 
 ### Fixed
 
+- **A CI test shard that hangs leaves a thread dump** (#2363). A shard that prints nothing for five minutes has the threads of every JVM
+  written to its log and its artifact. One had stopped for 57 minutes with nothing to say what it waited for. The library is unchanged.
 - **A race is no longer reported now and then although the reader had waited for the `Future`** (#2356). The library keeps the futures that
   order a thread in a table, and each later future had a chance of 1 in 4,096 to push out the one the thread reads next. A test of the
   library's own failed for it 15 times in 78,450 runs. It now takes eight that are still in use.
