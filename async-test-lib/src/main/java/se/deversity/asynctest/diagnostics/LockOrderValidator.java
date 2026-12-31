@@ -67,6 +67,11 @@ import java.util.concurrent.locks.ReentrantReadWriteLock;
  * stream's lambda, is such work too (#2279). A coroutine records nothing, since what orders its steps is
  * not known here.
  *
+ * <p>A {@code ConcurrentHashMap} keeps the bin of a key locked while the function of {@code compute},
+ * {@code computeIfAbsent}, {@code computeIfPresent} or {@code merge} runs, and any other update of that key waits
+ * for it. With the agent the key is a lock here as well (#2344), by the hash code that selects the bin: two keys
+ * with different ones may share a bin too, and are not taken for one lock.
+ *
  * <p>What it cannot see, and therefore may still report: two workers whose opposite nestings are
  * ordered by something other than a common lock, a latch or a hand-off (#1257). Those cannot
  * deadlock either, but an order one run took is no proof that every run does. The cycle search is
@@ -97,8 +102,12 @@ public class LockOrderValidator implements RoundScoped {
      * and two locks on a cycle as one (#854).
      */
     private String label(IdentityKey lock) {
-        return labels.computeIfAbsent(lock, k -> unnamedLabels.next(k.referent().getClass().getSimpleName()));
+        return labels.computeIfAbsent(lock, k -> unnamedLabels.next(
+                AtomicMapUpdateTokens.isToken(k.referent()) ? MAP_KEY : k.referent().getClass().getSimpleName()));
     }
+
+    /** What the report calls the lock a map holds for a key while it updates it (#2344). */
+    private static final String MAP_KEY = "ConcurrentHashMap key";
 
     private final Map<Long, LockSequence> threadLockOrders = new ConcurrentHashMap<>();
 
@@ -426,6 +435,22 @@ public class LockOrderValidator implements RoundScoped {
         LockSequence sequence = sequence();
         synchronized (sequence) {
             sequence.acquire(lock, blocking, false, shared, rounds.get(), signals);
+        }
+    }
+
+    /**
+     * {@return whether the calling thread is recorded holding a lock, so that one it takes and gives back at once nests in it}
+     *
+     * @since 1.18.0
+     */
+    @API(status = Status.INTERNAL, since = "1.18.0")
+    public boolean holdsAny() {
+        LockSequence sequence = existingSequence();
+        if (sequence == null) {
+            return false;
+        }
+        synchronized (sequence) {
+            return sequence.size > 0;
         }
     }
 
@@ -1278,6 +1303,15 @@ public class LockOrderValidator implements RoundScoped {
                         signals under is not seen, nor a volatile flag without fields=true. If one of those
                         does, the order is safe.
                         Fix: Take the locks in one order on every thread
+                        """);
+            }
+
+            if (sb.indexOf(MAP_KEY) >= 0) {
+                sb.append("""
+
+                        A ConcurrentHashMap key is the lock a map holds while the function of compute, computeIfAbsent,
+                        computeIfPresent or merge runs. Every other update of that key waits for it.
+                        Fix: Take no lock inside the function, or update the map before taking the lock
                         """);
             }
 

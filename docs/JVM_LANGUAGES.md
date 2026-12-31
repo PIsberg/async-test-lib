@@ -152,8 +152,9 @@ From `clojure.test`:
 
 Two things the annotation does for you that the builder does not: a detector selection (the
 builder starts from deadlock detection alone; `preset(Preset.ESSENTIALS)` is the annotation's
-default, `detectAll(true)` every detector), and a per-test identity (every programmatic run is
-`AsyncTestRunner$BodyHolder#run` in the log and the finding baseline). The body is a `reify` of
+default, `detectAll(true)` every detector), and a per-test identity (a programmatic run is called
+`run` in the log and the finding baseline unless you name it: `(AsyncTestRunner/run "checkout-race" cfg body)`).
+The body is a `reify` of
 `AsyncTestRunner$Body`, not a fn: `Body` declares `throws Throwable` and Clojure has no SAM
 conversion for fns. With `async-test-agent` on the test classpath and no flag, the runner attaches
 the agent scoped to the package of the body's own class (#1042), which for a lambda or a `reify` is

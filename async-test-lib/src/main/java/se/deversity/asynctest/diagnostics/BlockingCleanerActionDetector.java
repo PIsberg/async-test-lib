@@ -259,20 +259,36 @@ public final class BlockingCleanerActionDetector {
             return; // a wait() taking its monitor back, which the woven wait already reported
         }
         countedWaits.put(thread, info.getBlockedCount());
-        // The blocked frame is the synchronized method's own, at no line yet: name it, and place the
-        // wait at the first frame of the user's after it, never in this library or the Cleaner's loop.
-        StackTraceElement callee = trace[0];
-        StackTraceElement at = callee;
-        for (int i = 1; i < trace.length; i++) {
-            if (isUsers(trace[i].getClassName())) {
-                at = trace[i];
-                break;
+        MethodWait wait = MethodWait.of(trace);
+        count(new Finding(wait.operation(), wait.place(), thread.getName()));
+    }
+
+    /**
+     * A wait to enter a {@code synchronized} method, for a report.
+     *
+     * @param operation names the method
+     * @param place     where it was called
+     */
+    record MethodWait(String operation, String place) {
+
+        /**
+         * {@return the wait of the thread with that stack} The blocked frame is the method's own, at no line yet: it names the
+         * method, and the place is the first frame of the user's after it, never in this library or the JDK.
+         */
+        static MethodWait of(StackTraceElement[] trace) {
+            StackTraceElement callee = trace[0];
+            StackTraceElement at = callee;
+            for (int i = 1; i < trace.length; i++) {
+                if (isUsers(trace[i].getClassName())) {
+                    at = trace[i];
+                    break;
+                }
             }
+            String name = callee.getClassName().substring(callee.getClassName().lastIndexOf('.') + 1)
+                    + "." + callee.getMethodName();
+            return new MethodWait("synchronized method " + name + " (held by another thread)",
+                    SiteCapture.Site.of(at).render());
         }
-        String name = callee.getClassName().substring(callee.getClassName().lastIndexOf('.') + 1)
-                + "." + callee.getMethodName();
-        count(new Finding("synchronized method " + name + " (held by another thread)",
-                SiteCapture.Site.of(at).render(), thread.getName()));
     }
 
     /** {@return whether a frame of {@code cls} is the user's: not the JDK's, nor this library's} */
@@ -292,12 +308,24 @@ public final class BlockingCleanerActionDetector {
     }
 
     /**
-     * Enters and leaves {@code monitor}, which the calling thread is about to enter anyway, to learn
-     * whether it had to wait. No call names a monitor's owner, but the JVM counts how often a thread
+     * Enters and leaves {@code monitor}, which the calling thread is about to enter anyway, and
+     * {@return whether it had to wait}. No call names a monitor's owner, but the JVM counts how often a thread
      * blocked on entering one, and between the two looks this is the only one it enters. A look before
      * them loads the classes a look needs: two threads loading them at once block each other, and that
      * wait was counted for a monitor that was free.
+     *
+     * @param monitor a monitor the calling thread, which is no virtual one, does not hold: the JVM counts no virtual thread's blocks
      */
+    static boolean hasToWaitFor(Object monitor) {
+        Thread thread = Thread.currentThread();
+        timesBlocked(thread);
+        long before = timesBlocked(thread);
+        synchronized (monitor) {
+            return timesBlocked(thread) > before;
+        }
+    }
+
+    /** Asks whether the Cleaner's thread has to wait for {@code monitor}, and is known to be entering it meanwhile. */
     private void enter(Object monitor) {
         Thread thread = Thread.currentThread();
         if (thread.isVirtual() || !onACleanersThread()) { // the JVM counts no virtual thread's blocks
@@ -309,11 +337,7 @@ public final class BlockingCleanerActionDetector {
         probed.put(thread, now.monitor());
         entering.put(thread, now);
         try {
-            timesBlocked(thread);
-            long before = timesBlocked(thread);
-            synchronized (monitor) {
-                waited = timesBlocked(thread) > before;
-            }
+            waited = hasToWaitFor(monitor);
         } finally {
             entering.remove(thread);
         }

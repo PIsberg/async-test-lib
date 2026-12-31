@@ -53,7 +53,7 @@ class ProcessFeedWeavingTest {
                     "ProcessUsingBean.waitThenRead waits for a child whose merged output nobody "
                             + "had taken. Nothing was reported, so the woven waitFor did not reach "
                             + "AgentConcurrencyUtilHooks.processWaitFor: check the Process rows in "
-                            + "CollectionAccessWeaver.CONCURRENCY_ENTRIES. Findings were: "
+                            + "ConcurrencyUtilSubstitutionTable.CONCURRENCY_ENTRIES. Findings were: "
                             + findings.violations());
         } finally {
             findings.close();

@@ -27,7 +27,7 @@ import java.util.concurrent.RecursiveTask;
 import java.util.concurrent.TimeUnit;
 import java.util.regex.Pattern;
 
-import se.deversity.asynctest.agent.CollectionAccessWeaver.Entry;
+import se.deversity.asynctest.agent.SubstitutionTable.Entry;
 
 /**
  * Brackets the {@code compute()} of each {@code RecursiveTask} and {@code RecursiveAction} a woven class declares, so the

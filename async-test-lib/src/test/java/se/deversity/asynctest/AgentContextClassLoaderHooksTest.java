@@ -7,6 +7,8 @@ import se.deversity.asynctest.diagnostics.ThreadContextClassLoaderLeakDetector;
 import se.deversity.asynctest.report.Violation;
 
 import java.util.List;
+import java.util.concurrent.Callable;
+import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.Executor;
 import java.util.concurrent.ExecutorService;
@@ -223,11 +225,87 @@ class AgentContextClassLoaderHooksTest {
     }
 
     @Test
-    void aLoaderGivenToAnotherThreadIsOnlySet() {
-        Thread other = new Thread(() -> { });
+    void aLoaderGivenToAThreadThatHasNotStartedIsOnlySet() throws Exception {
         ClassLoader loader = new PluginLoader();
-        AgentThreadHooks.threadSetContextClassLoader(other, loader);
+        try (ExecutorService made = Executors.newFixedThreadPool(1, task -> {
+            Thread thread = new Thread(task);
+            AgentThreadHooks.threadSetContextClassLoader(thread, loader);
+            return thread;
+        })) {
+            runOn(made, () -> {
+                assertEquals(loader, Thread.currentThread().getContextClassLoader());
+                return "first";
+            });
+            runOn(made, () -> "second");
+        }
 
-        assertEquals(loader, other.getContextClassLoader());
+        assertTrue(findings().isEmpty(), findings()::toString);
+    }
+
+    /** The one thread of {@link #pool}, asked for without the agent. */
+    private Thread pooledThread() throws Exception {
+        return pool.submit(Thread::currentThread).get(10, TimeUnit.SECONDS);
+    }
+
+    @Test
+    void aLoaderSetOnAPooledThreadFromOutsideIsReportedOnceATaskBeginsWithIt() throws Exception {
+        Thread pooled = pooledThread();
+        AgentThreadHooks.threadSetContextClassLoader(pooled, new PluginLoader());
+        assertTrue(findings().isEmpty(), "nothing ran with it yet: " + findings());
+
+        runOn(pool, () -> "first");
+        runOn(pool, () -> "second");
+
+        Violation v = theFinding();
+        assertEquals(2L, v.attributes().get("times"));
+        assertEquals(pooled.getName(), v.attributes().get("thread"));
+        assertEquals(Thread.currentThread().getName(), v.attributes().get("setBy"));
+        assertEquals("AgentContextClassLoaderHooksTest$PluginLoader 'reports'", v.attributes().get("after"));
+        assertTrue(v.message().contains("AgentContextClassLoaderHooksTest.aLoaderSetOnAPooledThread"), v::message);
+    }
+
+    @Test
+    void theTaskItFellIntoIsNotBlamed() throws Exception {
+        Thread pooled = pooledThread();
+        CountDownLatch running = new CountDownLatch(1);
+        CountDownLatch set = new CountDownLatch(1);
+        Callable<Object> waiting = () -> {
+            running.countDown();
+            return set.await(10, TimeUnit.SECONDS);
+        };
+        var task = AgentConcurrencyUtilHooks.submit(pool, waiting);
+        assertTrue(running.await(10, TimeUnit.SECONDS));
+        AgentThreadHooks.threadSetContextClassLoader(pooled, new PluginLoader());
+        set.countDown();
+        assertEquals(true, task.get(10, TimeUnit.SECONDS));
+        pool.submit(() -> { }).get(10, TimeUnit.SECONDS); // the wrapper around the task has ended
+        assertTrue(findings().isEmpty(), "the task changed nothing: " + findings());
+
+        runOn(pool, () -> "next");
+        assertEquals(Thread.currentThread().getName(), theFinding().attributes().get("setBy"));
+    }
+
+    @Test
+    void oneThatIsPutBackFromOutsideBeforeTheNextTaskIsSilent() throws Exception {
+        Thread pooled = pooledThread();
+        ClassLoader before = pooled.getContextClassLoader();
+        AgentThreadHooks.threadSetContextClassLoader(pooled, new PluginLoader());
+        AgentThreadHooks.threadSetContextClassLoader(pooled, new PluginLoader());
+        AgentThreadHooks.threadSetContextClassLoader(pooled, before);
+        runOn(pool, () -> "next");
+
+        assertTrue(findings().isEmpty(), findings()::toString);
+    }
+
+    @Test
+    void aTaskThatThenSetsItsOwnIsJudgedOnThat() throws Exception {
+        ClassLoader shared = new PluginLoader();
+        AgentThreadHooks.threadSetContextClassLoader(pooledThread(), shared);
+        runOn(pool, () -> leave(original));
+        runOn(pool, () -> leave(shared));
+
+        List<Object> tasks = findings().stream().map(v -> v.attributes().get("task")).toList();
+        assertEquals(3, tasks.size(), "the call from outside, and each of the two tasks: " + findings());
+        assertEquals(1L, findings().stream().filter(v -> v.attributes().containsKey("setBy")).count(), findings()::toString);
     }
 }

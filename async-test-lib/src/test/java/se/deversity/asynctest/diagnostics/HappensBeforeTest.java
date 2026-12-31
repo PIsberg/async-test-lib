@@ -1127,6 +1127,35 @@ class HappensBeforeTest {
     }
 
     @Test
+    @DisplayName("an object taken under a lock comes after its store, however many were stored since, and after none of those (#1753)")
+    void anObjectStoredLongAgoStillOrdersItsTaker() throws InterruptedException {
+        Object lock = new Object();
+        Object queue = new Object();
+        String field = "com.example.Queue.item";
+        Object first = new Object();
+        List<Object> since = new ArrayList<>(); // held, as the release names what it stored weakly
+        for (int i = 0; i < 50; i++) {
+            since.add(new Object());
+        }
+        Recorded storer = onNewThread(() -> { }, true, () -> {
+            HeldLocks.acquired(lock);
+            HappensBefore.releaseGuarded(queue, field, first);
+            HeldLocks.released(lock);
+        });
+        Recorded later = onNewThread(() -> { }, true, () -> {
+            HeldLocks.acquired(lock);
+            since.forEach(item -> HappensBefore.releaseGuarded(queue, field, item));
+            HeldLocks.released(lock);
+        });
+
+        Recorded taker = guardedLoad(lock, queue, field, first);
+        assertTrue(ordered(storer, taker), "its release left the window of the latest ones");
+        assertFalse(ordered(later, taker), "the object says nothing of what was stored after it");
+        assertFalse(ordered(storer, guardedLoad(lock, queue, field, new Object())), "nobody stored this one");
+        assertEquals(50, since.size());
+    }
+
+    @Test
     @DisplayName("a thread that merged a release already still merges a later one (#1973)")
     void aRepeatedGuardedAcquireStillTakesALaterRelease() throws InterruptedException {
         Object box = new Object();

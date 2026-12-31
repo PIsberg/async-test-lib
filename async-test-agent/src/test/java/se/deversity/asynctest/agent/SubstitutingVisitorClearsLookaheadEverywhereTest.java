@@ -32,9 +32,8 @@ class SubstitutingVisitorClearsLookaheadEverywhereTest {
 
     @Test
     @DisplayName("every visit method MethodVisitor declares is overridden by the substituting visitor")
-    void everyVisitMethodIsOverridden() throws ClassNotFoundException {
-        Class<?> visitor = Class.forName(
-                "se.deversity.asynctest.agent.CollectionAccessWeaver$SubstitutingMethodVisitor");
+    void everyVisitMethodIsOverridden() {
+        Class<?> visitor = SubstitutingMethodVisitor.class;
 
         List<String> missing = new ArrayList<>();
         int checked = 0;

@@ -35,6 +35,10 @@ import java.util.concurrent.atomic.LongAdder;
  *       tasks on some JDKs, it is reported once a later task began with it.</li>
  * </ul>
  *
+ * <p>With the agent, a class loader set on another thread that is running is looked at as well (#2346). The task it falls into did
+ * nothing, and is not named for it. The call is, once a later task begins on that thread with the loader still there. A thread
+ * that has not started yet, as in a {@code ThreadFactory}, is being set up, and is left alone.
+ *
  * <p>Usage, around a task of your own in an {@code @AsyncTest(includes = DetectorType.THREAD_CONTEXT_CLASSLOADER_LEAK)}:
  * <pre>{@code
  * var detector = AsyncTestContext.threadContextClassLoaderLeakDetector();
@@ -62,8 +66,12 @@ public final class ThreadContextClassLoaderLeakDetector {
     /** The task the calling thread is inside of, the innermost one. */
     private static final ThreadLocal<Running> NOW = new ThreadLocal<>();
 
-    /** One finding: which task, where it made the change, and to what. The first task of a kind may find another loader. */
-    record Leak(String task, String place, String after) {
+    /**
+     * One finding: which task, where it made the change, and to what. The first task of a kind may find another loader.
+     *
+     * @param setBy the thread that set it on another one, empty when the task set it on its own
+     */
+    record Leak(String task, String place, String after, String setBy) {
     }
 
     /** What the first one found, how often it was seen, and where last. */
@@ -80,6 +88,10 @@ public final class ThreadContextClassLoaderLeakDetector {
 
     /** What a task left on a thread that may never run another. */
     private record Left(Leak leak, String before, int loader, SiteCapture.@Nullable Site site) {
+    }
+
+    /** What another thread set on a running one: the loaders before the first such call and after the last, by identity hash. */
+    private record FromOutside(Leak leak, String before, int original, int loader, SiteCapture.@Nullable Site site) {
     }
 
     /** One task under way. */
@@ -109,6 +121,7 @@ public final class ThreadContextClassLoaderLeakDetector {
 
     private final Map<Leak, Seen> leaks = new ConcurrentHashMap<>();
     private final Map<Long, Left> left = new ConcurrentHashMap<>();
+    private final Map<Long, FromOutside> fromOutside = new ConcurrentHashMap<>();
 
     /** Records that a task begins on the calling thread, which will run others. Pair with {@link #recordTaskEnd}. */
     public void recordTaskStart() {
@@ -135,6 +148,10 @@ public final class ThreadContextClassLoaderLeakDetector {
             keep(found.leak, found.before, me, found.site);
         }
         Running outer = NOW.get();
+        FromOutside set = outer == null ? setFromOutside(me, loader) : null;
+        if (set != null) {
+            keep(set.leak, set.before, me, set.site);
+        }
         NOW.set(new Running(this, outer, task, threadIsReused || outer != null, loader));
     }
 
@@ -164,8 +181,11 @@ public final class ThreadContextClassLoaderLeakDetector {
         if (ended.innerLeftOne && after == ended.leftByInner) { // NOPMD CompareObjectsWithEquals - identity
             return;
         }
+        if (setFromOutside(me, after) != null) {
+            return;
+        }
         SiteCapture.Site site = ended.setAt;
-        Leak leak = new Leak(nameOf(ended.task), site == null ? "" : site.render(), describe(after));
+        Leak leak = new Leak(nameOf(ended.task), site == null ? "" : site.render(), describe(after), "");
         String before = describe(ended.before);
         if (ended.threadIsReused) {
             keep(leak, before, me, site);
@@ -188,7 +208,35 @@ public final class ThreadContextClassLoaderLeakDetector {
         Running now = NOW.get();
         if (now != null) {
             now.setAt = SiteCapture.capture().orElse(null);
+            now.detector.fromOutside.remove(Thread.currentThread().threadId()); // from here on it is the task's
         }
+    }
+
+    /**
+     * Takes a woven call that is about to set the context class loader of another thread, which is running.
+     *
+     * @param target the thread
+     * @param loader what it is about to get
+     */
+    @API(status = Status.INTERNAL)
+    public void loaderSetOn(Thread target, @Nullable ClassLoader loader) {
+        ClassLoader before = target.getContextClassLoader();
+        SiteCapture.Site site = SiteCapture.capture().orElse(null);
+        Leak leak = new Leak("", site == null ? "" : site.render(), describe(loader), Thread.currentThread().getName());
+        int to = System.identityHashCode(loader);
+        fromOutside.compute(target.threadId(), (id, earlier) -> {
+            int original = earlier == null ? System.identityHashCode(before) : earlier.original;
+            if (to == original || (earlier == null && fromOutside.size() >= MAX_KEPT)) {
+                return null; // put back, or one more than is kept
+            }
+            return new FromOutside(leak, earlier == null ? describe(before) : earlier.before, original, to, site);
+        });
+    }
+
+    /** {@return the call that set {@code loader} on {@code thread} from another one, or {@code null}} */
+    private @Nullable FromOutside setFromOutside(Thread thread, @Nullable ClassLoader loader) {
+        FromOutside set = fromOutside.isEmpty() ? null : fromOutside.get(thread.threadId());
+        return set != null && set.loader == System.identityHashCode(loader) ? set : null;
     }
 
     private void keep(Leak leak, String before, Thread thread, SiteCapture.@Nullable Site site) {
@@ -242,6 +290,10 @@ public final class ThreadContextClassLoaderLeakDetector {
     private static void add(Report r, Leak leak, Seen seen) {
         long times = seen.times.sum();
         SiteCapture.Site site = seen.site;
+        if (!leak.setBy.isEmpty()) {
+            addFromOutside(r, leak, seen, times, site);
+            return;
+        }
         String message = String.format("%s left the context class loader of its thread changed (%d time%s, last on '%s'): "
                         + "it was %s, and is %s%s. Whatever runs next on that thread looks up its services and "
                         + "resources there, and the thread keeps that loader's classes alive.",
@@ -251,6 +303,21 @@ public final class ThreadContextClassLoaderLeakDetector {
         r.structuredViolations.add(new Violation("ThreadContextClassLoaderLeak", IssueSeverity.HIGH, message,
                 site == null ? List.of() : List.of(site),
                 Map.of("task", leak.task, "before", seen.before, "after", leak.after, "times", times,
+                        "thread", seen.thread, "location", leak.place),
+                Instant.now()));
+    }
+
+    private static void addFromOutside(Report r, Leak leak, Seen seen, long times, SiteCapture.@Nullable Site site) {
+        String message = String.format("'%s' set the context class loader of '%s', a thread that was already running tasks%s: it was "
+                        + "%s, and is %s. %d task%s began there with it since. Each looks up its services and resources there without "
+                        + "having asked for it, one that was running when it changed saw both, and the thread keeps that loader's "
+                        + "classes alive. Give the loader to the tasks that need it instead, or set it in the ThreadFactory.",
+                leak.setBy, seen.thread, leak.place.isEmpty() ? "" : ", at " + leak.place, seen.before, leak.after,
+                times, times == 1 ? "" : "s");
+        r.violations.add(message);
+        r.structuredViolations.add(new Violation("ThreadContextClassLoaderLeak", IssueSeverity.HIGH, message,
+                site == null ? List.of() : List.of(site),
+                Map.of("setBy", leak.setBy, "before", seen.before, "after", leak.after, "times", times,
                         "thread", seen.thread, "location", leak.place),
                 Instant.now()));
     }

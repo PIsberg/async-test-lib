@@ -133,6 +133,8 @@ subprojects {
         add("errorprone", "com.google.errorprone:error_prone_core:${rootProject.extra["errorProneVersion"]}")
         add("errorprone", "com.uber.nullaway:nullaway:${rootProject.extra["nullawayVersion"]}")
         add("compileOnly", "org.jspecify:jspecify:${rootProject.extra["jspecifyVersion"]}")
+        // Maven's provided scope is on the test classpath too, and NullArgumentsAreAcceptedTest reads @Nullable there.
+        add("testRuntimeOnly", "org.jspecify:jspecify:${rootProject.extra["jspecifyVersion"]}")
     }
 
     // VibeTags resolves the module root by walking up from a source file to the nearest build

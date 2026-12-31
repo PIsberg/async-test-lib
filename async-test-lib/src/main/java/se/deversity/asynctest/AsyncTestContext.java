@@ -1034,7 +1034,7 @@ public final class AsyncTestContext {
             return context;
         }
         if (!SPAWNED.isEmpty()) {
-            WeakReference<AsyncTestContext> spawnedBy = SPAWNED.get(Thread.currentThread().threadId());
+            WeakReference<AsyncTestContext> spawnedBy = SPAWNED.get(SelfGuard.callingThreadId());
             context = spawnedBy == null ? null : spawnedBy.get();
             if (context != null) {
                 return context.analysed ? null : context;
@@ -1776,6 +1776,8 @@ public final class AsyncTestContext {
     static final class Round {
         private final int number;
         private final int workers;
+        /** What the round's controlled schedule did, once the round is over; {@code null} without one (#2337). */
+        private volatile ControlledSchedule.@Nullable Summary schedule;
 
         Round(int number, int workers) {
             this.number = number;
@@ -1790,6 +1792,11 @@ public final class AsyncTestContext {
         /** {@return how many workers the round runs, which a re-run of its scenario needs (#1025)} */
         int workers() {
             return workers;
+        }
+
+        /** {@return what the round's controlled schedule did, or {@code null} for a round the machine interleaved} */
+        ControlledSchedule.@Nullable Summary schedule() {
+            return schedule;
         }
     }
 
@@ -1827,6 +1834,27 @@ public final class AsyncTestContext {
         this.roundRendezvous = workers <= MAX_RENDEZVOUS_PARTIES ? new Phaser(workers) : null;
         roundsOpened++;
         this.currentRound = new Round(roundsOpened, workers);
+    }
+
+    /**
+     * Called by {@code ConcurrencyRunner} when it closes a round's controlled schedule, so that a check made after the run
+     * can say whether the round's seed replays it (#2337).
+     *
+     * <p>Runner-only: public because {@code ConcurrencyRunner} is in another package, not part of
+     * the test-author API. It runs on the runner's thread, which never has a run's context
+     * installed; called from a test body it throws {@link IllegalStateException} (#947).
+     *
+     * @param summary what the schedule of the round in progress did
+     * @return {@code summary}
+     * @since 1.18.0
+     */
+    public ControlledSchedule.Summary closeScheduleOfRound(ControlledSchedule.Summary summary) {
+        requireRunnerThread("closeScheduleOfRound");
+        Round round = currentRound;
+        if (round != null) {
+            round.schedule = summary;
+        }
+        return summary;
     }
 
     /**

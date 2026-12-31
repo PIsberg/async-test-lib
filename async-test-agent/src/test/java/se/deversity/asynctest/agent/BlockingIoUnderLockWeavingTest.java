@@ -55,7 +55,7 @@ class BlockingIoUnderLockWeavingTest {
                     "SettingsFileCache.loadUnderMonitor reads a file inside the cache's monitor. "
                             + "Nothing was reported, so the woven Files.readString and "
                             + "FileInputStream.read did not reach AgentIoHooks: check "
-                            + "CollectionAccessWeaver.IO_ENTRIES and its wiring in AsyncTestAgent. "
+                            + "IoCloseSubstitutionTable.IO_ENTRIES and its wiring in AsyncTestAgent. "
                             + "Findings were: " + findings.violations());
         } finally {
             findings.close();

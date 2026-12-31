@@ -1,7 +1,10 @@
 package com.example.agentfixture;
 
+import java.lang.invoke.MethodHandles;
+import java.lang.invoke.VarHandle;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicIntegerFieldUpdater;
 import java.util.concurrent.atomic.AtomicReference;
 
 /** Volatile fields that only whoever has the lock writes, as hand-written locks and barriers keep them, and racy twins (#2292). */
@@ -222,6 +225,101 @@ public class OwnerWrittenBean {
             holder = null;
         }
         state.set(left);
+    }
+
+    private static final VarHandle ENTERED;
+
+    static {
+        try {
+            ENTERED = MethodHandles.lookup().findVarHandle(OwnerWrittenBean.class, "entered", int.class);
+        } catch (ReflectiveOperationException e) {
+            throw new ExceptionInInitializerError(e);
+        }
+    }
+
+    private volatile int entered;
+    private Thread enteredBy;
+
+    /** The lock of {@link #plainOwnerLock}, on a field that a handle reaches. */
+    public void handledCountLock() {
+        enterCounted();
+        enterCounted();
+        leaveCounted();
+        leaveCounted();
+    }
+
+    private void enterCounted() {
+        Thread me = Thread.currentThread();
+        while (true) {
+            int found = (int) ENTERED.getAcquire(this);
+            if (found == 0) {
+                if (ENTERED.compareAndSet(this, 0, 1)) {
+                    enteredBy = me;
+                    return;
+                }
+            } else if (enteredBy == me) {
+                ENTERED.setRelease(this, found + 1);
+                return;
+            }
+            Thread.onSpinWait();
+        }
+    }
+
+    private void leaveCounted() {
+        int left = (int) ENTERED.getAcquire(this) - 1;
+        if (left == 0) {
+            enteredBy = null;
+        }
+        ENTERED.setRelease(this, left);
+    }
+
+    private final AtomicInteger visitors = new AtomicInteger();
+
+    /** Racy: the first swaps the count from 0 to 1 as one takes a lock, and the others count on without a look at who did. */
+    public void countVisitor() {
+        if (!visitors.compareAndSet(0, 1)) {
+            int before = visitors.get();
+            oneLater();
+            visitors.set(before + 1);
+        }
+    }
+
+    private static final AtomicIntegerFieldUpdater<OwnerWrittenBean> BUSY =
+            AtomicIntegerFieldUpdater.newUpdater(OwnerWrittenBean.class, "busyWith");
+    private volatile int busyWith;
+    private int workedCount;
+
+    /** Whoever counts itself in first does the work and clears the count; those that come meanwhile leave it to that one. */
+    public void workOneAtATime() {
+        if (BUSY.getAndIncrement(this) == 0) {
+            workedCount = workedCount + 1;
+            busyWith = 0;
+        }
+    }
+
+    private final AtomicInteger inside = new AtomicInteger();
+    private int insideCount;
+
+    /** A lock that all but the first to be counted step back from. */
+    public void stepBackLock() {
+        while (inside.updateAndGet(n -> n + 1) != 1) {
+            inside.updateAndGet(n -> n - 1);
+            Thread.onSpinWait();
+        }
+        insideCount = insideCount + 1;
+        inside.updateAndGet(n -> n - 1);
+    }
+
+    private final AtomicInteger hasty = new AtomicInteger();
+    private int hastyCount;
+
+    /** Racy: clears the count before the work is done. */
+    public void workAfterLettingGo() {
+        if (hasty.getAndIncrement() == 0) {
+            int before = hastyCount;
+            hasty.set(0);
+            hastyCount = before + oneLater();
+        }
     }
 
     private Thread claimant;

@@ -1,6 +1,9 @@
 package se.deversity.asynctest.diagnostics;
 
 import java.util.Arrays;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.locks.ReentrantLock;
+import java.util.concurrent.locks.ReentrantReadWriteLock;
 
 import se.deversity.asynctest.AsyncTestContext;
 
@@ -100,7 +103,19 @@ public final class HeldLocks {
      */
     private static final ThreadLocal<Frame> FRAMES = ThreadLocal.withInitial(Frame::new);
 
+    /** Counts the times releases may have gone unseen on any thread; see {@link #releasesWentUnseen()}. */
+    private static final AtomicInteger UNSEEN_PERIODS = new AtomicInteger();
+
     private HeldLocks() {
+    }
+
+    /**
+     * The agent's code went out of the classes or came back, so any thread may have let go of a lock unseen (#2348). Each asks its
+     * locks before its set is used again.
+     */
+    @API(status = Status.INTERNAL)
+    public static void releasesWentUnseen() {
+        UNSEEN_PERIODS.incrementAndGet();
     }
 
     /** A declared lock region. Closing it releases exactly the lock it opened. */
@@ -244,8 +259,8 @@ public final class HeldLocks {
     static boolean closable(Object lock) {
         return (lock instanceof java.util.concurrent.locks.Lock
                         || lock instanceof java.util.concurrent.locks.ReadWriteLock)
-                && !(lock instanceof java.util.concurrent.locks.ReentrantLock)
-                && !(lock instanceof java.util.concurrent.locks.ReentrantReadWriteLock)
+                && !(lock instanceof ReentrantLock)
+                && !(lock instanceof ReentrantReadWriteLock)
                 && !lock.getClass().getName().startsWith("java.");
     }
 
@@ -1112,6 +1127,9 @@ public final class HeldLocks {
 
         /** {@return this frame, with any revocable lock its thread no longer holds dropped} */
         Frame confirmed() {
+            if (unseenPeriods != UNSEEN_PERIODS.get()) {
+                dropReleasedUnseen(null, false);
+            }
             if (revocable > 0) {
                 dropRevoked();
             }
@@ -1119,6 +1137,52 @@ public final class HeldLocks {
                 settleUnseen();
             }
             return this;
+        }
+
+        /** {@link #UNSEEN_PERIODS} when this frame last knew of every release of its thread. */
+        private int unseenPeriods = UNSEEN_PERIODS.get();
+
+        /**
+         * Drops the locks this thread let go of while the agent's code was out of the classes (#2348). A lock that cannot be asked
+         * goes too: kept, it would guard what the thread does from now on, and hide a race.
+         *
+         * @param joining       the lock whose acquisition brought the thread here, or {@code null}: a lock it holds once for that
+         *                      reason, taken already but not in this set yet, is no answer about the entries that are (#2354)
+         * @param joiningShared whether it took {@code joining} as a read lock
+         */
+        @SuppressWarnings({"ReferenceEquality", "PMD.CompareObjectsWithEquals"}) // locks are tracked by identity
+        private void dropReleasedUnseen(@Nullable Object joining, boolean joiningShared) {
+            unseenPeriods = UNSEEN_PERIODS.get();
+            for (int i = depth - 1; i >= 0; i--) {
+                if (ofMethod[i] || locks[i] instanceof Revocable) {
+                    continue; // asked each time the set is read
+                }
+                int entries = 0;
+                for (int j = 0; j <= i; j++) {
+                    if (locks[j] == locks[i] && shared[j] == shared[i] && !ofMethod[j]) {
+                        entries++;
+                    }
+                }
+                boolean taken = locks[i] == joining && shared[i] == joiningShared
+                        && (joining instanceof ReentrantLock || joining instanceof ReentrantReadWriteLock); // a monitor's hook runs before it
+                if (entries > timesHeld(locks[i], shared[i]) - (taken ? 1 : 0)) {
+                    removeAt(i);
+                }
+            }
+        }
+
+        /**
+         * {@return how often the calling thread holds {@code lock} in that mode} A monitor does not say, only whether, and counts
+         * once: a second entry kept for a block that ended would guard the thread for good.
+         */
+        private static int timesHeld(Object lock, boolean isShared) {
+            if (lock instanceof ReentrantLock reentrant) {
+                return reentrant.getHoldCount();
+            }
+            if (lock instanceof ReentrantReadWriteLock readWrite) {
+                return isShared ? readWrite.getReadHoldCount() : readWrite.getWriteHoldCount();
+            }
+            return Thread.holdsLock(lock) ? 1 : 0;
         }
 
         /** The most uses one thread keeps (#1814): a few fields read in one critical section. */
@@ -1270,6 +1334,9 @@ public final class HeldLocks {
         private int registeredGeneration;
 
         void push(Object lock, boolean isShared, boolean isMethodMonitor) {
+            if (unseenPeriods != UNSEEN_PERIODS.get()) {
+                dropReleasedUnseen(lock, isShared); // before this lock joins, whose acquisition was seen
+            }
             if (depth == MAX_DEPTH && revocable > 0) {
                 // A full frame may be full of method monitors an exception left behind (#822).
                 dropRevoked();

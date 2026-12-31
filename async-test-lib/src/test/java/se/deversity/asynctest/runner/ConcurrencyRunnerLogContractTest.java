@@ -13,7 +13,9 @@ import org.junit.jupiter.api.Test;
 import org.slf4j.LoggerFactory;
 import se.deversity.asynctest.AgentPoolHooks;
 import se.deversity.asynctest.AsyncTest;
+import se.deversity.asynctest.AsyncTestConfig;
 import se.deversity.asynctest.AsyncTestContext;
+import se.deversity.asynctest.AsyncTestRunner;
 import se.deversity.asynctest.FailOn;
 import se.deversity.asynctest.diagnostics.ConditionVariableDetector;
 import se.deversity.asynctest.diagnostics.DeadlockDetector;
@@ -117,6 +119,25 @@ class ConcurrencyRunnerLogContractTest {
             "every round carries the replay seed, which is the reproduction handle");
         assertTrue(eventStartingWith("runner.round.done").contains("durationMs="),
             "the round reports what it cost");
+    }
+
+    @Test
+    @DisplayName("every event of a named programmatic run carries that name (#2349)")
+    void aNamedProgrammaticRunIsCalledByItsName() throws Throwable {
+        AsyncTestConfig config = AsyncTestConfig.builder().threads(2).invocations(2).controlledSchedule(true)
+            .uninstrumentedRounds(1).build();
+
+        AsyncTestRunner.run("checkoutRace", config, () -> { });
+        List<String> named = events();
+        AsyncTestRunner.run(config, () -> { });
+        List<String> unnamed = events().subList(named.size(), events().size());
+
+        for (String event : List.of("runner.config", "runner.round.start", "runner.round.done", "runner.schedule.round")) {
+            assertTrue(named.stream().anyMatch(m -> m.startsWith(event + " test=checkoutRace ")), event + ": " + named);
+            assertTrue(unnamed.stream().anyMatch(m -> m.startsWith(event + " test=run ")), event + ": " + unnamed);
+        }
+        assertEquals(List.of(), named.stream().filter(m -> m.contains(" test=run ")).toList(),
+            "no event of a named run falls back to the name of the method the engine invoked");
     }
 
     @Test

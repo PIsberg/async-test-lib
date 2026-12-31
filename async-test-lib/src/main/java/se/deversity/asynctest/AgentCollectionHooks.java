@@ -796,6 +796,7 @@ public final class AgentCollectionHooks {
                 claims.agentClaim(receiver, key, false, round);
             }
             if (stored) {
+                MapWalkHooks.keyPassed(receiver, key); // a key that is there is found without its lock
                 storedFuture(receiver, key, value);
                 MapWalkHooks.added(walks, receiver, key);
             } else {
@@ -1906,6 +1907,7 @@ public final class AgentCollectionHooks {
             NonAtomicConcurrentMapUpdateDetector claims = claimsFor(receiver);
             int round = claims != null ? claims.claimRound() : 0;
             Object walks = MapWalkHooks.underWay(receiver);
+            MapWalkHooks.keyPassed(receiver, key);
             Object previous = setProperty
                     ? ((java.util.Properties) receiver).setProperty((String) key, (String) value)
                     : receiver.put(key, value);
@@ -2105,6 +2107,7 @@ public final class AgentCollectionHooks {
         storingGuarded(receiver, value);
         boolean stored = false;
         try {
+            MapWalkHooks.keyPassed(receiver, key);
             Object previous = receiver.replace(key, value);
             stored = previous != null || !nullFree(receiver);
             if (previous != null) {
@@ -2145,6 +2148,7 @@ public final class AgentCollectionHooks {
         storingGuarded(receiver, newValue);
         boolean stored = false;
         try {
+            MapWalkHooks.keyPassed(receiver, key);
             stored = receiver.replace(key, oldValue, newValue);
             if (stored) {
                 storedFuture(receiver, key, newValue);
@@ -2194,6 +2198,7 @@ public final class AgentCollectionHooks {
                 Object value = entry.getValue();
                 HappensBefore.@Nullable Withdrawable slot = publishingSlot(receiver, key);
                 publishingKey(receiver, key);
+                MapWalkHooks.keyPassed(receiver, key);
                 released.add(new Object[] {key, value, slot, HappensBefore.releaseWithdrawable(value)});
             }
             if (JDK_PUT_ALL.get(receiver.getClass())) {
@@ -2320,6 +2325,7 @@ public final class AgentCollectionHooks {
         NonAtomicConcurrentMapUpdateDetector detector =
                 AsyncTestContext.currentNonAtomicConcurrentMapUpdateDetector();
         long started = detector != null ? detector.agentPosition() : 0;
+        MapWalkHooks.keyPassed(receiver, key);
         Object removed = receiver.remove(key);
         if (removed != null && claims != null) {
             claims.agentClaim(receiver, key, true, round);
@@ -2553,6 +2559,7 @@ public final class AgentCollectionHooks {
         boolean removed;
         if (monitor == null) {
             live = started >= 0 ? liveValue(receiver, key) : null;
+            MapWalkHooks.keyPassed(receiver, key);
             removed = receiver.remove(key, value);
         } else {
             // A Hashtable or synchronizedMap removes under this monitor, which it takes again
@@ -2664,10 +2671,12 @@ public final class AgentCollectionHooks {
         missSettled(receiver, key);
         Object token = AtomicMapUpdateTokens.tokenFor(receiver, key);
         HeldLocks.acquired(token);
+        MapWalkHooks.keyTaken(token);
         try {
             publishingKey(receiver, key);
             return received(receiver, MapWalkHooks.compute(receiver, key, publishing(receiver, remapping, token)));
         } finally {
+            MapWalkHooks.keyGivenBack(token);
             HeldLocks.released(token);
         }
     }
@@ -2689,10 +2698,12 @@ public final class AgentCollectionHooks {
         missSettled(receiver, key);
         Object token = AtomicMapUpdateTokens.tokenFor(receiver, key);
         HeldLocks.acquired(token);
+        MapWalkHooks.keyTaken(token);
         try {
             return received(receiver,
                     MapWalkHooks.computeIfPresent(receiver, key, publishing(receiver, remapping, token)));
         } finally {
+            MapWalkHooks.keyGivenBack(token);
             HeldLocks.released(token);
         }
     }
@@ -2738,7 +2749,7 @@ public final class AgentCollectionHooks {
             if (computed != null) {
                 publishing = MapWalkHooks.noting(publishing, computed);
             }
-            Object current = MapWalkHooks.computeIfAbsent(receiver, key, publishing);
+            Object current = MapWalkHooks.computeIfAbsent(receiver, key, MapWalkHooks.holdingKey(token, publishing));
             if (computed != null && computed.get()) {
                 MapWalkHooks.added(walks, receiver, key);
             }
@@ -2769,6 +2780,7 @@ public final class AgentCollectionHooks {
         missSettled(receiver, key);
         Object token = AtomicMapUpdateTokens.tokenFor(receiver, key);
         HeldLocks.acquired(token);
+        MapWalkHooks.keyTaken(token);
         try {
             // An absent key stores the value itself, so it is released first; a present one
             // stores what the function returns, and the value's release is withdrawn if no other
@@ -2793,6 +2805,7 @@ public final class AgentCollectionHooks {
             }
             return received(receiver, merged);
         } finally {
+            MapWalkHooks.keyGivenBack(token);
             HeldLocks.released(token);
         }
     }

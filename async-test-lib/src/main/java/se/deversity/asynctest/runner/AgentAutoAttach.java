@@ -106,15 +106,23 @@ final class AgentAutoAttach {
             return new Plan(property, "property");
         }
         // The agent never weaves the library's own package, so no default scopes the weaving there.
-        if (!agentOnClasspath || testPackage == null || testPackage.isEmpty()
-                || (testPackage + ".").startsWith(LIBRARY_PACKAGE)) {
+        if (!agentOnClasspath || testPackage == null || testPackage.isEmpty() || isLibrary(testPackage)) {
             return null;
         }
-        String[] segments = testPackage.split("\\.");
-        String includes = segments.length <= INCLUDED_SEGMENTS
-                ? testPackage
+        return new Plan("fields=true,collections=true,includes=" + rootOf(testPackage), "classpath");
+    }
+
+    /** {@return the first three segments of {@code packageName}, taken for the code its owner wrote} */
+    static String rootOf(String packageName) {
+        String[] segments = packageName.split("\\.");
+        return segments.length <= INCLUDED_SEGMENTS
+                ? packageName
                 : String.join(".", Arrays.copyOf(segments, INCLUDED_SEGMENTS));
-        return new Plan("fields=true,collections=true,includes=" + includes, "classpath");
+    }
+
+    /** {@return whether the agent never weaves {@code packageName}, being the library's own} */
+    static boolean isLibrary(String packageName) {
+        return (packageName + ".").startsWith(LIBRARY_PACKAGE);
     }
 
     /**

@@ -299,7 +299,7 @@ public final class NonAtomicConcurrentMapUpdateDetector {
                 return;
             }
             classifyFill(value);
-            foldFill(value);
+            if (!changingFill) foldFill(value); // else a verdict anyway, and equals may block or load, as size() may
         }
 
         /** Records what kind of value a miss fill put, for {@link #fillGrade()} (#1693). */

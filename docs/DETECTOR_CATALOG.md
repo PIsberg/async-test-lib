@@ -747,6 +747,15 @@ or a parallel stream runs is recorded as a task is (#2279), and one a thread run
 is not guarded by the locks its task came with (#2289); a coroutine records nothing. Two workers are judged without that rule: an order this run took is no
 proof that every run does (#1257).
 
+With `collections=true`, `LOCK_ORDER` also takes a key of a `ConcurrentHashMap` for a lock (#2344). The map
+keeps the key's bin locked while the function of `compute`, `computeIfAbsent`, `computeIfPresent` or
+`merge` runs, and a `put`, `putAll`, `putIfAbsent`, `remove` or `replace` of the key waits for it. So one thread that
+takes a lock inside the function and another that updates the key with that lock held can deadlock. The
+bin is not public and changes as the table grows, so a key stands for its hash code: two keys with
+different ones may still share a bin, and are not reported. A `computeIfAbsent` or `putIfAbsent` that
+finds the key does not count, since the map looks at the first entry of the bin without the lock.
+Two functions on one key never run at once, so locks they take in opposite orders are not reported.
+
 With `collections=true`, `LOCK_ORDER` also reports a lock held through a wait that another thread
 blocked on (#1972). A thread that waits on a condition or a monitor while it still holds another
 lock keeps that lock for the whole wait, so a thread that must take it before it can signal the
@@ -920,7 +929,9 @@ thread that reads the atomic is ordered after whoever stored the value, so two w
 would look ordered whenever they happen not to overlap. Any other synchronization the agent sees
 counts, so a race can go unreported in a round in which one thread, after its own update, happened to
 release a lock that the other took before its read. One writer among readers loses nothing, and a
-compare-and-set spends the read. On
+compare-and-set spends the read. Nor does the owner of a hand-written reentrant lock, which swaps an `int`
+from 0 to 1 and counts in it how often it entered (#2292): from that swap until it reads a 0 there, or another
+thread stores one, the number is its own. A lock that counts in a `long` is still reported. On
 `AtomicInteger` and `AtomicLong` the agent tells `set(get() + 1)` from a thread that reads a gauge and
 then stores an unrelated value by a taint pass over the class's own bytes, which follows calls into
 helpers of the same class that no subclass can replace (#1187, #1190); a value that passes through any

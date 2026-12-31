@@ -5,7 +5,7 @@ import java.util.List;
 
 /**
  * One private method per answer to "does only the static initializer reach it?" (#1616), for
- * {@code CollectionAccessWeaverInitializerHelpersTest}.
+ * {@code InitializerHelpersTest}.
  */
 public final class InitializerHelperShapes {
 

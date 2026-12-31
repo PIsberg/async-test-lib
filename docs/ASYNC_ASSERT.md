@@ -349,6 +349,43 @@ fails on the first that has no linearization, whose run throws (a crash, a timeo
 denial) or that the search cannot decide. A scenario one worker runs alone is checked once. The design and its limits are in
 [analysis/linearizability-checking.md](analysis/linearizability-checking.md#the-smallest-failing-scenario-1025).
 
+### A failure you can run again: with `controlledSchedule = true` (1.18.0)
+
+A check that fails after the rounds is only useful if the round can be run again. Under
+`controlledSchedule = true` the library decides which worker runs next, from the round's seed, so the
+failure names a seed that repeats the interleaving:
+
+```java
+private static final OperationHistory<Counter> HISTORY = OperationHistory.of(Counter::new);
+
+@AsyncTest(threads = 2, invocations = 200, controlledSchedule = true)
+void increments() {
+    HISTORY.call("increment", null, HISTORY.subject()::increment);
+}
+
+@AfterAll
+static void linearizable() {
+    HISTORY.assertLinearizable(SequentialSpec.of(
+            () -> new int[1], int[]::clone, (state, op, arg) -> ++state[0]));
+}
+```
+
+```text
+Round 1 is not linearizable: no order of its 2 operations that respects real time gives the results the workers saw.
+  [async-test-worker-1] increment() -> 1   (invoked #1, returned #4)
+  [async-test-worker-0] increment() -> 1   (invoked #2, returned #3)
+
+@AsyncTest(threads = 2, replaySeed = -7495631539698460587L, controlledSchedule = true) replays this round.
+```
+
+Paste that line over the annotation, and every round fails the same way until `increment()` is fixed.
+The schedule can switch workers only at a scheduling point. With the agent (`fields=true` or
+`collections=true`) the woven accesses, locks and collection calls are such points. Without it, call
+`AsyncTestContext.schedulePoint()` where the object may be interrupted, here between the read and the
+write. A worker that blocks where the schedule cannot see it leaves the schedule; the failure then says
+that the round may interleave differently, instead of promising a replay. How it decides is in
+[architecture/controlled-schedule.md](architecture/controlled-schedule.md).
+
 ### The object as its own model: `sequentialRuns()` (1.15.2)
 
 When the object is right as long as nothing runs at the same time, it can be its own model:

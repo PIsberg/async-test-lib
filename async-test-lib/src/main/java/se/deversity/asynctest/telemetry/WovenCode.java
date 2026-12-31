@@ -3,7 +3,10 @@ package se.deversity.asynctest.telemetry;
 import org.apiguardian.api.API;
 import org.apiguardian.api.API.Status;
 import org.jspecify.annotations.Nullable;
+import se.deversity.asynctest.diagnostics.HeldLocks;
 
+import java.util.Set;
+import java.util.function.Supplier;
 import java.util.function.ToIntFunction;
 
 /**
@@ -38,13 +41,37 @@ public final class WovenCode {
 
     /** {@return how many classes got their own code back, 0 when no agent wove any} */
     public static int takeOut() {
+        return change(true);
+    }
+
+    private static int change(boolean out) {
         ToIntFunction<Boolean> by = agent;
-        return by == null ? 0 : by.applyAsInt(true);
+        if (by == null) {
+            return 0;
+        }
+        int classes = by.applyAsInt(out);
+        HeldLocks.releasesWentUnseen(); // while the code is out (#2348)
+        return classes;
+    }
+
+    private static volatile Supplier<Set<String>> names = Set::of;
+
+    /**
+     * Called by the agent when nothing in its arguments says which classes to weave (#2352).
+     *
+     * @param woven gives the names of the classes woven so far
+     */
+    public static void namedBy(Supplier<Set<String>> woven) {
+        names = woven;
+    }
+
+    /** {@return the names of the woven classes, none when {@code includes=} chose them or no agent is attached} */
+    public static Set<String> names() {
+        return names.get();
     }
 
     /** {@return how many classes are woven again} */
     public static int putBack() {
-        ToIntFunction<Boolean> by = agent;
-        return by == null ? 0 : by.applyAsInt(false);
+        return change(false);
     }
 }

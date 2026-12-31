@@ -1573,7 +1573,7 @@ final class FieldAccessWeaver {
             }
             Object[] redirected = bootstrapMethodArguments.clone();
             redirected[1] = hook;
-            super.visitInvokeDynamicInsn(name, CollectionAccessWeaver.capturingReceiverAs(descriptor,
+            super.visitInvokeDynamicInsn(name, LambdaImplementations.capturingReceiverAs(descriptor,
                             Type.getArgumentTypes(hook.getDesc())[0].getInternalName()),
                     bootstrapMethodHandle, redirected);
         }
@@ -1584,7 +1584,7 @@ final class FieldAccessWeaver {
          *
          * <p>The JVM makes such a call from a hidden class it spins at link time, which no agent weaves, so a flag
          * polled through a {@code BooleanSupplier} published nothing and the poller came after nobody.
-         * {@link CollectionAccessWeaver#replaceableImplementation} says which bootstraps may be changed, and why
+         * {@link LambdaImplementations#replaceableImplementation} says which bootstraps may be changed, and why
          * so few. A {@code VarHandle} is never the receiver: only when it is called is known what it reaches, and a
          * method reference can name a hook but not link one ({@link HandleCalls}).
          *
@@ -1592,7 +1592,7 @@ final class FieldAccessWeaver {
          * does: what it stores comes from whoever calls the reference, which this method does not show.
          */
         private @Nullable Handle atomicReferenceHook(Handle bootstrap, Object[] arguments) {
-            Handle call = CollectionAccessWeaver.replaceableImplementation(bootstrap, arguments);
+            Handle call = LambdaImplementations.replaceableImplementation(bootstrap, arguments);
             if (call == null || call.getTag() != Opcodes.H_INVOKEVIRTUAL || VAR_HANDLE.equals(call.getOwner())) {
                 return null;
             }

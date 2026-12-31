@@ -431,7 +431,7 @@ public final class HappensBefore {
         }
         me.lastVolatileRelease = installed;
         if (!me.letGo) {
-            clock.stored(me.thread, value, installed.stamp);
+            clock.stored(me.thread, value, installed.stamp, me.current);
         }
         return true;
     }
@@ -502,7 +502,7 @@ public final class HappensBefore {
         }
         FieldRelease installed = clock.release(me.current, value, known, stored, reference, attempted);
         if (!reference) {
-            me.letGo = clock.stored(me.thread, value, installed == null ? me.current : installed.stamp); // an unknown one may be the 0
+            me.letGo = clock.stored(me.thread, value, installed == null ? me.current : installed.stamp, me.current); // an unknown one may be the 0
             acquireStamp(me, me.holds.stored(clock, value, me.letGo));
         }
         me.lastVolatileClock = attempted ? clock : null;
@@ -553,15 +553,7 @@ public final class HappensBefore {
      */
     @API(status = Status.INTERNAL)
     public static void acquireVolatile(@Nullable Object owner, String field, long value) {
-        if (owner == null) {
-            return;
-        }
-        ThreadClock me = CLOCKS.get();
-        FieldClock clock = fieldClock(me, owner, field);
-        // As acquireStored: a swap of the value may be about to release it, and one that stalled is taken as it is.
-        acquireStamp(me, clock.awaitSwapOf(PRIMITIVE, value, me));
-        Stamp published = clock.publishedBy(value, null, false);
-        acquireStamp(me, published != null ? published : clock.publishedEarlierBy(value, null));
+        acquireVolatile(owner, field, value, null);
     }
 
     /**
@@ -584,6 +576,10 @@ public final class HappensBefore {
         }
         ThreadClock me = CLOCKS.get();
         FieldClock clock = fieldClock(me, owner, field);
+        if (value == 0L) {
+            clock.foundFree(me.thread);
+        }
+        // As acquireStored: a swap of the value may be about to release it, and one that stalled is taken as it is.
         acquireStamp(me, clock.awaitSwapOf(PRIMITIVE, value, me));
         Stamp published = clock.publishedBy(value, null, false);
         acquireStamp(me, published != null ? published : clock.publishedEarlierBy(value, before));

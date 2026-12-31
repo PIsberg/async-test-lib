@@ -11,8 +11,10 @@ import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicIntegerArray;
 import java.util.concurrent.atomic.AtomicIntegerFieldUpdater;
 import java.util.concurrent.atomic.AtomicLong;
+import java.util.concurrent.atomic.AtomicLongArray;
 import java.util.concurrent.atomic.AtomicLongFieldUpdater;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.BiPredicate;
@@ -205,6 +207,109 @@ class AtomicWipOwnershipTest {
                             form.name() + ", in by form " + in + " and out by form " + out);
                 }
             }
+        }
+    }
+
+    @Test
+    @DisplayName("a raise from the 0 that a store left comes after who stored it, whoever else was counted meanwhile (#2292)")
+    void theOwnerLetsGoWithAStore() throws Exception {
+        for (Counter busy : Counter.all()) {
+            for (Map.Entry<String, Runnable> stores : Map.<String, Runnable>of("set(0)", () -> busy.set().accept(0),
+                    "getAndSet(0)", () -> busy.exchange().accept(0)).entrySet()) {
+                String name = busy.name() + ", " + stores.getKey();
+                AtomicReference<Moment> after = new AtomicReference<>();
+                Moment owner = onThread(out -> {
+                    busy.raise().run();
+                    out.set(Moment.now());
+                    try {
+                        onThread(skipped -> busy.raise().run()); // finds the 1 and goes away
+                    } catch (InterruptedException e) {
+                        throw new IllegalStateException(e);
+                    }
+                    stores.getValue().run();
+                    HappensBefore.release(new Object()); // what follows is no longer what the 0 published
+                    after.set(Moment.now());
+                });
+                Moment next = onThread(out -> {
+                    busy.raise().run();
+                    out.set(Moment.now());
+                });
+                Moment skipper = onThread(out -> {
+                    busy.raise().run();
+                    out.set(Moment.now());
+                });
+                busy.set().accept(0);
+
+                assertTrue(ordered(owner, next), name + ": it could enter since the owner had stored the 0");
+                assertFalse(ordered(after.get(), next), name + ": the owner went on after it had let go");
+                assertFalse(ordered(next, skipper), name + ": the counter was not at 0");
+            }
+        }
+    }
+
+    @Test
+    @DisplayName("a counter that a function or an array's element keeps hands the loop over as an increment does (#2292)")
+    void functionsAndElementsCountToo() throws Exception {
+        AtomicInteger number = new AtomicInteger();
+        AtomicLong wide = new AtomicLong();
+        AtomicIntegerArray numbers = new AtomicIntegerArray(3);
+        AtomicLongArray wides = new AtomicLongArray(3);
+        /* how a caller is counted, how it is taken off again, and how the 0 is stored */
+        record Form(String name, Runnable raise, Runnable lower, Runnable reset) { }
+        for (Form form : List.of(
+                new Form("AtomicInteger.updateAndGet", () -> TelemetryRegistry.updateAndGetAtomicInteger(number, n -> n + 1),
+                        () -> TelemetryRegistry.updateAndGetAtomicInteger(number, n -> n - 1),
+                        () -> TelemetryRegistry.setAtomicInteger(number, 0)),
+                new Form("AtomicLong.updateAndGet", () -> TelemetryRegistry.updateAndGetAtomicLong(wide, n -> n + 1),
+                        () -> TelemetryRegistry.updateAndGetAtomicLong(wide, n -> n - 1),
+                        () -> TelemetryRegistry.setAtomicLong(wide, 0L)),
+                new Form("AtomicIntegerArray.incrementAndGet", () -> TelemetryRegistry.incrementAndGetAtomicIntegerArray(numbers, 1),
+                        () -> TelemetryRegistry.decrementAndGetAtomicIntegerArray(numbers, 1),
+                        () -> TelemetryRegistry.setAtomicIntegerArray(numbers, 1, 0)),
+                new Form("AtomicLongArray.incrementAndGet", () -> TelemetryRegistry.incrementAndGetAtomicLongArray(wides, 1),
+                        () -> TelemetryRegistry.decrementAndGetAtomicLongArray(wides, 1),
+                        () -> TelemetryRegistry.setAtomicLongArray(wides, 1, 0L)),
+                new Form("AtomicIntegerArray.updateAndGet", () -> TelemetryRegistry.updateAndGetAtomicIntegerArray(numbers, 2, n -> n + 1),
+                        () -> TelemetryRegistry.updateAndGetAtomicIntegerArray(numbers, 2, n -> n - 1),
+                        () -> TelemetryRegistry.setAtomicIntegerArray(numbers, 2, 0)),
+                new Form("AtomicLongArray.updateAndGet", () -> TelemetryRegistry.updateAndGetAtomicLongArray(wides, 2, n -> n + 1),
+                        () -> TelemetryRegistry.updateAndGetAtomicLongArray(wides, 2, n -> n - 1),
+                        () -> TelemetryRegistry.setAtomicLongArray(wides, 2, 0L)))) {
+            for (Runnable leave : List.of(form.lower(), form.reset())) {
+                Moment owner = onThread(out -> {
+                    form.raise().run();
+                    out.set(Moment.now());
+                    leave.run();
+                });
+                Moment next = onThread(out -> {
+                    form.raise().run();
+                    out.set(Moment.now());
+                });
+                Moment skipper = onThread(out -> {
+                    form.raise().run();
+                    out.set(Moment.now());
+                });
+                form.reset().run();
+
+                assertTrue(ordered(owner, next), form.name() + ": it could enter since the owner had left");
+                assertFalse(ordered(next, skipper), form.name() + ": the counter was not at 0");
+            }
+            Moment leavesFirst = onThread(out -> {
+                form.raise().run();
+                out.set(Moment.now());
+                try {
+                    onThread(skipped -> form.raise().run());
+                } catch (InterruptedException e) {
+                    throw new IllegalStateException(e);
+                }
+                form.lower().run();
+            });
+            onThread(out -> form.lower().run()); // the one that was not first steps back, and brings it to 0
+            Moment next = onThread(out -> {
+                form.raise().run();
+                out.set(Moment.now());
+            });
+            assertTrue(ordered(leavesFirst, next), form.name() + ": the owner left before the counter was at 0");
         }
     }
 

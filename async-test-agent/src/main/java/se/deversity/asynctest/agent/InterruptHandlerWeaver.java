@@ -500,8 +500,8 @@ final class InterruptHandlerWeaver implements AsmVisitorWrapper {
         public AnnotationVisitor visitTryCatchAnnotation(int typeRef, TypePath typePath,
                                                          String descriptor, boolean visible) {
             if (buffering) {
-                CollectionAccessWeaver.BufferedAnnotationVisitor nested =
-                        new CollectionAccessWeaver.BufferedAnnotationVisitor();
+                BufferedAnnotationVisitor nested =
+                        new BufferedAnnotationVisitor();
                 actions.add(mv -> nested.replay(
                         mv.visitTryCatchAnnotation(typeRef, typePath, descriptor, visible)));
                 return nested;
@@ -727,8 +727,8 @@ final class InterruptHandlerWeaver implements AsmVisitorWrapper {
         public AnnotationVisitor visitInsnAnnotation(int typeRef, TypePath typePath,
                                                      String descriptor, boolean visible) {
             if (buffering) {
-                CollectionAccessWeaver.BufferedAnnotationVisitor nested =
-                        new CollectionAccessWeaver.BufferedAnnotationVisitor();
+                BufferedAnnotationVisitor nested =
+                        new BufferedAnnotationVisitor();
                 actions.add(mv -> nested.replay(
                         mv.visitInsnAnnotation(typeRef, typePath, descriptor, visible)));
                 return nested;
@@ -747,8 +747,8 @@ final class InterruptHandlerWeaver implements AsmVisitorWrapper {
                                                               Label[] start, Label[] end, int[] index,
                                                               String descriptor, boolean visible) {
             if (buffering) {
-                CollectionAccessWeaver.BufferedAnnotationVisitor nested =
-                        new CollectionAccessWeaver.BufferedAnnotationVisitor();
+                BufferedAnnotationVisitor nested =
+                        new BufferedAnnotationVisitor();
                 Label[] starts = start.clone();
                 Label[] ends = end.clone();
                 int[] indexes = index.clone();

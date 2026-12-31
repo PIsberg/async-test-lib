@@ -167,8 +167,8 @@ public final class AtomicMapUpdateTokens {
     }
 
     /**
-     * {@return whether {@code lock} is a token and no lock the program took} It guards what the map's function writes, but
-     * nothing can wait for it: the lock it stands for is taken and released inside the map.
+     * {@return whether {@code lock} is a token and no lock the program took} It guards what the map's function writes; the
+     * lock it stands for is taken and released inside the map, where only another update of the key waits for it (#2344).
      *
      * @param lock an entry of a lockset
      * @since 1.18.0

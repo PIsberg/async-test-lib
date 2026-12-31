@@ -309,7 +309,7 @@
 
 ### se.deversity.asynctest.diagnostics.ConcurrentMapBlockingComputeDetector
 - **Strategy**: OTHER
-- **Note**: Per-map state in the weakly keyed ConcurrentHashMap of AbstractInstanceDetector: threads a concurrent set filled through SelfGuard.addThreadId, findings a ConcurrentHashMap from call and place to a LongAdder, bounded by MAX_FINDINGS. The function a thread is running lives in a ThreadLocal only that thread touches, behind a volatile flag that never goes back, so a woven call in a JVM that watched none returns after one read.
+- **Note**: Per-map state in the weakly keyed ConcurrentHashMap of AbstractInstanceDetector: threads a concurrent set filled through SelfGuard.addThreadId, findings a ConcurrentHashMap from call and place to a LongAdder, bounded by MAX_FINDINGS. The function a thread is running lives in a ThreadLocal, and in an identity map a thread that lets go of a monitor reads: it reads the volatile monitor the function announced and adds to a concurrent set, nothing else. Both entries end with the function. A volatile flag that never goes back stands before all of it, so a woven call in a JVM that watched no map returns after one read.
 
 ### se.deversity.asynctest.diagnostics.ConfinedArenaThreadEscapeDetector
 - **Strategy**: OTHER

@@ -7,6 +7,7 @@ import java.lang.reflect.Field;
 import java.lang.reflect.Modifier;
 import java.time.Instant;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
 import java.util.Queue;
@@ -51,6 +52,12 @@ import org.jspecify.annotations.Nullable;
  * }</pre>
  */
 public class AtomicNonAtomicUpdateDetector extends AbstractInstanceDetector<AtomicNonAtomicUpdateDetector.AtomicState> implements RoundScoped {
+
+    /** The name under which {@link HappensBefore} knows the number of an atomic that is an object of its own. */
+    private static final String ATOMIC_VALUE = "value";
+
+    /** Stands for the atomic itself among the locks of a pair ({@link LockWords#isOwn}); no identity hash is negative. */
+    private static final int OWN_NUMBER = -1;
 
     /** How many per-thread lines one atomic's woven findings keep; the count stays exact. */
     private static final int MAX_WOVEN_DETAILS = 8;
@@ -395,7 +402,8 @@ public class AtomicNonAtomicUpdateDetector extends AbstractInstanceDetector<Atom
      * from its read to its store, not by every access the atomic ever saw. Nor does a pair that was
      * over before this one's read lose anything, as in tasks of which each is waited for before the
      * next is submitted, unless it is only the atomic that says so (#2300); see
-     * {@link #askWhatCameBefore}.
+     * {@link #askWhatCameBefore}. Nor does the owner of a hand-written reentrant lock, that counts in
+     * the number it took by a swap of its 0 for a 1: until it stores a 0, only it stores there (#2292).
      *
      * @param atomic the atomic the call site wrote, tracked by identity
      * @since 1.14.1
@@ -423,7 +431,7 @@ public class AtomicNonAtomicUpdateDetector extends AbstractInstanceDetector<Atom
         if (atRead == null) {
             return;
         }
-        int[] heldThroughout = HeldLocks.intersect(atRead.locks(), receiver, true);
+        int[] heldThroughout = heldSince(atRead, name, receiver);
         int[] commonToPairs = s.roundPairLocks.updateAndGet(common -> common == null
                 ? heldThroughout : Lockset.intersect(common, heldThroughout));
         // Put before the others are looked at, so of two that store at once at least one sees the other.
@@ -440,6 +448,17 @@ public class AtomicNonAtomicUpdateDetector extends AbstractInstanceDetector<Atom
                 "Thread '%s' read %s then set it, as another thread did in the same round, "
                     + "without compareAndSet", thread.getName(), s.name));
         }
+    }
+
+    /** {@return the locks held since {@code read} and now, and the number itself for the thread whose own it is (#2292)} */
+    private static int[] heldSince(WovenRead read, @Nullable String name, Object receiver) {
+        int[] held = HeldLocks.intersect(read.locks(), receiver, true);
+        if (!LockWords.isOwn(receiver, name == null ? ATOMIC_VALUE : name)) {
+            return held;
+        }
+        int[] withTheNumber = Arrays.copyOf(held, held.length + 1);
+        withTheNumber[held.length] = OWN_NUMBER;
+        return withTheNumber;
     }
 
     /**

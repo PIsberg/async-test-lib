@@ -3,10 +3,8 @@ package se.deversity.asynctest.agent;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.function.Executable;
-import se.deversity.asynctest.agent.CollectionAccessWeaver.Entry;
+import se.deversity.asynctest.agent.SubstitutionTable.Entry;
 
-import java.lang.reflect.InvocationTargetException;
-import java.lang.reflect.Method;
 import java.util.List;
 import java.util.Queue;
 
@@ -85,7 +83,7 @@ class HookTableVersionSkewTest {
 
     @Test
     @DisplayName("a table whose every hook is there and well-formed is built")
-    void aMatchingLibraryIsAccepted() throws Exception {
+    void aMatchingLibraryIsAccepted() {
         assertEquals(5, tableOf(OFFER, OFFER.whenSynchronized("offerUnder"), OFFER.whenResultDiscarded("dropped"),
                 OFFER.whenResultTested("tested").whenInsideLoop("backEdge"), OFFER.namingItsPlace()).size());
     }
@@ -136,13 +134,7 @@ class HookTableVersionSkewTest {
     }
 
     /** The table as the weaver builds it from its own rows, for rows of this test's. */
-    private static List<?> tableOf(Entry... entries) throws Exception {
-        Method targets = CollectionAccessWeaver.class.getDeclaredMethod("targets", List.class, Class.class);
-        targets.setAccessible(true);
-        try {
-            return (List<?>) targets.invoke(null, List.of(entries), Hooks.class);
-        } catch (InvocationTargetException refused) {
-            throw (IllegalStateException) refused.getCause();
-        }
+    private static List<?> tableOf(Entry... entries) {
+        return SubstitutionTable.targets(List.of(entries), Hooks.class);
     }
 }

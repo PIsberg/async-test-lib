@@ -65,11 +65,11 @@ Three things to know, each different from the annotation:
   failure or a gated finding still outranks it. On a clean run the returned `AsyncFindings` holds
   every finding; when the run throws, register your own `AsyncFindings.collect()` around the call
   if you need them.
-- **Identity.** The engine names a run after the method it executes; a body has none, so every
-  programmatic run is `se.deversity.asynctest.AsyncTestRunner$BodyHolder#run` in the `runner.*`
-  log events, in the `failOn` message and as the finding-baseline id. Baselining a finding for one
-  programmatic run suppresses it for all of them. `run(name, cfg, body)` puts your name in the
-  `runner.programmatic` log event only.
+- **Identity.** The engine names a run after the method it executes; a body has none, so give the
+  run a name: `run("checkoutRace", cfg, body)`. The `runner.*` log events then say
+  `test=checkoutRace` (1.18.0+, #2349), and the `failOn` message and the finding baseline say
+  `se.deversity.asynctest.AsyncTestRunner$BodyHolder#checkoutRace`. Without a name every programmatic
+  run is called `run`, so baselining a finding for one of them suppresses it for all.
 
 Inside the body, `AsyncTestContext.get()` and the `recordXxx` hooks work as they do in an
 annotated method, and the licence gate applies as it does there.

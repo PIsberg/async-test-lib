@@ -10,11 +10,20 @@ Releases 1.13.2 and older are in [CHANGELOG-ARCHIVE.md](CHANGELOG-ARCHIVE.md).
 
 ### Added
 
+- **`fields=true` without `includes=` says how much of what it wove is not yours** (#2352). An agent attached by hand with no package
+  weaves the libraries around the test as well, which slows the run and can keep a race from happening. Once 200 woven classes are
+  outside the test's own package, one stderr line per JVM gives the count, the package that has most of them and the `includes=` to add.
+  What is woven has not changed.
+- **A round that is not linearizable says how to run it again** (#2337). `OperationHistory` checks its rounds once the run has passed,
+  so nothing had printed the seed of the round that failed. The failure, and the finding of `verifiedAgainst`, now end with the
+  `@AsyncTest(threads = ..., replaySeed = ..., controlledSchedule = true)` line that replays the round, or say what the schedule did not
+  decide. ASYNC_ASSERT.md shows the two together.
 - **`@AsyncTest(uninstrumentedRounds = N)`: rounds without the agent's code, for a race the agent hides** (#2334). Woven code is slower,
   and with `fields=true` a race that the test's own assertions catch without the agent can stop happening, with nothing to say so. The
   option adds N rounds after the others for which the agent gives the loaded classes their own bytes back.
   On Eclipse RDF4J 6.1.0 they caught a claim race in 38 to 57 of 100 names, where the watched rounds before them caught 0 to 3.
-  No detector judges these rounds, and they run while no other `@AsyncTest` does. `-Dasync-test.uninstrumentedRounds=N` sets it for a
+  No detector judges these rounds, and they run while no other `@AsyncTest` does. A pool thread that let go of a lock during them no
+  longer counts as holding it in the next run (#2348), nor when it takes the same lock again first (#2354). `-Dasync-test.uninstrumentedRounds=N` sets it for a
   whole build. A clean run with `fields=true` names the option, once per JVM.
 - **Presets for a build gate and for a domain, and several at once** (#2335). `Preset.CI_GATE` holds the detectors of tier `VERDICT`, for
   `failOn`. `VIRTUAL_THREADS`, `IO_AND_RESOURCES`, `CRYPTO_AND_SECURITY` and `KOTLIN` hold one domain each. `@AsyncTest(presets =
@@ -55,7 +64,8 @@ Releases 1.13.2 and older are in [CHANGELOG-ARCHIVE.md](CHANGELOG-ARCHIVE.md).
   The setting belongs to the thread, so on a pool the next task looks its services, drivers and resources up in a class loader it never
   asked for, and the thread keeps that loader's classes alive. `ThreadContextClassLoaderLeakDetector` compares the loader before and
   after each test body, which needs no agent, and with the agent before and after each task handed to an executor, naming the
-  `setContextClassLoader` call. HIGH. FACT on `OBSERVED`. Catalog entry 173.
+  `setContextClassLoader` call. One set on another thread that is already running tasks is reported as well, with the thread that set
+  it (#2346). HIGH. FACT on `OBSERVED`. Catalog entry 173.
 - **`UNMODIFIABLE_VIEW_BACKING_MUTATION`: a live view of a collection used by one thread while another changes the collection behind it** (#2323).
   `Collections.unmodifiableList`, `subList` and `keySet` copy nothing, and `SHARED_COLLECTIONS` tells collections apart by identity,
   so a list one thread grows and a view another thread reads were two objects with nothing wrong. `UnmodifiableViewBackingMutationDetector`
@@ -69,7 +79,8 @@ Releases 1.13.2 and older are in [CHANGELOG-ARCHIVE.md](CHANGELOG-ARCHIVE.md).
 - **`CONCURRENT_MAP_BLOCKING_COMPUTE`: a blocking call inside the function of `ConcurrentHashMap.compute`, `computeIfAbsent`,
   `computeIfPresent` or `merge`** (#2325). The map keeps the key's bin locked until the function returns, so a write to any other key of
   that bin waits for the call too. `ConcurrentMapBlockingComputeDetector` reports a sleep, a wait, a join, a remote or database call and a
-  lock another thread holds at HIGH, and a local file at MEDIUM, on a map at least two threads compute on. The agent feeds it with
+  lock another thread holds at HIGH, and a local file at MEDIUM, on a map at least two threads compute on. That
+  includes the monitor of a `synchronized` block or method (#2345, #2353). The agent feeds it with
   `collections=true`. FACT on `OBSERVED`. Catalog entry 170. A `Semaphore.acquire` that finds no permit now also counts as a block inside a
   Cleaner action.
 - **A skill a coding agent can load** (#2339). `skills/async-test-lib/SKILL.md` tells an agent how to set the library up, write a test and
@@ -83,6 +94,16 @@ Releases 1.13.2 and older are in [CHANGELOG-ARCHIVE.md](CHANGELOG-ARCHIVE.md).
   says why with `@IsolatedJvm`, and `SharedJvmGuard` fails a class that leaves a shared one changed; it found two that did. Three
   `@Nested` groups that Gradle had been leaving out run there again. Nothing in the published jars changes.
 
+- **`LOCK_ORDER` takes a key of a `ConcurrentHashMap` for a lock** (#2344). The map holds one while the function of `compute`,
+  `computeIfAbsent`, `computeIfPresent` or `merge` runs, and every other update of the key waits for it. A thread that takes a lock inside
+  the function and one that updates the key with that lock held can deadlock, and the report had no edge for it. With `collections=true`
+  it is now an inversion like any other. Two keys are two locks unless their hash codes are equal. Two functions on one key that take
+  two locks in opposite orders were reported although the map never runs them at once; they no longer are.
+
+- **The agent's call weaver is fourteen classes instead of one of 5,015 lines** (#2333). The rows of `CollectionAccessWeaver` are in
+  five tables by family, and resolving them, learning which methods wait and rewriting a method have a class each. Every row, every
+  resolved hook and the bytes of 652 woven classes are the same before and after.
+
 - **A long suite no longer carries every earlier run's threads along** (#2342). The happens-before clocks kept an entry for each thread of
   the runs before, wherever the next run met them again, through a lock that all tests share for example: 8 entries per run of 8 threads, 48
   with a helper thread per body, up to 4,096. Every stamp built copies them, 12 bytes each, so a test cost more time and memory at the end of
@@ -91,6 +112,28 @@ Releases 1.13.2 and older are in [CHANGELOG-ARCHIVE.md](CHANGELOG-ARCHIVE.md).
 
 ### Fixed
 
+- **A race is no longer reported now and then although the reader had waited for the `Future`** (#2356). The library keeps the futures that
+  order a thread in a table, and each later future had a chance of 1 in 4,096 to push out the one the thread reads next. A test of the
+  library's own failed for it 15 times in 78,450 runs. It now takes eight that are still in use.
+- **A `put` no longer calls `equals` on a list of yours that another thread put** (#2357). When two threads filled the same missing key of a
+  map, the check-then-act detector compared the two values inside the second thread's `put`. For a `Collections.synchronizedList` that
+  waits for the list's monitor, so a program whose first thread held it while it waited for the second hung with the agent attached and
+  not without it. For a collection class of your own it could load the collection. Neither is compared now, and the finding is the same.
+- **The entry count of a hand-written reentrant lock is no longer reported by `ATOMIC_NON_ATOMIC_UPDATE`** (#2292). The owner of such a
+  lock swaps an `int` from 0 to 1 and then steps it with a `get` and a `set` each time it enters again or leaves. With the agent
+  attached every such step was a HIGH finding, whether the number is an `AtomicInteger` or a field behind an updater or a `VarHandle`.
+  A step by a thread that did not take the number, or one that another thread's update overtakes, is reported as before.
+- **What a counter lets one thread at a time do is no longer reported when a store ends the turn, with `fields=true`** (#2292). In
+  `if (busy.getAndIncrement() == 0) { work(); busy.set(0); }` only the thread that finds the 0 works, but the next one was ordered after
+  the last only if that one had counted down again, so `work()` was reported as `mixed read/write compound access`. The same went for a
+  counter moved by `updateAndGet` and for one in an `AtomicIntegerArray` or `AtomicLongArray`. Work that is done after the store, or by a
+  thread that did not find the 0, is reported as before.
+- **An event on a thread the test body started allocates nothing to find its run** (#2350). The run was looked up by a thread id boxed
+  for each lookup: once per hook, and twice more per access of a shared instance, 24 bytes each on JDK 25. The id is now boxed once per
+  thread.
+- **A named programmatic run has its name in the log** (#2349). Every `runner.*` event of `AsyncTestRunner.run("checkoutRace", ...)` said
+  `test=run`, so two such runs in one log could not be told apart, although the javadoc promised the name. They say
+  `test=checkoutRace` now. A run without a name, and an annotated test, log what they did.
 - **`MISSED_SIGNAL` on a correct polling loop, with `-javaagent:`.** A loop around a wait in another class is recognized once that class
   loads, by weaving the caller again (#715). With the agent started by `-javaagent:` the JVM never handed a loaded class to it a second
   time, so only a runtime attach had this. The startup agent now registers for it too.

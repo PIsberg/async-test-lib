@@ -9,6 +9,7 @@ import se.deversity.asynctest.diagnostics.IssueSeverity;
 import se.deversity.asynctest.diagnostics.WorkerSlot;
 import se.deversity.asynctest.report.Violation;
 import se.deversity.asynctest.telemetry.ControlledSchedule;
+import se.deversity.asynctest.telemetry.ScheduleGaps;
 
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -876,14 +877,9 @@ public final class OperationHistory<S> {
             try {
                 check.accept(log);
             } catch (NotLinearizable e) {
-                String message = String.valueOf(e.getMessage());
-                if (!shrunkOne) {
-                    shrunkOne = true;
-                    String shrunk = shrink(log, check);
-                    if (shrunk != null) {
-                        message = message + "\n\n" + shrunk;
-                    }
-                }
+                String shrunk = shrunkOne ? null : shrink(log, check);
+                shrunkOne = true;
+                String message = e.getMessage() + howToReplay(log) + (shrunk == null ? "" : "\n\n" + shrunk);
                 found.add(new Violation(FINDING, IssueSeverity.HIGH, message, List.of(), Map.of(), java.time.Instant.now()));
             } catch (AssertionError e) {
                 found.add(new Violation(FINDING, IssueSeverity.HIGH, String.valueOf(e.getMessage()), List.of(), Map.of(), java.time.Instant.now()));
@@ -902,7 +898,9 @@ public final class OperationHistory<S> {
      * @param spec the sequential behaviour the object must be explainable by
      * @throws AssertionError for the first round with no linearization, listing the shortest prefix
      *                        of its operations that already has none, and naming the response that
-     *                        ended it, and for a round drawn with {@link #generate}, the smallest
+     *                        ended it, then how to run the round again (its seed, and whether that
+     *                        repeats the interleaving, #2337), and for a round drawn with
+     *                        {@link #generate}, the smallest
      *                        drawn scenario that still fails when re-run (#1025); for a round the
      *                        search could not decide within its budget; for a round of more than 64
      *                        operations, which one search cannot take; and when nothing was
@@ -916,19 +914,39 @@ public final class OperationHistory<S> {
     }
 
     /**
-     * Runs {@code check} on {@code log}, and when the round is not linearizable and drew its
-     * operations, adds the smallest drawn scenario that still fails to the error (#1025).
+     * Runs {@code check} on {@code log}, and when the round is not linearizable adds to the error how to run the round
+     * again (#2337) and, when it drew its operations, the smallest drawn scenario that still fails (#1025).
      */
     private void checkShrinking(RoundLog log, Consumer<RoundLog> check) {
         try {
             check.accept(log);
         } catch (NotLinearizable e) {
             String shrunk = shrink(log, check);
-            if (shrunk == null) {
-                throw e;
-            }
-            throw new AssertionError(e.getMessage() + "\n\n" + shrunk, e);
+            String message = e.getMessage() + howToReplay(log);
+            throw new AssertionError(shrunk == null ? message : message + "\n\n" + shrunk, e);
         }
+    }
+
+    /**
+     * {@return a paragraph that says how to run the failing round again, or "" for one recorded outside a run} The rounds are
+     * over by now, and the run passed, so nothing else has printed the round's seed (#2337).
+     */
+    private static String howToReplay(RoundLog log) {
+        if (log.context == null || log.workers <= 0) {
+            return "";
+        }
+        ControlledSchedule.Summary schedule = log.schedule();
+        if (schedule == null) {
+            return "\n\nThe round had replaySeed = " + log.seed + "L, which repeats what the body drew from the seed and not"
+                    + " how the threads interleaved. Under controlledSchedule = true a failing round names a seed that"
+                    + " repeats both.";
+        }
+        String again = "\n\n@AsyncTest(threads = " + log.workers + ", replaySeed = " + log.seed + "L, "
+                + (log.scheduleDepth == ControlledSchedule.DEPTH ? "" : "scheduleDepth = " + log.scheduleDepth + ", ")
+                + "controlledSchedule = true)";
+        String undecided = ScheduleGaps.said(schedule.escapes(), schedule.outside());
+        return undecided.isEmpty() ? again + " replays this round."
+                : again + " runs this round again, but " + undecided + ", so it may interleave differently.";
     }
 
     private static <M> void checkWhole(RoundLog log, SequentialSpec<M> spec) {
@@ -1084,6 +1102,8 @@ public final class OperationHistory<S> {
     /** One round's operations, bounded at {@link #MAX_OPERATIONS_PER_ROUND}. */
     private static final class RoundLog {
         final int number;
+        /** The round itself, which learns what its controlled schedule did when it closes (#2337). */
+        private final AsyncTestContext.@Nullable Round round;
         /** The run the round belongs to, or {@code null} outside one. */
         final @Nullable AsyncTestContext context;
         /**
@@ -1099,12 +1119,18 @@ public final class OperationHistory<S> {
         private final Map<Integer, List<Drawn>> drawn = new java.util.TreeMap<>();
 
         RoundLog(Object key) {
-            this.number = key instanceof AsyncTestContext.Round round ? round.number() : 0;
-            this.workers = key instanceof AsyncTestContext.Round round ? round.workers() : 0;
+            this.round = key instanceof AsyncTestContext.Round inRound ? inRound : null;
+            this.number = round != null ? round.number() : 0;
+            this.workers = round != null ? round.workers() : 0;
             this.context = AsyncTestContext.currentContext();
             this.seed = AsyncTestContext.replaySeed();
             this.scheduleDepth = context != null ? context.scheduleDepth : ControlledSchedule.DEPTH;
             this.licenseMockMode = context != null && context.licenseMockMode;
+        }
+
+        /** {@return what the round's controlled schedule did, or {@code null} for a round the machine interleaved} */
+        ControlledSchedule.@Nullable Summary schedule() {
+            return round == null ? null : round.schedule();
         }
 
         synchronized void drew(int slot, Drawn step) {

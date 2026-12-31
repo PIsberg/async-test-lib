@@ -5,6 +5,7 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import java.lang.ref.WeakReference;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.CancellationException;
@@ -20,6 +21,7 @@ import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
 import se.deversity.asynctest.diagnostics.RaceConditionDetector;
+import se.deversity.asynctest.telemetry.TelemetryRegistry;
 
 /**
  * What a future says about the work behind it when something else made it done (#2288): a cancel, a timeout or
@@ -395,6 +397,95 @@ class FutureFinishedElsewhereTest {
             });
             assertEquals(!byItsWork, detector.analyzeRaceConditions().hasIssues(), "by its work: " + byItsWork);
         }
+    }
+
+    /** Makes stages with the hooks, on a thread of its own, until {@code times} of them are in the slot of {@code future}. */
+    private static List<Object> sharingTheSlotOf(Object future, int times) throws Exception {
+        List<Object> sharing = new ArrayList<>();
+        onAThread(() -> {
+            CompletableFuture<Object> pending = new CompletableFuture<>();
+            for (int i = 0; i < 1_000_000 && sharing.size() < times; i++) {
+                CompletableFuture<Object> other = AgentConcurrencyUtilHooks.thenApply(pending, value -> value);
+                if (((System.identityHashCode(other) ^ System.identityHashCode(future)) & 0xFFF) == 0) {
+                    sharing.add(other);
+                }
+            }
+            return null;
+        });
+        assertEquals(times, sharing.size(), "premise: futures whose hashes meet");
+        return sharing;
+    }
+
+    private interface Meanwhile {
+        void happens(Object future) throws Exception;
+    }
+
+    /** A stage's function writes a box, {@code meanwhile} happens, and a thread that did not register the stage reads. */
+    private static boolean reportedAfter(Meanwhile meanwhile) throws Exception {
+        RaceConditionDetector detector = new RaceConditionDetector();
+        Box box = new Box();
+        CompletableFuture<Object> source = new CompletableFuture<>();
+        AtomicReference<CompletableFuture<Object>> stage = new AtomicReference<>();
+        TelemetryRegistry.start(); // as the agent does; nothing empties the ring of the submissions otherwise
+        try {
+            onAThread(() -> {
+                stage.set(AgentConcurrencyUtilHooks.thenApply(source, value -> {
+                    box.value = 1;
+                    detector.recordFieldWrite(box, "value");
+                    return value;
+                }));
+                return null;
+            });
+            onAThread(() -> source.complete("v")); // unwoven: runs the function, orders nothing
+            meanwhile.happens(stage.get());
+        } finally {
+            TelemetryRegistry.stop();
+        }
+        onAThread(() -> {
+            assertTrue(AgentConcurrencyUtilHooks.isDone(stage.get()));
+            detector.recordFieldRead(box, "value");
+            return null;
+        });
+        return detector.analyzeRaceConditions().hasIssues();
+    }
+
+    /** The table is of a fixed size, so the bound is part of what is promised: the docs name it. */
+    @Test
+    @DisplayName("a done future orders a reader on another thread until eight newer ones took its place (#2356)")
+    void futuresMadeSinceHideNoWork() throws Exception {
+        List<Object> held = new ArrayList<>();
+        assertFalse(reportedAfter(future -> held.addAll(sharingTheSlotOf(future, FinishedFutures.KEPT_PER_SLOT - 1))));
+        assertTrue(reportedAfter(future -> held.addAll(sharingTheSlotOf(future, FinishedFutures.KEPT_PER_SLOT))));
+        assertEquals(2 * FinishedFutures.KEPT_PER_SLOT - 1, held.size(), "and none was collected meanwhile");
+    }
+
+    @Test
+    @DisplayName("a future that is noted again takes one place (#2356)")
+    void aFutureNotedAgainTakesOnePlace() throws Exception {
+        List<Object> held = new ArrayList<>();
+        assertFalse(reportedAfter(future -> {
+            held.addAll(sharingTheSlotOf(future, 1));
+            for (int i = 0; i < FinishedFutures.KEPT_PER_SLOT; i++) {
+                FinishedFutures.remember(held.get(0), new FinishedFutures.Outcome(false));
+            }
+        }));
+    }
+
+    @Test
+    @DisplayName("a future that was collected takes no place from one that was not (#2356)")
+    void aCollectedFutureTakesNoPlace() throws Exception {
+        List<Object> held = new ArrayList<>();
+        assertFalse(reportedAfter(future -> {
+            List<WeakReference<Object>> dropped = sharingTheSlotOf(future, FinishedFutures.KEPT_PER_SLOT - 1).stream()
+                    .map(WeakReference::new).toList();
+            for (int i = 0; i < 200 && !dropped.stream().allMatch(one -> one.refersTo(null)); i++) {
+                System.gc();
+                Thread.sleep(10);
+            }
+            assertTrue(dropped.stream().allMatch(one -> one.refersTo(null)), "premise: they were collected");
+            held.addAll(sharingTheSlotOf(future, FinishedFutures.KEPT_PER_SLOT - 1));
+        }));
+        assertEquals(FinishedFutures.KEPT_PER_SLOT - 1, held.size());
     }
 
     @Test
