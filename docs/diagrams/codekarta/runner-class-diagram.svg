@@ -251,7 +251,7 @@ text { font-family: 'Outfit', 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe
   <text x="232.0" y="513.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">slowerCodeHint(AsyncTestCo…</text>
   <text x="232.0" y="528.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">cleanRunModeHint(Set&lt;Strin…</text>
   <text x="232.0" y="543.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">announceAgentArguments(): …</text>
-  <text x="232.0" y="558.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">…(+24 more)</text>
+  <text x="232.0" y="558.5" font-family="sans-serif" font-size="10" fill="#374151" dominant-baseline="central">…(+25 more)</text>
 </g>
 <g id="SerialBodies">
   <title>SerialBodies [CLASS]</title>

@@ -21,7 +21,11 @@ Releases 1.13.2 and older are in [CHANGELOG-ARCHIVE.md](CHANGELOG-ARCHIVE.md).
 - **A round that is not linearizable says how to run it again** (#2337). `OperationHistory` checks its rounds once the run has passed,
   so nothing had printed the seed of the round that failed. The failure, and the finding of `verifiedAgainst`, now end with the
   `@AsyncTest(threads = ..., replaySeed = ..., controlledSchedule = true)` line that replays the round, or say what the schedule did not
-  decide. ASYNC_ASSERT.md shows the two together.
+  decide. Below it stands who ran when in that round, and in the smallest scenario a drawn or enumerated round was shrunk to, so the
+  switch that broke the object can be read off without a replay. ASYNC_ASSERT.md shows the two together.
+- **The smallest failing scenario is shown with the fewest thread switches** (#1720). The seed that broke the object often switched more
+  than that takes, and the reader had to find out which switch did it. `OperationHistory` now runs the scenario it shrank or enumerated
+  under up to 64 seeds at each lower `scheduleDepth` as well, and shows the run that fails with the fewest.
 - **`@AsyncTest(uninstrumentedRounds = N)`: rounds without the agent's code, for a race the agent hides** (#2334). Woven code is slower,
   and with `fields=true` a race that the test's own assertions catch without the agent can stop happening, with nothing to say so. The
   option adds N rounds after the others for which the agent gives the loaded classes their own bytes back.
@@ -139,6 +143,10 @@ Releases 1.13.2 and older are in [CHANGELOG-ARCHIVE.md](CHANGELOG-ARCHIVE.md).
 
 ### Fixed
 
+- **A CI test shard that hangs leaves a thread dump** (#2363). A shard that prints nothing for five minutes has the threads of every JVM
+  written to its log and its artifact. One had stopped for 57 minutes with nothing to say what it waited for. The library is unchanged.
+- **The blocking Windows job compiles without the C2 compiler** (#2364). On that runner Temurin 21.0.13 rejected a correct line that no commit
+  had touched, 6 times of 6, once a class was added elsewhere. It compiled each time with C2 off. The library is unchanged.
 - **A race is no longer reported now and then although the reader had waited for the `Future`** (#2356). The library keeps the futures that
   order a thread in a table, and each later future had a chance of 1 in 4,096 to push out the one the thread reads next. A test of the
   library's own failed for it 15 times in 78,450 runs. It now takes eight that are still in use.

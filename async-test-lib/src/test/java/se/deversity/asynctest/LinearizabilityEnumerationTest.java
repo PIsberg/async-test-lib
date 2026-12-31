@@ -4,6 +4,8 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.function.Executable;
 
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -49,6 +51,44 @@ class LinearizabilityEnumerationTest {
         assertTrue(message.matches("(?s).*worker 0: increment\\(\\)\\R\\s*worker 1: increment\\(\\).*"),
                 "smallest first, so the scenario found is one increment on each worker: " + message);
         assertFalse(message.contains("get()"), "a get is never needed for this race: " + message);
+        assertTrue(message.contains("paused at LinearizabilityEnumerationTest$ReadPointWriteCounter.increment("),
+                "where the update was lost: " + message);
+        assertTrue(message.contains("(2 switches, 1 in the middle of a thread's work)"), "no switch to spare (#1720): " + message);
+    }
+
+    /** Loses an update to one switch in the middle, and offers four more places for one that changes nothing. */
+    static final class CounterWithManyPoints {
+        private int value;
+
+        int increment() {
+            AsyncTestContext.schedulePoint();
+            AsyncTestContext.schedulePoint();
+            int read = value;
+            AsyncTestContext.schedulePoint();
+            value = read + 1;
+            AsyncTestContext.schedulePoint();
+            AsyncTestContext.schedulePoint();
+            return read + 1;
+        }
+    }
+
+    @Test
+    void ofTheSchedulesThatFailTheOneWithTheFewestSwitchesIsShown() throws Throwable {
+        OperationHistory<CounterWithManyPoints> history = OperationHistory.of(CounterWithManyPoints::new)
+                .operation("increment", random -> null, (counter, arg) -> counter.increment());
+        String message = assertThrows(AssertionError.class,
+                () -> history.assertLinearizableForAllScenarios(COUNTER, 2, 1)).getMessage();
+        assertTrue(message.contains("(2 switches, 1 in the middle of a thread's work)"), message);
+        Matcher seed = Pattern.compile("under replaySeed = (-?\\d+)L(?:, scheduleDepth = (\\d+))?").matcher(message);
+        assertTrue(seed.find(), message);
+
+        OperationHistory<CounterWithManyPoints> again = OperationHistory.of(CounterWithManyPoints::new);
+        AsyncTestRunner.run(AsyncTestConfig.builder().threads(2).invocations(1).controlledSchedule(true)
+                .replaySeed(Long.parseLong(seed.group(1)))
+                .scheduleDepth(seed.group(2) == null ? 3 : Integer.parseInt(seed.group(2))).licenseMockMode(true).build(),
+                () -> again.call("increment", null, again.subject()::increment));
+        String replayed = assertThrows(AssertionError.class, () -> again.assertLinearizable(COUNTER)).getMessage();
+        assertTrue(replayed.contains("(2 switches, 1 in the middle of a thread's work)"), "the seed named is another's: " + replayed);
     }
 
     @Test

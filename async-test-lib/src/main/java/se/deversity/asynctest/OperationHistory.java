@@ -299,13 +299,14 @@ public final class OperationHistory<S> {
             return null;
         }
         int[] runs = {0};
-        long[] failingSeed = {log.seed};
+        List<RoundLog> failing = new ArrayList<>(List.of(log));
         java.util.function.Predicate<List<Step>> fails = subset -> {
             for (int i = 0; i < SCHEDULES_PER_CANDIDATE && runs[0] < MAX_SHRINK_RUNS; i++) {
                 long seed = log.seed + i * 0x9E3779B97F4A7C15L;
                 runs[0]++;
-                if (failsWhenReplayed(subset, log, seed, check)) {
-                    failingSeed[0] = seed;
+                RoundLog replayed = replayFailure(replayOf(subset), seed, log.scheduleDepth, log.licenseMockMode, check);
+                if (replayed != null) {
+                    failing.set(0, replayed);
                     return true;
                 }
             }
@@ -347,9 +348,10 @@ public final class OperationHistory<S> {
                 parts = Math.min(minimal.size(), parts * 2);
             }
         }
+        RoundLog shown = withFewestSwitches(replayOf(minimal), failing.get(0), check);
         StringBuilder sb = new StringBuilder("Shrunk by re-running the drawn scenario under the round's seed and a "
                 + "controlled schedule: ").append(minimal.size()).append(" of the ").append(all.size())
-                .append(" drawn operations still fail, under replaySeed = ").append(failingSeed[0]).append("L");
+                .append(" drawn operations still fail, under ").append(seedOf(shown));
         if (runs[0] >= MAX_SHRINK_RUNS) {
             sb.append(" (the search stopped after ").append(MAX_SHRINK_RUNS).append(" runs)");
         }
@@ -363,7 +365,35 @@ public final class OperationHistory<S> {
         }
         byWorker.forEach((slot, ops) -> sb.append("\n  worker ").append(slot).append(": ")
                 .append(String.join(", ", ops)));
-        return sb.toString();
+        return sb.append(shown.interleaving()).toString();
+    }
+
+    /**
+     * {@return the round in which {@code replay} fails with the fewest changes of thread, of {@code found} and those under
+     * {@value #SCHEDULES_PER_CANDIDATE} seeds at each depth up to its own (#1720)} The seed that found a failure often
+     * switches more than the failure needs, and the reader then has to work out which switch it was. The lowest depth goes
+     * first, since a schedule there makes the fewest switches of its own, and the search ends when none is left to spare.
+     */
+    private RoundLog withFewestSwitches(Map<Integer, List<Drawn>> replay, RoundLog found, Consumer<RoundLog> check) {
+        RoundLog fewest = found;
+        for (int depth = Math.min(2, found.scheduleDepth); depth <= found.scheduleDepth; depth++) { // at depth 1 it makes none
+            for (int i = 0; i < SCHEDULES_PER_CANDIDATE; i++) {
+                if (fewest.switches() <= replay.size()) {
+                    return fewest; // each worker once and one of them twice: less is one worker after the other
+                }
+                RoundLog replayed = replayFailure(replay, found.seed + i * 0x9E3779B97F4A7C15L, depth, found.licenseMockMode, check);
+                if (replayed != null && replayed.replays() && replayed.switches() < fewest.switches()) {
+                    fewest = replayed;
+                }
+            }
+        }
+        return fewest;
+    }
+
+    /** {@return what a re-run needs to repeat the schedule of {@code round}, as the annotation has it} */
+    private static String seedOf(RoundLog round) {
+        return "replaySeed = " + round.seed + "L"
+                + (round.scheduleDepth == ControlledSchedule.DEPTH ? "" : ", scheduleDepth = " + round.scheduleDepth);
     }
 
     /** {@return the list cut into {@code parts} contiguous pieces, as even as they come} */
@@ -380,8 +410,8 @@ public final class OperationHistory<S> {
         return out;
     }
 
-    /** {@return whether {@code check} fails the one round of a probe run that performs {@code steps}} */
-    private boolean failsWhenReplayed(List<Step> steps, RoundLog failing, long seed, Consumer<RoundLog> check) {
+    /** {@return {@code steps} by worker, in their order, for a probe run to perform} */
+    private static Map<Integer, List<Drawn>> replayOf(List<Step> steps) {
         // Only the workers the candidate uses, renumbered from 0: an idle worker still takes part in
         // the schedule's priorities, so leaving it in changes which interleavings a seed reaches.
         Map<Integer, List<Drawn>> bySlot = new java.util.TreeMap<>();
@@ -392,16 +422,16 @@ public final class OperationHistory<S> {
         for (List<Drawn> ops : bySlot.values()) {
             replay.put(replay.size(), ops);
         }
-        return replayFailure(replay, seed, failing.scheduleDepth, failing.licenseMockMode, check) != null;
+        return replay;
     }
 
     /**
-     * {@return what {@code check} reports for the one round of a probe run that performs
-     * {@code replay}, worker slot by slot, under {@code seed} and a controlled schedule of
-     * {@code depth}, or {@code null} when the round is linearizable or the run could not decide it}
+     * {@return the one round of a probe run that performs {@code replay}, worker slot by slot, under {@code seed} and a
+     * controlled schedule of {@code depth}, when {@code check} finds it not linearizable, or {@code null} when it is
+     * linearizable or the run could not decide it}
      */
-    private @Nullable NotLinearizable replayFailure(Map<Integer, List<Drawn>> replay, long seed, int depth,
-                                                   boolean licenseMockMode, Consumer<RoundLog> check) {
+    private @Nullable RoundLog replayFailure(Map<Integer, List<Drawn>> replay, long seed, int depth,
+                                             boolean licenseMockMode, Consumer<RoundLog> check) {
         OperationHistory<S> probe;
         try {
             probe = runProbe(replay, seed, depth, licenseMockMode);
@@ -412,7 +442,7 @@ public final class OperationHistory<S> {
             try {
                 check.accept(log);
             } catch (NotLinearizable fails) {
-                return fails;
+                return log;
             } catch (AssertionError other) { // NOPMD - undecided or oversized: not this failure
                 return null;
             }
@@ -631,16 +661,35 @@ public final class OperationHistory<S> {
         for (long seed = 1; seed <= schedules; seed++) {
             ScenarioFailure failure = scenarioFailure(renumbered, seed, check);
             if (failure != null) {
+                String under = "replaySeed = " + seed + "L";
+                String ran = "";
                 Throwable cause = failure.cause();
-                throw new AssertionError("An enumerated scenario " + failure.verdict() + ", under replaySeed = "
-                        + seed + "L, searching smallest first:" + describeScenario(replay, choices) + "\n\n"
-                        + (cause.getMessage() != null ? cause.getMessage() : cause.toString()), cause);
+                RoundLog round = failure.round();
+                if (round != null) {
+                    RoundLog shown = withFewestSwitches(renumbered, round, check);
+                    cause = failureOf(shown, check);
+                    under = seedOf(shown);
+                    ran = shown.interleaving();
+                }
+                throw new AssertionError("An enumerated scenario " + failure.verdict() + ", under " + under
+                        + ", searching smallest first:" + describeScenario(replay, choices) + "\n\n"
+                        + (cause.getMessage() != null ? cause.getMessage() : cause.toString()) + ran, cause);
             }
         }
     }
 
-    /** How an enumerated scenario's run failed, and what it failed with. */
-    private record ScenarioFailure(String verdict, Throwable cause) {
+    /** {@return what {@code check} says of {@code round}, which it has failed before} */
+    private static Throwable failureOf(RoundLog round, Consumer<RoundLog> check) {
+        try {
+            check.accept(round);
+        } catch (NotLinearizable again) {
+            return again;
+        }
+        throw new IllegalStateException("the check passed a round it had failed");
+    }
+
+    /** How an enumerated scenario's run failed, and with what; {@code round} is the one that is not linearizable. */
+    private record ScenarioFailure(String verdict, Throwable cause, @Nullable RoundLog round) {
     }
 
     /** {@return how the one run of {@code replay} under {@code seed} failed, or {@code null} when it passed} */
@@ -650,15 +699,15 @@ public final class OperationHistory<S> {
         try {
             probe = runProbe(replay, seed, ControlledSchedule.DEPTH, false);
         } catch (Throwable runFailed) { // NOPMD - whatever ends the run is the scenario's failure (#1493)
-            return new ScenarioFailure("failed to run", runFailed);
+            return new ScenarioFailure("failed to run", runFailed, null);
         }
         for (RoundLog log : probe.rounds.values()) {
             try {
                 check.accept(log);
             } catch (NotLinearizable fails) {
-                return new ScenarioFailure("is not linearizable", fails);
+                return new ScenarioFailure("is not linearizable", fails, log);
             } catch (AssertionError undecided) {
-                return new ScenarioFailure("could not be checked", undecided);
+                return new ScenarioFailure("could not be checked", undecided, null);
             }
         }
         return null;
@@ -715,7 +764,7 @@ public final class OperationHistory<S> {
      * draws from it, so the stream needs no lock.
      */
     private static long drawSeed(Object round, int workerSlot) {
-        long number = round instanceof AsyncTestContext.Round r ? r.number() : 0;
+        long number = round instanceof Round r ? r.number() : 0;
         long slot = workerSlot + 1L;
         return AsyncTestContext.replaySeed() ^ (number * 0x9E3779B97F4A7C15L) ^ (slot * 0xC2B2AE3D27D4EB4FL);
     }
@@ -928,8 +977,8 @@ public final class OperationHistory<S> {
     }
 
     /**
-     * {@return a paragraph that says how to run the failing round again, or "" for one recorded outside a run} The rounds are
-     * over by now, and the run passed, so nothing else has printed the round's seed (#2337).
+     * {@return a paragraph that says how to run the failing round again, and one that says who ran when in it, or "" for one
+     * recorded outside a run} The rounds are over by now, and the run passed, so nothing else has printed either (#2337).
      */
     private static String howToReplay(RoundLog log) {
         if (log.context == null || log.workers <= 0) {
@@ -943,8 +992,8 @@ public final class OperationHistory<S> {
         }
         String again = "\n\n" + ScheduleGaps.annotation(log.workers, "replaySeed", log.seed, true, log.scheduleDepth);
         String undecided = ScheduleGaps.said(schedule.escapes(), schedule.outside());
-        return undecided.isEmpty() ? again + " replays this round."
-                : again + " runs this round again, but " + undecided + ", so it may interleave differently.";
+        return again + (undecided.isEmpty() ? " replays this round."
+                : " runs this round again, but " + undecided + ", so it may interleave differently.") + log.interleaving();
     }
 
     private static <M> void checkWhole(RoundLog log, SequentialSpec<M> spec) {
@@ -1076,7 +1125,7 @@ public final class OperationHistory<S> {
     }
 
     private static Object roundKey() {
-        AsyncTestContext.Round round = AsyncTestContext.currentRound();
+        Round round = AsyncTestContext.currentRound();
         return round != null ? round : NO_ROUND;
     }
 
@@ -1101,7 +1150,7 @@ public final class OperationHistory<S> {
     private static final class RoundLog {
         final int number;
         /** The round itself, which learns what its controlled schedule did when it closes (#2337). */
-        private final AsyncTestContext.@Nullable Round round;
+        private final @Nullable Round round;
         /** The run the round belongs to, or {@code null} outside one. */
         final @Nullable AsyncTestContext context;
         /**
@@ -1117,7 +1166,10 @@ public final class OperationHistory<S> {
         private final Map<Integer, List<Drawn>> drawn = new java.util.TreeMap<>();
 
         RoundLog(Object key) {
-            this.round = key instanceof AsyncTestContext.Round inRound ? inRound : null;
+            this.round = key instanceof Round inRound ? inRound : null;
+            if (round != null) {
+                round.recorded();
+            }
             this.number = round != null ? round.number() : 0;
             this.workers = round != null ? round.workers() : 0;
             this.context = AsyncTestContext.currentContext();
@@ -1129,6 +1181,24 @@ public final class OperationHistory<S> {
         /** {@return what the round's controlled schedule did, or {@code null} for a round the machine interleaved} */
         ControlledSchedule.@Nullable Summary schedule() {
             return round == null ? null : round.schedule();
+        }
+
+        /** {@return how often the round went from one thread to another; {@code Integer.MAX_VALUE} when nobody counted} */
+        int switches() {
+            ControlledSchedule.Summary schedule = schedule();
+            return schedule == null ? Integer.MAX_VALUE : schedule.switches();
+        }
+
+        /** {@return whether the round's seed brings back everything that happened in it} */
+        boolean replays() {
+            ControlledSchedule.Summary schedule = schedule();
+            return schedule != null && schedule.escapes() == 0 && schedule.outside() == 0;
+        }
+
+        /** {@return a paragraph that says who ran when in the round (#2337), or "" for a round the machine interleaved} */
+        String interleaving() {
+            String ran = round == null ? null : round.interleaving();
+            return ran == null ? "" : "\n\n" + ran;
         }
 
         synchronized void drew(int slot, Drawn step) {

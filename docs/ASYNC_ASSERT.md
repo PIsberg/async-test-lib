@@ -342,7 +342,10 @@ failure reproduces the scenario. With `controlledSchedule = true` it reproduces 
 that scenario too, as long as the round's operations reach scheduling points. When a drawn round
 fails, `assertLinearizable` also re-runs its scenario with operations left out and adds the smallest
 one that still fails, per worker, with the seed that reproduces it: often two operations out of
-dozens. To try every small scenario instead of the ones a seed draws, call
+dozens. It re-runs them under a controlled schedule, so it can say who ran when in the smallest one
+(1.18.0+), whether or not the test sets `controlledSchedule`, and it looks for the schedule that
+fails with the fewest switches between threads. To try every small scenario instead
+of the ones a seed draws, call
 `HISTORY.assertLinearizableForAllScenarios(spec, workers, operationsPerWorker)` from a plain test
 or `@AfterAll`: it runs each, smallest first, under a controlled schedule and several seeds, and
 fails on the first that has no linearization, whose run throws (a crash, a timeout, a licence
@@ -371,14 +374,22 @@ static void linearizable() {
 ```
 
 ```text
-Round 1 is not linearizable: no order of its 2 operations that respects real time gives the results the workers saw.
-  [async-test-worker-1] increment() -> 1   (invoked #1, returned #4)
-  [async-test-worker-0] increment() -> 1   (invoked #2, returned #3)
+Round 3 is not linearizable: no order of its 2 operations that respects real time gives the results the workers saw.
+  [async-test-worker-0] increment() -> 1   (invoked #9, returned #12)
+  [async-test-worker-1] increment() -> 1   (invoked #10, returned #11)
 
-@AsyncTest(threads = 2, replaySeed = -7495631539698460587L, controlledSchedule = true) replays this round.
+@AsyncTest(threads = 2, replaySeed = 7396410061047902346L, controlledSchedule = true) replays this round.
+
+How the round ran, one thread at a time (2 switches, 1 in the middle of a thread's work):
+  1. async-test-worker-0: 1 point, paused at Counter.increment(Counter.java:7)
+  2. async-test-worker-1: 1 point, ran to its end
+  3. async-test-worker-0: 0 points, ran to its end
 ```
 
-Paste that line over the annotation, and every round fails the same way until `increment()` is fixed.
+The list at the end shows the bug: worker 0 had read the count and was paused before it wrote it, and
+worker 1 counted in between. What each line says is in
+[usage/results-and-practices.md](usage/results-and-practices.md#reading-the-interleaving). Paste the
+`@AsyncTest` line over the annotation, and every round fails the same way until `increment()` is fixed.
 The schedule can switch workers only at a scheduling point. With the agent (`fields=true` or
 `collections=true`) the woven accesses, locks and collection calls are such points. Without it, call
 `AsyncTestContext.schedulePoint()` where the object may be interrupted, here between the read and the

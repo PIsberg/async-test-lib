@@ -88,6 +88,11 @@ Verified on Windows by restoring the pre-#904 `record()`: the job's command fail
 stray files, and passes with the fix. Tag a class only when its failure depends on the platform's
 file system, process or scheduling semantics; every tagged class runs on two more runners per push.
 
+That job runs Maven with `-XX:TieredStopAtLevel=1`, so without the C2 compiler. On 2026-12-31 javac in Temurin
+21.0.13 on that runner rejected a correct line of `SequentialSpec`, 6 times of 6, after a class had been
+added elsewhere. It compiled 3 of 3 times with C2 off, with another garbage collector or without class
+data sharing (#2364). Lift the setting when the image has a newer JDK 21 and the job passes three times without it.
+
 The other half of #484 was that nine of the nineteen workflows had no `concurrency:` group, so
 a force-push left the previous run alive to compete for runners with the one replacing it.
 `WorkflowConcurrencyTest` holds that closed from both directions a new workflow can open it:

@@ -331,6 +331,12 @@ final class RunReporter {
         }
     }
 
+    /** Prints who ran when in a round of {@code schedule} (#2337); nothing for a round without one, or that never changed hands. */
+    static void printInterleaving(@Nullable ControlledSchedule schedule) {
+        String ran = schedule == null ? null : schedule.interleaving();
+        printLine(ran == null ? null : "[AsyncTest] " + ran);
+    }
+
     /**
      * Reports a failed round that was not a timeout: the seed to replay it with, the
      * {@code onTestFailed} event, then the detector reports.
@@ -355,7 +361,7 @@ final class RunReporter {
         // worker escaped the schedule.
         System.err.println(replayHint(seed, threads, schedule == null ? null : schedule.summary(), depth));
         printLine(runSeedHint);
-        printLine(schedule == null ? null : schedule.interleaving());
+        printInterleaving(schedule);
         AsyncTestListenerRegistry.fireTestFailed(failure);
         return printPhase2Reports(phase2Analysis);
     }

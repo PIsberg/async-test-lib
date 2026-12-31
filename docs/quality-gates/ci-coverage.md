@@ -73,3 +73,10 @@ The step normally takes 11 to 21 minutes on Ubuntu and up to 30 on Windows and m
 runs, 2026-11-28); a starved Ubuntu runner on PR #1515 took 59 minutes and passed, which the step
 bound still lets through. `TestSuiteTimeoutTest` fails if any of these bounds is removed, drops below
 60 minutes, or reaches 360.
+
+A shard that prints nothing for five minutes has the threads of every JVM dumped once, by
+`.github/scripts/run-watched.sh`: into the log, and into `threads-JDK-SUITE.txt` in the shard's
+artifact. On 2026-12-31 the JDK 27 core shard stopped between two test classes and was killed 57
+minutes later with nothing in its log to say what it waited for (#2363). A green shard was silent for
+at most 40 s (13 jobs of one run that day). `HungShardLeavesAThreadDumpTest` runs the script and fails
+if the shards stop using it. Read the Maven JVM's stacks as well as the two test JVMs'.

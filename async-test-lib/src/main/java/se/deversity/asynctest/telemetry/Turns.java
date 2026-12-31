@@ -141,7 +141,7 @@ final class Turns {
         if (end.size() > KEPT) {
             end.remove(0);
         }
-        StringBuilder said = new StringBuilder("[AsyncTest] How the round ran, one thread at a time (").append(switches)
+        StringBuilder said = new StringBuilder("How the round ran, one thread at a time (").append(switches)
                 .append(switches == 1 ? " switch, " : " switches, ").append(cuts == 0 ? "none" : cuts)
                 .append(" in the middle of a thread's work):");
         first.forEach(turn -> said.append('\n').append(turn.line()));
