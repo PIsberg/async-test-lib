@@ -36,7 +36,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * check-then-act through it in one turn, so a seed can never split it. Read from the bytecode, a
  * hook reaches a point when it calls one of {@code ControlledSchedule}'s point entries or a static
  * method of its own class that does, which is how an overload that delegates to its sibling is
- * counted. The entries are {@code point()} and the three that are a point naming what the worker
+ * counted; for {@code TelemetryRegistry}, also one of the classes it hands work to (#2333). The entries are {@code point()} and the three that are a point naming what the worker
  * waits for: {@code acquiring} (a lock), {@code joining} (a thread) and {@code awaitingTask} (a
  * task's result, #1049).
  */
@@ -143,7 +143,7 @@ class SubstitutionHooksArePointsTest {
                 suffixes.add(constant);
             }
         }
-        ClassCalls calls = ClassCalls.of(TelemetryRegistry.class);
+        ClassCalls calls = ClassCalls.ofTheRegistry();
         List<String> missing = new ArrayList<>();
         int checked = 0;
         for (String method : calls.publicStatic) {
@@ -186,8 +186,8 @@ class SubstitutionHooksArePointsTest {
      * update on {@code counter[0]} (#1250).
      */
     @Test
-    void theArrayHooksReachAPoint() {
-        ClassCalls calls = ClassCalls.of(TelemetryRegistry.class);
+    void theArrayHooksReachAPoint() throws ClassNotFoundException {
+        ClassCalls calls = ClassCalls.ofTheRegistry();
         for (String hook : List.of("arrayRead", "arrayWrite")) {
             String method = hook + ArrayAccessWeaver.HOOK_DESCRIPTOR;
             assertTrue(calls.publicStatic.contains(method),
@@ -202,9 +202,22 @@ class SubstitutionHooksArePointsTest {
         final String owner;
         final Set<String> publicStatic = new TreeSet<>();
         final Map<String, List<String[]>> invokes = new LinkedHashMap<>();
+        /** The classes whose methods are followed as this one's are, by internal name. */
+        final Map<String, ClassCalls> followed = new LinkedHashMap<>();
 
         private ClassCalls(String owner) {
             this.owner = owner;
+            followed.put(owner, this);
+        }
+
+        /** {@return the hooks of the registry, with the classes behind some of them followed} */
+        static ClassCalls ofTheRegistry() throws ClassNotFoundException {
+            ClassCalls registry = of(TelemetryRegistry.class);
+            for (String behind : List.of("FieldEvents", "HandOffEvents")) {
+                ClassCalls calls = of(Class.forName(TelemetryRegistry.class.getPackageName() + "." + behind));
+                registry.followed.put(calls.owner, calls);
+            }
+            return registry;
         }
 
         static ClassCalls of(Class<?> type) {
@@ -233,14 +246,15 @@ class SubstitutionHooksArePointsTest {
         }
 
         boolean reachesPoint(String method, Set<String> seen) {
-            if (!seen.add(method)) {
+            if (!seen.add(owner + "." + method)) {
                 return false;
             }
             for (String[] call : invokes.getOrDefault(method, List.of())) {
                 if (POINT_OWNER.equals(call[0]) && POINT_ENTRIES.contains(call[1])) {
                     return true;
                 }
-                if (owner.equals(call[0]) && reachesPoint(call[1] + call[2], seen)) {
+                ClassCalls callee = followed.get(call[0]);
+                if (callee != null && callee.reachesPoint(call[1] + call[2], seen)) {
                     return true;
                 }
             }

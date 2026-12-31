@@ -95,6 +95,7 @@ public final class SiteCapture {
             "se.deversity.asynctest.telemetry.HandleSites", "se.deversity.asynctest.telemetry.NumberSwaps",
             "se.deversity.asynctest.telemetry.ReferenceSwaps",
             "se.deversity.asynctest.telemetry.PublishingUpdates",
+            "se.deversity.asynctest.telemetry.FieldEvents", "se.deversity.asynctest.telemetry.HandOffEvents",
             "se.deversity.asynctest.MapWalkHooks",
             "se.deversity.asynctest.BlockingPlaces",
             "se.deversity.asynctest.LentPipeline",

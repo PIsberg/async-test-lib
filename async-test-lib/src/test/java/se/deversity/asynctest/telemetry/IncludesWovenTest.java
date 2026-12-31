@@ -17,7 +17,7 @@ class IncludesWovenTest {
 
     @AfterEach
     void forget() {
-        TelemetryRegistry.resetIncludesForTesting();
+        AgentAttachment.resetIncludesForTesting();
     }
 
     @Test

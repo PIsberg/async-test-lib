@@ -38,7 +38,7 @@ class MainClassSizeTest {
     /** File name to its ceiling in lines of code; about 5% over the size when it was last set. */
     private static final Map<String, Integer> CEILINGS = Map.ofEntries(
             Map.entry("AgentConcurrencyUtilHooks.java", 5_750),
-            Map.entry("TelemetryRegistry.java", 4_450),
+            Map.entry("TelemetryRegistry.java", 3_900),
             Map.entry("AgentCollectionHooks.java", 2_250),
             Map.entry("AsyncTestContext.java", 2_100), // a field and two accessors per detector: 10 lines each
             Map.entry("AtomicityValidator.java", 1_200),

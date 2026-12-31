@@ -84,8 +84,10 @@ buffer.drain(callback);                                                 // singl
 ```
 
 #### Design — TelemetryRegistry
-Global singleton that owns the shared buffer and a daemon drain thread (scheduled at 1 ms
-intervals).  The advice hot path is `recordAccess(threadId, qualifiedName, isWrite)`
+The public entry points, all static, that woven code and the runner call. The shared buffer and its daemon drain
+thread (scheduled at 1 ms intervals) are in `TelemetryDrain`, a field or array access is recorded by `FieldEvents`, a
+hand-off, thread start or task by `HandOffEvents`, and what the agent said when it attached is in `AgentAttachment`;
+the four are package-private (#2333).  The advice hot path is `recordAccess(threadId, qualifiedName, isWrite)`
 (1.7.0+): it receives an already-combined constant-pool identifier and a pre-decided
 `isWrite` flag from the split getter/setter advice, so it does no string work and stays
 allocation-free and lock-free.  A convenience `recordAccess(threadId, className, methodName)`

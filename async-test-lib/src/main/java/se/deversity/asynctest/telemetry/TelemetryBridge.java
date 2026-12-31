@@ -190,7 +190,7 @@ public final class TelemetryBridge implements TelemetryEventBuffer.DrainCallback
     /**
      * The speculation each thread's last {@code validate} refuted, kept until that thread's next
      * event (#823). The weaver follows a {@code validate} whose answer the caller discards with an
-     * {@link TelemetryRegistry#OPTIMISTIC_READ_IGNORED} event, the thread's very next one: then the
+     * {@link HandOffEvents#OPTIMISTIC_READ_IGNORED} event, the thread's very next one: then the
      * reads were used although they may be torn, and are delivered as plain reads. Any other next
      * event means the caller looked at the answer, and the reads stay dropped. Drain thread only,
      * like {@link #speculations}.
@@ -594,11 +594,11 @@ public final class TelemetryBridge implements TelemetryEventBuffer.DrainCallback
         if (settleRefutedSpeculation(threadId, qualifiedName)) {
             return;
         }
-        if (TelemetryRegistry.OPTIMISTIC_READ_STARTED.equals(qualifiedName)) {
+        if (HandOffEvents.OPTIMISTIC_READ_STARTED.equals(qualifiedName)) {
             speculationStarted(threadId, identity);
             return;
         }
-        if (TelemetryRegistry.OPTIMISTIC_READ_VALIDATED.equals(qualifiedName)) {
+        if (HandOffEvents.OPTIMISTIC_READ_VALIDATED.equals(qualifiedName)) {
             speculationValidated(threadId, identity, isWrite);
             return;
         }
@@ -637,7 +637,7 @@ public final class TelemetryBridge implements TelemetryEventBuffer.DrainCallback
      * the writer, and the reads are delivered (#823). Any other next event drops them.
      */
     private boolean settleRefutedSpeculation(long threadId, String qualifiedName) {
-        boolean answerIgnored = TelemetryRegistry.OPTIMISTIC_READ_IGNORED.equals(qualifiedName);
+        boolean answerIgnored = HandOffEvents.OPTIMISTIC_READ_IGNORED.equals(qualifiedName);
         if (refuted.isEmpty() && !answerIgnored) {
             return false;
         }
@@ -763,7 +763,7 @@ public final class TelemetryBridge implements TelemetryEventBuffer.DrainCallback
      */
     private boolean ownershipEvent(String qualifiedName, long threadId, boolean isWrite, long lockFingerprint,
                                    int identity, int storedIdentity) {
-        if (TelemetryRegistry.OWNERSHIP_TAKEN.equals(qualifiedName)) {
+        if (HandOffEvents.OWNERSHIP_TAKEN.equals(qualifiedName)) {
             if (isWrite) {
                 atomicityValidator.recordOwnershipTakenUnderLocks(identity, storedIdentity,
                         threadId, lockFingerprint);
@@ -772,7 +772,7 @@ public final class TelemetryBridge implements TelemetryEventBuffer.DrainCallback
             }
             return true;
         }
-        if (TelemetryRegistry.OWNERSHIP_OFFERED.equals(qualifiedName)) {
+        if (HandOffEvents.OWNERSHIP_OFFERED.equals(qualifiedName)) {
             if (isWrite) {
                 atomicityValidator.recordOwnershipOfferedUnderLocks(identity, storedIdentity,
                         threadId, lockFingerprint);
@@ -781,7 +781,7 @@ public final class TelemetryBridge implements TelemetryEventBuffer.DrainCallback
             }
             return true;
         }
-        if (TelemetryRegistry.OWNERSHIP_DRAINED.equals(qualifiedName)) {
+        if (HandOffEvents.OWNERSHIP_DRAINED.equals(qualifiedName)) {
             atomicityValidator.recordContainerDrained(storedIdentity, threadId);
             return true;
         }
@@ -802,19 +802,19 @@ public final class TelemetryBridge implements TelemetryEventBuffer.DrainCallback
      * did next until the run ended. The frames deeper than the count are ended here instead.
      */
     private boolean attribution(long threadId, String name, long other, int depth) {
-        if (TelemetryRegistry.THREAD_STARTING.equals(name)) {
+        if (HandOffEvents.THREAD_STARTING.equals(name)) {
             if (forwards(threadId)) {
                 startedThreads.add(other);
             }
             return true;
         }
-        if (TelemetryRegistry.TASK_SUBMITTED.equals(name)) {
+        if (HandOffEvents.TASK_SUBMITTED.equals(name)) {
             if (forwards(threadId)) {
                 submittedTasks.add(other);
             }
             return true;
         }
-        if (TelemetryRegistry.TASK_STARTED.equals(name)) {
+        if (HandOffEvents.TASK_STARTED.equals(name)) {
             boolean ours = submittedTasks.remove(other);
             TaskFrames frames = runningTasks.get(threadId);
             if (frames != null && depth != DEPTH_UNKNOWN) {
@@ -840,7 +840,7 @@ public final class TelemetryBridge implements TelemetryEventBuffer.DrainCallback
             }
             return true;
         }
-        if (TelemetryRegistry.TASK_ENDED.equals(name)) {
+        if (HandOffEvents.TASK_ENDED.equals(name)) {
             TaskFrames frames = runningTasks.get(threadId);
             if (frames != null && depth != DEPTH_UNKNOWN) {
                 endFramesBeyond(threadId, frames, depth);

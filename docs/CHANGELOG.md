@@ -125,6 +125,12 @@ Releases 1.13.2 and older are in [CHANGELOG-ARCHIVE.md](CHANGELOG-ARCHIVE.md).
   each thread's adds to them and the removals that took one out with a member in it; `NonAtomicConcurrentMapUpdateDetector` calls it. Moved
   without a change: 1,250 lines of code are 883, so the detector needs no ceiling of its own.
 
+- **What stands behind the telemetry hooks is in four classes** (#2333). `TelemetryDrain` has the event ring and the thread that empties it,
+  `FieldEvents` a field or array access, `HandOffEvents` a hand-off, an optimistic read, a thread start or a task, and `AgentAttachment` what
+  the agent said when it attached. `TelemetryRegistry` keeps every public hook, since woven code calls them by name, and has 3825 lines of
+  code where it had 4,229; its ceiling came down from 4,450 to 3,900. Moved without a change, and a million recorded accesses take as long
+  as before.
+
 - **A long suite no longer carries every earlier run's threads along** (#2342). The happens-before clocks kept an entry for each thread of
   the runs before, wherever the next run met them again, through a lock that all tests share for example: 8 entries per run of 8 threads, 48
   with a helper thread per body, up to 4,096. Every stamp built copies them, 12 bytes each, so a test cost more time and memory at the end of
