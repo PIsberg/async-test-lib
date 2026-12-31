@@ -47,7 +47,6 @@ class MainClassSizeTest {
             Map.entry("FieldAccessWeaver.java", 1_450),
             Map.entry("ControlledSchedule.java", 1_350),
             Map.entry("AgentIoHooks.java", 1_350),
-            Map.entry("NonAtomicConcurrentMapUpdateDetector.java", 1_250),
             Map.entry("DetectorRegistry.java", 1_250),
             Map.entry("InterruptHandlerWeaver.java", 1_200),
             Map.entry("MissedSignalDetector.java", 1_250));
