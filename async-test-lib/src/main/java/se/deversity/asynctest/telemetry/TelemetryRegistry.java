@@ -2,13 +2,10 @@ package se.deversity.asynctest.telemetry;
 
 import se.deversity.asynctest.AgentConcurrencyUtilHooks;
 import se.deversity.asynctest.AgentSwapHooks;
-import se.deversity.asynctest.AgentCoroutineHooks;
-import se.deversity.asynctest.AgentDeadlineHooks;
 import se.deversity.asynctest.AgentPoolHooks;
 import org.apiguardian.api.API;
 import org.apiguardian.api.API.Status;
 import se.deversity.asynctest.AgentMonitorHooks;
-import se.deversity.asynctest.AsyncTestContext;
 import se.deversity.asynctest.diagnostics.ABAProblemDetector;
 import se.deversity.asynctest.diagnostics.AtomicNonAtomicUpdateDetector;
 import se.deversity.asynctest.diagnostics.BlockingCleanerActionDetector;
@@ -19,7 +16,6 @@ import se.deversity.asynctest.diagnostics.HappensBefore;
 import se.deversity.asynctest.diagnostics.HeldLocks;
 import se.deversity.asynctest.diagnostics.LockWords;
 import se.deversity.asynctest.diagnostics.MissedSignalDetector;
-import se.deversity.asynctest.diagnostics.SelfGuard;
 import se.deversity.asynctest.telemetry.NumberSwaps.NumberIn;
 import se.deversity.asynctest.telemetry.ReferenceSwaps.ReferenceIn;
 import org.jspecify.annotations.Nullable;
@@ -28,17 +24,10 @@ import java.lang.invoke.CallSite;
 import java.lang.invoke.MethodHandles;
 import java.lang.invoke.MethodType;
 import java.lang.invoke.VarHandle;
-import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
-import java.util.concurrent.ExecutionException;
-import java.util.concurrent.Executors;
-import java.util.concurrent.RejectedExecutionException;
-import java.util.concurrent.ScheduledExecutorService;
-import java.util.concurrent.TimeUnit;
-import java.util.concurrent.TimeoutException;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicIntegerArray;
@@ -81,40 +70,6 @@ import java.util.function.UnaryOperator;
  * @since 1.6.0
  */
 public final class TelemetryRegistry {
-
-    private static final int BUFFER_CAPACITY = 1 << 14; // 16 384 slots
-
-    /** How long {@link #flush()} waits for the drain thread before giving up on it. */
-    private static final long FLUSH_TIMEOUT_SECONDS = 1L;
-    private static final TelemetryEventBuffer BUFFER = new TelemetryEventBuffer(BUFFER_CAPACITY);
-    private static final AtomicBoolean RUNNING = new AtomicBoolean(false);
-
-    /**
-     * True from {@link #stop()} until the next {@link #start}. Distinct from
-     * {@code !RUNNING.get()}: before the first start the registry buffers events for the
-     * drain thread that {@code premain} is about to create, but after stop() no drain
-     * thread will ever exist again, so {@link #recordAccess(long, String, boolean)}
-     * discards instead of filling a ring nobody empties (see its Javadoc for why that
-     * distinction is load-bearing during JVM shutdown).
-     *
-     * <p>It guards the ring and nothing else. The happens-before model is in memory and needs no
-     * drain, so the hooks update it whatever this says: when it also gated their releases and
-     * acquires, one stop() in a JVM, from a test standing in for the agent, left every later woven
-     * hand-off unrecorded, and kept the weekly mutation gate red, since pitest runs every test
-     * class in one JVM (#891).
-     */
-    private static final AtomicBoolean STOPPED = new AtomicBoolean(false);
-
-    private static volatile TelemetryEventBuffer.@Nullable DrainCallback drainCallback = null;
-
-    /**
-     * Guards the compare-and-clear in {@link #clearCallbackIf}. Private so no other code can hold
-     * it — a {@code static synchronized} method would lock the class object instead, which any
-     * caller can also lock.
-     */
-    private static final Object CALLBACK_LOCK = new Object();
-    private static @Nullable ScheduledExecutorService drainExecutor = null;
-    private static @Nullable Thread shutdownHook = null;
 
     /** Fields bound to a VarHandle or an atomic updater. Static facts; grows only. */
     private static final Set<String> ATOMICALLY_MANAGED =
@@ -234,28 +189,8 @@ public final class TelemetryRegistry {
     public static void recordAccess(int identity, long threadId, String qualifiedName,
                                     boolean isWrite, boolean volatileField, int constantTag,
                                     boolean afterVolatileRead) {
-        // Before the access is recorded, and before the stop check: a woven access is a point
-        // of the controlled schedule whether or not anything is draining the ring.
-        Perturbation.field(identity, qualifiedName, isWrite);
-        ControlledSchedule.point();
-        if (STOPPED.get()) {
-            return;
-        }
-        // The lockset lives on this thread and this thread only, so the question has to be asked
-        // here: by the time the drain thread replays the event it holds nothing the producer held.
-        // Reading it is a walk over a small per-thread array, allocation-free and lock-free, which
-        // is what the producer path requires - a heavier capture here would change the scheduling
-        // this whole buffer exists to leave alone.
-        // The ordering clock is read here for the same reason: only the accessing thread's
-        // clock says what this access is ordered after. A thread-local read; no allocation.
-        // As for a write on the woven field path: a read lock guards no write (#1498).
-        BUFFER.publish(threadId, qualifiedName, isWrite, HeldLocks.lockFingerprint(isWrite),
-                volatileField, constantTag, identity, afterVolatileRead, 0, 0, 0, null,
-                HappensBefore.current(), HappensBefore.round());
-        if (identity != 0) {
-            // An agent from before the receiver travelled: what others know of the object ends too.
-            RepeatedReads.forgetAll();
-        }
+        FieldEvents.recordAccess(identity, threadId, qualifiedName, isWrite, volatileField, constantTag,
+                afterVolatileRead);
     }
 
     /**
@@ -294,68 +229,8 @@ public final class TelemetryRegistry {
                                     long threadId, String qualifiedName, boolean isWrite,
                                     boolean volatileField, int constantTag,
                                     boolean afterVolatileRead, boolean staticField) {
-        // Before the scheduling point: a perturbed round may pause here, inside a read-then-write.
-        Perturbation.field(owner, qualifiedName, isWrite);
-        ControlledSchedule.point();
-        AtomicNonAtomicUpdateDetector.fieldsWoven(); // field weaving is on: swaps may open windows (#1961)
-        Object receiver = staticField ? staticOwner(owner, qualifiedName) : owner;
-        if (STOPPED.get()) {
-            return;
-        }
-        // A static field is one per class, so its declaring class keys it as a receiver keys an
-        // instance field, and keeps it out of the identity-0 bucket that pools accesses recorded
-        // without a receiver, where no per-object rule judges anything (#1053).
-        int identity = receiver == null ? 0 : System.identityHashCode(receiver);
-        int ownMonitor = receiver != null && Thread.holdsLock(receiver)
-                ? System.identityHashCode(receiver) : 0;
-        int method = methodMonitor == null ? 0 : System.identityHashCode(methodMonitor);
-        publishField(receiver, identity, threadId, qualifiedName, isWrite, volatileField, constantTag,
-                afterVolatileRead, ownMonitor, method, 0);
-        AgentPoolHooks.accessStamped(); // inside a pool's returnObject, still before the next borrow (#2141)
-        AgentCoroutineHooks.fieldAccessed(receiver, qualifiedName, isWrite);
-        AgentPoolHooks.accessed(receiver, staticField, qualifiedName); // a pooled object used after return (#2183)
-        if (isWrite) {
-            // A handed task writing state it was handed after its deadline (#2186): one read until a deadline was set.
-            AgentDeadlineHooks.written(receiver, staticField, qualifiedName);
-        }
-    }
-
-    /**
-     * Tag of a read that only asks whether a {@code Thread} field names the current thread (#2292). The agent's
-     * {@code FieldAccessWeaver.ASKS_FOR_ITSELF}.
-     */
-    private static final int ASKS_FOR_ITSELF = Integer.MIN_VALUE + 3;
-
-    /** Publishes a field access, unless it is a read that says nothing new ({@link RepeatedReads}). */
-    private static void publishField(@Nullable Object receiver, int identity, long threadId,
-                                     String qualifiedName, boolean isWrite, boolean volatileField,
-                                     int constantTag, boolean afterVolatileRead, int ownMonitor,
-                                     int methodMonitor, int storedIdentity) {
-        // What a static initializer writes, it publishes through the class's own initialization
-        // lock, which the library cannot see; recorded, it read as a race (#1616).
-        if (ClassInitHooks.inside()) {
-            return;
-        }
-        int carried = storedIdentity;
-        if (constantTag == ASKS_FOR_ITSELF && !isWrite) {
-            // Whom it asks for: only a store of this thread by another one could spoil the answer (#2292).
-            carried = System.identityHashCode(Thread.currentThread());
-        }
-        RepeatedReads reads = RepeatedReads.mine(); // one lookup of the thread for all three (#1798)
-        long locks = reads.held().lockFingerprint(isWrite);
-        HappensBefore.Stamp stamp = reads.stamp();
-        long round = HappensBefore.round();
-        if (identity == 0) {
-            BUFFER.publish(threadId, qualifiedName, isWrite, locks, volatileField, constantTag, 0,
-                    afterVolatileRead, ownMonitor, methodMonitor, carried, null, stamp, round);
-            return;
-        }
-        if (reads.starts(identity, qualifiedName, isWrite, volatileField, constantTag, afterVolatileRead,
-                locks, ownMonitor, methodMonitor, stamp, round)) {
-            BUFFER.publish(threadId, qualifiedName, isWrite, locks, volatileField, constantTag, identity,
-                    afterVolatileRead, ownMonitor, methodMonitor, carried, receiver, stamp, round);
-            reads.published();
-        }
+        FieldEvents.recordAccess(owner, methodMonitor, threadId, qualifiedName, isWrite, volatileField,
+                constantTag, afterVolatileRead, staticField);
     }
 
     /**
@@ -381,9 +256,9 @@ public final class TelemetryRegistry {
     public static void volatileStore(@Nullable Object owner, int value, String field) {
         AtomicNonAtomicUpdateDetector.volatileWritten(owner, field);
         if ((value & ~1) == 0) { // a boolean is stored as 0 or 1: perhaps a stop flag (#2046)
-            AgentConcurrencyUtilHooks.flagStored(staticOwner(owner, field), value == 1, field);
+            AgentConcurrencyUtilHooks.flagStored(FieldEvents.staticOwner(owner, field), value == 1, field);
         }
-        HappensBefore.releaseVolatile(staticOwner(owner, field), field, value);
+        HappensBefore.releaseVolatile(FieldEvents.staticOwner(owner, field), field, value);
         drainFieldWritten(owner, field, value);
     }
 
@@ -439,7 +314,7 @@ public final class TelemetryRegistry {
      */
     public static void volatileStore(@Nullable Object owner, long value, String field) {
         AtomicNonAtomicUpdateDetector.volatileWritten(owner, field);
-        HappensBefore.releaseVolatile(staticOwner(owner, field), field, value);
+        HappensBefore.releaseVolatile(FieldEvents.staticOwner(owner, field), field, value);
         drainFieldWritten(owner, field, value);
     }
 
@@ -527,7 +402,7 @@ public final class TelemetryRegistry {
      */
     public static void volatileStore(@Nullable Object owner, float value, String field) {
         AtomicNonAtomicUpdateDetector.volatileWritten(owner, field);
-        HappensBefore.releaseVolatile(staticOwner(owner, field), field, Float.floatToRawIntBits(value));
+        HappensBefore.releaseVolatile(FieldEvents.staticOwner(owner, field), field, Float.floatToRawIntBits(value));
     }
 
     /**
@@ -540,7 +415,7 @@ public final class TelemetryRegistry {
      */
     public static void volatileStore(@Nullable Object owner, double value, String field) {
         AtomicNonAtomicUpdateDetector.volatileWritten(owner, field);
-        HappensBefore.releaseVolatile(staticOwner(owner, field), field, Double.doubleToRawLongBits(value));
+        HappensBefore.releaseVolatile(FieldEvents.staticOwner(owner, field), field, Double.doubleToRawLongBits(value));
     }
 
     /**
@@ -554,7 +429,7 @@ public final class TelemetryRegistry {
      */
     public static void volatileStore(@Nullable Object owner, @Nullable Object value, String field) {
         AtomicNonAtomicUpdateDetector.volatileWritten(owner, field);
-        HappensBefore.releaseVolatileReference(staticOwner(owner, field), field, value);
+        HappensBefore.releaseVolatileReference(FieldEvents.staticOwner(owner, field), field, value);
     }
 
     /**
@@ -573,10 +448,10 @@ public final class TelemetryRegistry {
      * @since 1.12.3
      */
     public static void volatileLoad(@Nullable Object owner, int value, String field) {
-        HappensBefore.acquireVolatile(staticOwner(owner, field), field, value);
+        HappensBefore.acquireVolatile(FieldEvents.staticOwner(owner, field), field, value);
         AtomicNonAtomicUpdateDetector.volatileRead(owner, field);
         if ((value & ~1) == 0 && MissedSignalDetector.anyFlagSet()) { // perhaps a stop flag (#2046)
-            AgentConcurrencyUtilHooks.flagLoaded(staticOwner(owner, field), value == 1, field);
+            AgentConcurrencyUtilHooks.flagLoaded(FieldEvents.staticOwner(owner, field), value == 1, field);
         }
     }
 
@@ -589,7 +464,7 @@ public final class TelemetryRegistry {
      * @since 1.12.3
      */
     public static void volatileLoad(@Nullable Object owner, long value, String field) {
-        HappensBefore.acquireVolatile(staticOwner(owner, field), field, value);
+        HappensBefore.acquireVolatile(FieldEvents.staticOwner(owner, field), field, value);
         AtomicNonAtomicUpdateDetector.volatileRead(owner, field);
     }
 
@@ -602,7 +477,7 @@ public final class TelemetryRegistry {
      * @since 1.12.3
      */
     public static void volatileLoad(@Nullable Object owner, float value, String field) {
-        HappensBefore.acquireVolatile(staticOwner(owner, field), field, Float.floatToRawIntBits(value));
+        HappensBefore.acquireVolatile(FieldEvents.staticOwner(owner, field), field, Float.floatToRawIntBits(value));
         AtomicNonAtomicUpdateDetector.volatileRead(owner, field);
     }
 
@@ -615,7 +490,7 @@ public final class TelemetryRegistry {
      * @since 1.12.3
      */
     public static void volatileLoad(@Nullable Object owner, double value, String field) {
-        HappensBefore.acquireVolatile(staticOwner(owner, field), field, Double.doubleToRawLongBits(value));
+        HappensBefore.acquireVolatile(FieldEvents.staticOwner(owner, field), field, Double.doubleToRawLongBits(value));
         AtomicNonAtomicUpdateDetector.volatileRead(owner, field);
     }
 
@@ -629,7 +504,7 @@ public final class TelemetryRegistry {
      * @since 1.12.3
      */
     public static void volatileLoad(@Nullable Object owner, @Nullable Object value, String field) {
-        HappensBefore.acquireVolatileReference(staticOwner(owner, field), field, value);
+        HappensBefore.acquireVolatileReference(FieldEvents.staticOwner(owner, field), field, value);
         AtomicNonAtomicUpdateDetector.volatileRead(owner, field);
     }
 
@@ -669,7 +544,7 @@ public final class TelemetryRegistry {
                                     long threadId, String qualifiedName, boolean isWrite,
                                     boolean volatileField, int constantTag,
                                     boolean afterVolatileRead, boolean staticField) {
-        recordAccess(owner, stored, stored == null ? 0 : System.identityHashCode(stored), methodMonitor,
+        FieldEvents.recordAccess(owner, stored, stored == null ? 0 : System.identityHashCode(stored), methodMonitor,
                 threadId, qualifiedName, isWrite, volatileField, constantTag, afterVolatileRead, staticField);
     }
 
@@ -699,65 +574,8 @@ public final class TelemetryRegistry {
                                     long threadId, String qualifiedName, boolean isWrite,
                                     boolean volatileField, int constantTag,
                                     boolean afterVolatileRead, boolean staticField) {
-        recordAccess(owner, null, stored, methodMonitor, threadId, qualifiedName, isWrite, volatileField,
+        FieldEvents.recordAccess(owner, null, stored, methodMonitor, threadId, qualifiedName, isWrite, volatileField,
                 constantTag, afterVolatileRead, staticField);
-    }
-
-    private static void recordAccess(@Nullable Object owner, @Nullable Object stored, int storedIdentity,
-                                     @Nullable Object methodMonitor,
-                                     long threadId, String qualifiedName, boolean isWrite,
-                                     boolean volatileField, int constantTag,
-                                     boolean afterVolatileRead, boolean staticField) {
-        // Before the scheduling point: a perturbed round may pause here, inside a read-then-write.
-        Perturbation.field(owner, qualifiedName, isWrite);
-        ControlledSchedule.point();
-        AtomicNonAtomicUpdateDetector.fieldsWoven(); // field weaving is on: swaps may open windows (#1961)
-        Object receiver = staticField ? staticOwner(owner, qualifiedName) : owner;
-        if (STOPPED.get()) {
-            return;
-        }
-        // A static field is one per class, so its declaring class keys it as a receiver keys an
-        // instance field, and keeps it out of the identity-0 bucket that pools accesses recorded
-        // without a receiver, where no per-object rule judges anything (#1053).
-        int identity = receiver == null ? 0 : System.identityHashCode(receiver);
-        if (isWrite && !staticField && identity != 0 && SpinLocks.isSpinField(qualifiedName)) {
-            // The holder writing its spinlock flag is the release (#554). Declared before the write
-            // lands, so the lock never reads as held after it truly is not.
-            SpinLocks.release(receiver, qualifiedName);
-        }
-        // A volatile flag this receiver has really been locked through: its checks and its release
-        // are the lock's own protocol, not data it guards (#1171). They could not be excused as a
-        // constant, because the weaver leaves untagged a write whose method read the field, and a
-        // contended check does read it. A flag never won by a swap has no lock and stays judged.
-        if (volatileField && !staticField && receiver != null && SpinLocks.isSpinField(qualifiedName)
-                && SpinLocks.lockFor(receiver, qualifiedName) != null) {
-            return;
-        }
-        int ownMonitor = receiver != null && Thread.holdsLock(receiver)
-                ? System.identityHashCode(receiver) : 0;
-        int method = methodMonitor == null ? 0 : System.identityHashCode(methodMonitor);
-        // The receiver rides along so the drain side can tell apart two objects whose identity
-        // hashes collide; the ring lends it for one callback and then clears the slot.
-        publishField(receiver, identity, threadId, qualifiedName, isWrite, volatileField, constantTag,
-                afterVolatileRead, ownMonitor, method, storedIdentity);
-        AgentPoolHooks.accessStamped(); // inside a pool's returnObject, still before the next borrow (#2141)
-        AgentCoroutineHooks.fieldAccessed(receiver, qualifiedName, isWrite);
-        AgentPoolHooks.accessed(receiver, staticField, qualifiedName); // a pooled object used after return (#2183)
-        if (isWrite) {
-            // A handed task writing state it was handed after its deadline (#2186): one read until a deadline was set.
-            AgentDeadlineHooks.written(receiver, staticField, qualifiedName);
-        }
-        if (isWrite && !volatileField) {
-            // A store over an object this thread loaded from the field under a lock it still
-            // holds takes that object: every use of it under the lock came first (#1814).
-            HappensBefore.takeGuarded(receiver, qualifiedName, stored);
-        }
-        if (isWrite && !volatileField && stored != null) {
-            // A reference stored under a lock is released to a load of it under the same lock
-            // (#1247); after the access is published, so the store itself is part of what the
-            // release hands over, and before the store instruction, which follows this call.
-            HappensBefore.releaseGuarded(receiver, qualifiedName, stored);
-        }
     }
 
     /**
@@ -780,7 +598,7 @@ public final class TelemetryRegistry {
         if (value == null || !HeldLocks.mayHold()) {
             return; // most loads: neither half has a lock to go by, and each would look the thread up (#1798)
         }
-        Object fieldOwner = staticOwner(owner, field);
+        Object fieldOwner = FieldEvents.staticOwner(owner, field);
         HappensBefore.acquireGuarded(fieldOwner, field, value);
         // Kept until the lock is let go, for a take of the same object (#1814).
         HappensBefore.noteGuardedUse(fieldOwner, field, value);
@@ -821,39 +639,6 @@ public final class TelemetryRegistry {
      */
     public static void guardedElementLoad(@Nullable Object array, @Nullable Object value) {
         HappensBefore.acquireGuarded(array, ARRAY_ELEMENT, value);
-    }
-
-    /**
-     * {@return the class that declares the static field {@code field}, when {@code owner} is a
-     * subclass the weaver had to name it through; {@code owner} itself otherwise} (#1396)
-     *
-     * <p>The weaver names a static field's owner by its declaring class, except where the woven
-     * class cannot load that class as a constant: a package-private base in another package, reached
-     * through a public subclass. Two call sites naming one field through two subclasses then handed
-     * two owners, so a volatile read through one acquired nothing a write through the other
-     * released. The field identifier always names the declaring class, so the owner is matched to
-     * it here: a name comparison when they agree, a walk up the superclasses when they do not.
-     *
-     * @param owner the owner the hook was handed; anything but a {@code Class} is returned as is
-     * @param field combined {@code declaringClass.field} identifier
-     */
-    static @Nullable Object staticOwner(@Nullable Object owner, String field) {
-        if (!(owner instanceof Class<?> type) || declares(type, field)) {
-            return owner;
-        }
-        for (Class<?> base = type.getSuperclass(); base != null; base = base.getSuperclass()) {
-            if (declares(base, field)) {
-                return base;
-            }
-        }
-        return owner;
-    }
-
-    /** {@return whether {@code field} is qualified by {@code type}'s name, allocation-free} */
-    private static boolean declares(Class<?> type, String field) {
-        String name = type.getName();
-        int length = name.length();
-        return field.length() > length && field.charAt(length) == '.' && field.startsWith(name);
     }
 
     /**
@@ -913,14 +698,6 @@ public final class TelemetryRegistry {
     @API(status = Status.INTERNAL, since = "1.14.4")
     public static final int MAX_TRACKED_ARRAY_INDEX = 256;
 
-    /** Element kind names, in the order of the array opcodes, then {@code boolean}. */
-    private static final String[] ARRAY_KINDS =
-            {"int", "long", "float", "double", "Object", "byte", "char", "short", "boolean"};
-
-    /** The access name of each element, {@code int[3]}, made once and reused. */
-    private static final String[][] ARRAY_ELEMENT_NAMES =
-            new String[ARRAY_KINDS.length][MAX_TRACKED_ARRAY_INDEX];
-
     /**
      * Records a read of an array element, called by code {@code ArrayAccessWeaver} wove with
      * {@code arrays=true} just before the load instruction (#1250).
@@ -938,7 +715,7 @@ public final class TelemetryRegistry {
      * @since 1.14.3
      */
     public static void arrayRead(@Nullable Object array, int index, int kind) {
-        arrayAccess(array, index, kind, false);
+        FieldEvents.arrayAccess(array, index, kind, false);
     }
 
     /**
@@ -951,31 +728,7 @@ public final class TelemetryRegistry {
      * @since 1.14.3
      */
     public static void arrayWrite(@Nullable Object array, int index, int kind) {
-        arrayAccess(array, index, kind, true);
-    }
-
-    private static void arrayAccess(@Nullable Object array, int index, int kind, boolean write) {
-        if (array == null || index < 0 || kind < 0 || kind >= ARRAY_KINDS.length - 1
-                || index >= java.lang.reflect.Array.getLength(array)) {
-            return;                             // the instruction throws, or it is not an element
-        }
-        if (index >= MAX_TRACKED_ARRAY_INDEX) {
-            // A real element, past the bound: not recorded, but counted, so the run's report can
-            // say it did not look (#1262).
-            AsyncTestContext.arrayAccessUntracked();
-            return;
-        }
-        // BALOAD and BASTORE serve both byte[] and boolean[].
-        int named = kind == 5 && array instanceof boolean[] ? ARRAY_KINDS.length - 1 : kind;
-        String[] names = ARRAY_ELEMENT_NAMES[named];
-        String name = names[index];
-        if (name == null) {
-            // A racing first access makes an equal string; either one is fine to keep.
-            name = ARRAY_KINDS[named] + '[' + index + ']';
-            names[index] = name;
-        }
-        recordAccess(array, null, Thread.currentThread().threadId(), name, write, false,
-                Integer.MIN_VALUE, false, false);
+        FieldEvents.arrayAccess(array, index, kind, true);
     }
 
     /**
@@ -5850,17 +5603,6 @@ public final class TelemetryRegistry {
     }
 
     /**
-     * The target an ownership-taken event carries instead of a field identifier.
-     *
-     * <p>The ring buffer has one event shape, a field access, and adding a second shape to its
-     * pre-allocated slots would cost every access a discriminator. A reserved name costs nothing
-     * on the access path: no field identifier starts with {@code '#'}, the one other producer that
-     * builds names ({@code Class#method}) never puts it first, and the bridge checks for this
-     * before it treats the name as a field.
-     */
-    static final String OWNERSHIP_TAKEN = "#ownership-taken";
-
-    /**
      * Records that the calling thread took {@code taken} out of a queue or an atomic slot.
      *
      * <p>Emitted by the weaver after a reference {@code getAndSet} on a {@code VarHandle} that
@@ -5891,7 +5633,7 @@ public final class TelemetryRegistry {
      * JCTools {@code poll}/{@code relaxedPoll} passes its queue (#664); only a {@code VarHandle}
      * {@code getAndSet} on a static field or an array element passes none.
      *
-     * <p>A container that orders nothing itself, an {@code ArrayDeque} (see {@link #ordersNothing}),
+     * <p>A container that orders nothing itself, an {@code ArrayDeque} (see {@code HandOffEvents.ordersNothing}),
      * hands an element over only under a lock its callers share, so its take is flagged in the
      * event's write slot and carries the locks this thread holds; the validator drops the edge when
      * those and the matching offer's locks share no member, an empty set sharing none (#751).
@@ -5922,49 +5664,8 @@ public final class TelemetryRegistry {
      */
     public static void ownershipTaken(@Nullable Object taken, @Nullable Object container,
                                       @Nullable Object monitor) {
-        if (taken == null) {
-            return;
-        }
-        AgentPoolHooks.taken(taken, container); // a borrow from a confirmed pool (#2183)
-        // Synchronous, on the taking thread, ahead of the buffer: the lock-aware detectors record
-        // on the accessing thread as it runs, so the take must be visible to them before this
-        // thread's next access rather than whenever the ring drains. Allocation-free unless the
-        // run tracks some instance; see SelfGuard.Scope.ownershipTaken.
-        SelfGuard.Scope.ownershipTaken(taken);
-        // The acquire half of a hand-off, where the container's contract makes one (HappensBefore).
-        // Before the STOPPED check, which guards only the ring below (#891).
-        if (HappensBefore.publishesElements(container)) {
-            HappensBefore.acquire(taken);
-            AgentConcurrencyUtilHooks.tookFrom(container, taken);
-        }
-        if (STOPPED.get()) {
-            return;
-        }
-        boolean ordersNothing = ordersNothing(container);
-        BUFFER.publish(Thread.currentThread().threadId(), OWNERSHIP_TAKEN, ordersNothing,
-                ordersNothing ? HeldLocks.registeredLockFingerprint(ifHeld(monitor), true) : 0L, false,
-                Integer.MIN_VALUE, System.identityHashCode(taken), false, 0, 0,
-                container == null ? 0 : System.identityHashCode(container));
-        RepeatedReads.forgetAll();
+        HandOffEvents.ownershipTaken(taken, container, monitor);
     }
-
-    /**
-     * The target an event carries when a thread starts a {@code StampedLock} optimistic read; see
-     * {@link #OWNERSHIP_TAKEN} for why a reserved name (#740).
-     */
-    static final String OPTIMISTIC_READ_STARTED = "#optimistic-read";
-
-    /**
-     * The target an event carries when a thread's {@code StampedLock.validate} answered, with the
-     * answer in the write slot (#740).
-     */
-    static final String OPTIMISTIC_READ_VALIDATED = "#optimistic-validated";
-
-    /**
-     * The target an event carries when a thread discarded the answer of the {@code validate} it
-     * just made, which had refuted its speculation (#823).
-     */
-    static final String OPTIMISTIC_READ_IGNORED = "#optimistic-ignored";
 
     /**
      * Records that the calling thread discarded the answer of its last {@code validate}, which was
@@ -5974,12 +5675,7 @@ public final class TelemetryRegistry {
      * @since 1.12.4
      */
     public static void optimisticReadIgnored() {
-        if (STOPPED.get()) {
-            return;
-        }
-        BUFFER.publish(Thread.currentThread().threadId(), OPTIMISTIC_READ_IGNORED, false, 0L, false,
-                Integer.MIN_VALUE, 0, false, 0, 0, 0);
-        RepeatedReads.forgetAll();
+        HandOffEvents.optimisticReadIgnored();
     }
 
     /**
@@ -5996,12 +5692,7 @@ public final class TelemetryRegistry {
      * @since 1.12.3
      */
     public static void optimisticReadStarted(@Nullable Object lock) {
-        if (lock == null || STOPPED.get()) {
-            return;
-        }
-        BUFFER.publish(Thread.currentThread().threadId(), OPTIMISTIC_READ_STARTED, false, 0L, false,
-                Integer.MIN_VALUE, System.identityHashCode(lock), false, 0, 0, 0);
-        RepeatedReads.forgetAll();
+        HandOffEvents.optimisticReadStarted(lock);
     }
 
     /**
@@ -6017,18 +5708,8 @@ public final class TelemetryRegistry {
      * @since 1.12.3
      */
     public static void optimisticReadValidated(@Nullable Object lock, boolean valid) {
-        if (lock == null || STOPPED.get()) {
-            return;
-        }
-        BUFFER.publish(Thread.currentThread().threadId(), OPTIMISTIC_READ_VALIDATED, valid, 0L, false,
-                Integer.MIN_VALUE, System.identityHashCode(lock), false, 0, 0, 0);
-        RepeatedReads.forgetAll();
+        HandOffEvents.optimisticReadValidated(lock, valid);
     }
-
-    /**
-     * The target an ownership-offered event carries; see {@link #OWNERSHIP_TAKEN}.
-     */
-    static final String OWNERSHIP_OFFERED = "#ownership-offered";
 
     /**
      * Records that the calling thread is about to offer {@code offered} to {@code container}.
@@ -6173,55 +5854,7 @@ public final class TelemetryRegistry {
      */
     public static void ownershipOffered(@Nullable Object offered, @Nullable Object container,
                                         @Nullable Object monitor) {
-        if (offered == null || container == null) {
-            return;
-        }
-        AgentPoolHooks.offered(offered, container); // a return to a confirmed pool (#2183)
-        // The release half: published before the container accepts the element, so every take
-        // that can return it finds the release. Not behind STOPPED, which guards the ring below:
-        // the model is in memory and needs no drain (#891).
-        if (HappensBefore.publishesElements(container)) {
-            HappensBefore.release(offered);
-        }
-        if (STOPPED.get()) {
-            return;
-        }
-        boolean ordersNothing = ordersNothing(container);
-        BUFFER.publish(Thread.currentThread().threadId(), OWNERSHIP_OFFERED, ordersNothing,
-                ordersNothing ? HeldLocks.registeredLockFingerprint(ifHeld(monitor), true) : 0L, false,
-                Integer.MIN_VALUE, System.identityHashCode(offered), false, 0, 0,
-                System.identityHashCode(container));
-        RepeatedReads.forgetAll();
-    }
-
-    /**
-     * {@return {@code monitor} when this thread holds it, else {@code null}}
-     *
-     * <p>Inside a {@code synchronized} method the answer is yes by construction. Elsewhere the
-     * weaver passes {@code this} on the chance that a {@code synchronized} caller holds it (#751),
-     * and only asking tells the two apart. Asked only for a container that orders nothing.
-     */
-    private static @Nullable Object ifHeld(@Nullable Object monitor) {
-        return monitor != null && Thread.holdsLock(monitor) ? monitor : null;
-    }
-
-    /**
-     * {@return whether {@code container} is a {@code java.util} collection that promises no thread
-     * safety, so passing an element through it is a hand-off only under a lock} (#751)
-     *
-     * <p>A take is an ownership edge because the structure hands the element to the taker and to
-     * no other. An {@code ArrayDeque}, a {@code LinkedList} or a {@code PriorityQueue} promises that
-     * only while its callers serialise it: shared with no lock, two threads can poll the same
-     * element. Only the JDK's own unsynchronized collections are known to be such; a
-     * {@code java.util.concurrent} type, a synchronized wrapper, and anything outside
-     * {@code java.util}, a JCTools queue or a reference slot, keep their unconditional edge. The
-     * JDK types are listed as {@code java.util} types that {@link HappensBefore#publishesElements}
-     * rejects. {@link Class#getName()} is cached, so this allocates nothing.
-     */
-    private static boolean ordersNothing(@Nullable Object container) {
-        return container != null
-                && container.getClass().getName().startsWith("java.util.")
-                && !HappensBefore.publishesElements(container);
+        HandOffEvents.ownershipOffered(offered, container, monitor);
     }
 
     /**
@@ -6261,34 +5894,6 @@ public final class TelemetryRegistry {
     // and result. On a thread whose test has an ABAProblemDetector, an AtomicReference hook
     // performs it through the detector's view of that atomic, which records it inside the same
     // lock (#817).
-
-    /** {@return the container identity of the slot {@code within} selects inside {@code holder}} */
-    private static int slotIdentity(Object holder, int within) {
-        int identity = 31 * System.identityHashCode(holder) + within;
-        return identity == 0 ? 1 : identity; // 0 means unknown to the validator
-    }
-
-    /** {@link #ownershipOffered} for a slot inside {@code holder}, keyed by field or index. */
-    static void slotOffered(@Nullable Object offered, @Nullable Object holder, int within) {
-        if (offered == null || holder == null || STOPPED.get()) {
-            return;
-        }
-        BUFFER.publish(Thread.currentThread().threadId(), OWNERSHIP_OFFERED, false, 0L, false,
-                Integer.MIN_VALUE, System.identityHashCode(offered), false, 0, 0,
-                slotIdentity(holder, within));
-        RepeatedReads.forgetAll();
-    }
-
-    /** {@link #ownershipTaken(Object, Object)} for a slot inside {@code holder}. */
-    private static void slotTaken(@Nullable Object taken, @Nullable Object holder, int within) {
-        if (taken == null || STOPPED.get()) {
-            return;
-        }
-        BUFFER.publish(Thread.currentThread().threadId(), OWNERSHIP_TAKEN, false, 0L, false,
-                Integer.MIN_VALUE, System.identityHashCode(taken), false, 0, 0,
-                holder == null ? 0 : slotIdentity(holder, within));
-        RepeatedReads.forgetAll();
-    }
 
     /**
      * Weaves {@code AtomicReference.set}: an offer of {@code value} to {@code slot} (#664),
@@ -7137,7 +6742,7 @@ public final class TelemetryRegistry {
             AtomicReferenceArray<Object> slots, int index,
             @Nullable Object expected, @Nullable Object update) {
         ControlledSchedule.point();
-        slotOffered(update, slots, index);
+        HandOffEvents.slotOffered(update, slots, index);
         AgentSwapHooks.storing(slots, index, update);
         boolean swapped = ReferenceSwaps.swapAcquiring(slots, null, index, ReferenceSlots.element(index), AgentConcurrencyUtilHooks.abaSlot(slots, index), expected, update,
                 (h, s, i, e, u) -> asArray(h).compareAndExchangeAcquire(i, e, u) == e); // NOPMD CompareObjectsWithEquals - the element compares by identity
@@ -7242,7 +6847,7 @@ public final class TelemetryRegistry {
             VarHandle handle, Object receiver,
             @Nullable Object expected, @Nullable Object update) {
         ControlledSchedule.point();
-        slotOffered(update, receiver, System.identityHashCode(handle));
+        HandOffEvents.slotOffered(update, receiver, System.identityHashCode(handle));
         return ReferenceSwaps.swapAcquiring(receiver, handle, 0, ReferenceSlots.fieldOf(handle), AgentConcurrencyUtilHooks.abaSlot(receiver, handle), expected, update,
                 (h, s, i, e, u) -> (boolean) asHandle(s).withInvokeBehavior().weakCompareAndSetAcquire(h, e, u));
     }
@@ -7351,7 +6956,7 @@ public final class TelemetryRegistry {
             VarHandle handle,
             @Nullable Object expected, @Nullable Object update) {
         ControlledSchedule.point();
-        slotOffered(update, handle, 0);
+        HandOffEvents.slotOffered(update, handle, 0);
         return ReferenceSwaps.swapAcquiring(handle, null, 0, SLOT_VALUE, AgentConcurrencyUtilHooks.abaSlot(handle), expected, update,
                 (h, s, i, e, u) -> (boolean) asHandle(h).withInvokeBehavior().weakCompareAndSetAcquire(e, u));
     }
@@ -7463,7 +7068,7 @@ public final class TelemetryRegistry {
             VarHandle handle, Object array, int index,
             @Nullable Object expected, @Nullable Object update) {
         ControlledSchedule.point();
-        slotOffered(update, array, index);
+        HandOffEvents.slotOffered(update, array, index);
         return ReferenceSwaps.swapAcquiring(array, handle, index, ReferenceSlots.element(index), AgentConcurrencyUtilHooks.abaSlot(array, index), expected, update,
                 (h, s, i, e, u) -> (boolean) asHandle(s).withInvokeBehavior().weakCompareAndSetAcquire(h, i, e, u));
     }
@@ -7551,7 +7156,7 @@ public final class TelemetryRegistry {
     public static void setReferenceUpdater(AtomicReferenceFieldUpdater<Object, Object> updater,
                                            Object receiver, @Nullable Object value) {
         ControlledSchedule.point();
-        slotOffered(value, receiver, System.identityHashCode(updater));
+        HandOffEvents.slotOffered(value, receiver, System.identityHashCode(updater));
         ReferenceSwaps.slotReleased(receiver, ReferenceSlots.fieldOf(updater), value);
         ABAProblemDetector.AgentSlot aba = AgentConcurrencyUtilHooks.abaSlot(receiver, updater);
         if (aba == null) {
@@ -7573,7 +7178,7 @@ public final class TelemetryRegistry {
     public static void lazySetReferenceUpdater(AtomicReferenceFieldUpdater<Object, Object> updater,
                                                Object receiver, @Nullable Object value) {
         ControlledSchedule.point();
-        slotOffered(value, receiver, System.identityHashCode(updater));
+        HandOffEvents.slotOffered(value, receiver, System.identityHashCode(updater));
         ReferenceSwaps.slotReleased(receiver, ReferenceSlots.fieldOf(updater), value);
         ABAProblemDetector.AgentSlot aba = AgentConcurrencyUtilHooks.abaSlot(receiver, updater);
         if (aba == null) {
@@ -7617,7 +7222,7 @@ public final class TelemetryRegistry {
             AtomicReferenceFieldUpdater<Object, Object> updater, Object receiver,
             @Nullable Object value) {
         Object previous = getAndSetReferenceUpdaterIgnored(updater, receiver, value);
-        slotTaken(previous, receiver, System.identityHashCode(updater));
+        HandOffEvents.slotTaken(previous, receiver, System.identityHashCode(updater));
         return previous;
     }
 
@@ -7651,7 +7256,7 @@ public final class TelemetryRegistry {
                                          @Nullable Object value) {
         ControlledSchedule.point();
         AgentSwapHooks.storing(slots, index, value);
-        slotOffered(value, slots, index);
+        HandOffEvents.slotOffered(value, slots, index);
         ReferenceSwaps.slotReleased(slots, ReferenceSlots.element(index), value);
         ABAProblemDetector.AgentSlot aba = AgentConcurrencyUtilHooks.abaSlot(slots, index);
         if (aba == null) {
@@ -7673,7 +7278,7 @@ public final class TelemetryRegistry {
                                              @Nullable Object value) {
         ControlledSchedule.point();
         AgentSwapHooks.storing(slots, index, value);
-        slotOffered(value, slots, index);
+        HandOffEvents.slotOffered(value, slots, index);
         ReferenceSwaps.slotReleased(slots, ReferenceSlots.element(index), value);
         ABAProblemDetector.AgentSlot aba = AgentConcurrencyUtilHooks.abaSlot(slots, index);
         if (aba == null) {
@@ -7695,7 +7300,7 @@ public final class TelemetryRegistry {
                                                 @Nullable Object value) {
         ControlledSchedule.point();
         AgentSwapHooks.storing(slots, index, value);
-        slotOffered(value, slots, index);
+        HandOffEvents.slotOffered(value, slots, index);
         ReferenceSwaps.slotReleased(slots, ReferenceSlots.element(index), value);
         ABAProblemDetector.AgentSlot aba = AgentConcurrencyUtilHooks.abaSlot(slots, index);
         if (aba == null) {
@@ -7737,7 +7342,7 @@ public final class TelemetryRegistry {
     public static @Nullable Object getAndSetReferenceArray(AtomicReferenceArray<Object> slots,
                                                            int index, @Nullable Object value) {
         Object previous = getAndSetReferenceArrayIgnored(slots, index, value);
-        slotTaken(previous, slots, index);
+        HandOffEvents.slotTaken(previous, slots, index);
         return previous;
     }
 
@@ -7771,7 +7376,7 @@ public final class TelemetryRegistry {
      */
     public static void setReferenceHandle(VarHandle handle, Object receiver, @Nullable Object value) {
         ControlledSchedule.point();
-        slotOffered(value, receiver, System.identityHashCode(handle));
+        HandOffEvents.slotOffered(value, receiver, System.identityHashCode(handle));
         ABAProblemDetector.AgentSlot aba = AgentConcurrencyUtilHooks.abaSlot(receiver, handle);
         if (aba == null) {
             handle.withInvokeBehavior().set(receiver, value);
@@ -7791,7 +7396,7 @@ public final class TelemetryRegistry {
     public static void setVolatileReferenceHandle(VarHandle handle, Object receiver,
                                                   @Nullable Object value) {
         ControlledSchedule.point();
-        slotOffered(value, receiver, System.identityHashCode(handle));
+        HandOffEvents.slotOffered(value, receiver, System.identityHashCode(handle));
         ReferenceSwaps.slotReleased(receiver, ReferenceSlots.fieldOf(handle), value);
         ABAProblemDetector.AgentSlot aba = AgentConcurrencyUtilHooks.abaSlot(receiver, handle);
         if (aba == null) {
@@ -7812,7 +7417,7 @@ public final class TelemetryRegistry {
     public static void setReleaseReferenceHandle(VarHandle handle, Object receiver,
                                                  @Nullable Object value) {
         ControlledSchedule.point();
-        slotOffered(value, receiver, System.identityHashCode(handle));
+        HandOffEvents.slotOffered(value, receiver, System.identityHashCode(handle));
         ReferenceSwaps.slotReleased(receiver, ReferenceSlots.fieldOf(handle), value);
         ABAProblemDetector.AgentSlot aba = AgentConcurrencyUtilHooks.abaSlot(receiver, handle);
         if (aba == null) {
@@ -7833,7 +7438,7 @@ public final class TelemetryRegistry {
     public static void setOpaqueReferenceHandle(VarHandle handle, Object receiver,
                                                 @Nullable Object value) {
         ControlledSchedule.point();
-        slotOffered(value, receiver, System.identityHashCode(handle));
+        HandOffEvents.slotOffered(value, receiver, System.identityHashCode(handle));
         ABAProblemDetector.AgentSlot aba = AgentConcurrencyUtilHooks.abaSlot(receiver, handle);
         if (aba == null) {
             handle.withInvokeBehavior().setOpaque(receiver, value);
@@ -7877,7 +7482,7 @@ public final class TelemetryRegistry {
     public static @Nullable Object getAndSetReferenceHandle(VarHandle handle, Object receiver,
                                                             @Nullable Object value) {
         Object previous = getAndSetReferenceHandleIgnored(handle, receiver, value);
-        slotTaken(previous, receiver, System.identityHashCode(handle));
+        HandOffEvents.slotTaken(previous, receiver, System.identityHashCode(handle));
         return previous;
     }
 
@@ -7909,7 +7514,7 @@ public final class TelemetryRegistry {
      */
     public static void setStaticReferenceHandle(VarHandle handle, @Nullable Object value) {
         ControlledSchedule.point();
-        slotOffered(value, handle, 0);
+        HandOffEvents.slotOffered(value, handle, 0);
         ABAProblemDetector.AgentSlot aba = AgentConcurrencyUtilHooks.abaSlot(handle);
         if (aba == null) {
             handle.withInvokeBehavior().set(value);
@@ -7927,7 +7532,7 @@ public final class TelemetryRegistry {
      */
     public static void setVolatileStaticReferenceHandle(VarHandle handle, @Nullable Object value) {
         ControlledSchedule.point();
-        slotOffered(value, handle, 0);
+        HandOffEvents.slotOffered(value, handle, 0);
         ReferenceSwaps.slotReleased(handle, SLOT_VALUE, value);
         ABAProblemDetector.AgentSlot aba = AgentConcurrencyUtilHooks.abaSlot(handle);
         if (aba == null) {
@@ -7946,7 +7551,7 @@ public final class TelemetryRegistry {
      */
     public static void setReleaseStaticReferenceHandle(VarHandle handle, @Nullable Object value) {
         ControlledSchedule.point();
-        slotOffered(value, handle, 0);
+        HandOffEvents.slotOffered(value, handle, 0);
         ReferenceSwaps.slotReleased(handle, SLOT_VALUE, value);
         ABAProblemDetector.AgentSlot aba = AgentConcurrencyUtilHooks.abaSlot(handle);
         if (aba == null) {
@@ -7965,7 +7570,7 @@ public final class TelemetryRegistry {
      */
     public static void setOpaqueStaticReferenceHandle(VarHandle handle, @Nullable Object value) {
         ControlledSchedule.point();
-        slotOffered(value, handle, 0);
+        HandOffEvents.slotOffered(value, handle, 0);
         ABAProblemDetector.AgentSlot aba = AgentConcurrencyUtilHooks.abaSlot(handle);
         if (aba == null) {
             handle.withInvokeBehavior().setOpaque(value);
@@ -8006,7 +7611,7 @@ public final class TelemetryRegistry {
     public static @Nullable Object getAndSetStaticReferenceHandle(VarHandle handle,
                                                                  @Nullable Object value) {
         Object previous = getAndSetStaticReferenceHandleIgnored(handle, value);
-        slotTaken(previous, handle, 0);
+        HandOffEvents.slotTaken(previous, handle, 0);
         return previous;
     }
 
@@ -8039,7 +7644,7 @@ public final class TelemetryRegistry {
     public static void setArrayReferenceHandle(VarHandle handle, Object array, int index,
                                                @Nullable Object value) {
         ControlledSchedule.point();
-        slotOffered(value, array, index);
+        HandOffEvents.slotOffered(value, array, index);
         ABAProblemDetector.AgentSlot aba = AgentConcurrencyUtilHooks.abaSlot(array, index);
         if (aba == null) {
             handle.withInvokeBehavior().set(array, index, value);
@@ -8060,7 +7665,7 @@ public final class TelemetryRegistry {
     public static void setVolatileArrayReferenceHandle(VarHandle handle, Object array, int index,
                                                        @Nullable Object value) {
         ControlledSchedule.point();
-        slotOffered(value, array, index);
+        HandOffEvents.slotOffered(value, array, index);
         ReferenceSwaps.slotReleased(array, ReferenceSlots.element(index), value);
         ABAProblemDetector.AgentSlot aba = AgentConcurrencyUtilHooks.abaSlot(array, index);
         if (aba == null) {
@@ -8082,7 +7687,7 @@ public final class TelemetryRegistry {
     public static void setReleaseArrayReferenceHandle(VarHandle handle, Object array, int index,
                                                       @Nullable Object value) {
         ControlledSchedule.point();
-        slotOffered(value, array, index);
+        HandOffEvents.slotOffered(value, array, index);
         ReferenceSwaps.slotReleased(array, ReferenceSlots.element(index), value);
         ABAProblemDetector.AgentSlot aba = AgentConcurrencyUtilHooks.abaSlot(array, index);
         if (aba == null) {
@@ -8104,7 +7709,7 @@ public final class TelemetryRegistry {
     public static void setOpaqueArrayReferenceHandle(VarHandle handle, Object array, int index,
                                                      @Nullable Object value) {
         ControlledSchedule.point();
-        slotOffered(value, array, index);
+        HandOffEvents.slotOffered(value, array, index);
         ABAProblemDetector.AgentSlot aba = AgentConcurrencyUtilHooks.abaSlot(array, index);
         if (aba == null) {
             handle.withInvokeBehavior().setOpaque(array, index, value);
@@ -8147,7 +7752,7 @@ public final class TelemetryRegistry {
     public static @Nullable Object getAndSetArrayReferenceHandle(VarHandle handle, Object array,
                                                                  int index, @Nullable Object value) {
         Object previous = getAndSetArrayReferenceHandleIgnored(handle, array, index, value);
-        slotTaken(previous, array, index);
+        HandOffEvents.slotTaken(previous, array, index);
         return previous;
     }
 
@@ -8739,12 +8344,6 @@ public final class TelemetryRegistry {
     }
 
     /**
-     * The target a container-drained event carries instead of a field identifier (#664); see
-     * {@link #OWNERSHIP_TAKEN} for why a reserved name costs nothing on the access path.
-     */
-    static final String OWNERSHIP_DRAINED = "#ownership-drained";
-
-    /**
      * Records that the calling thread drained {@code container}, removing elements the event does
      * not name one by one.
      *
@@ -8760,38 +8359,8 @@ public final class TelemetryRegistry {
      * @since 1.12.2
      */
     public static void ownershipDrained(@Nullable Object container) {
-        if (container == null || STOPPED.get()) {
-            return;
-        }
-        int identity = System.identityHashCode(container);
-        BUFFER.publish(Thread.currentThread().threadId(), OWNERSHIP_DRAINED, false, 0L, false,
-                Integer.MIN_VALUE, identity, false, 0, 0, identity);
-        RepeatedReads.forgetAll();
+        HandOffEvents.ownershipDrained(container);
     }
-
-    /**
-     * The target an event carries when a thread is about to start another, with the child's id in
-     * the lock-fingerprint slot (#745); see {@link #OWNERSHIP_TAKEN} for why a reserved name.
-     */
-    static final String THREAD_STARTING = "#thread-starting";
-
-    /**
-     * The target an event carries when a thread hands a task to an executor, with the task's
-     * token in the lock-fingerprint slot (#745).
-     */
-    static final String TASK_SUBMITTED = "#task-submitted";
-
-    /**
-     * The target an event carries when a thread begins a handed task, with its token (#745) and,
-     * in the constant slot, how many handed tasks the thread was already running (#834).
-     */
-    static final String TASK_STARTED = "#task-started";
-
-    /**
-     * The target an event carries when a thread has finished the handed task it began (#745),
-     * with how many it is still running in the constant slot (#834).
-     */
-    static final String TASK_ENDED = "#task-ended";
 
     /**
      * Records that the calling thread is about to start {@code child} (#745).
@@ -8810,11 +8379,7 @@ public final class TelemetryRegistry {
      * @since 1.12.3
      */
     public static void threadStarting(@Nullable Thread child) {
-        if (child == null || STOPPED.get()) {
-            return;
-        }
-        BUFFER.publish(Thread.currentThread().threadId(), THREAD_STARTING, false, child.threadId());
-        RepeatedReads.forgetAll();
+        HandOffEvents.threadStarting(child);
     }
 
     /**
@@ -8829,18 +8394,8 @@ public final class TelemetryRegistry {
      * @since 1.12.3
      */
     public static void taskSubmitted(long token) {
-        if (STOPPED.get()) {
-            return;
-        }
-        BUFFER.publish(Thread.currentThread().threadId(), TASK_SUBMITTED, false, token);
-        RepeatedReads.forgetAll();
+        HandOffEvents.taskSubmitted(token);
     }
-
-    /**
-     * How many handed tasks each thread is running, one inside another (#834). Kept whether or not
-     * the registry runs, so the count stays true across a stop and a start.
-     */
-    private static final ThreadLocal<int[]> TASK_DEPTH = ThreadLocal.withInitial(() -> new int[1]);
 
     /**
      * Records that the calling thread begins running the task {@code token} names (#745); must be
@@ -8855,15 +8410,7 @@ public final class TelemetryRegistry {
      * @since 1.12.3
      */
     public static void taskStarted(long token) {
-        int[] depth = TASK_DEPTH.get();
-        int running = depth[0];
-        depth[0] = running + 1;
-        if (STOPPED.get()) {
-            return;
-        }
-        BUFFER.publish(Thread.currentThread().threadId(), TASK_STARTED, false, token, false,
-                running);
-        RepeatedReads.forgetAll();
+        HandOffEvents.taskStarted(token);
     }
 
     /**
@@ -8874,15 +8421,8 @@ public final class TelemetryRegistry {
      * @since 1.17.0
      */
     public static boolean taskSetAside() {
-        if (TASK_DEPTH.get()[0] == 0) {
-            return false;
-        }
-        taskStarted(NO_TASK);
-        return true;
+        return HandOffEvents.taskSetAside();
     }
-
-    /** The token of no task: nobody submits it, so what a thread does under it is no run's. */
-    private static final long NO_TASK = 0L;
 
     /**
      * Records that the calling thread finished the task it began last (#745), and how many handed
@@ -8891,14 +8431,7 @@ public final class TelemetryRegistry {
      * @since 1.12.3
      */
     public static void taskEnded() {
-        int[] depth = TASK_DEPTH.get();
-        int running = Math.max(depth[0] - 1, 0);
-        depth[0] = running;
-        if (STOPPED.get()) {
-            return;
-        }
-        BUFFER.publish(Thread.currentThread().threadId(), TASK_ENDED, false, 0L, false, running);
-        RepeatedReads.forgetAll();
+        HandOffEvents.taskEnded();
     }
 
     /**
@@ -8978,35 +8511,8 @@ public final class TelemetryRegistry {
      * @param callback consumer invoked on each drained event; may be {@code null} to
      *                 use a no-op default (events are simply discarded after drain)
      */
-    // The scheduleAtFixedRate ScheduledFuture is intentionally not retained: the periodic
-    // drain is stopped by shutting down drainExecutor in stop(), not by cancelling the Future.
-    @SuppressWarnings("FutureReturnValueIgnored")
     public static void start(TelemetryEventBuffer.@Nullable DrainCallback callback) {
-        // A run starts here, whichever path installs its consumer. Locksets registered for an
-        // earlier run's fingerprints were resolved as that run's events arrived, so the table can
-        // start empty; a worker thread that cached a registration re-registers on its next access.
-        HeldLocks.forgetRegisteredLocksets();
-        if (!RUNNING.compareAndSet(false, true)) {
-            // Already running, but allow updating the callback.
-            setCallback(callback);
-            return;
-        }
-        WrappedStreams.clear(); // not while another run is in one of them
-        FlagLocks.clear();
-        SynchronizerLocks.clear();
-        // Re-arm recordAccess before the drain exists: events published in this window
-        // are buffered (the pre-start capture behavior), not dropped.
-        STOPPED.set(false);
-        drainCallback = callback;
-        RepeatedReads.forgetAll();
-        drainExecutor = Executors.newSingleThreadScheduledExecutor(r -> {
-            Thread t = new Thread(r, "async-test-telemetry-drain");
-            t.setDaemon(true);
-            return t;
-        });
-        drainExecutor.scheduleAtFixedRate(TelemetryRegistry::drainOnce, 0, 1, TimeUnit.MILLISECONDS);
-        shutdownHook = new Thread(TelemetryRegistry::stop, "async-test-telemetry-shutdown");
-        Runtime.getRuntime().addShutdownHook(shutdownHook);
+        TelemetryDrain.start(callback);
     }
 
     /**
@@ -9037,8 +8543,7 @@ public final class TelemetryRegistry {
      * @since 1.7.0
      */
     public static void setCallback(TelemetryEventBuffer.@Nullable DrainCallback callback) {
-        drainCallback = callback;
-        RepeatedReads.forgetAll();
+        TelemetryDrain.setCallback(callback);
     }
 
     /**
@@ -9062,30 +8567,10 @@ public final class TelemetryRegistry {
      *         already replaced it — in which case the current holder is left untouched
      * @since 1.9.2
      */
-    // Identity, not equals: the question is "is this the exact registration I made", and a
-    // callback that merely compares equal to ours is a different registration whose slot we have
-    // no business clearing. Value equality here would reintroduce the bug this method fixes.
-    @SuppressWarnings("ReferenceEquality")
     public static boolean clearCallbackIf(
             TelemetryEventBuffer.@Nullable DrainCallback expected) {
-        // A private lock rather than `static synchronized`. The latter takes the monitor of the
-        // class object, which any code holding TelemetryRegistry.class can also take, so an
-        // unrelated caller could stall this compare-and-clear. It runs during test teardown,
-        // where a stall is a hang in somebody's suite rather than a slow method.
-        synchronized (CALLBACK_LOCK) {
-            if (drainCallback == expected) { // NOPMD CompareObjectsWithEquals - identity is the point
-                drainCallback = null;
-                return true;
-            }
-            return false;
-        }
+        return TelemetryDrain.clearCallbackIf(expected);
     }
-
-    /**
-     * The analysing agent options the attached agent runs without, {@code null} until an agent
-     * installed (#2045).
-     */
-    private static volatile @Nullable Set<String> agentOptionsOff;
 
     /**
      * Called by the agent once, after it installed its transformer, with the options that widen
@@ -9098,14 +8583,7 @@ public final class TelemetryRegistry {
      * @since 1.15.2
      */
     public static void agentInstalled(boolean fields, boolean collections) {
-        List<String> off = new ArrayList<>();
-        if (!fields) {
-            off.add("fields");
-        }
-        if (!collections) {
-            off.add("collections");
-        }
-        agentOptionsOff = Set.copyOf(off);
+        AgentAttachment.agentInstalled(fields, collections);
     }
 
     /**
@@ -9113,12 +8591,8 @@ public final class TelemetryRegistry {
      * {@code fields} and {@code collections}} Empty when no agent installed, or when both are set.
      */
     public static Set<String> agentOptionsNotSet() {
-        Set<String> off = agentOptionsOff;
-        return off == null ? Set.of() : off;
+        return AgentAttachment.agentOptionsNotSet();
     }
-
-    /** The arguments the agent was attached with, or {@code null} when none said so (#2047). */
-    private static volatile @Nullable String agentArguments;
 
     /**
      * Called by the agent once, after it installed its transformer, with the arguments it was attached
@@ -9129,7 +8603,7 @@ public final class TelemetryRegistry {
      * @since 1.17.0
      */
     public static void agentAttachedWith(@Nullable String arguments) {
-        agentArguments = arguments == null ? "" : arguments;
+        AgentAttachment.agentAttachedWith(arguments);
     }
 
     /**
@@ -9139,17 +8613,8 @@ public final class TelemetryRegistry {
      * @since 1.17.0
      */
     public static @Nullable String agentArguments() {
-        return agentArguments;
+        return AgentAttachment.agentArguments();
     }
-
-    /** The agent's {@code includes=} prefixes, empty when it was given none (#2044). */
-    private static volatile List<String> includePrefixes = List.of();
-
-    /** How many classes the agent has woven so far under a prefix of {@link #includePrefixes}. */
-    private static volatile @Nullable ToIntFunction<String> wovenUnder;
-
-    /** The prefixes {@link #claimUnmatchedIncludes()} has already handed out. */
-    private static final Set<String> UNMATCHED_CLAIMED = ConcurrentHashMap.newKeySet();
 
     /**
      * Called by the agent once, after it installed its transformer with an {@code includes=}
@@ -9165,8 +8630,7 @@ public final class TelemetryRegistry {
      * @since 1.15.2
      */
     public static void includesWoven(List<String> prefixes, ToIntFunction<String> wovenUnder) {
-        TelemetryRegistry.wovenUnder = wovenUnder;
-        includePrefixes = List.copyOf(prefixes);
+        AgentAttachment.includesWoven(prefixes, wovenUnder);
     }
 
     /**
@@ -9175,24 +8639,7 @@ public final class TelemetryRegistry {
      * is returned at most once per JVM, so a suite hears about it once.
      */
     public static List<String> claimUnmatchedIncludes() {
-        ToIntFunction<String> counts = wovenUnder;
-        if (counts == null) {
-            return List.of();
-        }
-        List<String> unmatched = new ArrayList<>();
-        for (String prefix : includePrefixes) {
-            if (counts.applyAsInt(prefix) == 0 && UNMATCHED_CLAIMED.add(prefix)) {
-                unmatched.add(prefix);
-            }
-        }
-        return unmatched;
-    }
-
-    /** Forgets what {@link #includesWoven} registered and what was claimed; tests only. */
-    static void resetIncludesForTesting() {
-        includePrefixes = List.of();
-        wovenUnder = null;
-        UNMATCHED_CLAIMED.clear();
+        return AgentAttachment.claimUnmatchedIncludes();
     }
 
     /**
@@ -9206,7 +8653,7 @@ public final class TelemetryRegistry {
      * @since 1.7.0
      */
     public static boolean isRunning() {
-        return RUNNING.get();
+        return TelemetryDrain.RUNNING.get();
     }
 
     /**
@@ -9225,7 +8672,7 @@ public final class TelemetryRegistry {
      * @since 1.9.8
      */
     public static long droppedEvents() {
-        return BUFFER.droppedCount();
+        return TelemetryDrain.BUFFER.droppedCount();
     }
 
     /**
@@ -9241,7 +8688,7 @@ public final class TelemetryRegistry {
      * @since 1.9.8
      */
     public static long publishedEvents() {
-        return BUFFER.publishedCount();
+        return TelemetryDrain.BUFFER.publishedCount();
     }
 
     /**
@@ -9251,7 +8698,7 @@ public final class TelemetryRegistry {
      * @since 1.15.1
      */
     public static long trackedAccesses() {
-        return BUFFER.publishedCount() + RepeatedReads.leftOut();
+        return TelemetryDrain.BUFFER.publishedCount() + RepeatedReads.leftOut();
     }
 
     /**
@@ -9281,24 +8728,7 @@ public final class TelemetryRegistry {
      * @since 1.7.0
      */
     public static void flush() {
-        ScheduledExecutorService executor = drainExecutor;
-        if (!RUNNING.get() || executor == null) {
-            return;
-        }
-        // Nothing published since the last settled flush was drained and settled, and nothing
-        // since: the drain thread has nothing to do, and asking it costs a round trip to another
-        // thread, 0.2 to 0.3 ms a round with the agent off on Windows (#2054).
-        if (BUFFER.publishedCount() == settledThrough) {
-            return;
-        }
-        try {
-            executor.submit(TelemetryRegistry::drainAndSettle).get(FLUSH_TIMEOUT_SECONDS, TimeUnit.SECONDS);
-        } catch (InterruptedException e) {
-            Thread.currentThread().interrupt();
-        } catch (ExecutionException | TimeoutException | RejectedExecutionException ignored) { // NOPMD EmptyCatchBlock — best-effort flush, same rule as drainOnce below
-            // The periodic drain will pick these up on its next cycle. Failing here would turn a
-            // telemetry hiccup into a test failure, which is the wrong trade for a detector feed.
-        }
+        TelemetryDrain.flush();
     }
 
     /**
@@ -9309,33 +8739,8 @@ public final class TelemetryRegistry {
      * above serializes start/stop transitions — only one thread can pass the gate per
      * transition, so the seemingly racy null-check + null-out pattern is safe here.
      */
-    @SuppressWarnings("PMD.NonThreadSafeSingleton")
     public static void stop() {
-        if (!RUNNING.compareAndSet(true, false)) {
-            return;
-        }
-        // Set before tearing anything down so producers stop feeding the ring as early
-        // as possible; recordAccess discards from here on.
-        STOPPED.set(true);
-        if (shutdownHook != null) {
-            try {
-                Runtime.getRuntime().removeShutdownHook(shutdownHook);
-            } catch (IllegalStateException ignored) {
-                // JVM shutdown in progress — hook cannot be removed, which is fine.
-                shutdownHook = null;
-            }
-            shutdownHook = null;
-        }
-        if (drainExecutor != null) {
-            drainExecutor.shutdown();
-            try {
-                drainExecutor.awaitTermination(2, TimeUnit.SECONDS);
-            } catch (InterruptedException e) {
-                Thread.currentThread().interrupt();
-            }
-            drainExecutor = null;
-        }
-        drainOnce(); // final flush
+        TelemetryDrain.stop();
     }
 
     /**
@@ -9344,81 +8749,7 @@ public final class TelemetryRegistry {
      * @return the buffer producers publish into
      */
     public static TelemetryEventBuffer buffer() {
-        return BUFFER;
+        return TelemetryDrain.BUFFER;
     }
 
-    /**
-     * {@link #drainOnce()}, then tells the callback the flush it asked for is complete, on the
-     * drain thread as every callback method runs (#740). Only a requested flush settles: the
-     * periodic drain runs while producers are still running, and settling there would close a
-     * speculation whose validation had not been published yet.
-     */
-    private static void drainAndSettle() {
-        drainOnce();
-        TelemetryEventBuffer.DrainCallback cb = drainCallback;
-        if (cb == null) {
-            return;
-        }
-        try {
-            cb.onFlush();
-        } catch (RuntimeException | StackOverflowError ignored) { // NOPMD EmptyCatchBlock - same containment rule as drainOnce
-            // Best-effort like the drain itself: a failing consumer must not fail the flush.
-        }
-        // What the drain consumed, not what producers claimed: a slot claimed and not yet written
-        // is not drained, and the next flush must still come for it.
-        settledThrough = BUFFER.drainedCount();
-    }
-
-    /**
-     * How many events had been drained when the last requested flush settled, {@code -1} before
-     * the first (#2054). Written on the drain thread after the callback's {@code onFlush}, so a
-     * caller that reads it also sees what that flush did.
-     */
-    private static volatile long settledThrough = -1;
-
-    /**
-     * Delivers each drained event to the callback installed when that event is drained, not the
-     * one installed when the drain began. A drain runs until the ring is empty, so one that read
-     * the callback once and was then preempted gave every event the next run published meanwhile
-     * to the callback that run had replaced, and the run's detectors never saw them
-     * (VolatilePublicationWeavingTest silent on CI, 2026-10-08). Read per event, the callback is
-     * the one whose installation happened before the producer published: the run installs its
-     * bridge, then starts the threads whose events it wants, and the drain acquires each event.
-     */
-    private static final TelemetryEventBuffer.DrainCallback CURRENT = new TelemetryEventBuffer.DrainCallback() {
-        @Override
-        public void onEvent(long threadId, @Nullable String targetField, boolean isWrite) {
-            TelemetryEventBuffer.DrainCallback cb = drainCallback;
-            if (cb != null) {
-                cb.onEvent(threadId, targetField, isWrite);
-            }
-        }
-
-        @Override
-        public void onEvent(long threadId, @Nullable String targetField, boolean isWrite,
-                            long lockFingerprint, boolean volatileField, int constantTag,
-                            int identity, boolean afterVolatileRead, int ownMonitor,
-                            int methodMonitor, int storedIdentity, @Nullable Object receiver,
-                            HappensBefore.@Nullable Stamp stamp, long round) {
-            TelemetryEventBuffer.DrainCallback cb = drainCallback;
-            if (cb != null) {
-                cb.onEvent(threadId, targetField, isWrite, lockFingerprint, volatileField, constantTag,
-                        identity, afterVolatileRead, ownMonitor, methodMonitor, storedIdentity,
-                        receiver, stamp, round);
-            }
-        }
-    };
-
-    private static void drainOnce() {
-        try {
-            BUFFER.drain(CURRENT);
-        } catch (RuntimeException | StackOverflowError ignored) { // NOPMD EmptyCatchBlock — best-effort drain must survive a misbehaving callback
-            // scheduleAtFixedRate cancels all future executions if the task throws;
-            // telemetry is best-effort, so swallow and keep the periodic drainer alive.
-            // StackOverflowError is included (same containment rule as DetectorRegistry
-            // .ifIssue): callbacks feed detector code that accumulates user-driven state,
-            // and one blown stack must not kill the drain for the rest of the JVM —
-            // undrained events would then stall every instrumented thread at the buffer.
-        }
-    }
 }

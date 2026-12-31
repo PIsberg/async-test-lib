@@ -65,14 +65,14 @@ final class ReferenceSwaps {
         }
 
         /**
-         * Offers {@code update} to the slot, named as {@link TelemetryRegistry#slotOffered} is told. Called for a swap about to be made
+         * Offers {@code update} to the slot, named as {@link HandOffEvents#slotOffered} is told. Called for a swap about to be made
          * and not for one a read has decided: an offer costs more than the swap does.
          */
         void offered(@Nullable Object update, Object holder, @Nullable Object selector, int index) {
             switch (this) {
                 case ATOMIC -> TelemetryRegistry.ownershipOffered(update, holder);
-                case FIELD -> TelemetryRegistry.slotOffered(update, holder, System.identityHashCode(selector));
-                default -> TelemetryRegistry.slotOffered(update, holder, index);
+                case FIELD -> HandOffEvents.slotOffered(update, holder, System.identityHashCode(selector));
+                default -> HandOffEvents.slotOffered(update, holder, index);
             }
         }
 

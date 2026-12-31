@@ -58,8 +58,11 @@ public final class AgentPoolHooks {
     /** Set once an object went back to a confirmed pool, so an access pays one volatile read until then. */
     private static volatile boolean returnsSeen;
 
-    /** The library frames between a woven call site and the hooks: skipped to find the call site. */
-    private static final String REGISTRY = "se.deversity.asynctest.telemetry.TelemetryRegistry";
+    /** The library's classes between a woven call site and the hooks here: their frames are skipped to find the call site. */
+    private static final String TELEMETRY = "se.deversity.asynctest.telemetry.";
+    private static final String REGISTRY = TELEMETRY + "TelemetryRegistry";
+    private static final String FIELD_EVENTS = TELEMETRY + "FieldEvents";
+    private static final String HAND_OFF_EVENTS = TELEMETRY + "HandOffEvents";
 
     /**
      * A thread's returns in progress, innermost last: each object, held weakly, and the frame that
@@ -565,7 +568,8 @@ public final class AgentPoolHooks {
     }
 
     private static boolean isHookFrame(String className) {
-        return AgentPoolHooks.class.getName().equals(className) || REGISTRY.equals(className);
+        return AgentPoolHooks.class.getName().equals(className) || REGISTRY.equals(className)
+                || FIELD_EVENTS.equals(className) || HAND_OFF_EVENTS.equals(className);
     }
 
     private static boolean isPoolReturn(StackWalker.StackFrame frame) {

@@ -18,6 +18,7 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
+import java.util.stream.Stream;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -193,13 +194,19 @@ class RepeatedReadsTest {
     /** What an event that is not a field access changes is not known here, so each one starts over. */
     @Test
     void everyOtherEventMakesTheThreadsStartOver() throws Exception {
-        String source = Files.readString(Path.of(
-                "src/main/java/se/deversity/asynctest/telemetry/TelemetryRegistry.java")).replace("\r\n", "\n");
-        Matcher events = Pattern.compile(" BUFFER\\.publish\\(Thread[^;]*;\n\\s*([^\n]*)").matcher(source);
+        // The whole package, so an event stays checked when the code that publishes it moves to another class (#2333).
+        List<Path> sources;
+        try (Stream<Path> files = Files.list(Path.of("src/main/java/se/deversity/asynctest/telemetry"))) {
+            sources = files.filter(file -> file.toString().endsWith(".java")).toList();
+        }
+        Pattern event = Pattern.compile("BUFFER\\.publish\\(Thread[^;]*;\n\\s*([^\n]*)");
         int found = 0;
-        while (events.find()) {
-            found++;
-            assertEquals("RepeatedReads.forgetAll();", events.group(1), events.group());
+        for (Path file : sources) {
+            Matcher events = event.matcher(Files.readString(file).replace("\r\n", "\n"));
+            while (events.find()) {
+                found++;
+                assertEquals("RepeatedReads.forgetAll();", events.group(1), file + ": " + events.group());
+            }
         }
         assertTrue(found >= 12, "the pattern no longer finds the events: " + found);
     }

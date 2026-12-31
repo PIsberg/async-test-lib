@@ -85,29 +85,29 @@ class TelemetryBridgeTest {
     private static final long POOL = 800_003L;
 
     private static void started(TelemetryBridge bridge, long parent, long child) {
-        bridge.onEvent(parent, TelemetryRegistry.THREAD_STARTING, false, child);
+        bridge.onEvent(parent, HandOffEvents.THREAD_STARTING, false, child);
     }
 
     private static void submitted(TelemetryBridge bridge, long submitter, long token) {
-        bridge.onEvent(submitter, TelemetryRegistry.TASK_SUBMITTED, false, token);
+        bridge.onEvent(submitter, HandOffEvents.TASK_SUBMITTED, false, token);
     }
 
     private static void taskStarted(TelemetryBridge bridge, long thread, long token) {
-        bridge.onEvent(thread, TelemetryRegistry.TASK_STARTED, false, token);
+        bridge.onEvent(thread, HandOffEvents.TASK_STARTED, false, token);
     }
 
     private static void taskEnded(TelemetryBridge bridge, long thread) {
-        bridge.onEvent(thread, TelemetryRegistry.TASK_ENDED, false, 0L);
+        bridge.onEvent(thread, HandOffEvents.TASK_ENDED, false, 0L);
     }
 
     /** A task start that says how many handed tasks the thread was already running (#834). */
     private static void taskStarted(TelemetryBridge bridge, long thread, long token, int depth) {
-        bridge.onEvent(thread, TelemetryRegistry.TASK_STARTED, false, token, false, depth);
+        bridge.onEvent(thread, HandOffEvents.TASK_STARTED, false, token, false, depth);
     }
 
     /** A task end that says how many handed tasks the thread is still running (#834). */
     private static void taskEnded(TelemetryBridge bridge, long thread, int depthAfter) {
-        bridge.onEvent(thread, TelemetryRegistry.TASK_ENDED, false, 0L, false, depthAfter);
+        bridge.onEvent(thread, HandOffEvents.TASK_ENDED, false, 0L, false, depthAfter);
     }
 
     /** {@return whether {@code thread}'s access reached the bridge's validator} */
@@ -1064,22 +1064,22 @@ class TelemetryBridgeTest {
         try (TelemetryBridge bridge =
                      TelemetryBridge.activate(av, Set.of(WORKER_A, WORKER_B, WORKER_C, WORKER_D))) {
             av.markInvocationStart();
-            bridge.onEvent(WORKER_A, TelemetryRegistry.OWNERSHIP_OFFERED, false, 0L, false,
+            bridge.onEvent(WORKER_A, HandOffEvents.OWNERSHIP_OFFERED, false, 0L, false,
                     Integer.MIN_VALUE, chunk, false, 0, 0, queue);
-            bridge.onEvent(WORKER_C, TelemetryRegistry.OWNERSHIP_DRAINED, false, 0L, false,
+            bridge.onEvent(WORKER_C, HandOffEvents.OWNERSHIP_DRAINED, false, 0L, false,
                     Integer.MIN_VALUE, queue, false, 0, 0, queue);
-            bridge.onEvent(WORKER_B, TelemetryRegistry.OWNERSHIP_TAKEN, false, 0L, false,
+            bridge.onEvent(WORKER_B, HandOffEvents.OWNERSHIP_TAKEN, false, 0L, false,
                     Integer.MIN_VALUE, chunk, false, 0, 0, queue);
             bridge.onEvent(WORKER_B, field, true, 0L, false, Integer.MIN_VALUE, chunk, false,
                     0, 0, 0);
             bridge.onEvent(WORKER_C, field, true, 0x1111L, false, Integer.MIN_VALUE, chunk,
                     false, 0, 0, 0);
-            bridge.onEvent(WORKER_D, TelemetryRegistry.OWNERSHIP_TAKEN, false, 0L, false,
+            bridge.onEvent(WORKER_D, HandOffEvents.OWNERSHIP_TAKEN, false, 0L, false,
                     Integer.MIN_VALUE, chunk, false, 0, 0, queue);
             bridge.onEvent(WORKER_D, field, true, 0L, false, Integer.MIN_VALUE, chunk, false,
                     0, 0, 0);
             av.markInvocationStart();
-            bridge.onEvent(WORKER_B, TelemetryRegistry.OWNERSHIP_TAKEN, false, 0L, false,
+            bridge.onEvent(WORKER_B, HandOffEvents.OWNERSHIP_TAKEN, false, 0L, false,
                     Integer.MIN_VALUE, chunk, false, 0, 0, queue);
             bridge.onEvent(WORKER_B, field, true, 0L, false, Integer.MIN_VALUE, chunk, false,
                     0, 0, 0);
@@ -1100,20 +1100,20 @@ class TelemetryBridgeTest {
         try (TelemetryBridge bridge =
                      TelemetryBridge.activate(av, Set.of(WORKER_A, WORKER_B, WORKER_C, WORKER_D))) {
             av.markInvocationStart();
-            bridge.onEvent(WORKER_A, TelemetryRegistry.OWNERSHIP_OFFERED, false, 0L, false,
+            bridge.onEvent(WORKER_A, HandOffEvents.OWNERSHIP_OFFERED, false, 0L, false,
                     Integer.MIN_VALUE, chunk, false, 0, 0, queue);
-            bridge.onEvent(WORKER_B, TelemetryRegistry.OWNERSHIP_TAKEN, false, 0L, false,
+            bridge.onEvent(WORKER_B, HandOffEvents.OWNERSHIP_TAKEN, false, 0L, false,
                     Integer.MIN_VALUE, chunk, false, 0, 0, queue);
             bridge.onEvent(WORKER_B, field, true, 0L, false, Integer.MIN_VALUE, chunk, false,
                     0, 0, 0);
             bridge.onEvent(lateWriter, field, true, 0x1111L, false, Integer.MIN_VALUE, chunk,
                     false, 0, 0, 0);
-            bridge.onEvent(WORKER_D, TelemetryRegistry.OWNERSHIP_TAKEN, false, 0L, false,
+            bridge.onEvent(WORKER_D, HandOffEvents.OWNERSHIP_TAKEN, false, 0L, false,
                     Integer.MIN_VALUE, chunk, false, 0, 0, queue);
             bridge.onEvent(WORKER_D, field, true, 0L, false, Integer.MIN_VALUE, chunk, false,
                     0, 0, 0);
             av.markInvocationStart();
-            bridge.onEvent(WORKER_B, TelemetryRegistry.OWNERSHIP_TAKEN, false, 0L, false,
+            bridge.onEvent(WORKER_B, HandOffEvents.OWNERSHIP_TAKEN, false, 0L, false,
                     Integer.MIN_VALUE, chunk, false, 0, 0, queue);
             bridge.onEvent(WORKER_B, field, true, 0L, false, Integer.MIN_VALUE, chunk, false,
                     0, 0, 0);

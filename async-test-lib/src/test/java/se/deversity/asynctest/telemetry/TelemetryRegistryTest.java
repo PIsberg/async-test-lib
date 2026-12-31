@@ -26,13 +26,13 @@ class TelemetryRegistryTest {
         TelemetryRegistry.start();
         
         // Use reflection to check if the RUNNING flag is true.
-        Field runningField = TelemetryRegistry.class.getDeclaredField("RUNNING");
+        Field runningField = TelemetryDrain.class.getDeclaredField("RUNNING");
         runningField.setAccessible(true);
         AtomicBoolean running = (AtomicBoolean) runningField.get(null);
         assertTrue(running.get());
 
         // Verify shutdownHook is registered.
-        Field hookField = TelemetryRegistry.class.getDeclaredField("shutdownHook");
+        Field hookField = TelemetryDrain.class.getDeclaredField("shutdownHook");
         hookField.setAccessible(true);
         Thread hook = (Thread) hookField.get(null);
         assertNotNull(hook);

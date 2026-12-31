@@ -112,14 +112,14 @@
     </Match>
 
     <!-- ================================================================
-         TelemetryRegistry static-field null-outs in stop() — guarded by
+         TelemetryDrain static-field null-outs in stop() — guarded by
          the RUNNING CAS gate, which serializes start/stop transitions.
          SpotBugs flags the read-then-null-assign as classic lazy-init,
          but only one thread can ever pass the gate per transition.
          ================================================================ -->
     <Match>
         <Bug pattern="LI_LAZY_INIT_STATIC"/>
-        <Class name="se.deversity.asynctest.telemetry.TelemetryRegistry"/>
+        <Class name="se.deversity.asynctest.telemetry.TelemetryDrain"/>
     </Match>
 
     <!-- ================================================================
