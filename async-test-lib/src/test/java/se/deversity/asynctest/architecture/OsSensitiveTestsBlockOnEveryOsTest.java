@@ -73,6 +73,17 @@ class OsSensitiveTestsBlockOnEveryOsTest {
         }
     }
 
+    @Test
+    @DisplayName("#2364: the job compiles without C2, under which Temurin 21.0.13 rejected correct code")
+    void theJobCompilesWithoutC2() {
+        String body = String.join("\n", jobLines());
+        int step = body.indexOf("- name: Run the OS-sensitive tests");
+        assertTrue(step >= 0, "no step runs the OS-sensitive tests:\n" + body);
+        assertTrue(body.substring(step, body.indexOf("- name:", step + 1)).contains("MAVEN_OPTS: -XX:TieredStopAtLevel=1"),
+                "with C2 this job failed 6 times of 6 on a source that every other job compiled (#2364). Take the "
+                        + "setting out only after the job passed three times without it on a newer JDK 21:\n" + body);
+    }
+
     /** {@return the lines of the {@code os-sensitive} job, up to the next job} */
     private static List<String> jobLines() {
         List<String> lines = read(repoRoot().resolve(WORKFLOW));

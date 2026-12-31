@@ -589,6 +589,11 @@ jobs:
 
       - name: Run the OS-sensitive tests
         # Quoted for PowerShell, which runs this step on Windows (#899).
+        env:
+          # Maven's JVM runs javac. With C2 on, Temurin 21.0.13 on this runner rejected correct code,
+          # 6 times of 6, with an inference error in a line no commit had touched; with C2 off,
+          # another collector or no class data sharing it compiled (#2364). As fast as before.
+          MAVEN_OPTS: -XX:TieredStopAtLevel=1
         run: mvn -pl async-test-lib test "-Dgroups=os-sensitive" "-Djacoco.skip=true"
 
       - name: Check skipped tests against the baseline
