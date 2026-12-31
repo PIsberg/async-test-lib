@@ -1226,7 +1226,7 @@ class NonAtomicConcurrentMapUpdateDetectorTest {
         var rooms = new ConcurrentHashMap<String, java.util.Set<String>>();
         // Workers live one round each, as @AsyncTest's do: far more threads join the key over a run
         // than any one collection's marks keep, and every rejoin must still be seen.
-        for (int round = 0; round < NonAtomicConcurrentMapUpdateDetector.MAX_MARKS + 50; round++) {
+        for (int round = 0; round < LostMembers.MAX_MARKS + 50; round++) {
             java.util.Set<String> set = ConcurrentHashMap.newKeySet();
             rooms.put("lobby", set);
             String member = "j" + round;
@@ -1252,7 +1252,7 @@ class NonAtomicConcurrentMapUpdateDetectorTest {
     void uncheckedAddsStayCountedPastManyShortLivedThreads() throws InterruptedException {
         var d = new NonAtomicConcurrentMapUpdateDetector();
         var rooms = new ConcurrentHashMap<String, java.util.Set<String>>();
-        int rounds = NonAtomicConcurrentMapUpdateDetector.MAX_MARKS + 50;
+        int rounds = LostMembers.MAX_MARKS + 50;
         for (int round = 0; round < rounds; round++) {
             rooms.put("lobby", ConcurrentHashMap.newKeySet());
             try (Worker joiner = new Worker("joiner-" + round)) {
@@ -1718,7 +1718,7 @@ class NonAtomicConcurrentMapUpdateDetectorTest {
     void everyRoomIsReportedPastTheNamedMembersCap() throws InterruptedException {
         var d = new NonAtomicConcurrentMapUpdateDetector();
         var rooms = new ConcurrentHashMap<String, java.util.Set<String>>();
-        int roomCount = NonAtomicConcurrentMapUpdateDetector.MAX_LOST_SHOWN + 2;
+        int roomCount = LostMembers.MAX_LOST_SHOWN + 2;
         for (int i = 0; i < roomCount; i++) {
             rooms.put("room-" + i, ConcurrentHashMap.newKeySet());
             loseOneJoin(d, rooms, "room-" + i, "j" + i, "joiner-" + i);
@@ -1736,7 +1736,7 @@ class NonAtomicConcurrentMapUpdateDetectorTest {
     void aRoomLosingMoreThanItNamesSaysSo() throws InterruptedException {
         var d = new NonAtomicConcurrentMapUpdateDetector();
         var rooms = new ConcurrentHashMap<String, java.util.Set<String>>();
-        int lost = NonAtomicConcurrentMapUpdateDetector.MAX_LOST_SHOWN + 2;
+        int lost = LostMembers.MAX_LOST_SHOWN + 2;
         for (int i = 0; i < lost; i++) {
             rooms.put("lobby", ConcurrentHashMap.newKeySet());
             loseOneJoin(d, rooms, "lobby", "j" + i, "joiner-" + i);
@@ -1809,7 +1809,7 @@ class NonAtomicConcurrentMapUpdateDetectorTest {
         var kept = new ArrayList<java.util.Set<String>>();
         on("filler", () -> {
             read(d, rooms, "lobby");
-            for (int i = 1; i <= NonAtomicConcurrentMapUpdateDetector.MAX_HELD_VALUES; i++) {
+            for (int i = 1; i <= LostMembers.MAX_HELD_VALUES; i++) {
                 java.util.Set<String> s = ConcurrentHashMap.newKeySet();
                 kept.add(s); // held strongly here, so no entry is collected
                 d.agentValueSeen(rooms, "filler-" + i, s);
@@ -1817,7 +1817,7 @@ class NonAtomicConcurrentMapUpdateDetectorTest {
         });
         loseOneJoin(d, rooms, "lobby", "j", "joiner");
         assertTrue(d.analyze().toString().contains("1 collection(s) were not followed"), d.analyze()::toString);
-        assertEquals(NonAtomicConcurrentMapUpdateDetector.MAX_HELD_VALUES, kept.size());
+        assertEquals(LostMembers.MAX_HELD_VALUES, kept.size());
     }
 
     @Test

@@ -309,7 +309,7 @@ class NonAtomicConcurrentMapUpdateEdgesTest {
     void moreThreadsThanItFollows() throws InterruptedException {
         Set<Object> members = ConcurrentHashMap.newKeySet();
         List<Thread> kept = new ArrayList<>();
-        for (int i = 0; i < NonAtomicConcurrentMapUpdateDetector.MAX_MARKS; i++) {
+        for (int i = 0; i < LostMembers.MAX_MARKS; i++) {
             Thread reader = new Thread(() -> detector.agentValueSeen(map, "room", members), "reader-" + i);
             kept.add(reader); // a mark is by thread, and lives as long as it
             reader.start();
@@ -327,7 +327,7 @@ class NonAtomicConcurrentMapUpdateEdgesTest {
         on("leaver", () -> detector.agentValueUnlinked(map, "room", members, List.of(), started));
 
         assertFalse(detector.analyze().hasIssues(), detector.analyze().toString());
-        assertEquals(NonAtomicConcurrentMapUpdateDetector.MAX_MARKS, kept.size());
+        assertEquals(LostMembers.MAX_MARKS, kept.size());
     }
 
     private void loseAMember(Object readUnder, Object removedUnder, Object member) throws InterruptedException {
