@@ -92,6 +92,24 @@ class LinearizabilityScenarioShrinkTest {
         assertEquals(3, message.split("How the round ran", -1).length, "the round's own and the shrunk one's: " + message);
     }
 
+    /** One switch inside an increment is enough, and a second one leaves the reader to find out which of them did it (#1720). */
+    @Test
+    void theShrunkScenarioHasNoSwitchToSpare() throws Throwable {
+        int failures = 0;
+        for (long seed = 1; seed <= 64 && failures < 8; seed++) {
+            OperationHistory<ReadPointWriteCounter> history = history();
+            AsyncTestRunner.run(controlled(seed), () -> history.generate(6));
+            try {
+                history.assertLinearizable(COUNTER);
+            } catch (AssertionError e) {
+                failures++;
+                String shrunk = e.getMessage().substring(e.getMessage().indexOf("drawn operations still fail"));
+                assertTrue(shrunk.contains("(2 switches, 1 in the middle of a thread's work)"), "seed " + seed + ": " + shrunk);
+            }
+        }
+        assertEquals(8, failures, "too few of the seeds 1 to 64 lost an update");
+    }
+
     /** Breaks only when two walks alternate four steps, which takes a worker switched out twice (#2111). */
     static final class Alternation {
         private final StringBuffer steps = new StringBuffer();
@@ -130,6 +148,8 @@ class LinearizabilityScenarioShrinkTest {
         }
         assertTrue(message != null, "no seed in 1..3000 alternated four steps at depth 4");
         assertTrue(message.contains("2 of the 2 drawn operations still fail"), message);
+        assertTrue(Pattern.compile("scheduleDepth = 4.*\\([34] switches, ", Pattern.DOTALL).matcher(
+                message.substring(message.indexOf("drawn operations"))).find(), "four steps in turn take three switches: " + message);
     }
 
     @Test

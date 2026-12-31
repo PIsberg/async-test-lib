@@ -284,6 +284,15 @@ operations left out and reports the smallest one that still fails, under a line 
 Below it stands who ran when in the smallest scenario (#2337), with the place each worker was paused at. Every re-run has a
 controlled schedule, so it is there even when the run that found the failure had none.
 
+The thread switches are shrunk too (#1720). The seed that lost an update often switched once more than that took, and the reader
+had to work out which switch it was. So the smallest scenario is run again under 64 seeds at each `scheduleDepth` from 2 to the
+round's, and of the runs that fail the one with the fewest switches is shown, with its seed and, when it is not the default, its
+depth. The search ends at one switch more than the workers need to run one after the other. In 12 failing runs of a counter it had
+nothing to do in 10 and took 2 and 31 runs in the others, where the operations took between about 120 and 1,250. It tries seeds and removes no
+switch from a schedule, so a failure that needs a rare one keeps the switches it was found with. A scenario that
+`assertLinearizableForAllScenarios` finds gets the same treatment. A body that records with `call` is not run again, so its round
+is shown as it ran.
+
 Each attempt is one `AsyncTestRunner.run` of a probe history holding the same declared operations,
 with `controlledSchedule = true`, one round, and only the workers the candidate uses, so the user's
 history records nothing and a subset under a seed replays one interleaving. The search is delta

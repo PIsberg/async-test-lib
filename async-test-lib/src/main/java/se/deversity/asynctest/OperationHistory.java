@@ -304,7 +304,7 @@ public final class OperationHistory<S> {
             for (int i = 0; i < SCHEDULES_PER_CANDIDATE && runs[0] < MAX_SHRINK_RUNS; i++) {
                 long seed = log.seed + i * 0x9E3779B97F4A7C15L;
                 runs[0]++;
-                RoundLog replayed = failureWhenReplayed(subset, log, seed, check);
+                RoundLog replayed = replayFailure(replayOf(subset), seed, log.scheduleDepth, log.licenseMockMode, check);
                 if (replayed != null) {
                     failing.set(0, replayed);
                     return true;
@@ -348,9 +348,10 @@ public final class OperationHistory<S> {
                 parts = Math.min(minimal.size(), parts * 2);
             }
         }
+        RoundLog shown = withFewestSwitches(replayOf(minimal), failing.get(0), check);
         StringBuilder sb = new StringBuilder("Shrunk by re-running the drawn scenario under the round's seed and a "
                 + "controlled schedule: ").append(minimal.size()).append(" of the ").append(all.size())
-                .append(" drawn operations still fail, under replaySeed = ").append(failing.get(0).seed).append("L");
+                .append(" drawn operations still fail, under ").append(seedOf(shown));
         if (runs[0] >= MAX_SHRINK_RUNS) {
             sb.append(" (the search stopped after ").append(MAX_SHRINK_RUNS).append(" runs)");
         }
@@ -364,7 +365,35 @@ public final class OperationHistory<S> {
         }
         byWorker.forEach((slot, ops) -> sb.append("\n  worker ").append(slot).append(": ")
                 .append(String.join(", ", ops)));
-        return sb.append(failing.get(0).interleaving()).toString();
+        return sb.append(shown.interleaving()).toString();
+    }
+
+    /**
+     * {@return the round in which {@code replay} fails with the fewest changes of thread, of {@code found} and those under
+     * {@value #SCHEDULES_PER_CANDIDATE} seeds at each depth up to its own (#1720)} The seed that found a failure often
+     * switches more than the failure needs, and the reader then has to work out which switch it was. The lowest depth goes
+     * first, since a schedule there makes the fewest switches of its own, and the search ends when none is left to spare.
+     */
+    private RoundLog withFewestSwitches(Map<Integer, List<Drawn>> replay, RoundLog found, Consumer<RoundLog> check) {
+        RoundLog fewest = found;
+        for (int depth = Math.min(2, found.scheduleDepth); depth <= found.scheduleDepth; depth++) { // at depth 1 it makes none
+            for (int i = 0; i < SCHEDULES_PER_CANDIDATE; i++) {
+                if (fewest.switches() <= replay.size()) {
+                    return fewest; // each worker once and one of them twice: less is one worker after the other
+                }
+                RoundLog replayed = replayFailure(replay, found.seed + i * 0x9E3779B97F4A7C15L, depth, found.licenseMockMode, check);
+                if (replayed != null && replayed.replays() && replayed.switches() < fewest.switches()) {
+                    fewest = replayed;
+                }
+            }
+        }
+        return fewest;
+    }
+
+    /** {@return what a re-run needs to repeat the schedule of {@code round}, as the annotation has it} */
+    private static String seedOf(RoundLog round) {
+        return "replaySeed = " + round.seed + "L"
+                + (round.scheduleDepth == ControlledSchedule.DEPTH ? "" : ", scheduleDepth = " + round.scheduleDepth);
     }
 
     /** {@return the list cut into {@code parts} contiguous pieces, as even as they come} */
@@ -381,8 +410,8 @@ public final class OperationHistory<S> {
         return out;
     }
 
-    /** {@return the one round of a probe run that performs {@code steps} when {@code check} fails it, or {@code null}} */
-    private @Nullable RoundLog failureWhenReplayed(List<Step> steps, RoundLog failing, long seed, Consumer<RoundLog> check) {
+    /** {@return {@code steps} by worker, in their order, for a probe run to perform} */
+    private static Map<Integer, List<Drawn>> replayOf(List<Step> steps) {
         // Only the workers the candidate uses, renumbered from 0: an idle worker still takes part in
         // the schedule's priorities, so leaving it in changes which interleavings a seed reaches.
         Map<Integer, List<Drawn>> bySlot = new java.util.TreeMap<>();
@@ -393,7 +422,7 @@ public final class OperationHistory<S> {
         for (List<Drawn> ops : bySlot.values()) {
             replay.put(replay.size(), ops);
         }
-        return replayFailure(replay, seed, failing.scheduleDepth, failing.licenseMockMode, check);
+        return replay;
     }
 
     /**
@@ -632,16 +661,35 @@ public final class OperationHistory<S> {
         for (long seed = 1; seed <= schedules; seed++) {
             ScenarioFailure failure = scenarioFailure(renumbered, seed, check);
             if (failure != null) {
+                String under = "replaySeed = " + seed + "L";
+                String ran = "";
                 Throwable cause = failure.cause();
-                throw new AssertionError("An enumerated scenario " + failure.verdict() + ", under replaySeed = "
-                        + seed + "L, searching smallest first:" + describeScenario(replay, choices) + "\n\n"
-                        + (cause.getMessage() != null ? cause.getMessage() : cause.toString()) + failure.interleaving(), cause);
+                RoundLog round = failure.round();
+                if (round != null) {
+                    RoundLog shown = withFewestSwitches(renumbered, round, check);
+                    cause = failureOf(shown, check);
+                    under = seedOf(shown);
+                    ran = shown.interleaving();
+                }
+                throw new AssertionError("An enumerated scenario " + failure.verdict() + ", under " + under
+                        + ", searching smallest first:" + describeScenario(replay, choices) + "\n\n"
+                        + (cause.getMessage() != null ? cause.getMessage() : cause.toString()) + ran, cause);
             }
         }
     }
 
-    /** How an enumerated scenario's run failed, what it failed with, and who ran when in it or "". */
-    private record ScenarioFailure(String verdict, Throwable cause, String interleaving) {
+    /** {@return what {@code check} says of {@code round}, which it has failed before} */
+    private static Throwable failureOf(RoundLog round, Consumer<RoundLog> check) {
+        try {
+            check.accept(round);
+        } catch (NotLinearizable again) {
+            return again;
+        }
+        throw new IllegalStateException("the check passed a round it had failed");
+    }
+
+    /** How an enumerated scenario's run failed, and with what; {@code round} is the one that is not linearizable. */
+    private record ScenarioFailure(String verdict, Throwable cause, @Nullable RoundLog round) {
     }
 
     /** {@return how the one run of {@code replay} under {@code seed} failed, or {@code null} when it passed} */
@@ -651,15 +699,15 @@ public final class OperationHistory<S> {
         try {
             probe = runProbe(replay, seed, ControlledSchedule.DEPTH, false);
         } catch (Throwable runFailed) { // NOPMD - whatever ends the run is the scenario's failure (#1493)
-            return new ScenarioFailure("failed to run", runFailed, "");
+            return new ScenarioFailure("failed to run", runFailed, null);
         }
         for (RoundLog log : probe.rounds.values()) {
             try {
                 check.accept(log);
             } catch (NotLinearizable fails) {
-                return new ScenarioFailure("is not linearizable", fails, log.interleaving());
+                return new ScenarioFailure("is not linearizable", fails, log);
             } catch (AssertionError undecided) {
-                return new ScenarioFailure("could not be checked", undecided, "");
+                return new ScenarioFailure("could not be checked", undecided, null);
             }
         }
         return null;
@@ -1133,6 +1181,18 @@ public final class OperationHistory<S> {
         /** {@return what the round's controlled schedule did, or {@code null} for a round the machine interleaved} */
         ControlledSchedule.@Nullable Summary schedule() {
             return round == null ? null : round.schedule();
+        }
+
+        /** {@return how often the round went from one thread to another; {@code Integer.MAX_VALUE} when nobody counted} */
+        int switches() {
+            ControlledSchedule.Summary schedule = schedule();
+            return schedule == null ? Integer.MAX_VALUE : schedule.switches();
+        }
+
+        /** {@return whether the round's seed brings back everything that happened in it} */
+        boolean replays() {
+            ControlledSchedule.Summary schedule = schedule();
+            return schedule != null && schedule.escapes() == 0 && schedule.outside() == 0;
         }
 
         /** {@return a paragraph that says who ran when in the round (#2337), or "" for a round the machine interleaved} */

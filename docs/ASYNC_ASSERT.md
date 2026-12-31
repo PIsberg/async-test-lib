@@ -343,7 +343,8 @@ that scenario too, as long as the round's operations reach scheduling points. Wh
 fails, `assertLinearizable` also re-runs its scenario with operations left out and adds the smallest
 one that still fails, per worker, with the seed that reproduces it: often two operations out of
 dozens. It re-runs them under a controlled schedule, so it can say who ran when in the smallest one
-(1.18.0+), whether or not the test sets `controlledSchedule`. To try every small scenario instead
+(1.18.0+), whether or not the test sets `controlledSchedule`, and it looks for the schedule that
+fails with the fewest switches between threads. To try every small scenario instead
 of the ones a seed draws, call
 `HISTORY.assertLinearizableForAllScenarios(spec, workers, operationsPerWorker)` from a plain test
 or `@AfterAll`: it runs each, smallest first, under a controlled schedule and several seeds, and
