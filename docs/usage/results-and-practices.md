@@ -84,6 +84,29 @@ a thread that an earlier round left running counts too, once it reaches a woven 
 `runner.schedule.round` event at DEBUG carries the same counts as `escapes=` and `outside=`, and `fallbacks=`, the
 times every ready worker waited on a lock the schedule saw held, so it ran one of them anyway.
 
+#### Reading the interleaving
+
+Below its seed, a failed controlled round says who ran when (1.18.0+, #2337), so you can often see the race before you replay it:
+
+```
+[AsyncTest] How the round ran, one thread at a time (2 switches, 1 in the middle of a thread's work):
+  1. async-test-worker-2: 2 points, paused at Account.withdraw(Account.java:31)
+  2. async-test-worker-1: 2 points, ran to its end
+  3. async-test-worker-2: 0 points, ran to its end
+```
+
+Each line is a stretch in which one thread ran and nobody else did, with the scheduling points it came to. A thread stops at a point
+before it does what is there: here worker 2 had read the balance and was stopped at line 31 with the write still to do. Worker 1
+withdrew in between, and worker 2 then wrote what it had worked out from the old balance. The lines to look at are those that say
+`paused`: there the thread could have gone on, and the schedule put another one in between. It does so at `scheduleDepth - 1` random
+points at most, where a thread it ranks higher can go on again or has just started, and where one thread passes 1,000 points in a row. At the other stops the thread had to wait: `waited for a lock`, `waited for a thread or task it had started`, `waited at a rendezvous`.
+`left the schedule` marks one that blocked where the schedule does not see it.
+
+- A round that says `none in the middle of a thread's work` ran its bodies in turn, or changed hands only where they waited: then the order alone is enough to fail.
+- Of a round with more than 40 stretches the first and the last 20 are printed.
+- What a thread did after it left the schedule, and work on threads the schedule does not control, is not in the list. The replay line above counts both.
+- A controlled run that timed out prints its last round the same way.
+
 #### Repeating the whole run
 
 A round's seed replays that round. It cannot bring back a failure that needs what earlier rounds left

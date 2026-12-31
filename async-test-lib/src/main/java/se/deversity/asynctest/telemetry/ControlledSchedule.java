@@ -24,7 +24,6 @@ import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.locks.Condition;
 import java.util.concurrent.locks.Lock;
 import java.util.concurrent.locks.ReentrantLock;
-import java.util.concurrent.locks.ReentrantReadWriteLock;
 
 /**
  * One round's controlled schedule: the round's workers run one at a time, and the one that runs
@@ -142,7 +141,7 @@ public final class ControlledSchedule {
     private record LetGo(int slot, Object held, int holds) {}
 
     /** OUTSIDE: waiting in a wait the library runs, such as a rendezvous, and not escaped (#1021). */
-    private enum Status { ABSENT, READY, RUNNING, ESCAPED, OUTSIDE, DONE }
+    enum Status { ABSENT, READY, RUNNING, ESCAPED, OUTSIDE, DONE }
 
     private static final class Worker {
         final ControlledSchedule schedule;
@@ -257,7 +256,7 @@ public final class ControlledSchedule {
     private int last = -1;
     private int streak;
     private long steps;
-    private int switches;
+    private final Turns turns = new Turns();
     private int escapes;
     private int fallbacks;
     /** Pieces of the run's work beside the round, started in it (#2297) or left over (#2308). No grant reads it. Lock held. */
@@ -894,10 +893,37 @@ public final class ControlledSchedule {
     public Summary summary() {
         lock.lock();
         try {
-            return new Summary(seed, steps, switches, escapes, fallbacks, outside);
+            return new Summary(seed, steps, turns.switches(), escapes, fallbacks, outside);
         } finally {
             lock.unlock();
         }
+    }
+
+    /**
+     * {@return who ran when in the round, one line for each stretch in which one thread ran alone, with where and why it
+     * stopped, or {@code null} when no thread ran after another} It says what ran inside the schedule: not what an escaped
+     * worker did meanwhile, nor work on other threads.
+     *
+     * @since 1.18.0
+     */
+    public @Nullable String interleaving() {
+        lock.lock();
+        try {
+            return last < 0 ? null : turns.describe(threadOf(last), whyStopped(last), steps);
+        } finally {
+            lock.unlock();
+        }
+    }
+
+    /** {@return the thread of {@code slot}, or {@code null} for a task that none has begun} */
+    private @Nullable Thread threadOf(int slot) {
+        Worker worker = slots[slot];
+        return worker == null ? children[slot] : worker.thread;
+    }
+
+    private Turns.Stop whyStopped(int slot) {
+        return Turns.Stop.of(status[slot], blockedOnMonitor(slot) || (pending[slot] != null && !canProceed(slot)),
+                awaitsUnfinished(slot));
     }
 
     private void step(Worker worker, @Nullable Object acquiring) {
@@ -965,6 +991,8 @@ public final class ControlledSchedule {
                 // and the grant waits for them all to be back.
                 if (!lastOut) {
                     grant();
+                } else {
+                    turns.stops(worker.thread, Turns.Stop.OUTSIDE, steps);
                 }
             }
         } finally {
@@ -1457,7 +1485,7 @@ public final class ControlledSchedule {
         while (holds.hasNext()) {
             Map.Entry<Object, int[]> hold = holds.next();
             Object held = hold.getKey();
-            if (hold.getValue()[0] == slot && !heldByCallingThread(held)) {
+            if (hold.getValue()[0] == slot && !LockFacts.heldByCallingThread(held)) {
                 holds.remove();                 // an IdentityHashMap entry is invalid after this
                 if (dropped == null) {
                     dropped = new ArrayList<>();
@@ -1518,24 +1546,10 @@ public final class ControlledSchedule {
         LockInfo waitedOn = info == null ? null : info.getLockInfo();
         for (Map.Entry<Object, int[]> hold : owners.entrySet()) {
             Object held = hold.getKey();
-            if (hold.getValue()[0] == slot && (held instanceof Lock ? isFree(held) : isMonitor(held, waitedOn))) {
+            if (hold.getValue()[0] == slot && (held instanceof Lock ? LockFacts.isFree(held) : LockFacts.isMonitor(held, waitedOn))) {
                 letGo.add(new LetGo(slot, held, hold.getValue()[1]));
             }
         }
-    }
-
-    private static boolean isMonitor(Object held, @Nullable LockInfo info) {
-        return info != null && System.identityHashCode(held) == info.getIdentityHashCode()
-                && held.getClass().getName().equals(info.getClassName());
-    }
-
-    /** Whether nobody holds {@code lock}, as far as it can be asked: a write lock says so only in its text. */
-    private static boolean isFree(Object lock) {
-        if (lock instanceof ReentrantLock reentrant) {
-            return !reentrant.isLocked();
-        }
-        return lock.getClass() == ReentrantReadWriteLock.WriteLock.class
-                && lock.toString().endsWith("[Unlocked]");
     }
 
     /**
@@ -1550,22 +1564,12 @@ public final class ControlledSchedule {
             LetGo hold = gone.next();
             if (hold.slot() == slot) {
                 gone.remove();
-                if (heldByCallingThread(hold.held())) {
+                if (LockFacts.heldByCallingThread(hold.held())) {
                     displaceWaiter(slot, hold.held());
                     owners.put(hold.held(), new int[] {slot, hold.holds()});
                 }
             }
         }
-    }
-
-    private static boolean heldByCallingThread(Object held) {
-        if (held instanceof ReentrantLock reentrant) {
-            return reentrant.isHeldByCurrentThread();
-        }
-        if (held instanceof ReentrantReadWriteLock.WriteLock write) {
-            return write.isHeldByCurrentThread();
-        }
-        return held instanceof Lock || Thread.holdsLock(held);
     }
 
     /** Records one hold of {@code held} by {@code slot} fewer, if it has one. Lock held. */
@@ -1766,6 +1770,11 @@ public final class ControlledSchedule {
                 fallbacks++;
             }
         }
+        if (best == last) {
+            turns.goesOn();
+        } else if (last >= 0) {
+            turns.stops(threadOf(last), whyStopped(last), steps);
+        }
         running = best;
         acknowledged = false;
         grantedHold = null;
@@ -1781,9 +1790,7 @@ public final class ControlledSchedule {
             joining[best] = -1;
             status[best] = Status.RUNNING;
             if (best != last) {
-                if (last >= 0) {
-                    switches++;
-                }
+                turns.next(steps);
                 last = best;
                 streak = 0;
             }
@@ -1848,7 +1855,7 @@ public final class ControlledSchedule {
         for (Map.Entry<Object, int[]> hold : owners.entrySet()) {
             Object held = hold.getKey();
             int holder = hold.getValue()[0];
-            if (!(held instanceof Lock) && isMonitor(held, wanted)
+            if (!(held instanceof Lock) && LockFacts.isMonitor(held, wanted)
                     && holder != slot && status[holder] == Status.READY && !blockedOnMonitor(holder)) {
                 monitor = held;
                 break;

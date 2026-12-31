@@ -339,22 +339,22 @@ final class RunReporter {
      * on the success path: a test that already failed does not need a second, synthetic
      * failure from detector findings on top of its own. The caller quiesces the workers first.
      *
+     * @param schedule    the schedule of the failed round, which says who ran when in it (#2337), or {@code null} without one
      * @param depth       the controlled schedule's depth, which the seed's line names when it is not the default
      * @param runSeedHint the line about the run's seed, or {@code null} when the round's is enough
      * @return what listeners threw while the reports were delivered, for the caller to attach to
      *         the failure it throws as suppressed, so the run's own failure stays the failure (#1579)
      */
     static List<AssertionError> reportFailure(Throwable failure, long seed,
-                                      ControlledSchedule.@Nullable Summary schedule, int depth,
+                                      @Nullable ControlledSchedule schedule, int depth,
                                       @Nullable String runSeedHint,
                                       Phase2Analysis phase2Analysis) {
         // Surface the seed of the failing round, and say what pasting it into
         // @AsyncTest(replaySeed=N) replays: on its own only the seed's random choices, under a
         // controlled schedule the interleaving too, unless a worker escaped the schedule.
-        System.err.println(replayHint(seed, schedule, depth));
-        if (runSeedHint != null) {
-            System.err.println(runSeedHint);
-        }
+        System.err.println(replayHint(seed, schedule == null ? null : schedule.summary(), depth));
+        printLine(runSeedHint);
+        printLine(schedule == null ? null : schedule.interleaving());
         AsyncTestListenerRegistry.fireTestFailed(failure);
         return printPhase2Reports(phase2Analysis);
     }

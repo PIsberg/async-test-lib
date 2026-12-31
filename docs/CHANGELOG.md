@@ -10,6 +10,10 @@ Releases 1.13.2 and older are in [CHANGELOG-ARCHIVE.md](CHANGELOG-ARCHIVE.md).
 
 ### Added
 
+- **A failed controlled round prints who ran when** (#2337). The seed brought the interleaving back and did not say what it was, so the
+  reader had to replay it under a debugger to see which thread was stopped where. Below the replay line, the failure now lists each
+  stretch in which one thread ran alone, how many scheduling points it passed and where it stopped: paused by the schedule, waiting for
+  a lock, for a child or at a rendezvous. A controlled run that timed out lists its last round the same way. `ControlledSchedule.interleaving()` returns the text.
 - **`fields=true` without `includes=` says how much of what it wove is not yours** (#2352). An agent attached by hand with no package
   weaves the libraries around the test as well, which slows the run and can keep a race from happening. Once 200 woven classes are
   outside the test's own package, one stderr line per JVM gives the count, the package that has most of them and the `includes=` to add.
