@@ -94,7 +94,7 @@ class LibraryStateIsKeyedByIdentityTest {
             Map.entry("AtomicityValidator.java#record", OWNERSHIP),
             Map.entry("AtomicityValidator.java#everyPublishedValueWentQuiet", OWNERSHIP),
             Map.entry("AtomicityValidator.java#withdrawExclusivityFromContestedGenerations", OWNERSHIP),
-            Map.entry("AtomicityValidator.java#withoutQuestionsOfItself", "groups a round's stores by the hash "
+            Map.entry("RoundRules.java#withoutQuestionsOfItself", "groups a round's stores by the hash "
                     + "of the value stored, the only identity an event carries: a collision makes a store of "
                     + "another object count as one that names the reader, which keeps the reader's question in "
                     + "the round, so it can cost a finding on correct code and never hides one (#2292)"),
