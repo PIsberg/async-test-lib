@@ -123,6 +123,11 @@ Releases 1.13.2 and older are in [CHANGELOG-ARCHIVE.md](CHANGELOG-ARCHIVE.md).
   lock swaps an `int` from 0 to 1 and then steps it with a `get` and a `set` each time it enters again or leaves. With the agent
   attached every such step was a HIGH finding, whether the number is an `AtomicInteger` or a field behind an updater or a `VarHandle`.
   A step by a thread that did not take the number, or one that another thread's update overtakes, is reported as before.
+- **What a counter lets one thread at a time do is no longer reported when a store ends the turn, with `fields=true`** (#2292). In
+  `if (busy.getAndIncrement() == 0) { work(); busy.set(0); }` only the thread that finds the 0 works, but the next one was ordered after
+  the last only if that one had counted down again, so `work()` was reported as `mixed read/write compound access`. The same went for a
+  counter moved by `updateAndGet` and for one in an `AtomicIntegerArray` or `AtomicLongArray`. Work that is done after the store, or by a
+  thread that did not find the 0, is reported as before.
 - **An event on a thread the test body started allocates nothing to find its run** (#2350). The run was looked up by a thread id boxed
   for each lookup: once per hook, and twice more per access of a shared instance, 24 bytes each on JDK 25. The id is now boxed once per
   thread.

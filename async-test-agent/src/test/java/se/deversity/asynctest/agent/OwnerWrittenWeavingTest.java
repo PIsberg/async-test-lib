@@ -116,6 +116,21 @@ class OwnerWrittenWeavingTest {
     }
 
     @AsyncTest(threads = 8, invocations = ROUNDS, detectAll = true, useVirtualThreads = false, timeoutMs = 60_000)
+    void aGateClearedByAStore() {
+        CODE.workOneAtATime();
+    }
+
+    @AsyncTest(threads = 8, invocations = ROUNDS, detectAll = true, useVirtualThreads = false, timeoutMs = 60_000)
+    void aLockSteppedBackFrom() {
+        CODE.stepBackLock();
+    }
+
+    @AsyncTest(threads = 8, invocations = ROUNDS, detectAll = true, useVirtualThreads = false, timeoutMs = 60_000)
+    void aGateLeftTooEarly() {
+        CODE.workAfterLettingGo();
+    }
+
+    @AsyncTest(threads = 8, invocations = ROUNDS, detectAll = true, useVirtualThreads = false, timeoutMs = 60_000)
     void aClaimOfWhatIsNotMine() {
         CODE.claimUnlessMine();
     }
@@ -137,11 +152,12 @@ class OwnerWrittenWeavingTest {
             List<Executable> checks = new ArrayList<>();
             for (String owned : List.of(".serving", ".ticketCount", ".turn", ".turnCount", ".full", ".slot", ".offered", ".parcel",
                     ".phase", ".phaseCount", ".owner", ".depth",
-                    ".reentrantCount", ".locked", ".queueCount", ".holder", ".holderCount", ".enteredBy")) {
+                    ".reentrantCount", ".locked", ".queueCount", ".holder", ".holderCount", ".enteredBy", ".workedCount",
+                    ".insideCount")) {
                 checks.add(() -> assertFalse(found.contains(owned), owned + " has one writer at a time: " + found));
             }
             for (String shared : List.of(".hastyServing", ".hastyPhase", ".busy", ".brokenCount", ".claimant", ".firstComer",
-                    ".appointed")) {
+                    ".appointed", ".hastyCount")) {
                 checks.add(() -> assertTrue(found.contains(shared), shared + " has several writers at a time: " + found));
             }
             String steps = findings.violationsFrom("AtomicNonAtomicUpdateDetector").toString();

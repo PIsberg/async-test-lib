@@ -3,6 +3,7 @@ package se.deversity.asynctest.telemetry;
 import org.jspecify.annotations.Nullable;
 import se.deversity.asynctest.AgentConcurrencyUtilHooks;
 import se.deversity.asynctest.diagnostics.HappensBefore;
+import se.deversity.asynctest.diagnostics.LockWords;
 
 import java.lang.invoke.VarHandle;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -91,10 +92,12 @@ final class PublishingUpdates {
         for (;;) {
             int seen = count.get();
             int next = function.applyAsInt(seen);
+            giveUpOwnership(count, next < seen);
             HappensBefore.releaseAttempted(count, TelemetryRegistry.SLOT_VALUE, seen, next);
             HappensBefore.raising(count, TelemetryRegistry.SLOT_VALUE, seen, next);
             keepLast(count, TelemetryRegistry.SLOT_VALUE, next);
             if (count.compareAndSet(seen, next)) {
+                takeOwnershipFromZero(count, seen, next > 0);
                 HappensBefore.counted(count, TelemetryRegistry.SLOT_VALUE, seen, next);
                 TelemetryRegistry.drainSwapped(count, seen, next);
                 return previous ? seen : next;
@@ -114,10 +117,12 @@ final class PublishingUpdates {
         for (;;) {
             long seen = count.get();
             long next = function.applyAsLong(seen);
+            giveUpOwnership(count, next < seen);
             HappensBefore.releaseAttempted(count, TelemetryRegistry.SLOT_VALUE, seen, next);
             HappensBefore.raising(count, TelemetryRegistry.SLOT_VALUE, seen, next);
             keepLast(count, TelemetryRegistry.SLOT_VALUE, next);
             if (count.compareAndSet(seen, next)) {
+                takeOwnershipFromZero(count, seen, next > 0);
                 HappensBefore.counted(count, TelemetryRegistry.SLOT_VALUE, seen, next);
                 TelemetryRegistry.drainSwapped(count, seen, next);
                 return previous ? seen : next;
@@ -400,9 +405,11 @@ final class PublishingUpdates {
         for (;;) {
             int seen = slots.get(index);
             int next = seen + delta;
+            giveUpSlot(slots, ReferenceSlots.element(index), seen, next);
             HappensBefore.releaseAttempted(slots, ReferenceSlots.element(index), seen, next);
             keepLast(slots, ReferenceSlots.element(index), next);
             if (slots.compareAndSet(index, seen, next)) {
+                takeSlotFromZero(slots, ReferenceSlots.element(index), seen, next);
                 return previous ? seen : next;
             }
             HappensBefore.withdrawVolatile(slots, ReferenceSlots.element(index));
@@ -414,9 +421,11 @@ final class PublishingUpdates {
         for (;;) {
             int seen = slots.get(index);
             int next = function.applyAsInt(seen);
+            giveUpSlot(slots, ReferenceSlots.element(index), seen, next);
             HappensBefore.releaseAttempted(slots, ReferenceSlots.element(index), seen, next);
             keepLast(slots, ReferenceSlots.element(index), next);
             if (slots.compareAndSet(index, seen, next)) {
+                takeSlotFromZero(slots, ReferenceSlots.element(index), seen, next);
                 return previous ? seen : next;
             }
             HappensBefore.withdrawVolatile(slots, ReferenceSlots.element(index));
@@ -428,9 +437,11 @@ final class PublishingUpdates {
         for (;;) {
             long seen = slots.get(index);
             long next = seen + delta;
+            giveUpSlot(slots, ReferenceSlots.element(index), seen, next);
             HappensBefore.releaseAttempted(slots, ReferenceSlots.element(index), seen, next);
             keepLast(slots, ReferenceSlots.element(index), next);
             if (slots.compareAndSet(index, seen, next)) {
+                takeSlotFromZero(slots, ReferenceSlots.element(index), seen, next);
                 return previous ? seen : next;
             }
             HappensBefore.withdrawVolatile(slots, ReferenceSlots.element(index));
@@ -442,9 +453,11 @@ final class PublishingUpdates {
         for (;;) {
             long seen = slots.get(index);
             long next = function.applyAsLong(seen);
+            giveUpSlot(slots, ReferenceSlots.element(index), seen, next);
             HappensBefore.releaseAttempted(slots, ReferenceSlots.element(index), seen, next);
             keepLast(slots, ReferenceSlots.element(index), next);
             if (slots.compareAndSet(index, seen, next)) {
+                takeSlotFromZero(slots, ReferenceSlots.element(index), seen, next);
                 return previous ? seen : next;
             }
             HappensBefore.withdrawVolatile(slots, ReferenceSlots.element(index));
@@ -465,10 +478,14 @@ final class PublishingUpdates {
      * bumping thread (#1317), while a counter is at zero only between two owners. It goes through the atomic's
      * own clock and not the field's releases, which keep only the last few: peers that read the zero too have
      * each released a one by then and pushed the zero's out.
+     *
+     * <p>An owner may let go with a store as well, {@code if (busy.getAndIncrement() == 0) { ...; busy.set(0); }}. The number
+     * itself remembers who did ({@link LockWords#countedFromZero}, #2292).
      */
     static void takeOwnershipFromZero(Object atomic, long seen, boolean raised) {
         if (seen == 0L && raised) {
             HappensBefore.acquire(atomic);
+            LockWords.countedFromZero(atomic, TelemetryRegistry.SLOT_VALUE);
         }
     }
 
@@ -484,6 +501,7 @@ final class PublishingUpdates {
                                  long next) {
         if (receiver != null && field != null && (seen & COUNT_BITS) == 0L && (next & COUNT_BITS) != 0L) {
             HappensBefore.acquire(HappensBefore.fieldKey(receiver, field));
+            LockWords.countedFromZero(receiver, field);
         }
     }
 

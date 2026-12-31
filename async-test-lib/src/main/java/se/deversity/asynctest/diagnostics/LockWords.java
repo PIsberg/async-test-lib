@@ -57,6 +57,24 @@ public final class LockWords {
     }
 
     /**
+     * The calling thread raised the number in {@code field} from 0 by counting, as {@code if (busy.getAndIncrement() == 0)} does. It
+     * comes after each thread that stored a 0 there once the number had been counted in: the owner that let go of it with
+     * {@code busy.set(0)} (#2292). That is all it comes after. Those that raised the number meanwhile have let go of nothing, and
+     * ordering them would hide the races of whoever bumps a statistic.
+     *
+     * @param owner the object the field belongs to; {@code null} is ignored
+     * @param field the field's name
+     * @since 1.17.0
+     */
+    @API(status = Status.INTERNAL)
+    public static void countedFromZero(@Nullable Object owner, String field) {
+        if (owner != null) {
+            ThreadClock me = HappensBefore.me();
+            HappensBefore.acquireStamp(me, HappensBefore.fieldClock(me, owner, field).countedFromZero());
+        }
+    }
+
+    /**
      * The calling thread found the 0 in {@code field} that it is about to swap a 1 for, as one takes a lock: it comes after the
      * thread that opened the field, if one did, and after none of those that held the lock since ({@link LockWord}).
      *

@@ -30,8 +30,14 @@ abstract class LockWord extends CounterKind {
     private static final AtomicLongFieldUpdater<LockWord> HOLDER =
             AtomicLongFieldUpdater.newUpdater(LockWord.class, "holder");
 
+    private static final AtomicLongFieldUpdater<LockWord> TAKER =
+            AtomicLongFieldUpdater.newUpdater(LockWord.class, "taker");
+
     private static final AtomicReferenceFieldUpdater<LockWord, Stamp> OPENED =
             AtomicReferenceFieldUpdater.newUpdater(LockWord.class, Stamp.class, "opened");
+
+    private static final AtomicReferenceFieldUpdater<LockWord, Stamp> LEFT =
+            AtomicReferenceFieldUpdater.newUpdater(LockWord.class, Stamp.class, "left");
 
     /** The id of the thread that swapped a 1 for the 0, while no thread has stored another number since; 0 for nobody. */
     private volatile long holder;
@@ -52,12 +58,29 @@ abstract class LockWord extends CounterKind {
     /** Everything published up to the last store of a 0 that let go of no lock; {@code null} before the first. */
     private volatile @Nullable Stamp opened;
 
+    /** Whether a thread has raised the number from 0 by counting, as whoever enters a drain loop does; never cleared. */
+    private volatile boolean isCounted;
+
+    /**
+     * What each thread that stored a 0 in a counted number came after by then, without what the field had published of others:
+     * those that only raised the number have let go of nothing (#2292). {@code null} before the first.
+     */
+    private volatile @Nullable Stamp left;
+
     /** What the last thread to take the lock had done by then, and nothing of earlier holders; {@code null} before the first. */
     private volatile @Nullable Stamp takenAfter;
 
     /** {@return what whoever takes the lock comes after; {@code null} for nothing} */
     final @Nullable Stamp opened() {
         return opened;
+    }
+
+    /** A thread has raised the number from 0 by counting. {@return what it comes after, {@code null} for nothing} */
+    final @Nullable Stamp countedFromZero() {
+        if (!isCounted) {
+            isCounted = true;
+        }
+        return left;
     }
 
     /** {@return whether {@code thread} took the lock, and the field holds that 1 still, or another thread's 1} */
@@ -73,7 +96,7 @@ abstract class LockWord extends CounterKind {
     /** {@code thread} found a 0 in the field: had it taken the number, it has let go of it, with a store that was seen or not. */
     final void foundFree(long thread) {
         if (taker == thread) {
-            taker = 0L;
+            TAKER.compareAndSet(this, thread, 0L); // unless the next one has it by now
         }
     }
 
@@ -114,11 +137,21 @@ abstract class LockWord extends CounterKind {
      * {@code thread} has released the store of {@code value}, a number, which goes into the field next or, for a swap, is in it.
      *
      * @param published what the field has published with that
+     * @param done      what the thread itself comes after, without what others have published there
      * @return whether the thread let go of the lock with it
      */
-    final boolean stored(long thread, long value, Stamp published) {
-        if (taker != 0L && !isTakenBy(thread)) {
-            taker = 0L;
+    final boolean stored(long thread, long value, Stamp published, Stamp done) {
+        if (value == 0L && isCounted) {
+            Stamp before;
+            Stamp now;
+            do {
+                before = left;
+                now = grown(before, done);
+            } while (now != before && !LEFT.compareAndSet(this, before, now)); // NOPMD CompareObjectsWithEquals - the very stamp
+        }
+        long owner = taker;
+        if (owner != 0L && owner != thread) {
+            TAKER.compareAndSet(this, owner, 0L);
         }
         if (value == 1L) {
             if (isOneOfATaker && !isHeld()) {
@@ -136,13 +169,17 @@ abstract class LockWord extends CounterKind {
         if (value != 0L) {
             return false;
         }
-        for (;;) {
-            Stamp before = opened;
+        Stamp before;
+        Stamp now;
+        do {
+            before = opened;
             // What a field publishes only grows, but for a release that is withdrawn, so this is nearly always the same stamp.
-            Stamp now = before == null ? published : published.join(before, HappensBefore.NO_OWNER);
-            if (now == before || OPENED.compareAndSet(this, before, now)) { // NOPMD CompareObjectsWithEquals - the very stamp
-                return false;
-            }
-        }
+            now = grown(before, published);
+        } while (now != before && !OPENED.compareAndSet(this, before, now)); // NOPMD CompareObjectsWithEquals - the very stamp
+        return false;
+    }
+
+    private static Stamp grown(@Nullable Stamp before, Stamp more) {
+        return before == null ? more : more.join(before, HappensBefore.NO_OWNER);
     }
 }

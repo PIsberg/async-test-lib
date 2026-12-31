@@ -14,7 +14,10 @@ import se.deversity.asynctest.diagnostics.HeldLocks;
 
 import java.lang.invoke.MethodHandles;
 import java.lang.invoke.VarHandle;
+import java.util.Collections;
 import java.util.List;
+import java.util.Queue;
+import java.util.concurrent.ConcurrentLinkedQueue;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicIntegerFieldUpdater;
 import java.util.function.BooleanSupplier;
@@ -147,6 +150,28 @@ class ReentrantCountTest {
         }));
     }
 
+    @TestFactory
+    @DisplayName("owners that follow one another closely keep their counts apart")
+    Stream<DynamicTest> theOwnersMeet() {
+        return counts().stream().map(count -> DynamicTest.dynamicTest(count.name(), () -> {
+            AtomicInteger arrived = new AtomicInteger(); // the test's own, which no hook sees
+            assertFalse(isReportedOf(4, () -> {
+                for (int entry = 1; entry <= 3_000; entry++) {
+                    arrived.incrementAndGet();
+                    while (arrived.get() < 4 * entry) {
+                        Thread.onSpinWait(); // so that each time all four find the number free
+                    }
+                    while (count.read().getAsInt() != 0 || !count.take().getAsBoolean()) {
+                        Thread.onSpinWait();
+                    }
+                    count.enterAgain();
+                    count.leave();
+                    count.leave();
+                }
+            }), "one has the lock at a time");
+        }));
+    }
+
     @Test
     @DisplayName("one that read the 0 just before the owner took the number changes nothing for the owner")
     void aReaderThatIsLate() throws InterruptedException {
@@ -192,28 +217,40 @@ class ReentrantCountTest {
         }
     }
 
+    /** {@return whether a round is reported in which {@code threads} threads run {@code part} at once} */
+    private static boolean isReportedOf(int threads, Runnable part) throws InterruptedException {
+        return isReported(() -> together(Collections.nCopies(threads, part)));
+    }
+
     /** Runs {@code part} on a new thread, in the caller's run, and waits for it. */
     private static void onAnotherThread(Runnable part) {
+        together(List.of(part));
+    }
+
+    /** Runs each of {@code parts} on a new thread, in the caller's run, and waits for them all. */
+    private static void together(List<Runnable> parts) {
         AsyncTestContext context = AsyncTestContext.get();
-        Throwable[] thrown = new Throwable[1];
-        Thread thread = new Thread(() -> {
+        Queue<Throwable> thrown = new ConcurrentLinkedQueue<>();
+        List<Thread> threads = parts.stream().map(part -> new Thread(() -> {
             AsyncTestContext.install(context);
             try {
                 part.run();
             } catch (Throwable t) { // NOPMD - rethrown on the test's thread
-                thrown[0] = t;
+                thrown.add(t);
             } finally {
                 AsyncTestContext.uninstall();
             }
-        });
-        thread.start();
+        })).toList();
+        threads.forEach(Thread::start);
         try {
-            thread.join();
+            for (Thread thread : threads) {
+                thread.join();
+            }
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
         }
-        if (thrown[0] != null) {
-            throw new AssertionError(thrown[0]);
+        if (!thrown.isEmpty()) {
+            throw new AssertionError(thrown.peek());
         }
     }
 }
