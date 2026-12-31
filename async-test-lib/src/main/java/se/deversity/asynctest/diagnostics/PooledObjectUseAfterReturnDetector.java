@@ -355,7 +355,7 @@ public final class PooledObjectUseAfterReturnDetector
         return FRAMES.walk(frames -> {
             StackWalker.StackFrame entered = null;
             for (StackWalker.StackFrame f : (Iterable<StackWalker.StackFrame>) frames::iterator) {
-                if (HappensBefore.isPoolClassName(f.getClassName())) {
+                if (TrustedPools.isPoolClassName(f.getClassName())) {
                     return false;
                 }
                 if (call && f.getDeclaringClass().isInstance(pooled)) {

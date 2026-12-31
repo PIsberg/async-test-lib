@@ -51,7 +51,7 @@ final class PoolLeases {
         @Override
         protected Optional<Field> computeValue(Class<?> type) {
             for (Class<?> c = type; c != null; c = c.getSuperclass()) {
-                String table = HappensBefore.isPoolClassName(c.getName())
+                String table = TrustedPools.isPoolClassName(c.getName())
                         ? TABLES.get(c.getSimpleName()) : ALL_OBJECTS;
                 try {
                     Field field = c.getDeclaredField(table);

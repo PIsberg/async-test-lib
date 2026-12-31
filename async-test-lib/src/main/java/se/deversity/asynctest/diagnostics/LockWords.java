@@ -4,7 +4,6 @@ import org.apiguardian.api.API;
 import org.apiguardian.api.API.Status;
 import org.jspecify.annotations.Nullable;
 
-import se.deversity.asynctest.diagnostics.HappensBefore.FieldClock;
 import se.deversity.asynctest.diagnostics.HappensBefore.Stamp;
 import se.deversity.asynctest.diagnostics.HappensBefore.ThreadClock;
 

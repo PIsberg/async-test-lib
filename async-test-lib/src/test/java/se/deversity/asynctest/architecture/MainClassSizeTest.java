@@ -45,7 +45,6 @@ class MainClassSizeTest {
             Map.entry("ConcurrencyRunner.java", 1_550),
             Map.entry("AgentSharedInstanceHooks.java", 1_550),
             Map.entry("FieldAccessWeaver.java", 1_450),
-            Map.entry("HappensBefore.java", 1_400),
             Map.entry("ControlledSchedule.java", 1_350),
             Map.entry("AgentIoHooks.java", 1_350),
             Map.entry("NonAtomicConcurrentMapUpdateDetector.java", 1_250),

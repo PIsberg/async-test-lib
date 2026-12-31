@@ -1256,7 +1256,7 @@ public final class HeldLocks {
             for (int r = uses - 1; r >= 0; r--) {
                 if (held[r] == lock && useAcquiredAt[r] == taken) {
                     if (publish) {
-                        HappensBefore.releaseUse(lock, useOwners[r], useFields[r], useValues[r]);
+                        GuardedHandOffs.releaseUse(lock, useOwners[r], useFields[r], useValues[r]);
                     }
                     removeUse(r);
                 }
@@ -1271,7 +1271,7 @@ public final class HeldLocks {
             }
             for (int r = uses - 1; r >= 0; r--) {
                 if (useOwners[r] == owner && useValues[r] != stored && useFields[r].equals(field)) {
-                    HappensBefore.acquireUse(held[r], owner, field, useValues[r]);
+                    GuardedHandOffs.acquireUse(held[r], owner, field, useValues[r]);
                     removeUse(r);
                 }
             }
