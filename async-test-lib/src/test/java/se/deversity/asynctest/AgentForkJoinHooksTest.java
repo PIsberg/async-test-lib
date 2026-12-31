@@ -357,6 +357,18 @@ class AgentForkJoinHooksTest {
     @Test
     @DisplayName("a task taken from a queue and invoked comes after the one that put it there")
     void aPolledTaskKeepsItsForker() throws InterruptedException {
+        // JDK 25 now and then starts a second thread for a pool of one whose only thread is blocked: 105 of 6,000 pools, and
+        // none of 40,000 on JDK 21. It then runs the task itself and leaves nothing to poll, so the next pool is tried.
+        boolean polled = false;
+        for (int pool = 0; pool < 20 && !polled; pool++) {
+            polled = aSubmittedTaskWasPolledAndRun("value " + pool);
+        }
+        assertTrue(polled, "in 20 pools the submitted task was never there to poll");
+        assertFalse(racy());
+    }
+
+    /** {@return whether a blocked pool thread found the task another thread submitted, and ran it} */
+    private boolean aSubmittedTaskWasPolledAndRun(String field) throws InterruptedException {
         ForkJoinPool one = new ForkJoinPool(1);
         try {
             CountDownLatch submitted = new CountDownLatch(1);
@@ -368,22 +380,25 @@ class AgentForkJoinHooksTest {
                 taken.set(polled);
                 if (polled != null) {
                     AgentForkJoinHooks.quietlyInvoke(polled);
+                    update(field);
                 }
-                update();
             });
             AgentForkJoinHooks.poolExecute(one, root);
-            Task given = new Task(this::update);
+            Task given = new Task(() -> update(field));
             onAThread(() -> {
-                update();
+                update(field);
                 AgentForkJoinHooks.poolExecute(one, given);
                 submitted.countDown();
             });
             waitUnseen(root);
+            if (taken.get() == null) {
+                return false;
+            }
             assertSame(given, taken.get());
+            return true;
         } finally {
             one.shutdownNow();
         }
-        assertFalse(racy());
     }
 
     @Test

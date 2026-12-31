@@ -117,6 +117,10 @@ Releases 1.13.2 and older are in [CHANGELOG-ARCHIVE.md](CHANGELOG-ARCHIVE.md).
   of an object and of a field (`SyncClock`, `FieldClock`), the hand-off under a lock (`GuardedHandOffs`) and the pools it trusts
   (`TrustedPools`) have a class each now, moved without a change. 962 lines are left, so it needs no ceiling of its own.
 
+- **The atomicity validator keeps its rules in a class of their own** (#2333). `RoundRules` has the eighteen questions `AtomicityValidator` asks
+  of a field's recorded accesses, `FieldGuard` what is known of the field's locks, and `FieldAccessRecord` one access. Moved without a
+  change: 1,630 lines of code are 1,143, and the ceiling came down from 1,700 to 1,200.
+
 - **A long suite no longer carries every earlier run's threads along** (#2342). The happens-before clocks kept an entry for each thread of
   the runs before, wherever the next run met them again, through a lock that all tests share for example: 8 entries per run of 8 threads, 48
   with a helper thread per body, up to 4,096. Every stamp built copies them, 12 bytes each, so a test cost more time and memory at the end of
