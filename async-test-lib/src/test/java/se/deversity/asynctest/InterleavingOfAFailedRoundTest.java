@@ -67,8 +67,12 @@ class InterleavingOfAFailedRoundTest {
                 + "\\(InterleavingOfAFailedRoundTest\\.java:\\d+\\)"), err);
         assertEquals("second: 1 point, ran to its end", turns.get(1), err);
         assertEquals("first: 0 points, ran to its end", turns.get(2), err);
-
-        String again = exactRun(controlled().invocations(1).replaySeed(seed).build(), this::deposit);
+        // What the line says is what repeats it, threads and all (#2338).
+        Matcher printed = Pattern.compile("@AsyncTest\\(threads = (\\d+), replaySeed = (-?\\d+)L, controlledSchedule = true\\) replays this interleaving\\.")
+                .matcher(err);
+        assertTrue(printed.find(), err);
+        String again = exactRun(AsyncTestConfig.builder().threads(Integer.parseInt(printed.group(1)))
+                .replaySeed(Long.parseLong(printed.group(2))).controlledSchedule(true).invocations(1).licenseMockMode(true).build(), this::deposit);
         assertEquals(turns, turns(again), again);
     }
 

@@ -1,14 +1,29 @@
 package se.deversity.asynctest.telemetry;
 
 /**
- * Says what a controlled schedule did not decide: one wording for a round that failed in its run and for one a check found
- * wrong after it (#2337).
+ * What the lines that name a seed have in common: the annotation that repeats the round or the run, and what a controlled
+ * schedule did not decide. One wording for a round that failed in its run and for one a check found wrong after it (#2337).
  *
  * @since 1.18.0
  */
 public final class ScheduleGaps {
 
     private ScheduleGaps() { }
+
+    /**
+     * {@return the {@code @AsyncTest} to run again with, its values filled in, so nothing is left to look up (#2338)}
+     *
+     * @param threads    how many workers ran, which a seed needs too and {@code threadCounts} changes between runs of one test
+     * @param seed       the attribute the seed belongs to, {@code replaySeed} or {@code runSeed}
+     * @param value      the seed
+     * @param controlled whether the round ran under a controlled schedule
+     * @param depth      the schedule's depth, which is named when it is not the default: a seed replays at its own depth only (#2111)
+     */
+    public static String annotation(int threads, String seed, long value, boolean controlled, int depth) {
+        return "@AsyncTest(threads = " + threads + ", " + seed + " = " + value + "L"
+                + (controlled && depth != ControlledSchedule.DEPTH ? ", scheduleDepth = " + depth : "")
+                + (controlled ? ", controlledSchedule = true)" : ")");
+    }
 
     /**
      * {@return what was not decided, as part of a sentence, or "" when the schedule decided everything and its seed replays}

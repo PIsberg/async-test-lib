@@ -161,7 +161,7 @@ class ControlledScheduleWeavingTest {
                             throw new AssertionError("an update was lost");
                         }
                     })));
-        } while (!err.contains("to replay this interleaving."));
+        } while (!err.contains(") replays this interleaving."));
 
         assertTrue(err.contains("[AsyncTest] How the round ran, one thread at a time ("), err);
         assertTrue(Pattern.compile("\\d+ points?, paused at DirectFieldMutationBean\\.increment"

@@ -724,7 +724,7 @@ public class ConcurrencyRunner {
             }
             RunReporter.printLine(SerialBodies.failedLine(serial, actualThreads, pass.watched() ? TelemetryRegistry.agentArguments() : null));
             // A listener's error from the reports rides on the run's own failure (#1579).
-            RunReporter.reportFailure(e, currentSeed, lastSchedule, config.scheduleDepth,
+            RunReporter.reportFailure(e, currentSeed, actualThreads, lastSchedule, config.scheduleDepth,
                     failedRunSeedHint(config, controlled, runSeed, progress.roundsCompleted(), actualThreads, unscheduled),
                     phase2Analysis)
                 .forEach(e::addSuppressed);
@@ -744,7 +744,7 @@ public class ConcurrencyRunner {
             quiesceWorkers(executor, testMethod, liveWorkers);
             Throwable thrown = unwrap(t);
             RunReporter.printLine(SerialBodies.failedLine(serial, actualThreads, pass.watched() ? TelemetryRegistry.agentArguments() : null));
-            RunReporter.reportFailure(t, currentSeed, lastSchedule, config.scheduleDepth,
+            RunReporter.reportFailure(t, currentSeed, actualThreads, lastSchedule, config.scheduleDepth,
                     failedRunSeedHint(config, controlled, runSeed, progress.roundsCompleted(), actualThreads, unscheduled),
                     phase2Analysis)
                 .forEach(thrown::addSuppressed);

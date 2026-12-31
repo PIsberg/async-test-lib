@@ -93,6 +93,11 @@ Releases 1.13.2 and older are in [CHANGELOG-ARCHIVE.md](CHANGELOG-ARCHIVE.md).
 
 ### Changed
 
+- **The line that names a seed is the annotation to paste, filled in** (#2338). It read `paste into @AsyncTest(replaySeed=..., controlledSchedule =
+  true)` and left the seed, the thread count and the way to put them together to the reader. It now ends with `@AsyncTest(threads = 8,
+  replaySeed = 8134729471193L, controlledSchedule = true) replays this interleaving.`, and the lines about `runSeed` say theirs the same way.
+  Without a controlled schedule the line no longer says that adding one replays the interleaving: the machine made that one, and no
+  seed brings it back. A tool that reads these lines needs the new wording; the start, `[AsyncTest] Failure with replaySeed=...L`, is unchanged.
 - **The library's test classes share their JVMs** (#2336). Surefire and Gradle started one per class, about 0.75 s each, and Gradle one
   for every nested class as well. `mvn test -P fast` for the library went from 323 to 109 s on 16 cores. A class that needs a JVM of its own
   says why with `@IsolatedJvm`, and `SharedJvmGuard` fails a class that leaves a shared one changed; it found two that did. Three

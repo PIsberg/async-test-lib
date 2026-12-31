@@ -165,8 +165,8 @@ public final class UsefulnessComparison {
      */
     record SeedLine(long seed, int escapes) {
         private static final Pattern LINE = Pattern.compile("\\[AsyncTest] Failure with replaySeed=(-?\\d+)L \\S+ (.*)");
-        private static final Pattern ESCAPED = Pattern.compile("under (?:scheduleDepth = \\d+, )?controlledSchedule = true, but (.*)");
-        private static final String EXACT = "controlledSchedule = true) to replay this interleaving";
+        private static final Pattern ESCAPED = Pattern.compile("controlledSchedule = true\\) runs the round again, but (.*)");
+        private static final String EXACT = "controlledSchedule = true) replays this interleaving";
 
         /**
          * {@return the line's seed and escapes, or {@code null} for any other line, including the seed
@@ -200,7 +200,7 @@ public final class UsefulnessComparison {
     record RunSeedLine(long seed, long escapes) {
         private static final Pattern LINE = Pattern.compile("\\[AsyncTest] .* drawn from runSeed=(-?\\d+)L\\. (.*)");
         private static final Pattern CONTROLLED = Pattern.compile(
-                "paste into @AsyncTest\\(runSeed=\\.\\.\\., (?:scheduleDepth = \\d+, )?controlledSchedule = true\\)");
+                "@AsyncTest\\(threads = \\d+, runSeed = -?\\d+L, (?:scheduleDepth = \\d+, )?controlledSchedule = true\\)");
         private static final Pattern ESCAPED = Pattern.compile("Over the run, (.*)");
 
         /** {@return the line's run seed and escapes, or {@code null} for any other line and for a run without a controlled schedule} */

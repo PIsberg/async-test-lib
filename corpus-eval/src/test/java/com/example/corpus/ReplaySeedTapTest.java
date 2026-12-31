@@ -122,12 +122,12 @@ class ReplaySeedTapTest {
     @Test
     void theTapReadsTheRunSeedOfAControlledRunOnly() {
         UsefulnessComparison.RunSeedLine completed = UsefulnessComparison.RunSeedLine.parse(
-                "[AsyncTest] Every round of 4 thread(s) completed under controlledSchedule, on seeds drawn from runSeed=-9L. If a check after the run fails, paste into @AsyncTest(runSeed=..., controlledSchedule = true) to replay the run. Over the run, 12 time(s) a worker stopped without reaching a scheduling point and left the schedule, so a replay may interleave differently.");
+                "[AsyncTest] Every round of 4 thread(s) completed under controlledSchedule, on seeds drawn from runSeed=-9L. If a check after the run fails, @AsyncTest(threads = 4, runSeed = -9L, controlledSchedule = true) replays the run. Over the run, 12 time(s) a worker stopped without reaching a scheduling point and left the schedule, so a replay may interleave differently.");
         assertNotNull(completed);
         assertEquals(-9L, completed.seed());
         assertEquals(12, completed.escapes());
         assertNull(UsefulnessComparison.RunSeedLine.parse(
-                "[AsyncTest] 3 round(s) of 4 thread(s) completed before the failure, on seeds drawn from runSeed=9L. If the failure needs what they left behind, paste into @AsyncTest(runSeed=...) to repeat the random choices of every round."),
+                "[AsyncTest] 3 round(s) of 4 thread(s) completed before the failure, on seeds drawn from runSeed=9L. If the failure needs what they left behind, @AsyncTest(threads = 4, runSeed = 9L) repeats the random choices of every round."),
                 "a run without a controlled schedule has no interleaving to replay");
     }
 
@@ -135,15 +135,15 @@ class ReplaySeedTapTest {
     @Test
     void theTapReadsTheLinesOfADeeperSchedule() {
         UsefulnessComparison.SeedLine exact = UsefulnessComparison.SeedLine.parse(
-                "[AsyncTest] Failure with replaySeed=-42L — paste into @AsyncTest(replaySeed=..., scheduleDepth = 4, controlledSchedule = true) to replay this interleaving.");
+                "[AsyncTest] Failure with replaySeed=-42L — @AsyncTest(threads = 4, replaySeed = -42L, scheduleDepth = 4, controlledSchedule = true) replays this interleaving.");
         assertNotNull(exact);
         assertEquals(0, exact.escapes());
         UsefulnessComparison.SeedLine escaped = UsefulnessComparison.SeedLine.parse(
-                "[AsyncTest] Failure with replaySeed=7L — under scheduleDepth = 4, controlledSchedule = true, but 3 time(s) a worker stopped without reaching a scheduling point (blocked, slept or waited) and left the schedule, so a replay may interleave differently.");
+                "[AsyncTest] Failure with replaySeed=7L — @AsyncTest(threads = 4, replaySeed = 7L, scheduleDepth = 4, controlledSchedule = true) runs the round again, but 3 time(s) a worker stopped without reaching a scheduling point (blocked, slept or waited) and left the schedule, so it may interleave differently.");
         assertNotNull(escaped);
         assertEquals(3, escaped.escapes());
         UsefulnessComparison.RunSeedLine run = UsefulnessComparison.RunSeedLine.parse(
-                "[AsyncTest] Every round of 4 thread(s) completed under controlledSchedule, on seeds drawn from runSeed=-9L. If a check after the run fails, paste into @AsyncTest(runSeed=..., scheduleDepth = 4, controlledSchedule = true) to replay the run.");
+                "[AsyncTest] Every round of 4 thread(s) completed under controlledSchedule, on seeds drawn from runSeed=-9L. If a check after the run fails, @AsyncTest(threads = 4, runSeed = -9L, scheduleDepth = 4, controlledSchedule = true) replays the run.");
         assertNotNull(run);
         assertEquals(-9L, run.seed());
     }
@@ -151,25 +151,25 @@ class ReplaySeedTapTest {
     @Test
     void theTapReadsBothShapesOfTheLineAndNothingElse() {
         UsefulnessComparison.SeedLine exact = UsefulnessComparison.SeedLine.parse(
-                "[AsyncTest] Failure with replaySeed=-42L — paste into @AsyncTest(replaySeed=..., controlledSchedule = true) to replay this interleaving.");
+                "[AsyncTest] Failure with replaySeed=-42L — @AsyncTest(threads = 4, replaySeed = -42L, controlledSchedule = true) replays this interleaving.");
         assertNotNull(exact);
         assertEquals(-42L, exact.seed());
         assertEquals(0, exact.escapes());
         UsefulnessComparison.SeedLine escaped = UsefulnessComparison.SeedLine.parse(
-                "[AsyncTest] Failure with replaySeed=7L — under controlledSchedule = true, but 3 time(s) a worker stopped without reaching a scheduling point (blocked, slept or waited) and left the schedule, so a replay may interleave differently.");
+                "[AsyncTest] Failure with replaySeed=7L — @AsyncTest(threads = 4, replaySeed = 7L, controlledSchedule = true) runs the round again, but 3 time(s) a worker stopped without reaching a scheduling point (blocked, slept or waited) and left the schedule, so it may interleave differently.");
         assertNotNull(escaped);
         assertEquals(7L, escaped.seed());
         assertEquals(3, escaped.escapes());
         UsefulnessComparison.SeedLine raced = UsefulnessComparison.SeedLine.parse(
-                "[AsyncTest] Failure with replaySeed=7L — under controlledSchedule = true, but 1 time(s) a worker stopped without reaching a scheduling point (blocked, slept or waited) and left the schedule, and 2 time(s) work started on a thread the schedule does not control (a scheduled, batch or fork/join task, or a stage of a future), so a replay may interleave differently.");
+                "[AsyncTest] Failure with replaySeed=7L — @AsyncTest(threads = 4, replaySeed = 7L, controlledSchedule = true) runs the round again, but 1 time(s) a worker stopped without reaching a scheduling point (blocked, slept or waited) and left the schedule, and 2 time(s) work started on a thread the schedule does not control (a scheduled, batch or fork/join task, or a stage of a future), so it may interleave differently.");
         assertNotNull(raced);
         assertEquals(3, raced.escapes(), "work that started beside the round costs the replay as much (#2297)");
         UsefulnessComparison.RunSeedLine racedRun = UsefulnessComparison.RunSeedLine.parse(
-                "[AsyncTest] Every round of 4 thread(s) completed under controlledSchedule, on seeds drawn from runSeed=-9L. If a check after the run fails, paste into @AsyncTest(runSeed=..., controlledSchedule = true) to replay the run. Over the run, 2 time(s) work started on a thread the schedule does not control (a scheduled, batch or fork/join task, or a stage of a future), so a replay may interleave differently.");
+                "[AsyncTest] Every round of 4 thread(s) completed under controlledSchedule, on seeds drawn from runSeed=-9L. If a check after the run fails, @AsyncTest(threads = 4, runSeed = -9L, controlledSchedule = true) replays the run. Over the run, 2 time(s) work started on a thread the schedule does not control (a scheduled, batch or fork/join task, or a stage of a future), so a replay may interleave differently.");
         assertNotNull(racedRun);
         assertEquals(2, racedRun.escapes());
         assertNull(UsefulnessComparison.SeedLine.parse(
-                "[AsyncTest] Failure with replaySeed=7L — paste into @AsyncTest(replaySeed=...) to replay the seed's random choices; add controlledSchedule = true to replay the interleaving too."),
+                "[AsyncTest] Failure with replaySeed=7L — @AsyncTest(threads = 4, replaySeed = 7L) repeats the seed's random choices, not how the threads interleaved. With controlledSchedule = true a failing round names a seed that repeats both."),
                 "a run without a controlled schedule has no interleaving to replay");
         assertNull(UsefulnessComparison.SeedLine.parse("an unrelated line"));
     }
