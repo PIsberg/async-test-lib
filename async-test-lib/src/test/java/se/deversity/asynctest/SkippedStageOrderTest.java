@@ -18,6 +18,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
+import se.deversity.asynctest.diagnostics.HappensBefore;
 import se.deversity.asynctest.diagnostics.RaceConditionDetector;
 import se.deversity.asynctest.telemetry.TelemetryRegistry;
 
@@ -32,14 +33,20 @@ class SkippedStageOrderTest {
         int value;
     }
 
+    private Runnable clocksEnd;
+
     @BeforeEach
     void drain() {
+        // As the runner does. The JVM is shared (#2336), and without it every link of a long chain copies the clock entries
+        // of the threads earlier classes started: longChainsAreFollowed ran into its 60 s on 16 cores.
+        clocksEnd = HappensBefore.runStarted();
         TelemetryRegistry.start(); // as the agent does; nothing empties the ring of events otherwise
     }
 
     @AfterEach
     void stop() {
         TelemetryRegistry.stop();
+        clocksEnd.run();
     }
 
     /** One link of a chain, made with the hooks. */
