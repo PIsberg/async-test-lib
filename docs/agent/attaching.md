@@ -13,23 +13,21 @@ module split) is the agent-capable artifact: its `MANIFEST.MF` declares `Premain
 Start the test JVM with `-javaagent:` and every class loads already woven. This is the route
 [JEP 451](https://openjdk.org/jeps/451) endorses: loading an agent into a running JVM prints a
 warning on JDK 21 and later, and a future JDK will refuse it by default. The build has to name the
-agent jar's path, which the README quick start does in two plugin blocks for Maven
-(`dependency:properties`, then surefire's `argLine`) and a configuration for Gradle. Those snippets
-are the build of [`consumer-fixture-langs/quickstart`](../../consumer-fixture-langs/quickstart),
-which CI runs under Maven and Gradle, and `QuickStartAgentSnippetTest` fails if the README and the
-fixture drift apart. The fixture's test fails unless the agent arrived by `-javaagent:` and found
-the README's race.
+agent jar's path, which the README quick start does with a plugin for Maven and a configuration for
+Gradle. Those snippets are builds CI runs: the Maven one is
+[`consumer-fixture-langs/quickstart-plugin`](../../consumer-fixture-langs/quickstart-plugin), the Gradle
+one [`consumer-fixture-langs/quickstart`](../../consumer-fixture-langs/quickstart), and
+`QuickStartAgentSnippetTest` fails if a snippet and its fixture drift apart. Each fixture's test fails
+unless the agent arrived by `-javaagent:` and found the README's race.
 
 The quick start passes `fields=true,collections=true,includes=com.example`: field instructions and
 collection calls, woven only in classes under your own package prefix, so JUnit and the build tool
-stay unwoven. If JaCoCo or another plugin also sets surefire's `argLine`, start yours with
-`@{argLine} `.
+stay unwoven.
 
-**Build plugins (#1045).** Two plugins replace those snippets with one block each. Both are
-published with every release from 1.14.0 on, the Maven plugin to Maven Central and the Gradle
-plugin to the Gradle Plugin Portal ([#1099](https://github.com/PIsberg/async-test-lib/issues/1099)),
-and the README quick start switches to them once the first such release is out
-([#1100](https://github.com/PIsberg/async-test-lib/issues/1100)):
+**Build plugins (#1045).** One block each, in place of the wiring by hand. The Maven plugin is on Maven
+Central with every release from 1.14.0 on. The Gradle plugin is not on the Gradle Plugin Portal yet
+([#1114](https://github.com/PIsberg/async-test-lib/issues/1114)), so the README's Gradle quick start
+still wires the agent by hand ([#1100](https://github.com/PIsberg/async-test-lib/issues/1100)):
 
 - Gradle, [`async-test-gradle-plugin`](../../async-test-gradle-plugin): `id("se.deversity.async-test")`
   plus `asyncTest { includes.add("com.example") }`. It adds an `asyncTestAgent` configuration,
@@ -38,7 +36,8 @@ and the README quick start switches to them once the first such release is out
   options as inputs and works with the configuration cache.
 - Maven, [`async-test-maven-plugin`](../../async-test-maven-plugin): the goal `prepare-agent`, with
   `<includes>`. Like `jacoco:prepare-agent`, it appends to the `argLine` property instead of
-  owning it, so the two agents compose in either order with no surefire configuration. It takes the
+  owning it, so the two agents compose in either order with no surefire configuration. A surefire
+  `<argLine>` of your own replaces the property, so start it with `@{argLine} `. The goal takes the
   agent jar from the project's own `async-test-agent` test dependency.
 
 `fields` and `collections` default to `true` in both, and leaving `includes` empty passes none,
@@ -46,6 +45,33 @@ which weaves every class the agent may touch; a run that then wove many classes 
 package prints a line that says so ([diagnostics](diagnostics.md), #2352). [`consumer-fixture-langs/quickstart-plugin`](../../consumer-fixture-langs/quickstart-plugin)
 runs the quick start through each one, the Maven build beside JaCoCo's agent, and fails unless both
 agents arrived and the race was reported.
+
+#### The same by hand, in Maven
+
+For a build that cannot add the plugin. `dependency:properties` puts the agent jar's path in a
+property, and surefire's `argLine` hands it to `-javaagent:`. If JaCoCo or another plugin also sets
+`argLine`, start the line with `@{argLine} ` so both agents load.
+
+<!-- agent-maven-by-hand: kept equal to consumer-fixture-langs/quickstart/pom.xml -->
+```xml
+<plugin>
+    <groupId>org.apache.maven.plugins</groupId>
+    <artifactId>maven-dependency-plugin</artifactId>
+    <version>3.11.0</version>
+    <executions>
+        <execution>
+            <goals><goal>properties</goal></goals>
+        </execution>
+    </executions>
+</plugin>
+<plugin>
+    <groupId>org.apache.maven.plugins</groupId>
+    <artifactId>maven-surefire-plugin</artifactId>
+    <configuration>
+        <argLine>-javaagent:${se.deversity.async-test-lib:async-test-agent:jar}=fields=true,collections=true,includes=com.example</argLine>
+    </configuration>
+</plugin>
+```
 
 ### 3.0.1 Fallback: loaded at runtime by the runner
 

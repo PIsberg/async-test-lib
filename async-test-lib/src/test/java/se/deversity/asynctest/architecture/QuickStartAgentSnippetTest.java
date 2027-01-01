@@ -24,35 +24,46 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  *
  * <p>Attaching the agent at JVM startup with {@code -javaagent:} is the route JEP 451 endorses:
  * loading it into a running JVM prints a warning on JDK 21 and later, and a future JDK will refuse
- * it. The startup route needs the build to name the agent jar's path, which is two plugin blocks in
- * Maven and a configuration in Gradle, and a snippet that is one character off attaches nothing and
+ * it. The startup route needs the build to name the agent jar's path, which is a plugin in Maven and
+ * a configuration in Gradle, and a snippet that is one character off attaches nothing and
  * reports nothing. So each line of the README's marked snippets must appear in
- * {@code consumer-fixture-langs/quickstart}, which {@code e2e-tests.yml} and
- * {@code gradle-tests.yml} build against the freshly built artifact and whose test fails unless the
- * agent arrived by {@code -javaagent:} and found the README's race. Versions differ by design (the
- * README pins a release, the fixture the working tree), so version text is normalised away.
+ * {@code consumer-fixture-langs/quickstart-plugin} (Maven) or {@code quickstart} (Gradle, whose
+ * plugin is not on the Plugin Portal yet, #1114), and so must the hand-written Maven wiring that
+ * {@code docs/agent/attaching.md} keeps for a build that cannot add the plugin.
+ * {@code e2e-tests.yml} and {@code gradle-tests.yml} build both fixtures against the freshly built
+ * artifact, and their test fails unless the agent arrived by {@code -javaagent:} and found the
+ * README's race. Versions differ by design (the docs pin a release, the fixture the working tree),
+ * so version text is normalised away.
  */
 class QuickStartAgentSnippetTest {
 
-    private static final String MAVEN_MARKER = "<!-- quickstart-agent-maven: kept equal to consumer-fixture-langs/quickstart/pom.xml -->";
+    private static final String MAVEN_MARKER = "<!-- quickstart-agent-maven: kept equal to consumer-fixture-langs/quickstart-plugin/pom.xml -->";
+    private static final String MAVEN_BY_HAND_MARKER = "<!-- agent-maven-by-hand: kept equal to consumer-fixture-langs/quickstart/pom.xml -->";
     private static final String GRADLE_MARKER = "<!-- quickstart-agent-gradle: kept equal to consumer-fixture-langs/quickstart/build.gradle.kts -->";
 
     @Test
     @DisplayName("the README's Maven agent snippet is the quick-start fixture's build")
     void mavenSnippetIsTheFixturesBuild() {
-        assertSnippetIsIn(MAVEN_MARKER, "consumer-fixture-langs/quickstart/pom.xml");
+        assertSnippetIsIn("README.md", MAVEN_MARKER, "consumer-fixture-langs/quickstart-plugin/pom.xml");
+    }
+
+    @Test
+    @DisplayName("the hand-written Maven wiring in attaching.md is the other fixture's build")
+    void handWrittenMavenSnippetIsTheFixturesBuild() {
+        assertSnippetIsIn("docs/agent/attaching.md", MAVEN_BY_HAND_MARKER, "consumer-fixture-langs/quickstart/pom.xml");
     }
 
     @Test
     @DisplayName("the README's Gradle agent snippet is the quick-start fixture's build")
     void gradleSnippetIsTheFixturesBuild() {
-        assertSnippetIsIn(GRADLE_MARKER, "consumer-fixture-langs/quickstart/build.gradle.kts");
+        assertSnippetIsIn("README.md", GRADLE_MARKER, "consumer-fixture-langs/quickstart/build.gradle.kts");
     }
 
     /** The example class every quick-start build section shows, and the fixture runs. */
     private static final String EXAMPLE_CLASS = "class CounterTest {";
 
-    private static final Pattern INCLUDES = Pattern.compile("includes=([\\w.]+)");
+    /** The prefix the agent weaves, as its own option or as the Maven plugin's parameter. */
+    private static final Pattern INCLUDES = Pattern.compile("includes[=>]([\\w.]+)");
     private static final Pattern PACKAGE = Pattern.compile("^\\s*package\\s+([\\w.]+)\\s*;", Pattern.MULTILINE);
 
     /**
@@ -67,9 +78,10 @@ class QuickStartAgentSnippetTest {
     void theExampleIsInsideTheWovenPackage() {
         Path root = repoRoot();
         String readme = read(root.resolve("README.md"));
-        String fixturePackage = packageOf(read(root.resolve(
-                "consumer-fixture-langs/quickstart/src/test/java/com/example/CounterTest.java")));
         for (String marker : List.of(MAVEN_MARKER, GRADLE_MARKER)) {
+            String fixture = marker.equals(MAVEN_MARKER) ? "quickstart-plugin" : "quickstart";
+            String fixturePackage = packageOf(read(root.resolve(
+                    "consumer-fixture-langs/" + fixture + "/src/test/java/com/example/CounterTest.java")));
             String snippet = String.join("\n", fencedBlockAfter(readme, marker));
             Matcher includes = INCLUDES.matcher(snippet);
             assertTrue(includes.find(), "the snippet after " + marker + " names no includes=");
@@ -103,10 +115,10 @@ class QuickStartAgentSnippetTest {
         return fencedBlockAfter(rest.substring(lineStart), "\n");
     }
 
-    private static void assertSnippetIsIn(String marker, String fixture) {
+    private static void assertSnippetIsIn(String doc, String marker, String fixture) {
         Path root = repoRoot();
-        List<String> snippet = fencedBlockAfter(read(root.resolve("README.md")), marker);
-        assertFalse(snippet.isEmpty(), "README.md has no fenced block after the marker " + marker);
+        List<String> snippet = fencedBlockAfter(read(root.resolve(doc)), marker);
+        assertFalse(snippet.isEmpty(), doc + " has no fenced block after the marker " + marker);
         Set<String> build = read(root.resolve(fixture)).lines()
                 .map(QuickStartAgentSnippetTest::normalised)
                 .collect(Collectors.toSet());
@@ -117,7 +129,7 @@ class QuickStartAgentSnippetTest {
                 missing.add(line.strip());
             }
         }
-        assertTrue(missing.isEmpty(), "README.md's quick-start snippet has lines " + fixture
+        assertTrue(missing.isEmpty(), doc + "'s agent snippet has lines " + fixture
                 + " does not, so the snippet users copy is not the build CI runs: " + missing
                 + ". Change both together; the fixture is what proves the snippet attaches the agent.");
     }

@@ -29,6 +29,12 @@ Releases 1.13.2 and older are in [CHANGELOG-ARCHIVE.md](CHANGELOG-ARCHIVE.md).
   `controlledSchedule` printed nothing when its rounds passed, also when a worker had left the schedule, so a pass
   that proved nothing read as a fixed bug. A line now names how often that happened and says to run it again.
 
+### Changed
+
+- **The README's Maven quick start attaches the agent with `async-test-maven-plugin`** (#1100), one plugin in
+  place of two and composing with JaCoCo by itself. The wiring by hand moved to `docs/agent/attaching.md`. Gradle's
+  quick start keeps it until the Gradle plugin is on the Plugin Portal (#1114).
+
 ### Fixed
 
 - **Under `controlledSchedule`, a seed now and then did not replay although the body never blocked** (#2370). After a

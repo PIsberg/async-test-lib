@@ -257,36 +257,34 @@ one sweep exercised eleven new detectors and the whole agent lockset overhaul at
    </dependency>
    ```
 
-   The second artifact is the instrumentation agent. Start the test JVM with it, in
-   `<build><plugins>`: `dependency:properties` puts the agent jar's path in a property, and
-   surefire's `argLine` hands it to `-javaagent:`.
+   The second artifact is the instrumentation agent. One plugin in `<build><plugins>` starts the
+   test JVM with it:
 
-   <!-- quickstart-agent-maven: kept equal to consumer-fixture-langs/quickstart/pom.xml -->
+   <!-- quickstart-agent-maven: kept equal to consumer-fixture-langs/quickstart-plugin/pom.xml -->
    ```xml
    <plugin>
-       <groupId>org.apache.maven.plugins</groupId>
-       <artifactId>maven-dependency-plugin</artifactId>
-       <version>3.11.0</version>
+       <groupId>se.deversity.async-test-lib</groupId>
+       <artifactId>async-test-maven-plugin</artifactId>
+       <version>1.17.0</version>
        <executions>
            <execution>
-               <goals><goal>properties</goal></goals>
+               <goals><goal>prepare-agent</goal></goals>
            </execution>
        </executions>
-   </plugin>
-   <plugin>
-       <groupId>org.apache.maven.plugins</groupId>
-       <artifactId>maven-surefire-plugin</artifactId>
        <configuration>
-           <argLine>-javaagent:${se.deversity.async-test-lib:async-test-agent:jar}=fields=true,collections=true,includes=com.example</argLine>
+           <includes>com.example</includes>
        </configuration>
    </plugin>
    ```
 
    Replace `com.example` with your own package prefix: the agent weaves only classes whose
-   name starts with it. If JaCoCo or another plugin also sets `argLine`, start the line with
-   `@{argLine} ` so both agents load. CI builds this exact snippet in
-   [`consumer-fixture-langs/quickstart`](consumer-fixture-langs/quickstart) and fails if it
-   stops attaching the agent or stops finding the example's race.
+   name starts with it. The plugin adds to the `argLine` property as JaCoCo's does, so both
+   agents load. If your surefire configuration has an `<argLine>` of its own, start that line
+   with `@{argLine} `, or it replaces what the plugins set. CI builds this exact snippet in
+   [`consumer-fixture-langs/quickstart-plugin`](consumer-fixture-langs/quickstart-plugin) and
+   fails if it stops attaching the agent or stops finding the example's race. A build that
+   cannot add the plugin can
+   [pass `-javaagent:` by hand](docs/agent/attaching.md#the-same-by-hand-in-maven).
 
 2. **Write your first stress test**:
    ```java
@@ -306,7 +304,7 @@ one sweep exercised eleven new detectors and the whole agent lockset overhaul at
    }
    ```
 
-   The package matters: the agent weaves only classes under step 1's `includes=` prefix, and
+   The package matters: the agent weaves only classes under step 1's `includes` prefix, and
    a test in the default package is woven by nothing and reports nothing. Keep the two in
    step when you move the test into your own package.
 
@@ -326,7 +324,7 @@ one sweep exercised eleven new detectors and the whole agent lockset overhaul at
      with no method call between them, so only instrumented bytecode shows it. **Without
      the agent this example passes and reports nothing.** Woven code runs slower: a body
      making 200,000 synchronized calls took 3.4 s instead of 1.1 s.
-   - **Skipped the plugin blocks?** With `async-test-agent` on the test classpath but not on
+   - **Skipped the plugin?** With `async-test-agent` on the test classpath but not on
      the command line, the runner loads it into the running JVM before the first round
      instead, and logs `runner.agent.attached source=classpath`. That works on JDK 21 to 26,
      but the JVM prints a four-line `WARNING` about it, and JEP 451 says a future JDK will
@@ -890,15 +888,16 @@ examples/                Self-contained example projects, each demonstrating a
                          concurrency defect against the release its pom pins.
 intellij-plugin/         IDE tool window that renders the JSON report.
 async-test-gradle-plugin/
-async-test-maven-plugin/ Build plugins that attach the agent at startup in one block,
-                         published with each release from 1.14.0 on (#1099).
+async-test-maven-plugin/ Build plugins that attach the agent at startup in one block;
+                         the Maven one is on Maven Central from 1.14.0 on (#1099).
 tools/                   Release and licensing utilities, and the demo.
 skills/                  The skill that tells a coding agent how to use the library.
 docs/                    All documentation, routed from docs/INDEX.md.
 ```
 
 Only the first three are Maven reactor modules; they and the Maven plugin are what
-publishes to Maven Central, and the Gradle plugin goes to the Gradle Plugin Portal.
+publishes to Maven Central. The Gradle plugin is meant for the Gradle Plugin Portal and is
+not there yet (#1114).
 The fixture, corpus, load-test and example projects consume the
 library the way a user would, which is what makes their results evidence; the
 rest is documentation and tooling around them.
