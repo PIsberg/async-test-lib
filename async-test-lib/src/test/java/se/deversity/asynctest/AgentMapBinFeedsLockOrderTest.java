@@ -129,12 +129,12 @@ class AgentMapBinFeedsLockOrderTest {
         LockOrderValidator.LockOrderReport report = after(() -> {
             Thread started = new Thread(lockingInCompute("EUR"));
             AgentThreadHooks.threadStart(started);
-            withTheLock(() -> AgentCollectionHooks.mapPut(cache, "EUR", 2)).run();
             try {
-                started.join();
+                started.join(); // before the other side, or the two do deadlock; not a woven join, so it orders nothing
             } catch (InterruptedException e) {
                 throw new IllegalStateException(e);
             }
+            withTheLock(() -> AgentCollectionHooks.mapPut(cache, "EUR", 2)).run();
         });
 
         assertTrue(report.inconsistentOrderings.isEmpty(), report::toString);
