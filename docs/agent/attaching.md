@@ -1170,8 +1170,8 @@ thread, whether a woven class calls its `run()` itself, the Memoizer idiom, or h
 subclass does after its `super.run()`, `set(...)` or `setException(...)`, or a `Thread` subclass after the `super.run()` that ran the task (#2299), unless two
 threads were in the task at once. Any thread may settle a task by `set` or `setException`, and comes before the `get`; one that finds it settled orders nobody. In a class that is not woven
 the agent sees the end of the run, not the moment the task was done: what the thread does in the rest of `run()`, or in an unwoven `done()`,
-counts as part of the run when that ends within 100 ms of the `get`, and else the `get` orders nothing. A task run through `Executors.callable(task)` orders its
-reader too, and one the JDK runs for a call that is not woven (`new FutureTask<>(task, value)`) orders its reader after nothing. A
+counts as part of the run when that ends within 100 ms of the `get`, and else the `get` orders nothing. A task run through `Executors.callable(task)` or
+`new FutureTask<>(task, value)` orders its reader too, and one the JDK runs for a call in code that is not woven orders its reader after nothing. A
 `Future.isDone()` that answered `true` orders its caller as a returned `get` would, and one that
 answered `false` orders nothing. `isCancelled()`, `isCompletedExceptionally()`, `state()`, `resultNow()`,
 `exceptionNow()` and `getNow` order their caller too when they found the future done. A future that a `cancel`, an `orTimeout` or a `complete` made done while its task

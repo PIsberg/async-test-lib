@@ -47,6 +47,11 @@ import net.bytebuddy.pool.TypePool;
  * compiles, gets the same from its first {@code new CompletableFuture<>()} on, so a method that builds
  * no future carries no call at its returns (#1804). Both are optional: a library without them gets the plain call.
  *
+ * <p>Before every {@code INVOKESPECIAL java/util/concurrent/FutureTask.<init>(Runnable, Object)V}, a {@code new} or a subclass's
+ * superclass call, a {@code SWAP}, a call to the hook's {@code futureTaskAround} and a {@code SWAP}: the hook is given the task
+ * that lies under the value and pushes what the constructor is to adapt. The JDK runs that task where nothing is woven, so
+ * one that is a {@code FutureTask} of the program's own ordered nobody who read it (#2299). Optional too.
+ *
  * <p>A constructor's return ends the construction of its object only when it is the constructor of
  * the object's own class and not one another constructor of that class delegated to, and nothing
  * but the bytecode can say which: {@code ConstructorSafetyValidator} otherwise judges a
@@ -93,6 +98,9 @@ final class ConstructionWeaver implements AsmVisitorWrapper {
     /** Takes what a method declared to return a future returns, and the method (#1741). */
     static final String FUTURE_RETURNED_HOOK = "completableFutureReturned";
 
+    /** Takes the task of a {@code FutureTask(Runnable, Object)} call and hands back what the constructor is to adapt (#2299). */
+    static final String TASK_AROUND_HOOK = "futureTaskAround";
+
     /** Takes {@code this} and the class name before a constructor's {@code RETURN}. */
     static final String RETURNED_HOOK = "constructorReturned";
 
@@ -104,6 +112,12 @@ final class ConstructionWeaver implements AsmVisitorWrapper {
     private static final String ORDERED_CONSTRUCTOR = "(IFZ)V";
 
     private static final String COMPLETABLE_FUTURE = "java/util/concurrent/CompletableFuture";
+
+    private static final String FUTURE_TASK = "java/util/concurrent/FutureTask";
+
+    private static final String TASK_AND_VALUE = "(Ljava/lang/Runnable;Ljava/lang/Object;)V";
+
+    private static final String TASK_AROUND_DESCRIPTOR = "(Ljava/lang/Runnable;)Ljava/lang/Runnable;";
 
     private static final String NO_ARGUMENTS = "()V";
 
@@ -140,10 +154,24 @@ final class ConstructionWeaver implements AsmVisitorWrapper {
     /** Whether the hooks have the two calls for methods that return a future (#1741). */
     private final boolean namesFutureSites;
 
-    private ConstructionWeaver(Class<?> hooks, boolean namesFutureSites) {
+    /** Whether the hooks have the call for a task that is given to a {@code FutureTask} (#2299). */
+    private final boolean followsAdaptedTasks;
+
+    private ConstructionWeaver(Class<?> hooks, boolean namesFutureSites, boolean followsAdaptedTasks) {
         this.hookOwner = Type.getInternalName(hooks);
         this.hookModule = hooks.getModule();
         this.namesFutureSites = namesFutureSites;
+        this.followsAdaptedTasks = followsAdaptedTasks;
+    }
+
+    /** {@return whether {@code hooks} has the call for an adapted task} A library without it misses an order, as before. */
+    private static boolean hasTaskAroundHook(Class<?> hooks) {
+        try {
+            java.lang.reflect.Method hook = hooks.getMethod(TASK_AROUND_HOOK, Runnable.class);
+            return hook.getReturnType() == Runnable.class && java.lang.reflect.Modifier.isStatic(hook.getModifiers());
+        } catch (NoSuchMethodException e) {
+            return false;
+        }
     }
 
     /**
@@ -200,7 +228,7 @@ final class ConstructionWeaver implements AsmVisitorWrapper {
             throw new IllegalStateException("no construction hook on " + hooks.getName()
                     + "; agent and library versions disagree", e);
         }
-        return new ConstructionWeaver(hooks, hasFutureSiteHooks(hooks));
+        return new ConstructionWeaver(hooks, hasFutureSiteHooks(hooks), hasTaskAroundHook(hooks));
     }
 
     private static void require(java.lang.reflect.Method hook, Class<?> returns) {
@@ -243,7 +271,7 @@ final class ConstructionWeaver implements AsmVisitorWrapper {
                 String futureSite = namesFutureSites && (declared || descriptor.endsWith(OBJECT_RETURN_TYPE))
                         ? internalName + "." + name + descriptor : null;
                 return new MarkingVisitor(delegate, hookOwner, CONSTRUCTOR.equals(name), descriptor,
-                        internalName, binaryName, futureSite, declared);
+                        internalName, binaryName, futureSite, declared, followsAdaptedTasks);
             }
         };
     }
@@ -306,9 +334,12 @@ final class ConstructionWeaver implements AsmVisitorWrapper {
          */
         private boolean marksReturns;
 
+        private final boolean followsAdaptedTasks;
+
         MarkingVisitor(MethodVisitor delegate, String hookOwner, boolean constructor, String descriptor,
                        String ownInternalName, String ownBinaryName,
-                       @org.jspecify.annotations.Nullable String futureSite, boolean marksReturns) {
+                       @org.jspecify.annotations.Nullable String futureSite, boolean marksReturns,
+                       boolean followsAdaptedTasks) {
             super(Opcodes.ASM9, delegate);
             this.hookOwner = hookOwner;
             this.constructor = constructor;
@@ -318,6 +349,7 @@ final class ConstructionWeaver implements AsmVisitorWrapper {
             this.frameLocals = 1 + Type.getArgumentTypes(descriptor).length;
             this.futureSite = futureSite;
             this.marksReturns = marksReturns;
+            this.followsAdaptedTasks = followsAdaptedTasks;
         }
 
         @Override
@@ -393,6 +425,12 @@ final class ConstructionWeaver implements AsmVisitorWrapper {
         @Override
         public void visitMethodInsn(int opcode, String owner, String name, String descriptor,
                                     boolean isInterface) {
+            if (followsAdaptedTasks && opcode == Opcodes.INVOKESPECIAL && FUTURE_TASK.equals(owner)
+                    && TASK_AND_VALUE.equals(descriptor)) {
+                super.visitInsn(Opcodes.SWAP); // the value lies on the task, one slot each
+                super.visitMethodInsn(Opcodes.INVOKESTATIC, hookOwner, TASK_AROUND_HOOK, TASK_AROUND_DESCRIPTOR, false);
+                super.visitInsn(Opcodes.SWAP);
+            }
             if (opcode == Opcodes.INVOKESPECIAL && CONSTRUCTOR.equals(name) && constructor
                     && ownInternalName.equals(owner)) {
                 super.visitMethodInsn(opcode, owner, name, descriptor, isInterface);

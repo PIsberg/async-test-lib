@@ -47,10 +47,13 @@ import se.deversity.vibetags.annotations.AIContract;
  * to {@link #completableFutureConstructed(CompletableFuture)}, so a future the code never completes
  * is reported without the test recording its creation.
  *
+ * <p>A {@code new FutureTask<>(task, value)} is the fourth (#2299): the JDK runs the task where nothing is woven, so the agent
+ * has the constructor adapt what {@link #futureTaskAround(Runnable)} gives back for it.
+ *
  * @since 1.12.3
  */
 @API(status = Status.INTERNAL)
-@AIContract(reason = "Called from bytecode the agent inserts, not from source: ConstructionWeaver matches these method names and erased signatures at weave time, so none can change independently of it. These are inserted calls, not substitutions: there is no original operation to perform, and each must hand back exactly what the stack held (linkedHashMapAccessOrder returns its argument unchanged, or the constructor would build a map in the wrong order). They run inside user constructors, so they must never throw. constructorReturned and constructorResumed run for every object any woven class builds: while no construction is tracked they must stay a check of an empty map, with no allocation and no stack walk. completableFutureConstructed runs for every new CompletableFuture() in woven code and must cost one context lookup outside a run (#1054); so must completableFutureConstructedIn and completableFutureReturned, which run for every future built in, and everything returned from, a woven method declared to return a future (#1741), or one that returns Object and builds a future (#1804).")
+@AIContract(reason = "Called from bytecode the agent inserts, not from source: ConstructionWeaver matches these method names and erased signatures at weave time, so none can change independently of it. These are inserted calls, not substitutions: there is no original operation to perform, and each must hand back exactly what the stack held (linkedHashMapAccessOrder returns its argument unchanged, or the constructor would build a map in the wrong order), except futureTaskAround, which may hand back a Runnable that runs the task (#2299). They run inside user constructors, so they must never throw. constructorReturned and constructorResumed run for every object any woven class builds: while no construction is tracked they must stay a check of an empty map, with no allocation and no stack walk. completableFutureConstructed runs for every new CompletableFuture() in woven code and must cost one context lookup outside a run (#1054); so must completableFutureConstructedIn and completableFutureReturned, which run for every future built in, and everything returned from, a woven method declared to return a future (#1741), or one that returns Object and builds a future (#1804).")
 public final class AgentConstructionHooks {
 
     /**
@@ -88,6 +91,19 @@ public final class AgentConstructionHooks {
         if (accessOrder != null) {
             SelfGuard.linkedHashMapBuilt(map, accessOrder);
         }
+    }
+
+    /**
+     * Called with the task of a woven {@code FutureTask(Runnable, Object)} call, right before the call. One that is a
+     * {@code FutureTask} of the program's own then orders whoever finds it done after the thread that ran it through the new
+     * one, as {@code Executors.callable} does.
+     *
+     * @param task the task the program gave, which the constructor refuses when it is {@code null}
+     * @return what the constructor is to adapt: {@code task}, or one that runs it
+     * @since 1.18.0
+     */
+    public static @Nullable Runnable futureTaskAround(@Nullable Runnable task) {
+        return task == null ? null : FutureTaskRuns.toRun(task);
     }
 
     /**

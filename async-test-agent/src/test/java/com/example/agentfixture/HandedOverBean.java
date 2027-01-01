@@ -258,7 +258,8 @@ public class HandedOverBean {
 
     /** Who runs a {@code FutureTask} of the program's own. */
     public enum Runner {
-        EXECUTE, SUBMIT, SCHEDULE, AT_FIXED_RATE, RUN_ASYNC, A_LOOP_OF_ITS_OWN, AS_A_CALLABLE, AS_A_CALLABLE_WITH_A_VALUE
+        EXECUTE, SUBMIT, SCHEDULE, AT_FIXED_RATE, RUN_ASYNC, A_LOOP_OF_ITS_OWN, AS_A_CALLABLE, AS_A_CALLABLE_WITH_A_VALUE,
+        IN_ANOTHER_TASK
     }
 
     /** Updates once a {@code FutureTask} of its own that updates too is done, which nobody told of who runs it. */
@@ -273,6 +274,7 @@ public class HandedOverBean {
             case RUN_ASYNC -> CompletableFuture.runAsync(own, pool);
             case AS_A_CALLABLE -> pool.submit(Executors.callable(own));
             case AS_A_CALLABLE_WITH_A_VALUE -> pool.submit(Executors.callable(own, 1));
+            case IN_ANOTHER_TASK -> pool.execute(new FutureTask<>(own, 1));
             case A_LOOP_OF_ITS_OWN -> {
                 BlockingQueue<Runnable> tasks = new LinkedBlockingQueue<>();
                 new Thread(() -> {
