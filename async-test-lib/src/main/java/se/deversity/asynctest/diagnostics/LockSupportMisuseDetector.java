@@ -48,7 +48,7 @@ import java.util.concurrent.atomic.LongAdder;
  * detector.recordParkReturned();
  * }</pre>
  *
- * @since 1.18.0
+ * @since 1.17.0
  */
 @AIThreadSafe(strategy = AIThreadSafe.Strategy.OTHER, note = "What a thread is doing is kept in a ThreadLocal; the threads parked with a lock held, and the findings, are concurrent maps. Nothing on the way into a park may itself park: it would use up the permit an unpark has just given the thread, and the program's own park would then wait for good. So a park is only noted before the call, without a java.util.concurrent lock, and everything else is done after it.")
 @AITestDriven(testLocation = "src/test/java/se/deversity/asynctest/diagnostics/LockSupportMisuseDetectorTest.java", framework = {AITestDriven.Framework.JUNIT_5}, coverageGoal = 80)

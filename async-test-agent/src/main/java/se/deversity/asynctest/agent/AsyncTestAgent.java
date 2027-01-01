@@ -629,7 +629,7 @@ public final class AsyncTestAgent {
             if (wovenAnywhere != null) {
                 WovenCode.namedBy(() -> wovenAnywhere); // includes= did not choose the classes (#2352)
             }
-        } catch (NoSuchMethodError | NoClassDefFoundError olderLibrary) { // NOPMD - before 1.17.0 it has the first not, before 1.18.0 the second
+        } catch (NoSuchMethodError | NoClassDefFoundError olderLibrary) { // NOPMD - before 1.17.0 it has neither
             // The transformer is in; failing here would release the gate and let a second one in.
         }
 

@@ -14,7 +14,7 @@ import java.util.concurrent.atomic.AtomicReferenceArray;
  * <p>Whoever is about to store says so first, with what is there. Every object that is ever in a reference is then known
  * before it leaves: a store put it there, or it is the first one and the first store finds it.
  *
- * @since 1.18.0
+ * @since 1.17.0
  */
 @API(status = Status.INTERNAL)
 public final class AgentSwapHooks {

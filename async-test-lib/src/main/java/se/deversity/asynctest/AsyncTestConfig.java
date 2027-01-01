@@ -93,7 +93,7 @@ public final class AsyncTestConfig {
     /**
      * Resolved value of {@link AsyncTest#uninstrumentedRounds()}: how many rounds follow the others with the agent's
      * code out of the classes (#2334).
-     * @since 1.18.0
+     * @since 1.17.0
      */
     public final int uninstrumentedRounds;
 
@@ -1038,7 +1038,7 @@ public final class AsyncTestConfig {
          *
          * @param v the presets to add up; at least one, none {@code null}
          * @return this builder
-         * @since 1.18.0
+         * @since 1.17.0
          */
         public Builder presets(Preset... v) {
             if (v.length == 0) {
@@ -1101,7 +1101,7 @@ public final class AsyncTestConfig {
          * Sets {@link AsyncTestConfig#uninstrumentedRounds}.
          * @param v how many rounds to add, 0 for none
          * @return this builder
-         * @since 1.18.0
+         * @since 1.17.0
          */
         public Builder uninstrumentedRounds(int v)           { uninstrumentedRounds = v; return this; }
         /**
@@ -2154,70 +2154,70 @@ public final class AsyncTestConfig {
          * Sets {@link AsyncTestConfig#detectConcurrentMapBlockingCompute}.
          * @param v the value to use
          * @return this builder
-         * @since 1.18.0
+         * @since 1.17.0
          */
         public Builder detectConcurrentMapBlockingCompute(boolean v) { return flag(DetectorType.CONCURRENT_MAP_BLOCKING_COMPUTE, v); }
         /**
          * Sets {@link AsyncTestConfig#detectCompletableFutureCompleteUnderLock}.
          * @param v the value to use
          * @return this builder
-         * @since 1.18.0
+         * @since 1.17.0
          */
         public Builder detectCompletableFutureCompleteUnderLock(boolean v) { return flag(DetectorType.COMPLETABLE_FUTURE_COMPLETE_UNDER_LOCK, v); }
         /**
          * Sets {@link AsyncTestConfig#detectUnmodifiableViewBackingMutation}.
          * @param v the value to use
          * @return this builder
-         * @since 1.18.0
+         * @since 1.17.0
          */
         public Builder detectUnmodifiableViewBackingMutation(boolean v) { return flag(DetectorType.UNMODIFIABLE_VIEW_BACKING_MUTATION, v); }
         /**
          * Sets {@link AsyncTestConfig#detectThreadContextClassLoaderLeak}.
          * @param v the value to use
          * @return this builder
-         * @since 1.18.0
+         * @since 1.17.0
          */
         public Builder detectThreadContextClassLoaderLeak(boolean v) { return flag(DetectorType.THREAD_CONTEXT_CLASSLOADER_LEAK, v); }
         /**
          * Sets {@link AsyncTestConfig#detectCleanerSelfReferenceLeak}.
          * @param v the value to use
          * @return this builder
-         * @since 1.18.0
+         * @since 1.17.0
          */
         public Builder detectCleanerSelfReferenceLeak(boolean v) { return flag(DetectorType.CLEANER_SELF_REFERENCE_LEAK, v); }
         /**
          * Sets {@link AsyncTestConfig#detectSharedSslEngine}.
          * @param v the value to use
          * @return this builder
-         * @since 1.18.0
+         * @since 1.17.0
          */
         public Builder detectSharedSslEngine(boolean v) { return flag(DetectorType.SHARED_SSL_ENGINE, v); }
         /**
          * Sets {@link AsyncTestConfig#detectLockSupportMisuse}.
          * @param v the value to use
          * @return this builder
-         * @since 1.18.0
+         * @since 1.17.0
          */
         public Builder detectLockSupportMisuse(boolean v) { return flag(DetectorType.LOCK_SUPPORT_MISUSE, v); }
         /**
          * Sets {@link AsyncTestConfig#detectAtomicReferenceValueIdentityCas}.
          * @param v the value to use
          * @return this builder
-         * @since 1.18.0
+         * @since 1.17.0
          */
         public Builder detectAtomicReferenceValueIdentityCas(boolean v) { return flag(DetectorType.ATOMIC_REFERENCE_VALUE_IDENTITY_CAS, v); }
         /**
          * Sets {@link AsyncTestConfig#detectNonParallelCapableClassLoader}.
          * @param v the value to use
          * @return this builder
-         * @since 1.18.0
+         * @since 1.17.0
          */
         public Builder detectNonParallelCapableClassLoader(boolean v) { return flag(DetectorType.NON_PARALLEL_CAPABLE_CLASSLOADER, v); }
         /**
          * Sets {@link AsyncTestConfig#detectShutdownHookMisuse}.
          * @param v the value to use
          * @return this builder
-         * @since 1.18.0
+         * @since 1.17.0
          */
         public Builder detectShutdownHookMisuse(boolean v) { return flag(DetectorType.SHUTDOWN_HOOK_MISUSE, v); }
         /**

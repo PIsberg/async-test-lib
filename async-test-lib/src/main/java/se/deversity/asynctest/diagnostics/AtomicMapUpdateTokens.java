@@ -171,7 +171,7 @@ public final class AtomicMapUpdateTokens {
      * lock it stands for is taken and released inside the map, where only another update of the key waits for it (#2344).
      *
      * @param lock an entry of a lockset
-     * @since 1.18.0
+     * @since 1.17.0
      */
     static boolean isToken(@Nullable Object lock) {
         return lock instanceof Token;

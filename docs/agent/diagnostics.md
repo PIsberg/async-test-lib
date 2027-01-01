@@ -55,7 +55,7 @@ table above.
 
 Rounds a test asked for with `uninstrumentedRounds` and did not get log `runner.uninstrumented.skipped` at WARN, for each such
 run (#2334). `reason=` says whether other runs were still in progress after `timeoutMs`, or the attached agent cannot
-take its code out of loaded classes: one older than 1.18.0, or a JVM that cannot retransform. The test then ran its
+take its code out of loaded classes: one older than 1.17.0, or a JVM that cannot retransform. The test then ran its
 other rounds only.
 
 A run with no findings, with the agent attached with `fields=true`, prints one line to stderr, once per JVM, saying that

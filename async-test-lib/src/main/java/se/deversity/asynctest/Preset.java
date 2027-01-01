@@ -101,7 +101,7 @@ public enum Preset {
      * a way they cannot see. To see their findings without failing on them, add {@link #ESSENTIALS} and set
      * {@code minTrust = TrustTier.VERDICT}.
      *
-     * @since 1.18.0
+     * @since 1.17.0
      */
     CI_GATE(verdicts()),
 
@@ -109,7 +109,7 @@ public enum Preset {
      * Code that runs on virtual threads: pinning, carriers held or used up, pooled virtual threads, thread-locals that
      * no longer cache, structured concurrency and scoped values.
      *
-     * @since 1.18.0
+     * @since 1.17.0
      */
     VIRTUAL_THREADS(EnumSet.of(
             DetectorType.VIRTUAL_THREAD_PINNING,
@@ -134,7 +134,7 @@ public enum Preset {
      * Code that reads, writes and has to close what it opens: files, channels, selectors, buffers, processes, streams,
      * connections, pooled objects, cleaners and shutdown hooks.
      *
-     * @since 1.18.0
+     * @since 1.17.0
      */
     IO_AND_RESOURCES(EnumSet.of(
             DetectorType.RESOURCE_LEAKS,
@@ -162,7 +162,7 @@ public enum Preset {
      * Ciphers, digests, signatures, key derivation, TLS engines and secure random sources that threads share. A shared
      * one can give a wrong result without an exception.
      *
-     * @since 1.18.0
+     * @since 1.17.0
      */
     CRYPTO_AND_SECURITY(EnumSet.of(
             DetectorType.SHARED_STATEFUL_CRYPTO,
@@ -175,7 +175,7 @@ public enum Preset {
      * Kotlin coroutines: swallowed cancellation, scopes nobody joins, a mutex locked twice, flows and channels, and a
      * blocking call on a dispatcher that must not block.
      *
-     * @since 1.18.0
+     * @since 1.17.0
      */
     KOTLIN(EnumSet.of(
             DetectorType.COROUTINE_CANCELLATION_SWALLOWING,

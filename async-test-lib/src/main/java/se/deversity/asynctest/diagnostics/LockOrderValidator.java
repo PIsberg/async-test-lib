@@ -441,9 +441,9 @@ public class LockOrderValidator implements RoundScoped {
     /**
      * {@return whether the calling thread is recorded holding a lock, so that one it takes and gives back at once nests in it}
      *
-     * @since 1.18.0
+     * @since 1.17.0
      */
-    @API(status = Status.INTERNAL, since = "1.18.0")
+    @API(status = Status.INTERNAL, since = "1.17.0")
     public boolean holdsAny() {
         LockSequence sequence = existingSequence();
         if (sequence == null) {

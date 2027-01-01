@@ -48,7 +48,7 @@ import java.util.concurrent.ConcurrentHashMap;
  * }
  * }</pre>
  *
- * @since 1.18.0
+ * @since 1.17.0
  */
 @AIThreadSafe(strategy = AIThreadSafe.Strategy.OTHER, note = "What is kept for a loader is in concurrent maps keyed by identity, and the loads a thread is inside of are in a ThreadLocal. No lock is taken while a load runs: the caller may hold the lock of a loader, and one of the detector's own would join the order this looks for.")
 @AITestDriven(testLocation = "src/test/java/se/deversity/asynctest/diagnostics/NonParallelCapableClassLoaderDetectorTest.java", framework = {AITestDriven.Framework.JUNIT_5}, coverageGoal = 80)

@@ -552,8 +552,8 @@ Full parameter reference: [docs/USAGE.md](docs/USAGE.md)
 | `invocations` | 100 | Number of barrier rounds |
 | `timeoutMs` | 5000 | Whole-test timeout (ms) |
 | `useVirtualThreads` | true | Use `Thread.ofVirtual()` (Java 21+). Set `false` for a body that spins while it waits |
-| `preset` | `Preset.ESSENTIALS` | Curated bundle: `ESSENTIALS` / `ALL` / `STRICT` / `CI_FAST` / `NONE`, and since 1.18.0 `CI_GATE` / `VIRTUAL_THREADS` / `IO_AND_RESOURCES` / `CRYPTO_AND_SECURITY` / `KOTLIN` |
-| `presets` | `{}` | Several bundles added up; takes the place of `preset` when non-empty, so name `ESSENTIALS` to keep it (1.18.0+) |
+| `preset` | `Preset.ESSENTIALS` | Curated bundle: `ESSENTIALS` / `ALL` / `STRICT` / `CI_FAST` / `NONE`, and since 1.17.0 `CI_GATE` / `VIRTUAL_THREADS` / `IO_AND_RESOURCES` / `CRYPTO_AND_SECURITY` / `KOTLIN` |
+| `presets` | `{}` | Several bundles added up; takes the place of `preset` when non-empty, so name `ESSENTIALS` to keep it (1.17.0+) |
 | `detectAll` | false | Enable every detector, whatever `preset` says (`includes` still wins) |
 | `includes` | `{}` | Enable exactly these detectors — overrides `preset`/`detectAll` when non-empty |
 | `excludes` | `{}` | Detectors to skip — layers on top of any preset or `includes` and wins on conflict |
@@ -565,7 +565,7 @@ Full parameter reference: [docs/USAGE.md](docs/USAGE.md)
 | `scheduleDepth` | 3 | Under `controlledSchedule`, a round makes `scheduleDepth - 1` random switches of its own. 4 reaches a window that needs one worker switched out twice; a higher depth is not better in general. A seed replays only at its own depth (1.17.0+) |
 | `perturb` | false | Pause a worker, or a thread or pool task it starts (agent with `collections=true`), for 20 µs to 1 ms inside a race window (a woven write after the same worker's read of that field, a map key's write after its read with `collections=true`, or `AsyncTestContext.schedulePoint()`) while the others run on; at most 3 pauses per body, and a shared budget of 3 per worker for the threads and tasks the workers start. Not combinable with `controlledSchedule` (1.15.2+) |
 | `injectInterrupts` | false | Interrupt one worker per round while it waits in its body, and fail the round when the body returns normally with the flag cleared (the interrupt was lost). Throwing, or returning with the flag set, passes. A run that interrupted nobody fails. With the agent, a `Callable` or `Supplier` the worker hands to a JDK executor is interrupted in alternate rounds and fails when it returns its value with the flag cleared (1.17.0+). Not combinable with `controlledSchedule` or `perturb` (1.15.2+) |
-| `uninstrumentedRounds` | 0 | Extra rounds after the others, with the agent's code out of the classes: it slows them down, which can hide a race the test's own assertions catch. No detector judges these rounds. `-Dasync-test.uninstrumentedRounds=N` sets it for every test. [Why and when](docs/usage/results-and-practices.md#when-the-agent-hides-the-race) (1.18.0+) |
+| `uninstrumentedRounds` | 0 | Extra rounds after the others, with the agent's code out of the classes: it slows them down, which can hide a race the test's own assertions catch. No detector judges these rounds. `-Dasync-test.uninstrumentedRounds=N` sets it for every test. [Why and when](docs/usage/results-and-practices.md#when-the-agent-hides-the-race) (1.17.0+) |
 
 `@AsyncTest` can also be placed on a **class** (shared config for all `@TestTemplate`
 methods; method-level `@AsyncTest` wins) or on an **annotation** to compose reusable

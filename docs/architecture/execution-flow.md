@@ -15,7 +15,7 @@ invariants the runner must not break.
    selection (`includes`, `excludes`, `preset`, `detectAll`; the per-detector flags were removed in
    1.13.0) and (since 1.6.0) `threadCounts` and `replaySeed`. A bare annotation runs
    `Preset.ESSENTIALS` (1.13.0); `detectAll = true` enables every detector, `preset = Preset.X`
-   picks another curated bundle, `presets = {...}` adds several up (1.18.0), and `excludes` is what
+   picks another curated bundle, `presets = {...}` adds several up (1.17.0), and `excludes` is what
    opts a detector out.
 
 2. **`AsyncTestExtension`** — a `TestTemplateInvocationContextProvider` producing one invocation per

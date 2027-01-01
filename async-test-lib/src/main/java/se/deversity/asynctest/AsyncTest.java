@@ -155,9 +155,9 @@ public @interface AsyncTest {
      *   <li>{@link Preset#ALL} — every detector, the same selection as {@code detectAll = true}.</li>
      *   <li>{@link Preset#STRICT} — same as ALL, named explicitly.</li>
      *   <li>{@link Preset#CI_FAST} — minimal set for pull-request gates.</li>
-     *   <li>{@link Preset#CI_GATE} — the detectors a build can fail on, together with {@link #failOn()} (1.18.0+).</li>
+     *   <li>{@link Preset#CI_GATE} — the detectors a build can fail on, together with {@link #failOn()} (1.17.0+).</li>
      *   <li>{@link Preset#VIRTUAL_THREADS}, {@link Preset#IO_AND_RESOURCES}, {@link Preset#CRYPTO_AND_SECURITY} and
-     *       {@link Preset#KOTLIN} — one domain each, meant to be combined through {@link #presets()} (1.18.0+).</li>
+     *       {@link Preset#KOTLIN} — one domain each, meant to be combined through {@link #presets()} (1.17.0+).</li>
      *   <li>{@link Preset#NONE} — disable all detectors; concurrent execution only.</li>
      * </ul>
      *
@@ -177,7 +177,7 @@ public @interface AsyncTest {
      * name that one too to keep it: {@code presets = {Preset.ESSENTIALS, Preset.VIRTUAL_THREADS}}. {@link #includes()}
      * and {@link #detectAll()} win over it, and {@link #excludes()} applies on top, as they do for a single bundle.
      *
-     * @since 1.18.0
+     * @since 1.17.0
      *
      * @return the bundles to add up, or none to leave {@link #preset()} in charge
      */
@@ -399,7 +399,7 @@ public @interface AsyncTest {
      * <p>Without the agent they are ordinary extra rounds, so a body runs equally often either way.
      * {@code -Dasync-test.uninstrumentedRounds=N} sets it for every {@code @AsyncTest} that does not.
      *
-     * @since 1.18.0
+     * @since 1.17.0
      *
      * @return how many rounds to add, 0 for none
      */

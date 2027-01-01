@@ -63,7 +63,7 @@ import java.util.concurrent.atomic.LongAdder;
  * }
  * }</pre>
  *
- * @since 1.18.0
+ * @since 1.17.0
  */
 @AIThreadSafe(strategy = AIThreadSafe.Strategy.OTHER, note = "What was in a reference is a concurrent identity set, and has to be recorded before the store that puts it there or takes it out: recorded after, another thread's correct retry could fail on it before it is known.")
 @AITestDriven(testLocation = "src/test/java/se/deversity/asynctest/diagnostics/AtomicReferenceValueIdentityCasDetectorTest.java", framework = {AITestDriven.Framework.JUNIT_5}, coverageGoal = 80)

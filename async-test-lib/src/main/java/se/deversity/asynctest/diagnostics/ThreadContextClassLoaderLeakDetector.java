@@ -50,7 +50,7 @@ import java.util.concurrent.atomic.LongAdder;
  * }
  * }</pre>
  *
- * @since 1.18.0
+ * @since 1.17.0
  */
 @AIThreadSafe(strategy = AIThreadSafe.Strategy.OTHER, note = "The tasks a thread is inside of are a linked stack in a ThreadLocal, so each is touched only by its own thread. What was left behind is kept in ConcurrentHashMaps, by name and identity hash: a reference to the class loader would be the very leak this reports.")
 @AITestDriven(testLocation = "src/test/java/se/deversity/asynctest/diagnostics/ThreadContextClassLoaderLeakDetectorTest.java", framework = {AITestDriven.Framework.JUNIT_5}, coverageGoal = 80)

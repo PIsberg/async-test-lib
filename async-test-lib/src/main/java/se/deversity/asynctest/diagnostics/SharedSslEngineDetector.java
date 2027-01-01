@@ -32,7 +32,7 @@ import javax.net.ssl.SSLEngine;
  * engine.wrap(message, record);
  * }</pre>
  *
- * @since 1.18.0
+ * @since 1.17.0
  */
 @AIThreadSafe(strategy = AIThreadSafe.Strategy.OTHER, note = "One state per engine in the inherited weak identity map; each direction is a ThreadTrackedInstance, whose verdict moves by compare-and-set.")
 @AITestDriven(testLocation = "src/test/java/se/deversity/asynctest/diagnostics/SharedSslEngineDetectorTest.java", framework = {AITestDriven.Framework.JUNIT_5}, coverageGoal = 80)
