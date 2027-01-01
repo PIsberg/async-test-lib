@@ -3,7 +3,11 @@ package se.deversity.asynctest.diagnostics;
 import org.apiguardian.api.API;
 import org.apiguardian.api.API.Status;
 
-/** What a report calls a task, callback or action of the program's. */
+/**
+ * What a report calls a task, callback or action of the program's.
+ *
+ * @since 1.17.0
+ */
 @API(status = Status.INTERNAL)
 public final class FunctionNames {
 

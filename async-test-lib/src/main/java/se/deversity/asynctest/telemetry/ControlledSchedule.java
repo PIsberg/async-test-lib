@@ -904,7 +904,7 @@ public final class ControlledSchedule {
      * stopped, or {@code null} when no thread ran after another} It says what ran inside the schedule: not what an escaped
      * worker did meanwhile, nor work on other threads.
      *
-     * @since 1.18.0
+     * @since 1.17.0
      */
     public @Nullable String interleaving() {
         lock.lock();

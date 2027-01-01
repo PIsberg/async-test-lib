@@ -4,7 +4,7 @@ package se.deversity.asynctest.telemetry;
  * What the lines that name a seed have in common: the annotation that repeats the round or the run, and what a controlled
  * schedule did not decide. One wording for a round that failed in its run and for one a check found wrong after it (#2337).
  *
- * @since 1.18.0
+ * @since 1.17.0
  */
 public final class ScheduleGaps {
 

@@ -2941,7 +2941,7 @@ public final class AgentSharedInstanceHooks {
      * @param dst where the record goes, passed through
      * @return what the engine returned
      * @throws SSLException as the engine throws it
-     * @since 1.18.0
+     * @since 1.17.0
      */
     public static SSLEngineResult wrap(SSLEngine receiver, ByteBuffer src, ByteBuffer dst) throws SSLException {
         ControlledSchedule.point();
@@ -2957,7 +2957,7 @@ public final class AgentSharedInstanceHooks {
      * @param dst where the record goes, passed through
      * @return what the engine returned
      * @throws SSLException as the engine throws it
-     * @since 1.18.0
+     * @since 1.17.0
      */
     public static SSLEngineResult wrap(SSLEngine receiver, ByteBuffer[] srcs, ByteBuffer dst) throws SSLException {
         ControlledSchedule.point();
@@ -2975,7 +2975,7 @@ public final class AgentSharedInstanceHooks {
      * @param dst where the record goes, passed through
      * @return what the engine returned
      * @throws SSLException as the engine throws it
-     * @since 1.18.0
+     * @since 1.17.0
      */
     public static SSLEngineResult wrap(SSLEngine receiver, ByteBuffer[] srcs, int offset, int length, ByteBuffer dst) throws SSLException {
         ControlledSchedule.point();
@@ -2991,7 +2991,7 @@ public final class AgentSharedInstanceHooks {
      * @param dst where the message goes, passed through
      * @return what the engine returned
      * @throws SSLException as the engine throws it
-     * @since 1.18.0
+     * @since 1.17.0
      */
     public static SSLEngineResult unwrap(SSLEngine receiver, ByteBuffer src, ByteBuffer dst) throws SSLException {
         ControlledSchedule.point();
@@ -3007,7 +3007,7 @@ public final class AgentSharedInstanceHooks {
      * @param dsts where the message goes, passed through
      * @return what the engine returned
      * @throws SSLException as the engine throws it
-     * @since 1.18.0
+     * @since 1.17.0
      */
     public static SSLEngineResult unwrap(SSLEngine receiver, ByteBuffer src, ByteBuffer[] dsts) throws SSLException {
         ControlledSchedule.point();
@@ -3025,7 +3025,7 @@ public final class AgentSharedInstanceHooks {
      * @param length how many of them, passed through
      * @return what the engine returned
      * @throws SSLException as the engine throws it
-     * @since 1.18.0
+     * @since 1.17.0
      */
     public static SSLEngineResult unwrap(SSLEngine receiver, ByteBuffer src, ByteBuffer[] dsts, int offset, int length) throws SSLException {
         ControlledSchedule.point();

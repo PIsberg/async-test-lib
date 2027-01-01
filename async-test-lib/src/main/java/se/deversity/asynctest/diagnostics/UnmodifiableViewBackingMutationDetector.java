@@ -51,7 +51,7 @@ import java.util.concurrent.atomic.AtomicReference;
  * }
  * }</pre>
  *
- * @since 1.18.0
+ * @since 1.17.0
  */
 @AIThreadSafe(strategy = AIThreadSafe.Strategy.OTHER, note = "Per-collection state in the weakly keyed ConcurrentHashMap of AbstractInstanceDetector. The uses of a round are an immutable list behind an AtomicReference: a use is published by compare-and-set first and compared with the others after, so of two concurrent uses at least one sees the other. Locks are kept as identity hashes, as SelfGuard keeps them, because the collection itself may be one and would keep its own state alive.")
 @AITestDriven(testLocation = "src/test/java/se/deversity/asynctest/diagnostics/UnmodifiableViewBackingMutationDetectorTest.java", framework = {AITestDriven.Framework.JUNIT_5}, coverageGoal = 80)

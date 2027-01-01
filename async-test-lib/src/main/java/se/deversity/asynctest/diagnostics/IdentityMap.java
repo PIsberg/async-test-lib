@@ -27,7 +27,7 @@ import org.jspecify.annotations.Nullable;
  *
  * @param <K> compared by reference, never {@code null}
  * @param <V> what is kept for each
- * @since 1.18.0
+ * @since 1.17.0
  */
 @API(status = Status.INTERNAL)
 public final class IdentityMap<K, V> extends AbstractMap<K, V> {

@@ -14,7 +14,7 @@ import java.util.function.ToIntFunction;
  *
  * <p>The agent hands its switch over when it installs. Only the runner uses it, while no run needs the code.
  *
- * @since 1.18.0
+ * @since 1.17.0
  */
 @API(status = Status.INTERNAL)
 public final class WovenCode {

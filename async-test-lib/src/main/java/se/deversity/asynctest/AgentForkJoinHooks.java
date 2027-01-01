@@ -699,7 +699,7 @@ public final class AgentForkJoinHooks {
      *
      * @param task what the task is to run
      * @return the task
-     * @since 1.18.0
+     * @since 1.17.0
      */
     public static ForkJoinTask<?> adaptInterruptible(Runnable task) {
         return adaptInterruptible(task, null); // which is what the JDK makes of it
@@ -711,7 +711,7 @@ public final class AgentForkJoinHooks {
      * @param task   what the task is to run
      * @param result its result
      * @return the task
-     * @since 1.18.0
+     * @since 1.17.0
      */
     public static ForkJoinTask<Object> adaptInterruptible(Runnable task, @Nullable Object result) {
         MethodHandle adapt = ADAPT_INTERRUPTIBLE;

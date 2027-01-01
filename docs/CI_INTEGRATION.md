@@ -242,7 +242,7 @@ to find entries that have become stale.
 | Stage | Configuration |
 |---|---|
 | First run, see what you have | `failOn = NONE`, read the reports |
-| Adopt | `failOn = HIGH, minTrust = TrustTier.VERDICT`, with `presets = {Preset.ESSENTIALS, Preset.CI_GATE}` (1.18.0+) |
+| Adopt | `failOn = HIGH, minTrust = TrustTier.VERDICT`, with `presets = {Preset.ESSENTIALS, Preset.CI_GATE}` (1.17.0+) |
 | Tighten once that stays green | record a baseline, then lower `minTrust` to `FACT` |
 | Tighten again once the baseline stops growing | `minTrust = TrustTier.PROMPT` |
 

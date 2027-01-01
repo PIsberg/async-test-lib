@@ -1816,7 +1816,7 @@ public final class AsyncTestContext {
      * @param schedule the schedule of the round in progress, closed
      * @param summary  what it did
      * @return {@code summary}
-     * @since 1.18.0
+     * @since 1.17.0
      */
     public ControlledSchedule.Summary closeScheduleOfRound(ControlledSchedule schedule, ControlledSchedule.Summary summary) {
         requireRunnerThread("closeScheduleOfRound");
@@ -4845,7 +4845,7 @@ public final class AsyncTestContext {
      * Returns the {@link ShutdownHookMisuseDetector} for the current test.
      *
      * @throws IllegalStateException if not inside {@code @AsyncTest} or {@link DetectorType#SHUTDOWN_HOOK_MISUSE} is not enabled
-     * @since 1.18.0
+     * @since 1.17.0
      *
      * @return the {@link ShutdownHookMisuseDetector} for the active {@code @AsyncTest} context
      */
@@ -4869,7 +4869,7 @@ public final class AsyncTestContext {
      * Returns the {@link NonParallelCapableClassLoaderDetector} for the current test.
      *
      * @throws IllegalStateException if not inside {@code @AsyncTest} or {@link DetectorType#NON_PARALLEL_CAPABLE_CLASSLOADER} is not enabled
-     * @since 1.18.0
+     * @since 1.17.0
      *
      * @return the {@link NonParallelCapableClassLoaderDetector} for the active {@code @AsyncTest} context
      */
@@ -4893,7 +4893,7 @@ public final class AsyncTestContext {
      * Returns the {@link AtomicReferenceValueIdentityCasDetector} for the current test.
      *
      * @throws IllegalStateException if not inside {@code @AsyncTest} or {@link DetectorType#ATOMIC_REFERENCE_VALUE_IDENTITY_CAS} is not enabled
-     * @since 1.18.0
+     * @since 1.17.0
      *
      * @return the {@link AtomicReferenceValueIdentityCasDetector} for the active {@code @AsyncTest} context
      */
@@ -4917,7 +4917,7 @@ public final class AsyncTestContext {
      * Returns the {@link LockSupportMisuseDetector} for the current test.
      *
      * @throws IllegalStateException if not inside {@code @AsyncTest} or {@link DetectorType#LOCK_SUPPORT_MISUSE} is not enabled
-     * @since 1.18.0
+     * @since 1.17.0
      *
      * @return the {@link LockSupportMisuseDetector} for the active {@code @AsyncTest} context
      */
@@ -4941,7 +4941,7 @@ public final class AsyncTestContext {
      * Returns the {@link SharedSslEngineDetector} for the current test.
      *
      * @throws IllegalStateException if not inside {@code @AsyncTest} or {@link DetectorType#SHARED_SSL_ENGINE} is not enabled
-     * @since 1.18.0
+     * @since 1.17.0
      *
      * @return the {@link SharedSslEngineDetector} for the active {@code @AsyncTest} context
      */
@@ -4965,7 +4965,7 @@ public final class AsyncTestContext {
      * Returns the {@link CleanerSelfReferenceLeakDetector} for the current test.
      *
      * @throws IllegalStateException if not inside {@code @AsyncTest} or {@link DetectorType#CLEANER_SELF_REFERENCE_LEAK} is not enabled
-     * @since 1.18.0
+     * @since 1.17.0
      *
      * @return the {@link CleanerSelfReferenceLeakDetector} for the active {@code @AsyncTest} context
      */
@@ -4989,7 +4989,7 @@ public final class AsyncTestContext {
      * Returns the {@link ThreadContextClassLoaderLeakDetector} for the current test.
      *
      * @throws IllegalStateException if not inside {@code @AsyncTest} or {@link DetectorType#THREAD_CONTEXT_CLASSLOADER_LEAK} is not enabled
-     * @since 1.18.0
+     * @since 1.17.0
      *
      * @return the {@link ThreadContextClassLoaderLeakDetector} for the active {@code @AsyncTest} context
      */
@@ -5013,7 +5013,7 @@ public final class AsyncTestContext {
      * Returns the {@link UnmodifiableViewBackingMutationDetector} for the current test.
      *
      * @throws IllegalStateException if not inside {@code @AsyncTest} or {@link DetectorType#UNMODIFIABLE_VIEW_BACKING_MUTATION} is not enabled
-     * @since 1.18.0
+     * @since 1.17.0
      *
      * @return the {@link UnmodifiableViewBackingMutationDetector} for the active {@code @AsyncTest} context
      */
@@ -5037,7 +5037,7 @@ public final class AsyncTestContext {
      * Returns the {@link CompletableFutureCompleteUnderLockDetector} for the current test.
      *
      * @throws IllegalStateException if not inside {@code @AsyncTest} or {@link DetectorType#COMPLETABLE_FUTURE_COMPLETE_UNDER_LOCK} is not enabled
-     * @since 1.18.0
+     * @since 1.17.0
      *
      * @return the {@link CompletableFutureCompleteUnderLockDetector} for the active {@code @AsyncTest} context
      */
@@ -5061,7 +5061,7 @@ public final class AsyncTestContext {
      * Returns the {@link ConcurrentMapBlockingComputeDetector} for the current test.
      *
      * @throws IllegalStateException if not inside {@code @AsyncTest} or {@link DetectorType#CONCURRENT_MAP_BLOCKING_COMPUTE} is not enabled
-     * @since 1.18.0
+     * @since 1.17.0
      *
      * @return the {@link ConcurrentMapBlockingComputeDetector} for the active {@code @AsyncTest} context
      */
@@ -5287,7 +5287,7 @@ public final class AsyncTestContext {
      * @return the detector of the run the calling thread works for
      * @throws IllegalStateException    if not inside {@code @AsyncTest}, or if the run does not enable that detector
      * @throws IllegalArgumentException if {@code detector} is not the class of a built-in detector
-     * @since 1.18.0
+     * @since 1.17.0
      */
     public static <D> D detector(Class<D> detector) {
         DetectorType type = DetectorTrust.typeOfDetector(detector.getSimpleName()).orElse(null);
@@ -5304,7 +5304,7 @@ public final class AsyncTestContext {
      * not part of the stable public API.
      *
      * @return a snapshot, empty for a run whose detectors a preset or {@code detectAll} chose
-     * @since 1.18.0
+     * @since 1.17.0
      */
     public Set<DetectorType> namedAndNeverAskedFor() {
         return Set.copyOf(neverAskedFor);

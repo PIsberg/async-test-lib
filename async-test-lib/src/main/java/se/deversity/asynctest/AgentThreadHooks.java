@@ -694,7 +694,7 @@ public final class AgentThreadHooks {
      *
      * @param receiver the thread
      * @param loader   its new context class loader
-     * @since 1.18.0
+     * @since 1.17.0
      */
     @SuppressWarnings("ReferenceEquality") // this very thread
     public static void threadSetContextClassLoader(Thread receiver, @Nullable ClassLoader loader) {
@@ -718,7 +718,7 @@ public final class AgentThreadHooks {
      * @param name     the class to load
      * @return the class
      * @throws ClassNotFoundException when the loader does not find it
-     * @since 1.18.0
+     * @since 1.17.0
      */
     public static Class<?> loadClass(ClassLoader receiver, String name) throws ClassNotFoundException {
         NonParallelCapableClassLoaderDetector detector = AsyncTestContext.currentNonParallelCapableClassLoaderDetector();
@@ -741,7 +741,7 @@ public final class AgentThreadHooks {
      * @param loader     the loader; {@code null} for the bootstrap one
      * @return the class
      * @throws ClassNotFoundException when the loader does not find it
-     * @since 1.18.0
+     * @since 1.17.0
      */
     public static Class<?> classForName(String name, boolean initialize, @Nullable ClassLoader loader)
             throws ClassNotFoundException {
@@ -762,7 +762,7 @@ public final class AgentThreadHooks {
      *
      * @param receiver the runtime
      * @param hook     what the JVM is to start when it ends
-     * @since 1.18.0
+     * @since 1.17.0
      */
     public static void addShutdownHook(Runtime receiver, @Nullable Thread hook) {
         ShutdownHookMisuseDetector detector = AsyncTestContext.currentShutdownHookMisuseDetector();
@@ -791,7 +791,7 @@ public final class AgentThreadHooks {
      * @param receiver the runtime
      * @param hook     one that was registered
      * @return whether it was
-     * @since 1.18.0
+     * @since 1.17.0
      */
     public static boolean removeShutdownHook(Runtime receiver, @Nullable Thread hook) {
         boolean removed = receiver.removeShutdownHook(hook);

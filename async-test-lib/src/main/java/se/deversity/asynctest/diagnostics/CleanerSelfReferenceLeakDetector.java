@@ -49,7 +49,7 @@ import java.util.concurrent.atomic.LongAdder;
  * CLEANER.register(window, action);
  * }</pre>
  *
- * @since 1.18.0
+ * @since 1.17.0
  */
 @AIThreadSafe(strategy = AIThreadSafe.Strategy.OTHER, note = "Findings are a ConcurrentHashMap, bounded by MAX_KEPT, from what was found to a count and the last registration. That one holds its action strongly, as the Cleaner does, and the registered object only weakly: a reference to it would be the very leak this reports.")
 @AITestDriven(testLocation = "src/test/java/se/deversity/asynctest/diagnostics/CleanerSelfReferenceLeakDetectorTest.java", framework = {AITestDriven.Framework.JUNIT_5}, coverageGoal = 80)

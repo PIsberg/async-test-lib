@@ -131,8 +131,8 @@ class MeetInTheBodyTest {
 | Want | Use |
 |---|---|
 | What suits everyday CI: deadlocks, races, lost updates, leaks | nothing; a bare `@AsyncTest` runs `Preset.ESSENTIALS` |
-| That plus virtual threads, I/O, crypto or Kotlin (1.18.0+) | `presets = {Preset.ESSENTIALS, Preset.VIRTUAL_THREADS}`, or `IO_AND_RESOURCES`, `CRYPTO_AND_SECURITY`, `KOTLIN` |
-| A build that fails only on certain findings (1.18.0+) | `preset = Preset.CI_GATE, failOn = FailOn.HIGH` |
+| That plus virtual threads, I/O, crypto or Kotlin (1.17.0+) | `presets = {Preset.ESSENTIALS, Preset.VIRTUAL_THREADS}`, or `IO_AND_RESOURCES`, `CRYPTO_AND_SECURITY`, `KOTLIN` |
+| A build that fails only on certain findings (1.17.0+) | `preset = Preset.CI_GATE, failOn = FailOn.HIGH` |
 | Everything, for a first look at suspect code | `detectAll = true` |
 | Only the ones that match the suspicion | `includes = {DetectorType.DEADLOCKS, ...}` |
 | All but a noisy one | `detectAll = true, excludes = DetectorType.FALSE_SHARING` |

@@ -87,7 +87,7 @@ times every ready worker waited on a lock the schedule saw held, so it ran one o
 
 #### Reading the interleaving
 
-Below its seed, a failed controlled round says who ran when (1.18.0+, #2337), so you can often see the race before you replay it:
+Below its seed, a failed controlled round says who ran when (1.17.0+, #2337), so you can often see the race before you replay it:
 
 ```
 [AsyncTest] How the round ran, one thread at a time (2 switches, 1 in the middle of a thread's work):
@@ -163,7 +163,7 @@ Pass it to the test JVM: Maven forwards `-D` from the command line; Gradle needs
 
 The agent's code makes the classes slower, most of all with `fields=true`, and a race that needs two threads within a
 few instructions of each other can stop happening. A test that checks results itself then passes, and nothing says
-why. `uninstrumentedRounds` (1.18.0+, #2334) gives such a test rounds at full speed, in the same run:
+why. `uninstrumentedRounds` (1.17.0+, #2334) gives such a test rounds at full speed, in the same run:
 
 ```java
 @AsyncTest(threads = 8, uninstrumentedRounds = 100)   // 100 rounds the detectors watch, then 100 without the agent's code

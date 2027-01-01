@@ -331,7 +331,7 @@ public final class AgentSleepHooks {
 
     /**
      * Weaves {@code LockSupport.park()} (#2331).
-     * @since 1.18.0
+     * @since 1.17.0
      */
     public static void park() {
         LockSupportMisuseDetector detector = parks("LockSupport.park", false);
@@ -343,7 +343,7 @@ public final class AgentSleepHooks {
      * Weaves {@code LockSupport.park(Object)} (#2331).
      *
      * @param blocker what the thread is shown to wait for
-     * @since 1.18.0
+     * @since 1.17.0
      */
     public static void park(@Nullable Object blocker) {
         LockSupportMisuseDetector detector = parks("LockSupport.park", false);
@@ -355,7 +355,7 @@ public final class AgentSleepHooks {
      * Weaves {@code LockSupport.parkNanos(long)} (#2331).
      *
      * @param nanos   the longest time to wait, in nanoseconds
-     * @since 1.18.0
+     * @since 1.17.0
      */
     public static void parkNanos(long nanos) {
         LockSupportMisuseDetector detector = parks("LockSupport.parkNanos", true);
@@ -368,7 +368,7 @@ public final class AgentSleepHooks {
      *
      * @param blocker what the thread is shown to wait for
      * @param nanos   the longest time to wait, in nanoseconds
-     * @since 1.18.0
+     * @since 1.17.0
      */
     public static void parkNanos(@Nullable Object blocker, long nanos) {
         LockSupportMisuseDetector detector = parks("LockSupport.parkNanos", true);
@@ -380,7 +380,7 @@ public final class AgentSleepHooks {
      * Weaves {@code LockSupport.parkUntil(long)} (#2331).
      *
      * @param deadline until when to wait, in milliseconds since the epoch
-     * @since 1.18.0
+     * @since 1.17.0
      */
     public static void parkUntil(long deadline) {
         LockSupportMisuseDetector detector = parks("LockSupport.parkUntil", true);
@@ -393,7 +393,7 @@ public final class AgentSleepHooks {
      *
      * @param blocker what the thread is shown to wait for
      * @param deadline until when to wait, in milliseconds since the epoch
-     * @since 1.18.0
+     * @since 1.17.0
      */
     public static void parkUntil(@Nullable Object blocker, long deadline) {
         LockSupportMisuseDetector detector = parks("LockSupport.parkUntil", true);

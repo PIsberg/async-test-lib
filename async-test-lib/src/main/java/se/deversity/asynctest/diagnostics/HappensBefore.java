@@ -621,7 +621,7 @@ public final class HappensBefore {
      * @param field    the field's name, as its releases name it; {@code null} is ignored
      * @param expected the value the swap expects
      * @param update   the value it stores
-     * @since 1.18.0
+     * @since 1.17.0
      */
     @API(status = Status.INTERNAL)
     public static void swapping(@Nullable Object owner, @Nullable String field, long expected, long update) {
@@ -719,7 +719,7 @@ public final class HappensBefore {
      * calls lets its callers in by the luck of one schedule and orders nobody.
      *
      * @param site the step the number came from ({@link #countMade}); any but the thread's last is ignored
-     * @since 1.18.0
+     * @since 1.17.0
      */
     @API(status = Status.INTERNAL)
     public static void permitAsked(int site) {
@@ -1649,7 +1649,7 @@ public final class HappensBefore {
      * ended by now (#2342), and the caller's clock drops them at once.
      *
      * @return what ends the run, to be called once
-     * @since 1.18.0
+     * @since 1.17.0
      */
     @API(status = Status.INTERNAL)
     public static Runnable runStarted() {

@@ -43,7 +43,7 @@ import java.util.concurrent.atomic.AtomicInteger;
  * }
  * }</pre>
  *
- * @since 1.18.0
+ * @since 1.17.0
  */
 @AIThreadSafe(strategy = AIThreadSafe.Strategy.OTHER, note = "The hooks are a concurrent map keyed by identity, the round a counter that only the runner's thread moves. A registration is recorded before the JVM has it, so a removal on another thread cannot be recorded first and leave a hook behind that is gone.")
 @AITestDriven(testLocation = "src/test/java/se/deversity/asynctest/diagnostics/ShutdownHookMisuseDetectorTest.java", framework = {AITestDriven.Framework.JUNIT_5}, coverageGoal = 80)

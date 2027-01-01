@@ -343,7 +343,7 @@ that scenario too, as long as the round's operations reach scheduling points. Wh
 fails, `assertLinearizable` also re-runs its scenario with operations left out and adds the smallest
 one that still fails, per worker, with the seed that reproduces it: often two operations out of
 dozens. It re-runs them under a controlled schedule, so it can say who ran when in the smallest one
-(1.18.0+), whether or not the test sets `controlledSchedule`, and it looks for the schedule that
+(1.17.0+), whether or not the test sets `controlledSchedule`, and it looks for the schedule that
 fails with the fewest switches between threads. To try every small scenario instead
 of the ones a seed draws, call
 `HISTORY.assertLinearizableForAllScenarios(spec, workers, operationsPerWorker)` from a plain test
@@ -352,7 +352,7 @@ fails on the first that has no linearization, whose run throws (a crash, a timeo
 denial) or that the search cannot decide. A scenario one worker runs alone is checked once. The design and its limits are in
 [analysis/linearizability-checking.md](analysis/linearizability-checking.md#the-smallest-failing-scenario-1025).
 
-### A failure you can run again: with `controlledSchedule = true` (1.18.0)
+### A failure you can run again: with `controlledSchedule = true` (1.17.0)
 
 A check that fails after the rounds is only useful if the round can be run again. Under
 `controlledSchedule = true` the library decides which worker runs next, from the round's seed, so the

@@ -55,7 +55,7 @@ import java.util.concurrent.locks.Lock;
  * }
  * }</pre>
  *
- * @since 1.18.0
+ * @since 1.17.0
  */
 @AIThreadSafe(strategy = AIThreadSafe.Strategy.OTHER, note = "Per-lock state in the weakly keyed ConcurrentHashMap of AbstractInstanceDetector: a ConcurrentHashMap from finding to a LongAdder, bounded by MAX_FINDINGS. The completions a thread is inside of are a linked stack in a ThreadLocal, so each is touched only by its own thread, behind a volatile flag that never goes back: in a JVM that completed nothing under a lock a woven call pays one read.")
 @AITestDriven(testLocation = "src/test/java/se/deversity/asynctest/diagnostics/CompletableFutureCompleteUnderLockDetectorTest.java", framework = {AITestDriven.Framework.JUNIT_5}, coverageGoal = 80)

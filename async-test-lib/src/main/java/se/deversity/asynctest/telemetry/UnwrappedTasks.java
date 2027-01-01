@@ -20,7 +20,7 @@ import java.util.concurrent.atomic.AtomicLong;
  *
  * <p>Internal: public because the agent's hooks are in another package.
  *
- * @since 1.18.0
+ * @since 1.17.0
  */
 @API(status = Status.INTERNAL)
 public final class UnwrappedTasks {

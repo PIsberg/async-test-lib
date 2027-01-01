@@ -91,7 +91,10 @@ class HungShardLeavesAThreadDumpTest {
                 String.valueOf(quietSeconds), slashes(dump), "bash", "-c", command));
         Path log = dir.resolve("log.txt");
         ProcessBuilder builder = new ProcessBuilder(line).redirectErrorStream(true).redirectOutput(log.toFile());
-        builder.environment().merge("PATH", tools.toString(), (path, first) -> first + java.io.File.pathSeparator + path);
+        // Windows calls it Path unless a shell renamed it, and this map tells case apart: a PATH added beside it left the
+        // script with either the JDK's own jps or no mktemp, depending on which of the two bash took.
+        String path = builder.environment().keySet().stream().filter("PATH"::equalsIgnoreCase).findFirst().orElse("PATH");
+        builder.environment().merge(path, tools.toString(), (old, first) -> first + java.io.File.pathSeparator + old);
         Process process = builder.start();
         if (!process.waitFor(5, TimeUnit.MINUTES)) {
             process.descendants().forEach(ProcessHandle::destroyForcibly);

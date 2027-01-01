@@ -2843,7 +2843,7 @@ public final class TelemetryRegistry {
      * HappensBefore#permitAsked}.
      *
      * @param site the number of the decrement, as {@link #countMade} was given it
-     * @since 1.18.0
+     * @since 1.17.0
      */
     public static void permitAsked(int site) {
         HappensBefore.permitAsked(site);
