@@ -1,5 +1,7 @@
 package se.deversity.asynctest.telemetry;
 
+import org.jspecify.annotations.Nullable;
+
 /**
  * What the lines that name a seed have in common: the annotation that repeats the round or the run, and what a controlled
  * schedule did not decide. One wording for a round that failed in its run and for one a check found wrong after it (#2337).
@@ -51,5 +53,16 @@ public final class ScheduleGaps {
         String beside = outside == 0 ? "" : outside + " time(s) work started on a thread the schedule does not control"
                 + " (a scheduled, batch or fork/join task, or a stage of a future)";
         return left.isEmpty() || beside.isEmpty() ? left + beside : left + ", and " + beside;
+    }
+
+    /**
+     * {@return the sentence that follows a promise to replay when a thread nobody knows was in woven code, or ""}
+     *
+     * @param stranger the thread's name, {@code null} for none (#2321)
+     * @since 1.18.0
+     */
+    public static String unless(@Nullable String stranger) {
+        return stranger == null ? "" : " The thread \"" + stranger + "\" was in woven code meanwhile, and nothing connects it"
+                + " to this run: if the body gave it work, a replay may interleave differently.";
     }
 }

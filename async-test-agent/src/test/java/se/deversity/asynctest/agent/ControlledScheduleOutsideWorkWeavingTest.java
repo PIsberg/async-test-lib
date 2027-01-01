@@ -115,20 +115,28 @@ class ControlledScheduleOutsideWorkWeavingTest {
                 "expected escapes=0 and outside=" + expected + ": " + rounds);
     }
 
-    @Test
-    void aSeedIsNotOfferedForReplayWhenTheWorkerRacedAScheduledTask() {
-        ScheduledExecutorService scheduler = Executors.newSingleThreadScheduledExecutor();
+    private static String printedByAFailing(AsyncTestRunner.Body body) {
         PrintStream err = System.err;
         ByteArrayOutputStream said = new ByteArrayOutputStream();
         System.setErr(new PrintStream(said, true, StandardCharsets.UTF_8));
         try {
-            assertThrows(AssertionError.class, () -> run(() -> new OutsideWorkBean().readsWhatAScheduledTaskWrote(scheduler)));
+            assertThrows(AssertionError.class, () -> run(body));
         } finally {
             System.setErr(err);
+        }
+        return said.toString(StandardCharsets.UTF_8);
+    }
+
+    @Test
+    void aSeedIsNotOfferedForReplayWhenTheWorkerRacedAScheduledTask() {
+        ScheduledExecutorService scheduler = Executors.newSingleThreadScheduledExecutor();
+        String printed;
+        try {
+            printed = printedByAFailing(() -> new OutsideWorkBean().readsWhatAScheduledTaskWrote(scheduler));
+        } finally {
             scheduler.shutdownNow();
         }
         assertOutside(1);
-        String printed = said.toString(StandardCharsets.UTF_8);
         assertTrue(printed.contains("replaySeed=7L") && printed.contains("1 time(s) work started on a thread the schedule does not control")
                 && printed.contains("may interleave differently"), printed);
         assertFalse(printed.contains("to replay this interleaving"), printed);
@@ -212,6 +220,35 @@ class ControlledScheduleOutsideWorkWeavingTest {
             run(() -> new OutsideWorkBean().racesASubmittedTask(loop));
         }
         assertOutside(1);
+    }
+
+    /** Nothing tells whose such a task is, so the seed's line names the thread and leaves it to the reader (#2321). */
+    @Test
+    void theSeedsLineNamesTheThreadThatRanATaskOfTheJdksOwnClass() {
+        String printed;
+        try (EventLoop loop = new EventLoop()) {
+            printed = printedByAFailing(() -> new OutsideWorkBean().readsWhatAFutureTaskWrote(loop));
+        }
+        assertNamesTheEventLoop(printed);
+    }
+
+    /** As above, for a task that code outside {@code includes=} handed over: this class is not woven. */
+    @Test
+    void theSeedsLineNamesTheThreadThatRanATaskUnwovenCodeHandedOver() {
+        String printed;
+        try (EventLoop loop = new EventLoop()) {
+            printed = printedByAFailing(() -> {
+                OutsideWorkBean bean = new OutsideWorkBean();
+                loop.execute(bean::writes);
+                bean.readsTheWrite();
+            });
+        }
+        assertNamesTheEventLoop(printed);
+    }
+
+    private void assertNamesTheEventLoop(String printed) {
+        assertOutside(0);
+        assertTrue(printed.contains("replays this interleaving. The thread \"event-loop\" was in woven code meanwhile"), printed);
     }
 
     /** As {@link #aTaskLeftOverFromTheRoundBeforeIsCounted}, on a library's executor. */

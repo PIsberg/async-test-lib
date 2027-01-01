@@ -9,6 +9,7 @@ import java.util.concurrent.TimeUnit;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
@@ -177,6 +178,38 @@ class ControlledScheduleOutsideWorkTest {
             turn.await(30, TimeUnit.SECONDS);
         } catch (Exception e) {
             throw new IllegalStateException(e);
+        }
+    }
+
+    /** Such a thread may be at work for the body, so the line about the seed names it; the first one stands for all (#2321). */
+    @Test
+    void aThreadNobodyKnowsIsNamedAndNotCounted() throws InterruptedException {
+        ControlledSchedule round = ControlledSchedule.open(1, 1L, 3, new Object());
+        try {
+            round.enter(0);
+            ControlledSchedule.point();
+            assertNull(round.summary().stranger(), "a worker is none");
+            Runnable known = ControlledSchedule::point;
+            UnwrappedTasks.handing(known);
+            elsewhere(known);
+            assertNull(round.summary().stranger(), "counted as outside, which says more");
+            elsewhere(() -> ControlledSchedule.point());
+            assertEquals("elsewhere", round.summary().stranger());
+            Thread unnamed = Thread.ofVirtual().start(() -> ControlledSchedule.point());
+            unnamed.join();
+            round.leave();
+            assertEquals("elsewhere", round.summary().stranger());
+            assertEquals(1, round.summary().outside());
+        } finally {
+            round.close();
+        }
+        ControlledSchedule next = ControlledSchedule.open(1, 1L, 3, new Object());
+        try {
+            Thread unnamed = Thread.ofVirtual().start(() -> ControlledSchedule.point());
+            unnamed.join();
+            assertEquals("#" + unnamed.threadId(), next.summary().stranger());
+        } finally {
+            next.close();
         }
     }
 

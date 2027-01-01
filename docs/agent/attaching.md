@@ -385,7 +385,9 @@ through `invokeAll`, `invokeAny`, `schedule`, `completeAsync` or an `ExecutorCom
 run's (#2290), its turn is not. When one starts while a round is open, `runner.schedule.round` counts it as
 `outside=`, and the failure line does not promise that the seed replays
 ([#2297](https://github.com/PIsberg/async-test-lib/issues/2297)). A task of an executor outside `java.util.concurrent` is not
-seen to start, and is not counted.
+seen to start: it is counted once it reaches a woven call, if the agent saw a worker hand it over and its class is not one
+of the JDK's. Otherwise the line that names the seed names its thread
+([#2321](https://github.com/PIsberg/async-test-lib/issues/2321)).
 
 The call carries the receiver, so the analysis can tell six threads racing on one object from six
 threads each using their own, and — for a store of a reference type — the value being stored. That

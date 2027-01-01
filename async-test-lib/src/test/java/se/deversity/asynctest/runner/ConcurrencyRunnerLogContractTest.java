@@ -208,11 +208,16 @@ class ConcurrencyRunnerLogContractTest {
             && both.contains("left the schedule, and 1 time(s) work started"), both);
         // What an agent option puts an end to is said with the option's name (#2113).
         String chosen = RunReporter.replayHint(5L, 8,
-            new se.deversity.asynctest.telemetry.ControlledSchedule.Summary(5L, 8, 3, 4, 0, 1, 3), 3);
+            new se.deversity.asynctest.telemetry.ControlledSchedule.Summary(5L, 8, 3, 4, 0, 1, 3, null), 3);
         assertTrue(chosen.contains("but 4 time(s) a worker stopped")
             && chosen.contains("(3 of them where the JVM chose who enters a synchronized method")
             && chosen.contains("synchronizedMethods=true") && chosen.contains("and 1 time(s) work started"), chosen);
         assertFalse(both.contains("synchronizedMethods"), both);
+        // A thread nobody can place does not take the promise back, and the line names it (#2321).
+        String beside = RunReporter.replayHint(5L, 8,
+            new se.deversity.asynctest.telemetry.ControlledSchedule.Summary(5L, 8, 3, 0, 0, 0, 0, "event-loop"), 3);
+        assertTrue(beside.contains("replays this interleaving. The thread \"event-loop\" was in woven code meanwhile")
+            && beside.endsWith("if the body gave it work, a replay may interleave differently."), beside);
     }
 
     @Test
@@ -242,6 +247,10 @@ class ConcurrencyRunnerLogContractTest {
                 RunReporter.completedRunSeedHint(5L, 8, 6, none), RunReporter.timedOutRunSeedHint(5L, 0, 8, true, 6, none))) {
             assertTrue(deep.contains("@AsyncTest(threads = 8, runSeed = 5L, scheduleDepth = 6, controlledSchedule = true) replays the run"), deep);
         }
+        String beside = RunReporter.completedRunSeedHint(5L, 8, 3, none
+            .plus(new se.deversity.asynctest.telemetry.ControlledSchedule.Summary(5L, 8, 3, 0, 0, 0, 0, "event-loop"))
+            .plus(new se.deversity.asynctest.telemetry.ControlledSchedule.Summary(6L, 8, 3, 0, 0, 0, 0, "another")));
+        assertTrue(beside.contains("replays the run. The thread \"event-loop\" was in woven code meanwhile"), beside);
         String timedOut = RunReporter.timedOutRunSeedHint(5L, 0, 8, true, 3, none);
         assertTrue(timedOut.startsWith("[AsyncTest] The run timed out after 0 completed round(s) of 8 thread(s)")
             && timedOut.contains("runSeed=5L.") && timedOut.contains("from its first round."), timedOut);

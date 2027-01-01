@@ -457,6 +457,7 @@ class ControlledScheduleEdgesTest {
         assertEquals(new ControlledSchedule.Summary(7L, 3L, 2, 1, 4, 0), new ControlledSchedule.Summary(7L, 3L, 2, 1, 4));
         assertEquals(new ControlledSchedule.Summary(7L, 3L, 2, 1, 0, 0), new ControlledSchedule.Summary(7L, 3L, 2, 1));
         assertEquals(0, new ControlledSchedule.Summary(7L, 3L, 2, 1, 4, 5).atMonitors());
+        assertNull(new ControlledSchedule.Summary(7L, 3L, 2, 1, 4, 5).stranger());
     }
 
     private static void everyCallGoesStraightThrough() {

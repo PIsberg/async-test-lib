@@ -19,6 +19,11 @@ Releases 1.13.2 and older are in [CHANGELOG-ARCHIVE.md](CHANGELOG-ARCHIVE.md).
   then no longer calls the method synchronized. It needs the agent at startup, with `fields=true`,
   `collections=true` or `arrays=true`. The line that names a seed says how many escapes the option would have
   spared. `ControlledSchedule.Summary` has a new component, `atMonitors`.
+- **Under `controlledSchedule`, the line that names a seed also names a thread it could not place** (#2321). Work the
+  body hands to a library's own executor in code that is not woven, or as a `FutureTask`, cannot be told from
+  another part of the program, so such a round offered its seed as one that replays and said nothing. It still
+  offers it, and adds that the thread was in woven code meanwhile. `ControlledSchedule.Summary` has a new
+  component, `stranger`.
 
 ## [1.17.0] - 2027-01-01
 
