@@ -88,7 +88,6 @@ import java.util.concurrent.BrokenBarrierException;
 import java.util.concurrent.CyclicBarrier;
 import java.util.concurrent.Phaser;
 import java.util.concurrent.locks.ReentrantLock;
-import java.lang.reflect.Field;
 import java.util.concurrent.Exchanger;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.Executor;
@@ -101,6 +100,7 @@ import java.util.concurrent.Future;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.ScheduledFuture;
 import java.util.concurrent.RejectedExecutionException;
+import java.util.concurrent.RejectedExecutionHandler;
 import java.util.concurrent.ScheduledThreadPoolExecutor;
 import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.Semaphore;
@@ -4747,7 +4747,7 @@ public final class AgentConcurrencyUtilHooks {
 
     /** {@return the pool {@code executor} is, or forwards to, or {@code null}} */
     private static @Nullable ThreadPoolExecutor threadPool(Executor executor) {
-        Executor pool = executor instanceof ThreadPoolExecutor ? executor : delegate(executor);
+        Executor pool = executor instanceof ThreadPoolExecutor ? executor : PoolParts.delegate(executor);
         return pool instanceof ThreadPoolExecutor threads ? threads : null;
     }
 
@@ -9334,7 +9334,11 @@ public final class AgentConcurrencyUtilHooks {
 
     /** {@return the wrapper around {@code task} in {@code pool}'s queue, or {@code null}} */
     private static @Nullable HandedTask queuedAround(ThreadPoolExecutor pool, @Nullable Runnable task) {
-        for (Runnable queued : pool.getQueue()) {
+        BlockingQueue<Runnable> queue = PoolParts.queueOf(pool);
+        if (queue == null) {
+            return null;
+        }
+        for (Runnable queued : queue) {
             if (queued instanceof HandedTask handed && Objects.equals(task, handed.task())) {
                 return handed;
             }
@@ -9431,7 +9435,8 @@ public final class AgentConcurrencyUtilHooks {
 
     /** {@return whether {@code pool} hands a refused task to a handler of the user's, not one of the JDK's} */
     private static boolean refusesToItsOwnHandler(ThreadPoolExecutor pool) {
-        return !pool.getRejectedExecutionHandler().getClass().getName().startsWith("java.util.concurrent.");
+        RejectedExecutionHandler handler = PoolParts.handlerOf(pool);
+        return handler == null || !handler.getClass().getName().startsWith("java.util.concurrent.");
     }
 
     private static void executeWhereAHandlerMayQueue(ThreadPoolExecutor pool, Runnable command, HandedTask handed) {
@@ -9516,7 +9521,7 @@ public final class AgentConcurrencyUtilHooks {
     static @Nullable HandedTask requeued(BlockingQueue<?> queue, @Nullable Object element) {
         PoolExecute led = POOL_EXECUTE.get();
         return led != null && element == led.task // NOPMD CompareObjectsWithEquals - this very task
-                && led.pool.getQueue() == queue // NOPMD CompareObjectsWithEquals - and this very queue
+                && PoolParts.queueOf(led.pool) == queue // NOPMD CompareObjectsWithEquals - and this very queue
                 && !(element instanceof ForkJoinTask) ? led.wrappedAgain() : null;
     }
 
@@ -9935,10 +9940,13 @@ public final class AgentConcurrencyUtilHooks {
             return null;
         }
         if (pool instanceof ThreadPoolExecutor bounded) {
+            BlockingQueue<Runnable> queue = PoolParts.queueOf(bounded);
+            if (queue == null || !PoolParts.hasTheJdksSizes(bounded)) {
+                return null;
+            }
             // A pool only grows past its core once the queue refuses a task.
-            int threads = bounded.getQueue().remainingCapacity() > 0
-                    ? bounded.getCorePoolSize() : bounded.getMaximumPoolSize();
-            detector.agentSiblingWait(pool, threads, Math.max(bounded.getQueue().size(), tasks.getAsInt()));
+            int threads = queue.remainingCapacity() > 0 ? bounded.getCorePoolSize() : bounded.getMaximumPoolSize();
+            detector.agentSiblingWait(pool, threads, Math.max(queue.size(), tasks.getAsInt()));
             return pool;
         }
         if (SINGLE_THREAD_WRAPPERS.contains(pool.getClass().getName())) {
@@ -10329,8 +10337,8 @@ public final class AgentConcurrencyUtilHooks {
         if (task == null || service.getClass() != ExecutorCompletionService.class) {
             return null;
         }
-        Object executor = COMPLETION_EXECUTOR.of(service);
-        Object queue = COMPLETION_QUEUE.of(service);
+        Object executor = PoolParts.executorOf(service);
+        Object queue = PoolParts.completionQueueOf(service);
         if (executor == null || queue == null || (executor instanceof AbstractExecutorService pool && !runsInvisibly(pool))) {
             return null;
         }
@@ -10339,13 +10347,13 @@ public final class AgentConcurrencyUtilHooks {
 
     /** {@return the executor {@code service} submits to, {@code null} for one that is not the JDK's} */
     private static @Nullable Object executorOf(CompletionService<Object> service) {
-        return service.getClass() == ExecutorCompletionService.class ? COMPLETION_EXECUTOR.of(service) : null;
+        return service.getClass() == ExecutorCompletionService.class ? PoolParts.executorOf(service) : null;
     }
 
     /** Orders the calling thread, which got {@code taken} from {@code service}, after the work behind it. */
     private static void collectedOne(CompletionService<Object> service, @Nullable Future<Object> taken) {
         if (taken != null && FinishedFutures.isKnownDone(taken)) {
-            endedBefore(taken, service instanceof ExecutorCompletionService<Object> known ? COMPLETION_QUEUE.of(known) : null);
+            endedBefore(taken, service instanceof ExecutorCompletionService<Object> known ? PoolParts.completionQueueOf(known) : null);
         }
     }
 
@@ -10572,7 +10580,7 @@ public final class AgentConcurrencyUtilHooks {
         }
         Executor behind = EndedPools.UNCONFIGURABLE.get(executor);
         if (behind == null) {
-            behind = delegate(executor);
+            behind = PoolParts.delegate(executor);
         }
         return behind != null && executesInvisibly(behind);
     }
@@ -10588,70 +10596,17 @@ public final class AgentConcurrencyUtilHooks {
      * to woven code.
      */
     private static boolean queuesWrappers(ThreadPoolExecutor pool) {
-        if (TASK_OVERRIDES.get(pool.getClass()) == SEES_WRAPPER || AsyncTestContext.agentContext() == null
-                || !HANDLER_SEES_NO_WRAPPER.get(pool.getRejectedExecutionHandler().getClass())) {
+        if (TASK_OVERRIDES.get(pool.getClass()) == SEES_WRAPPER || AsyncTestContext.agentContext() == null) {
             return false;
         }
-        BlockingQueue<Runnable> queue = pool.getQueue();
+        RejectedExecutionHandler handler = PoolParts.handlerOf(pool);
+        if (handler == null || !HANDLER_SEES_NO_WRAPPER.get(handler.getClass())) {
+            return false;
+        }
+        BlockingQueue<Runnable> queue = PoolParts.queueOf(pool);
         return queue instanceof LinkedBlockingQueue || queue instanceof SynchronousQueue
                 || queue instanceof ArrayBlockingQueue || queue instanceof LinkedTransferQueue
                 || queue instanceof LinkedBlockingDeque;
-    }
-
-    /**
-     * {@code Executors$DelegatedExecutorService}'s private {@code e} field, the executor every
-     * wrapper an {@code Executors} factory builds forwards to (#1269).
-     */
-    private static final JdkField DELEGATE =
-            new JdkField("java.util.concurrent.Executors$DelegatedExecutorService", "e", ExecutorService.class);
-
-    /** {@code ExecutorCompletionService}'s private {@code executor} field, where it hands its tasks (#2290). */
-    private static final JdkField COMPLETION_EXECUTOR =
-            new JdkField("java.util.concurrent.ExecutorCompletionService", "executor", Executor.class);
-
-    /** Its private {@code completionQueue} field, where it puts the futures of the tasks that ended. */
-    private static final JdkField COMPLETION_QUEUE =
-            new JdkField("java.util.concurrent.ExecutorCompletionService", "completionQueue", BlockingQueue.class);
-
-    /**
-     * A private field of a class of the JDK's, which needs {@code java.util.concurrent} open to this library. The
-     * agent opens it under collection weaving, the mode that weaves {@code execute} (#1269).
-     */
-    private static final class JdkField {
-        private final String owner;
-        private final String name;
-        private final Class<?> type;
-
-        /** The field, or {@code null} until it has been opened for reading. */
-        private volatile @Nullable Field opened;
-
-        JdkField(String owner, String name, Class<?> type) {
-            this.owner = owner;
-            this.name = name;
-            this.type = type;
-        }
-
-        /** {@return what the field of {@code holder} holds, or {@code null} if it cannot be read} */
-        @Nullable Object of(Object holder) {
-            Field field = opened;
-            try {
-                if (field == null) {
-                    field = Class.forName(owner).getDeclaredField(name);
-                    if (!type.isAssignableFrom(field.getType()) || !field.trySetAccessible()) {
-                        return null;
-                    }
-                    opened = field;
-                }
-                return field.getDeclaringClass().isInstance(holder) ? field.get(holder) : null;
-            } catch (ReflectiveOperationException | RuntimeException | LinkageError e) { // NOPMD - a closed package or another JDK's layout leaves the executor unjudged
-                return null;
-            }
-        }
-    }
-
-    /** {@return the executor {@code wrapper} forwards to, or {@code null} if it cannot be read} */
-    static @Nullable Executor delegate(Executor wrapper) {
-        return (Executor) DELEGATE.of(wrapper);
     }
 
     /**

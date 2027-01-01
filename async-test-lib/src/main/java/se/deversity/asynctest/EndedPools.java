@@ -489,7 +489,7 @@ final class EndedPools {
         for (int depth = 0; depth < 8 && behind != null
                 && behind.getClass().getName().startsWith("java.util.concurrent.Executors$"); depth++) {
             Executor unwrapped = UNCONFIGURABLE.get(behind);
-            behind = unwrapped != null ? unwrapped : AgentConcurrencyUtilHooks.delegate(behind);
+            behind = unwrapped != null ? unwrapped : PoolParts.delegate(behind);
         }
         return behind;
     }

@@ -25,6 +25,15 @@ Releases 1.13.2 and older are in [CHANGELOG-ARCHIVE.md](CHANGELOG-ARCHIVE.md).
   offers it, and adds that the thread was in woven code meanwhile. `ControlledSchedule.Summary` has a new
   component, `stranger`.
 
+### Fixed
+
+- **With the agent, `execute` and `submit` threw on a pool whose own `getQueue()` or
+  `getRejectedExecutionHandler()` throws** (#2295). The hooks asked the pool through those methods, so a correct
+  pool that keeps its queue from its callers failed inside a run with the exception it meant for them. They read
+  what the JDK's pool uses now, and its tasks are followed like any other's. A pool class with a getter of its
+  own is left out of `DISCARDED_TASK_FUTURE` and `UNREACHABLE_MAX_POOL_SIZE`, whose judgement rests on the
+  answers, and a refusal's `getStackTrace()` is asked only when it is the JDK's.
+
 ## [1.17.0] - 2027-01-01
 
 ### Upgrading

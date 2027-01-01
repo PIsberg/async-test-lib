@@ -71,13 +71,12 @@ public final class UnreachableMaxPoolSizeDetector
      * @param name a label for the report, or {@code null}
      */
     public void recordTaskSubmitted(@Nullable ThreadPoolExecutor pool, @Nullable String name) {
-        if (pool == null) {
+        if (pool == null || !ThreadPools.worksAsTheJdkDocuments(pool)) {
             return;
         }
         int reachable = Math.max(1, pool.getCorePoolSize()); // a core size of 0 still starts one thread
         int maximum = pool.getMaximumPoolSize();
-        if (maximum <= reachable || !ThreadPools.worksAsTheJdkDocuments(pool)
-                || !ThreadPools.isUnbounded(pool.getQueue())) {
+        if (maximum <= reachable || !ThreadPools.isUnbounded(pool.getQueue())) {
             return;
         }
         int waiting = pool.getQueue().size();

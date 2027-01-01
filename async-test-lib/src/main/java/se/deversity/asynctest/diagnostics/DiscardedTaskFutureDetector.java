@@ -145,8 +145,8 @@ public final class DiscardedTaskFutureDetector {
         if (pool == null || queued == null || future == null) {
             return;
         }
-        String policy = silentPolicy(pool.getRejectedExecutionHandler());
-        if (policy == null || !ThreadPools.worksAsTheJdkDocuments(pool) || ThreadPools.isUnbounded(pool.getQueue())) {
+        String policy = ThreadPools.worksAsTheJdkDocuments(pool) ? silentPolicy(pool.getRejectedExecutionHandler()) : null;
+        if (policy == null || ThreadPools.isUnbounded(pool.getQueue())) {
             return;
         }
         Submission submission = new Submission(pool, queued, future, name == null ? "ThreadPoolExecutor" : name, policy);
@@ -310,8 +310,8 @@ public final class DiscardedTaskFutureDetector {
         if (pool == null || tasks == null || pool.getClass() != ThreadPoolExecutor.class) {
             return null;
         }
-        String policy = silentPolicy(pool.getRejectedExecutionHandler());
-        if (policy == null || !ThreadPools.worksAsTheJdkDocuments(pool) || ThreadPools.isUnbounded(pool.getQueue())) {
+        String policy = ThreadPools.worksAsTheJdkDocuments(pool) ? silentPolicy(pool.getRejectedExecutionHandler()) : null;
+        if (policy == null || ThreadPools.isUnbounded(pool.getQueue())) {
             return null;
         }
         synchronized (lock) { // around the count too: the first call in the list has the earliest one
