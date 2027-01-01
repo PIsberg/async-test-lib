@@ -63,7 +63,7 @@ import java.util.concurrent.locks.ReentrantLock;
  * does not track, sleeps, waits on a future, or computes for longer than {@link #STALL_NANOS}. The waiting workers
  * notice, mark it escaped and hand the round to the next; it rejoins at its next point. That keeps
  * a round live, but an escaped worker runs alongside the next one until then, so the round is no
- * longer guaranteed to replay. Each escape is counted, and {@link Summary#escapes()} is how the
+ * longer guaranteed to replay. A wait in the library's own records is not one (#2370). Each escape is counted, and {@link Summary#escapes()} is how the
  * runner knows whether a seed it prints replays exactly, together with {@link Summary#outside()}, the
  * work on a thread the round does not control, started in it ({@link #workStarting}) or left over from an earlier round.
  *
@@ -1922,6 +1922,31 @@ public final class ControlledSchedule {
         }
     }
 
+    private static boolean isWaiting(Thread.State state) {
+        return state == Thread.State.BLOCKED || state == Thread.State.WAITING || state == Thread.State.TIMED_WAITING;
+    }
+
+    /**
+     * Whether {@code thread}, just seen waiting, needs nothing from the round to go on (#2370): it waits for a lock of
+     * the library's own records, or went on since, maybe to this schedule's own lock. After a garbage collection the JVM holds the lock of the queue
+     * {@code HappensBefore} polls at every hook, so a body that never stopped was seen blocked there. The records are
+     * in the detectors' package, where no hook makes a call of the user's; the user's code the records call is on top
+     * of them in the stack, and so is not taken for theirs.
+     */
+    boolean goesOnByItself(Thread thread) {
+        StackTraceElement[] frames = thread.getStackTrace();
+        if (!isWaiting(thread.getState()) || lock.hasQueuedThread(thread)) { // in this order, as in watch()
+            return true;
+        }
+        for (StackTraceElement frame : frames) {
+            String name = frame.getClassName();
+            if (!name.startsWith("java.") && !name.startsWith("jdk.") && !name.startsWith("sun.")) {
+                return name.startsWith("se.deversity.asynctest.diagnostics.");
+            }
+        }
+        return false;
+    }
+
     /**
      * Run by a waiting worker, lock held: moves the round on when the running worker has stopped
      * running without reaching a point, or when a worker never joined.
@@ -1961,9 +1986,11 @@ public final class ControlledSchedule {
             if (state == Thread.State.BLOCKED && waitsForPausedHolder(current)) {
                 return;
             }
-            boolean blocked = state == Thread.State.BLOCKED || state == Thread.State.WAITING
-                    || state == Thread.State.TIMED_WAITING;
-            if (blocked || now - acknowledgedAt > STALL_NANOS) {
+            boolean stalled = now - acknowledgedAt > STALL_NANOS;
+            if (!stalled && isWaiting(state) && goesOnByItself(current.thread)) {
+                return;
+            }
+            if (stalled || isWaiting(state)) {
                 status[running] = Status.ESCAPED;
                 escapes++;
                 running = -1;

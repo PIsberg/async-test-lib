@@ -111,6 +111,20 @@ class RunSeedTest {
         assertTrue(Integer.parseInt(escapes.group(1)) >= 3, "at least one in each of the three rounds: " + err);
     }
 
+    /** Without the line, a replay that left the schedule and passed reads as a fixed bug (#2370). */
+    @Test
+    void aReplayThatPassedSaysWhenItLeftTheSchedule() {
+        AsyncTestConfig.Builder replay = config().threads(2).invocations(1).controlledSchedule(true);
+        String left = stderrOf(() -> AsyncTestRunner.run(replay.replaySeed(7L).build(), () -> Thread.sleep(300)));
+        assertTrue(left.contains("No round failed on replaySeed=7L, but ") && left.contains("left the schedule")
+                && left.contains("Run it once more"), left);
+        String kept = stderrOf(() -> AsyncTestRunner.run(replay.build(), AsyncTestContext::schedulePoint));
+        assertFalse(kept.contains("No round failed on"), "the seed's interleaving ran, and passed: " + kept);
+        String run = stderrOf(() -> AsyncTestRunner.run(
+                config().threads(2).invocations(1).controlledSchedule(true).runSeed(9L).build(), () -> Thread.sleep(300)));
+        assertTrue(run.contains("No round failed on runSeed=9L, but "), run);
+    }
+
     @Test
     void aFailureInTheFirstRoundNamesOnlyItsOwnSeed() {
         String err = stderrOf(() -> assertThrows(AssertionError.class, () -> AsyncTestRunner.run(

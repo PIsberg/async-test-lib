@@ -1881,11 +1881,27 @@ public final class HappensBefore {
                 later.orderThread(), later.orderStamp());
     }
 
+    /** The most entries one call drops. A call adds one, so the calls still keep up with what is collected. */
+    static final int DROPPED_PER_CALL = 256;
+
+    /**
+     * Drops the entries of collected keys, some of them at a time: a worker that found every key of a large run in the
+     * queue, while other threads went on filling it, spent over half a second in one hook, and a controlled schedule
+     * took it for one that had stopped (#2370).
+     */
+    static void dropCollected(ReferenceQueue<Object> collected, Map<?, ?> from) {
+        for (int i = 0; i < DROPPED_PER_CALL; i++) {
+            Reference<?> gone = collected.poll();
+            if (gone == null) {
+                return;
+            }
+            from.remove(gone);
+        }
+    }
+
     /** {@return the clock of {@code sync}, created empty on first use} */
     private static SyncClock syncClock(Object sync) {
-        for (Reference<?> gone = COLLECTED.poll(); gone != null; gone = COLLECTED.poll()) {
-            SYNC.remove(gone);
-        }
+        dropCollected(COLLECTED, SYNC);
         SyncClock clock = SYNC.get(new IdentityKey.Weak(sync, null));
         if (clock != null) {
             return clock;

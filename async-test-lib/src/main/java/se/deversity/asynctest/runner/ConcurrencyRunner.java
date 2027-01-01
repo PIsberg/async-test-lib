@@ -777,9 +777,10 @@ public class ConcurrencyRunner {
         }
 
         // Nothing the runner can see failed, so a check the test makes next would have no seed to
-        // name (#2106). Only where the seed decides the interleaving, and only a seed the runner drew.
-        if (controlled && drewRunSeed(config)) {
-            System.err.println(RunReporter.completedRunSeedHint(runSeed, actualThreads, config.scheduleDepth, unscheduled));
+        // name (#2106), and a replay that left the schedule would read as a fixed bug (#2370). Only
+        // where the seed decides the interleaving.
+        if (controlled) {
+            RunReporter.printLine(RunReporter.passedSeedHint(config, drewRunSeed(config), runSeed, actualThreads, unscheduled));
         }
 
         // Success path only (the catch blocks above rethrow): analyze detectors,

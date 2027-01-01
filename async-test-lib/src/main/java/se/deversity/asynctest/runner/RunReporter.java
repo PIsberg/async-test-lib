@@ -459,6 +459,23 @@ final class RunReporter {
                 + ScheduleGaps.annotation(threads, "runSeed", runSeed, true, depth) + " replays the run." + unscheduledNote(unscheduled);
     }
 
+    /** {@return what a controlled run whose rounds all passed says about its seed, or {@code null} for nothing} */
+    static @Nullable String passedSeedHint(AsyncTestConfig config, boolean drawn, long runSeed, int threads, Unscheduled unscheduled) {
+        return drawn ? completedRunSeedHint(runSeed, threads, config.scheduleDepth, unscheduled)
+                : passedReplayHint(config.replaySeed, runSeed, unscheduled);
+    }
+
+    /**
+     * {@return the line for a run on a seed the test pins whose rounds all passed, or {@code null} when every round ran
+     * as the seed has it} Without it a pass that did not replay the failure reads as a fixed bug (#2370).
+     */
+    private static @Nullable String passedReplayHint(long replaySeed, long runSeed, Unscheduled unscheduled) {
+        return unscheduled.none() ? null : "[AsyncTest] No round failed on "
+                + (replaySeed == 0L ? "runSeed=" + runSeed : "replaySeed=" + replaySeed) + "L, but "
+                + unscheduled.said() + ", so the interleaving that failed may not have run again."
+                + " Run it once more before taking the failure for fixed.";
+    }
+
     private static String unscheduledNote(Unscheduled unscheduled) {
         return unscheduled.none() ? ScheduleGaps.unless(unscheduled.stranger()) : " Over the run, " + unscheduled.said() + ", so a replay may interleave differently.";
     }

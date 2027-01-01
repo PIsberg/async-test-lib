@@ -25,8 +25,17 @@ Releases 1.13.2 and older are in [CHANGELOG-ARCHIVE.md](CHANGELOG-ARCHIVE.md).
   offers it, and adds that the thread was in woven code meanwhile. `ControlledSchedule.Summary` has a new
   component, `stranger`.
 
+- **A replay that passes says when it did not replay** (#2370). A run on a pinned `replaySeed` or `runSeed` under
+  `controlledSchedule` printed nothing when its rounds passed, also when a worker had left the schedule, so a pass
+  that proved nothing read as a fixed bug. A line now names how often that happened and says to run it again.
+
 ### Fixed
 
+- **Under `controlledSchedule`, a seed now and then did not replay although the body never blocked** (#2370). After a
+  garbage collection a worker can wait a moment for a lock inside the library's own records, and the schedule took
+  that for a body that had stopped and let the next worker run beside it. With three other threads in woven code,
+  a body that never blocks escaped in 9 of 3,000 rounds on JDK 25 and in 29 on JDK 21, and in none now. Part of it was one worker that
+  dropped the records of every collected object at once, for more than half a second; each call drops a few now.
 - **With the agent, `execute` and `submit` threw on a pool whose own `getQueue()` or
   `getRejectedExecutionHandler()` throws** (#2295). The hooks asked the pool through those methods, so a correct
   pool that keeps its queue from its callers failed inside a run with the exception it meant for them. They read

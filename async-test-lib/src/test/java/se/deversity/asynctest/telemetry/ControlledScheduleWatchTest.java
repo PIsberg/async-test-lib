@@ -1,6 +1,7 @@
 package se.deversity.asynctest.telemetry;
 
 import org.junit.jupiter.api.Test;
+import se.deversity.asynctest.diagnostics.RecordsStandIn;
 
 import java.lang.reflect.Field;
 import java.lang.reflect.Method;
@@ -75,6 +76,98 @@ class ControlledScheduleWatchTest {
             }
             worker.join(TimeUnit.SECONDS.toMillis(10));
         } finally {
+            schedule.close();
+        }
+    }
+
+    @Test
+    void aWorkerWaitingInTheLibrarysOwnRecordsHasNotEscaped() throws Exception {
+        // After a collection the reference handler holds the lock of the queue HappensBefore polls
+        // at a hook, and the body has nothing to do with that wait (#2370).
+        Object lockOfTheRecords = new Object();
+        assertEquals(0, escapesOfAWorkerThat(() -> RecordsStandIn.waitFor(lockOfTheRecords), lockOfTheRecords),
+                "the library's own records wait for a lock of theirs, and the body did not stop");
+    }
+
+    @Test
+    void aWorkerWaitingInTheBodyHasEscaped() throws Exception {
+        Object lockOfTheBody = new Object();
+        assertEquals(1, escapesOfAWorkerThat(() -> enter(lockOfTheBody), lockOfTheBody),
+                "the body waits for a lock the schedule knows nothing of");
+    }
+
+    @Test
+    void aWorkerWaitingInTheUsersCodeCalledFromTheRecordsHasEscaped() throws Exception {
+        Object lockOfTheBody = new Object();
+        assertEquals(1, escapesOfAWorkerThat(() -> RecordsStandIn.call(() -> enter(lockOfTheBody)), lockOfTheBody),
+                "a key's own equals waits, not the records that called it");
+    }
+
+    @Test
+    void aWorkerThatWentOnToTheSchedulesOwnLockHasNotEscaped() throws Exception {
+        // Seen blocked in the records, it reaches its next point before its stack is read.
+        ControlledSchedule schedule = ControlledSchedule.open(1, 7L);
+        Field lockField = ControlledSchedule.class.getDeclaredField("lock");
+        lockField.setAccessible(true);
+        ReentrantLock lock = (ReentrantLock) lockField.get(schedule);
+        Thread worker = new Thread(() -> schedule.enter(0), "queued-worker");
+        lock.lock();
+        try {
+            worker.start();
+            long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10);
+            while (!(lock.hasQueuedThread(worker) && worker.getState() == Thread.State.WAITING)
+                    && System.nanoTime() < deadline) {
+                Thread.onSpinWait();
+            }
+            assertTrue(lock.hasQueuedThread(worker), "the worker queues on the schedule's lock");
+            assertTrue(schedule.goesOnByItself(worker), "it waits for the lock the watching worker holds");
+        } finally {
+            lock.unlock();
+            worker.join(TimeUnit.SECONDS.toMillis(10));
+            schedule.close();
+        }
+    }
+
+    private static void enter(Object monitor) {
+        synchronized (monitor) {
+            monitor.notifyAll();
+        }
+    }
+
+    /** {@return the escapes counted by one look at the only worker, while {@code waits} waits for {@code monitor}} */
+    private static int escapesOfAWorkerThat(Runnable waits, Object monitor) throws Exception {
+        ControlledSchedule schedule = ControlledSchedule.open(1, 7L);
+        Method watch = ControlledSchedule.class.getDeclaredMethod("watch");
+        watch.setAccessible(true);
+        Field lockField = ControlledSchedule.class.getDeclaredField("lock");
+        lockField.setAccessible(true);
+        ReentrantLock lock = (ReentrantLock) lockField.get(schedule);
+        CountDownLatch running = new CountDownLatch(1);
+        Thread worker = new Thread(() -> {
+            schedule.enter(0);
+            running.countDown();
+            waits.run();
+            schedule.leave();
+        }, "running-worker");
+        try {
+            synchronized (monitor) {
+                worker.start();
+                assertTrue(running.await(10, TimeUnit.SECONDS), "the only worker gets the first turn");
+                long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10);
+                while (worker.getState() != Thread.State.BLOCKED && System.nanoTime() < deadline) {
+                    Thread.onSpinWait();
+                }
+                assertEquals(Thread.State.BLOCKED, worker.getState(), "the worker waits for the monitor");
+                lock.lock();
+                try {
+                    watch.invoke(schedule);
+                } finally {
+                    lock.unlock();
+                }
+                return schedule.summary().escapes();
+            }
+        } finally {
+            worker.join(TimeUnit.SECONDS.toMillis(10));
             schedule.close();
         }
     }
