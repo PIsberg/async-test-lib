@@ -175,8 +175,24 @@ public final class ControlledSchedule {
      *                 a future that started (#2297), work an earlier round left over that reached a
      *                 woven call (#2308), or a task of an executor the agent does not know that did
      *                 (#2313). Not zero, the seed need not replay the round either
+     * @param atMonitors how many of the escapes came where the JVM chose who enters a {@code synchronized}
+     *                 method, which the agent option {@code synchronizedMethods=true} leaves to the seed (#2113)
      */
-    public record Summary(long seed, long steps, int switches, int escapes, int fallbacks, int outside) {
+    public record Summary(long seed, long steps, int switches, int escapes, int fallbacks, int outside, int atMonitors) {
+
+        /**
+         * A summary that does not say where its escapes came from, the shape before #2113.
+         *
+         * @param seed      the round's replay seed
+         * @param steps     scheduling points the workers reached while running
+         * @param switches  times the round changed hands
+         * @param escapes   times a worker stopped running without reaching a point
+         * @param fallbacks times the round went to a worker waiting on a lock the schedule saw held
+         * @param outside   times work of the run was seen on a thread this round does not control
+         */
+        public Summary(long seed, long steps, int switches, int escapes, int fallbacks, int outside) {
+            this(seed, steps, switches, escapes, fallbacks, outside, 0);
+        }
 
         /**
          * A summary with nothing started outside, the shape before #2297.
@@ -188,7 +204,7 @@ public final class ControlledSchedule {
          * @param fallbacks times the round went to a worker waiting on a lock the schedule saw held
          */
         public Summary(long seed, long steps, int switches, int escapes, int fallbacks) {
-            this(seed, steps, switches, escapes, fallbacks, 0);
+            this(seed, steps, switches, escapes, fallbacks, 0, 0);
         }
 
         /**
@@ -200,7 +216,7 @@ public final class ControlledSchedule {
          * @param escapes  times a worker stopped running without reaching a point
          */
         public Summary(long seed, long steps, int switches, int escapes) {
-            this(seed, steps, switches, escapes, 0, 0);
+            this(seed, steps, switches, escapes, 0, 0, 0);
         }
     }
 
@@ -258,6 +274,8 @@ public final class ControlledSchedule {
     private long steps;
     private final Turns turns = new Turns();
     private int escapes;
+    /** How many of the escapes came of the JVM choosing who enters a {@code synchronized} method (#2113). Read by no grant. */
+    private int atMonitors;
     private int fallbacks;
     /** Pieces of the run's work beside the round, started in it (#2297) or left over (#2308). No grant reads it. Lock held. */
     private int outside;
@@ -893,7 +911,7 @@ public final class ControlledSchedule {
     public Summary summary() {
         lock.lock();
         try {
-            return new Summary(seed, steps, turns.switches(), escapes, fallbacks, outside);
+            return new Summary(seed, steps, turns.switches(), escapes, fallbacks, outside, atMonitors);
         } finally {
             lock.unlock();
         }
@@ -1354,6 +1372,7 @@ public final class ControlledSchedule {
             // Not its own entry, or not handed the monitor: its holder let it go unseen (an
             // exception out of a synchronized method), and the JVM, not the table, chose this one.
             escapes++;
+            atMonitors += sameEntry ? 1 : 0;
             status[slot] = Status.ESCAPED;
             if (running == slot) {
                 running = -1;
@@ -1631,6 +1650,7 @@ public final class ControlledSchedule {
                 pending[i] = null;
                 status[i] = Status.ESCAPED;
                 escapes++;
+                atMonitors++;
             }
         }
     }
@@ -1655,6 +1675,7 @@ public final class ControlledSchedule {
         blockedFrames[waiter] = null;
         status[waiter] = Status.ESCAPED;
         escapes++;
+        atMonitors++;
         if (running == waiter) {
             running = -1;
             grantIfIdle();
@@ -1688,6 +1709,7 @@ public final class ControlledSchedule {
                     pending[i] = null;
                     status[i] = Status.ESCAPED;
                     escapes++;
+                    atMonitors++;
                 }
             }
         }

@@ -8,6 +8,18 @@ Releases 1.13.2 and older are in [CHANGELOG-ARCHIVE.md](CHANGELOG-ARCHIVE.md).
 
 ## [Unreleased]
 
+### Added
+
+- **Agent option `synchronizedMethods=true`: under `controlledSchedule` the seed decides who enters a
+  `synchronized` method** (#2113). The JVM takes such a method's monitor before the first woven call, so with
+  more than two workers, or one that enters twice in a row, it chose who went first and a seed did not replay:
+  four workers that enter one method three times each came in two orders for the same seed. Six workers in
+  Liquibase 5.0.4's `update()` escaped 2,057 times in 20 rounds without the option and 36 times with it. It loads each
+  `synchronized` method of an instrumented type as a `synchronized` block. Off by default, because reflection
+  then no longer calls the method synchronized. It needs the agent at startup, with `fields=true`,
+  `collections=true` or `arrays=true`. The line that names a seed says how many escapes the option would have
+  spared. `ControlledSchedule.Summary` has a new component, `atMonitors`.
+
 ## [1.17.0] - 2027-01-01
 
 ### Upgrading

@@ -991,7 +991,7 @@ public final class OperationHistory<S> {
                     + " repeats both.";
         }
         String again = "\n\n" + ScheduleGaps.annotation(log.workers, "replaySeed", log.seed, true, log.scheduleDepth);
-        String undecided = ScheduleGaps.said(schedule.escapes(), schedule.outside());
+        String undecided = ScheduleGaps.said(schedule.escapes(), schedule.outside(), schedule.atMonitors());
         return again + (undecided.isEmpty() ? " replays this round."
                 : " runs this round again, but " + undecided + ", so it may interleave differently.") + log.interleaving();
     }

@@ -32,8 +32,22 @@ public final class ScheduleGaps {
      * @param outside times work of the run was seen on a thread the schedule does not control
      */
     public static String said(long escapes, long outside) {
+        return said(escapes, outside, 0);
+    }
+
+    /**
+     * {@return the same, with the agent option that helps named where it does (#2113)}
+     *
+     * @param escapes    times a worker stopped without reaching a scheduling point
+     * @param outside    times work of the run was seen on a thread the schedule does not control
+     * @param atMonitors how many of the escapes came where the JVM chose who enters a {@code synchronized} method
+     * @since 1.18.0
+     */
+    public static String said(long escapes, long outside, long atMonitors) {
         String left = escapes == 0 ? "" : escapes + " time(s) a worker stopped without reaching a scheduling point"
-                + " (blocked, slept or waited) and left the schedule";
+                + " (blocked, slept or waited) and left the schedule"
+                + (atMonitors == 0 ? "" : " (" + atMonitors + " of them where the JVM chose who enters a synchronized method,"
+                        + " which the agent option synchronizedMethods=true leaves to the seed)");
         String beside = outside == 0 ? "" : outside + " time(s) work started on a thread the schedule does not control"
                 + " (a scheduled, batch or fork/join task, or a stage of a future)";
         return left.isEmpty() || beside.isEmpty() ? left + beside : left + ", and " + beside;

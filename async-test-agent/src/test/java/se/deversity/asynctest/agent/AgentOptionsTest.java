@@ -151,6 +151,17 @@ class AgentOptionsTest {
     }
 
     @Test
+    void synchronizedMethods_isOffByDefaultAndOnlyTheLiteralTrueEnablesIt() {
+        assertFalse(AgentOptions.parse("includes=com.myapp").synchronizedMethods(),
+                "a program can tell that its methods were rewritten, so it is opt-in (#2113)");
+        assertTrue(AgentOptions.parse("collections=true,synchronizedMethods=true").synchronizedMethods());
+        assertTrue(AgentOptions.parse("SYNCHRONIZEDMETHODS=TRUE").synchronizedMethods(), "keys and values are case-insensitive");
+        assertFalse(AgentOptions.parse("synchronizedMethods=yes").synchronizedMethods());
+        assertFalse(AgentOptions.parse("fields=true,collections=true,arrays=true").synchronizedMethods(),
+                "the other modes do not imply it");
+    }
+
+    @Test
     void includesAndExcludes_returnImmutableLists() {
         AgentOptions options = AgentOptions.parse("includes=com.myapp;excludes=com.dto");
         assertThrowsUnsupported(() -> options.includes().add("x"));

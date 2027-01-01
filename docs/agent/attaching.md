@@ -141,6 +141,7 @@ Everything after the `=` is the `agentArgs` string, parsed by `AgentOptions`. Th
 | `fields` | `true` / `false` | `fields=true` also weaves **direct field instructions**, so a field touched only inside a method body — the `count++` in an `increment()` — produces events. Off by default; see below. Case-insensitive. |
 | `collections` | `true` / `false` | `collections=true` rewrites the collection calls an instrumented type makes, so the **collection instance** reaches the detectors that are keyed by instance. It is what makes a class whose state lives in a `HashMap` visible at all. Off by default; see below. Case-insensitive. |
 | `arrays` | `true` / `false` | `arrays=true` also weaves **array element loads and stores**, so a race on `counter[0]` is judged like one on a field, element by element (#1250). Off by default, and not implied by `fields=true`; see below. Case-insensitive. |
+| `synchronizedMethods` | `true` / `false` | `synchronizedMethods=true` turns each **`synchronized` method** of a matched type into a `synchronized` block as the class loads, so `controlledSchedule` decides who enters it ([#2113](https://github.com/PIsberg/async-test-lib/issues/2113)). Needs `fields=true`, `collections=true` or `arrays=true`, and the agent from the start of the JVM; see below. Off by default. Case-insensitive. |
 
 **Separators and multi-values.** Entries are separated by `,` **or** `;`. A bare token (no
 `=`) is appended to the **most recently named key**, so a single key can carry several
@@ -347,7 +348,9 @@ lets the peer go on only at its turn, so two workers contending a `synchronized`
 too
 ([#2112](https://github.com/PIsberg/async-test-lib/issues/2112)). Two or more blocked on one
 monitor at once, or a worker that enters it again before the one it was handed to wakes, count as
-escapes, since the JVM decides who gets it. Read locks, other `Lock`
+escapes, since the JVM decides who gets it. The line that names the seed then says how many escapes came
+of that, and `synchronizedMethods=true` puts an end to them
+([#2113](https://github.com/PIsberg/async-test-lib/issues/2113), below). Read locks, other `Lock`
 implementations and `StampedLock` are plain points, since they may be shared. With `fields=true` or `arrays=true` and no `collections=true`
 the schedule leaves lock calls out: `Condition.await` is woven only with `collections=true`, so it could
 not tell when a waiter has let its lock go (#1869). `Object.wait` is woven there too, for the
@@ -460,6 +463,30 @@ corpus agent-pair lane (its pairs over Guava, Jackson, HikariCP and the JDK) ran
 not imply it: the cost falls on exactly the array-heavy hot loops where a user would least expect a
 field option to apply. Skipping arrays that never escape their method would not change that
 picture either, since the costly case is a shared array, which escapes by definition.
+
+**`synchronizedMethods=true`: the seed decides who enters a `synchronized` method (#2113).** The JVM takes
+the monitor of such a method from a flag in the class file, before the first instruction, so the agent has no
+place to put a scheduling point ahead of it. Two workers still replay under `controlledSchedule` (#2112).
+More than two, or one that enters again right away, did not: in a test of four workers that enter one method
+three times each, seed 3 gave two different orders. With this option each `synchronized` method of a matched
+type is loaded as an ordinary method whose body is a `synchronized` block on the same monitor, `this` or the
+class. A block has an instruction for its entry, the agent puts the point there, and the same seed gives
+the same order every time. A monitor that an exception leaves is seen to be let go as well.
+
+It changes three things a program can see, which is why it is off by default:
+
+- `Modifier.isSynchronized` answers `false` for such a method.
+- The default `serialVersionUID` of a class that declares none is computed from its methods' modifiers, so it
+  is another number. That matters only to a test that reads data serialized by a JVM without the option.
+- A stack trace names the method's first line for a thread that waits to enter it, where the JVM's own entry
+  has no line.
+
+It applies only as a class loads, since the JVM refuses to change a modifier afterwards. Use it with
+`-javaagent:` at startup: an agent attached at runtime finds the test's classes, and every type their methods
+name, loaded already, and those keep their flags. It leaves out a method in which local 0 stops holding `this`,
+which javac does not write, and it does nothing without `fields=true`, `collections=true` or
+`arrays=true`, which weave the entry of a block; the agent says so on `System.err`. Without
+`controlledSchedule` it buys nothing.
 
 **`collections=true`: reaching state a class does not own.**
 

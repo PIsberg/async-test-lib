@@ -76,7 +76,10 @@ and one you can debug. A woven monitor or `ReentrantLock` held by a paused worke
 anything: the schedule knows the holder and runs another worker. When a worker blocked without
 reaching a point (on a lock the schedule does not track, a sleep, a `get`) it left the schedule
 until its next point, and the line says how many times
-that happened, since only a round without such an escape is guaranteed to replay. The line also says how
+that happened, since only a round without such an escape is guaranteed to replay. Where the JVM chose which
+of several workers entered a `synchronized` method, the line says how often and names the agent option that
+leaves that to the seed, `synchronizedMethods=true`
+([#2113](https://github.com/PIsberg/async-test-lib/issues/2113)). The line also says how
 many times work started on a thread the schedule does not control while the round was open: a task of a
 scheduler, a timer, an `invokeAll`, a completion service or a fork/join pool, or a stage of a future that
 ran on a pool thread. It interleaves as the machine has it, so such a round need not replay either

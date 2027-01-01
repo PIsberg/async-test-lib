@@ -29,6 +29,7 @@ import java.util.concurrent.locks.Condition;
 import java.util.concurrent.locks.ReentrantLock;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.platform.engine.discovery.DiscoverySelectors.selectClass;
@@ -205,6 +206,13 @@ class ConcurrencyRunnerLogContractTest {
             new se.deversity.asynctest.telemetry.ControlledSchedule.Summary(5L, 8, 3, 2, 0, 1), 3);
         assertTrue(both.contains("but 2 time(s) a worker stopped")
             && both.contains("left the schedule, and 1 time(s) work started"), both);
+        // What an agent option puts an end to is said with the option's name (#2113).
+        String chosen = RunReporter.replayHint(5L, 8,
+            new se.deversity.asynctest.telemetry.ControlledSchedule.Summary(5L, 8, 3, 4, 0, 1, 3), 3);
+        assertTrue(chosen.contains("but 4 time(s) a worker stopped")
+            && chosen.contains("(3 of them where the JVM chose who enters a synchronized method")
+            && chosen.contains("synchronizedMethods=true") && chosen.contains("and 1 time(s) work started"), chosen);
+        assertFalse(both.contains("synchronizedMethods"), both);
     }
 
     @Test
