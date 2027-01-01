@@ -7,6 +7,7 @@ import java.util.concurrent.ExecutorCompletionService;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.ForkJoinPool;
 import java.util.concurrent.Future;
+import java.util.concurrent.FutureTask;
 import java.util.concurrent.RecursiveAction;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
@@ -80,6 +81,23 @@ public final class OutsideWorkBean {
     public void racesASubmittedTask(ExecutorService loop) {
         loop.submit(this::write);
         awaitWrite();
+    }
+
+    /** As {@link #readsWhatAScheduledTaskWrote}, for a task of a class of the JDK's own, which says nothing about whose it is. */
+    public void readsWhatAFutureTaskWrote(Executor loop) {
+        loop.execute(new FutureTask<>(this::write, null));
+        readsTheWrite();
+    }
+
+    /** As {@link #readsWhatAScheduledTaskWrote}, for whatever wrote through {@link #writes}. */
+    public void readsTheWrite() {
+        awaitWrite();
+        throw new AssertionError("the read came after the write");
+    }
+
+    /** A write for code that is not woven to hand over. */
+    public void writes() {
+        write();
     }
 
     /** Hands over a task and does not look whether it ran. */

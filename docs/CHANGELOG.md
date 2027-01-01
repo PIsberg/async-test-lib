@@ -8,6 +8,38 @@ Releases 1.13.2 and older are in [CHANGELOG-ARCHIVE.md](CHANGELOG-ARCHIVE.md).
 
 ## [Unreleased]
 
+### Added
+
+- **Agent option `synchronizedMethods=true`: under `controlledSchedule` the seed decides who enters a
+  `synchronized` method** (#2113). The JVM takes such a method's monitor before the first woven call, so with
+  more than two workers, or one that enters twice in a row, it chose who went first and a seed did not replay:
+  four workers that enter one method three times each came in two orders for the same seed. Six workers in
+  Liquibase 5.0.4's `update()` escaped 2,057 times in 20 rounds without the option and 36 times with it. It loads each
+  `synchronized` method of an instrumented type as a `synchronized` block. Off by default, because reflection
+  then no longer calls the method synchronized. It needs the agent at startup, with `fields=true`,
+  `collections=true` or `arrays=true`. The line that names a seed says how many escapes the option would have
+  spared. `ControlledSchedule.Summary` has a new component, `atMonitors`.
+- **Under `controlledSchedule`, the line that names a seed also names a thread it could not place** (#2321). Work the
+  body hands to a library's own executor in code that is not woven, or as a `FutureTask`, cannot be told from
+  another part of the program, so such a round offered its seed as one that replays and said nothing. It still
+  offers it, and adds that the thread was in woven code meanwhile. `ControlledSchedule.Summary` has a new
+  component, `stranger`.
+
+### Fixed
+
+- **With the agent, `execute` and `submit` threw on a pool whose own `getQueue()` or
+  `getRejectedExecutionHandler()` throws** (#2295). The hooks asked the pool through those methods, so a correct
+  pool that keeps its queue from its callers failed inside a run with the exception it meant for them. They read
+  what the JDK's pool uses now, and its tasks are followed like any other's. A pool class with a getter of its
+  own is left out of `DISCARDED_TASK_FUTURE` and `UNREACHABLE_MAX_POOL_SIZE`, whose judgement rests on the
+  answers, and a refusal's `getStackTrace()` is asked only when it is the JDK's.
+- **With `collections=true`, a `FutureTask` run through `new FutureTask<>(task, value)` ordered nobody who read it**
+  (#2299), since the JDK runs it where nothing is woven, so correct code was reported. It orders its reader now, as one
+  run through `Executors.callable(task)` does.
+- **With `collections=true`, what a `FutureTask` subclass did after a `runAndReset()` that failed counted as part of its
+  work** (#2299). The reader of the task was taken to come after it, so a race with it drew no finding; where it went on for
+  more than 100 ms the reader came after nothing, and correct code was reported.
+
 ## [1.17.0] - 2027-01-01
 
 ### Upgrading

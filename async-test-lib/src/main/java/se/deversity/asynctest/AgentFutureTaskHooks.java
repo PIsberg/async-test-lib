@@ -131,6 +131,26 @@ public final class AgentFutureTaskHooks {
     }
 
     /**
+     * Performs a {@code runAndReset()} or {@code super.runAndReset()}, as {@link #taskSet} (#2299). One whose work fails makes
+     * the task done; one that succeeds leaves it to be run again, and says nothing.
+     *
+     * @param task     the task to run
+     * @param original the method itself, taking the task
+     * @return whether the task can be run again, as the method answered
+     * @throws Throwable what the method throws, unchanged
+     * @since 1.18.0
+     */
+    public static boolean taskRunAndReset(FutureTask<?> task, MethodHandle original) throws Throwable {
+        ControlledSchedule.point();
+        FutureTaskRuns.Settling settling = FutureTaskRuns.settling(task);
+        try {
+            return (boolean) original.invoke(task);
+        } finally {
+            settling.over();
+        }
+    }
+
+    /**
      * Performs the {@code super.run()} of a {@code Thread} subclass the agent wove. That runs the {@code FutureTask} a woven
      * class constructed the thread around, if it did, inside the JDK: what the subclass does after it comes before nobody
      * who finds the task done (#2299). Not a schedule point: the thread has just started.

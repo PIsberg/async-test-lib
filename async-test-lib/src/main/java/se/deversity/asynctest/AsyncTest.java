@@ -255,7 +255,9 @@ public @interface AsyncTest {
      * <p>Limits, all by design. Workers run one at a time, so the round explores interleavings under
      * sequential consistency and cannot show a stale read the memory model allows. A woven monitor
      * or {@code ReentrantLock} a paused worker holds is no longer one of them: the schedule knows the
-     * holder and runs someone else (#1022). A worker that blocks outside a point (on a lock the
+     * holder and runs someone else (#1022). The JVM enters a {@code synchronized} method before any woven
+     * call, so with more than two workers it can choose who goes first; the agent option
+     * {@code synchronizedMethods=true} leaves that to the seed too (#2113). A worker that blocks outside a point (on a lock the
      * schedule does not track, a sleep, a {@code get}) leaves the
      * schedule until its next point, and runs alongside the next worker until then; each such
      * escape is counted ({@code runner.schedule.round escapes=N}), and only a round with none is

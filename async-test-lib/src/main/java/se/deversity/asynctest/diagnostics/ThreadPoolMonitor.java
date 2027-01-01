@@ -35,6 +35,18 @@ public class ThreadPoolMonitor extends AbstractInstanceDetector<ThreadPoolMonito
 
     /** Longest task duration, in milliseconds, above which a pool is reported for blocking tasks (#756). */
     private static final long LONG_TASK_THRESHOLD_MS = 10_000;
+
+    /** Whether a class of exception leaves {@code getStackTrace()} to the JDK: one of the program's own is not called (#2295). */
+    private static final ClassValue<Boolean> TRACED_BY_THE_JDK = new ClassValue<>() {
+        @Override
+        protected Boolean computeValue(Class<?> type) {
+            try {
+                return type.getMethod("getStackTrace").getDeclaringClass() == Throwable.class;
+            } catch (NoSuchMethodException e) {
+                return false;
+            }
+        }
+    };
     
     static final class PoolState {
         final String poolName;
@@ -185,7 +197,8 @@ public class ThreadPoolMonitor extends AbstractInstanceDetector<ThreadPoolMonito
         state.rejectedTasks.incrementAndGet();
         if (state.rejectedAt == null) {
             // The exception already holds the stack of the refused submit, so nothing is walked.
-            StackTraceElement submit = SiteCapture.firstUserFrame(rejection.getStackTrace());
+            StackTraceElement submit = TRACED_BY_THE_JDK.get(rejection.getClass())
+                    ? SiteCapture.firstUserFrame(rejection.getStackTrace()) : null;
             state.rejectedAt = submit != null ? SiteCapture.Site.of(submit) : SiteCapture.capture().orElse(null);
         }
         state.rejections.add("the executor threw " + rejection.getClass().getSimpleName()

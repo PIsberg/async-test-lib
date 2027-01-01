@@ -378,7 +378,7 @@ final class RunReporter {
                     + " a failing round names a seed that repeats both.";
         }
         Unscheduled unscheduled = Unscheduled.NONE.plus(schedule);
-        return unscheduled.none() ? again + " replays this interleaving."
+        return unscheduled.none() ? again + " replays this interleaving." + ScheduleGaps.unless(unscheduled.stranger())
                 : again + " runs the round again, but " + unscheduled.said() + ", so it may interleave differently.";
     }
 
@@ -388,13 +388,20 @@ final class RunReporter {
      *
      * @param escapes times a worker stopped without reaching a scheduling point
      * @param outside times work of the run was seen on a thread the schedule does not control (#2297, #2308)
+     * @param atMonitors how many of the escapes an agent option puts an end to (#2113)
+     * @param stranger a thread in woven code that nothing connects to the run, which is not held against the seed (#2321)
      */
-    record Unscheduled(long escapes, long outside) {
+    record Unscheduled(long escapes, long outside, long atMonitors, @Nullable String stranger) {
 
         static final Unscheduled NONE = new Unscheduled(0, 0);
 
+        Unscheduled(long escapes, long outside) {
+            this(escapes, outside, 0, null);
+        }
+
         Unscheduled plus(ControlledSchedule.Summary round) {
-            return new Unscheduled(escapes + round.escapes(), outside + round.outside());
+            return new Unscheduled(escapes + round.escapes(), outside + round.outside(), atMonitors + round.atMonitors(),
+                    stranger == null ? round.stranger() : stranger);
         }
 
         boolean none() {
@@ -403,7 +410,7 @@ final class RunReporter {
 
         /** {@return what happened, as part of a sentence} Corpus-eval reads the "N time(s)" of each half. */
         String said() {
-            return ScheduleGaps.said(escapes, outside);
+            return ScheduleGaps.said(escapes, outside, atMonitors);
         }
     }
 
@@ -453,7 +460,7 @@ final class RunReporter {
     }
 
     private static String unscheduledNote(Unscheduled unscheduled) {
-        return unscheduled.none() ? "" : " Over the run, " + unscheduled.said() + ", so a replay may interleave differently.";
+        return unscheduled.none() ? ScheduleGaps.unless(unscheduled.stranger()) : " Over the run, " + unscheduled.said() + ", so a replay may interleave differently.";
     }
 
     /**

@@ -30,6 +30,9 @@ import se.deversity.vibetags.annotations.AIContract;
  *       load and store in instrumented types, so a race on an element is judged like one on a
  *       field (#1250). Off by default: array instructions are far more frequent than field
  *       instructions.</li>
+ *   <li>{@code synchronizedMethods} — a boolean flag ({@code synchronizedMethods=true}) that turns
+ *       the {@code synchronized} methods of instrumented types into {@code synchronized} blocks as
+ *       they load, so a controlled schedule decides who enters one (#2113). Off by default.</li>
  *   <li>{@code debug} — a boolean flag ({@code debug=true}) that turns on verbose agent
  *       diagnostics: every successfully instrumented type is logged and instrumentation
  *       errors carry a full stack trace. Any value other than {@code true} (case
@@ -70,15 +73,18 @@ final class AgentOptions {
     private final boolean fields;
     private final boolean collections;
     private final boolean arrays;
+    private final boolean synchronizedMethods;
 
     private AgentOptions(List<String> includes, List<String> excludes, boolean debug,
-                         boolean fields, boolean collections, boolean arrays) {
+                         boolean fields, boolean collections, boolean arrays,
+                         boolean synchronizedMethods) {
         this.includes = List.copyOf(includes);
         this.excludes = List.copyOf(excludes);
         this.debug = debug;
         this.fields = fields;
         this.collections = collections;
         this.arrays = arrays;
+        this.synchronizedMethods = synchronizedMethods;
     }
 
     /**
@@ -99,6 +105,7 @@ final class AgentOptions {
         boolean fields = false;
         boolean collections = false;
         boolean arrays = false;
+        boolean synchronizedMethods = false;
         if (agentArgs != null) {
             String currentKey = null;
             for (String token : agentArgs.split("[,;]")) {
@@ -127,11 +134,13 @@ final class AgentOptions {
                     collections = Boolean.parseBoolean(value);
                 } else if ("arrays".equals(currentKey)) {
                     arrays = Boolean.parseBoolean(value);
+                } else if ("synchronizedmethods".equals(currentKey)) { // keys arrive in lower case
+                    synchronizedMethods = Boolean.parseBoolean(value);
                 }
                 // Unknown keys (and bare values before any key) are ignored on purpose.
             }
         }
-        return new AgentOptions(includes, excludes, debug, fields, collections, arrays);
+        return new AgentOptions(includes, excludes, debug, fields, collections, arrays, synchronizedMethods);
     }
 
     /**
@@ -211,5 +220,18 @@ final class AgentOptions {
      */
     boolean arrays() {
         return arrays;
+    }
+
+    /**
+     * {@return whether {@code synchronizedMethods=true} was supplied}
+     *
+     * <p>Rewrites each {@code synchronized} method of a matched type into a {@code synchronized} block as the class loads
+     * ({@code SynchronizedMethodBlocks}), so a controlled schedule decides who enters one (#2113). Off by default because
+     * the program can tell: {@code Modifier.isSynchronized} answers false for such a method.
+     *
+     * @since 1.18.0
+     */
+    boolean synchronizedMethods() {
+        return synchronizedMethods;
     }
 }

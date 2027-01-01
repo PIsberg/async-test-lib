@@ -75,6 +75,16 @@ class LargeWovenMethodTest {
     }
 
     @Test
+    void aSynchronizedMethodThatOutgrowsItsJumpRangeAsABlockIsRewritten() throws ReflectiveOperationException {
+        // The jump over 3,190 reads and 100 returns spans 32,703 bytes, 64 short of the limit, and a block lets its
+        // monitor go before each return, two bytes more (#2113).
+        byte[] original = largeBranchyMethod(3190, 100, Opcodes.ACC_SYNCHRONIZED);
+        byte[] block = SynchronizedMethodBlocks.rewrite(original).orElseThrow();
+        assertEquals(3190, fieldReadsIn(block), "the method is written back whole");
+        assertRuns(block);
+    }
+
+    @Test
     void everyClassWriterOfTheAgentTakesTheRaisedLimits() throws IOException {
         // A buffer that reads a class back rewrites a method an earlier wrapper grew, so a new one
         // without the limits would bring #1992 back for whichever weaver it serves.
@@ -162,6 +172,11 @@ class LargeWovenMethodTest {
      * the end, and returns its argument}
      */
     private static byte[] largeBranchyMethod(int reads) {
+        return largeBranchyMethod(reads, 0, 0);
+    }
+
+    /** As {@link #largeBranchyMethod(int)}, with {@code returns} more of 99 for the argument 99, and {@code flags} on the method. */
+    private static byte[] largeBranchyMethod(int reads, int returns, int flags) {
         ClassWriter writer = new ClassWriter(ClassWriter.COMPUTE_FRAMES);
         writer.visit(Opcodes.V17, Opcodes.ACC_PUBLIC | Opcodes.ACC_SUPER, OWNER, null, "java/lang/Object", null);
         writer.visitField(Opcodes.ACC_PRIVATE, "f", "I", null, null).visitEnd();
@@ -172,7 +187,7 @@ class LargeWovenMethodTest {
         init.visitInsn(Opcodes.RETURN);
         init.visitMaxs(0, 0);
         init.visitEnd();
-        MethodVisitor run = writer.visitMethod(Opcodes.ACC_PUBLIC, "run", "(I)I", null, null);
+        MethodVisitor run = writer.visitMethod(Opcodes.ACC_PUBLIC | flags, "run", "(I)I", null, null);
         run.visitCode();
         for (int i = 0; i < LOCALS; i++) {
             run.visitInsn(Opcodes.ICONST_0);
@@ -188,6 +203,15 @@ class LargeWovenMethodTest {
             run.visitJumpInsn(Opcodes.IFEQ, skip);
             run.visitIincInsn(2 + i % LOCALS, 1);
             run.visitLabel(skip);
+        }
+        for (int i = 0; i < returns; i++) {
+            Label on = new Label();
+            run.visitVarInsn(Opcodes.ILOAD, 1);
+            run.visitIntInsn(Opcodes.BIPUSH, 99);
+            run.visitJumpInsn(Opcodes.IF_ICMPNE, on);
+            run.visitVarInsn(Opcodes.ILOAD, 1);
+            run.visitInsn(Opcodes.IRETURN);
+            run.visitLabel(on);
         }
         run.visitLabel(end);
         run.visitVarInsn(Opcodes.ILOAD, 1);

@@ -625,6 +625,34 @@ class ControlledScheduleLockTest {
         assertTrue(slowRounds <= 3, "rounds held up by a waiter granted while still blocked:" + slow);
     }
 
+    @Test
+    void aRoundTheJvmDecidedNamesTheAgentOptionThatLeavesItToTheSeed() throws Throwable {
+        // Four workers entering one synchronized method back to back: two blocked at once, or one that
+        // enters ahead of the waiter, comes up within a few runs (#2113). On seeds the runner draws: for
+        // one the test names, a run that completes prints no line about it.
+        java.io.PrintStream stderr = System.err;
+        java.io.ByteArrayOutputStream said = new java.io.ByteArrayOutputStream();
+        String hint = "where the JVM chose who enters a synchronized method, which the agent option synchronizedMethods=true";
+        System.setErr(new java.io.PrintStream(said, true, java.nio.charset.StandardCharsets.UTF_8));
+        try {
+            for (int run = 0; run < 40 && !said.toString(java.nio.charset.StandardCharsets.UTF_8).contains(hint); run++) {
+                TracingCounter counter = new TracingCounter();
+                AtomicInteger slot = new AtomicInteger();
+                AsyncTestRunner.run(AsyncTestConfig.builder().threads(4).invocations(1).controlledSchedule(true)
+                        .timeoutMs(60_000).licenseMockMode(true).build(), () -> {
+                    int me = slot.getAndIncrement();
+                    for (int entry = 0; entry < ENTRIES; entry++) {
+                        counter.enter(me);
+                    }
+                });
+            }
+        } finally {
+            System.setErr(stderr);
+        }
+        assertTrue(said.toString(java.nio.charset.StandardCharsets.UTF_8).contains(hint),
+                "rounds: " + rounds() + "\nsaid: " + said.toString(java.nio.charset.StandardCharsets.UTF_8));
+    }
+
     /** Records its entry like {@link TracingCounter}, then leaves by an exception: no woven exit. */
     static final class ThrowingTracingCounter {
         private final List<Integer> order = new java.util.ArrayList<>();

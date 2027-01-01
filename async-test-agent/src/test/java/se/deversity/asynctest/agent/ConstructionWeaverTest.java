@@ -1,5 +1,6 @@
 package se.deversity.asynctest.agent;
 
+import com.example.agentfixture.AdaptedTaskSample;
 import com.example.agentfixture.ConstructorReturnSample;
 import com.example.agentfixture.FutureConstructionSample;
 import com.example.agentfixture.OrderedMapConstructionSample;
@@ -16,6 +17,8 @@ import java.util.List;
 import java.util.Map;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.FutureTask;
+import java.util.concurrent.atomic.AtomicInteger;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -62,10 +65,22 @@ class ConstructionWeaverTest {
     /** Futures a method that returns a future returned, with that method. */
     public static final List<Sited> RETURNED = new CopyOnWriteArrayList<>();
 
+    /** Tasks the woven code gave to a {@code FutureTask} with a value (#2299). */
+    public static final List<Runnable> ADAPTED = new CopyOnWriteArrayList<>();
+
     /** Stands in for the library hooks, recording instead of reporting. */
     public static class Recorder {
 
         private static boolean pending;
+
+        /**
+         * @param task the task of the constructor call about to be made
+         * @return what the constructor is to adapt, which is not {@code task} itself
+         */
+        public static Runnable futureTaskAround(Runnable task) {
+            ADAPTED.add(task);
+            return () -> task.run();
+        }
 
         /**
          * @param accessOrder the order argument of the constructor call about to be made
@@ -132,6 +147,41 @@ class ConstructionWeaverTest {
         FUTURES.clear();
         BUILT_IN.clear();
         RETURNED.clear();
+        ADAPTED.clear();
+    }
+
+    @Test
+    @DisplayName("a FutureTask made of a task and a value adapts what the hook gives back (#2299)")
+    void theTaskOfAFutureTaskGoesThroughTheHook() throws Exception {
+        Class<?> sample = woven(AdaptedTaskSample.class);
+        AtomicInteger ran = new AtomicInteger();
+        Runnable task = ran::incrementAndGet;
+        assertEquals("v", sample.getMethod("runs", Runnable.class, String.class).invoke(null, task, "v"));
+        assertEquals("7 first", sample.getMethod("runsUnderOthers", long.class, Runnable.class, boolean.class)
+                .invoke(null, 7L, task, true), "the operands beneath the call are untouched");
+        assertEquals(2, ran.get());
+        assertEquals(List.of(task, task), ADAPTED);
+
+        Object named = woven(AdaptedTaskSample.Named.class).getConstructor(String.class, Runnable.class).newInstance("n", task);
+        ((FutureTask<?>) named).run();
+        assertEquals("n!", ((FutureTask<?>) named).get());
+        assertEquals(3, ran.get());
+        assertEquals(List.of(task, task, task), ADAPTED, "a superclass call hands its task over too");
+    }
+
+    @Test
+    @DisplayName("a library without the hook for an adapted task gets the plain constructor call (#2299)")
+    void theTaskHookIsOptional() throws Exception {
+        Class<?> sample = new ByteBuddy()
+                .redefine(AdaptedTaskSample.class)
+                .visit(ConstructionWeaver.of(PlainRecorder.class))
+                .make()
+                .load(ConstructionWeaverTest.class.getClassLoader(), ClassLoadingStrategy.Default.CHILD_FIRST)
+                .getLoaded();
+        AtomicInteger ran = new AtomicInteger();
+        assertEquals("v", sample.getMethod("runs", Runnable.class, String.class)
+                .invoke(null, (Runnable) ran::incrementAndGet, "v"), "or this throws NoSuchMethodError");
+        assertEquals(1, ran.get());
     }
 
     @Test

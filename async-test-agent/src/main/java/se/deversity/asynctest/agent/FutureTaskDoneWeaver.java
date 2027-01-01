@@ -28,10 +28,11 @@ import java.util.concurrent.FutureTask;
  * apart. So this weaver inserts {@code ALOAD 0; INVOKESTATIC futureTaskDone(FutureTask)V} there. Stack-neutral, no branch
  * and no handler, so frames stay valid and only maxStack grows.
  *
- * <p>A task without a {@code done()} is done once its {@code run()}, {@code set} or {@code setException} returned, and what a
- * subclass does after that is its own (#2299). Each {@code super.run()} there, and each {@code set} or {@code setException} the
- * class makes on itself or its superclass, becomes an {@code LDC} of that method as a method handle and an {@code INVOKESTATIC}
- * of the hook that performs it: {@code superTaskRun}, {@code taskSet}, {@code taskSetException}. So does a {@code super.run()}
+ * <p>A task without a {@code done()} is done once its {@code run()}, {@code set} or {@code setException} returned, or a
+ * {@code runAndReset()} that failed, and what a subclass does after that is its own (#2299). Each {@code super.run()} there, and
+ * each {@code set}, {@code setException} or {@code runAndReset} the class makes on itself or its superclass, becomes an
+ * {@code LDC} of that method as a method handle and an {@code INVOKESTATIC} of the hook that performs it: {@code superTaskRun},
+ * {@code taskSet}, {@code taskSetException}, {@code taskRunAndReset}. So does a {@code super.run()}
  * of a {@code Thread} subclass ({@code superThreadRun}), which may be running a task inside the JDK. A hook takes what the call
  * took plus the handle and returns what the call did. A class file older than Java 7 cannot hold a method handle and
  * keeps its calls.
@@ -68,6 +69,7 @@ final class FutureTaskDoneWeaver implements AsmVisitorWrapper {
             new Settling(FutureTask.class, "run", "()V", false, "superTaskRun"),
             new Settling(FutureTask.class, "set", "(Ljava/lang/Object;)V", true, "taskSet"),
             new Settling(FutureTask.class, "setException", "(Ljava/lang/Throwable;)V", true, "taskSetException"),
+            new Settling(FutureTask.class, "runAndReset", "()Z", true, "taskRunAndReset"),
             new Settling(FutureTask.class, "cancel", "(Z)Z", false, "superTaskCancel"),
             new Settling(Thread.class, "run", "()V", false, "superThreadRun"));
 
@@ -89,6 +91,7 @@ final class FutureTaskDoneWeaver implements AsmVisitorWrapper {
             hooks.getMethod("superTaskRun", FutureTask.class, MethodHandle.class);
             hooks.getMethod("taskSet", FutureTask.class, Object.class, MethodHandle.class);
             hooks.getMethod("taskSetException", FutureTask.class, Throwable.class, MethodHandle.class);
+            hooks.getMethod("taskRunAndReset", FutureTask.class, MethodHandle.class);
             hooks.getMethod("superTaskCancel", FutureTask.class, boolean.class, MethodHandle.class);
             hooks.getMethod("superThreadRun", Thread.class, MethodHandle.class);
             hooks.getMethod(INTERRUPT, Thread.class);

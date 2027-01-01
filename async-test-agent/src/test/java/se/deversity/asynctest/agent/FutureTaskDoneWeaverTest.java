@@ -67,6 +67,7 @@ class FutureTaskDoneWeaverTest {
             other.run();
             run();
             super.runAndReset();
+            runAndReset();
         }
     }
 
@@ -215,7 +216,7 @@ class FutureTaskDoneWeaverTest {
 
     @Test
     void aCallOnAnotherTaskCountsAndARunOfItselfIsSomebodyElsesRow() {
-        assertEquals(List.of("valueOf", "taskSet", "run", "run", "runAndReset"),
+        assertEquals(List.of("valueOf", "taskSet", "run", "run", "taskRunAndReset", "taskRunAndReset"),
                 callsIn(Settling.class, "(L" + Settling.class.getName().replace('.', '/') + ";)V"));
     }
 
