@@ -297,7 +297,7 @@ one sweep exercised eleven new detectors and the whole agent lockset overhaul at
        private int counter = 0;
 
        @AsyncTest(threads = 10, invocations = 100, detectAll = true,
-                  failOn = FailOn.CRITICAL)
+                  failOn = FailOn.HIGH)
        void counter_mustBeThreadSafe() {
            counter++;  // compound read-modify-write: not atomic
        }
@@ -308,9 +308,9 @@ one sweep exercised eleven new detectors and the whole agent lockset overhaul at
    a test in the default package is woven by nothing and reports nothing. Keep the two in
    step when you move the test into your own package.
 
-   `failOn = FailOn.CRITICAL` makes a finding fail the test. The default is
-   `FailOn.NONE`, which prints findings and lets the test pass — useful when adding
-   `@AsyncTest` to an existing suite, surprising as a first experience.
+   `failOn = FailOn.HIGH` makes a finding of severity `HIGH` or `CRITICAL` fail the test, and
+   this race is `HIGH`. The default is `FailOn.NONE`, which prints findings and lets the test
+   pass: useful when adding `@AsyncTest` to an existing suite, surprising as a first experience.
 
 3. **Run your tests**:
    ```bash
@@ -377,7 +377,7 @@ one sweep exercised eleven new detectors and the whole agent lockset overhaul at
        private int counter = 0;
 
        @AsyncTest(threads = 10, invocations = 100, detectAll = true,
-                  failOn = FailOn.CRITICAL)
+                  failOn = FailOn.HIGH)
        void counter_mustBeThreadSafe() {
            counter++;  // compound read-modify-write: not atomic
        }
@@ -385,8 +385,9 @@ one sweep exercised eleven new detectors and the whole agent lockset overhaul at
    ```
 
    The package must sit under step 1's `includes=` prefix: a test in the default package is
-   woven by nothing and reports nothing. `failOn = FailOn.CRITICAL` makes a finding fail the
-   test; the default `FailOn.NONE` prints findings and passes.
+   woven by nothing and reports nothing. `failOn = FailOn.HIGH` makes a finding of severity
+   `HIGH` or `CRITICAL` fail the test, and this race is `HIGH`; the default `FailOn.NONE`
+   prints findings and passes.
 
 3. **Run your tests**:
    ```bash

@@ -4,8 +4,11 @@ import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
 import se.deversity.asynctest.AsyncFindings;
 import se.deversity.asynctest.AsyncTest;
+import se.deversity.asynctest.FailOn;
+import se.deversity.asynctest.diagnostics.IssueSeverity;
 
 import java.lang.management.ManagementFactory;
+import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -13,13 +16,16 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 /**
  * The README's first example, in a build configured exactly as the README's quick start says.
  *
- * <p>The README's version fails the test with {@code failOn = FailOn.CRITICAL}; this one asserts the
- * finding instead, so the fixture passes when the quick start works. Three things must hold:
- * the agent arrived by {@code -javaagent:} at startup (not the runner's runtime fallback, which a
- * future JDK will refuse), the bare {@code counter++} is reported, and the same increment under a
- * lock is not.
+ * <p>The README's version fails the test with its {@code failOn}; this one asserts the finding
+ * instead, so the fixture passes when the quick start works. Three things must hold: the agent
+ * arrived by {@code -javaagent:} at startup (not the runner's runtime fallback, which a future JDK
+ * will refuse), the bare {@code counter++} is reported at a severity the README's {@code failOn}
+ * fails on, and the same increment under a lock is not.
  */
 class CounterTest {
+
+    /** The README example's {@code failOn}; {@code QuickStartAgentSnippetTest} holds the two together. */
+    private static final FailOn README_FAIL_ON = FailOn.HIGH;
 
     private static AsyncFindings findings;
 
@@ -52,6 +58,9 @@ class CounterTest {
             assertTrue(reported("CounterTest.counter"),
                     "the agent is attached, but the README's counter++ was not reported. Findings were: "
                             + findings.violations());
+            assertTrue(severities("CounterTest.counter").stream().anyMatch(README_FAIL_ON::triggeredBy),
+                    "the README says failOn = " + README_FAIL_ON + " fails the test on this race, but it was reported as "
+                            + severities("CounterTest.counter"));
             assertFalse(reported("CounterTest.guarded"),
                     "the same increment under synchronized (lock) was reported, a false positive. "
                             + "Findings were: " + findings.violations());
@@ -61,8 +70,14 @@ class CounterTest {
     }
 
     private static boolean reported(String field) {
+        return !severities(field).isEmpty();
+    }
+
+    private static List<IssueSeverity> severities(String field) {
         return findings.violations().stream()
-                .anyMatch(v -> v.detector().contains("AtomicityValidator")
-                        && String.valueOf(v.attributes().get("report")).contains(field));
+                .filter(v -> v.detector().contains("AtomicityValidator")
+                        && String.valueOf(v.attributes().get("report")).contains(field))
+                .map(v -> v.severity())
+                .toList();
     }
 }

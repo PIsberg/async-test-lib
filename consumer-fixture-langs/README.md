@@ -99,7 +99,8 @@ consumers against the fresh artifact under both Maven and Gradle. Its `build.gra
 README's Gradle agent snippet line for line, its `pom.xml` plugin blocks are the hand-written Maven
 wiring in `docs/agent/attaching.md`, and `QuickStartAgentSnippetTest` in the library fails when a
 snippet and its build drift apart. `CounterTest` is the
-README's `counter++` example. It fails unless the test JVM was started with
+README's `counter++` example, and it checks that the race reaches the severity the README's `failOn`
+names (#2371), which the snippet test holds to the README. It fails unless the test JVM was started with
 `-javaagent:<async-test-agent jar>`, so the runner's runtime fallback, which JEP 451 says a future
 JDK will refuse, cannot pass for it; then it requires the race reported and the same increment
 under a lock left silent. Verified by breaking it: without the surefire `argLine` the test goes red

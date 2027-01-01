@@ -64,6 +64,8 @@ class QuickStartAgentSnippetTest {
 
     /** The prefix the agent weaves, as its own option or as the Maven plugin's parameter. */
     private static final Pattern INCLUDES = Pattern.compile("includes[=>]([\\w.]+)");
+    private static final Pattern SHOWN_THRESHOLD = Pattern.compile("failOn = (FailOn\\.[A-Z]+)");
+    private static final Pattern CHECKED_THRESHOLD = Pattern.compile("FailOn README_FAIL_ON = (FailOn\\.[A-Z]+);");
     private static final Pattern PACKAGE = Pattern.compile("^\\s*package\\s+([\\w.]+)\\s*;", Pattern.MULTILINE);
 
     /**
@@ -95,6 +97,31 @@ class QuickStartAgentSnippetTest {
                             + " copies it verbatim gets a run that reports nothing");
             assertEquals(examplePackage, fixturePackage,
                     "the fixture's CounterTest must be the README's example, package included");
+        }
+    }
+
+    /**
+     * The README says its {@code failOn} makes the example's race fail the test. It named
+     * {@code CRITICAL}, the race is {@code HIGH}, and the example passed (#2371), which the fixtures
+     * did not see: they run with the default threshold and assert the finding. Each now checks the
+     * finding's severity against a threshold, and that has to be the README's.
+     */
+    @Test
+    @DisplayName("the README's quick-start example fails on the severity the fixture's race reaches")
+    void theExamplesThresholdIsTheOneTheFixtureChecks() {
+        Path root = repoRoot();
+        String readme = read(root.resolve("README.md"));
+        for (String fixture : List.of("quickstart", "quickstart-plugin")) {
+            Matcher checked = CHECKED_THRESHOLD.matcher(read(root.resolve(
+                    "consumer-fixture-langs/" + fixture + "/src/test/java/com/example/CounterTest.java")));
+            assertTrue(checked.find(), fixture + "'s CounterTest no longer names README_FAIL_ON, so nothing shows that"
+                    + " the README's threshold fails the run on its race");
+            for (String marker : List.of(MAVEN_MARKER, GRADLE_MARKER)) {
+                Matcher shown = SHOWN_THRESHOLD.matcher(String.join("\n", exampleAfter(readme, marker)));
+                assertTrue(shown.find(), "the quick-start example after " + marker + " sets no failOn");
+                assertEquals(checked.group(1), shown.group(1), "the example after " + marker
+                        + " fails on another severity than the one " + fixture + " checks its race against");
+            }
         }
     }
 

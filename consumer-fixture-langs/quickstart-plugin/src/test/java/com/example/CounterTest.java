@@ -4,6 +4,8 @@ import org.junit.jupiter.api.AfterAll;
 import org.junit.jupiter.api.BeforeAll;
 import se.deversity.asynctest.AsyncFindings;
 import se.deversity.asynctest.AsyncTest;
+import se.deversity.asynctest.FailOn;
+import se.deversity.asynctest.diagnostics.IssueSeverity;
 
 import java.lang.management.ManagementFactory;
 import java.util.List;
@@ -19,9 +21,13 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * <p>The agent must have arrived by {@code -javaagent:} at startup, not by the runner's runtime
  * fallback; under Maven, JaCoCo's agent must have arrived beside it, which is the composition the
  * hand-written {@code argLine} broke unless the user knew to write {@code @{argLine}}; and the
- * bare {@code counter++} must be reported while the same increment under a lock is not.
+ * bare {@code counter++} must be reported, at a severity the README's {@code failOn} fails on, while
+ * the same increment under a lock is not.
  */
 class CounterTest {
+
+    /** The README example's {@code failOn}; {@code QuickStartAgentSnippetTest} holds the two together. */
+    private static final FailOn README_FAIL_ON = FailOn.HIGH;
 
     private static AsyncFindings findings;
 
@@ -56,6 +62,9 @@ class CounterTest {
         try {
             assertTrue(reported("CounterTest.counter"),
                     "the agent is attached, but counter++ was not reported. Findings were: " + findings.violations());
+            assertTrue(severities("CounterTest.counter").stream().anyMatch(README_FAIL_ON::triggeredBy),
+                    "the README says failOn = " + README_FAIL_ON + " fails the test on this race, but it was reported as "
+                            + severities("CounterTest.counter"));
             assertFalse(reported("CounterTest.guarded"),
                     "the same increment under synchronized (lock) was reported, a false positive. Findings were: "
                             + findings.violations());
@@ -65,8 +74,14 @@ class CounterTest {
     }
 
     private static boolean reported(String field) {
+        return !severities(field).isEmpty();
+    }
+
+    private static List<IssueSeverity> severities(String field) {
         return findings.violations().stream()
-                .anyMatch(v -> v.detector().contains("AtomicityValidator")
-                        && String.valueOf(v.attributes().get("report")).contains(field));
+                .filter(v -> v.detector().contains("AtomicityValidator")
+                        && String.valueOf(v.attributes().get("report")).contains(field))
+                .map(v -> v.severity())
+                .toList();
     }
 }

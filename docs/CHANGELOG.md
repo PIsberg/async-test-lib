@@ -37,6 +37,9 @@ Releases 1.13.2 and older are in [CHANGELOG-ARCHIVE.md](CHANGELOG-ARCHIVE.md).
 
 ### Fixed
 
+- **The README's first example passed on the race it shows** (#2371). It set `failOn = FailOn.CRITICAL` and said that
+  makes a finding fail the test, but the race is `HIGH`, so the run printed it and was green. It says
+  `FailOn.HIGH` now, in the Maven and the Gradle quick start.
 - **Under `controlledSchedule`, a seed now and then did not replay although the body never blocked** (#2370). After a
   garbage collection a worker can wait a moment for a lock inside the library's own records, and the schedule took
   that for a body that had stopped and let the next worker run beside it. With three other threads in woven code,
