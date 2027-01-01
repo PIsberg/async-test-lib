@@ -326,7 +326,12 @@ public class HandedOverBean {
 
     /** The method that makes a task done and then goes on. */
     public enum GoesOn {
-        RUN, SET, SET_EXCEPTION, THE_THREADS_RUN
+        RUN, SET, SET_EXCEPTION, RUN_AND_RESET, SUPER_RUN_AND_RESET, THE_THREADS_RUN;
+
+        /** {@return whether the work is to fail, which alone makes a task done that is run to be run again} */
+        boolean isToFail() {
+            return this == SET_EXCEPTION || this == RUN_AND_RESET || this == SUPER_RUN_AND_RESET;
+        }
     }
 
     /** Updates once a task of its own is done, which updates in its work, or after that in the method that made it done. */
@@ -336,7 +341,7 @@ public class HandedOverBean {
             if (!inTheRest) {
                 ++box.value;
             }
-            if (how == GoesOn.SET_EXCEPTION) {
+            if (how.isToFail()) {
                 throw new IllegalStateException("as asked");
             }
             return 1;
@@ -367,6 +372,26 @@ public class HandedOverBean {
                 protected void setException(Throwable thrown) {
                     super.setException(thrown);
                     more.run();
+                }
+            };
+            case RUN_AND_RESET -> new FutureTask<>(work) {
+                @Override
+                public void run() {
+                    runAndReset();
+                    more.run();
+                }
+            };
+            case SUPER_RUN_AND_RESET -> new FutureTask<>(work) {
+                @Override
+                public void run() {
+                    runAndReset();
+                }
+
+                @Override
+                protected boolean runAndReset() {
+                    boolean again = super.runAndReset();
+                    more.run();
+                    return again;
                 }
             };
             case THE_THREADS_RUN -> new FutureTask<>(work);

@@ -36,6 +36,9 @@ Releases 1.13.2 and older are in [CHANGELOG-ARCHIVE.md](CHANGELOG-ARCHIVE.md).
 - **With `collections=true`, a `FutureTask` run through `new FutureTask<>(task, value)` ordered nobody who read it**
   (#2299), since the JDK runs it where nothing is woven, so correct code was reported. It orders its reader now, as one
   run through `Executors.callable(task)` does.
+- **With `collections=true`, what a `FutureTask` subclass did after a `runAndReset()` that failed counted as part of its
+  work** (#2299). The reader of the task was taken to come after it, so a race with it drew no finding; where it went on for
+  more than 100 ms the reader came after nothing, and correct code was reported.
 
 ## [1.17.0] - 2027-01-01
 

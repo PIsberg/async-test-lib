@@ -109,8 +109,8 @@ final class FutureTaskRuns {
     }
 
     /**
-     * A call by which a task may be made done, while it is made: its own {@code super.run()}, {@code set} or
-     * {@code setException}, or the {@code Thread.run} it is the target of. What the thread did up to the end of that comes
+     * A call by which a task may be made done, while it is made: its own {@code super.run()}, {@code set},
+     * {@code setException} or {@code runAndReset}, or the {@code Thread.run} it is the target of. What the thread did up to the end of that comes
      * before whoever finds the task done, and what it goes on to do does not (#2299).
      */
     static final class Settling {
