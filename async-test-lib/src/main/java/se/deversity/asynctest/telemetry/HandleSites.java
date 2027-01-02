@@ -123,7 +123,7 @@ final class HandleSites {
         /** {@return whose clock the slot is on, or {@code null} for a slot that is not known} */
         @Nullable Object owner(VarHandle handle, @Nullable Object receiver) {
             if (place != Place.STATIC) {
-                return receiver;
+                return ReferenceSlots.memoryOf(receiver);
             }
             ReferenceSlots.StaticField field = ReferenceSlots.staticFieldOf(handle, loader);
             return field == null ? null : field.owner();
@@ -147,8 +147,8 @@ final class HandleSites {
                     ReferenceSlots.StaticField field = ReferenceSlots.staticFieldOf(handle, loader);
                     yield field == null ? null : field.name();
                 }
-                case ELEMENT -> receiver != null && receiver.getClass().getComponentType() == handle.varType()
-                        && ReferenceSlots.isDirect(handle) ? ReferenceSlots.element(index) : null;
+                case ELEMENT -> receiver == null ? null : receiver.getClass().getComponentType() == handle.varType()
+                        && ReferenceSlots.isDirect(handle) ? ReferenceSlots.element(index) : ReferenceSlots.viewed(handle, receiver, index);
             };
         }
     }
@@ -234,7 +234,8 @@ final class HandleSites {
 
     /** {@return whether the slot is known and holds {@code held}, so that a read of it tells what a swap would compare} */
     static boolean isKnown(Site site, Class<?> held, @Nullable VarHandle handle, @Nullable Object receiver, int index) {
-        return handle != null && handle.varType() == held && site.takes(handle) && ReferenceSwaps.isSwappable(handle)
+        // The JDK swaps a float in a buffer and does not add to it.
+        return handle != null && handle.varType() == held && isStoring(site, handle) && ReferenceSwaps.isSwappable(handle)
                 && site.field(handle, receiver, index) != null;
     }
 
@@ -251,15 +252,6 @@ final class HandleSites {
             case SET, SET_OPAQUE, SET_VOLATILE, SET_RELEASE -> AgentConcurrencyUtilHooks.updaterStored(receiver, field);
             default -> AgentConcurrencyUtilHooks.updaterSwapped(receiver, field);
         }
-    }
-
-    /** A one-sided {@code getAndSet} of a field that holds a box. The one of both sides is a hook of its own. */
-    static @Nullable Object replaced(boolean reads, VarHandle handle, Object receiver, @Nullable Object value) {
-        ControlledSchedule.point();
-        return ReferenceSwaps.replace(receiver, handle, 0, ReferenceSlots.fieldOf(handle),
-                AgentConcurrencyUtilHooks.abaSlot(receiver, handle), value, reads, !reads,
-                reads ? (h, s, i, v) -> TelemetryRegistry.asHandle(s).withInvokeBehavior().getAndSetAcquire(h, v)
-                        : (h, s, i, v) -> TelemetryRegistry.asHandle(s).withInvokeBehavior().getAndSetRelease(h, v));
     }
 
     /** Makes a compare-and-set of a known slot, all values by their bits. */
@@ -579,23 +571,18 @@ final class HandleSites {
 
         /** The hook for a slot that holds objects on one that does, a box of the number among them, and else {@code otherwise}. */
         private MethodHandle boxedOr(MethodHandle otherwise) throws ReflectiveOperationException {
+            String name = mode.methodName() + switch (place) {
+                case STATIC -> "StaticReferenceHandle";
+                case FIELD -> "ReferenceHandle";
+                case ELEMENT -> "ArrayReferenceHandle";
+            } + (mode == AccessMode.GET_AND_SET || mode == AccessMode.GET_AND_SET_ACQUIRE ? "Ignored" : ""); // a number that is taken out makes nobody its owner
             MethodHandle hook;
-            if (place == Place.FIELD && (mode == AccessMode.GET_AND_SET_ACQUIRE || mode == AccessMode.GET_AND_SET_RELEASE)) {
-                hook = MethodHandles.insertArguments(step("replaced", MethodType.methodType(Object.class, boolean.class, VarHandle.class, Object.class, Object.class)),
-                        0, mode == AccessMode.GET_AND_SET_ACQUIRE);
-            } else {
-                String name = mode.methodName() + switch (place) {
-                    case STATIC -> "StaticReferenceHandle";
-                    case FIELD -> "ReferenceHandle";
-                    case ELEMENT -> "ArrayReferenceHandle";
-                } + (mode == AccessMode.GET_AND_SET ? "Ignored" : ""); // a number that is taken out makes nobody its owner
-                try {
-                    hook = HERE.findStatic(TelemetryRegistry.class, name, MethodType.methodType(answerOf(Object.class), VarHandle.class)
-                            .appendParameterTypes(List.<Class<?>>of(Object.class, int.class).subList(0, where.size() - 1))
-                            .appendParameterTypes(Collections.nCopies(operands, Object.class)));
-                } catch (NoSuchMethodException e) {
-                    return otherwise; // no object is followed through that form
-                }
+            try {
+                hook = HERE.findStatic(TelemetryRegistry.class, name, MethodType.methodType(answerOf(Object.class), VarHandle.class)
+                        .appendParameterTypes(List.<Class<?>>of(Object.class, int.class).subList(0, where.size() - 1))
+                        .appendParameterTypes(Collections.nCopies(operands, Object.class)));
+            } catch (NoSuchMethodException e) {
+                return otherwise; // no object is followed through that form
             }
             if (place == Place.FIELD && (written.contains(int.class) || written.contains(long.class))) {
                 hook = MethodHandles.foldArguments(hook, MethodHandles.insertArguments(

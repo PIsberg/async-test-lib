@@ -931,6 +931,13 @@ class TelemetryRegistryHooksMatchTheJdkTest {
         }
         add("getAndSetReferenceHandle", bean, b -> TelemetryRegistry.getAndSetReferenceHandle(REF, b, B),
                 b -> (Object) REF.getAndSet(b, B), state);
+        // The one-sided ones (#2296), the acquiring one also as the weaver calls it where the answer is dropped.
+        add("getAndSetAcquireReferenceHandle", bean, b -> TelemetryRegistry.getAndSetAcquireReferenceHandle(REF, b, B),
+                b -> (Object) REF.getAndSetAcquire(b, B), state);
+        add("getAndSetAcquireReferenceHandleIgnored", bean, b -> TelemetryRegistry.getAndSetAcquireReferenceHandleIgnored(REF, b, B),
+                b -> (Object) REF.getAndSetAcquire(b, B), state);
+        add("getAndSetReleaseReferenceHandle", bean, b -> TelemetryRegistry.getAndSetReleaseReferenceHandle(REF, b, B),
+                b -> (Object) REF.getAndSetRelease(b, B), state);
         add("getVolatileReferenceHandle", bean, b -> TelemetryRegistry.getVolatileReferenceHandle(REF, b),
                 b -> (Object) REF.getVolatile(b), state);
         add("getAcquireReferenceHandle", bean, b -> TelemetryRegistry.getAcquireReferenceHandle(REF, b),
@@ -996,6 +1003,15 @@ class TelemetryRegistryHooksMatchTheJdkTest {
         add("getAndSetStaticReferenceHandle", field,
                 h -> TelemetryRegistry.getAndSetStaticReferenceHandle(STATIC_REF, B),
                 h -> (Object) STATIC_REF.getAndSet(B), state);
+        add("getAndSetAcquireStaticReferenceHandle", field,
+                h -> TelemetryRegistry.getAndSetAcquireStaticReferenceHandle(STATIC_REF, B),
+                h -> (Object) STATIC_REF.getAndSetAcquire(B), state);
+        add("getAndSetAcquireStaticReferenceHandleIgnored", field,
+                h -> TelemetryRegistry.getAndSetAcquireStaticReferenceHandleIgnored(STATIC_REF, B),
+                h -> (Object) STATIC_REF.getAndSetAcquire(B), state);
+        add("getAndSetReleaseStaticReferenceHandle", field,
+                h -> TelemetryRegistry.getAndSetReleaseStaticReferenceHandle(STATIC_REF, B),
+                h -> (Object) STATIC_REF.getAndSetRelease(B), state);
         add("getVolatileStaticReferenceHandle", field,
                 h -> TelemetryRegistry.getVolatileStaticReferenceHandle(STATIC_REF),
                 h -> (Object) STATIC_REF.getVolatile(), state);
@@ -1059,6 +1075,15 @@ class TelemetryRegistryHooksMatchTheJdkTest {
         add("getAndSetArrayReferenceHandle", array,
                 a -> TelemetryRegistry.getAndSetArrayReferenceHandle(ARRAY, a, 1, B),
                 a -> (Object) ARRAY.getAndSet(a, 1, B), state);
+        add("getAndSetAcquireArrayReferenceHandle", array,
+                a -> TelemetryRegistry.getAndSetAcquireArrayReferenceHandle(ARRAY, a, 1, B),
+                a -> (Object) ARRAY.getAndSetAcquire(a, 1, B), state);
+        add("getAndSetAcquireArrayReferenceHandleIgnored", array,
+                a -> TelemetryRegistry.getAndSetAcquireArrayReferenceHandleIgnored(ARRAY, a, 1, B),
+                a -> (Object) ARRAY.getAndSetAcquire(a, 1, B), state);
+        add("getAndSetReleaseArrayReferenceHandle", array,
+                a -> TelemetryRegistry.getAndSetReleaseArrayReferenceHandle(ARRAY, a, 1, B),
+                a -> (Object) ARRAY.getAndSetRelease(a, 1, B), state);
         add("getVolatileArrayReferenceHandle", array,
                 a -> TelemetryRegistry.getVolatileArrayReferenceHandle(ARRAY, a, 1),
                 a -> (Object) ARRAY.getVolatile(a, 1), state);

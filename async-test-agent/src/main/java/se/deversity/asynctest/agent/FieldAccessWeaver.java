@@ -1311,7 +1311,7 @@ final class FieldAccessWeaver {
                     case "set", "setVolatile", "setRelease", "setOpaque" ->
                             arguments.length == 3 && result.getSort() == Type.VOID;
                     case "compareAndSet" -> arguments.length == 4 && result.getSort() == Type.BOOLEAN;
-                    case "getAndSet" -> arguments.length == 3 && isReferenceOrIgnored(result);
+                    case "getAndSet", "getAndSetAcquire", "getAndSetRelease" -> arguments.length == 3 && isReferenceOrIgnored(result);
                     // The acquiring reads (#741); a plain or opaque get orders nothing.
                     case "getVolatile", "getAcquire" -> arguments.length == 2 && isReference(result);
                     // The exchanges and weak swaps, both sides or one (#1336); the plain one orders nothing.
@@ -1333,7 +1333,7 @@ final class FieldAccessWeaver {
                 case "set", "setVolatile", "setRelease", "setOpaque" ->
                         arguments.length == 2 && result.getSort() == Type.VOID;
                 case "compareAndSet" -> arguments.length == 3 && result.getSort() == Type.BOOLEAN;
-                case "getAndSet" -> arguments.length == 2 && isReferenceOrIgnored(result);
+                case "getAndSet", "getAndSetAcquire", "getAndSetRelease" -> arguments.length == 2 && isReferenceOrIgnored(result);
                 case "getVolatile", "getAcquire" -> arguments.length == 1 && isReference(result);
                 case "compareAndExchange", "compareAndExchangeAcquire", "compareAndExchangeRelease" ->
                         arguments.length == 3 && isReferenceOrIgnored(result);
@@ -1348,7 +1348,7 @@ final class FieldAccessWeaver {
                 case "set", "setVolatile", "setRelease", "setOpaque" ->
                         arguments.length == 1 && result.getSort() == Type.VOID;
                 case "compareAndSet" -> arguments.length == 2 && result.getSort() == Type.BOOLEAN;
-                case "getAndSet" -> arguments.length == 1 && isReferenceOrIgnored(result);
+                case "getAndSet", "getAndSetAcquire", "getAndSetRelease" -> arguments.length == 1 && isReferenceOrIgnored(result);
                 case "getVolatile", "getAcquire" -> arguments.length == 0 && isReference(result);
                 case "compareAndExchange", "compareAndExchangeAcquire", "compareAndExchangeRelease" ->
                         arguments.length == 2 && isReferenceOrIgnored(result);

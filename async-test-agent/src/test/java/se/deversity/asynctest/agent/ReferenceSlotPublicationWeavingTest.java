@@ -151,6 +151,12 @@ class ReferenceSlotPublicationWeavingTest {
         ReferenceSlotPublicationBean stored = new ReferenceSlotPublicationBean();
         assertRaces(stored::publishThroughArrayAcquireExchange, stored::bumpAfterArray,
                 "an acquire swap publishes nothing it stores");
+        ReferenceSlotPublicationBean replaced = new ReferenceSlotPublicationBean();
+        assertRaces(replaced::publishThroughAnAcquiringGetAndSet, replaced::bumpAfterHandle,
+                "nor does a getAndSetAcquire (#2296)");
+        ReferenceSlotPublicationBean released = new ReferenceSlotPublicationBean();
+        assertRaces(released::publishThroughHandle, released::bumpAfterAReleasingGetAndSet,
+                "and a getAndSetRelease acquires nothing");
         ReferenceSlotPublicationBean taken = new ReferenceSlotPublicationBean();
         assertRaces(taken::publishThroughArray, taken::bumpAfterReleaseExchange,
                 "a won release swap acquires nothing");

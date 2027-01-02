@@ -7503,6 +7503,54 @@ public final class TelemetryRegistry {
                 (h, s, i, v) -> asHandle(s).withInvokeBehavior().getAndSet(h, v));
     }
 
+    /**
+     * Weaves {@code VarHandle.getAndSetAcquire} on a reference instance field, as {@link #getAndSetReferenceHandle}: it acquires what the store of the
+     * reference returned published, and publishes nothing itself (#2296).
+     *
+     * @param handle   the handle the call site invoked
+     * @param receiver the object whose field is the slot
+     * @param value    the reference to store
+     * @return the previous reference
+     * @since 1.18.0
+     */
+    public static @Nullable Object getAndSetAcquireReferenceHandle(VarHandle handle, Object receiver, @Nullable Object value) {
+        Object previous = getAndSetAcquireReferenceHandleIgnored(handle, receiver, value);
+        HandOffEvents.slotTaken(previous, receiver, System.identityHashCode(handle));
+        return previous;
+    }
+
+    /**
+     * {@link #getAndSetAcquireReferenceHandle} where the program ignores the reference returned, as
+     * {@link #getAndSetReferenceHandleIgnored}.
+     *
+     * @param handle   the handle the call site invoked
+     * @param receiver the object whose field is the slot
+     * @param value    the reference to store
+     * @return the previous reference, which the weaver drops
+     * @since 1.18.0
+     */
+    public static @Nullable Object getAndSetAcquireReferenceHandleIgnored(VarHandle handle, Object receiver, @Nullable Object value) {
+        ControlledSchedule.point();
+        return ReferenceSwaps.replace(receiver, handle, 0, ReferenceSlots.fieldOf(handle), AgentConcurrencyUtilHooks.abaSlot(receiver, handle), value, true, false,
+                (h, s, i, v) -> asHandle(s).withInvokeBehavior().getAndSetAcquire(h, v));
+    }
+
+    /**
+     * Weaves {@code VarHandle.getAndSetRelease} on a reference instance field: it publishes {@code value} to a read that returns it. The
+     * calling thread comes after nobody by it, so it was not handed the reference returned either (#2296).
+     *
+     * @param handle   the handle the call site invoked
+     * @param receiver the object whose field is the slot
+     * @param value    the reference to store
+     * @return the previous reference
+     * @since 1.18.0
+     */
+    public static @Nullable Object getAndSetReleaseReferenceHandle(VarHandle handle, Object receiver, @Nullable Object value) {
+        ControlledSchedule.point();
+        return ReferenceSwaps.replace(receiver, handle, 0, ReferenceSlots.fieldOf(handle), AgentConcurrencyUtilHooks.abaSlot(receiver, handle), value, false, true,
+                (h, s, i, v) -> asHandle(s).withInvokeBehavior().getAndSetRelease(h, v));
+    }
+
     // ---- VarHandle on static fields (#692) -----------------------------------------------------
 
     /**
@@ -7628,6 +7676,51 @@ public final class TelemetryRegistry {
         ControlledSchedule.point();
         return ReferenceSwaps.replace(handle, null, 0, SLOT_VALUE, AgentConcurrencyUtilHooks.abaSlot(handle), value, true, true,
                 (h, s, i, v) -> asHandle(h).withInvokeBehavior().getAndSet(v));
+    }
+
+    /**
+     * Weaves {@code VarHandle.getAndSetAcquire} on a reference static field, as {@link #getAndSetStaticReferenceHandle}: it acquires what the store of the
+     * reference returned published, and publishes nothing itself (#2296).
+     *
+     * @param handle the handle the call site invoked
+     * @param value  the reference to store
+     * @return the previous reference
+     * @since 1.18.0
+     */
+    public static @Nullable Object getAndSetAcquireStaticReferenceHandle(VarHandle handle, @Nullable Object value) {
+        Object previous = getAndSetAcquireStaticReferenceHandleIgnored(handle, value);
+        HandOffEvents.slotTaken(previous, handle, 0);
+        return previous;
+    }
+
+    /**
+     * {@link #getAndSetAcquireStaticReferenceHandle} where the program ignores the reference returned, as
+     * {@link #getAndSetStaticReferenceHandleIgnored}.
+     *
+     * @param handle the handle the call site invoked
+     * @param value  the reference to store
+     * @return the previous reference, which the weaver drops
+     * @since 1.18.0
+     */
+    public static @Nullable Object getAndSetAcquireStaticReferenceHandleIgnored(VarHandle handle, @Nullable Object value) {
+        ControlledSchedule.point();
+        return ReferenceSwaps.replace(handle, null, 0, SLOT_VALUE, AgentConcurrencyUtilHooks.abaSlot(handle), value, true, false,
+                (h, s, i, v) -> asHandle(h).withInvokeBehavior().getAndSetAcquire(v));
+    }
+
+    /**
+     * Weaves {@code VarHandle.getAndSetRelease} on a reference static field: it publishes {@code value} to a read that returns it. The
+     * calling thread comes after nobody by it, so it was not handed the reference returned either (#2296).
+     *
+     * @param handle the handle the call site invoked
+     * @param value  the reference to store
+     * @return the previous reference
+     * @since 1.18.0
+     */
+    public static @Nullable Object getAndSetReleaseStaticReferenceHandle(VarHandle handle, @Nullable Object value) {
+        ControlledSchedule.point();
+        return ReferenceSwaps.replace(handle, null, 0, SLOT_VALUE, AgentConcurrencyUtilHooks.abaSlot(handle), value, false, true,
+                (h, s, i, v) -> asHandle(h).withInvokeBehavior().getAndSetRelease(v));
     }
 
     // ---- VarHandle on array elements (#692) -----------------------------------------------------
@@ -7773,6 +7866,57 @@ public final class TelemetryRegistry {
         return ReferenceSwaps.replace(array, handle, index, ReferenceSlots.element(index),
                 AgentConcurrencyUtilHooks.abaSlot(array, index), value, true, true,
                 (h, s, i, v) -> asHandle(s).withInvokeBehavior().getAndSet(h, i, v));
+    }
+
+    /**
+     * Weaves {@code VarHandle.getAndSetAcquire} on a reference array element, as {@link #getAndSetArrayReferenceHandle}: it acquires what the store of the
+     * reference returned published, and publishes nothing itself (#2296).
+     *
+     * @param handle the handle the call site invoked
+     * @param array  the array whose element is the slot
+     * @param index  the index of the element
+     * @param value  the reference to store
+     * @return the previous reference
+     * @since 1.18.0
+     */
+    public static @Nullable Object getAndSetAcquireArrayReferenceHandle(VarHandle handle, Object array, int index, @Nullable Object value) {
+        Object previous = getAndSetAcquireArrayReferenceHandleIgnored(handle, array, index, value);
+        HandOffEvents.slotTaken(previous, array, index);
+        return previous;
+    }
+
+    /**
+     * {@link #getAndSetAcquireArrayReferenceHandle} where the program ignores the reference returned, as
+     * {@link #getAndSetArrayReferenceHandleIgnored}.
+     *
+     * @param handle the handle the call site invoked
+     * @param array  the array whose element is the slot
+     * @param index  the index of the element
+     * @param value  the reference to store
+     * @return the previous reference, which the weaver drops
+     * @since 1.18.0
+     */
+    public static @Nullable Object getAndSetAcquireArrayReferenceHandleIgnored(VarHandle handle, Object array, int index, @Nullable Object value) {
+        ControlledSchedule.point();
+        return ReferenceSwaps.replace(array, handle, index, ReferenceSlots.element(index), AgentConcurrencyUtilHooks.abaSlot(array, index), value, true, false,
+                (h, s, i, v) -> asHandle(s).withInvokeBehavior().getAndSetAcquire(h, i, v));
+    }
+
+    /**
+     * Weaves {@code VarHandle.getAndSetRelease} on a reference array element: it publishes {@code value} to a read that returns it. The
+     * calling thread comes after nobody by it, so it was not handed the reference returned either (#2296).
+     *
+     * @param handle the handle the call site invoked
+     * @param array  the array whose element is the slot
+     * @param index  the index of the element
+     * @param value  the reference to store
+     * @return the previous reference
+     * @since 1.18.0
+     */
+    public static @Nullable Object getAndSetReleaseArrayReferenceHandle(VarHandle handle, Object array, int index, @Nullable Object value) {
+        ControlledSchedule.point();
+        return ReferenceSwaps.replace(array, handle, index, ReferenceSlots.element(index), AgentConcurrencyUtilHooks.abaSlot(array, index), value, false, true,
+                (h, s, i, v) -> asHandle(s).withInvokeBehavior().getAndSetRelease(h, i, v));
     }
 
     // ---- AtomicStampedReference (#817) ---------------------------------------------------------

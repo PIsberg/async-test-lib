@@ -135,7 +135,8 @@ public class ReferenceSlotPublicationBean {
     /** How the token is stored by a call whose answer nobody looks at, which compiles to one that returns nothing. */
     public enum Ignored {
         FIELD_GET_AND_SET, FIELD_EXCHANGE, FIELD_RELEASE_EXCHANGE, ELEMENT_GET_AND_SET, ELEMENT_EXCHANGE,
-        STATIC_GET_AND_SET, STATIC_EXCHANGE, BOXED_GET_AND_SET, BOXED_EXCHANGE
+        STATIC_GET_AND_SET, STATIC_EXCHANGE, BOXED_GET_AND_SET, BOXED_EXCHANGE, FIELD_RELEASE_GET_AND_SET, ELEMENT_RELEASE_GET_AND_SET,
+        STATIC_RELEASE_GET_AND_SET, BOXED_RELEASE_GET_AND_SET
     }
 
     public void publishIgnoringTheAnswer(Ignored how) {
@@ -151,15 +152,19 @@ public class ReferenceSlotPublicationBean {
             case STATIC_EXCHANGE -> COMMON.compareAndExchange(null, "token");
             case BOXED_GET_AND_SET -> BOXED.getAndSet(this, 7);
             case BOXED_EXCHANGE -> BOXED.compareAndExchange(this, 1, 7);
+            case FIELD_RELEASE_GET_AND_SET -> HANDLE.getAndSetRelease(this, "token");
+            case ELEMENT_RELEASE_GET_AND_SET -> ELEMENTS.getAndSetRelease(elements, 1, "token");
+            case STATIC_RELEASE_GET_AND_SET -> COMMON.getAndSetRelease("token");
+            case BOXED_RELEASE_GET_AND_SET -> BOXED.getAndSetRelease(this, 7);
         }
     }
 
     public int bumpAfter(Ignored how) {
         Object token = switch (how) {
-            case FIELD_GET_AND_SET, FIELD_EXCHANGE, FIELD_RELEASE_EXCHANGE -> (Object) HANDLE.getVolatile(this);
-            case ELEMENT_GET_AND_SET, ELEMENT_EXCHANGE -> (Object) ELEMENTS.getVolatile(elements, 1);
-            case STATIC_GET_AND_SET, STATIC_EXCHANGE -> (Object) COMMON.getVolatile();
-            case BOXED_GET_AND_SET, BOXED_EXCHANGE -> (int) BOXED.getVolatile(this) == 7 ? "token" : null;
+            case FIELD_GET_AND_SET, FIELD_EXCHANGE, FIELD_RELEASE_EXCHANGE, FIELD_RELEASE_GET_AND_SET -> (Object) HANDLE.getVolatile(this);
+            case ELEMENT_GET_AND_SET, ELEMENT_EXCHANGE, ELEMENT_RELEASE_GET_AND_SET -> (Object) ELEMENTS.getVolatile(elements, 1);
+            case STATIC_GET_AND_SET, STATIC_EXCHANGE, STATIC_RELEASE_GET_AND_SET -> (Object) COMMON.getVolatile();
+            case BOXED_GET_AND_SET, BOXED_EXCHANGE, BOXED_RELEASE_GET_AND_SET -> (int) BOXED.getVolatile(this) == 7 ? "token" : null;
         };
         return token == null ? -1 : bump();
     }
@@ -199,6 +204,20 @@ public class ReferenceSlotPublicationBean {
     /** Loses a release swap to the token, whose witness acquires nothing: a bump after it races. */
     public int bumpAfterLostReleaseExchange() {
         return array.compareAndExchangeRelease(2, "something else", "taken") == "token" ? bump() : -1;
+    }
+
+    /** Replaces the slot's null with a call that only acquires, and so publishes nothing (#2296). */
+    public void publishThroughAnAcquiringGetAndSet() {
+        data = data + 1;
+        if ((Object) HANDLE.getAndSetAcquire(this, (Object) "token") != null) {
+            throw new IllegalStateException("the slot was not empty");
+        }
+    }
+
+    /** Takes the token with a call that only releases, and so reads nothing. */
+    public int bumpAfterAReleasingGetAndSet() {
+        Object token = (Object) HANDLE.getAndSetRelease(this, (Object) "taken");
+        return token == null ? -1 : bump();
     }
 
     public int bumpWithoutReading() {

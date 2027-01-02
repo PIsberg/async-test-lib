@@ -13,6 +13,7 @@ import java.lang.ref.WeakReference;
 import java.lang.reflect.Constructor;
 import java.lang.reflect.Field;
 import java.lang.reflect.Modifier;
+import java.nio.ByteBuffer;
 import java.util.Map;
 import java.util.Optional;
 import java.util.concurrent.ConcurrentHashMap;
@@ -62,6 +63,31 @@ final class ReferenceSlots {
     /** {@return the name an array element's clock is kept under: its index} */
     static String element(int index) {
         return index >= 0 && index < ELEMENTS.length ? ELEMENTS[index] : Integer.toString(index);
+    }
+
+    /**
+     * How the JDK names the classes of the handles that {@code byteArrayViewVarHandle} and {@code byteBufferViewVarHandle}
+     * make, from 21 to 27. One that computes its index from the program's is of another class.
+     */
+    private static final String VIEW_HANDLES = "java.lang.invoke.VarHandleByteArrayAs";
+
+    /**
+     * {@return the name of the number that {@code handle} reaches {@code index} bytes into {@code bytes}, or {@code null} if it
+     * is no such view of a {@code byte[]} or a {@code ByteBuffer}} It goes with {@link #memoryOf} (#2296).
+     */
+    static @Nullable String viewed(VarHandle handle, Object bytes, int index) {
+        if (!handle.getClass().getName().startsWith(VIEW_HANDLES)) {
+            return null;
+        }
+        return element(bytes instanceof ByteBuffer buffer && buffer.hasArray() ? buffer.arrayOffset() + index : index);
+    }
+
+    /**
+     * {@return what an index into {@code holder} counts from} The array behind a buffer that has one, so that two buffers
+     * over the same array share their slots. Two over the same memory outside the heap do not: neither says where it is.
+     */
+    static @Nullable Object memoryOf(@Nullable Object holder) {
+        return holder instanceof ByteBuffer buffer && buffer.hasArray() ? buffer.array() : holder;
     }
 
     /** {@return the field {@code updater} reaches, as {@code declaringClass.field}, or {@code null}} */

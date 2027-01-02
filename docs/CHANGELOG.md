@@ -47,6 +47,13 @@ Releases 1.13.2 and older are in [CHANGELOG-ARCHIVE.md](CHANGELOG-ARCHIVE.md).
   `ThreadPoolTaskScheduler` has, is handed the task you gave when the agent weaves its class. A class with a scheduling
   method of its own is left alone as before. On JDK 25 and later the tasks a `ForkJoinPool` schedules are followed too. A
   task cancelled by a `set...AfterShutdownPolicy(false)` on a scheduler that is shut down comes after that call.
+- **With the agent and `fields=true`, a number published through a view of a `ByteBuffer` or a `byte[]` orders its
+  reader** (#2296). A ring or a queue that keeps its head and tail in shared memory, written with `setRelease` and
+  read with `getAcquire` on a `byteBufferViewVarHandle`, was reported as a race although it is correct. Netty's
+  `io_uring` queues and Neo4j's off-heap arrays are of that kind. Two buffers over the same memory outside the heap, a
+  `duplicate()` say, still count as two, and a handle of a `MemorySegment` still orders nobody.
+- **A `getAndSetAcquire` or `getAndSetRelease` of a reference through a `VarHandle` orders the side it names** (#2296).
+  It ordered nobody, so a correct hand-over made with one was reported.
 - **The README's first example passed on the race it shows** (#2371). It set `failOn = FailOn.CRITICAL` and said that
   makes a finding fail the test, but the race is `HIGH`, so the run printed it and was green. It says
   `FailOn.HIGH` now, in the Maven and the Gradle quick start.

@@ -6,6 +6,7 @@ import java.lang.invoke.MethodType;
 import java.lang.invoke.VarHandle;
 import java.lang.invoke.WrongMethodTypeException;
 import java.lang.reflect.Array;
+import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 import java.util.ArrayList;
 import java.util.Collections;
@@ -100,6 +101,17 @@ class HandleSitesTest {
             } catch (ReflectiveOperationException e) {
                 throw new AssertionError(e);
             }
+        }
+
+        /** A number eight bytes into a buffer outside the heap, the only kind every JDK reaches atomically (#2296). */
+        static Slot inBuffer(Class<?> type) {
+            return new Slot(type.getSimpleName() + " in a buffer", Place.ELEMENT, MethodHandles.byteBufferViewVarHandle(type.arrayType(), ByteOrder.nativeOrder()),
+                    List.of(ByteBuffer.allocateDirect(32), 8));
+        }
+
+        /** {@return whether the handle reaches numbers in something other than an array of them} */
+        boolean isView() {
+            return place == Place.ELEMENT && handle.coordinateTypes().get(0) != handle.varType().arrayType();
         }
 
         static Slot field(String name, Class<?> type) {
@@ -358,7 +370,9 @@ class HandleSitesTest {
                     Slot.field("any", Object.class), Slot.field("text", String.class), Slot.field("fixed", int.class)));
             case ELEMENT -> slots.addAll(List.of(new Slot("Object element", place, MethodHandles.arrayElementVarHandle(Object[].class), List.of(new Object[3], 1)),
                     new Slot("Boolean element", place, MethodHandles.arrayElementVarHandle(Boolean[].class), List.of(new Boolean[3], 1)),
-                    new Slot("int in bytes", place, MethodHandles.byteArrayViewVarHandle(int[].class, ByteOrder.nativeOrder()), List.of(new byte[16], 8))));
+                    new Slot("int in bytes", place, MethodHandles.byteArrayViewVarHandle(int[].class, ByteOrder.nativeOrder()), List.of(new byte[16], 8)),
+                    // One the JDK does not swap there, one it does, and one it swaps and does not add to.
+                    Slot.inBuffer(short.class), Slot.inBuffer(int.class), Slot.inBuffer(float.class)));
             case STATIC -> {
                 try {
                     slots.add(new Slot("static Boolean", place, LOOKUP.findStaticVarHandle(Holder.class, "sharedBoxedBoolean", Boolean.class), List.of()));
@@ -435,13 +449,16 @@ class HandleSitesTest {
         }
     }
 
+    /** What a buffer has a view of. */
+    private static final List<Class<?>> IN_A_BUFFER = List.of(short.class, char.class, int.class, long.class, float.class, double.class);
+
     @Test
     @DisplayName("every call orders threads as its name says")
     void everyCallOrders() throws InterruptedException {
         List<String> wrong = new ArrayList<>();
         int asked = 0;
-        for (Slot slot : Stream.of(Place.values()).flatMap(place -> PRIMITIVES.stream().map(type -> Slot.of(place, type)))
-                .flatMap(slot -> Stream.of(slot, exact(slot))).toList()) {
+        for (Slot slot : Stream.concat(Stream.of(Place.values()).flatMap(place -> PRIMITIVES.stream().map(type -> Slot.of(place, type)))
+                .flatMap(slot -> Stream.of(slot, exact(slot))), IN_A_BUFFER.stream().map(Slot::inBuffer)).toList()) {
                 Place place = slot.place();
                 Class<?> type = slot.handle().varType();
                 List<Runnable> read = new ArrayList<>();
@@ -587,6 +604,29 @@ class HandleSitesTest {
     }
 
     @Test
+    @DisplayName("a store into a buffer says nothing about the number next to it, and is found through another buffer over the same array (#2296)")
+    void aNumberInABufferIsWhereItsBytesAre() throws InterruptedException {
+        Slot first = Slot.inBuffer(int.class);
+        Slot second = new Slot("the next", Place.ELEMENT, first.handle(), List.of(first.coordinates().get(0), 12));
+        Runnable store = calling(new Site("setVolatile", Place.ELEMENT, int.class, void.class), first, 0, 5);
+        Site reads = new Site("getVolatile", Place.ELEMENT, int.class, int.class);
+        assertFalse(reported(second, 5, store, calling(reads, first, 0, 0)));
+        assertTrue(reported(second, 5, store, calling(reads, second, 0, 0)));
+
+        ByteBuffer whole = ByteBuffer.allocate(32);
+        Slot inArray = new Slot("in an array", Place.ELEMENT, first.handle(), List.of(whole, 12));
+        Slot sliced = new Slot("in a slice", Place.ELEMENT, first.handle(), List.of(whole.slice(8, 16), 4));
+        Runnable release = calling(new Site("setRelease", Place.ELEMENT, int.class, void.class), inArray, 0, 5);
+        try {
+            inArray.hold(0);
+        } catch (IllegalStateException refused) { // a later JDK reaches no buffer on the heap atomically
+            assertThrows(IllegalStateException.class, release::run);
+            return;
+        }
+        assertFalse(reported(inArray, 0, release, calling(reads, sliced, 0, 0)));
+    }
+
+    @Test
     @DisplayName("a call given numbers of two types, a null or an index of another type orders as any other")
     void anOddCallOrders() throws InterruptedException {
         Slot longs = Slot.of(Place.FIELD, long.class);
@@ -668,7 +708,7 @@ class HandleSitesTest {
 
     /** A weak swap may fail for no reason, so it gets more than one try. */
     private static Runnable calling(Site site, Slot slot, int expected, int update) {
-        MethodHandle woven = site.woven(slot.handle().varType() != site.type()); // whose array would be another
+        MethodHandle woven = site.woven(slot.handle().varType() != site.type() || slot.isView()); // whose array would be another
         List<Object> arguments = site.arguments(slot.handle(), slot.coordinates(), expected, update);
         return () -> {
             for (int tries = 0; Boolean.FALSE.equals(invoked(woven, arguments)) && site.form().startsWith("weak") && tries < 100; tries++) {
