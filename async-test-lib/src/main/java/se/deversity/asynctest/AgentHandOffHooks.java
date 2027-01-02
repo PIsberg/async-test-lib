@@ -1094,6 +1094,11 @@ final class AgentHandOffHooks {
             failing.outcome.ranUntil(before, stoppedBy); // the pool may cancel it before the first run
         }
 
+        /** {@return the caller's task} */
+        Runnable task() {
+            return task;
+        }
+
         /** {@return the scheduler} */
         ScheduledExecutorService pool() {
             return pool;

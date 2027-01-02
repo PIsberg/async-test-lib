@@ -46,7 +46,8 @@ import java.util.concurrent.ThreadPoolExecutor;
  * <p>The weaver also reports each class it rewrites to the library ({@code poolTaskOverrideWoven}),
  * which only then counts these overrides as seeing no wrapper. A class outside {@code includes=},
  * or one whose report fails, is never reported, and its pool stays unwrapped: the direction that
- * cannot report correct code.
+ * cannot report correct code. The {@code decorateTask} of a {@code ScheduledThreadPoolExecutor} subclass, which is asked for
+ * the future of each task, gets the same entry, and a report of its own ({@code decorateTaskWoven}, #2294).
  *
  * <p>A handler written as a lambda or a method reference has a hidden class no agent sees (#1238), so
  * it is followed from the class that makes it. Every method there whose last two parameters are the
@@ -83,6 +84,12 @@ final class PoolTaskWeaver implements AsmVisitorWrapper {
 
     /** The library method told of each rewritten class. */
     static final String REPORT = "poolTaskOverrideWoven";
+
+    private static final String DECORATE = "decorateTask";
+    private static final String CALLABLE_HOOK_DESCRIPTOR = "(Ljava/util/concurrent/Callable;)Ljava/util/concurrent/Callable;";
+
+    /** The library method told of each scheduler whose {@code decorateTask} is rewritten (#2294). */
+    static final String DECORATOR_REPORT = "decorateTaskWoven";
 
     /** The hook told of each handler made from a rewritten method of the class making it (#1238). */
     static final String HANDLER_HOOK = "rejectionHandlerMade";
@@ -160,14 +167,25 @@ final class PoolTaskWeaver implements AsmVisitorWrapper {
     /** How the descriptor of a method that can stand for {@code rejectedExecution} ends. */
     private static final String HANDLED = "Ljava/lang/Runnable;Ljava/util/concurrent/ThreadPoolExecutor;)V";
 
-    /** One rewritten method: its name, descriptor and the local holding the task. */
-    record Site(String name, String descriptor, int slot) {
+    /** One rewritten method: its name, descriptor, the local holding the task, and the descriptor of its {@link #HOOK}. */
+    record Site(String name, String descriptor, int slot, String hookDescriptor) {
+
+        Site(String name, String descriptor, int slot) {
+            this(name, descriptor, slot, HOOK_DESCRIPTOR);
+        }
     }
 
     /** The methods of a {@code ThreadPoolExecutor} subclass the pool hands each task. */
     static final List<Site> POOL_SITES = List.of(
             new Site("beforeExecute", "(Ljava/lang/Thread;Ljava/lang/Runnable;)V", 2),
             new Site("afterExecute", "(Ljava/lang/Runnable;Ljava/lang/Throwable;)V", 1));
+
+    private static final String DECORATED = "Ljava/util/concurrent/RunnableScheduledFuture;";
+
+    /** The methods a {@code ScheduledThreadPoolExecutor} subclass is asked with for the future of each task (#2294). */
+    static final List<Site> SCHEDULER_SITES = List.of(
+            new Site(DECORATE, "(Ljava/lang/Runnable;" + DECORATED + ")" + DECORATED, 1),
+            new Site(DECORATE, "(Ljava/util/concurrent/Callable;" + DECORATED + ")" + DECORATED, 1, CALLABLE_HOOK_DESCRIPTOR));
 
     /** The method of a {@code RejectedExecutionHandler} the pool hands a refused task. */
     static final List<Site> HANDLER_SITES = List.of(
@@ -182,7 +200,12 @@ final class PoolTaskWeaver implements AsmVisitorWrapper {
     /** Told of each pool whose super calls are rewritten; {@code null} when the library is older than that. */
     private final @Nullable Method superReport;
 
-    private PoolTaskWeaver(String hookOwner, Method report, boolean marksHandlers, @Nullable Method superReport) {
+    /** Told of each scheduler whose {@code decorateTask} is rewritten; {@code null} when the library is older than that. */
+    private final @Nullable Method decoratorReport;
+
+    private PoolTaskWeaver(String hookOwner, Method report, boolean marksHandlers, @Nullable Method superReport,
+                           @Nullable Method decoratorReport) {
+        this.decoratorReport = decoratorReport;
         this.hookOwner = hookOwner;
         this.report = report;
         this.marksHandlers = marksHandlers;
@@ -202,7 +225,7 @@ final class PoolTaskWeaver implements AsmVisitorWrapper {
         try {
             hooks.getMethod(HOOK, Runnable.class);
             return new PoolTaskWeaver(Type.getInternalName(hooks), hooks.getMethod(REPORT, String.class),
-                    marksHandlers(hooks), superReport(hooks));
+                    marksHandlers(hooks), laterReport(hooks, SUPER_REPORT), laterReport(hooks, DECORATOR_REPORT));
         } catch (NoSuchMethodException e) {
             throw new IllegalStateException("no pool task hooks on " + hooks.getName()
                     + "; agent and library versions disagree", e);
@@ -218,9 +241,9 @@ final class PoolTaskWeaver implements AsmVisitorWrapper {
         }
     }
 
-    private static @Nullable Method superReport(Class<?> hooks) {
+    private static @Nullable Method laterReport(Class<?> hooks, String name) {
         try {
-            return hooks.getMethod(SUPER_REPORT, String.class);
+            return hooks.getMethod(name, String.class);
         } catch (NoSuchMethodException olderLibrary) {
             return null;
         }
@@ -329,12 +352,17 @@ final class PoolTaskWeaver implements AsmVisitorWrapper {
         if ((access & (Opcodes.ACC_STATIC | Opcodes.ACC_ABSTRACT)) != 0) {
             return null;
         }
-        for (Site site : pool ? POOL_SITES : List.<Site>of()) {
-            if (site.name().equals(name) && site.descriptor().equals(descriptor)) {
-                return site;
-            }
-        }
-        for (Site site : handler ? HANDLER_SITES : List.<Site>of()) {
+        Site site = pool ? among(POOL_SITES, name, descriptor) : null;
+        return site == null && handler ? among(HANDLER_SITES, name, descriptor) : site;
+    }
+
+    /** {@return the site a method of a {@code ScheduledThreadPoolExecutor} subclass is, or {@code null}} */
+    static @Nullable Site decorator(int access, String name, String descriptor) {
+        return (access & (Opcodes.ACC_STATIC | Opcodes.ACC_ABSTRACT)) != 0 ? null : among(SCHEDULER_SITES, name, descriptor);
+    }
+
+    private static @Nullable Site among(List<Site> sites, String name, String descriptor) {
+        for (Site site : sites) {
             if (site.name().equals(name) && site.descriptor().equals(descriptor)) {
                 return site;
             }
@@ -372,6 +400,7 @@ final class PoolTaskWeaver implements AsmVisitorWrapper {
                              int readerFlags) {
         boolean pool = isA(instrumentedType, ThreadPoolExecutor.class);
         boolean handler = isA(instrumentedType, RejectedExecutionHandler.class);
+        boolean scheduler = pool && decoratorReport != null && isA(instrumentedType, ScheduledThreadPoolExecutor.class);
         boolean queue = superReport != null && QUEUES.stream().anyMatch(of -> isA(instrumentedType, of));
         if (!pool && !handler && !marksHandlers) {
             return classVisitor;
@@ -398,7 +427,8 @@ final class PoolTaskWeaver implements AsmVisitorWrapper {
             public MethodVisitor visitMethod(int access, String name, String descriptor,
                                              String signature, String[] exceptions) {
                 MethodVisitor delegate = super.visitMethod(access, name, descriptor, signature, exceptions);
-                Site override = site(pool, handler, access, name, descriptor);
+                Site decorator = scheduler ? decorator(access, name, descriptor) : null;
+                Site override = decorator != null ? decorator : site(pool, handler, access, name, descriptor);
                 Site site = override != null || !marksHandlers ? override : handlerBody(access, name, descriptor);
                 boolean terminated = pool && superReport != null && "terminated".equals(name) && "()V".equals(descriptor)
                         && (access & (Opcodes.ACC_STATIC | Opcodes.ACC_ABSTRACT)) == 0;
@@ -462,13 +492,16 @@ final class PoolTaskWeaver implements AsmVisitorWrapper {
                             return;
                         }
                         super.visitVarInsn(Opcodes.ALOAD, site.slot());
-                        super.visitMethodInsn(Opcodes.INVOKESTATIC, hookOwner, HOOK, HOOK_DESCRIPTOR, false);
+                        super.visitMethodInsn(Opcodes.INVOKESTATIC, hookOwner, HOOK, site.hookDescriptor(), false);
                         super.visitVarInsn(Opcodes.ASTORE, site.slot());
                         if (superReport != null && site.descriptor().endsWith(HANDLED)) {
                             super.visitVarInsn(Opcodes.ALOAD, site.slot() + 1);
                             super.visitMethodInsn(Opcodes.INVOKESTATIC, hookOwner, REFUSING_HOOK, REFUSING_HOOK_DESCRIPTOR, false);
                         }
-                        if (override != null && !reported) {
+                        Method decorated = decoratorReport;
+                        if (decorator != null && decorated != null) {
+                            report(decorated, className); // of both forms: each is rewritten, or neither
+                        } else if (override != null && !reported) {
                             reported = true;
                             report(report, className);
                         }

@@ -6,9 +6,17 @@ import se.deversity.asynctest.diagnostics.HappensBefore;
 import se.deversity.asynctest.diagnostics.HeldLocks;
 import se.deversity.asynctest.diagnostics.RaceConditionDetector;
 
+import java.util.AbstractCollection;
+import java.util.ArrayList;
+import java.util.Collection;
+import java.util.Iterator;
+import java.util.List;
 import java.util.Map;
+import java.util.concurrent.ArrayBlockingQueue;
 import java.util.concurrent.BlockingQueue;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.ConcurrentSkipListMap;
+import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.FutureTask;
 import java.util.concurrent.LinkedBlockingDeque;
 import java.util.concurrent.PriorityBlockingQueue;
@@ -134,6 +142,77 @@ class AgentHookExceptionPathsTest {
                 "Deque.offerFirst threw");
         assertTrue(raceReportedAfter(b -> AgentCollectionHooks.dequeOfferLast(new RefusingDeque(), b)),
                 "Deque.offerLast threw");
+    }
+
+    @Test
+    @DisplayName("an add a full queue refuses, or an insert out of range, publishes nothing")
+    void aRefusedAddPublishesNothing() throws InterruptedException {
+        BlockingQueue<Object> full = new ArrayBlockingQueue<>(1);
+        full.add("first");
+        assertTrue(raceReportedAfter(b -> AgentCollectionHooks.collectionAdd(full, b)), "Queue.add threw: the queue is full");
+        assertFalse(raceReportedAfter(b -> AgentCollectionHooks.collectionAdd(new ArrayBlockingQueue<>(1), b)),
+                "a queue with room took it");
+        assertTrue(raceReportedAfter(b -> AgentCollectionHooks.listAddAt(new CopyOnWriteArrayList<>(), 5, b)),
+                "List.add(int, E) threw: there is no position 5");
+        assertFalse(raceReportedAfter(b -> AgentCollectionHooks.listAddAt(new CopyOnWriteArrayList<>(), 0, b)),
+                "position 0 is there");
+    }
+
+    /** Hands out {@code first} and fails on the next element, as a lazy view over a broken source does. */
+    private static Collection<Object> failingAfter(Object first) {
+        return new AbstractCollection<>() {
+            @Override
+            public Iterator<Object> iterator() {
+                return new Iterator<>() {
+                    private boolean handedOut;
+
+                    @Override
+                    public boolean hasNext() {
+                        return true;
+                    }
+
+                    @Override
+                    public Object next() {
+                        if (handedOut) {
+                            throw new IllegalStateException("the source broke");
+                        }
+                        handedOut = true;
+                        return first;
+                    }
+                };
+            }
+
+            @Override
+            public int size() {
+                return 2;
+            }
+        };
+    }
+
+    @Test
+    @DisplayName("an addAll whose source fails throws what the source threw, and publishes nothing that did not go in")
+    void anAddAllFromABrokenSourcePublishesNothing() throws InterruptedException {
+        for (Collection<Object> receiver : List.<Collection<Object>>of(new LinkedBlockingDeque<>(), new CopyOnWriteArrayList<>())) {
+            assertThrows(IllegalStateException.class,
+                    () -> AgentCollectionHooks.collectionAddAll(receiver, failingAfter("first")));
+            assertTrue(receiver.isEmpty(), "the JDK reads the whole source before it stores any of it");
+            assertTrue(raceReportedAfter(b -> AgentCollectionHooks.collectionAddAll(receiver, failingAfter(b))),
+                    "nothing went into the " + receiver.getClass().getSimpleName());
+        }
+    }
+
+    @Test
+    @DisplayName("a conditional removal the map cannot make throws what the map throws")
+    void aRemovalTheMapCannotMakeThrowsItsOwnException() {
+        // The removal reads the live entry first, to judge it (#1955): a key that does not compare fails there too.
+        ConcurrentSkipListMap<Object, Object> map = new ConcurrentSkipListMap<>(Map.of("a", new ArrayList<>()));
+        AsyncTestContext.install(new AsyncTestContext(AsyncTestConfig.builder().detectAll(true).build()));
+        try {
+            assertThrows(ClassCastException.class, () -> AgentCollectionHooks.mapRemove(map, 5, new ArrayList<>()));
+            assertTrue(AgentCollectionHooks.mapRemove(map, "a", new ArrayList<>()), "and one it can make is made");
+        } finally {
+            AsyncTestContext.uninstall();
+        }
     }
 
     @Test

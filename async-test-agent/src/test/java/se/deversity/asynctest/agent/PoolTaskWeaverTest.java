@@ -16,8 +16,10 @@ import se.deversity.asynctest.AgentConcurrencyUtilHooks;
 
 import java.nio.charset.StandardCharsets;
 import java.util.Arrays;
+import java.util.List;
 import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.PriorityBlockingQueue;
+import java.util.concurrent.RunnableScheduledFuture;
 import java.util.concurrent.ScheduledThreadPoolExecutor;
 import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
@@ -220,6 +222,33 @@ class PoolTaskWeaverTest {
         assertTrue(woven(EagerPoolBean.ForcingPool.class, AgentConcurrencyUtilHooks.class).contains("queueBehindView"));
         assertFalse(woven(EagerPoolBean.ForcingPool.class, OlderHooks.class).contains("queueBehindView"));
         assertFalse(woven(EagerPoolBean.PuttingPool.class, AgentConcurrencyUtilHooks.class).contains("queueBehindView"));
+    }
+
+    /** A scheduler that is asked for the future of each task. */
+    static class DecoratingTimer extends ScheduledThreadPoolExecutor {
+        DecoratingTimer() {
+            super(1);
+        }
+
+        @Override
+        protected <V> RunnableScheduledFuture<V> decorateTask(Runnable task, RunnableScheduledFuture<V> future) {
+            return super.decorateTask(task, future);
+        }
+    }
+
+    @Test
+    @DisplayName("the decorateTask of a scheduler is handed the caller's task, when the library can be told so (#2294)")
+    void aDecorateTaskIsRewritten() {
+        assertEquals(List.of(1, 1), PoolTaskWeaver.SCHEDULER_SITES.stream().map(PoolTaskWeaver.Site::slot).toList());
+        for (PoolTaskWeaver.Site site : PoolTaskWeaver.SCHEDULER_SITES) {
+            assertEquals(site, PoolTaskWeaver.decorator(PROTECTED, site.name(), site.descriptor()));
+            assertNull(PoolTaskWeaver.decorator(PROTECTED | Opcodes.ACC_STATIC, site.name(), site.descriptor()));
+        }
+        assertNull(PoolTaskWeaver.decorator(PROTECTED, "decorateTask", "(Ljava/lang/Runnable;)V"));
+        assertTrue(woven(DecoratingTimer.class, AgentConcurrencyUtilHooks.class).contains("poolTask"));
+        assertFalse(woven(DecoratingTimer.class, OlderHooks.class).contains("poolTask"),
+                "a library that is not told goes on giving the scheduler no wrapper");
+        assertFalse(OlderHooks.woven.equals(DecoratingTimer.class.getName()));
     }
 
     /** A scheduled pool that overrides {@code execute}. */

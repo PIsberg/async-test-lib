@@ -39,7 +39,7 @@ final class DroppedAnswers {
 
     /** {@return whether a call of {@code name} takes a place in the count, the weaver's and this one's} */
     static boolean isCounted(String name) {
-        return NAME.equals(name);
+        return NAME.equals(name) || "getAndSetAcquire".equals(name); // one that only releases is handed nothing either way
     }
 
     /**

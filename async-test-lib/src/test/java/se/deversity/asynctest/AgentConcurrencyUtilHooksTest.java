@@ -11,11 +11,15 @@ import se.deversity.asynctest.telemetry.TelemetryRegistry;
 
 import java.lang.reflect.Method;
 import java.lang.reflect.Modifier;
+import java.util.AbstractMap.SimpleEntry;
+import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collection;
 import java.util.Comparator;
 import java.util.List;
+import java.util.ListIterator;
+import java.util.Map;
 import java.util.Timer;
 import java.util.TimerTask;
 import java.util.concurrent.ArrayBlockingQueue;
@@ -479,6 +483,130 @@ class AgentConcurrencyUtilHooksTest {
         assertEquals(0, AgentConcurrencyUtilHooks.drainTo(queue, drained, 0), "maxElements 0 moves nothing");
         assertEquals(1, AgentConcurrencyUtilHooks.drainTo(queue, drained, 1), "maxElements 1 moves one");
         assertEquals(List.of("d", "m"), drained);
+    }
+
+    /** A queue of the program's own, which looks at what it drains into, as a caller of its own target may. */
+    private static final class LooksAtItsTarget extends LinkedBlockingQueue<Object> {
+        private static final long serialVersionUID = 1L;
+
+        @Override
+        public int drainTo(Collection<? super Object> target) {
+            assertEquals(List.of("there already"), List.copyOf(target), "the target as the caller left it");
+            int moved = super.drainTo(target);
+            assertEquals(1 + moved, target.size());
+            return moved;
+        }
+    }
+
+    /** A list that cannot be walked. */
+    private static final class CannotBeWalked extends ArrayList<Object> {
+        private static final long serialVersionUID = 1L;
+
+        @Override
+        public ListIterator<Object> listIterator(int index) {
+            throw new UnsupportedOperationException();
+        }
+    }
+
+    @Test
+    @DisplayName("a drain moves the elements whatever the target is, and shows the queue the target it was given")
+    void aDrainMovesTheElementsWhateverTheTargetIs() {
+        installContext();
+        try {
+            BlockingQueue<Object> looks = new LooksAtItsTarget();
+            looks.add("moved");
+            Collection<Object> target = new ArrayDeque<>(List.of("there already"));
+            assertEquals(1, AgentConcurrencyUtilHooks.drainTo(looks, target));
+            assertEquals(List.of("there already", "moved"), List.copyOf(target));
+
+            BlockingQueue<Object> queue = new ArrayBlockingQueue<>(1);
+            queue.add("moved");
+            List<Object> unwalkable = new CannotBeWalked();
+            assertEquals(1, AgentConcurrencyUtilHooks.drainTo(queue, unwalkable), "a target nobody can walk is the program's business");
+            assertEquals("moved", unwalkable.get(0));
+        } finally {
+            AsyncTestContext.uninstall();
+        }
+    }
+
+    @Test
+    @DisplayName("an await's answer is passed on to the jump that tests it, whichever latch detectors the run has")
+    void aTestedAwaitAnswerIsPassedOn() throws Exception {
+        for (AsyncTestConfig.Builder builder : List.of(AsyncTestConfig.builder(),
+                AsyncTestConfig.builder().detectLatchMisuse(true), AsyncTestConfig.builder().detectCountDownLatchIssues(true))) {
+            AsyncTestContext.install(new AsyncTestContext(builder.build()));
+            try {
+                CountDownLatch latch = new CountDownLatch(1);
+                assertFalse(AgentConcurrencyUtilHooks.awaitResultTested(
+                        AgentConcurrencyUtilHooks.await(latch, 1, TimeUnit.MILLISECONDS)), "it timed out");
+                AgentConcurrencyUtilHooks.await(latch, 1, TimeUnit.MILLISECONDS);
+                assertTrue(AgentConcurrencyUtilHooks.awaitResultTested(true), "another await, which reached zero");
+            } finally {
+                AsyncTestContext.uninstall();
+            }
+        }
+    }
+
+    /** {@return whether the run reports} what this thread does around what {@code between} does on another. */
+    private static boolean updateReported(Runnable before, Runnable between, Runnable after) throws InterruptedException {
+        installContext();
+        AsyncTestContext context = AsyncTestContext.agentContext();
+        try {
+            before.run();
+            Thread other = new Thread(() -> {
+                AsyncTestContext.install(context);
+                try {
+                    between.run();
+                } finally {
+                    AsyncTestContext.uninstall();
+                }
+            });
+            other.start();
+            other.join();
+            after.run();
+            return AsyncTestContext.atomicNonAtomicUpdateDetector().analyze().hasIssues();
+        } finally {
+            AsyncTestContext.uninstall();
+        }
+    }
+
+    @Test
+    @DisplayName("an update through a field updater is judged by the field it names, and one that names none is not judged")
+    void anUpdaterIsJudgedByTheFieldItNames() throws InterruptedException {
+        Object owner = new Object();
+        for (Map.Entry<Object, String> slot : List.<Map.Entry<Object, String>>of(new SimpleEntry<>(owner, "Quota.used"),
+                new SimpleEntry<>(owner, null), new SimpleEntry<>(owner, ""), new SimpleEntry<>(null, "Quota.used"))) {
+            Object receiver = slot.getKey();
+            String field = slot.getValue();
+            boolean named = receiver != null && "Quota.used".equals(field);
+            Runnable read = () -> AgentConcurrencyUtilHooks.updaterRead(receiver, field);
+            Runnable increment = () -> AgentConcurrencyUtilHooks.updaterIncremented(receiver, field);
+            Runnable readThenStore = () -> {
+                read.run();
+                AgentConcurrencyUtilHooks.updaterStored(receiver, field);
+            };
+            assertEquals(named, updateReported(read, increment, increment), "a limit checked, then an increment: " + slot);
+            assertEquals(named, updateReported(read, readThenStore,
+                    () -> AgentConcurrencyUtilHooks.updaterStored(receiver, field)), "two increments by read and store: " + slot);
+            assertFalse(updateReported(read, increment, () -> {
+                AgentConcurrencyUtilHooks.updaterSwapped(receiver, field);
+                increment.run();
+            }), "the swap in between used the value read: " + slot);
+        }
+    }
+
+    @Test
+    @DisplayName("a reference stored from what was read is a lost update when two threads do it, unless it is a status")
+    void aReferenceStoredFromAReadIsJudged() throws InterruptedException {
+        for (Object stored : List.of("built from the one before", Boolean.TRUE, TimeUnit.DAYS)) {
+            Object reference = new Object();
+            Runnable read = () -> AgentConcurrencyUtilHooks.atomicRead(reference);
+            Runnable store = () -> AgentConcurrencyUtilHooks.atomicReferenceStored(reference, stored);
+            assertEquals(stored instanceof String, updateReported(read, () -> {
+                read.run();
+                store.run();
+            }, store), "stored " + stored);
+        }
     }
 
     @Test

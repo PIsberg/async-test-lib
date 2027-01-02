@@ -63,6 +63,7 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.ForkJoinPool;
 import java.util.concurrent.Future;
 import java.util.concurrent.ScheduledExecutorService;
+import java.util.concurrent.ScheduledThreadPoolExecutor;
 import java.util.concurrent.Semaphore;
 import java.util.concurrent.ThreadFactory;
 import java.util.concurrent.FutureTask;
@@ -372,6 +373,11 @@ final class ConcurrencyUtilSubstitutionTable {
             Entry.call(ExecutorService.class, "isTerminated", "isTerminated"),
             Entry.call(ThreadPoolExecutor.class, "isTerminating", "isTerminating"),
             Entry.call(ForkJoinPool.class, "isTerminating", "isTerminating"),
+            // Which make a scheduler that is shut down cancel the tasks it has left (#2294).
+            Entry.call(ScheduledThreadPoolExecutor.class, "setExecuteExistingDelayedTasksAfterShutdownPolicy",
+                    "setExecuteExistingDelayedTasksAfterShutdownPolicy", boolean.class),
+            Entry.call(ScheduledThreadPoolExecutor.class, "setContinueExistingPeriodicTasksAfterShutdownPolicy",
+                    "setContinueExistingPeriodicTasksAfterShutdownPolicy", boolean.class),
             Entry.call(ExecutorService.class, "close", "closeExecutor"),
             // A task of a pool that calls these waits on tasks of its own pool (#1175).
             Entry.call(ExecutorService.class, "invokeAll", "invokeAll", Collection.class),

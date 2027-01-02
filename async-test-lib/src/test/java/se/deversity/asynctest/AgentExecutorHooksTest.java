@@ -8,11 +8,14 @@ import se.deversity.asynctest.diagnostics.FutureIgnoredDetector;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import java.util.concurrent.ArrayBlockingQueue;
 import java.util.concurrent.Callable;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CompletionService;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutionException;
+import java.util.concurrent.ExecutorCompletionService;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.LinkedBlockingQueue;
@@ -24,13 +27,18 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.ScheduledFuture;
+import java.util.concurrent.ScheduledThreadPoolExecutor;
+import java.util.concurrent.ThreadFactory;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
+import java.util.function.Consumer;
+import java.util.function.Function;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -665,6 +673,102 @@ class AgentExecutorHooksTest {
                 kept(AgentConcurrencyUtilHooks.newSingleThreadScheduledExecutor()));
         assertInstanceOf(ExecutorService.class,
                 kept(AgentConcurrencyUtilHooks.newWorkStealingPool(1)));
+    }
+
+    @Test
+    @DisplayName("each factory hook that takes a thread factory builds the pool with it, and the run owns the pool")
+    void factoriesUseTheThreadFactoryTheyAreGiven() throws Exception {
+        Map<String, Function<ThreadFactory, ExecutorService>> factories = Map.of(
+                "newFixedThreadPool", threads -> AgentConcurrencyUtilHooks.newFixedThreadPool(1, threads),
+                "newCachedThreadPool", AgentConcurrencyUtilHooks::newCachedThreadPool,
+                "newSingleThreadExecutor", AgentConcurrencyUtilHooks::newSingleThreadExecutor,
+                "newScheduledThreadPool", threads -> AgentConcurrencyUtilHooks.newScheduledThreadPool(1, threads),
+                "newSingleThreadScheduledExecutor", AgentConcurrencyUtilHooks::newSingleThreadScheduledExecutor,
+                "newThreadPerTaskExecutor", AgentConcurrencyUtilHooks::newThreadPerTaskExecutor);
+        for (Map.Entry<String, Function<ThreadFactory, ExecutorService>> factory : factories.entrySet()) {
+            for (boolean shutDown : new boolean[] {false, true}) {
+                installed();
+                try {
+                    ExecutorService pool = kept(factory.getValue().apply(task -> new Thread(task, "the caller's")));
+                    Future<Object> name = AgentConcurrencyUtilHooks.submit(pool, () -> Thread.currentThread().getName());
+                    assertEquals("the caller's", AgentConcurrencyUtilHooks.get(name), factory.getKey());
+                    if (shutDown) {
+                        pool.shutdown();
+                        assertTrue(pool.awaitTermination(5, TimeUnit.SECONDS), factory.getKey());
+                    }
+                    assertEquals(!shutDown, AsyncTestContext.executorShutdownDetector().analyze().hasIssues(),
+                            factory.getKey() + ", shut down: " + shutDown);
+                } finally {
+                    AsyncTestContext.uninstall();
+                }
+            }
+        }
+    }
+
+    @Test
+    @DisplayName("a task the pool could make no thread for does not run, and its caller gets what the thread factory threw")
+    void aThreadFactoryThatThrowsReachesTheCaller() {
+        AtomicInteger ran = new AtomicInteger();
+        Callable<Object> task = ran::incrementAndGet;
+        Map<String, Consumer<ExecutorService>> calls = Map.of(
+                "submit(Callable)", pool -> AgentConcurrencyUtilHooks.submit(pool, task),
+                "submit(Runnable)", pool -> AgentConcurrencyUtilHooks.submit(pool, (Runnable) ran::incrementAndGet),
+                "submit(Runnable, T)", pool -> AgentConcurrencyUtilHooks.submit(pool, (Runnable) ran::incrementAndGet, "v"),
+                "execute", pool -> AgentConcurrencyUtilHooks.execute(pool, ran::incrementAndGet),
+                "supplyAsync", pool -> AgentConcurrencyUtilHooks.supplyAsync(ran::incrementAndGet, pool),
+                "runAsync", pool -> AgentConcurrencyUtilHooks.runAsync(ran::incrementAndGet, pool));
+        for (Map.Entry<String, Consumer<ExecutorService>> call : calls.entrySet()) {
+            IllegalStateException failure = new IllegalStateException("no more threads");
+            ExecutorService pool = kept(new ThreadPoolExecutor(1, 1, 0, TimeUnit.SECONDS, new ArrayBlockingQueue<>(1),
+                    given -> {
+                        throw failure;
+                    }));
+            installed();
+            try {
+                assertSame(failure, assertThrows(IllegalStateException.class, () -> call.getValue().accept(pool)), call.getKey());
+            } finally {
+                AsyncTestContext.uninstall();
+            }
+        }
+        assertEquals(0, ran.get());
+    }
+
+    @Test
+    @DisplayName("the hooks for a scheduler's two shutdown policies set the one they name")
+    void shutdownPoliciesAreSet() {
+        ScheduledThreadPoolExecutor scheduler = kept(new ScheduledThreadPoolExecutor(1));
+        for (boolean value : new boolean[] {true, false}) {
+            AgentConcurrencyUtilHooks.setExecuteExistingDelayedTasksAfterShutdownPolicy(scheduler, value);
+            AgentConcurrencyUtilHooks.setContinueExistingPeriodicTasksAfterShutdownPolicy(scheduler, !value);
+            assertEquals(value, scheduler.getExecuteExistingDelayedTasksAfterShutdownPolicy());
+            assertEquals(!value, scheduler.getContinueExistingPeriodicTasksAfterShutdownPolicy());
+        }
+    }
+
+    @Test
+    @DisplayName("a completion service's hooks give back what the service gives, whoever wrote it")
+    void completionServicesAnswerAsTheyDo() throws Exception {
+        ExecutorService pool = kept(Executors.newFixedThreadPool(1));
+        class Own extends ExecutorCompletionService<Object> {
+            Own() {
+                super(pool);
+            }
+        }
+        for (CompletionService<Object> service : List.of(new ExecutorCompletionService<>(pool), new Own())) {
+            assertNull(AgentConcurrencyUtilHooks.completionPoll(service), "nothing was submitted");
+            assertNull(AgentConcurrencyUtilHooks.completionPoll(service, 1, TimeUnit.MILLISECONDS));
+            Future<Object> called = AgentConcurrencyUtilHooks.completionSubmit(service, () -> "called");
+            assertSame(called, AgentConcurrencyUtilHooks.completionTake(service));
+            assertEquals("called", called.get());
+            Future<Object> ran = AgentConcurrencyUtilHooks.completionSubmit(service, () -> { }, "ran");
+            assertSame(ran, AgentConcurrencyUtilHooks.completionPoll(service, 30, TimeUnit.SECONDS));
+            assertEquals("ran", ran.get());
+        }
+        pool.shutdown();
+        for (CompletionService<Object> service : List.of(new ExecutorCompletionService<>(pool), new Own())) {
+            assertThrows(RejectedExecutionException.class, () -> AgentConcurrencyUtilHooks.completionSubmit(service, () -> "late"));
+            assertThrows(RejectedExecutionException.class, () -> AgentConcurrencyUtilHooks.completionSubmit(service, () -> { }, "late"));
+        }
     }
 
     // --- FUTURE_IGNORED -----------------------------------------------------------------------

@@ -2,6 +2,8 @@ package com.example.agentfixture;
 
 import java.lang.invoke.MethodHandles;
 import java.lang.invoke.VarHandle;
+import java.nio.ByteBuffer;
+import java.nio.ByteOrder;
 
 /**
  * A plain field that one thread updates before it stores a number or a flag through a {@code VarHandle}, and another
@@ -15,6 +17,7 @@ public class HandleNumbersBean {
     private static final VarHandle WEIGHT;
     private static final VarHandle SHARED;
     private static final VarHandle SLOTS = MethodHandles.arrayElementVarHandle(int[].class);
+    private static final VarHandle IN_BYTES = MethodHandles.byteBufferViewVarHandle(int[].class, ByteOrder.nativeOrder());
 
     static {
         try {
@@ -38,12 +41,13 @@ public class HandleNumbersBean {
     private volatile byte small;
     private volatile double weight;
     private final int[] slots = new int[2];
+    private final ByteBuffer bytes = ByteBuffer.allocateDirect(16);
 
     /** What stores, and what then reads. */
     public enum Spelling {
         A_FLAG, A_FLAG_THE_READER_READS_DIRECTLY, A_FLAG_THE_WRITER_SETS_DIRECTLY, A_FLAG_SWAPPED_BY_BOTH, A_FLAG_EXCHANGED,
         A_BYTE, A_DOUBLE, AN_INT_GIVEN_TO_A_DOUBLE, AN_INT_ADDED_TO_A_DOUBLE, AN_ELEMENT, AN_ELEMENT_ADDED_TO, A_STATIC_FIELD,
-        A_STATIC_FIELD_THE_READER_READS_DIRECTLY, AN_INTEGER_FOR_AN_INT
+        A_STATIC_FIELD_THE_READER_READS_DIRECTLY, AN_INTEGER_FOR_AN_INT, IN_A_BUFFER, SWAPPED_IN_A_BUFFER
     }
 
     public HandleNumbersBean() {
@@ -65,6 +69,8 @@ public class HandleNumbersBean {
             case AN_ELEMENT_ADDED_TO -> expect((int) SLOTS.getAndAdd(slots, 1, 5) == 0);
             case A_STATIC_FIELD, A_STATIC_FIELD_THE_READER_READS_DIRECTLY -> SHARED.setRelease(5);
             case AN_INTEGER_FOR_AN_INT -> STATE.setRelease(this, Integer.valueOf(5));
+            case IN_A_BUFFER -> IN_BYTES.setRelease(bytes, 8, 5); // as a ring shared with another process is written (#2296)
+            case SWAPPED_IN_A_BUFFER -> expect(IN_BYTES.compareAndSet(bytes, 8, 0, 5));
         }
     }
 
@@ -82,6 +88,7 @@ public class HandleNumbersBean {
             case AN_ELEMENT_ADDED_TO -> expect((int) SLOTS.getAndAddAcquire(slots, 1, 5) == 0);
             case A_STATIC_FIELD, A_STATIC_FIELD_THE_READER_READS_DIRECTLY -> SHARED.set(5);
             case AN_INTEGER_FOR_AN_INT -> STATE.setOpaque(this, Integer.valueOf(5));
+            case IN_A_BUFFER, SWAPPED_IN_A_BUFFER -> IN_BYTES.setOpaque(bytes, 8, 5);
         }
     }
 
@@ -98,6 +105,7 @@ public class HandleNumbersBean {
             case A_STATIC_FIELD -> (int) SHARED.getAcquire() == 5;
             case A_STATIC_FIELD_THE_READER_READS_DIRECTLY -> shared == 5;
             case AN_INTEGER_FOR_AN_INT -> (Integer) STATE.getAcquire(this) == 5;
+            case IN_A_BUFFER, SWAPPED_IN_A_BUFFER -> (int) IN_BYTES.getAcquire(bytes, 8) == 5;
         };
         if (!seen) {
             return -1;

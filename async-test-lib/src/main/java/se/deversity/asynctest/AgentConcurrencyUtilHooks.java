@@ -194,7 +194,7 @@ import se.deversity.asynctest.FinishedFutures.Completion;
  *
  * @since 1.10.0
  */
-@AIContract(reason = "Called from bytecode the agent rewrites: method names and erased signatures here are matched by ConcurrencyUtilSubstitutionTable.CONCURRENCY_ENTRIES and cannot change independently of it. Every hook must perform the original operation and propagate its exceptions unchanged, InterruptedException included - these types throw it as a matter of course and swallowing one would change the interruption semantics of the code under test. Record after acquiring and before releasing, the containment rule AgentLockHooks documents, and record nothing when the underlying call throws, except that a submit or execute the executor refuses records the RejectedExecutionException with ThreadPoolMonitor before rethrowing that same exception (#1055), and that execute, a Runnable submit and an immediate schedule gate a work-in-progress drain before the call, since a task the executor runs inline drains before the call returns, and withdraw that gate when the call throws (#1950, #2105), while a delayed schedule, a Callable submit or schedule, a periodic schedule, runAsync, supplyAsync, the *Async stage forms, invokeAll and invokeAny only answer the add before them (invokeAll and invokeAny also when they throw after accepting their tasks: an ExecutionException, TimeoutException or InterruptedException; an invokeAll of no tasks, or a timed one on AbstractExecutorService's own invokeAll whose timeout had elapsed, accepted none and answers nothing), opening, judging and withdrawing no gate, set aside during the call and answered once it returned, and a delayed schedule the scheduler accepted re-arming a gate's own drain defers that gate's judgement by its delay (#2105 review), as does one made from inside a pass of that drain whose task is declared in the drain's class, taken or not, for at most 2 s past the gate's last take or add from 0; the pass knows its gate from the HandedTask an execute or Runnable submit makes (the gate it opened, else the one the running pass hands on), and on the JDK's own ScheduledThreadPoolExecutor, directly or behind Executors wrappers, a one-shot schedule runs its task as a HandedTask too, which neither getQueue nor shutdownNow hands out, and an immediate schedule and a re-arm carry the gate in it to the pass they start (#2148, #2290). A *Async stage form returns a stage the JDK already failed when its executor refused the task; a stage failed by a RejectedExecutionException leaves the add as a throw does (#2154). offer, poll and the timed await must record their actual return value: the boolean a caller discards is the whole bug these detectors report. The observe* call must stay ahead of the operation: it is where LatchMisuseDetector and BlockingQueueDetector learn a subject exists at all, and the latch's starting count is only readable before this call decrements it. offerResultDiscarded is not an operation: the weaver substitutes it for the POP that follows an offer whose boolean the caller never read, so it is always the instruction after one of the offer hooks on the same thread, and it must stay that way - the detector correlates it to the offer recorded immediately before, and that correlation is exact only because the weaver emits it in place of the POP and nowhere else. awaitResultTested is its mirror for a timed CountDownLatch.await: the weaver emits it in front of the IFNE that tests the result and falls into the caller's code for a false, it returns the boolean it took, and it withdraws only the timeout the await just recorded on the same thread, because a caller that branches on the timeout handles it (#1501).")
+@AIContract(reason = "Called from bytecode the agent rewrites: method names and erased signatures here are matched by ConcurrencyUtilSubstitutionTable.CONCURRENCY_ENTRIES and cannot change independently of it. Every hook must perform the original operation and propagate its exceptions unchanged, InterruptedException included - these types throw it as a matter of course and swallowing one would change the interruption semantics of the code under test. Record after acquiring and before releasing, the containment rule AgentLockHooks documents, and record nothing when the underlying call throws, except that a submit or execute the executor refuses records the RejectedExecutionException with ThreadPoolMonitor before rethrowing that same exception (#1055), and that execute, a Runnable submit and an immediate schedule gate a work-in-progress drain before the call, since a task the executor runs inline drains before the call returns, and withdraw that gate when the call throws (#1950, #2105), while a delayed schedule, a Callable submit or schedule, a periodic schedule, runAsync, supplyAsync, the *Async stage forms, invokeAll and invokeAny only answer the add before them (invokeAll and invokeAny also when they throw after accepting their tasks: an ExecutionException, TimeoutException or InterruptedException; an invokeAll of no tasks, or a timed one on AbstractExecutorService's own invokeAll whose timeout had elapsed, accepted none and answers nothing), opening, judging and withdrawing no gate, set aside during the call and answered once it returned, and a delayed schedule the scheduler accepted re-arming a gate's own drain defers that gate's judgement by its delay (#2105 review), as does one made from inside a pass of that drain whose task is declared in the drain's class, taken or not, for at most 2 s past the gate's last take or add from 0; the pass knows its gate from the HandedTask an execute or Runnable submit makes (the gate it opened, else the one the running pass hands on), and on a ScheduledThreadPoolExecutor that hands the task to no method of the program's (PoolParts.schedulesUnseen, #2294), directly or behind Executors wrappers, a one-shot schedule runs its task as a HandedTask too, which neither getQueue nor shutdownNow hands out, and an immediate schedule and a re-arm carry the gate in it to the pass they start (#2148, #2290). A *Async stage form returns a stage the JDK already failed when its executor refused the task; a stage failed by a RejectedExecutionException leaves the add as a throw does (#2154). offer, poll and the timed await must record their actual return value: the boolean a caller discards is the whole bug these detectors report. The observe* call must stay ahead of the operation: it is where LatchMisuseDetector and BlockingQueueDetector learn a subject exists at all, and the latch's starting count is only readable before this call decrements it. offerResultDiscarded is not an operation: the weaver substitutes it for the POP that follows an offer whose boolean the caller never read, so it is always the instruction after one of the offer hooks on the same thread, and it must stay that way - the detector correlates it to the offer recorded immediately before, and that correlation is exact only because the weaver emits it in place of the POP and nowhere else. awaitResultTested is its mirror for a timed CountDownLatch.await: the weaver emits it in front of the IFNE that tests the result and falls into the caller's code for a false, it returns the boolean it took, and it withdraws only the timeout the await just recorded on the same thread, because a caller that branches on the timeout handles it (#1501).")
 public final class AgentConcurrencyUtilHooks {
 
     private AgentConcurrencyUtilHooks() {
@@ -5369,15 +5369,15 @@ public final class AgentConcurrencyUtilHooks {
      * delay of 0 or less gates a work-in-progress drain as {@code execute} does; a positive one
      * gates nothing and defers the gate of a drain re-arming its own task (#2105). Made from inside a
      * pass of a followed drain, with a task declared in the drain's class, a delayed schedule is that
-     * drain's re-arm whether or not the pass took anything. On the JDK's own
-     * {@code ScheduledThreadPoolExecutor} the task runs as a {@link HandedTask}: it is the run's while it runs
+     * drain's re-arm whether or not the pass took anything. On a scheduler that
+     * hands it to no code of the program's (#2294) the task runs as a {@link HandedTask}: it is the run's while it runs
      * (#2290), and the pass that a re-arm, or an immediate schedule that opened a gate, starts knows the same
      * gate (#2148). On any other scheduler it is scheduled unchanged. Like a submit,
      * its future is judged only when the caller pops it, which the weaver turns into
      * {@link #scheduleResultDiscarded} (#1281).
      *
      * @param receiver the scheduler
-     * @param task     the task; on the JDK's own scheduler it is wrapped, as in {@link #submit(ExecutorService, Callable)}
+     * @param task     the task; on a scheduler that hands it to no code of the program's it is wrapped, as in {@link #submit(ExecutorService, Callable)}
      * @param delay    the delay before it runs
      * @param unit     the unit of the delay
      * @return the task's future
@@ -5434,7 +5434,7 @@ public final class AgentConcurrencyUtilHooks {
      * {@link #schedule(ScheduledExecutorService, Runnable, long, TimeUnit)} (#1281).
      *
      * @param receiver the scheduler
-     * @param task     the task; on the JDK's own scheduler it is wrapped
+     * @param task     the task; on such a scheduler it is wrapped
      * @param delay    the delay before it runs
      * @param unit     the unit of the delay
      * @return the task's future
@@ -5481,14 +5481,14 @@ public final class AgentConcurrencyUtilHooks {
     }
 
     /**
-     * Weaves {@code ScheduledExecutorService.scheduleAtFixedRate}: on the JDK's own scheduler each
+     * Weaves {@code ScheduledExecutorService.scheduleAtFixedRate}: on a scheduler that hands the task to no code of the program's each
      * run works for the run that scheduled it and comes after the run before it (#2290), and the
      * future is handed to the ignored-future detector, which reports it at analysis if the task
      * threw, since the executor then cancels every later run and nobody reads a periodic task's
      * future (#1254).
      *
      * @param receiver     the scheduler
-     * @param task         the periodic task; on the JDK's own scheduler it is wrapped
+     * @param task         the periodic task; on such a scheduler it is wrapped
      * @param initialDelay the delay before the first run
      * @param period       the period between the starts of runs
      * @param unit         the unit of both
@@ -5504,7 +5504,7 @@ public final class AgentConcurrencyUtilHooks {
      * Weaves {@code ScheduledExecutorService.scheduleAtFixedRate} with the place of the call (#1828).
      *
      * @param receiver     the scheduler
-     * @param task         the periodic task; on the JDK's own scheduler it is wrapped
+     * @param task         the periodic task; on such a scheduler it is wrapped
      * @param initialDelay the delay before the first run
      * @param period       the period between the starts of runs
      * @param unit         the unit of both
@@ -5537,7 +5537,7 @@ public final class AgentConcurrencyUtilHooks {
      * {@link #scheduleAtFixedRate}.
      *
      * @param receiver     the scheduler
-     * @param task         the periodic task; on the JDK's own scheduler it is wrapped
+     * @param task         the periodic task; on such a scheduler it is wrapped
      * @param initialDelay the delay before the first run
      * @param delay        the delay between the end of one run and the start of the next
      * @param unit         the unit of both
@@ -5553,7 +5553,7 @@ public final class AgentConcurrencyUtilHooks {
      * Weaves {@code ScheduledExecutorService.scheduleWithFixedDelay} with the place of the call (#1828).
      *
      * @param receiver     the scheduler
-     * @param task         the periodic task; on the JDK's own scheduler it is wrapped
+     * @param task         the periodic task; on such a scheduler it is wrapped
      * @param initialDelay the delay before the first run
      * @param delay        the delay between the end of one run and the start of the next
      * @param unit         the unit of both
@@ -5894,7 +5894,8 @@ public final class AgentConcurrencyUtilHooks {
      * {@code shutdownNow}, the second queues its own futures, and the third queues nothing. A
      * {@code ThreadPoolExecutor} qualifies too, inside a run (#1155), and so does a subclass that
      * overrides none of the methods a task reaches (#1173), and a wrapper {@code Executors} built
-     * around any of these (#1107, #1269); see {@link #executesInvisibly}. Any
+     * around any of these (#1107, #1269), and a {@code ScheduledThreadPoolExecutor} subclass none of whose methods is
+     * handed the task (#2294); see {@link #executesInvisibly}. Any
      * other subclass's tasks are left alone, since its {@code beforeExecute} would see the wrapper,
      * as are those of any executor outside the JDK's.
      *
@@ -9181,6 +9182,35 @@ public final class AgentConcurrencyUtilHooks {
         return foundEnding(receiver, receiver.isTerminating());
     }
 
+    /**
+     * Weaves {@code ScheduledThreadPoolExecutor.setExecuteExistingDelayedTasksAfterShutdownPolicy}: a pool told {@code false}
+     * cancels the delayed tasks it has left once it is shut down, at once when it is so already. Whoever finds one cancelled
+     * comes after this call (#2294).
+     *
+     * @param receiver the pool told
+     * @param value    whether it is to run them all the same
+     * @since 1.18.0
+     */
+    public static void setExecuteExistingDelayedTasksAfterShutdownPolicy(ScheduledThreadPoolExecutor receiver, boolean value) {
+        ControlledSchedule.point();
+        EndedPools.telling(receiver, value);
+        receiver.setExecuteExistingDelayedTasksAfterShutdownPolicy(value);
+    }
+
+    /**
+     * Weaves {@code ScheduledThreadPoolExecutor.setContinueExistingPeriodicTasksAfterShutdownPolicy}, as
+     * {@link #setExecuteExistingDelayedTasksAfterShutdownPolicy} for the tasks it runs over and over (#2294).
+     *
+     * @param receiver the pool told
+     * @param value    whether it is to go on with them
+     * @since 1.18.0
+     */
+    public static void setContinueExistingPeriodicTasksAfterShutdownPolicy(ScheduledThreadPoolExecutor receiver, boolean value) {
+        ControlledSchedule.point();
+        EndedPools.telling(receiver, value);
+        receiver.setContinueExistingPeriodicTasksAfterShutdownPolicy(value);
+    }
+
     private static boolean foundEnding(ExecutorService pool, boolean terminating) {
         if (terminating) {
             EndedPools.foundShutDown(pool);
@@ -9798,7 +9828,8 @@ public final class AgentConcurrencyUtilHooks {
     /**
      * {@return the task the caller gave, where {@code task} is the wrapper {@link #execute} queued
      * around it, or {@code task} itself} The agent inserts this at the entry of a
-     * {@code ThreadPoolExecutor} subclass's {@code beforeExecute} and {@code afterExecute}, and of a
+     * {@code ThreadPoolExecutor} subclass's {@code beforeExecute} and {@code afterExecute}, of a
+     * {@code ScheduledThreadPoolExecutor} subclass's {@code decorateTask} (#2294), and of a
      * {@code RejectedExecutionHandler}'s {@code rejectedExecution}, storing the result back into
      * the parameter, so the override is handed what the caller gave (#1173). Not a schedule point:
      * the pool, not the caller, calls these.
@@ -9807,7 +9838,36 @@ public final class AgentConcurrencyUtilHooks {
      * @since 1.14.3
      */
     public static Runnable poolTask(Runnable task) {
+        if (task instanceof RepeatedTask repeated) {
+            return repeated.task();
+        }
         return task instanceof HandedTask handed && handed.task() instanceof Runnable given ? given : task;
+    }
+
+    /**
+     * {@return the task the caller gave, where {@code task} is the wrapper around it} As {@link #poolTask(Runnable)}, for the
+     * {@code decorateTask} of a scheduler that is asked for the future of a {@code Callable} (#2294).
+     *
+     * @param task the task the scheduler handed the method
+     * @since 1.18.0
+     */
+    public static Callable<?> poolTask(Callable<?> task) {
+        return task instanceof HandedTask handed && handed.task() instanceof Callable<?> given ? given : task;
+    }
+
+    /**
+     * Records that the agent rewrote each {@code decorateTask} of {@code className} with {@link #poolTask(Runnable)} or
+     * {@link #poolTask(Callable)}, so that a task may be wrapped for a scheduler with one of its own (#2294). Called as
+     * {@link #poolTaskOverrideWoven} is. Apart from it, since an older agent reports a class there and leaves its
+     * {@code decorateTask} alone.
+     *
+     * @param className the binary name of the rewritten class
+     * @since 1.18.0
+     */
+    public static void decorateTaskWoven(String className) {
+        if (className != null) {
+            PoolParts.DECORATORS_WOVEN.add(className);
+        }
     }
 
     /**
@@ -9872,17 +9932,11 @@ public final class AgentConcurrencyUtilHooks {
 
     /**
      * {@return whether {@code scheduler} may run a {@link HandedTask} in place of the caller's task}
-     * (#2148, #2290): the JDK's own {@code ScheduledThreadPoolExecutor}, by exact class, directly or behind
-     * a wrapper an {@code Executors} factory built around one. It queues its own
-     * {@code ScheduledFutureTask}s, so neither {@code getQueue()} nor {@code shutdownNow()} hands the
-     * wrapper out, and {@code remove} of the caller's task never matched a queued entry anyway. A
-     * subclass is left alone, directly or behind a wrapper, since its {@code decorateTask}, or an
-     * override of the scheduling method, would be handed the wrapper, and so is every other one, the
-     * {@code ForkJoinPool} that implements the interface since JDK 25 included.
+     * (#2148, #2290): one that {@link PoolParts#schedulesUnseen hands it to no code of the program's}, directly or
+     * behind a wrapper an {@code Executors} factory built around it.
      */
     private static boolean schedulesInvisibly(Executor scheduler) {
-        Executor behind = EndedPools.behind(scheduler);
-        return behind != null && behind.getClass() == ScheduledThreadPoolExecutor.class;
+        return PoolParts.schedulesUnseen(EndedPools.behind(scheduler));
     }
 
     /** {@return {@code task} as {@code scheduler} is to run it, or {@code null} when it is to run the task itself} */
@@ -10485,7 +10539,8 @@ public final class AgentConcurrencyUtilHooks {
      * others it overrides. A {@code beforeExecute} or {@code afterExecute} in a class the agent
      * rewrote is handed the caller's task (#1173), and so is an {@code execute}, {@code remove} or
      * {@code shutdownNow} whose super calls it rewrote (#1238). A class reflection cannot read counts
-     * as seeing the wrapper, as does a {@code ScheduledThreadPoolExecutor} subclass.
+     * as seeing the wrapper, as does a {@code ScheduledThreadPoolExecutor} subclass, which
+     * {@link PoolParts#schedulesUnseen} judges.
      */
     private static final ClassValue<Integer> TASK_OVERRIDES = new ClassValue<>() {
         @Override
@@ -10568,8 +10623,7 @@ public final class AgentConcurrencyUtilHooks {
      */
     private static boolean executesInvisibly(Executor executor) {
         Class<?> type = executor.getClass();
-        if (type == ForkJoinPool.class || type == ScheduledThreadPoolExecutor.class
-                || "java.util.concurrent.ThreadPerTaskExecutor".equals(type.getName())) {
+        if (PoolParts.schedulesUnseen(executor) || "java.util.concurrent.ThreadPerTaskExecutor".equals(type.getName())) {
             return true;
         }
         if (executor instanceof ThreadPoolExecutor pool) {
@@ -10620,11 +10674,13 @@ public final class AgentConcurrencyUtilHooks {
 
     /**
      * {@return whether {@code executor} is one of the JDK's, which hands the tasks it is given to nobody} Behind an
-     * {@code Executors} wrapper may be one of the user's, whose {@code newTaskFor} looks at what it is given.
+     * {@code Executors} wrapper may be one of the user's, whose {@code newTaskFor} looks at what it is given. A scheduler of
+     * the program's own that has no such method is as good as the JDK's (#2294).
      */
     static boolean runsInvisibly(ExecutorService executor) {
         Executor behind = EndedPools.behind(executor);
-        return behind == null || behind.getClass().getName().startsWith("java.util.concurrent.");
+        return behind == null || behind.getClass().getName().startsWith("java.util.concurrent.")
+                || PoolParts.schedulesUnseen(behind);
     }
 
     /**

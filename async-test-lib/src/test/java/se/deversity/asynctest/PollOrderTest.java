@@ -1,17 +1,24 @@
 package se.deversity.asynctest;
 
+import java.io.IOException;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.Callable;
+import java.util.concurrent.CancellationException;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CompletionException;
 import java.util.concurrent.CompletionStage;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ConcurrentSkipListMap;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.CopyOnWriteArraySet;
 import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.Future;
 import java.util.concurrent.Phaser;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
@@ -21,6 +28,8 @@ import java.util.concurrent.atomic.AtomicReferenceArray;
 import java.util.concurrent.atomic.AtomicStampedReference;
 import java.util.function.BooleanSupplier;
 import java.util.function.Consumer;
+import java.util.function.Predicate;
+import java.util.function.ToIntFunction;
 
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
@@ -35,6 +44,7 @@ import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertNotSame;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
@@ -203,6 +213,135 @@ class PollOrderTest {
         Phaser both = new Phaser(2);
         assertTrue(reported(box -> AgentConcurrencyUtilHooks.arrive(both),
                 () -> AgentConcurrencyUtilHooks.getPhase(both) == 0), "the phase it arrived in has not completed");
+    }
+
+    /** A phaser of one party, in which another arrival completes the phase just before this thread's own lands. */
+    private static final class ArrivedTwice extends Phaser {
+        ArrivedTwice() {
+            super(1);
+        }
+
+        @Override
+        public int arrive() {
+            super.arrive();
+            return super.arrive();
+        }
+
+        @Override
+        public int arriveAndDeregister() {
+            super.arrive();
+            return super.arriveAndDeregister();
+        }
+
+        @Override
+        public int arriveAndAwaitAdvance() {
+            super.arrive();
+            return super.arriveAndAwaitAdvance();
+        }
+    }
+
+    /** Waits for the first phase, which is over in every case here, so the call only reads that it is. */
+    private static boolean waitedOutTheFirstPhase(Phaser phaser) {
+        AgentConcurrencyUtilHooks.awaitAdvance(phaser, 0);
+        return true;
+    }
+
+    @Test
+    @DisplayName("an arrival orders whoever waits for its phase, unless it was refused, came a phase late or found the phaser ended")
+    void onlyAnArrivalInThePhaseOrders() throws InterruptedException {
+        Map<String, ToIntFunction<Phaser>> arrivals = Map.of(
+                "arrive", AgentConcurrencyUtilHooks::arrive,
+                "arriveAndDeregister", AgentConcurrencyUtilHooks::arriveAndDeregister,
+                "arriveAndAwaitAdvance", AgentConcurrencyUtilHooks::arriveAndAwaitAdvance);
+        for (Map.Entry<String, ToIntFunction<Phaser>> arrival : arrivals.entrySet()) {
+            String how = arrival.getKey();
+            ToIntFunction<Phaser> arrive = arrival.getValue();
+
+            Phaser counted = new Phaser(1);
+            assertFalse(reported(box -> arrive.applyAsInt(counted), () -> waitedOutTheFirstPhase(counted)), how);
+
+            Phaser overtaken = new ArrivedTwice();
+            assertTrue(reported(box -> arrive.applyAsInt(overtaken), () -> waitedOutTheFirstPhase(overtaken)),
+                    how + " landed in the second phase, and the reader waited for the first");
+
+            Phaser unregistered = new Phaser();
+            assertTrue(reported(box -> {
+                assertThrows(IllegalStateException.class, () -> arrive.applyAsInt(unregistered));
+                unregistered.register();
+                unregistered.arrive(); // off the hooks: what ends the phase is not the refused arrival
+            }, () -> waitedOutTheFirstPhase(unregistered)), how + " was refused: there was no party to arrive");
+
+            Phaser ended = new Phaser(1);
+            ended.forceTermination();
+            assertTrue(reported(box -> assertTrue(arrive.applyAsInt(ended) < 0, how), () -> waitedOutTheFirstPhase(ended)),
+                    how + " found the phaser ended, and no phase was completed");
+        }
+    }
+
+    /** {@return what {@code call} answers} For the calls that may throw a checked exception, and here do not. */
+    private static <T> T answer(Callable<T> call) {
+        try {
+            return call.call();
+        } catch (Exception e) {
+            throw new AssertionError(e);
+        }
+    }
+
+    @Test
+    @DisplayName("an interruptible wait for a phase orders as a plain one does, and one that timed out orders nothing")
+    void anInterruptibleWaitForAPhaseOrders() throws InterruptedException {
+        Phaser plain = new Phaser(1);
+        assertFalse(reported(box -> AgentConcurrencyUtilHooks.arrive(plain),
+                () -> answer(() -> AgentConcurrencyUtilHooks.awaitAdvanceInterruptibly(plain, 0)) == 1));
+
+        Phaser timed = new Phaser(1);
+        assertFalse(reported(box -> AgentConcurrencyUtilHooks.arrive(timed),
+                () -> answer(() -> AgentConcurrencyUtilHooks.awaitAdvanceInterruptibly(timed, 0, 30, TimeUnit.SECONDS)) == 1));
+
+        Phaser unfinished = new Phaser(2);
+        assertTrue(reported(box -> AgentConcurrencyUtilHooks.arrive(unfinished), () -> {
+            assertThrows(TimeoutException.class,
+                    () -> AgentConcurrencyUtilHooks.awaitAdvanceInterruptibly(unfinished, 0, 1, TimeUnit.MILLISECONDS));
+            return true;
+        }), "the other party never arrived, so the phase is not over");
+    }
+
+    /** The reads in {@code asks} come after what {@code tell} did to the future, which {@code unseen} does off the hooks. */
+    private static void assertOrdersItsReader(Consumer<CompletableFuture<Object>> tell, Consumer<CompletableFuture<Object>> unseen,
+                                              Map<String, Predicate<CompletableFuture<Object>>> asks) throws InterruptedException {
+        for (Map.Entry<String, Predicate<CompletableFuture<Object>>> ask : asks.entrySet()) {
+            CompletableFuture<Object> told = new CompletableFuture<>();
+            assertFalse(reported(box -> tell.accept(told), () -> ask.getValue().test(told)), ask.getKey());
+            CompletableFuture<Object> untold = new CompletableFuture<>();
+            assertTrue(reported(box -> unseen.accept(untold), () -> ask.getValue().test(untold)),
+                    ask.getKey() + " where nothing told the model who made the future done");
+        }
+    }
+
+    @Test
+    @DisplayName("whoever reads how a future ended, without waiting for it, comes after the thread that ended it, also when the read throws")
+    void aReadOfHowAFutureEndedOrders() throws InterruptedException {
+        assertOrdersItsReader(future -> AgentConcurrencyUtilHooks.complete(future, "v"), future -> future.complete("v"), Map.of(
+                "resultNow", future -> "v".equals(AgentConcurrencyUtilHooks.resultNow(future)),
+                "state", future -> AgentConcurrencyUtilHooks.state(future) == Future.State.SUCCESS,
+                "getNow", future -> "v".equals(AgentConcurrencyUtilHooks.getNow(future, "absent"))));
+
+        IOException failure = new IOException("gone");
+        assertOrdersItsReader(future -> AgentConcurrencyUtilHooks.completeExceptionally(future, failure),
+                future -> future.completeExceptionally(failure), Map.of(
+                        "exceptionNow", future -> AgentConcurrencyUtilHooks.exceptionNow(future) == failure,
+                        "isCompletedExceptionally", AgentConcurrencyUtilHooks::isCompletedExceptionally,
+                        "getNow of a failed one", future -> failure == assertThrows(CompletionException.class,
+                                () -> AgentConcurrencyUtilHooks.getNow(future, "absent")).getCause()));
+
+        assertOrdersItsReader(future -> AgentConcurrencyUtilHooks.cancel(future, false), future -> future.cancel(false), Map.of(
+                "getNow of a cancelled one", future -> assertThrows(CancellationException.class,
+                        () -> AgentConcurrencyUtilHooks.getNow(future, "absent")) != null));
+
+        CompletableFuture<Object> running = new CompletableFuture<>();
+        assertTrue(reported(box -> AgentConcurrencyUtilHooks.complete(new CompletableFuture<>(), "another"),
+                () -> "absent".equals(AgentConcurrencyUtilHooks.getNow(running, "absent"))
+                        && AgentConcurrencyUtilHooks.state(running) == Future.State.RUNNING), "nobody has ended it");
     }
 
     @Test

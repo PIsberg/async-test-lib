@@ -226,7 +226,7 @@ public class HandleAnswersBean {
     /** What holds the buffer a program replaces, and what it does with the answer. */
     public enum Replacing {
         A_REFERENCE, A_REFERENCE_IN_A_LAMBDA, A_REFERENCE_BY_ITS_METHOD, AN_UPDATED_FIELD, AN_ARRAY_ELEMENT, A_FIELD, A_FIELD_IN_A_LAMBDA,
-        A_STATIC_FIELD, AN_ELEMENT
+        A_STATIC_FIELD, AN_ELEMENT, A_FIELD_ACQUIRING, A_STATIC_FIELD_ACQUIRING, AN_ELEMENT_ACQUIRING
     }
 
     /** Holds the buffer as a thread does that read it before it was replaced. */
@@ -247,6 +247,9 @@ public class HandleAnswersBean {
             case A_FIELD_IN_A_LAMBDA -> run(() -> LIVE.getAndSet(this, new Buffer()));
             case A_STATIC_FIELD -> COMMON.getAndSet(new Buffer());
             case AN_ELEMENT -> ELEMENTS.getAndSet(elements, 0, new Buffer());
+            case A_FIELD_ACQUIRING -> LIVE.getAndSetAcquire(this, new Buffer());
+            case A_STATIC_FIELD_ACQUIRING -> COMMON.getAndSetAcquire(new Buffer());
+            case AN_ELEMENT_ACQUIRING -> ELEMENTS.getAndSetAcquire(elements, 0, new Buffer());
         }
         first.count = first.count + 1;
         return first.count;
@@ -263,6 +266,9 @@ public class HandleAnswersBean {
             case A_FIELD, A_FIELD_IN_A_LAMBDA -> (Buffer) LIVE.getAndSet(this, new Buffer());
             case A_STATIC_FIELD -> (Buffer) COMMON.getAndSet(new Buffer());
             case AN_ELEMENT -> (Buffer) ELEMENTS.getAndSet(elements, 0, new Buffer());
+            case A_FIELD_ACQUIRING -> (Buffer) LIVE.getAndSetAcquire(this, new Buffer());
+            case A_STATIC_FIELD_ACQUIRING -> (Buffer) COMMON.getAndSetAcquire(new Buffer());
+            case AN_ELEMENT_ACQUIRING -> (Buffer) ELEMENTS.getAndSetAcquire(elements, 0, new Buffer());
         };
         taken.count = taken.count + 1;
         return taken.count;
@@ -274,10 +280,10 @@ public class HandleAnswersBean {
         Buffer made = new Buffer();
         switch (where) {
             case A_REFERENCE, A_REFERENCE_IN_A_LAMBDA, A_REFERENCE_BY_ITS_METHOD -> reference.set(made);
-            case AN_UPDATED_FIELD, A_FIELD, A_FIELD_IN_A_LAMBDA -> live = made;
+            case AN_UPDATED_FIELD, A_FIELD, A_FIELD_IN_A_LAMBDA, A_FIELD_ACQUIRING -> live = made;
             case AN_ARRAY_ELEMENT -> array.set(0, made);
-            case A_STATIC_FIELD -> COMMON.setVolatile(made);
-            case AN_ELEMENT -> ELEMENTS.setVolatile(elements, 0, made);
+            case A_STATIC_FIELD, A_STATIC_FIELD_ACQUIRING -> COMMON.setVolatile(made);
+            case AN_ELEMENT, AN_ELEMENT_ACQUIRING -> ELEMENTS.setVolatile(elements, 0, made);
         }
     }
 
@@ -286,10 +292,10 @@ public class HandleAnswersBean {
         data = data + 1;
         switch (where) {
             case A_REFERENCE, A_REFERENCE_IN_A_LAMBDA, A_REFERENCE_BY_ITS_METHOD -> reference.set(null);
-            case AN_UPDATED_FIELD, A_FIELD, A_FIELD_IN_A_LAMBDA -> live = null;
+            case AN_UPDATED_FIELD, A_FIELD, A_FIELD_IN_A_LAMBDA, A_FIELD_ACQUIRING -> live = null;
             case AN_ARRAY_ELEMENT -> array.set(0, null);
-            case A_STATIC_FIELD -> COMMON.setVolatile((Buffer) null);
-            case AN_ELEMENT -> ELEMENTS.setVolatile(elements, 0, null);
+            case A_STATIC_FIELD, A_STATIC_FIELD_ACQUIRING -> COMMON.setVolatile((Buffer) null);
+            case AN_ELEMENT, AN_ELEMENT_ACQUIRING -> ELEMENTS.setVolatile(elements, 0, null);
         }
     }
 
@@ -304,6 +310,9 @@ public class HandleAnswersBean {
             case A_FIELD, A_FIELD_IN_A_LAMBDA -> (Buffer) LIVE.getAndSet(this, mine);
             case A_STATIC_FIELD -> (Buffer) COMMON.getAndSet(mine);
             case AN_ELEMENT -> (Buffer) ELEMENTS.getAndSet(elements, 0, mine);
+            case A_FIELD_ACQUIRING -> (Buffer) LIVE.getAndSetAcquire(this, mine);
+            case A_STATIC_FIELD_ACQUIRING -> (Buffer) COMMON.getAndSetAcquire(mine);
+            case AN_ELEMENT_ACQUIRING -> (Buffer) ELEMENTS.getAndSetAcquire(elements, 0, mine);
         };
         return taken == first ? -1 : bump();
     }
@@ -320,6 +329,9 @@ public class HandleAnswersBean {
             case A_FIELD_IN_A_LAMBDA -> run(() -> LIVE.getAndSet(this, first));
             case A_STATIC_FIELD -> COMMON.getAndSet(first);
             case AN_ELEMENT -> ELEMENTS.getAndSet(elements, 0, first);
+            case A_FIELD_ACQUIRING -> LIVE.getAndSetAcquire(this, first);
+            case A_STATIC_FIELD_ACQUIRING -> COMMON.getAndSetAcquire(first);
+            case AN_ELEMENT_ACQUIRING -> ELEMENTS.getAndSetAcquire(elements, 0, first);
         }
         return bump();
     }

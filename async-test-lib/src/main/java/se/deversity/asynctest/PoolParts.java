@@ -3,10 +3,15 @@ package se.deversity.asynctest;
 import org.jspecify.annotations.Nullable;
 
 import java.lang.reflect.Field;
+import java.lang.reflect.Method;
+import java.util.Set;
 import java.util.concurrent.BlockingQueue;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.Executor;
 import java.util.concurrent.ExecutorService;
+import java.util.concurrent.ForkJoinPool;
 import java.util.concurrent.RejectedExecutionHandler;
+import java.util.concurrent.ScheduledThreadPoolExecutor;
 import java.util.concurrent.ThreadPoolExecutor;
 
 /**
@@ -100,6 +105,49 @@ final class PoolParts {
                 return null;
             }
         }
+    }
+
+    /**
+     * The methods by which a scheduler is given a task or makes a future of one. One of the program's own may look at the
+     * task, and is taken to. {@code decorateTask} is another, which the agent can have handed the caller's task.
+     */
+    private static final Set<String> GIVEN_A_TASK = Set.of("execute", "submit", "schedule", "scheduleAtFixedRate",
+            "scheduleWithFixedDelay", "invokeAll", "invokeAny", "newTaskFor");
+
+    /** Names of the classes whose {@code decorateTask} the agent rewrote to be handed the caller's task (#2294). */
+    static final Set<String> DECORATORS_WOVEN = ConcurrentHashMap.newKeySet();
+
+    /** Per class of {@code ScheduledThreadPoolExecutor}: whether no method of the program's is handed a task's wrapper. */
+    private static final ClassValue<Boolean> SCHEDULES_UNSEEN = new ClassValue<>() {
+        @Override
+        protected Boolean computeValue(Class<?> type) {
+            try {
+                for (Class<?> c = type; c != ScheduledThreadPoolExecutor.class; c = c.getSuperclass()) {
+                    for (Method declared : c.getDeclaredMethods()) {
+                        if (GIVEN_A_TASK.contains(declared.getName())
+                                || ("decorateTask".equals(declared.getName()) && !DECORATORS_WOVEN.contains(c.getName()))) {
+                            return false;
+                        }
+                    }
+                }
+                return true;
+            } catch (RuntimeException | LinkageError unreadable) { // NOPMD - unreadable means "may look"
+                return false;
+            }
+        }
+    };
+
+    /**
+     * {@return whether {@code pool} runs a wrapper in place of a caller's task, and hands it to no code of the program's}
+     * (#2148, #2294): a {@code ScheduledThreadPoolExecutor}, or the JDK's own {@code ForkJoinPool}, which is a scheduler
+     * too since JDK 25. Either queues futures of its own. So {@code getQueue()}, {@code shutdownNow()},
+     * {@code beforeExecute} and {@code afterExecute} have those and not the wrapper, and a {@code remove} of the caller's
+     * task finds nothing with or without one. A subclass of the first may have a method that is given the task, and is then
+     * left alone. So is every subclass of the second.
+     */
+    static boolean schedulesUnseen(@Nullable Executor pool) {
+        return pool instanceof ScheduledThreadPoolExecutor ? SCHEDULES_UNSEEN.get(pool.getClass())
+                : pool != null && pool.getClass() == ForkJoinPool.class;
     }
 
     /** {@return the executor {@code wrapper} forwards to, or {@code null} if it cannot be read} */

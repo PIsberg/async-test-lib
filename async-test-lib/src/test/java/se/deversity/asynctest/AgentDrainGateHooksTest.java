@@ -6,10 +6,16 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.lang.ref.Reference;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.concurrent.Executor;
 import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicIntegerFieldUpdater;
+import java.util.concurrent.atomic.AtomicLong;
+import java.util.concurrent.atomic.AtomicLongFieldUpdater;
+import java.util.function.IntUnaryOperator;
 import java.util.function.ToIntFunction;
 import org.junit.jupiter.api.Test;
 import se.deversity.asynctest.telemetry.TelemetryRegistry;
@@ -176,5 +182,85 @@ class AgentDrainGateHooksTest {
                 "a run whose thread only added to a gate judges it: " + adderReport);
         assertTrue(adderReport.contains(" holds 21, the last take from it left 20,"), adderReport);
         Reference.reachabilityFence(shared);
+    }
+
+    /** A counter kept in a field, as Reactor's operators keep theirs. */
+    static final class Fields {
+        static final AtomicIntegerFieldUpdater<Fields> INT = AtomicIntegerFieldUpdater.newUpdater(Fields.class, "ints");
+        static final AtomicLongFieldUpdater<Fields> LONG = AtomicLongFieldUpdater.newUpdater(Fields.class, "longs");
+        volatile int ints;
+        volatile long longs;
+    }
+
+    /** The woven add of one and the woven swap of a counter, each made and then told to its hook. */
+    private record Counter(String name, Runnable add, IntUnaryOperator swapTo) {
+    }
+
+    private static List<Counter> counters() {
+        AtomicInteger ints = new AtomicInteger();
+        AtomicLong longs = new AtomicLong();
+        Fields fields = new Fields();
+        return List.of(
+                new Counter("AtomicInteger", () -> AgentConcurrencyUtilHooks.counterAdded(ints, ints.getAndIncrement(), 1), next -> {
+                    int previous = ints.getAndSet(next);
+                    AgentConcurrencyUtilHooks.counterSwapped(ints, previous, next);
+                    return previous;
+                }),
+                new Counter("AtomicLong", () -> AgentConcurrencyUtilHooks.longCounterAdded(longs, longs.getAndIncrement(), 1), next -> {
+                    long previous = longs.getAndSet(next);
+                    AgentConcurrencyUtilHooks.longCounterSwapped(longs, previous, next);
+                    return (int) previous;
+                }),
+                new Counter("AtomicIntegerFieldUpdater",
+                        () -> AgentConcurrencyUtilHooks.fieldCounterAdded(fields, Fields.INT, Fields.INT.getAndIncrement(fields), 1), next -> {
+                            int previous = Fields.INT.getAndSet(fields, next);
+                            AgentConcurrencyUtilHooks.fieldCounterSwapped(fields, Fields.INT, previous, next);
+                            return previous;
+                        }),
+                new Counter("AtomicLongFieldUpdater",
+                        () -> AgentConcurrencyUtilHooks.longFieldCounterAdded(fields, Fields.LONG, Fields.LONG.getAndIncrement(fields), 1), next -> {
+                            long previous = Fields.LONG.getAndSet(fields, next);
+                            AgentConcurrencyUtilHooks.longFieldCounterSwapped(fields, Fields.LONG, previous, next);
+                            return (int) previous;
+                        }));
+    }
+
+    /** The drain of a {@link Counter}: takes everything. */
+    private record TakesAll(Counter counter) implements Runnable {
+        @Override
+        public void run() {
+            counter.swapTo().applyAsInt(0);
+        }
+    }
+
+    /**
+     * A drain's gate belongs to the counter, so it outlives the run that opened it. A later run whose thread raises
+     * that counter by a swap owes it a drain too, and is the one that sees the work left behind; a run that raised
+     * nothing is not blamed for the same counter.
+     */
+    @Test
+    void aRunThatRaisesAGatedCounterBySwapAnswersForIt() throws InterruptedException {
+        Map<String, AsyncTestContext> raised = new LinkedHashMap<>();
+        AsyncTestContext bystander = newContext();
+        for (Counter counter : counters()) {
+            AsyncTestContext.install(newContext());
+            TakesAll drain = new TakesAll(counter);
+            counter.add().run();
+            AgentConcurrencyUtilHooks.execute(new EventLoop(), drain);
+            runAndWait(drain, "drain");
+            AsyncTestContext.uninstall();
+
+            AsyncTestContext later = newContext();
+            AsyncTestContext.install(later);
+            counter.swapTo().applyAsInt(1); // and no thread schedules the drain for it
+            AsyncTestContext.uninstall();
+            raised.put(counter.name(), later);
+        }
+        Thread.sleep(2_100); // the analysis calls a drain abandoned after 2 s untouched
+        for (Map.Entry<String, AsyncTestContext> run : raised.entrySet()) {
+            String report = reportOf(run.getValue());
+            assertTrue(report.contains("stopped draining with work still counted"), run.getKey() + ": " + report);
+        }
+        assertFalse(reportOf(bystander).contains("stopped draining"), "this run raised none of them");
     }
 }

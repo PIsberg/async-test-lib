@@ -10,7 +10,10 @@ import java.lang.invoke.MethodType;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Comparator;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
+import java.util.Optional;
 import java.util.concurrent.ArrayBlockingQueue;
 import java.util.concurrent.BlockingQueue;
 import java.util.concurrent.Callable;
@@ -26,6 +29,7 @@ import java.util.concurrent.TimeUnit;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertNotSame;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -355,6 +359,171 @@ class PoolTaskOverrideHooksTest {
             }
         } finally {
             release.countDown();
+        }
+    }
+
+    /** A queue that takes nothing while its pool's {@code execute} asks, as an eager pool's does, so the pool grows first. */
+    static final class EagerQueue extends LinkedBlockingQueue<Runnable> {
+        private static final long serialVersionUID = 1L;
+        private static final MethodHandle OFFER = superMethod("offer", boolean.class, Object.class);
+        private static final MethodHandle TIMED_OFFER =
+                superMethod("offer", boolean.class, Object.class, long.class, TimeUnit.class);
+        private static final MethodHandle PUT = superMethod("put", void.class, Object.class);
+
+        volatile boolean refuses;
+
+        EagerQueue(int capacity) {
+            super(capacity);
+        }
+
+        private static MethodHandle superMethod(String name, Class<?> returns, Class<?>... takes) {
+            try {
+                return MethodHandles.lookup().findSpecial(LinkedBlockingQueue.class, name,
+                        MethodType.methodType(returns, takes), EagerQueue.class);
+            } catch (ReflectiveOperationException e) {
+                throw new AssertionError(e);
+            }
+        }
+
+        @Override
+        public boolean offer(Runnable task) {
+            return !refuses && super.offer(task);
+        }
+    }
+
+    /** One of the ways a pool puts a task its super call refused into its queue after all. */
+    private interface Requeue {
+        boolean into(EagerQueue queue, Object task) throws Throwable;
+    }
+
+    /** A pool that queues a refused task itself, as Tomcat's and Dubbo's do (#2229). */
+    static final class EagerPool extends ThreadPoolExecutor {
+        private static final MethodHandle EXECUTE;
+
+        static {
+            try {
+                EXECUTE = MethodHandles.lookup().findSpecial(ThreadPoolExecutor.class, "execute",
+                        MethodType.methodType(void.class, Runnable.class), EagerPool.class);
+            } catch (ReflectiveOperationException e) {
+                throw new AssertionError(e);
+            }
+        }
+
+        final EagerQueue queue;
+        private final Requeue requeue;
+
+        EagerPool(EagerQueue queue, Requeue requeue) {
+            super(1, 1, 0, TimeUnit.SECONDS, queue);
+            this.queue = queue;
+            this.requeue = requeue;
+        }
+
+        @Override
+        public void execute(Runnable task) {
+            try {
+                queue.refuses = true;
+                try {
+                    AgentConcurrencyUtilHooks.superExecute(this, task, EXECUTE);
+                    return;
+                } catch (RejectedExecutionException full) {
+                    queue.refuses = false;
+                    if (!requeue.into(queue, task)) {
+                        throw full;
+                    }
+                }
+            } catch (RuntimeException | Error e) {
+                throw e;
+            } catch (Throwable e) {
+                throw new IllegalStateException(e);
+            }
+        }
+    }
+
+    @SuppressWarnings("unchecked") // the hooks take the queue as woven code erases it
+    private static BlockingQueue<Object> erased(EagerQueue queue) {
+        return (BlockingQueue<Object>) (BlockingQueue<?>) queue;
+    }
+
+    private static Map<String, Requeue> requeues() {
+        return Map.of(
+                "offer", (queue, task) -> AgentConcurrencyUtilHooks.offer(erased(queue), task),
+                "timed offer", (queue, task) -> AgentConcurrencyUtilHooks.offer(erased(queue), task, 1, TimeUnit.MILLISECONDS),
+                "put", (queue, task) -> {
+                    AgentConcurrencyUtilHooks.put(erased(queue), task);
+                    return true;
+                },
+                "super.offer", (queue, task) -> AgentConcurrencyUtilHooks.superQueueOffer(queue, task, EagerQueue.OFFER),
+                "timed super.offer", (queue, task) ->
+                        AgentConcurrencyUtilHooks.superQueueOffer(queue, task, 1, TimeUnit.MILLISECONDS, EagerQueue.TIMED_OFFER),
+                "super.put", (queue, task) -> {
+                    AgentConcurrencyUtilHooks.superQueuePut(queue, task, EagerQueue.PUT);
+                    return true;
+                });
+    }
+
+    @Test
+    @DisplayName("a refused task that its pool queues itself runs inside the run that handed it over, whichever call queued it (#2229)")
+    void aRefusedTaskQueuedByItsPoolRunsInTheRun() throws InterruptedException {
+        AgentConcurrencyUtilHooks.poolSuperCallsWoven(EagerPool.class.getName());
+        Map<String, Requeue> forms = new HashMap<>(requeues());
+        forms.put("unseen", (queue, task) -> queue.add((Runnable) task));
+        for (Map.Entry<String, Requeue> form : forms.entrySet()) {
+            EagerPool pool = kept(new EagerPool(new EagerQueue(1), form.getValue()));
+            CountDownLatch release = new CountDownLatch(1);
+            occupy(pool, release);
+            AsyncTestContext context = new AsyncTestContext(AsyncTestConfig.builder().detectAll(true).build());
+            AsyncTestContext.install(context);
+            List<Object> during = new CopyOnWriteArrayList<>();
+            CountDownLatch ran = new CountDownLatch(1);
+            AgentConcurrencyUtilHooks.execute(pool, () -> {
+                during.add(Optional.ofNullable(AsyncTestContext.agentContext()));
+                ran.countDown();
+            });
+            AsyncTestContext.uninstall();
+            release.countDown();
+            assertTrue(ran.await(30, TimeUnit.SECONDS), form.getKey());
+            assertEquals(List.of(form.getKey().equals("unseen") ? Optional.empty() : Optional.of(context)), during, form.getKey());
+        }
+    }
+
+    @Test
+    @DisplayName("a refused task that its pool's queue refuses as well is not queued, and its caller is told")
+    void aTaskTheQueueRefusesAsWellIsNotQueued() {
+        AgentConcurrencyUtilHooks.poolSuperCallsWoven(EagerPool.class.getName());
+        for (Map.Entry<String, Requeue> form : requeues().entrySet()) {
+            EagerPool pool = kept(new EagerPool(new EagerQueue(1), form.getValue()));
+            CountDownLatch release = new CountDownLatch(1);
+            occupy(pool, release);
+            Runnable fills = () -> { };
+            pool.queue.refuses = false;
+            pool.queue.add(fills);
+            installed();
+            try {
+                if (form.getKey().endsWith("put")) {
+                    Thread.currentThread().interrupt(); // a put waits for room, so only an interrupt ends it
+                    assertInstanceOf(InterruptedException.class, assertThrows(IllegalStateException.class,
+                            () -> AgentConcurrencyUtilHooks.execute(pool, () -> { }), form.getKey()).getCause());
+                } else {
+                    assertThrows(RejectedExecutionException.class,
+                            () -> AgentConcurrencyUtilHooks.execute(pool, () -> { }), form.getKey());
+                }
+                assertEquals(List.of(fills), List.copyOf(pool.queue), form.getKey());
+            } finally {
+                Thread.interrupted();
+                AsyncTestContext.uninstall();
+                release.countDown();
+            }
+        }
+    }
+
+    @Test
+    @DisplayName("an element that is no task of a pool being called goes into the queue as it is")
+    void anyOtherElementGoesIntoTheQueueAsItIs() throws Throwable {
+        for (Map.Entry<String, Requeue> form : requeues().entrySet()) {
+            EagerQueue queue = new EagerQueue(1);
+            Runnable element = () -> { };
+            assertTrue(form.getValue().into(queue, element), form.getKey());
+            assertSame(element, queue.poll(), form.getKey());
         }
     }
 

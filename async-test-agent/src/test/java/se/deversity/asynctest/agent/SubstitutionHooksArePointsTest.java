@@ -76,7 +76,7 @@ class SubstitutionHooksArePointsTest {
             // Inserted at the entry of a pool's beforeExecute or afterExecute, or a handler's
             // rejectedExecution, which the pool calls, not the code under test (#1173); and the
             // agent's report, made while it weaves.
-            "poolTask", "poolTaskOverrideWoven", "rejectionHandlerMade",
+            "poolTask", "poolTaskOverrideWoven", "decorateTaskWoven", "rejectionHandlerMade",
             // At the start of a rejection handler, which the pool calls from the execute that was the point (#2290).
             "refusing",
             // The super call inside a pool's own execute, remove or shutdownNow: the call that led to
